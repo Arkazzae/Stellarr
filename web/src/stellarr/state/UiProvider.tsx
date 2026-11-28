@@ -152,11 +152,19 @@ export interface UiValue extends PanelsValue, DialogsValue {
   takeFriendsSearch: () => void;
   openDm: (id: string) => void;
   /**
-   * A personal activity occupies the room until you close it or navigate away.
+   * A personal activity enlarged to fill the room, until you make it a window
+   * again or navigate away; it is then a window again, if it was one.
    */
   activityOpen: boolean;
   openActivity: () => void;
   closeActivity: () => void;
+  /**
+   * Whether a personal activity shows as a window over the app. Navigating
+   * leaves it where it is; minimising hides it, and the activity goes on.
+   */
+  activityWindowOpen: boolean;
+  showActivityWindow: () => void;
+  hideActivityWindow: () => void;
   /** Back to the server rail and whatever channel it was last on. */
   openServer: () => void;
   /** The text channel the room returns to when a call ends. */
@@ -492,6 +500,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
   const [space, setSpace] = useState<Space>("server");
   const [activityOpen, setActivityOpen] = useState(false);
+  const [activityWindowOpen, setActivityWindowOpen] = useState(false);
   const [selectedDmId, setSelectedDmId] = useState<string | null>(null);
   const activeDmId = activityOpen ? null : selectedDmId;
   // A conversation's call is its own room, named by the conversation's id.
@@ -564,6 +573,15 @@ export function UiProvider({ children }: { children: ReactNode }) {
   }, [closeDrawers]);
 
   const closeActivity = useCallback(() => setActivityOpen(false), []);
+  // Showing the window takes the activity out of the room, so there is one of it.
+  const showActivityWindow = useCallback(() => {
+    setActivityWindowOpen(true);
+    setActivityOpen(false);
+  }, []);
+  const hideActivityWindow = useCallback(() => {
+    setActivityWindowOpen(false);
+    setActivityOpen(false);
+  }, []);
 
   const newConversation = useCallback(() => {
     setFriendsTab("all");
@@ -651,6 +669,9 @@ export function UiProvider({ children }: { children: ReactNode }) {
       activityOpen,
       openActivity,
       closeActivity,
+      activityWindowOpen,
+      showActivityWindow,
+      hideActivityWindow,
       openServer,
       activeTextChannelId: activityOpen ? null : activeTextChannelId,
       activeChannelId: activityOpen ? null : roomView === "voice" ? voiceChannelId : activeTextChannelId,
@@ -678,6 +699,9 @@ export function UiProvider({ children }: { children: ReactNode }) {
       activityOpen,
       openActivity,
       closeActivity,
+      activityWindowOpen,
+      showActivityWindow,
+      hideActivityWindow,
       openServer,
       activeTextChannelId,
       voiceChannelId,

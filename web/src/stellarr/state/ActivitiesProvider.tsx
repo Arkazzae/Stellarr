@@ -92,6 +92,10 @@ export interface ActivitiesValue {
   bars: Readonly<Record<BarSlot, HTMLElement | null>>;
   /** The refs the call's bar puts on those places. */
   publishBar: Readonly<Record<BarSlot, (element: HTMLElement | null) => void>>;
+  /** Where the personal activity's window holds its controls; null while no window shows. */
+  windowBar: HTMLElement | null;
+  /** The ref the window's title bar puts on that place. */
+  publishWindowBar: (element: HTMLElement | null) => void;
 }
 
 /** A seat lapses after a minute without word; this renews it well before. */
@@ -181,6 +185,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [slots, setSlots] = useState(NO_SLOTS);
   const [bars, setBars] = useState(NO_BARS);
+  const [windowBar, publishWindowBar] = useState<HTMLElement | null>(null);
   /** Bumped to renew the call's seat now rather than on the next beat. */
   const [beat, setBeat] = useState(0);
 
@@ -248,7 +253,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
     const current = slot === "voice" ? latest.current.voiceSession : latest.current.personal;
     if (current?.access !== access) return;
     set(null);
-    if (slot === "personal") latest.current.ui.closeActivity();
+    if (slot === "personal") latest.current.ui.hideActivityWindow();
     if (announce) setEnded({ place: current.place, name: current.title });
   }, []);
 
@@ -409,7 +414,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
           void activitiesApi.leave(PERSONAL, leaseOf(running)).catch(() => undefined);
         }
         setPersonal(session);
-        view.openActivity();
+        view.showActivityWindow();
         return;
       }
       setVoiceSession(session);
@@ -436,7 +441,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
     const current = slot === "voice" ? latest.current.voiceSession : latest.current.personal;
     if (current === null) return;
     (slot === "voice" ? setVoiceSession : setPersonal)(null);
-    if (slot === "personal") latest.current.ui.closeActivity();
+    if (slot === "personal") latest.current.ui.hideActivityWindow();
     void activitiesApi.leave(current.place, leaseOf(current)).catch(() => undefined);
     if (slot === "voice") {
       const me = latest.current.selfId;
@@ -505,6 +510,8 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
       publishSlot,
       bars,
       publishBar,
+      windowBar,
+      publishWindowBar,
     }),
     [
       live,
@@ -525,6 +532,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
       publishSlot,
       bars,
       publishBar,
+      windowBar,
     ],
   );
 

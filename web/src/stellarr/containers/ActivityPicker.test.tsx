@@ -34,6 +34,10 @@ const entry = (install: string, name: string, extra: Partial<ActivityEntry> = {}
   supported: true,
   devices: null,
   seats: null,
+  minPlayers: null,
+  categories: [],
+  author: null,
+  solo: false,
   permissions: [],
   ...extra,
 });
@@ -68,6 +72,8 @@ function open(picker: PickerRequest = { scope: "voice", channelId: "voice-1", ch
 }
 const settle = () => act(async () => {});
 const dialog = () => within(screen.getByRole("dialog", { name: "Aktywności" }));
+/** The card that holds the activity's button, for what it says around it. */
+const cardOf = (button: HTMLElement) => within(button.closest("li") as HTMLElement);
 
 beforeEach(() => {
   resetStubs();
@@ -93,14 +99,13 @@ it("starts the picked activity, and says on the card why the server refused anot
   await settle();
 
   expect(list).toHaveBeenCalledWith("voice-1", { device: "desktop" }, expect.any(AbortSignal));
-  expect(dialog().getByText("Dla osób na kanale voice. Pozostali dołączą jednym kliknięciem.")).toBeInTheDocument();
+  expect(dialog().getByText("Na kanale voice")).toBeInTheDocument();
   const jump = dialog().getByRole("button", { name: "Voice Jump Nie działa na komputerze" });
   expect(jump).toHaveAttribute("aria-disabled", "true");
-  expect(within(jump).getByText("Poziom mikrofonu")).toBeInTheDocument();
   fireEvent.click(jump);
   expect(stubs.activities.launch).not.toHaveBeenCalled();
 
-  fireEvent.click(dialog().getByRole("button", { name: "SyncTube Uruchom" }));
+  fireEvent.click(dialog().getByRole("button", { name: "SyncTube Uruchom na kanale voice" }));
   await settle();
   expect(stubs.activities.launch).toHaveBeenCalledWith(
     "voice-1",
@@ -108,8 +113,8 @@ it("starts the picked activity, and says on the card why the server refused anot
     {},
   );
 
-  const buzzer = dialog().getByRole("button", { name: "Buzzer Uruchom" });
-  expect(within(buzzer).getByText("Do 8 osób")).toBeInTheDocument();
+  const buzzer = dialog().getByRole("button", { name: "Buzzer Uruchom na kanale voice" });
+  expect(cardOf(buzzer).getByText("Do 8 graczy")).toBeInTheDocument();
   fireEvent.click(buzzer);
   await settle();
   expect(buzzer).toHaveAccessibleDescription(/Komplet\. Spróbuj, gdy ktoś wyjdzie\./);
@@ -165,7 +170,7 @@ it("tries again on its own, further apart each time, while the server does not a
   await settle();
   expect(list).toHaveBeenCalledTimes(3);
   expect(dialog().queryByText("Serwer nie odpowiada")).toBeNull();
-  expect(dialog().getByRole("button", { name: "SyncTube Uruchom" })).toBeInTheDocument();
+  expect(dialog().getByRole("button", { name: "SyncTube Uruchom na kanale voice" })).toBeInTheDocument();
 });
 
 it.each([
@@ -200,10 +205,11 @@ it("offers only personal launches when opened from the rail", async () => {
   open({ scope: "personal" });
   await settle();
 
-  const picker = within(screen.getByRole("dialog", { name: "Aktywności solo" }));
+  const picker = dialog();
+  expect(picker.getByText("Solo, w oknie")).toBeInTheDocument();
   expect(list).toHaveBeenCalledWith("personal", { device: "desktop" }, expect.any(AbortSignal));
   expect(picker.queryByRole("button", { name: /SyncTube/ })).toBeNull();
-  fireEvent.click(picker.getByRole("button", { name: "Whiteboard Uruchom" }));
+  fireEvent.click(picker.getByRole("button", { name: "Whiteboard Otwórz w oknie" }));
   expect(stubs.activities.launch).toHaveBeenCalledWith("personal", { install: "board", name: "Whiteboard", icon: null, seats: null }, {});
 });
 
@@ -215,4 +221,128 @@ it("explains a voice-only library in the solo picker", async () => {
   expect(screen.getByText("Brak włączonych aktywności solo")).toBeInTheDocument();
   expect(screen.getByText(/SyncTube/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /SyncTube/ })).toBeNull();
+});
+
+it("sorts the cards by the categories the manifests name, and keeps the rest under Other", async () => {
+  list.mockResolvedValueOnce(
+    library({
+      activities: [
+        entry("synctube", "SyncTube", { categories: ["media"] }),
+        entry("buzzer", "Buzzer", { categories: ["quiz", "party"] }),
+        entry("draw", "Doodle", { categories: ["party", "drawing"] }),
+        entry("notes", "Notes"),
+      ],
+    }),
+  );
+  open();
+  await settle();
+
+  const groups = within(dialog().getByRole("group", { name: "Kategorie" }));
+  expect(groups.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "Wszystkie4",
+    "Imprezowe2",
+    "Rysowanie1",
+    "Filmy i muzyka1",
+    "Quizy1",
+    "Inne1",
+  ]);
+  expect(groups.getByRole("button", { name: /^Wszystkie/ })).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.click(groups.getByRole("button", { name: /^Imprezowe/ }));
+  expect(groups.getByRole("button", { name: /^Imprezowe/ })).toHaveAttribute("aria-pressed", "true");
+  expect(dialog().getByRole("heading", { name: "Imprezowe" })).toBeInTheDocument();
+  expect(dialog().getAllByRole("button", { name: /Uruchom na kanale voice$/ })).toHaveLength(2);
+  expect(dialog().getByRole("button", { name: "Buzzer Uruchom na kanale voice" })).toBeInTheDocument();
+  expect(dialog().getByRole("button", { name: "Doodle Uruchom na kanale voice" })).toBeInTheDocument();
+
+  fireEvent.click(groups.getByRole("button", { name: /^Inne/ }));
+  expect(dialog().getByRole("button", { name: "Notes Uruchom na kanale voice" })).toBeInTheDocument();
+  expect(dialog().queryByRole("button", { name: /SyncTube/ })).toBeNull();
+
+  fireEvent.change(dialog().getByRole("searchbox", { name: "Szukaj aktywności" }), { target: { value: "sync" } });
+  fireEvent.click(groups.getByRole("button", { name: /^Wszystkie/ }));
+  expect(dialog().getByRole("button", { name: "SyncTube Uruchom na kanale voice" })).toBeInTheDocument();
+  expect(dialog().queryByRole("button", { name: /Buzzer/ })).toBeNull();
+});
+
+it("offers no categories while no manifest names one", async () => {
+  list.mockResolvedValueOnce(library());
+  open();
+  await settle();
+
+  expect(dialog().queryByRole("group", { name: "Kategorie" })).toBeNull();
+  expect(dialog().getByRole("heading", { name: "Wszystkie" })).toBeInTheDocument();
+});
+
+it("says on each card who made it, how many it takes, and what it is", async () => {
+  list.mockResolvedValueOnce(
+    library({
+      activities: [
+        entry("buzzer", "Buzzer", { minPlayers: 2, seats: 8, categories: ["quiz"], author: { name: "Orbit Games", url: null } }),
+        entry("duel", "Duel", { minPlayers: 2, seats: 2 }),
+        entry("lobby", "Lobby", { minPlayers: 3 }),
+        entry("board", "Whiteboard"),
+      ],
+    }),
+  );
+  open();
+  await settle();
+
+  const buzzer = cardOf(dialog().getByRole("button", { name: "Buzzer Uruchom na kanale voice" }));
+  expect(buzzer.getByText("Orbit Games")).toBeInTheDocument();
+  expect(buzzer.getByText("2–8 graczy")).toBeInTheDocument();
+  expect(buzzer.getByText("Quizy")).toBeInTheDocument();
+  expect(cardOf(dialog().getByRole("button", { name: "Duel Uruchom na kanale voice" })).getByText("2 gracze")).toBeInTheDocument();
+  expect(cardOf(dialog().getByRole("button", { name: "Lobby Uruchom na kanale voice" })).getByText("Od 3 graczy")).toBeInTheDocument();
+  expect(cardOf(dialog().getByRole("button", { name: "Whiteboard Uruchom na kanale voice" })).getByText("Bez limitu")).toBeInTheDocument();
+  expect(dialog().getByRole("button", { name: "Buzzer Uruchom na kanale voice" })).toHaveAccessibleDescription(
+    "Buzzer for the channel.",
+  );
+});
+
+it("opens what runs on your own in its window from the Solo pill, and offers no pill for the rest", async () => {
+  list.mockResolvedValueOnce(library({ activities: [entry("board", "Whiteboard", { solo: true }), entry("buzzer", "Buzzer")] }));
+  open();
+  await settle();
+
+  expect(dialog().getAllByRole("button", { name: /solo, w oknie/ })).toHaveLength(1);
+  fireEvent.click(dialog().getByRole("button", { name: "Uruchom Whiteboard solo, w oknie" }));
+  await settle();
+  expect(stubs.activities.launch).toHaveBeenCalledWith("personal", { install: "board", name: "Whiteboard", icon: null, seats: null }, {});
+});
+
+it("offers no Solo pill while the host picks what replaces the running activity", async () => {
+  list.mockResolvedValue(library({ live: running, activities: [entry("board", "Whiteboard", { solo: true })] }));
+  setStubs({ activities: { live: new Map([["voice-1", running]]) } });
+  open({ scope: "voice", channelId: "voice-1", change: true });
+  await settle();
+
+  expect(dialog().getByRole("button", { name: "Whiteboard Zamień" })).toBeInTheDocument();
+  expect(dialog().queryByRole("button", { name: /solo, w oknie/ })).toBeNull();
+});
+
+it("brings back the window of what you already run on your own, instead of starting it again", async () => {
+  list.mockResolvedValueOnce(library({ activities: [entry("board", "Whiteboard", { solo: true })] }));
+  setStubs({
+    activities: {
+      personal: {
+        place: "personal",
+        install: "board",
+        access: "token",
+        src: "https://board.example/",
+        title: "Whiteboard",
+        icon: null,
+        permissions: [],
+        embedHosts: [],
+      },
+    },
+  });
+  open({ scope: "personal" });
+  await settle();
+
+  expect(dialog().getByText("Działa w tle.")).toBeInTheDocument();
+  fireEvent.click(dialog().getByRole("button", { name: "Whiteboard Wróć" }));
+  expect(stubs.activities.launch).not.toHaveBeenCalled();
+  expect(stubs.ui.showActivityWindow).toHaveBeenCalled();
+  expect(stubs.activities.closePicker).toHaveBeenCalled();
 });

@@ -292,3 +292,32 @@ it("keeps a parked panel within reach while it is in full screen", () => {
   expect(panel).toHaveAttribute("data-parked");
   expect(panel).not.toHaveAttribute("inert");
 });
+
+const solo: ActivitySession = { ...session, place: "personal", install: "board", title: "Whiteboard" };
+
+it("puts your own activity's controls into its window's bar, which has its own way to close it", () => {
+  const windowBar = document.body.appendChild(document.createElement("span"));
+  setStubs({ activities: { personal: solo, windowBar } });
+  render(
+    <ConfirmProvider>
+      <ActivityPanel slot="personal" session={solo} target={null} />
+    </ConfirmProvider>,
+  );
+
+  expect(within(windowBar).getByRole("button", { name: "Ustawienia aktywności" })).toBeInTheDocument();
+  expect(within(windowBar).getByRole("button", { name: "Aktywność na pełnym ekranie" })).toBeInTheDocument();
+  expect(within(windowBar).queryByRole("button", { name: /Zamknij|Wyjdź/ })).toBeNull();
+  expect(within(screen.getByRole("region", { name: "Whiteboard" })).queryByRole("button")).toBeNull();
+});
+
+it("brings your own activity back to its window from under it, while it fills the room", () => {
+  setStubs({ activities: { personal: solo } });
+  render(
+    <ConfirmProvider>
+      <ActivityPanel slot="personal" session={solo} target={null} />
+    </ConfirmProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Zmniejsz do okna" }));
+  expect(stubs.ui.showActivityWindow).toHaveBeenCalledOnce();
+});

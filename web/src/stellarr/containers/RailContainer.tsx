@@ -53,6 +53,7 @@ function activityAttacher() {
         name: summary.name,
         icon: summary.icon,
         participants: summary.participants,
+        seats: summary.seats,
       },
     };
     shown.set(channel, { summary, value });
@@ -193,6 +194,7 @@ export const RailContainer = memo(function RailContainer() {
         ui.selectTextChannel(channelId);
       }}
       onJoinVoiceChannel={ui.joinVoiceChannel}
+      onJoinActivity={activities.join}
       onEditServer={() => ui.openModal("settings")}
       onInvite={() => ui.openModal("invite")}
       onMoveChannel={moveChannel}

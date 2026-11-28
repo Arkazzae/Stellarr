@@ -5,14 +5,17 @@ import { Icon } from "@stellarr/icons";
 import { ActivityIcon, toneOf } from "@/components/activities/ActivityIcon";
 import { Avatar } from "@/components/primitives/Avatar";
 import { useConfirm } from "@/components/primitives/ConfirmDialog";
+import { DialogClose } from "@/components/primitives/DialogClose";
 import { Modal } from "@/components/primitives/Modal";
-import { DialogHeader } from "@/components/settings/DialogHeader";
+import type { InterfaceLocale } from "@/i18n";
 import {
+  ACTIVITY_CATEGORIES,
   activitiesApi,
   ActivityRequestError,
   deviceClass,
   isFull,
   PERSONAL,
+  type ActivityCategory,
   type ActivityEntry,
   type ActivityLibrary,
   type ActivityOwner,
@@ -34,6 +37,9 @@ import {
 const COCKPIT_ACTIVITIES = "/cockpit/activities";
 /** From this many entries the list is worth searching. */
 const SEARCH_FROM = 4;
+/** A category of the picker's list, all of them, or what names none. */
+type Group = "all" | ActivityCategory | "other";
+type Translate = ReturnType<typeof useLanguage>["t"];
 /** Retries after a failed list: 3, 6, 12 s and on, never more than 30 s apart. */
 const retryDelayMs = (failures: number) => Math.min(3000 * 2 ** failures, 30_000);
 
@@ -46,10 +52,12 @@ interface Failure {
 
 /**
  * The one place an activity is picked: for the channel you are in, for
- * yourself, or, for the host, in place of the one that runs.
+ * yourself, or, for the host, in place of the one that runs. Laid out as the
+ * settings are: the categories the manifests name on the left, the cards on
+ * the right.
  *
- * Every card says what it will do before it is touched; a card that cannot
- * run here says why instead of a button that refuses.
+ * A card is pressed whole; it says what a press does on the pointer and to
+ * assistive tech, and a card that cannot run here says why instead.
  */
 export function ActivityPicker() {
   const { picker, closePicker } = useActivities();
@@ -90,6 +98,7 @@ function PickerCard({ request, titleId, onClose }: { request: PickerRequest; tit
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState("");
+  const [group, setGroup] = useState<Group>("all");
   const [pending, setPending] = useState<string | null>(null);
   const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
 
@@ -138,37 +147,52 @@ function PickerCard({ request, titleId, onClose }: { request: PickerRequest; tit
   const inert = !online || failure !== null;
 
   const entries = library?.activities ?? [];
+  // The groups the manifests name, in the picker's order, and the rest.
+  const groups = ACTIVITY_CATEGORIES.filter((category) => entries.some((entry) => entry.categories.includes(category)));
+  const unsorted = entries.some((entry) => entry.categories.length === 0);
+  const tabs: Group[] = groups.length === 0 ? [] : ["all", ...groups, ...(unsorted ? (["other"] as const) : [])];
+  const current: Group = tabs.includes(group) ? group : "all";
+  const inGroup = (entry: ActivityEntry, which: Group) =>
+    which === "all" || (which === "other" ? entry.categories.length === 0 : entry.categories.includes(which));
   const needle = query.trim().toLocaleLowerCase(locale);
-  const shown =
-    needle === ""
-      ? entries
-      : entries.filter((entry) => `${entry.name} ${entry.description}`.toLocaleLowerCase(locale).includes(needle));
+  const matches = (entry: ActivityEntry) =>
+    needle === "" ||
+    `${entry.name} ${entry.description} ${entry.author?.name ?? ""}`.toLocaleLowerCase(locale).includes(needle);
+  const shown = entries.filter((entry) => inGroup(entry, current) && matches(entry));
+  const groupName = (which: Group) => t(`activities.category.${which}`);
 
-  const start = async (entry: ActivityEntry, replace: boolean) => {
-    setPending(entry.install);
-    setRefused((current) => {
-      const rest = { ...current };
-      delete rest[entry.install];
+  const forget = (install: string) =>
+    setRefused((before) => {
+      const rest = { ...before };
+      delete rest[install];
       return rest;
     });
+
+  const start = async (entry: ActivityEntry, target: string, replace: boolean) => {
+    setPending(entry.install);
+    forget(entry.install);
     try {
       await activities.launch(
-        place,
+        target,
         { install: entry.install, name: entry.name, icon: entry.icon, seats: entry.seats },
         replace ? { replace: true } : {},
       );
     } catch (cause) {
-      setRefused((current) => ({ ...current, [entry.install]: refusalText(t, cause, device) }));
+      setRefused((before) => ({ ...before, [entry.install]: refusalText(t, cause, device) }));
     } finally {
       setPending(null);
     }
   };
 
+  const showWindow = () => {
+    ui.showActivityWindow();
+    onClose();
+  };
+
   const choose = async (entry: ActivityEntry) => {
     if (pending !== null || inert) return;
     if (!voice && mine?.install === entry.install) {
-      ui.openActivity();
-      onClose();
+      showWindow();
       return;
     }
     if (voice && request.change && running !== null) {
@@ -189,17 +213,28 @@ function PickerCard({ request, titleId, onClose }: { request: PickerRequest; tit
         confirmLabel: t("activities.swap"),
         cancelLabel: t("common.cancel"),
       });
-      if (swap) await start(entry, true);
+      if (swap) await start(entry, place, true);
       return;
     }
-    await start(entry, false);
+    await start(entry, place, false);
+  };
+
+  // On a voice channel the Solo pill opens the activity for you alone, in its window.
+  const chooseSolo = async (entry: ActivityEntry) => {
+    if (pending !== null || inert) return;
+    if (activities.personal?.install === entry.install) {
+      showWindow();
+      return;
+    }
+    await start(entry, PERSONAL, false);
   };
 
   const actionOf = (entry: ActivityEntry): string => {
     if (pending === entry.install) return t("activities.launching");
     if (!voice && mine?.install === entry.install) return t("activities.back");
     if (voice && request.change && running?.install === entry.install) return t("activities.back");
-    return voice && request.change ? t("activities.swap") : t("activities.launch");
+    if (voice && request.change) return t("activities.swap");
+    return voice ? t("activities.launchHere", { channel }) : t("activities.launchSolo");
   };
 
   let top = null;
@@ -253,15 +288,7 @@ function PickerCard({ request, titleId, onClose }: { request: PickerRequest; tit
         <Button type="button" variant="secondary" size="sm" onClick={() => activities.leave("personal")}>
           {t("activities.close")}
         </Button>
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            ui.openActivity();
-            onClose();
-          }}
-        >
+        <Button type="button" variant="primary" size="sm" onClick={showWindow}>
           {t("activities.back")}
         </Button>
       </TopRow>
@@ -277,97 +304,118 @@ function PickerCard({ request, titleId, onClose }: { request: PickerRequest; tit
       onClose();
     }} />;
   } else if (library !== null) {
-    body = (
-      <>
-        {entries.length >= SEARCH_FROM ? (
-          <div className="act-find">
-            <div className="dlg-search">
-              <span className="dlg-si" aria-hidden="true">
-                <Icon name="search" size={14} />
-              </span>
-              <input
-                className="dlg-input"
-                type="search"
-                aria-label={t("activities.search")}
-                placeholder={t("activities.search")}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
+    body =
+      shown.length === 0 ? (
+        <div className="asset-empty" role="status">
+          <Icon name="search" size={22} />
+          <b>{t("activities.noMatch", { query: query.trim() })}</b>
+          <Button type="button" variant="secondary" size="sm" onClick={() => setQuery("")}>
+            {t("activities.clearSearch")}
+          </Button>
+        </div>
+      ) : (
+        <ul className="act-cards" inert={inert || undefined}>
+          {shown.map((entry) => (
+            <li key={entry.install}>
+              <ActivityCard
+                entry={entry}
+                action={actionOf(entry)}
+                unsupported={entry.supported ? null : t(UNSUPPORTED_ON[device])}
+                reason={refused[entry.install] ?? null}
+                busy={pending === entry.install}
+                live={voice && running?.install === entry.install ? running : null}
+                onChoose={() => void choose(entry)}
+                onSolo={voice && entry.solo && !request.change ? () => void chooseSolo(entry) : null}
               />
-            </div>
-            <span className="act-count" aria-live="polite">
-              {t(`activities.count.${pluralForm(locale, shown.length)}`, { count: shown.length })}
-            </span>
-          </div>
-        ) : null}
-        {shown.length === 0 ? (
-          <div className="asset-empty" role="status">
-            <Icon name="search" size={22} />
-            <b>{t("activities.noMatch", { query: query.trim() })}</b>
-            <Button type="button" variant="secondary" size="sm" onClick={() => setQuery("")}>
-              {t("activities.clearSearch")}
-            </Button>
-          </div>
-        ) : (
-          <ul className="act-cards" inert={inert || undefined}>
-            {shown.map((entry) => (
-              <li key={entry.install}>
-                <ActivityCard
-                  entry={entry}
-                  action={actionOf(entry)}
-                  unsupported={entry.supported ? null : t(UNSUPPORTED_ON[device])}
-                  reason={refused[entry.install] ?? null}
-                  busy={pending === entry.install}
-                  live={voice && running?.install === entry.install ? running : null}
-                  onChoose={() => void choose(entry)}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-      </>
-    );
+            </li>
+          ))}
+        </ul>
+      );
   }
 
   return (
-    <div className="am-card">
-      <DialogHeader
-        titleId={titleId}
-        title={t(voice ? "activities.title" : "activities.solo")}
-        detail={voice ? t("activities.pickerVoice", { channel }) : t("activities.pickerPersonal")}
-        onClose={onClose}
-        centered
-      />
-      <div className="dlg-body act-body" data-stale={inert && library !== null ? "" : undefined}>
-        {!online ? (
-          <Banner title={t("activities.reconnecting")} detail={t("activities.reconnectingDetail")} />
-        ) : failure !== null ? (
-          <Banner
-            title={t("activities.serverDown")}
-            detail={
-              failure.status === 0
-                ? t("activities.retryInOffline", { seconds: Math.max(1, Math.ceil((failure.retryAt - now) / 1000)) })
-                : t("activities.retryIn", {
-                    seconds: Math.max(1, Math.ceil((failure.retryAt - now) / 1000)),
-                    status: failure.status,
-                  })
-            }
-            action={
-              <Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((count) => count + 1)}>
-                {t("activities.retryNow")}
-              </Button>
-            }
-          />
+    <div className="am-card act-pick">
+      <nav className="act-pick-nav" aria-labelledby={titleId}>
+        <div className="act-pick-title">
+          <h2 id={titleId}>{t("activities.title")}</h2>
+          <p>{voice ? t("activities.placeVoice", { channel }) : t("activities.placeSolo")}</p>
+        </div>
+        {entries.length >= SEARCH_FROM ? (
+          <div className="dlg-search act-pick-search">
+            <span className="dlg-si" aria-hidden="true">
+              <Icon name="search" size={14} />
+            </span>
+            <input
+              className="dlg-input"
+              type="search"
+              aria-label={t("activities.search")}
+              placeholder={t("activities.search")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
         ) : null}
-        {top}
-        {body}
-        {!voice && library !== null && library.voiceOnly.length > 0 ? (
-          <p className="act-note">
-            {t(`activities.voiceOnly.${pluralForm(locale, library.voiceOnly.length)}`, {
-              names: list(library.voiceOnly),
-            })}
-          </p>
-        ) : null}
-      </div>
+        {tabs.length === 0 ? null : (
+          <div className="act-pick-groups" role="group" aria-label={t("activities.categories")}>
+            <p className="sv-cap">{t("activities.categories")}</p>
+            {tabs.map((which) => (
+              <button
+                key={which}
+                type="button"
+                className={which === current ? "sv-item on" : "sv-item"}
+                aria-pressed={which === current}
+                onClick={() => setGroup(which)}
+              >
+                <span className="act-pick-group-name">{groupName(which)}</span>
+                <span className="act-pick-group-count">{entries.filter((entry) => inGroup(entry, which)).length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </nav>
+      <section className="act-pick-main" aria-label={tabs.length === 0 ? t("activities.title") : groupName(current)}>
+        <header className="act-pick-head">
+          <h3>{tabs.length === 0 ? t("activities.category.all") : groupName(current)}</h3>
+          <p>{voice ? t("activities.hintVoice") : t("activities.hintSolo")}</p>
+          <DialogClose label={t("common.close")} onClose={onClose} />
+        </header>
+        <div className="act-body" data-stale={inert && library !== null ? "" : undefined}>
+          {!online ? (
+            <Banner title={t("activities.reconnecting")} detail={t("activities.reconnectingDetail")} />
+          ) : failure !== null ? (
+            <Banner
+              title={t("activities.serverDown")}
+              detail={
+                failure.status === 0
+                  ? t("activities.retryInOffline", { seconds: Math.max(1, Math.ceil((failure.retryAt - now) / 1000)) })
+                  : t("activities.retryIn", {
+                      seconds: Math.max(1, Math.ceil((failure.retryAt - now) / 1000)),
+                      status: failure.status,
+                    })
+              }
+              action={
+                <Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((count) => count + 1)}>
+                  {t("activities.retryNow")}
+                </Button>
+              }
+            />
+          ) : null}
+          {top}
+          {body}
+          {library !== null && needle !== "" ? (
+            <span className="sr-only" aria-live="polite">
+              {t(`activities.count.${pluralForm(locale, shown.length)}`, { count: shown.length })}
+            </span>
+          ) : null}
+          {!voice && library !== null && library.voiceOnly.length > 0 ? (
+            <p className="act-note">
+              {t(`activities.voiceOnly.${pluralForm(locale, library.voiceOnly.length)}`, {
+                names: list(library.voiceOnly),
+              })}
+            </p>
+          ) : null}
+        </div>
+      </section>
     </div>
   );
 }
@@ -413,24 +461,41 @@ function Banner({ title, detail, action }: { title: string; detail: string; acti
 
 function Skeleton({ label }: { label: string }) {
   return (
-    <div className="act-cards act-skeleton" role="status" aria-live="polite">
-      <span className="sr-only">{label}</span>
+    <ul className="act-cards act-skeleton" role="status" aria-live="polite">
+      <li className="sr-only">{label}</li>
       {[0, 1, 2].map((card) => (
-        <div className="act-card" key={card} aria-hidden="true">
-          <span className="act-card-art" />
-          <span className="act-card-icon" />
-          <span className="act-skeleton-lines">
-            <b />
-            <em />
-          </span>
-        </div>
+        <li key={card} aria-hidden="true">
+          <div className="act-card">
+            <span className="act-card-art" />
+            <span className="act-card-head">
+              <span className="act-card-icon" />
+              <span className="act-skeleton-lines">
+                <b />
+                <em />
+              </span>
+            </span>
+          </div>
+        </li>
       ))}
-    </div>
+    </ul>
   );
+}
+
+/** How many it takes and holds, from the manifest's `minPlayers` and `seats`. */
+function players(t: Translate, locale: InterfaceLocale, min: number | null, max: number | null): string {
+  if (min !== null && max !== null) {
+    return min === max
+      ? t(`activities.players.exact.${pluralForm(locale, max)}`, { count: max })
+      : t("activities.players.range", { min, max });
+  }
+  if (max !== null) return t(`activities.players.upTo.${pluralForm(locale, max)}`, { count: max });
+  if (min !== null) return t(`activities.players.from.${pluralForm(locale, min)}`, { count: min });
+  return t("activities.players.any");
 }
 
 interface CardProps {
   entry: ActivityEntry;
+  /** What a press does, in words, for assistive tech and the pointer's note. */
   action: string;
   /** Why it cannot run on this device, in words; null when it can. */
   unsupported: string | null;
@@ -440,32 +505,42 @@ interface CardProps {
   /** What runs of it on the channel, for the one that does. */
   live: ActivitySummary | null;
   onChoose: () => void;
+  /** Opens it for you alone; null where the Solo pill only says it can. */
+  onSolo: (() => void) | null;
 }
 
-/** One activity: the whole card is the button, and it always says what it does. */
-function ActivityCard({ entry, action, unsupported, reason, busy, live, onChoose }: CardProps) {
+/**
+ * One activity, all of it from its manifest: the cover, the icon, the name
+ * and who made it, the description, and pills for how many it takes and
+ * whether it runs on your own. The whole card is the button; on a voice
+ * channel the Solo pill is a second one, for you alone.
+ */
+function ActivityCard({ entry, action, unsupported, reason, busy, live, onChoose, onSolo }: CardProps) {
   const { t, locale } = useLanguage();
   const id = useId();
-  const facts = [
-    entry.seats === null ? null : t(`activities.seats.${pluralForm(locale, entry.seats)}`, { count: entry.seats }),
-    entry.permissions.includes("media.cameraTile") ? t("activities.factCamera") : null,
-    entry.permissions.includes("media.microphoneLevel") ? t("activities.factMicrophoneLevel") : null,
-    entry.permissions.includes("media.gifs") ? t("activities.factGifs") : null,
-  ].filter((fact): fact is string => fact !== null);
   const art = entry.cover ?? entry.icon;
+  const category = entry.categories[0];
 
   return (
-    <button
-      type="button"
+    <div
       className="act-card"
       data-unsupported={unsupported === null ? undefined : ""}
       data-live={live === null ? undefined : ""}
-      aria-disabled={unsupported !== null || undefined}
-      aria-busy={busy || undefined}
-      aria-labelledby={`${id}-name ${id}-action`}
-      aria-describedby={`${id}-description${reason === null ? "" : ` ${id}-reason`}`}
-      onClick={unsupported === null ? onChoose : undefined}
     >
+      <button
+        type="button"
+        className="act-card-main"
+        title={unsupported ?? action}
+        aria-disabled={unsupported !== null || undefined}
+        aria-busy={busy || undefined}
+        aria-labelledby={`${id}-name ${id}-action`}
+        aria-describedby={`${id}-description${reason === null ? "" : ` ${id}-reason`}`}
+        onClick={unsupported === null ? onChoose : undefined}
+      >
+        <span className="sr-only" id={`${id}-action`}>
+          {unsupported ?? action}
+        </span>
+      </button>
       <span className="act-card-art" style={{ "--act-hue": toneOf(entry.install) } as CSSProperties}>
         {art === null ? (
           <span className="act-card-initials" aria-hidden="true">
@@ -475,35 +550,48 @@ function ActivityCard({ entry, action, unsupported, reason, busy, live, onChoose
           <img src={art} alt="" loading="lazy" />
         )}
       </span>
-      <ActivityIcon className="act-card-icon" install={entry.install} name={entry.name} icon={entry.icon} size={22} />
-      <b className="act-card-name" id={`${id}-name`}>
-        {entry.name}
-      </b>
+      <span className="act-card-head">
+        <ActivityIcon className="act-card-icon" install={entry.install} name={entry.name} icon={entry.icon} size={32} />
+        <span className="act-card-who">
+          <b className="act-card-name" id={`${id}-name`}>
+            {entry.name}
+          </b>
+          {entry.author === null ? null : <span className="act-card-author">{entry.author.name}</span>}
+        </span>
+      </span>
       <span className="act-card-description" id={`${id}-description`}>
         {entry.description}
       </span>
-      {facts.length > 0 || live !== null ? (
-        <span className="act-card-facts">
-          {live === null ? null : (
-            <span className="act-fact live">{t("activities.inside", { count: live.participants.length })}</span>
-          )}
-          {facts.map((fact) => (
-            <span className="act-fact" key={fact}>
-              {fact}
-            </span>
-          ))}
+      <span className="act-card-pills">
+        {busy ? <span className="act-pill live">{t("activities.launching")}</span> : null}
+        {live === null ? null : (
+          <span className="act-pill live">{t("activities.inside", { count: live.participants.length })}</span>
+        )}
+        <span className="act-pill">
+          <Icon name="users" size={13} />
+          {players(t, locale, entry.minPlayers, entry.seats)}
         </span>
-      ) : null}
+        {onSolo === null ? null : (
+          <button
+            type="button"
+            className="act-pill act-pill-solo"
+            aria-label={t("activities.soloStart", { name: entry.name })}
+            title={t("activities.soloStart", { name: entry.name })}
+            onClick={onSolo}
+          >
+            {t("activities.soloPill")}
+          </button>
+        )}
+        {category === undefined ? null : <span className="act-card-category">{t(`activities.category.${category}`)}</span>}
+      </span>
+      {unsupported === null ? null : <span className="act-card-unsupported">{unsupported}</span>}
       {reason === null ? null : (
         <span className="act-card-reason" id={`${id}-reason`} role="alert">
           <Icon name="warning" size={14} />
           {reason}
         </span>
       )}
-      <span className="act-card-action" id={`${id}-action`}>
-        {unsupported ?? action}
-      </span>
-    </button>
+    </div>
   );
 }
 

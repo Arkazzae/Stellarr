@@ -177,21 +177,44 @@ describe("Rail voice occupants", () => {
 });
 
 describe("Rail voice activities", () => {
-  it("marks the people inside the channel's activity, and offers no row for it", () => {
-    setup([], {
-      voiceChannels: [
-        {
-          id: "v-1",
-          name: "Ogólny",
-          occupants: [person({ id: "ada", displayName: "Ada" }), person({ id: "me", displayName: "Maja" })],
-          activity: { install: "synctube", name: "SyncTube", icon: null, participants: ["ada"] },
-        },
-      ],
-    });
+  const synctube = (participants: string[], seats: number | null = null): Partial<RailProps> => ({
+    voiceChannels: [
+      {
+        id: "v-1",
+        name: "Ogólny",
+        occupants: [person({ id: "ada", displayName: "Ada" }), person({ id: "me", displayName: "Maja" })],
+        activity: { install: "synctube", name: "SyncTube", icon: null, participants, seats },
+      },
+    ],
+  });
 
-    expect(within(row("Ada")).getByRole("img", { name: "W SyncTube" })).toBeInTheDocument();
-    expect(within(row("Maja")).queryByRole("img", { name: "W SyncTube" })).toBeNull();
+  it("marks the channel's activity once, on the channel's row, and joins it on a press", () => {
+    const onJoinActivity = vi.fn();
+    const onJoinVoiceChannel = vi.fn();
+    setup([], { ...synctube(["ada"]), onJoinActivity, onJoinVoiceChannel });
+
+    const mark = screen.getByRole("button", { name: "SyncTube: 1 os. w środku. Kliknij, aby dołączyć." });
+    expect(mark.closest(".channel")).toBe(screen.getByRole("button", { name: /^Ogólny/ }).closest(".channel"));
+    expect(within(row("Ada")).queryByRole("img")).toBeNull();
     expect(screen.queryByText("SyncTube")).toBeNull();
+
+    fireEvent.click(mark);
+    expect(onJoinActivity).toHaveBeenCalledWith("v-1");
+    expect(onJoinVoiceChannel).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["ada", "me"], null, "SyncTube: jesteś w środku. Kliknij, aby wrócić."],
+    [["ada"], 1, "SyncTube: komplet, 1 os. w środku."],
+  ] as const)("says on the mark whether you are inside or it is full (%j of %s)", (participants, seats, label) => {
+    setup([], { ...synctube([...participants], seats), onJoinActivity: vi.fn() });
+
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+  });
+
+  it("shows no mark where nothing can join the activity", () => {
+    setup([], synctube(["ada"]));
+
     expect(screen.queryByRole("button", { name: /SyncTube/ })).toBeNull();
   });
 });

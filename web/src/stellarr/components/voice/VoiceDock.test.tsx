@@ -173,3 +173,34 @@ describe("VoiceDock with the call's view open", () => {
     expect(screen.queryByTitle("Wróć do kanału")).toBeNull();
   });
 });
+
+describe("VoiceDock with the call's activity out of view", () => {
+  it("says what goes on in the background in place of the time, and leads back to it", async () => {
+    const user = userEvent.setup();
+    const p = props({ activity: { name: "SyncTube" } });
+    render(<VoiceDock {...p} />);
+
+    expect(within(status()).getByText("SyncTube w tle")).toHaveClass("ds-time", "acc");
+    expect(status().querySelector("time")).toBeNull();
+    const back = screen.getByTitle("Wróć do SyncTube");
+    await user.click(back);
+    back.focus();
+    await user.keyboard("{Enter}");
+    expect(p.onReturnToChannel).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts what is wrong with the call first, and still leads back", () => {
+    render(<VoiceDock {...props({ activity: { name: "SyncTube" }, call: { ...CALL, headline: "reconnecting" } })} />);
+
+    expect(within(status()).getByText("Ponowne łączenie…")).toBeInTheDocument();
+    expect(within(status()).queryByText("SyncTube w tle")).toBeNull();
+    expect(screen.getByTitle("Wróć do SyncTube")).toBeInTheDocument();
+  });
+
+  it("says nothing of it while the call's view, and so the activity, is on screen", () => {
+    render(<VoiceDock {...props({ activity: { name: "SyncTube" }, collapsed: true })} />);
+
+    expect(screen.queryByText("SyncTube w tle")).toBeNull();
+    expect(screen.queryByTitle("Wróć do SyncTube")).toBeNull();
+  });
+});

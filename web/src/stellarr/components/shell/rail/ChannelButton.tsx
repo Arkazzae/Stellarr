@@ -1,6 +1,7 @@
 import { memo, type KeyboardEvent, type MouseEvent } from "react";
 
 import { Icon } from "@stellarr/icons";
+import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import type { DragHandleProps } from "@/lib/drag/useRailDrag";
 import { useLanguage } from "@/state/hooks";
 
@@ -24,6 +25,12 @@ export interface ChannelButtonProps {
   onToggleThreads?: () => void;
   /** Shown on hover to whoever may edit the channel. */
   onOpenSettings?: () => void;
+  /**
+   * Voice only: the activity that runs on the channel, its icon at the end of
+   * the row. Its words say who is inside and what a press does; the press
+   * joins it, or goes back to it for someone already inside.
+   */
+  activity?: ChannelActivity;
   onSelect: () => void;
   /** Right-click. Without it the browser's own menu is left alone. */
   onContextMenu?: (event: MouseEvent<HTMLElement>) => void;
@@ -34,6 +41,14 @@ export interface ChannelButtonProps {
    * a drag, which is what lets the button be both handle and click target.
    */
   drag?: DragHandleProps;
+}
+
+export interface ChannelActivity {
+  install: string;
+  name: string;
+  icon: string | null;
+  label: string;
+  onPress: () => void;
 }
 
 const MAX_UNREAD_SHOWN = 99;
@@ -59,6 +74,7 @@ export const ChannelButton = memo(function ChannelButton({
   threadsId,
   onToggleThreads,
   onOpenSettings,
+  activity,
   onSelect,
   onContextMenu,
   drag,
@@ -136,6 +152,17 @@ export const ChannelButton = memo(function ChannelButton({
           <Icon name="caret" size={10} />
         </button>
       ) : null}
+      {activity === undefined ? null : (
+        <button
+          type="button"
+          className="ch-act"
+          aria-label={activity.label}
+          title={activity.label}
+          onClick={activity.onPress}
+        >
+          <ActivityIcon install={activity.install} name={activity.name} icon={activity.icon} size={18} />
+        </button>
+      )}
       {onOpenSettings === undefined ? null : (
         <button
           type="button"

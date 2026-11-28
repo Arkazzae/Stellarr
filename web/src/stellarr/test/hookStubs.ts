@@ -92,6 +92,8 @@ function defaults(): HookStubs {
       publishSlot: { voice: vi.fn(), personal: vi.fn() },
       bars: { start: null, end: null },
       publishBar: { start: vi.fn(), end: vi.fn() },
+      windowBar: null,
+      publishWindowBar: vi.fn(),
     }),
     chat: stub<ChatValue>({
       thread: null,
@@ -262,6 +264,9 @@ function defaults(): HookStubs {
       activityOpen: false,
       openActivity: vi.fn(),
       closeActivity: vi.fn(),
+      activityWindowOpen: false,
+      showActivityWindow: vi.fn(),
+      hideActivityWindow: vi.fn(),
       openServer: vi.fn(),
       setFriendsTab: vi.fn(),
       selectTextChannel: vi.fn(),

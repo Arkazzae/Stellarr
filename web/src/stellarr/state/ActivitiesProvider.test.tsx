@@ -36,6 +36,8 @@ const world = vi.hoisted(() => ({
     returnToChannel: (() => undefined) as () => void,
     closeActivity: vi.fn(),
     openActivity: (() => undefined) as () => void,
+    showActivityWindow: (() => undefined) as () => void,
+    hideActivityWindow: (() => undefined) as () => void,
   },
 }));
 
@@ -118,7 +120,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   world.call = { channelId: null, connection: "idle", error: null };
   world.handlers.clear();
-  world.ui = { joinVoiceChannel: vi.fn(), returnToChannel: vi.fn(), openActivity: vi.fn(), closeActivity: vi.fn() };
+  world.ui = {
+    joinVoiceChannel: vi.fn(),
+    returnToChannel: vi.fn(),
+    openActivity: vi.fn(),
+    closeActivity: vi.fn(),
+    showActivityWindow: vi.fn(),
+    hideActivityWindow: vi.fn(),
+  };
   api.live.mockResolvedValue(new Map());
   api.list.mockResolvedValue({ ...library, activities: [] });
 });
@@ -220,7 +229,7 @@ it("knows what runs on the server's channels and follows the hub", async () => {
   expect(activities.value.live.has("voice-1")).toBe(false);
 });
 
-it("lets the personal activity running make way for the next one, once that one starts", async () => {
+it("opens the personal activity in its window, and lets it make way for the next one once that one starts", async () => {
   const activities = mount();
   const buzzer = { install: "buzzer", name: "Buzzer", icon: null, seats: null };
   api.launch
@@ -229,7 +238,8 @@ it("lets the personal activity running make way for the next one, once that one 
     .mockResolvedValueOnce(seat("lease-two", "buzzer"));
 
   await act(() => activities.value.launch(PERSONAL, synctube));
-  expect(world.ui.openActivity).toHaveBeenCalledOnce();
+  expect(world.ui.showActivityWindow).toHaveBeenCalledOnce();
+  expect(world.ui.openActivity).not.toHaveBeenCalled();
   await act(() => expect(activities.value.launch(PERSONAL, buzzer)).rejects.toThrow("Broken"));
   expect(api.leave).not.toHaveBeenCalled();
   expect(activities.value.personal).toMatchObject({ install: "synctube", access: "lease-one" });
@@ -239,4 +249,10 @@ it("lets the personal activity running make way for the next one, once that one 
   expect(api.leave).toHaveBeenCalledWith(PERSONAL, { install: "synctube", access: "lease-one" });
   expect(api.launch).toHaveBeenLastCalledWith(PERSONAL, { install: "buzzer", device: "desktop" });
   expect(activities.value.personal).toMatchObject({ install: "buzzer", access: "lease-two" });
+  expect(world.ui.hideActivityWindow).not.toHaveBeenCalled();
+
+  act(() => activities.value.leave("personal"));
+  expect(activities.value.personal).toBeNull();
+  expect(world.ui.hideActivityWindow).toHaveBeenCalledOnce();
+  expect(api.leave).toHaveBeenLastCalledWith(PERSONAL, { install: "buzzer", access: "lease-two" });
 });
