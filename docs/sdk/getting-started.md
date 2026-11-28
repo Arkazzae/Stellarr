@@ -34,6 +34,19 @@ Create an empty directory with `stellarr.json` and `index.html`. No build step i
 }
 ```
 
+The picker's card can say more about it. These fields are optional; the [contract](../../sdk/CONTRACT.md) lists their limits:
+
+```json
+{
+  "author": { "name": "Quick Buzz Team", "url": "https://github.com/example/quick-buzz" },
+  "categories": ["party", "quiz"],
+  "minPlayers": 2,
+  "seats": 8
+}
+```
+
+`categories` sorts the activity into the picker's groups, `minPlayers` and `seats` make its player count, `author` stands under its name, and `"personal"` in `launchModes` gives it the card's Solo pill.
+
 ### `index.html`
 
 ```html

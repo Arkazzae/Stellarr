@@ -62,6 +62,27 @@ fn default_launch_modes() -> Vec<LaunchMode> {
 }
 /// What a manifest may ask for; `sdk/dev/files.js` accepts the same.
 const PERMISSIONS: [&str; 3] = ["media.microphoneLevel", "media.cameraTile", "media.gifs"];
+/// What a manifest may say an activity is, which the picker sorts by;
+/// `sdk/dev/files.js` accepts the same, and the clients name them.
+const CATEGORIES: [&str; 6] = ["games", "party", "drawing", "media", "quiz", "tools"];
+
+/// Who made an activity, as its manifest names them.
+#[derive(Clone, Deserialize, Serialize)]
+struct Author {
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+/// An author's page: `https://`, a host as `connects` names one, and nothing
+/// but printable ASCII after it. `sdk/dev/files.js` accepts the same.
+fn author_url(url: &str) -> bool {
+    url.len() <= 2048
+        && url.strip_prefix("https://").is_some_and(|rest| {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            hostname(&rest[..end]) && rest.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        })
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Manifest {
@@ -86,6 +107,13 @@ struct Manifest {
     seats: Option<u16>,
     #[serde(default)]
     authority: Option<String>,
+    #[serde(default)]
+    author: Option<Author>,
+    #[serde(default)]
+    categories: Option<Vec<String>>,
+    /// How many it takes; `seats` is how many it holds.
+    #[serde(default, rename = "minPlayers")]
+    min_players: Option<u16>,
 }
 impl Manifest {
     fn check(&self) -> ApiResult<()> {
@@ -134,6 +162,30 @@ impl Manifest {
         {
             return Err(invalid(
                 "Invalid version, permissions, devices, authority, seats or external hosts in stellarr.json.",
+            ));
+        }
+        if self.categories.as_ref().is_some_and(|categories| {
+            !(1..=3).contains(&categories.len())
+                || categories.iter().any(|c| !CATEGORIES.contains(&c.as_str()))
+                || categories.iter().collect::<HashSet<_>>().len() != categories.len()
+        }) {
+            return Err(invalid(
+                "categories must list 1 to 3 of games, party, drawing, media, quiz and tools, without duplicates.",
+            ));
+        }
+        if self
+            .min_players
+            .is_some_and(|min| !(1..=128).contains(&min) || self.seats.is_some_and(|seats| min > seats))
+        {
+            return Err(invalid("minPlayers must be 1 to 128, and no more than seats."));
+        }
+        if self.author.as_ref().is_some_and(|author| {
+            author.name.trim().is_empty()
+                || author.name.len() > 64
+                || author.url.as_deref().is_some_and(|url| !author_url(url))
+        }) {
+            return Err(invalid(
+                "author needs a name of up to 64 bytes and, if it has one, an https url.",
             ));
         }
         Ok(())
@@ -508,6 +560,8 @@ mod manifest_tests {
         for seats in ["2.0", "2e0", "2.00000000000000001"] {
             let manifest = base.replacen("\"protocol\":1", &format!("\"protocol\":1,\"seats\":{seats}"), 1);
             assert!(serde_json::from_str::<Manifest>(&manifest).is_err(), "{seats}");
+            let manifest = base.replacen("\"protocol\":1", &format!("\"protocol\":1,\"minPlayers\":{seats}"), 1);
+            assert!(serde_json::from_str::<Manifest>(&manifest).is_err(), "minPlayers {seats}");
         }
     }
 }

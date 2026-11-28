@@ -45,8 +45,10 @@ test("manifest unsigned fields use integer JSON tokens and text is valid UTF-8",
   const manifest = JSON.stringify({ ...base, seats: 2 });
   for (const protocol of ["1.0", "1e0", "1.00000000000000001"])
     assert.throws(() => manifestOf(manifest.replace('"protocol":1', '"protocol":' + protocol)), { status: 400 });
-  for (const seats of ["2.0", "2e0", "2.00000000000000001"])
+  for (const seats of ["2.0", "2e0", "2.00000000000000001"]) {
     assert.throws(() => manifestOf(manifest.replace('"seats":2', '"seats":' + seats)), { status: 400 });
+    assert.throws(() => manifestOf(manifest.replace('"seats":2', '"seats":2,"minPlayers":' + seats)), { status: 400 });
+  }
 
   const unknown = { protocol: 1, seats: 2 };
   const withExtension = manifest.replace(/}$/, ',"extension":{"protocol":1.0,"seats":2e0}}');

@@ -49,6 +49,9 @@ flowchart LR
 | `launchModes` | array *(opt)* | Unique list of `"voice"`, `"personal"`, or both (`["voice"]` default). |
 | `authority` | `"shared"` \| `"host"` *(opt)* | `"shared"` (default) lets seated players patch state; `"host"` routes mutations through one elected host. |
 | `seats` | integer `1..128` *(opt)* | Player seat cap; extra participants join as read-only spectators. |
+| `minPlayers` | integer `1..128` *(opt)* | Fewest players the activity needs, no more than `seats`. The picker shows it with `seats` as the player count (`3–8 graczy`). |
+| `categories` | array *(opt)* | `1–3` unique values from `["games", "party", "drawing", "media", "quiz", "tools"]`, the first the main one. The picker groups activities by them; Stellarr names them in each language. |
+| `author` | `{ name, url? }` *(opt)* | `name` is `1–64` non-blank UTF-8 bytes; `url` is `https://`, a lowercase DNS host as in `connects`, then printable ASCII only (`≤ 2048` bytes, no port). Shown under the name on the picker's card. |
 | `permissions` | array *(opt)* | Unique capabilities from `["media.microphoneLevel", "media.cameraTile", "media.gifs"]`. |
 | `connects` | `{ host, why }[]` *(opt)* | Up to `64` entries: lowercase DNS `host` (`≤ 253` chars) and `why` (`1–1024` UTF-8 bytes). |
 
