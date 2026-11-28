@@ -192,7 +192,14 @@
     position:fixed;z-index:10;left:0;top:0;width:0;height:0;
     display:flex;flex-direction:column;min-width:0;
   }
-  .act-panel[data-parked]{visibility:hidden;pointer-events:none}
+  /*
+   * Parked, the panel keeps its frame running and shows none of it. Opacity
+   * hides the panel with everything in it as one, which nothing drawn inside
+   * can undo with a style of its own: the frame, or what is laid over it as
+   * it follows the frame (embedded players, camera tiles), may set its own
+   * visibility. The panel is inert as well, so none of it can be reached.
+   */
+  .act-panel[data-parked]{visibility:hidden;opacity:0;pointer-events:none}
   .act-panel .activity-viewport{
     container:activity-space / size;
     flex:1;min-height:0;display:grid;place-items:center;
@@ -319,7 +326,7 @@
    * drops as soon as the pointer leaves it. An activity may hold that edge
    * (`shell.dock.hold()`); then only a handle stays, with the keyboard and Esc.
    */
-  .act-panel:fullscreen{visibility:visible;pointer-events:auto;background:var(--surface-canvas-solid)}
+  .act-panel:fullscreen{visibility:visible;opacity:1;pointer-events:auto;background:var(--surface-canvas-solid)}
   .act-panel:fullscreen .activity-viewport{margin:0;border-radius:0;background:var(--surface-canvas-solid)}
   .act-wake{position:absolute;z-index:2;left:0;right:0;bottom:0;height:6px}
   .act-dock{

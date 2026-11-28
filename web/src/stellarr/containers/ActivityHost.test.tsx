@@ -261,3 +261,34 @@ it("keeps the dock up on a touch screen, tells the activity so, and leaves only 
     window.matchMedia = media;
   }
 });
+
+it("parks the panel with everything in it while no view shows its place, and brings it back over one", () => {
+  inside("u-maja");
+  const panel = screen.getByRole("region", { name: "SyncTube" });
+  expect(panel).toHaveAttribute("data-parked");
+  expect(panel).toHaveAttribute("inert");
+
+  document.body.replaceChildren();
+  const slot = document.body.appendChild(document.createElement("div"));
+  slot.getBoundingClientRect = () => DOMRect.fromRect({ x: 40, y: 60, width: 640, height: 360 });
+  render(
+    <ConfirmProvider>
+      <ActivityPanel slot="voice" session={session} target={slot} />
+    </ConfirmProvider>,
+  );
+  const shown = screen.getByRole("region", { name: "SyncTube" });
+  expect(shown).not.toHaveAttribute("data-parked");
+  expect(shown).not.toHaveAttribute("inert");
+  expect(shown.style.width).toBe("640px");
+});
+
+it("keeps a parked panel within reach while it is in full screen", () => {
+  inside("u-maja");
+  const panel = screen.getByRole("region", { name: "SyncTube" });
+
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => panel });
+  act(() => document.dispatchEvent(new Event("fullscreenchange")));
+
+  expect(panel).toHaveAttribute("data-parked");
+  expect(panel).not.toHaveAttribute("inert");
+});

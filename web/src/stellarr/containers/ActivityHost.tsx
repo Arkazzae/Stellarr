@@ -79,17 +79,18 @@ interface Consent {
 }
 
 /**
- * Keeps `node` over `target`, wherever the layout moves it, and parks it out
- * of sight while there is no target or the target has no size: a view that
- * is not showing. The panel is never moved in the document, since a moved
- * frame reloads; it is placed over the view instead. Returns the cleanup.
+ * Keeps `node` over `target`, wherever the layout moves it, and says whether
+ * it is parked: while there is no target or the target has no size, a view
+ * that is not showing. The panel is never moved in the document, since a
+ * moved frame reloads; it is placed over the view instead. Returns the cleanup.
  */
-function cover(node: HTMLElement | null, target: HTMLElement | null): (() => void) | undefined {
+function cover(
+  node: HTMLElement | null,
+  target: HTMLElement | null,
+  parked: (parked: boolean) => void,
+): (() => void) | undefined {
   if (node === null) return;
-  // Parked, it is hidden, which also keeps its controls out of reach.
-  const park = () => {
-    node.dataset.parked = "";
-  };
+  const park = () => parked(true);
   if (target === null) {
     park();
     return;
@@ -102,7 +103,7 @@ function cover(node: HTMLElement | null, target: HTMLElement | null): (() => voi
       park();
       return;
     }
-    delete node.dataset.parked;
+    parked(false);
     Object.assign(node.style, {
       left: `${box.left}px`,
       top: `${box.top}px`,
@@ -192,7 +193,9 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
   const [gameVolume, setGameVolume] = useState(100);
   const [gameMuted, setGameMuted] = useState(false);
   const [reload, setReload] = useState(0);
-  useLayoutEffect(() => cover(panel, target), [panel, target]);
+  // Out of every view until a slot with a size takes it.
+  const [parked, setParked] = useState(true);
+  useLayoutEffect(() => cover(panel, target, setParked), [panel, target]);
 
   // ---------- The dock ----------
   const always = useDockAlways();
@@ -709,8 +712,11 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
       ref={setPanel}
       className="act-panel"
       data-slot={slot}
+      data-parked={parked ? "" : undefined}
       data-dock={visible ? "shown" : undefined}
       data-held={held ? "" : undefined}
+      // Parked, nothing in it can be reached; full screen shows it on its own.
+      inert={parked && !fullscreen}
       aria-label={session.title}
     >
       <ActivityFrame
