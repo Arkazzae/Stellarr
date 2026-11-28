@@ -188,6 +188,23 @@ it("says why a join was refused instead of retrying a full activity", async () =
   });
 });
 
+it("brings back the view of the activity you are already inside, instead of joining it again", async () => {
+  world.call = { channelId: "voice-1", connection: "connected", error: null };
+  const activities = mount();
+  api.launch.mockResolvedValueOnce(seat("lease-one"));
+  await act(() => activities.value.launch("voice-1", synctube));
+  api.launch.mockClear();
+  vi.mocked(world.ui.returnToChannel).mockClear();
+
+  act(() => activities.value.join("voice-1"));
+  await flush();
+
+  expect(world.ui.returnToChannel).toHaveBeenCalledOnce();
+  expect(world.ui.joinVoiceChannel).not.toHaveBeenCalled();
+  expect(api.launch).not.toHaveBeenCalled();
+  expect(activities.value.voice).toMatchObject({ access: "lease-one" });
+});
+
 it("renews the seat and ends the session only when the server no longer knows it", async () => {
   world.call = { channelId: "voice-1", connection: "connected", error: null };
   const activities = mount();

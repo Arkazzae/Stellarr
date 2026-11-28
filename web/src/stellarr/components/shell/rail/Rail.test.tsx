@@ -203,13 +203,19 @@ describe("Rail voice activities", () => {
     expect(onJoinVoiceChannel).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [["ada", "me"], null, "SyncTube: jesteś w środku. Kliknij, aby wrócić."],
-    [["ada"], 1, "SyncTube: komplet, 1 os. w środku."],
-  ] as const)("says on the mark whether you are inside or it is full (%j of %s)", (participants, seats, label) => {
-    setup([], { ...synctube([...participants], seats), onJoinActivity: vi.fn() });
+  it("goes back to the activity from the mark for someone already inside, full or not", () => {
+    const onJoinActivity = vi.fn();
+    setup([], { ...synctube(["ada", "me"], 2), onJoinActivity });
 
-    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "SyncTube: jesteś w środku. Kliknij, aby wrócić." }));
+    expect(onJoinActivity).toHaveBeenCalledWith("v-1");
+  });
+
+  it("only marks a full activity, with nothing to press that could not seat you", () => {
+    setup([], { ...synctube(["ada"], 1), onJoinActivity: vi.fn() });
+
+    expect(screen.getByRole("img", { name: "SyncTube: komplet, 1 os. w środku." })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /SyncTube/ })).toBeNull();
   });
 
   it("shows no mark where nothing can join the activity", () => {
