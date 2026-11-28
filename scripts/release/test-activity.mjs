@@ -19,7 +19,8 @@ try {
   await page.goto(origin);
   const launcher = `document.querySelector('[aria-label="Add a server and more"]')`;
   const activities = `document.querySelector('.srv-menu:not([hidden]) button[aria-label="Solo activities"]')`;
-  const start = '[...document.querySelectorAll(".act-card")].find(card => card.querySelector(".act-card-name")?.textContent === "Release check")';
+  // A card is a frame around its button, which lies over the whole card.
+  const start = '[...document.querySelectorAll(".act-card")].find(card => card.querySelector(".act-card-name")?.textContent === "Release check")?.querySelector(".act-card-main")';
   for (const selector of [launcher, activities]) {
     await page.waitFor(selector);
     await page.eval(selector + ".click()");
