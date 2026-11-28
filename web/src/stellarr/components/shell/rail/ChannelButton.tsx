@@ -28,7 +28,8 @@ export interface ChannelButtonProps {
   /**
    * Voice only: the activity that runs on the channel, its icon at the end of
    * the row. Its words say who is inside and what a press does; the press
-   * joins it, or goes back to it for someone already inside.
+   * joins it, or goes back to it for someone already inside. A full one is
+   * only a mark, with nothing to press.
    */
   activity?: ChannelActivity;
   onSelect: () => void;
@@ -48,7 +49,8 @@ export interface ChannelActivity {
   name: string;
   icon: string | null;
   label: string;
-  onPress: () => void;
+  /** Null where a press could not seat you: the activity is full. */
+  onPress: (() => void) | null;
 }
 
 const MAX_UNREAD_SHOWN = 99;
@@ -152,7 +154,11 @@ export const ChannelButton = memo(function ChannelButton({
           <Icon name="caret" size={10} />
         </button>
       ) : null}
-      {activity === undefined ? null : (
+      {activity === undefined ? null : activity.onPress === null ? (
+        <span className="ch-act" role="img" aria-label={activity.label} title={activity.label}>
+          <ActivityIcon install={activity.install} name={activity.name} icon={activity.icon} size={18} />
+        </span>
+      ) : (
         <button
           type="button"
           className="ch-act"

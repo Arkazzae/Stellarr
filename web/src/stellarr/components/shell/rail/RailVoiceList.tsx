@@ -79,13 +79,21 @@ const VoiceChannelNode = memo(function VoiceChannelNode({
   const mark = useMemo<ChannelActivity | undefined>(() => {
     if (activity === undefined || onJoinActivity === undefined) return undefined;
     const inside = activity.participants.length;
-    const full = activity.seats != null && inside >= activity.seats;
-    const label = activity.participants.includes(selfId)
+    const mine = activity.participants.includes(selfId);
+    // A press on a full one would seat you in the call and then fail at the activity.
+    const full = !mine && activity.seats != null && inside >= activity.seats;
+    const label = mine
       ? t("activities.markInside", { name: activity.name })
       : full
         ? t("activities.markFull", { name: activity.name, count: inside })
         : t("activities.markJoin", { name: activity.name, count: inside });
-    return { install: activity.install, name: activity.name, icon: activity.icon, label, onPress: () => onJoinActivity(id) };
+    return {
+      install: activity.install,
+      name: activity.name,
+      icon: activity.icon,
+      label,
+      onPress: full ? null : () => onJoinActivity(id),
+    };
   }, [activity, onJoinActivity, selfId, id, t]);
   const openSettings = useMemo(
     () => (onOpenSettings === undefined ? undefined : () => onOpenSettings(id)),

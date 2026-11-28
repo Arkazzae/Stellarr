@@ -202,7 +202,8 @@
     display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
     transition:background var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
   }
-  .ch-act:hover{background:var(--surface-pop);box-shadow:0 0 0 2px var(--accent)}
+  button.ch-act:hover{background:var(--surface-pop);box-shadow:0 0 0 2px var(--accent)}
+  span.ch-act{cursor:default}
   .ch-act:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .channel.active{background:var(--surface-base);color:var(--text)}
   .channel.active .glyph,
