@@ -22,6 +22,7 @@ import { VoiceProvider } from "@/state/VoiceProvider";
 
 import { ActivityHost } from "./ActivityHost";
 import { ActivityPicker } from "./ActivityPicker";
+import { ActivityWindow } from "./ActivityWindow";
 import { AppAppearance } from "./AppAppearance";
 import { ClientSettingsSync } from "./ClientSettingsSync";
 import { DmCallChatContainer } from "./DmCallChatContainer";
@@ -157,6 +158,9 @@ function Shell({ entry, onEntryHandled }: LaunchProps) {
       {/* The running activities' frames: outside the rooms, so going
           elsewhere hides a frame instead of unloading it, and laid over the
           place the open view keeps for it. */}
+      {/* Your own activity, as a window over the app until it is minimised
+          or enlarged into the room. */}
+      {personal !== null && ui.activityWindowOpen && !ui.activityOpen ? <ActivityWindow /> : null}
       <ActivityHost />
       {ended?.place === PERSONAL && (
         <p className="act-personal-ended" role="status">{t("activities.ended", { name: ended.name })}</p>

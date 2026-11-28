@@ -286,6 +286,11 @@
       margin-right: 0;
     }
 
+    .ch-act {
+      width: 40px;
+      height: 40px;
+    }
+
     .channel:has(.ch-cog) .ch-unread,
     .channel:has(.ch-cog) .count {
       display: none;

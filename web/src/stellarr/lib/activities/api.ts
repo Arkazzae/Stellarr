@@ -20,6 +20,16 @@ export type { DeviceClass };
 /** What kind of device this is, as an activity's manifest names devices. */
 export const deviceClass: () => DeviceClass = detectDevice;
 
+/** What a manifest may say an activity is; the picker groups by it, in this order. */
+export const ACTIVITY_CATEGORIES = ["games", "party", "drawing", "media", "quiz", "tools"] as const;
+export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
+
+/** Who made an activity, as its manifest names them. */
+export interface ActivityAuthor {
+  name: string;
+  url: string | null;
+}
+
 /** One installed activity this place may run. */
 export interface ActivityEntry {
   install: string;
@@ -33,6 +43,13 @@ export interface ActivityEntry {
   supported: boolean;
   devices: string[] | null;
   seats: number | null;
+  /** How many it takes; with `seats`, the card's player count. */
+  minPlayers: number | null;
+  /** What it is, main one first; empty when the manifest does not say. */
+  categories: ActivityCategory[];
+  author: ActivityAuthor | null;
+  /** Whether it also runs on your own, in a window. */
+  solo: boolean;
   /** Manifest permissions, such as `media.cameraTile`. */
   permissions: string[];
 }
@@ -147,8 +164,18 @@ async function post(place: string, action: string, input: object | undefined, si
 
 const text = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 const nullableText = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+/** A head count as the manifest gives one: a whole number from one up. */
 const count = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+
+const isCategory = (value: string): value is ActivityCategory =>
+  (ACTIVITY_CATEGORIES as readonly string[]).includes(value);
+
+function parseAuthor(value: unknown): ActivityAuthor | null {
+  if (!isRecord(value) || typeof value["name"] !== "string" || value["name"].trim() === "") return null;
+  const url = nullableText(value["url"]);
+  return { name: value["name"], url: url !== null && url.startsWith("https://") ? url : null };
+}
 
 function parseEntry(value: unknown): ActivityEntry | null {
   if (!isRecord(value) || typeof value["install"] !== "string" || typeof value["name"] !== "string") return null;
@@ -165,6 +192,10 @@ function parseEntry(value: unknown): ActivityEntry | null {
     supported: value["supported"] !== false,
     devices: Array.isArray(devices) ? stringArray(devices) : null,
     seats: count(value["seats"]),
+    minPlayers: count(value["minPlayers"]),
+    categories: stringArray(value["categories"]).filter(isCategory),
+    author: parseAuthor(value["author"]),
+    solo: value["solo"] === true,
     permissions: stringArray(value["permissions"]),
   };
 }

@@ -194,6 +194,16 @@
   .ch-threads-toggle[aria-expanded="false"]{transform:rotate(-90deg)}
   .ch-threads-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .ch-threads-toggle + .ch-cog{margin-left:0}
+  /* What runs on a voice channel: its icon at the end of the row, one for the
+     channel rather than one beside each person inside. Always shown; the
+     pointer rings it, and a press joins it. */
+  .ch-act{
+    flex:none;width:24px;height:24px;margin-right:2px;border-radius:7px;
+    display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+    transition:background var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+  }
+  .ch-act:hover{background:var(--surface-pop);box-shadow:0 0 0 2px var(--accent)}
+  .ch-act:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .channel.active{background:var(--surface-base);color:var(--text)}
   .channel.active .glyph,
   .channel.active .count,
@@ -462,6 +472,29 @@
   }
   .ds-link:hover{background:var(--surface-overlay)}
   .ds-arrow{flex:none;color:var(--accent-text)}
+  /* Your own activity, above the call's dock: the row is the way to it, and
+     the quiet cross beside it, shown on the pointer or the focus, closes it. */
+  .rail-activity{
+    border-top:1px solid var(--line-subtle);padding:8px var(--rail-dock-gutter);flex:none;
+    display:flex;align-items:center;gap:4px;
+  }
+  .rail-activity-main{
+    flex:1;min-width:0;display:flex;align-items:center;gap:8px;cursor:pointer;
+    margin:-2px 0 -2px -6px;padding:6px;border-radius:10px;color:inherit;text-align:left;
+    transition:background var(--dur-fast) var(--ease-standard);
+  }
+  .rail-activity-main:hover{background:var(--surface-overlay)}
+  .rail-activity-main:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .rail-activity-close{
+    width:28px;height:28px;flex:none;border-radius:var(--radius-sm);
+    display:inline-flex;align-items:center;justify-content:center;
+    color:var(--text-faint);cursor:pointer;opacity:0;
+    transition:opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+  }
+  .rail-activity:hover .rail-activity-close, .rail-activity:focus-within .rail-activity-close{opacity:1}
+  .rail-activity-close:hover{background:var(--surface-overlay);color:var(--text)}
+  .rail-activity-close:focus-visible{opacity:1;outline:2px solid var(--accent);outline-offset:-2px}
+  @media (hover: none){ .rail-activity-close{opacity:1} }
   /* Hanging up stands on the website's edge: the call bar's own red face on
      a darker red edge, the one button in the dock that ends something. */
   .dock-hang{

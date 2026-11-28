@@ -1,15 +1,19 @@
 import { memo, useSyncExternalStore } from "react";
 
+import { Icon } from "@stellarr/icons";
 import { AccountRow } from "@/components/account/AccountRow";
+import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import { VoiceDock } from "@/components/voice/VoiceDock";
 import type { PersonVM } from "@/components/view-models";
 import { initials } from "@/lib/format/format";
 import { TALK_ACTION } from "@/lib/keybinds/keybinds";
 import {
   useAccount,
+  useActivities,
   useEmoji,
   useFriends,
   useKeybinds,
+  useLanguage,
   usePorts,
   useSession,
   useUi,
@@ -32,9 +36,63 @@ const UNKNOWN_SELF: PersonVM = {
  * two rails would drift apart the first time one of them was edited alone.
  */
 export const RailVoiceDock = memo(function RailVoiceDock() {
+  return (
+    <>
+      <RailActivityDock />
+      <RailCallDock />
+    </>
+  );
+});
+
+/**
+ * Your own activity, while it runs: where it is (in its window, enlarged in
+ * the room, or out of sight) and, the whole row, the way to it. A press shows
+ * the window, or minimises it while it shows; the cross beside closes it.
+ */
+const RailActivityDock = memo(function RailActivityDock() {
+  const ui = useUi();
+  const { personal, leave } = useActivities();
+  const { t } = useLanguage();
+  if (personal === null) return null;
+  const name = personal.title;
+  const windowed = ui.activityWindowOpen && !ui.activityOpen;
+  const where = ui.activityOpen
+    ? t("activities.dock.enlarged")
+    : windowed
+      ? t("activities.dock.window")
+      : t("activities.dock.background");
+  const action = windowed ? t("activities.dock.minimize", { name }) : t("activities.dock.show", { name });
+
+  return (
+    <div className="rail-activity">
+      <button
+        type="button"
+        className="rail-activity-main"
+        title={action}
+        onClick={windowed ? ui.hideActivityWindow : ui.showActivityWindow}
+      >
+        <ActivityIcon install={personal.install} name={name} icon={personal.icon} size={22} />
+        <span className="ds-name">{name}</span>
+        <span className="ds-time">{where}</span>
+      </button>
+      <button
+        type="button"
+        className="rail-activity-close"
+        aria-label={t("activities.closeNamed", { name })}
+        title={t("activities.closeNamed", { name })}
+        onClick={() => leave("personal")}
+      >
+        <Icon name="x" size={14} />
+      </button>
+    </div>
+  );
+});
+
+const RailCallDock = memo(function RailCallDock() {
   const ui = useUi();
   // The dock's own slice of the call: a ring that flips in it renders nothing here.
   const voice = useVoiceCall();
+  const { voice: session } = useActivities();
   const { ringing } = useFriends();
   const { bindings } = useKeybinds();
   const { voiceSettings, soundboard } = usePorts();
@@ -47,6 +105,9 @@ export const RailVoiceDock = memo(function RailVoiceDock() {
   // The call's own view is on screen, with its bar: a channel's stage, or the
   // conversation whose call this is.
   const callViewOpen = (!ui.activityOpen && ui.space === "server" && ui.roomView === "voice") || ui.inConversationCall;
+  // The call's activity you are inside goes on while its view is away.
+  const activity =
+    session !== null && voice.call !== null && session.place === voice.call.channelId ? { name: session.title } : null;
 
   return (
     <VoiceDock
@@ -76,6 +137,7 @@ export const RailVoiceDock = memo(function RailVoiceDock() {
       // A private call has no soundboard, so the dock offers none.
       onPlaySound={voice.privateCall ? undefined : voice.playSound}
       onReturnToChannel={ui.returnToChannel}
+      activity={activity}
     />
   );
 });

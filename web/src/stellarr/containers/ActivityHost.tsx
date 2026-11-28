@@ -79,6 +79,12 @@ interface Consent {
 }
 
 /**
+ * What a slot dispatches when it moves without changing its size, as a
+ * window dragged by its title bar does: nothing the panel watches sees that.
+ */
+export const SLOT_MOVED = "slotmove";
+
+/**
  * Keeps `node` over `target`, wherever the layout moves it, and says whether
  * it is parked: while there is no target or the target has no size, a view
  * that is not showing. The panel is never moved in the document, since a
@@ -118,6 +124,7 @@ function cover(
   const observer = new ResizeObserver(schedule);
   observer.observe(target);
   observer.observe(document.body);
+  target.addEventListener(SLOT_MOVED, schedule);
   window.addEventListener("resize", schedule);
   document.addEventListener("scroll", schedule, true);
   document.addEventListener("transitionend", schedule, true);
@@ -125,6 +132,7 @@ function cover(
   return () => {
     cancelAnimationFrame(frame);
     observer.disconnect();
+    target.removeEventListener(SLOT_MOVED, schedule);
     window.removeEventListener("resize", schedule);
     document.removeEventListener("scroll", schedule, true);
     document.removeEventListener("transitionend", schedule, true);
@@ -171,7 +179,7 @@ interface PanelProps {
 export function ActivityPanel({ slot, session, target }: PanelProps) {
   const { t } = useLanguage();
   const activities = useActivities();
-  const { leave, lose, openPicker, end, bars } = activities;
+  const { leave, lose, openPicker, end, bars, windowBar } = activities;
   const ui = useUi();
   const call = useVoiceCall();
   const { cloneLocalCamera } = useVoiceLive();
@@ -416,7 +424,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
   const hostName = summary === null || hosting ? "" : nameOf(summary.host);
   const successorName = successor === null ? "" : nameOf(successor);
   let line: string;
-  if (!voice) line = t("activities.onlyYou");
+  if (!voice) line = t("activities.soloPill");
   else if (summary === null) line = "";
   else if (hosting) line = t("activities.insideHostYou", { count: summary.participants.length });
   else if (hostName !== "") line = t("activities.insideHost", { count: summary.participants.length, name: hostName });
@@ -680,6 +688,19 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
         </>
       );
     }
+    // In its window the controls go into the window's title bar, which has
+    // its own ways to shrink, enlarge and close it.
+    if (!voice && windowBar !== null) {
+      return createPortal(
+        <>
+          {tools}
+          <button type="button" className="vc-plain" aria-label={fullscreenTitle} title={fullscreenTitle} onClick={toggleFullscreen}>
+            <Icon name="expand" size={16} />
+          </button>
+        </>,
+        windowBar,
+      );
+    }
     return (
       <footer className="act-foot">
         {voice ? null : (
@@ -697,6 +718,17 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
         {tools}
         <span className="act-foot-end">
           {attribution}
+          {voice ? null : (
+            <button
+              type="button"
+              className="vc-plain"
+              aria-label={t("activities.window.restore")}
+              title={t("activities.window.restore")}
+              onClick={ui.showActivityWindow}
+            >
+              <Icon name="restore" size={18} />
+            </button>
+          )}
           <button type="button" className="vc-plain" aria-label={fullscreenTitle} title={fullscreenTitle} onClick={toggleFullscreen}>
             <Icon name="expand" size={18} />
           </button>

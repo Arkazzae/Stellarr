@@ -69,6 +69,8 @@ export interface RailProps {
   canManageServer?: boolean;
   onSelectTextChannel: (id: string) => void;
   onJoinVoiceChannel: (id: string) => void;
+  /** Joins the activity that runs on a voice channel, or goes back to it. */
+  onJoinActivity?: (id: string) => void;
   onEditServer: () => void;
   onInvite: () => void;
   /** A channel dropped in the rail; every channel outside its group keeps its position. */
@@ -163,6 +165,7 @@ export function Rail({
   canManageServer = false,
   onSelectTextChannel,
   onJoinVoiceChannel,
+  onJoinActivity,
   onEditServer,
   onInvite,
   onMoveChannel,
@@ -230,6 +233,7 @@ export function Rail({
   );
   const selectText = useStableHandler(onSelectTextChannel);
   const joinVoice = useStableHandler(onJoinVoiceChannel);
+  const joinActivity = useStableHandler(onJoinActivity);
   const openThread = useStableHandler(onOpenThread);
   const openSettings = useStableHandler(canManageChannels ? onOpenChannelSettings : undefined);
   const toggleThreads = useCallback(
@@ -325,6 +329,7 @@ export function Rail({
       selfId={selfId}
       movingUserId={move.movingUserId}
       onJoin={joinVoice}
+      onJoinActivity={joinActivity}
       onOpenSettings={openSettings}
       menuFor={raiseChannelMenu}
       personMenuFor={raisePersonMenu}

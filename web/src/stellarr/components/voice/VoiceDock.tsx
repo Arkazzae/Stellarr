@@ -87,6 +87,11 @@ export interface VoiceDockProps {
   onPlaySound?: (soundId: string) => void;
   /** Clicking the status while your screen is out jumps back to the channel. */
   onReturnToChannel: () => void;
+  /**
+   * The call's activity you are inside, while the call's view is away: the
+   * status then names it and leads back to it.
+   */
+  activity?: { name: string } | null;
 }
 
 interface DockToggleProps {
@@ -296,7 +301,7 @@ function DockFaces({ people, faded }: { people: readonly PersonVM[]; faded: bool
 }
 
 function LiveDock(props: LiveDockProps) {
-  const { call, others = NO_ONE, ringing = false, collapsed = false, onLeave, onReturnToChannel } = props;
+  const { call, others = NO_ONE, ringing = false, collapsed = false, activity = null, onLeave, onReturnToChannel } = props;
   const { t } = useLanguage();
 
   const status =
@@ -312,9 +317,10 @@ function LiveDock(props: LiveDockProps) {
           latency: Math.round(call.latencyMs),
         });
 
-  // Your screen is out, so the status is a way back to it, unless the call's
-  // view is already where you are.
-  const live = call.headline === "screen" && !collapsed;
+  // Your screen is out, or the call's activity goes on out of view, so the
+  // status is a way back to it, unless the call's view is already where you are.
+  const away = activity !== null && !collapsed;
+  const live = (call.headline === "screen" || away) && !collapsed;
   // While the call is not up, the faces step back with it.
   const faded = status !== null && status.tone !== "acc";
 
@@ -322,7 +328,9 @@ function LiveDock(props: LiveDockProps) {
     <>
       <DockFaces people={others} faded={faded} />
       <span className="ds-name">{call.channelName}</span>
-      {status === null ? (
+      {away && status === null ? (
+        <span className="ds-time acc">{t("activities.inBackground", { name: activity.name })}</span>
+      ) : status === null ? (
         <span className="ds-time" title={describesQuality ? qualityDetail : undefined}>
           <CallClock since={call.startedAt} />
         </span>
@@ -347,7 +355,7 @@ function LiveDock(props: LiveDockProps) {
             className="ds-link"
             role="button"
             tabIndex={0}
-            title={t("shell.returnToChannel")}
+            title={away ? t("activities.returnTo", { name: activity.name }) : t("shell.returnToChannel")}
             onClick={onReturnToChannel}
             onKeyDown={returnOnKey}
           >

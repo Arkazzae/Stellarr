@@ -72,6 +72,80 @@ describe("RailVoiceDock", () => {
   });
 });
 
+describe("RailVoiceDock with your own activity", () => {
+  const board = {
+    place: "personal",
+    install: "board",
+    access: "lease",
+    src: "https://board.example/",
+    title: "Whiteboard",
+    icon: null,
+    permissions: [],
+    embedHosts: [],
+  };
+  const entry = () => screen.getByRole("button", { name: /^Whiteboard/ });
+
+  it("shows nothing while none runs", () => {
+    render(<RailVoiceDock />);
+
+    expect(screen.queryByRole("button", { name: /Whiteboard/ })).toBeNull();
+  });
+
+  it.each([
+    [{ activityWindowOpen: true, activityOpen: false }, "W oknie", "Zminimalizuj Whiteboard", "hideActivityWindow"],
+    [{ activityWindowOpen: false, activityOpen: false }, "W tle", "Wróć do Whiteboard", "showActivityWindow"],
+    [{ activityWindowOpen: false, activityOpen: true }, "Powiększona", "Wróć do Whiteboard", "showActivityWindow"],
+  ] as const)("says where it is and is the way to it, whole (%j)", async (ui, where, action, call) => {
+    const user = userEvent.setup();
+    setStubs({ activities: { personal: board }, ui });
+    render(<RailVoiceDock />);
+
+    expect(entry()).toHaveAccessibleName(`Whiteboard${where}`);
+    expect(entry()).toHaveAccessibleDescription(action);
+    await user.click(entry());
+    expect(stubs.ui[call]).toHaveBeenCalledOnce();
+  });
+
+  it("closes it from the cross beside", async () => {
+    const user = userEvent.setup();
+    setStubs({ activities: { personal: board } });
+    render(<RailVoiceDock />);
+
+    await user.click(screen.getByRole("button", { name: "Zamknij Whiteboard" }));
+    expect(stubs.activities.leave).toHaveBeenCalledWith("personal");
+  });
+
+  it("says on the call what of it goes on out of view, and leads back to it", async () => {
+    const user = userEvent.setup();
+    const call = {
+      channelId: "c-salon",
+      channelName: "Salon",
+      startedAt: Date.now(),
+      muted: false,
+      deafened: false,
+      cameraOn: false,
+      cameraPending: false,
+      sharing: false,
+      latencyMs: 40,
+      connectionQuality: "good",
+      headline: "connected",
+    } as const;
+    const synctube = { ...board, place: "c-salon", install: "synctube", title: "SyncTube" };
+    setStubs({ voice: { call }, activities: { voice: synctube }, ui: { space: "server", roomView: "text" } });
+    const { unmount } = render(<RailVoiceDock />);
+
+    expect(screen.getByText("SyncTube w tle")).toBeInTheDocument();
+    await user.click(screen.getByTitle("Wróć do SyncTube"));
+    expect(stubs.ui.returnToChannel).toHaveBeenCalledOnce();
+    unmount();
+
+    // On another channel's activity, the call says nothing of it.
+    setStubs({ activities: { voice: { ...synctube, place: "c-other" } } });
+    render(<RailVoiceDock />);
+    expect(screen.queryByText("SyncTube w tle")).toBeNull();
+  });
+});
+
 describe("RailAccount", () => {
   it("shows the status you chose rather than the one the socket implies", () => {
     setStubs({ session: { presence: "dnd" } });

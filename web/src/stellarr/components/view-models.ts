@@ -129,6 +129,8 @@ export interface VoiceChannelActivityVM {
   icon: string | null;
   /** Who is inside, by id. */
   participants: readonly string[];
+  /** How many it holds; null for no limit. */
+  seats?: number | null;
 }
 
 /** A private thread as the rail lists it. */

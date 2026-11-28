@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, type MouseEventHandler, type RefCallback } from "react";
 
-import { ChannelButton } from "@/components/shell/rail/ChannelButton";
+import { ChannelButton, type ChannelActivity } from "@/components/shell/rail/ChannelButton";
 import type { ChannelMenuRaiser, RailSortRefs } from "@/components/shell/rail/railTypes";
 import { carries } from "@/components/shell/rail/useRailMoves";
 import { VoiceOccupantRow } from "@/components/shell/rail/VoiceOccupantRow";
@@ -16,6 +16,8 @@ export interface RailVoiceListProps {
   /** Whose move the server has not confirmed yet. */
   movingUserId: string | null;
   onJoin: (channelId: string) => void;
+  /** Joins what runs on the channel, or goes back to it from inside. */
+  onJoinActivity?: (channelId: string) => void;
   /** Already gated on who may edit; absent hides the cog. */
   onOpenSettings?: (channelId: string) => void;
   menuFor?: ChannelMenuRaiser;
@@ -37,6 +39,7 @@ interface VoiceChannelNodeProps {
   /** Whose move is unconfirmed, when they sit here; null otherwise. */
   movingUserId: string | null;
   onJoin: (channelId: string) => void;
+  onJoinActivity?: (channelId: string) => void;
   onOpenSettings?: (channelId: string) => void;
   menuFor?: ChannelMenuRaiser;
   personMenuFor?: (person: PersonVM) => MouseEventHandler<HTMLElement>;
@@ -58,6 +61,7 @@ const VoiceChannelNode = memo(function VoiceChannelNode({
   selfId,
   movingUserId,
   onJoin,
+  onJoinActivity,
   onOpenSettings,
   menuFor,
   personMenuFor,
@@ -71,6 +75,18 @@ const VoiceChannelNode = memo(function VoiceChannelNode({
   const { id, name, sectionId, activity } = channel;
   const count = channel.occupants.length;
   const select = useCallback(() => onJoin(id), [onJoin, id]);
+  // One mark for the channel, where each person inside used to carry one.
+  const mark = useMemo<ChannelActivity | undefined>(() => {
+    if (activity === undefined || onJoinActivity === undefined) return undefined;
+    const inside = activity.participants.length;
+    const full = activity.seats != null && inside >= activity.seats;
+    const label = activity.participants.includes(selfId)
+      ? t("activities.markInside", { name: activity.name })
+      : full
+        ? t("activities.markFull", { name: activity.name, count: inside })
+        : t("activities.markJoin", { name: activity.name, count: inside });
+    return { install: activity.install, name: activity.name, icon: activity.icon, label, onPress: () => onJoinActivity(id) };
+  }, [activity, onJoinActivity, selfId, id, t]);
   const openSettings = useMemo(
     () => (onOpenSettings === undefined ? undefined : () => onOpenSettings(id)),
     [onOpenSettings, id],
@@ -89,6 +105,7 @@ const VoiceChannelNode = memo(function VoiceChannelNode({
         count={count}
         countLabel={t("shell.peopleInCall", { count })}
         onOpenSettings={openSettings}
+        activity={mark}
         onSelect={select}
         onContextMenu={contextMenu}
         drag={drag}
@@ -107,7 +124,6 @@ const VoiceChannelNode = memo(function VoiceChannelNode({
             }
             menuFor={personMenuFor}
             arrives={arrives}
-            activity={activity?.participants.includes(person.id) ? activity : undefined}
           />
         ))}
       </ul>
@@ -129,6 +145,7 @@ export function RailVoiceList({
   selfId,
   movingUserId,
   onJoin,
+  onJoinActivity,
   onOpenSettings,
   menuFor,
   personMenuFor,
@@ -149,6 +166,7 @@ export function RailVoiceList({
             channel.occupants.some((person) => person.id === movingUserId) ? movingUserId : null
           }
           onJoin={onJoin}
+          onJoinActivity={onJoinActivity}
           onOpenSettings={onOpenSettings}
           menuFor={menuFor}
           personMenuFor={personMenuFor}
