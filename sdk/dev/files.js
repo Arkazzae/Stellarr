@@ -28,10 +28,13 @@ const webpMagic = Buffer.from("WEBP");
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const maximumVersionNumber = "18446744073709551615";
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const optionalFields = ["icon", "cover", "devices", "seats", "authority"];
+const optionalFields = ["icon", "cover", "devices", "seats", "authority", "author", "categories", "minPlayers"];
 const manifestFields = new Set(["protocol", "id", "name", "description", "version", "permissions", "connects",
   "launchModes", ...optionalFields]);
 const connectFields = new Set(["host", "why"]);
+const authorFields = new Set(["name", "url"]);
+/** What an activity may say it is, as the server accepts and the clients name. */
+export const categories = ["games", "party", "drawing", "media", "quiz", "tools"];
 
 function portablePath(path) {
   return typeof path === "string" && path && path.isWellFormed() && Buffer.byteLength(path) <= 512 &&
@@ -84,6 +87,14 @@ function hostname(host) {
       !label.startsWith("-") && !label.endsWith("-") && !/[^a-z0-9-]/.test(label));
 }
 
+/** An author's page: `https://`, a host as `connects` names one, and printable ASCII after it. */
+function authorUrl(url) {
+  if (typeof url !== "string" || Buffer.byteLength(url) > 2048 || !url.startsWith("https://")) return false;
+  const rest = url.slice("https://".length);
+  const end = rest.search(/[/?#]/);
+  return hostname(end === -1 ? rest : rest.slice(0, end)) && /^[\x21-\x7e]*$/.test(rest);
+}
+
 function semver(version) {
   const match = typeof version === "string" && versionPattern.exec(version);
   return match && match[0] === version && !match[4]?.split(".").some(part => /^0\d+$/.test(part)) &&
@@ -102,10 +113,16 @@ function checkDuplicateFields(source) {
   const manifest = new Set();
   const connects = Symbol();
   let connectsAt = -1;
+  let authorAt = -1;
+  const authors = new WeakSet();
   for (let index = 0; index < source.length; index++) {
     switch (source[index]) {
       case "{":
-        scopes.push(scopes.length === 0 ? manifest : scopes.at(-1) === connects ? new Set() : null);
+        if (index === authorAt) {
+          const author = new Set();
+          authors.add(author);
+          scopes.push(author);
+        } else scopes.push(scopes.length === 0 ? manifest : scopes.at(-1) === connects ? new Set() : null);
         break;
       case "[":
         scopes.push(index === connectsAt ? connects : null);
@@ -122,11 +139,13 @@ function checkDuplicateFields(source) {
         const colon = afterWhitespace(source, index + 1);
         if (source[colon] !== ":") break;
         const key = JSON.parse(source.slice(start, index + 1));
-        const known = scope === manifest ? manifestFields : connectFields;
+        const known = scope === manifest ? manifestFields : authors.has(scope) ? authorFields : connectFields;
         if (!known.has(key)) break;
-        if (scope.has(key)) fail(400, `Duplicate manifest field: ${scope === manifest ? key : "connects." + key}.`);
+        const prefix = scope === manifest ? "" : authors.has(scope) ? "author." : "connects.";
+        if (scope.has(key)) fail(400, `Duplicate manifest field: ${prefix + key}.`);
         scope.add(key);
         if (scope === manifest && key === "connects") connectsAt = afterWhitespace(source, colon + 1);
+        if (scope === manifest && key === "author") authorAt = afterWhitespace(source, colon + 1);
         break;
       }
     }
@@ -136,12 +155,12 @@ function checkDuplicateFields(source) {
 export function manifestOf(bytes) {
   let source;
   let value;
-  const nonInteger = { protocol: new WeakSet(), seats: new WeakSet() };
+  const nonInteger = { protocol: new WeakSet(), seats: new WeakSet(), minPlayers: new WeakSet() };
   try {
     source = typeof bytes === "string" ? bytes : utf8.decode(bytes);
     value = JSON.parse(source, function (key, field, context) {
       // Rust's unsigned manifest fields accept integer JSON tokens only.
-      if ((key === "protocol" || key === "seats") && typeof field === "number" && !/^\d+$/.test(context.source))
+      if ((key === "protocol" || key === "seats" || key === "minPlayers") && typeof field === "number" && !/^\d+$/.test(context.source))
         nonInteger[key].add(this);
       return field;
     });
@@ -170,6 +189,19 @@ export function manifestOf(bytes) {
       new Set(value.launchModes).size !== value.launchModes.length ||
       value.launchModes.some(mode => !["voice", "personal"].includes(mode))))
     fail(400, "Expected launchModes to list voice, personal, or both without duplicates.");
+  if (value.categories !== undefined && (!Array.isArray(value.categories) || value.categories.length < 1 ||
+      value.categories.length > 3 || new Set(value.categories).size !== value.categories.length ||
+      value.categories.some(category => !categories.includes(category))))
+    fail(400, "Expected categories to list 1 to 3 of " + categories.join(", ") + ", without duplicates.");
+  if (value.minPlayers !== undefined && (!Number.isInteger(value.minPlayers) || nonInteger.minPlayers.has(value) ||
+      value.minPlayers < 1 || value.minPlayers > 128 || (value.seats !== undefined && value.minPlayers > value.seats)))
+    fail(400, "Expected minPlayers from 1 to 128, and no more than seats.");
+  if (value.author !== undefined) {
+    const author = value.author;
+    if (author !== null && record(author) && author.url === null) delete author.url;
+    if (!record(author) || !nonblankText(author.name, 64) || (author.url !== undefined && !authorUrl(author.url)))
+      fail(400, "Expected an author with a name of up to 64 bytes and, if it has one, an https url.");
+  }
   for (const kind of Object.keys(artworkLimits)) if (value[kind] !== undefined) artworkType(value[kind], kind);
   const connects = value.connects === undefined ? [] : value.connects;
   if (!Array.isArray(connects) || connects.length > 64 || connects.some(entry =>

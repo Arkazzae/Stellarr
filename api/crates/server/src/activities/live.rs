@@ -590,6 +590,8 @@ pub(super) async fn available(
             Some(json!({"install":entry.install,"name":current.manifest.name,"version":current.manifest.version,"running":live.is_some(),
                    "description":current.manifest.description,"artwork":artwork,
                    "supported":current.manifest.supports(&input.device),"devices":current.manifest.devices,"seats":current.manifest.seats,
+                   "minPlayers":current.manifest.min_players,"categories":current.manifest.categories,"author":current.manifest.author,
+                   "solo":current.manifest.launch_modes.contains(&LaunchMode::Personal),
                    "permissions":current.manifest.permissions}))
         }).collect();
         let running = match channel {

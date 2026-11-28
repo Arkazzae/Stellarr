@@ -1178,7 +1178,7 @@ async fn activity_profiles_refresh_and_the_frame_can_load_a_members_current_avat
 }
 
 #[tokio::test]
-async fn the_picker_names_the_owner_the_permissions_and_what_runs_only_in_voice() {
+async fn the_picker_names_the_owner_the_permissions_the_card_details_and_what_runs_only_in_voice() {
     let server = Server::start_with(ACTIVITIES).await;
     let owner = server.found("owner").await;
     let visitor = server.register("visitor").await;
@@ -1186,7 +1186,8 @@ async fn the_picker_names_the_owner_the_permissions_and_what_runs_only_in_voice(
         &server,
         INSTALL,
         &json!({"id":"personal-demo","name":"Demo","version":"1.0.0","description":"Board","protocol":1,
-            "launchModes":["personal"],"permissions":["media.microphoneLevel"]}),
+            "launchModes":["personal"],"permissions":["media.microphoneLevel"],"seats":6,"minPlayers":2,
+            "categories":["games","party"],"author":{"name":"Stellarr Activities","url":"https://example.org/labs"}}),
     );
     seed(&server, VOICE_ONLY, false);
 
@@ -1202,6 +1203,16 @@ async fn the_picker_names_the_owner_the_permissions_and_what_runs_only_in_voice(
         listed["activities"][0]["permissions"],
         json!(["media.microphoneLevel"])
     );
+    // What the picker's card shows, as the manifest says it.
+    let card = &listed["activities"][0];
+    assert_eq!(card["seats"], 6);
+    assert_eq!(card["minPlayers"], 2);
+    assert_eq!(card["categories"], json!(["games", "party"]));
+    assert_eq!(
+        card["author"],
+        json!({"name": "Stellarr Activities", "url": "https://example.org/labs"})
+    );
+    assert_eq!(card["solo"], true);
     assert_eq!(listed["voiceOnly"], json!(["Duel"]));
     assert!(listed["live"].is_null());
     assert_eq!(
