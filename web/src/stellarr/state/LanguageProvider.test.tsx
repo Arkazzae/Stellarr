@@ -77,8 +77,12 @@ describe("LanguageProvider", () => {
       </LanguageProvider>,
     );
 
-    await waitFor(() => expect(screen.getByLabelText("locale")).toHaveTextContent("en"));
-    expect(document.documentElement).toHaveAttribute("lang", "en");
+    // The page's language follows in an effect after the render that shows the
+    // stored one, so a slow run can see the text before the attribute.
+    await waitFor(() => {
+      expect(screen.getByLabelText("locale")).toHaveTextContent("en");
+      expect(document.documentElement).toHaveAttribute("lang", "en");
+    });
     expect(screen.getByLabelText("auto")).toHaveTextContent("true");
 
     await user.click(screen.getByRole("button", { name: "Target Polish" }));

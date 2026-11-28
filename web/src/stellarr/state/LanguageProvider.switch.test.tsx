@@ -101,10 +101,13 @@ describe("switching to a language whose catalog is not here yet", () => {
 
     await act(async () => release());
 
-    await waitFor(() => expect(shown("locale")).toBe("pl"));
+    // `<html lang>` follows in an effect after the render that switches the text.
+    await waitFor(() => {
+      expect(shown("locale")).toBe("pl");
+      expect(document.documentElement.lang).toBe("pl");
+    });
     expect(shown("message")).toBe("Język");
     expect(shown("switching")).toBe("null");
-    expect(document.documentElement.lang).toBe("pl");
   });
 
   it("applies the rest of a change at once", async () => {
