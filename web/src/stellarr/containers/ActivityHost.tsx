@@ -721,7 +721,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
           {voice ? null : (
             <button
               type="button"
-              className="vc-plain"
+              className="vc-plain act-restore"
               aria-label={t("activities.window.restore")}
               title={t("activities.window.restore")}
               onClick={ui.showActivityWindow}
