@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PERSONAL } from "@/lib/activities/api";
 import type { Message } from "@/ports";
 import { AppBadge } from "./AppBadge";
@@ -18,6 +18,8 @@ import { NotificationProvider } from "@/state/NotificationProvider";
 import { useActivities, useActivitySlot, useFriends, useLanguage, useUi } from "@/state/hooks";
 import { ProfileProvider } from "@/state/ProfileProvider";
 import { UiProvider } from "@/state/UiProvider";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { ACTIVITY_WINDOW_MEDIA } from "@/lib/activities/window";
 import { VoiceProvider } from "@/state/VoiceProvider";
 
 import { ActivityHost } from "./ActivityHost";
@@ -112,6 +114,13 @@ function Shell({ entry, onEntryHandled }: LaunchProps) {
   const { personal, ended } = useActivities();
   const { t } = useLanguage();
   const foreground = ui.activityOpen ? personal : null;
+  const windowed = personal !== null && ui.activityWindowOpen && !ui.activityOpen;
+  const windowsFit = useMediaQuery(ACTIVITY_WINDOW_MEDIA, true);
+  const { showActivityWindow } = ui;
+  // A screen that narrows past the window's room takes the activity into the room.
+  useEffect(() => {
+    if (windowed && !windowsFit) showActivityWindow();
+  }, [windowed, windowsFit, showActivityWindow]);
   const dm = ui.space === "dm";
   let room: ReactNode;
   let roster: ReactNode = null;
@@ -160,7 +169,7 @@ function Shell({ entry, onEntryHandled }: LaunchProps) {
           place the open view keeps for it. */}
       {/* Your own activity, as a window over the app until it is minimised
           or enlarged into the room. */}
-      {personal !== null && ui.activityWindowOpen && !ui.activityOpen ? <ActivityWindow /> : null}
+      {windowed && windowsFit ? <ActivityWindow /> : null}
       <ActivityHost />
       {ended?.place === PERSONAL && (
         <p className="act-personal-ended" role="status">{t("activities.ended", { name: ended.name })}</p>

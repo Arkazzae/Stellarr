@@ -467,6 +467,10 @@
   }
   /* While the window is carried, the frame under the pointer does not take it. */
   :root[data-window-drag] .act-panel{pointer-events:none}
+  /* Where the rail is a drawer there are no windows, so nothing goes back to one. */
+  @media (max-width: 767px){
+    .act-restore{display:none}
+  }
 
   .act-personal-ended{
     position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:60;

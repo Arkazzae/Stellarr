@@ -13,6 +13,7 @@ import { useLayer } from "@stellarr/ui/behavior";
 import type { ChannelPanelTab } from "@/components/room/panels/channelPanelModel";
 import type { FriendsTab, RoomView } from "@/components/view-models";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { activityWindowsFit } from "@/lib/activities/window";
 import type { ChannelKind } from "@/ports";
 
 import { useDirectoryContext } from "./DirectoryProvider";
@@ -573,11 +574,19 @@ export function UiProvider({ children }: { children: ReactNode }) {
   }, [closeDrawers]);
 
   const closeActivity = useCallback(() => setActivityOpen(false), []);
-  // Showing the window takes the activity out of the room, so there is one of it.
+  // Showing the window takes the activity out of the room, so there is one of
+  // it. Where the rail is a drawer, a window would cover the conversation it is
+  // there to leave in view, so the activity fills the room instead.
   const showActivityWindow = useCallback(() => {
-    setActivityWindowOpen(true);
-    setActivityOpen(false);
-  }, []);
+    if (activityWindowsFit()) {
+      setActivityWindowOpen(true);
+      setActivityOpen(false);
+      return;
+    }
+    setActivityWindowOpen(false);
+    setActivityOpen(true);
+    closeDrawers();
+  }, [closeDrawers]);
   const hideActivityWindow = useCallback(() => {
     setActivityWindowOpen(false);
     setActivityOpen(false);

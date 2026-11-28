@@ -190,6 +190,21 @@ describe("UiProvider navigation", () => {
     expect(result.current.activityOpen).toBe(false);
   });
 
+  it("shows your own activity as a window beside the rail, and in the room where the rail is a drawer", () => {
+    const wide = mountUi(DESKTOP);
+    act(() => wide.result.current.openActivity());
+    act(() => wide.result.current.showActivityWindow());
+    expect(wide.result.current).toMatchObject({ activityWindowOpen: true, activityOpen: false });
+    act(() => wide.result.current.hideActivityWindow());
+    expect(wide.result.current).toMatchObject({ activityWindowOpen: false, activityOpen: false });
+    wide.unmount();
+
+    const narrow = mountUi(390);
+    act(() => narrow.result.current.setRailOpen(true));
+    act(() => narrow.result.current.showActivityWindow());
+    expect(narrow.result.current).toMatchObject({ activityWindowOpen: false, activityOpen: true, railOpen: false });
+  });
+
   it("starts a conversation on everyone, with the search asked for until the view takes it", () => {
     const { result } = mountUi();
     act(() => result.current.openDm("dm-1"));
