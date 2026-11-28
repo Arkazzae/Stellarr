@@ -18,9 +18,11 @@ import { t } from "../../i18n";
 import { formatShortDateTime } from "../../i18n/format";
 import {
   activityApi,
+  categoryLabel,
   explain,
   formatSize,
   permissionLabel,
+  playersLabel,
   releaseTag,
   repositoryName,
   type ActivityArtwork,
@@ -192,6 +194,8 @@ function ReleaseFacts({
   const before = previous?.manifest;
   const droppedPermissions = before?.permissions.filter((name) => !manifest.permissions.includes(name)) ?? [];
   const droppedHosts = before?.connects.filter((old) => !manifest.connects.some((next) => next.host === old.host)) ?? [];
+  const players = playersLabel(manifest.minPlayers, manifest.seats);
+  const categories = manifest.categories ?? [];
 
   return (
     <>
@@ -205,6 +209,25 @@ function ReleaseFacts({
             {manifest.version}
           </span>
         </Fact>
+        {manifest.author ? (
+          <Fact label={t("activities.author")}>
+            {manifest.author.url ? (
+              <a href={manifest.author.url} target="_blank" rel="noreferrer" className={externalLink}>
+                {manifest.author.name}
+              </a>
+            ) : (
+              manifest.author.name
+            )}
+          </Fact>
+        ) : null}
+        {categories.length > 0 ? (
+          <Fact label={t("activities.categories")}>{categories.map(categoryLabel).join(", ")}</Fact>
+        ) : null}
+        {players === null ? null : (
+          <Fact label={t("activities.players")}>
+            <span className="tabular-nums">{players}</span>
+          </Fact>
+        )}
         <Fact label={t("activities.col.source")}>
           <a href={release.source} target="_blank" rel="noreferrer" className={externalLink}>
             {repositoryName(release.source)}

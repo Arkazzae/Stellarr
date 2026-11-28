@@ -198,7 +198,14 @@ function ActivityRow(props: ActivityRowProps) {
         <div className="flex items-center gap-3">
           <ActivityIcon artwork={entry.artwork} name={manifest.name} />
           <div className="min-w-0">
-            <p className="font-medium">{manifest.name}</p>
+            <p className="font-medium">
+              {manifest.name}
+              {manifest.author ? (
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  {t("activities.by", { name: manifest.author.name })}
+                </span>
+              ) : null}
+            </p>
             <p className={cx(fit.wide, "truncate text-xs text-muted-foreground")} title={manifest.description}>
               {manifest.description}
             </p>

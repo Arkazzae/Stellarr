@@ -11,6 +11,13 @@ export interface ActivityManifest {
   permissions: string[];
   /** Hosts outside the instance the activity talks to, and what for. */
   connects: { host: string; why: string }[];
+  /** Who made it; absent from manifests older than the field. */
+  author?: { name: string; url?: string | null } | null;
+  /** One to three of the picker's categories, such as `games`. */
+  categories?: string[] | null;
+  /** How many it takes, and how many it holds. */
+  minPlayers?: number | null;
+  seats?: number | null;
 }
 
 export interface ActivityArtwork {
@@ -132,6 +139,25 @@ export function permissionShort(name: string): string {
   if (name === "media.cameraTile") return t("activities.short.camera");
   if (name === "media.gifs") return t("activities.short.gifs");
   return name;
+}
+
+/** A category a manifest names, in the words the picker sorts by. */
+export function categoryLabel(name: string): string {
+  if (name === "games") return t("activities.category.games");
+  if (name === "party") return t("activities.category.party");
+  if (name === "drawing") return t("activities.category.drawing");
+  if (name === "media") return t("activities.category.media");
+  if (name === "quiz") return t("activities.category.quiz");
+  if (name === "tools") return t("activities.category.tools");
+  return name;
+}
+
+/** How many players it takes and holds; null when the manifest says neither. */
+export function playersLabel(min: number | null | undefined, max: number | null | undefined): string | null {
+  if (min != null && max != null) return min === max ? String(max) : t("activities.players.range", { min, max });
+  if (max != null) return t("activities.players.upTo", { max });
+  if (min != null) return t("activities.players.from", { min });
+  return null;
 }
 
 /** A package's size in megabytes, always to one decimal so a column of them lines up. */
