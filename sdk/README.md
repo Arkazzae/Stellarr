@@ -284,7 +284,7 @@ Players keep a small handle, the keyboard and Esc, and can refuse holds. `sessio
 
 ### 9. Large files that stay on the device (`session.assets`)
 
-*Implemented after `0.5.0`, unreleased.* The default Stellarr frame has no storage of its own, so a file the activity `fetch()`es is downloaded again on every launch. `session.assets` asks Stellarr's page for the release's own files instead: where `capabilities` includes `"assets"`, the page keeps them on the player's device and the next launch makes no request. Elsewhere the same calls fetch from the package, so you can use them everywhere. No manifest permission is needed.
+*Since `0.6.0`.* The default Stellarr frame has no storage of its own, so a file the activity `fetch()`es is downloaded again on every launch. `session.assets` asks Stellarr's page for the release's own files instead: where `capabilities` includes `"assets"`, the page keeps them on the player's device and the next launch makes no request. Elsewhere the same calls fetch from the package, so you can use them everywhere. No manifest permission is needed.
 
 ```js
 const { assets } = session;

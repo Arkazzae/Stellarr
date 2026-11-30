@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.5.0`), `/_stellarr/sdk/v1.js`, `stellarr.json`, and the `stellarr` CLI.
+Complete technical reference for `@stellarr/sdk` (`0.6.0`), `/_stellarr/sdk/v1.js`, `stellarr.json`, and the `stellarr` CLI.
 
 ---
 
@@ -83,7 +83,7 @@ Every `Observable<T>` provides `get(): T` (returns a `structuredClone` snapshot)
 
 ### Files of the release (`session.assets`)
 
-*Implemented after `0.5.0`, unreleased.* The activity's own files by package-relative path, for data that is large or used again: meshes, textures, audio, WASM, level packs. Where `capabilities` includes `"assets"`, Stellarr's page keeps them in its own storage on the player's device between sessions and hands each to the frame as a `Blob`; the frame never names an installation, a release or a URL, and the page fetches only files of the frame's own release. Anywhere else (`--dedicated-origin`, the paired preview, older instances) the same calls fetch the file from the package each time and keep nothing. Code and pages still load from relative URLs: scripts made from `blob:` URLs are refused by the frame's `script-src`.
+*Since `0.6.0`.* The activity's own files by package-relative path, for data that is large or used again: meshes, textures, audio, WASM, level packs. Where `capabilities` includes `"assets"`, Stellarr's page keeps them in its own storage on the player's device between sessions and hands each to the frame as a `Blob`; the frame never names an installation, a release or a URL, and the page fetches only files of the frame's own release. Anywhere else (`--dedicated-origin`, the paired preview, older instances) the same calls fetch the file from the package each time and keep nothing. Code and pages still load from relative URLs: scripts made from `blob:` URLs are refused by the frame's `script-src`.
 
 | API | Signature | Behavior |
 | --- | --- | --- |
