@@ -12,6 +12,7 @@ mod downlink;
 #[cfg(test)]
 mod fault;
 mod limits;
+mod red;
 mod session;
 
 use std::cmp::Reverse;
@@ -41,6 +42,7 @@ use crate::stun;
 use camera::Layer;
 use downlink::{INITIAL_ESTIMATE_BPS, Wanted};
 use limits::TrackLimit;
+use red::Red;
 use session::{
     Counter, Ingress, OutState, PendingOffer, PtCache, Published, RoomKey, Session, TrackKey,
 };
@@ -246,6 +248,9 @@ pub struct PublishedStats {
     /// What forwarding it costs a receiver now, in bits per second of RTP
     /// payload.
     pub bitrate_bps: u64,
+    /// What the older frames a voice repeats for redundancy (RED) add to
+    /// that, for a receiver given them; zero for a voice sent without.
+    pub redundancy_bps: u64,
     /// The share of its packets lost on the way from the publisher, and how
     /// unevenly they arrive, as the media server's last receiver report to
     /// the publisher said; null before the first report.
@@ -294,6 +299,9 @@ pub struct DownlinkStats {
     /// the first report.
     pub loss_fraction: Option<f32>,
     pub rtt_ms: Option<u32>,
+    /// Whether the voices it receives come with their redundancy, which it
+    /// is given only from room its pictures leave.
+    pub redundancy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -749,7 +757,15 @@ impl Core {
             .enable_bwe(Some(Bitrate::bps(INITIAL_ESTIMATE_BPS)))
             .set_stats_interval(Some(STATS_INTERVAL))
             .clear_codecs()
-            .enable_opus(true, false)
+            // RED alongside Opus, kept where the browser offers it too, as
+            // Chromium does. Descriptions go back in the browser's own codec
+            // order (`Session::describe`), so a browser that lists RED first
+            // for a section, as the web client does for its microphone,
+            // sends that voice with the previous frame repeated in every
+            // packet, and whoever receives it fills a lost packet from the
+            // next. Encrypted calls never offer it (docs/stellarr-media.md,
+            // "Redundant voice").
+            .enable_opus(true, true)
             .enable_vp9(true)
             .enable_vp8(true)
             .enable_h264(true)
@@ -1070,6 +1086,7 @@ impl Core {
                         mid,
                         kind: out.kind,
                         cost,
+                        redundancy: track.redundancy_meter.bps(now),
                     },
                     layer,
                     upgrade,
@@ -1323,6 +1340,7 @@ impl Core {
                                     "video"
                                 },
                                 bitrate_bps: t.meter.bps(now),
+                                redundancy_bps: t.redundancy_meter.bps(now),
                                 loss_fraction: t.ingress.and_then(|i| i.loss),
                                 jitter_ms: t.ingress.map(|i| i.jitter_ms),
                             })
@@ -1376,6 +1394,7 @@ impl Core {
             resumes: d.resumes,
             loss_fraction: d.loss,
             rtt_ms: d.rtt_ms,
+            redundancy: d.redundancy,
         }
     }
 
@@ -1619,6 +1638,7 @@ impl Core {
                         meter: Default::default(),
                         layered,
                         thumbnail_meter: Default::default(),
+                        redundancy_meter: Default::default(),
                         limit: TrackLimit::new(kind),
                         ingress: None,
                     });
@@ -2463,21 +2483,38 @@ impl Core {
         if track.layered && layer.is_none() {
             return;
         }
-        if layer == Some(Layer::Thumbnail) {
-            track.thumbnail_meter.record(now, packet.payload.len());
-        } else {
-            track.meter.record(now, packet.payload.len());
-        }
-        let kind = track.kind;
+        // A voice sent with redundancy arrives on the RED payload type that
+        // str0m folds onto Opus; in RTP mode it is handed over as it came.
+        let pt = packet.header.payload_type;
         let Some(params) = publisher
             .rtc
             .codec_config()
             .iter()
-            .find(|p| p.pt() == packet.header.payload_type)
+            .find(|p| p.pt() == pt || p.red() == Some(pt))
             .copied()
         else {
             return;
         };
+        let red = if params.red() == Some(pt) {
+            // No browser sends a RED payload that does not add up; one that
+            // does not is no use to any receiver.
+            let Some(red) = Red::parse(&packet.payload, *params.pt()) else {
+                return;
+            };
+            Some(red)
+        } else {
+            None
+        };
+        let len = packet.payload.len();
+        if layer == Some(Layer::Thumbnail) {
+            track.thumbnail_meter.record(now, len);
+        } else if let Some(red) = red {
+            track.meter.record(now, len - red.overhead());
+            track.redundancy_meter.record(now, red.overhead());
+        } else {
+            track.meter.record(now, len);
+        }
+        let kind = track.kind;
         let generation_in = publisher.generation;
         let room = publisher.room;
         let source = TrackKey { session: from, mid };
@@ -2514,6 +2551,7 @@ impl Core {
                 source,
                 kind,
                 params,
+                red.as_ref(),
                 generation_in,
                 layer,
                 keyframe,
@@ -2644,6 +2682,8 @@ fn mid_for_ssrc(s: &mut Session, packet: &RtpPacket) -> (Option<(Mid, Option<Lay
 
 /// Writes one forwarded packet to one receiving session. Returns whether it
 /// was the first packet of a video section, which then needs a keyframe.
+/// `red` is where the frames lie when the packet is a voice sent with
+/// redundancy.
 #[allow(clippy::too_many_arguments)]
 fn forward_to(
     ctx: &mut Ctx,
@@ -2651,6 +2691,7 @@ fn forward_to(
     source: TrackKey,
     kind: MediaKind,
     params: PayloadParams,
+    red: Option<&Red>,
     generation_in: u64,
     layer: Option<Layer>,
     keyframe: bool,
@@ -2686,36 +2727,56 @@ fn forward_to(
             return request;
         }
     }
-    let pt = match out.pt_cache {
+    let (pt, red_pt) = match out.pt_cache {
         Some(c)
             if c.pt_in == params.pt()
                 && c.generation_in == generation_in
                 && c.generation_out == s.generation =>
         {
-            c.pt_out
+            (c.pt_out, c.red_out)
         }
         _ => {
             // The payload type is chosen by matching codec parameters, never
             // by copying the number: two browsers may number one codec
             // differently.
-            let pt_out = s
+            let matched = s
                 .rtc
                 .codec_config()
                 .match_params(params)
-                .map(|p| p.pt())
-                .filter(|pt| media.remote_pts().contains(pt));
+                .filter(|p| media.remote_pts().contains(&p.pt()));
+            let pt_out = matched.map(|p| p.pt());
+            // str0m keeps RED only when the receiver offered it too.
+            let red_out = matched.and_then(|p| p.red());
             out.pt_cache = Some(PtCache {
                 pt_in: params.pt(),
                 generation_in,
                 generation_out: s.generation,
                 pt_out,
+                red_out,
             });
-            pt_out
+            (pt_out, red_out)
         }
     };
     // The receiving browser did not negotiate this codec.
     let Some(pt) = pt else {
         return false;
+    };
+
+    // A voice sent with redundancy goes on as it came to a receiver that
+    // has RED and room for it, labelled with the receiver's own number for
+    // Opus; any other receiver is given its newest frames as plain Opus.
+    let (pt, payload) = match (red, red_pt.filter(|_| s.downlink.redundancy)) {
+        (None, _) => (pt, packet.payload.clone()),
+        (Some(_), Some(red_pt)) if pt == params.pt() => (red_pt, packet.payload.clone()),
+        (Some(red), Some(red_pt)) => (red_pt, red.relabelled(&packet.payload, *pt).into()),
+        (Some(red), None) => {
+            let primary = red.primary(&packet.payload);
+            // Nothing to play: a gap in the numbers says as much.
+            if primary.is_empty() {
+                return false;
+            }
+            (pt, primary.to_vec().into())
+        }
     };
 
     let Some((seq, ts)) =
@@ -2737,7 +2798,8 @@ fn forward_to(
         video_orientation: incoming.video_orientation,
         ..Default::default()
     };
-    let write = RtpWrite::new(pt, seq.into(), ts, packet.timestamp, packet.payload.clone())
+    let len = payload.len();
+    let write = RtpWrite::new(pt, seq.into(), ts, packet.timestamp, payload)
         .marker(packet.header.marker)
         .ext_vals(ext_vals)
         .nackable(kind == MediaKind::Video);
@@ -2765,7 +2827,7 @@ fn forward_to(
             return false;
         }
     }
-    s.egress.count(packet.payload.len());
+    s.egress.count(len);
 
     // A written packet waits in str0m's send queue until time moves, so the
     // write is drained and then followed by the current time.

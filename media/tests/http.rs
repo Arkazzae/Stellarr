@@ -805,6 +805,7 @@ async fn reset_and_stats_report_what_the_contract_says() {
             "resumes": 0,
             "lossFraction": null,
             "rttMs": null,
+            "redundancy": true,
         })
     );
     // Each published track, with nothing said of its way in before a report.
@@ -814,6 +815,7 @@ async fn reset_and_stats_report_what_the_contract_says() {
         assert!(track["mid"].is_string());
         assert!(track["kind"] == "audio" || track["kind"] == "video");
         assert_eq!(track["bitrateBps"], 0);
+        assert_eq!(track["redundancyBps"], 0);
         assert!(track["lossFraction"].is_null());
         assert!(track["jitterMs"].is_null());
     }

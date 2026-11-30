@@ -103,10 +103,14 @@ pub(crate) struct Published {
     /// names none.
     pub stream_id: String,
     pub keyframe: KeyframeGate,
-    /// What forwarding the track costs a receiver.
+    /// What forwarding the track costs a receiver. Of a voice sent with
+    /// redundancy, only its newest frames: the older ones it repeats are
+    /// counted apart, since a receiver is given them only while there is
+    /// room.
     pub meter: RateMeter,
     pub layered: bool,
     pub thumbnail_meter: RateMeter,
+    pub redundancy_meter: RateMeter,
     /// What the publisher may send on the track.
     pub limit: TrackLimit,
     /// What the publisher's link did to the track on its way in, from the
@@ -143,6 +147,8 @@ pub(crate) struct PtCache {
     pub generation_in: u64,
     pub generation_out: u64,
     pub pt_out: Option<str0m::media::Pt>,
+    /// The receiver's RED payload type for that codec, when it has one.
+    pub red_out: Option<str0m::media::Pt>,
 }
 
 /// A send-only section that forwards one track of another session.

@@ -182,6 +182,9 @@ pub(crate) struct Wanted {
     pub kind: MediaKind,
     /// The track's recent bitrate.
     pub cost: u64,
+    /// What the older frames a voice repeats add to `cost` when the receiver
+    /// is given them; zero for a picture or a voice sent without.
+    pub redundancy: u64,
 }
 
 /// How one picture of one receiver stands with its hysteresis.
@@ -281,6 +284,9 @@ pub(crate) struct Downlink {
     /// round trip. For the stats only.
     pub loss: Option<f32>,
     pub rtt_ms: Option<u32>,
+    /// Whether the voices it receives are sent with the older frames they
+    /// repeat, or with their newest frames alone.
+    pub redundancy: bool,
 }
 
 impl Default for Downlink {
@@ -306,6 +312,7 @@ impl Default for Downlink {
             resumes: 0,
             loss: None,
             rtt_ms: None,
+            redundancy: true,
         }
     }
 }
@@ -367,7 +374,8 @@ impl Downlink {
         }
         wanted.iter().any(|w| {
             let before = self.costs.get(&w.mid).copied().unwrap_or(0);
-            let (low, high) = (before.min(w.cost) as f64, before.max(w.cost) as f64);
+            let now = w.cost + w.redundancy;
+            let (low, high) = (before.min(now) as f64, before.max(now) as f64);
             high > low * (1.0 + COST_CHANGE) && high - low > 8_000.0
         })
     }
@@ -389,7 +397,10 @@ impl Downlink {
         {
             self.measured = true;
         }
-        self.costs = wanted.iter().map(|w| (w.mid, w.cost)).collect();
+        self.costs = wanted
+            .iter()
+            .map(|w| (w.mid, w.cost + w.redundancy))
+            .collect();
         // The lower of the two lets a picture come back only on room that
         // has lasted; the smoothed one keeps a picture through a passing dip.
         let estimates = self.estimate().map(|low| {
@@ -518,7 +529,34 @@ impl Downlink {
             }
         }
 
-        let desired = used + next_held.map_or(0, |(_, cost)| cost);
+        // The voices' redundancy comes from what the pictures leave: it keeps
+        // a voice whole through loss, but the pictures the receiver asked for
+        // come first. It stays while it fits as a sent picture does and
+        // comes back only with headroom, so it does not come and go with
+        // every estimate. Dropping it costs nothing but the protection: the
+        // newest frames go on as plain Opus.
+        let pictures = used;
+        let redundancy: u64 = wanted.iter().map(|w| w.redundancy).sum();
+        self.redundancy = match estimates {
+            None => true,
+            Some((low, _, _)) => {
+                let need = (used + redundancy) as f64;
+                if self.redundancy {
+                    need <= low * KEEP_TOLERANCE
+                } else {
+                    need <= low * HEADROOM
+                }
+            }
+        };
+        if self.redundancy {
+            used += redundancy;
+        }
+
+        // A held picture that comes back takes the room of the redundancy.
+        let desired = match next_held {
+            Some((_, cost)) => used.max(pictures + cost),
+            None => used,
+        };
         let low = estimates.map_or(0.0, |(low, _, _)| low);
         let in_reach = desired as f64 <= low * PAD_REACH;
         let pad = self.pad(now, next_held.map(|(mid, _)| mid), in_reach, low);
@@ -629,6 +667,15 @@ mod tests {
             mid: mid.into(),
             kind: MediaKind::Audio,
             cost: kbps * KBPS,
+            redundancy: 0,
+        }
+    }
+
+    /// A voice sent with redundancy that repeats `repeated` of it.
+    fn redundant_audio(mid: &str, kbps: u64, repeated: u64) -> Wanted {
+        Wanted {
+            redundancy: repeated * KBPS,
+            ..audio(mid, kbps)
         }
     }
 
@@ -637,6 +684,7 @@ mod tests {
             mid: mid.into(),
             kind: MediaKind::Video,
             cost: kbps * KBPS,
+            redundancy: 0,
         }
     }
 
@@ -1021,5 +1069,60 @@ mod tests {
         assert!(!d.needs_allocation(&[audio("a", 66), video("cam", 900)]));
         assert!(d.needs_allocation(&[audio("a", 64), video("cam", 1_000)]));
         assert!(d.needs_allocation(&[audio("a", 64)]));
+        // So does a voice that starts repeating itself.
+        assert!(d.needs_allocation(&[redundant_audio("a", 64, 64), video("cam", 800)]));
+    }
+
+    #[test]
+    fn redundancy_is_given_from_the_room_the_pictures_leave() {
+        let now = Instant::now();
+        // Before the estimate counts, it goes with everything else.
+        let mut d = Downlink::default();
+        d.allocate(now, &[redundant_audio("a", 128, 128), video("v", 5_000)]);
+        assert!(d.redundancy);
+
+        // A share's low layer and the voice fit 650 kbit/s, and the voice's
+        // repetition does not on top: the picture comes first.
+        let mut d = measured(650);
+        let wanted = [redundant_audio("a", 128, 128), video("share", 500)];
+        d.allocate(now, &wanted);
+        assert!(d.held.is_empty());
+        assert!(!d.redundancy);
+        assert_eq!(d.allocation.forwarded, 628 * KBPS);
+
+        // With room for both, it comes back only with headroom: 756 of
+        // 850 is more than 85%, 756 of 900 is not.
+        set(&mut d, now, 850);
+        d.allocate(ms(now, 100), &wanted);
+        assert!(!d.redundancy);
+        set(&mut d, now, 900);
+        d.allocate(ms(now, 200), &wanted);
+        assert!(d.redundancy);
+        assert_eq!(d.allocation.forwarded, 756 * KBPS);
+        // Once given, it stays while the whole is within what a sent picture
+        // is allowed, and goes past that.
+        set(&mut d, now, 700);
+        d.allocate(ms(now, 300), &wanted);
+        assert!(d.redundancy);
+        set(&mut d, now, 680);
+        d.allocate(ms(now, 400), &wanted);
+        assert!(!d.redundancy);
+    }
+
+    #[test]
+    fn a_held_picture_leaves_its_room_to_the_redundancy_and_takes_it_back() {
+        let now = Instant::now();
+        // The picture does not fit 550 kbit/s beside the voice; the voice's
+        // repetition does, and is sent while the picture waits.
+        let mut d = measured(550);
+        let wanted = [redundant_audio("a", 128, 128), video("share", 500)];
+        d.allocate(now, &wanted);
+        assert_eq!(held(&d), ["share"]);
+        assert!(d.redundancy);
+        assert_eq!(d.allocation.forwarded, 256 * KBPS);
+        // What the estimator is asked to find is what the picture needs
+        // beside the voice alone, since the picture takes the repetition's
+        // room when it comes back.
+        assert_eq!(d.allocation.desired, 628 * KBPS);
     }
 }

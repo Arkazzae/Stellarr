@@ -111,7 +111,7 @@ Authenticated with `Authorization: Bearer <media-control-secret>` on all routes 
 | `POST /v1/activity-sessions` | Opens a camera session in a dedicated activity room. Reopening replaces the same account’s session in that activity. The account’s voice session continues independently. |
 | `POST /v1/sessions/{id}/{offer,answer,candidate,subscriptions}` | `204` (`404 unknown-session`, `409 stale-negotiation`, `422 invalid-*` / `limit-exceeded`, `413 payload-too-large`) |
 | `GET /v1/events?epoch=…&after=…&waitMs=…` | Long-polls up to `256` `signal`/`closed` events (`4,096`-event ring buffer; returns `reset: true` on epoch change or overflow) |
-| `GET /v1/stats` | Per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), and `tracks`: each published track's `bitrateBps` and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's |
+| `GET /v1/stats` | Per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), `redundancy` (whether the voices it receives come with their RED frames), and `tracks`: each published track's `bitrateBps`, the `redundancyBps` its repeated RED frames add, and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's |
 
 ---
 
@@ -134,6 +134,19 @@ When the session advertises `cameraSimulcast: true`, the web client publishes tw
 
 Each receiver can request thumbnails for selected MIDs. For a larger tile the SFU accounts for earlier subscriptions and can select the smaller encoding when the main one exceeds the remaining downlink budget. It switches on a keyframe and keeps the same receiving MID. An older deployment, an encrypted call, or a browser that negotiates one encoding uses single-stream forwarding. The SFU can still pause a picture and continue forwarding subscribed audio.
 
+### Redundant voice
+
+A voice can travel with redundancy (RED, RFC 2198): every packet carries the previous Opus frame again before its own, so a receiver fills a packet lost on the way from the next one, without asking for it again and without the gap that Opus concealment patches over. It covers isolated losses on the publisher's link and on the receiver's alike; a run of two or more lost packets still has to be concealed.
+
+| Who | What it does |
+| --- | --- |
+| **Media server** | Enables RED beside Opus, and sends each description back in the browser's own codec order, so the browser decides per section. RED stays session-wide once negotiated (str0m keeps it only when the browser's first description offers it too). The SFU never decodes a frame: for a receiver that negotiated RED it forwards the payload as it came, relabelling every block's payload type when the receiver numbers Opus differently; for a receiver without RED it forwards the newest frame as plain Opus. A RED payload whose headers do not add up, or that carries another codec, is dropped. |
+| **Web client** | Puts RED before Opus for the microphone's section only (`setCodecPreferences`, kept by `preferOpusInSdp`), so the voice goes out in RED and shared sound does not. Chromium does it from there. |
+| **Downlink** | A voice's repeated frames are measured apart from its newest (`tracks[].redundancyBps` beside `bitrateBps`). A receiver is given them only from room its pictures leave: they stay while the whole fits within `1.1×` the estimate and come back at `85%`, like a picture. Without room, the receiver gets the newest frames alone (`downlink.redundancy: false`). |
+| **Encrypted calls** | Never negotiate RED: the media server would have to read and rewrite RED headers inside a sealed payload. The client leaves RED out of the codec list and out of the SDP. |
+
+libwebrtc adds the previous frame only while the packet stays within `1,200` bytes, so a voice at up to about `128 kbit/s` (Auto, Premium and below) carries one, and the Studio profile's `256 kbit/s` frames carry none: RED costs Studio only its one-byte header. Chromium's `getStats` names Opus as the codec of a RED stream in both directions; the media server's stats and the payload type on the wire (`63` in Chromium) are what show it.
+
 ### Resource limits and current boundaries
 
 The 4,096-entry subscription limit bounds a signaling message. Each receiver has a separate 48-section limit. The SFU forwards packets from memory. SQLite records application data and access changes in the API process. Adding camera viewers multiplies the SFU's outbound traffic with each copy it forwards.
@@ -146,7 +159,7 @@ The [15-camera browser test](../media/smoke/README.md#shared-upload-with-15-came
 | Published tracks / ICE candidates / remote sockets | `8` / `64` / `64` per session | `422 limit-exceeded` / ignored / dropped |
 | Receiving m-lines per session (carrying or offered a track, ending, or idle of either kind) | `48` | Joining: `422 limit-exceeded`; an existing receiver waits for a section of the right kind to become available. Other receivers continue independently |
 | Connect / disconnect / unanswered-offer timeouts | `30 s` / `30 s` / `30 s` | Closed with `transport-timeout` / `error` |
-| Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
+| Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst (a RED packet stays within `1,200` bytes, `480 kbit/s` at 50 a second) | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
 | Packets / payload of one published picture | `2,000/s` / `24 Mbit/s`, `1 s` burst | As for a sound |
 | TCP media connections | `16` unauthenticated per address (each at most `2 s`), `16` per session once authenticated; `256` unauthenticated and `512` in all | Refused or closed. The address bound counts only connections that have not proven a session, so people behind one NAT do not share the session bound, and filling the unauthenticated pool still takes 16 addresses |
 | Datagrams / STUN messages per session | `5,000/s` / `200/s`, `1 s` burst | Dropped before the connection sees them; `dropped.datagrams`; `warn` at most every `10 s`, never closed |
@@ -171,7 +184,7 @@ A sound's m-line costs about `0.9 KiB` of SDP and a picture's about `3.6 KiB`, s
 ```
 
 - **Fail-closed startup & no downgrade:** Refuses to join if WebRTC Encoded Transform, WebCrypto `X25519`, HTTPS, or an active device slot is unavailable; once started encrypted, stays encrypted until hangup.
-- **Codec allowlist & clear prefixes:** Negotiates **Opus, VP9** (`0` clear bytes), and **VP8** (`3 B` delta / `10 B` keyframe clear tag) only—blocking H.264 and AV1 whose RTP packetizers parse internal NAL/OBU bytes.
+- **Codec allowlist & clear prefixes:** Negotiates **Opus, VP9** (`0` clear bytes), and **VP8** (`3 B` delta / `10 B` keyframe clear tag) only—blocking H.264 and AV1 whose RTP packetizers parse internal NAL/OBU bytes, and the voice's RED, whose headers the SFU reads.
 - **Key derivation & anti-replay:** Derives per-sender `256-bit` AES-GCM keys and `12-byte` salts from the epoch key via `HKDF-SHA256` (`stellarr/e2ee/call/v1|<convId>|<senderId>|<keyIdHex>`), binds `senderId` to the authenticated track directory, enforces a `128`-frame replay window, and delays sender epoch switches by `1.5 s` on mid-call rotation for zero frame loss.
 - **Observable metadata:** The host still sees participant IDs, call timing, `VoiceSignal` flags, IP addresses, RTP/RTCP headers, variable video frame sizes, and the SFrame/VP8 clear headers (Opus uses `cbr=1`, `usedtx=0`, and no `ssrc-audio-level` to mask speech cadence).
 
