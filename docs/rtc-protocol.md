@@ -151,8 +151,6 @@ Clips decode locally in each listener's Web Audio `AudioContext` (never mixed in
 
 Smoothed RTT and packet-loss stats step `Auto` across `128`, `64`, `32`, and `16 kb/s` with hysteresis. E2EE 1:1 calls enforce constant bitrate (`cbr=1`), disable DTX (`usedtx=0`), and strip `ssrc-audio-level` so packet lengths do not leak speech activity.
 
-Outside E2EE the microphone's section lists RED before Opus, so Chromium sends the voice with the previous frame repeated in every packet and a listener fills an isolated lost packet from the next one ([redundant voice](./stellarr-media.md#redundant-voice)). That roughly doubles what a voice sends up to `128 kb/s`; libwebrtc repeats nothing in a packet that would pass `1,200` bytes, so `Studio` carries none. Screen audio and E2EE calls send plain Opus.
-
 ### Capture and playback DSP chain
 
 ```mermaid

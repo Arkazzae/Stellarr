@@ -5,12 +5,12 @@ import {
   OPUS_PTIME,
   OPUS_TARGET_BITRATE,
   mergeFmtpParameters,
+  opusFirstCodecList,
   mediaSections,
   preferOpusInSdp,
   screenVideoCodecList,
   tuneAudioSections,
   tuneLocalDescription,
-  voiceCodecList,
 } from "./sdp";
 
 /** A Chrome-shaped audio offer, trimmed to the lines that matter. */
@@ -291,19 +291,6 @@ describe("preferOpusInSdp", () => {
     expect(preferOpusInSdp(CHROME_AUDIO)).toBe(CHROME_AUDIO);
   });
 
-  it("keeps RED in front where the browser put it there, with Opus right behind", () => {
-    const withRed = (payloads: string) =>
-      CHROME_AUDIO.replace(
-        "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 9 0 8 13 110 126",
-        `m=audio 9 UDP/TLS/RTP/SAVPF ${payloads}`,
-      );
-    const mLine = (sdp: string) => audioLines(preferOpusInSdp(sdp)).find((line) => line.startsWith("m=audio"));
-    expect(mLine(withRed("63 111 9 0"))).toBe("m=audio 9 UDP/TLS/RTP/SAVPF 63 111 9 0");
-    expect(mLine(withRed("63 9 0 111"))).toBe("m=audio 9 UDP/TLS/RTP/SAVPF 63 111 9 0");
-    // RED that the browser did not put first is no request for it.
-    expect(mLine(withRed("9 63 0 111"))).toBe("m=audio 9 UDP/TLS/RTP/SAVPF 111 9 63 0");
-  });
-
   it("degrades safely when there is no Opus or no audio", () => {
     const noOpus = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 8", "a=rtpmap:8 PCMA/8000", ""].join(
       "\r\n",
@@ -328,7 +315,7 @@ describe("tuneLocalDescription", () => {
   });
 });
 
-describe("voiceCodecList", () => {
+describe("opusFirstCodecList", () => {
   const codec = (mimeType: string): RTCRtpCodec => ({
     mimeType,
     clockRate: 48000,
@@ -336,7 +323,7 @@ describe("voiceCodecList", () => {
   });
 
   it("puts Opus first and keeps every other codec", () => {
-    const ordered = voiceCodecList([
+    const ordered = opusFirstCodecList([
       codec("audio/PCMU"),
       codec("audio/opus"),
       codec("audio/telephone-event"),
@@ -348,32 +335,20 @@ describe("voiceCodecList", () => {
     ]);
   });
 
-  it("puts RED before Opus, so the voice is sent with redundancy", () => {
-    const ordered = voiceCodecList([
-      codec("audio/opus"),
-      codec("audio/red"),
-      codec("audio/G722"),
-      codec("audio/CN"),
-    ]);
-    expect(ordered?.map((c) => c.mimeType)).toEqual(["audio/red", "audio/opus", "audio/G722", "audio/CN"]);
-  });
-
   it("never drops DTMF or comfort noise, which some stacks require", () => {
     const input = [codec("audio/opus"), codec("audio/CN"), codec("audio/telephone-event")];
-    expect(voiceCodecList(input)).toHaveLength(input.length);
+    expect(opusFirstCodecList(input)).toHaveLength(input.length);
   });
 
   it("matches case-insensitively but not on a codec merely named like Opus", () => {
-    expect(voiceCodecList([codec("audio/OPUS")])?.[0]?.mimeType).toBe("audio/OPUS");
-    expect(voiceCodecList([codec("audio/opus-clone")])).toBeNull();
+    expect(opusFirstCodecList([codec("audio/OPUS")])?.[0]?.mimeType).toBe("audio/OPUS");
+    expect(opusFirstCodecList([codec("audio/opus-clone")])).toBeNull();
   });
 
   it("returns null when capabilities are unavailable, so the caller can fall back", () => {
-    expect(voiceCodecList(undefined)).toBeNull();
-    expect(voiceCodecList([])).toBeNull();
-    expect(voiceCodecList([codec("audio/PCMU")])).toBeNull();
-    // RED alone wraps nothing.
-    expect(voiceCodecList([codec("audio/red"), codec("audio/PCMU")])).toBeNull();
+    expect(opusFirstCodecList(undefined)).toBeNull();
+    expect(opusFirstCodecList([])).toBeNull();
+    expect(opusFirstCodecList([codec("audio/PCMU")])).toBeNull();
   });
 });
 
