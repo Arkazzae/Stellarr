@@ -1104,6 +1104,186 @@ async fn a_dedicated_origin_answers_ranges_of_every_file() {
     assert_eq!(past.header("content-range"), Some("bytes */10"));
 }
 
+/// The web client's request for the file index of a launch's release, with the
+/// launch's lease in `X-Stellarr-Access` (`session.assets`).
+async fn file_index(client: &crate::support::Client, install: &str, access: Option<&str>) -> Response {
+    let mut request = Request::new(Method::GET, &format!("/api/activities/personal/files/{install}"));
+    if let Some(access) = access {
+        request = request.header("X-Stellarr-Access", access);
+    }
+    client.send(request).await
+}
+
+/// The (installation, release) pairs the list tells this person's device to keep.
+async fn installed(person: &Person) -> Vec<(String, String)> {
+    let list = post(person, "/api/activities/personal/list", json!({"device": "desktop"})).await;
+    assert_eq!(list.status, 200, "{}", list.text());
+    let mut pairs: Vec<(String, String)> = list.json::<Value>()["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["install"].as_str().unwrap().to_owned(),
+                entry["digest"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+#[tokio::test]
+async fn a_launch_names_its_release_and_only_its_lease_reads_the_file_index() {
+    let server = crate::uploads::started(&[]).await;
+    let owner = server.found("owner").await;
+    let visitor = server.register("visitor").await;
+    install(&server, INSTALL, &json!({
+        "id": "personal-demo", "name": "Demo", "version": "1.0.0", "description": "Board", "protocol": 1,
+        "launchModes": ["personal"],
+    }));
+    let pack = game_files(&server, INSTALL);
+    // A voice-only activity is listed for clean-up all the same; a disabled one is not.
+    seed(&server, VOICE_ONLY, false);
+    let disabled = "4c1f8a2e-3b5d-4e6f-9a7b-8c9d0e1f2a3b";
+    install(&server, disabled, &json!({
+        "id": "off-demo", "name": "Off", "version": "1.0.0", "description": "Off", "protocol": 1,
+        "launchModes": ["personal"],
+    }));
+    server
+        .database()
+        .execute("UPDATE ActivityInstalls SET Enabled=0 WHERE Id=?1", [disabled.to_uppercase()])
+        .unwrap();
+    let old = "b".repeat(64);
+    let mut expected = vec![(INSTALL.to_owned(), old.clone()), (VOICE_ONLY.to_owned(), old.clone())];
+    expected.sort();
+    assert_eq!(installed(&owner).await, expected);
+
+    let launched = launch(&owner, INSTALL).await;
+    assert_eq!(launched.status, 200, "{}", launched.text());
+    let body = launched.json::<Value>();
+    assert_eq!(body["digest"], old);
+    let access = body["access"].as_str().unwrap().to_owned();
+
+    let index = file_index(&owner.client, INSTALL, Some(&access)).await;
+    assert_eq!(index.status, 200, "{}", index.text());
+    assert_eq!(index.header("cache-control"), Some("private, no-store"));
+    let listed = index.json::<Value>();
+    assert_eq!(listed["digest"], old);
+    assert_eq!(
+        listed["files"],
+        json!([
+            {"path": "art/Logo.PNG", "bytes": crate::uploads::PNG.len()},
+            {"path": "assets/empty.json", "bytes": 0},
+            {"path": "assets/level.sep", "bytes": 10},
+            {"path": "assets/pack.bin", "bytes": pack.len()},
+            {"path": "audio/tone.mp3", "bytes": 4096},
+            {"path": "index.html", "bytes": 11},
+        ])
+    );
+
+    // Without the lease, with another one, as somebody else, from another
+    // session of the same account, or with no session at all, it says nothing.
+    assert_eq!(file_index(&owner.client, INSTALL, None).await.status, 403);
+    let stranger = Id::random().to_string();
+    assert_eq!(file_index(&owner.client, INSTALL, Some(&stranger)).await.status, 403);
+    assert_eq!(file_index(&owner.client, INSTALL, Some("not-an-id")).await.status, 403);
+    assert_eq!(file_index(&visitor.client, INSTALL, Some(&access)).await.status, 403);
+    let elsewhere = server.sign_in(&owner).await;
+    assert_eq!(file_index(&elsewhere, INSTALL, Some(&access)).await.status, 403);
+    assert_eq!(file_index(&server.anonymous(), INSTALL, Some(&access)).await.status, 401);
+    // The lease names the installation it was given for.
+    assert_eq!(file_index(&owner.client, VOICE_ONLY, Some(&access)).await.status, 403);
+
+    // An Update while the session runs: the list keeps the pinned release
+    // beside the new one, and the index still describes the pinned one.
+    let new = "c".repeat(64);
+    {
+        let db = server.database();
+        let manifest = json!({"id":"personal-demo","name":"Demo","version":"2.0.0","description":"Board","protocol":1,"launchModes":["personal"]});
+        db.execute("INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES(?1,?2,'commit2','release2',?3,201)",
+            params![INSTALL.to_uppercase(), new, manifest.to_string()]).unwrap();
+        db.execute("UPDATE ActivityInstalls SET Digest=?2 WHERE Id=?1", params![INSTALL.to_uppercase(), new]).unwrap();
+        db.execute(
+            "INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES(?1,?2,'index.html',?3)",
+            params![INSTALL.to_uppercase(), new, b"<p>Two</p>".as_slice()],
+        )
+        .unwrap();
+    }
+    let mut expected = vec![
+        (INSTALL.to_owned(), old.clone()),
+        (INSTALL.to_owned(), new.clone()),
+        (VOICE_ONLY.to_owned(), old.clone()),
+    ];
+    expected.sort();
+    assert_eq!(installed(&owner).await, expected);
+    // Somebody without a session in it has only the current release to keep.
+    let mut theirs = vec![(INSTALL.to_owned(), new.clone()), (VOICE_ONLY.to_owned(), old.clone())];
+    theirs.sort();
+    assert_eq!(installed(&visitor).await, theirs);
+    let pinned = file_index(&owner.client, INSTALL, Some(&access)).await;
+    assert_eq!(pinned.status, 200);
+    assert_eq!(pinned.json::<Value>()["digest"], old);
+
+    // Disable ends the session: the index refuses, and the list drops the
+    // installation, so the device deletes its copies.
+    let disable = post(
+        &owner,
+        &format!("/api/cockpit/activities/{INSTALL}/manage"),
+        json!({"action":"disable"}),
+    )
+    .await;
+    assert_eq!(disable.status, 200);
+    assert_eq!(file_index(&owner.client, INSTALL, Some(&access)).await.status, 403);
+    assert_eq!(installed(&owner).await, vec![(VOICE_ONLY.to_owned(), old.clone())]);
+
+    // Signed out, the session's own cookie reads nothing either.
+    let enable = post(
+        &owner,
+        &format!("/api/cockpit/activities/{INSTALL}/manage"),
+        json!({"action":"enable"}),
+    )
+    .await;
+    assert_eq!(enable.status, 200);
+    let again = launch(&owner, INSTALL).await.json::<Value>();
+    let access = again["access"].as_str().unwrap().to_owned();
+    assert_eq!(again["digest"], new);
+    let current = file_index(&owner.client, INSTALL, Some(&access)).await;
+    assert_eq!(current.json::<Value>()["files"], json!([{"path": "index.html", "bytes": 10}]));
+    let out = owner.client.post_json("/api/auth/logout", &json!({})).await;
+    assert!(out.status.is_success(), "{}", out.text());
+    assert_eq!(file_index(&owner.client, INSTALL, Some(&access)).await.status, 401);
+}
+
+#[tokio::test]
+async fn the_file_index_needs_a_seat_in_the_voice_channel() {
+    let rig = voice_rig().await;
+    seed(&rig.server, INSTALL, true);
+    let mut alice_ws = rig.connect(&rig.owner).await;
+    alice_ws.join(rig.salon).await;
+    let launched = launch_in(
+        &rig.owner,
+        rig.salon,
+        json!({"install": INSTALL, "device": "desktop"}),
+    )
+    .await;
+    assert_eq!(launched.status, 200, "{}", launched.text());
+    let body = launched.json::<Value>();
+    assert_eq!(body["digest"], "b".repeat(64));
+    let access = body["access"].as_str().unwrap();
+    let path = format!("/api/activities/{}/files/{INSTALL}", rig.salon);
+    let ask = || {
+        rig.owner
+            .client
+            .send(Request::new(Method::GET, &path).header("X-Stellarr-Access", access))
+    };
+    let seated = ask().await;
+    assert_eq!(seated.status, 200, "{}", seated.text());
+    assert_eq!(seated.json::<Value>()["files"], json!([]));
+    alice_ws.leave().await;
+    assert_eq!(ask().await.status, 403);
+}
+
 #[tokio::test]
 async fn private_progress_survives_a_release_and_server_restart_on_a_second_device() {
     let folder = crate::support::TempDir::new();

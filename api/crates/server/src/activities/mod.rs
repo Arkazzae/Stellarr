@@ -514,6 +514,8 @@ pub fn routes() -> Endpoints {
         .authorized()
         .get("/api/activities/live", live::running)
         .authorized()
+        .get("/api/activities/{channel}/files/{id}", live::files)
+        .authorized()
         .post("/api/activities/{channel}/room", live::room)
         .json_body_up_to(384 * 1024)
         .authorized()

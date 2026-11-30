@@ -564,8 +564,25 @@ pub(super) async fn available(
             .collect(),
         Scope::Voice(_) => Vec::new(),
     };
+    // The releases whose files this person's device may keep: each enabled
+    // installation's current one, whatever it launches in, and below the one
+    // pinned by any session they are in. The web client deletes the rest.
+    let mut installed: Vec<Value> = all
+        .iter()
+        .filter(|entry| entry.enabled)
+        .map(|entry| json!({"install": entry.install, "digest": entry.digest}))
+        .collect();
     let (listed, changed) = state.activities().update(Some(channel), |rooms| -> ApiResult<(Vec<Value>, Option<Value>)> {
         prune(rooms, &state, Some(channel));
+        for ((install, _), room) in rooms.iter_mut() {
+            let live = room.get_mut().unwrap();
+            if live.leases.contains_key(&caller.user) {
+                let pinned = json!({"install": install, "digest": live.installed.digest});
+                if !installed.contains(&pinned) {
+                    installed.push(pinned);
+                }
+            }
+        }
         if let Some(active) = input.lease {
             // A static page may never open an SDK connection. Its parent keeps
             // this specific launch alive for as long as the frame is displayed.
@@ -608,6 +625,7 @@ pub(super) async fn available(
         "live": running,
         "owner": owner,
         "viewerIsOwner": viewer_is_owner,
+        "installed": installed,
     })))
 }
 #[derive(Deserialize)]
@@ -751,6 +769,9 @@ pub(super) async fn launch(
         live.used = Instant::now();
         Ok(json!({
             "install": install_id,
+            // The release this launch runs, which keys the copies of its files
+            // that the web client keeps.
+            "digest": live.installed.digest,
             "src": src,
             "access": token,
             "title": live.installed.manifest.name,
@@ -1423,6 +1444,84 @@ pub(super) async fn sandbox_asset(
         mime,
         served,
     )
+}
+
+/// The files of the release a launch runs, by path and length, for the web
+/// client that keeps copies of them on the device (`session.assets`). It asks
+/// with its session and the launch's lease in `X-Stellarr-Access`, and is
+/// answered under the checks the files themselves are served under
+/// ([`sandbox_asset`]): a live lease of this account session, a seat, a
+/// signed-in session and an enabled installation. Never cached.
+pub(super) async fn files(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((path, install)): Path<(String, Id)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let channel = Scope::from_path(&path, caller.user)?;
+    let access = headers
+        .get("x-stellarr-access")
+        .and_then(|value| value.to_str().ok())
+        .and_then(Id::parse)
+        .ok_or_else(ApiError::forbidden)?;
+    let _gate = state.activities().changes.read().await;
+    let (digest, credential) = {
+        let rooms = state.activities().rooms.read().unwrap();
+        let live = rooms
+            .get(&(install, channel))
+            .ok_or_else(ApiError::forbidden)?
+            .lock()
+            .unwrap();
+        let lease = live
+            .leases
+            .get(&caller.user)
+            .filter(|lease| {
+                lease.token == access
+                    && lease.account_session == caller.session
+                    && lease.touched.elapsed() < LEASE_LIFETIME
+                    && seated(&state, channel, lease.user)
+            })
+            .ok_or_else(ApiError::forbidden)?;
+        (
+            live.installed.digest.clone(),
+            (lease.user, lease.account_version, lease.account_session),
+        )
+    };
+    verify_asset_session(&state, credential).await?;
+    let pinned = digest.clone();
+    let files = state
+        .database()
+        .read(move |db| -> ApiResult<Vec<Value>> {
+            use rusqlite::OptionalExtension;
+            let enabled: bool = db
+                .query_row(
+                    "SELECT Enabled FROM ActivityInstalls WHERE Id=?1",
+                    [install],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if !enabled {
+                return Err(ApiError::forbidden());
+            }
+            let mut listed = db.prepare(
+                "SELECT Path, length(Content) FROM ActivityFiles WHERE Install=?1 AND Digest=?2 ORDER BY Path",
+            )?;
+            let rows = listed.query_map(rusqlite::params![install, pinned], |row| {
+                let path: String = row.get(0)?;
+                let bytes: i64 = row.get(1)?;
+                Ok(json!({"path": path, "bytes": bytes}))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .await?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .body(Body::from(
+            json!({"digest": digest, "files": files}).to_string(),
+        ))
+        .map_err(ApiError::internal)
 }
 
 pub(super) async fn sandbox_sdk(Path(file): Path<String>) -> ApiResult<Response> {
