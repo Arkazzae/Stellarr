@@ -97,6 +97,9 @@ pub struct Client {
     pub downlink: Option<Link>,
     /// The harness time of the input being handled.
     pub clock: Instant,
+    /// While set, the signals of the media server wait here instead of
+    /// reaching the client, as on a link that holds them back.
+    pub held: Option<Vec<Value>>,
 }
 
 /// Whether a datagram is the RTP packet `rule` names. The fixed RTP header
@@ -289,6 +292,7 @@ impl Net {
             lose_incoming: None,
             downlink: None,
             clock: self.now,
+            held: None,
         });
         self.outbox.push(Vec::new());
         self.drain_client(index);
@@ -344,6 +348,32 @@ impl Net {
         mid
     }
 
+    /// Hands client `i` the first signal held back for it, and holds the
+    /// rest. Returns its kind.
+    pub fn release_one(&mut self, i: usize) -> Option<String> {
+        let held = self.clients[i].held.as_mut()?;
+        if held.is_empty() {
+            return None;
+        }
+        let event = held.remove(0);
+        let kind = event["kind"].as_str().map(String::from);
+        let rest = self.clients[i].held.take();
+        self.deliver(event);
+        self.clients[i].held = rest;
+        self.flush();
+        kind
+    }
+
+    /// Hands client `i` the signals held back for it, in their order, and
+    /// delivers its signals as they come from then on.
+    pub fn release(&mut self, i: usize) {
+        for event in self.clients[i].held.take().unwrap_or_default() {
+            self.deliver(event);
+        }
+        self.flush();
+        self.pump();
+    }
+
     /// Reads every new event and delivers it to its client, until the core
     /// has nothing more to say.
     pub fn pump(&mut self) {
@@ -367,6 +397,12 @@ impl Net {
         let Some(i) = self.clients.iter().position(|c| c.session_id == session) else {
             return;
         };
+        if event["type"] != "closed"
+            && let Some(held) = &mut self.clients[i].held
+        {
+            held.push(event);
+            return;
+        }
 
         if event["type"] == "closed" {
             self.clients[i].closed = Some(event["reason"].as_str().unwrap().to_string());

@@ -4,7 +4,7 @@ import { iceServers } from "@/lib/platform/env";
 import type { MediaSignal, RealtimeClient } from "@/lib/realtime/types";
 import {
   decodeMediaServerAnswer, decodeMediaServerOffer, decodeMediaTracks, encodeBrowserAnswer,
-  encodeBrowserOffer, encodeMediaCandidate, encodeMediaSubscriptions, RTC_PROTOCOL_VERSION,
+  encodeBrowserOffer, encodeMediaSubscriptions, RTC_PROTOCOL_VERSION,
   type BrowserMediaSignalKind, type MediaServerSignalKind, type MediaTrack,
 } from "@/lib/rtc/protocol";
 import { resolveIceServers } from "@/lib/voice/rtc/iceConfig";
@@ -155,9 +155,9 @@ export class ActivityCameraTransport implements ActivityCamera {
         link.streams.set(transceiver.mid, new MediaStream([track]));
         this.render();
       };
-      pc.onicecandidate = ({ candidate }) => {
-        void this.send(link, "candidate", encodeMediaCandidate(candidate?.toJSON() ?? null)).catch(() => {});
-      };
+      // No candidate is sent: the ICE-lite media server learns this side's
+      // address from its checks, and a candidate would only queue ahead of
+      // the next description.
       pc.onconnectionstatechange = () => {
         if (this.link !== link) return;
         if (link.pc.connectionState === "failed") this.failed();

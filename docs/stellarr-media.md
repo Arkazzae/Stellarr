@@ -48,7 +48,7 @@ Implemented in `api/crates/server/src/voice/media.rs`:
 | `answer` | SFU → Browser | `{ "type": "answer", "sdp": "…" }` |
 | `offer` | SFU → Browser | `{ "type": "offer", "sdp": "…", "negotiationId": 7, "tracks": [Track] }` |
 | `answer` | Browser → SFU | `{ "type": "answer", "sdp": "…", "negotiationId": 7 }` (`409 stale-negotiation` ignored cleanly) |
-| `candidate` | Browser → SFU | `RTCIceCandidateInit` or `null` (SFU embeds its own host candidates in SDP and never trickles) |
+| `candidate` | Browser → SFU | `RTCIceCandidateInit` or `null`. Accepted from older clients; current clients send none. The SFU is an ICE-lite agent that embeds its own host candidates in SDP, never sends a check, and learns the browser's address from the browser's checks, so a trickled candidate would only queue ahead of the next description. |
 | `subscriptions` | Browser → SFU | `{ "mids": ["mic", "focus", "tile"], "thumbnailMids": ["tile"] }`. `mids` gives receiver priority. Optional `thumbnailMids` is a unique subset. |
 | `tracks` | SFU → Browser | `{ "tracks": [{ "mid", "userId", "kind", "streamId", "heldBack" }] }` (always complete list, never a diff) |
 
@@ -79,7 +79,7 @@ sequenceDiagram
 > [!IMPORTANT]
 > Publish tracks strictly via `addTransceiver(track, { direction: "sendonly", streams: [stream] })`—never `addTrack`, which browsers can attach to server-created `recvonly`/`inactive` m-lines.
 
-- **Glare & timeouts:** If a browser offer collides with a pending SFU offer, the browser ignores the SFU offer while `stellarr-media` rolls back, answers the browser, and re-offers with `negotiationId + 1` (`10 s` answer timeout; `3` unanswered strikes close with `error`).
+- **Glare & timeouts:** If a browser offer collides with a pending SFU offer, the browser ignores the SFU offer while `stellarr-media` rolls back, answers the browser, and re-offers with `negotiationId + 1`. A collision is the only rollback. The hub delivers signals in order and loses none, so a browser that is slow to answer, on a link that holds its signals back or with its page busy, still applies the offer. Taking the offer back on a timer and offering new sections would leave the two sides describing different sections. An offer stays pending until its answer; one unanswered for `30 s` closes the session with `error`, and the client replaces it.
 - **Stream attribution:** Mic and camera share one `msid` (`cameraStreamId`) for lip-sync; screen video and audio share a separate `msid` (`screenStreamId`, with video listed before audio in `tracks` so receivers classify screen audio before `VoiceSignal` arrives). Unattributed tracks stay muted until present in both `tracks` and `VoiceParticipantChanged`.
 - **m-line reuse:** A withdrawn forwarded m-line goes `inactive`, and once the browser has confirmed that, the next track of the same kind for that receiver takes it (new SSRCs, `msid` rewritten to the new publisher's stream) instead of a new m-line, so a description grows with the tracks received at once. A reused `mid` starts unsubscribed, so clients send their whole `subscriptions` list again with every SFU offer, and treat a `mid` whose `userId` or `streamId` changes as one track leaving and another arriving.
 
@@ -111,7 +111,7 @@ Authenticated with `Authorization: Bearer <media-control-secret>` on all routes 
 | `POST /v1/activity-sessions` | Opens a camera session in a dedicated activity room. Reopening replaces the same account’s session in that activity. The account’s voice session continues independently. |
 | `POST /v1/sessions/{id}/{offer,answer,candidate,subscriptions}` | `204` (`404 unknown-session`, `409 stale-negotiation`, `422 invalid-*` / `limit-exceeded`, `413 payload-too-large`) |
 | `GET /v1/events?epoch=…&after=…&waitMs=…` | Long-polls up to `256` `signal`/`closed` events (`4,096`-event ring buffer; returns `reset: true` on epoch change or overflow) |
-| `GET /v1/stats` | Per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), and GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`) |
+| `GET /v1/stats` | Per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), and `tracks`: each published track's `bitrateBps` and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's |
 
 ---
 
@@ -145,7 +145,7 @@ The [15-camera browser test](../media/smoke/README.md#shared-upload-with-15-came
 | SDP size / Control API body | `128 KiB` / `256 KiB` | `422 invalid-sdp` (or close `error`) / `413 payload-too-large` |
 | Published tracks / ICE candidates / remote sockets | `8` / `64` / `64` per session | `422 limit-exceeded` / ignored / dropped |
 | Receiving m-lines per session (carrying or offered a track, ending, or idle of either kind) | `48` | Joining: `422 limit-exceeded`; an existing receiver waits for a section of the right kind to become available. Other receivers continue independently |
-| Connect / disconnect / unanswered-offer timeouts | `30 s` / `30 s` / `3 × 10 s` | Closed with `transport-timeout` / `error` |
+| Connect / disconnect / unanswered-offer timeouts | `30 s` / `30 s` / `30 s` | Closed with `transport-timeout` / `error` |
 | Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
 | Packets / payload of one published picture | `2,000/s` / `24 Mbit/s`, `1 s` burst | As for a sound |
 | Datagrams / STUN messages per session | `5,000/s` / `200/s`, `1 s` burst | Dropped before the connection sees them; `dropped.datagrams`; `warn` at most every `10 s`, never closed |

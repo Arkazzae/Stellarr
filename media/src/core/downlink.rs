@@ -277,6 +277,10 @@ pub(crate) struct Downlink {
     /// How often a picture was held back and came back, for the stats.
     pub holds: u64,
     pub resumes: u64,
+    /// The receiver's last report: what it lost of what was sent, and the
+    /// round trip. For the stats only.
+    pub loss: Option<f32>,
+    pub rtt_ms: Option<u32>,
 }
 
 impl Default for Downlink {
@@ -300,6 +304,8 @@ impl Default for Downlink {
             bitrate_set: None,
             holds: 0,
             resumes: 0,
+            loss: None,
+            rtt_ms: None,
         }
     }
 }

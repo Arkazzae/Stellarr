@@ -13,8 +13,8 @@ use super::camera::{Layer, Selection};
 use super::downlink::{Downlink, RateMeter};
 use super::limits::{Limits, TrackLimit};
 use super::{
-    CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, Endpoint, KEYFRAME_INTERVAL, MAX_SOURCE_ADDRS,
-    OFFER_TIMEOUT,
+    ANSWER_TIMEOUT, CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, Endpoint, KEYFRAME_INTERVAL,
+    MAX_SOURCE_ADDRS,
 };
 use crate::sdp_text::{self, FormatOrders, OpusParams, Restreams};
 
@@ -59,8 +59,6 @@ pub(crate) struct Negotiation {
     pub pending: Option<PendingOffer>,
     /// The `negotiationId` of the last offer the media server made.
     pub last_id: u64,
-    /// Offers in a row that timed out without an answer.
-    pub unanswered: u32,
 }
 
 /// Keyframe requests to a publisher are rate limited per track. A request
@@ -111,6 +109,16 @@ pub(crate) struct Published {
     pub thumbnail_meter: RateMeter,
     /// What the publisher may send on the track.
     pub limit: TrackLimit,
+    /// What the publisher's link did to the track on its way in, from the
+    /// last receiver report the media server sent it; none before the first.
+    pub ingress: Option<Ingress>,
+}
+
+/// Loss and jitter of one published track as it arrives.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ingress {
+    pub loss: Option<f32>,
+    pub jitter_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,7 +486,7 @@ impl Session {
             self.negotiation
                 .pending
                 .as_ref()
-                .map(|p| p.sent_at + OFFER_TIMEOUT),
+                .map(|p| p.sent_at + ANSWER_TIMEOUT),
             self.downlink.next_check,
         ];
 
@@ -600,9 +608,10 @@ impl Session {
         }
     }
 
-    /// Forgets the sections of an offer that will never be answered. A
-    /// section it took from the idle ones is idle again: the browser never
-    /// heard of its new track. That changes str0m's session, which is a
+    /// Forgets the sections of an offer that will never be answered: one the
+    /// browser ignored because its own offer crossed it, or one whose answer
+    /// could not be applied. A section it took from the idle ones is idle
+    /// again: the browser never took its new track. That changes str0m's session, which is a
     /// mutation to drain.
     pub fn roll_back_offer(&mut self) {
         self.negotiation.pending = None;

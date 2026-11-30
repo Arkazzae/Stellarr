@@ -12,7 +12,6 @@ import {
   decodeMediaTracks,
   encodeBrowserAnswer,
   encodeBrowserOffer,
-  encodeMediaCandidate,
   encodeMediaSubscriptions,
   RTC_PROTOCOL_VERSION,
   type BrowserMediaSignalKind,
@@ -515,14 +514,10 @@ export class Sfu implements CallTopology {
       session.directory.arrive(mid, event.track);
       this.syncSubscriptions(session);
     };
-    connection.onicecandidate = (event) => {
-      void this.post(
-        session,
-        "candidate",
-        encodeMediaCandidate(event.candidate ? event.candidate.toJSON() : null),
-        false,
-      );
-    };
+    // No candidate is sent. The media server is an ICE-lite agent: it never
+    // sends a check, and it learns this side's address from the checks this
+    // side sends it. Each signal waits for the one before it, so a candidate
+    // would only hold back the answer that follows it.
     connection.onnegotiationneeded = () => {
       if (this.session === session) void this.requestOffer(session);
     };
@@ -693,7 +688,7 @@ export class Sfu implements CallTopology {
         await this.negotiator.receive(link, { type: "offer", sdp: offer.sdp });
       } catch {
         // A description the browser refuses leaves the two sides apart for
-        // good. Waiting for the media server's third strike only adds silence.
+        // good. Waiting for the media server's answer deadline only adds silence.
         this.lose(session);
         return;
       } finally {

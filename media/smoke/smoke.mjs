@@ -556,7 +556,7 @@ class Scenario {
     const lines = this.log().split("\n");
     const mine = lines.filter((line) => [...ids].some((id) => line.includes(id)));
     const bad = [
-      ...mine.filter((line) => /went unanswered|panicked|refused a|connection failed/.test(line)),
+      ...mine.filter((line) => /went unanswered|stayed unanswered|never connected|panicked|refused a|connection failed/.test(line)),
       ...lines
         .filter((line) => / (WARN|ERROR) /.test(line))
         .filter((line) => ![...this.tolerated].some((id) => line.includes(id))),
@@ -1596,11 +1596,11 @@ const SCENARIOS = {
 
   /**
    * A browser that answers late: the media server's offer is held from the
-   * page past the 10 second offer timeout, so the media server rolls it back
-   * and offers again before the page has seen the first one. The page then
-   * applies both. A late answer must never leave a session alive and broken:
-   * it either recovers or ends with `error`, which the client answers by
-   * opening a new session. The others are not affected.
+   * page for 14 seconds, as a link that holds its signals back, or a page too
+   * busy to read them, would. The hub loses no signal, so the media server
+   * keeps the offer waiting rather than taking it back and offering other
+   * sections the page could no longer apply. Once the page has it, it answers,
+   * and its session recovers with every track. The others are not affected.
    */
   async o(s) {
     await s.join("A");
@@ -1614,8 +1614,10 @@ const SCENARIOS = {
     const held = Date.now();
     await B.publish("camera", "video");
     const offers = () => hub.heldEvents(C.sessionId).filter((e) => e.kind === "offer");
-    await waitFor("a second offer to C", async () => offers().length >= 2, 15_000);
+    await waitFor("the offer to C", async () => offers().length >= 1, 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 14_000));
     const heldIds = offers().map((e) => e.payload.negotiationId);
+    check(heldIds.length === 1, `the media server offered C again while it waited: ${heldIds}`);
     await hub.release(C.sessionId);
 
     const outcome = await waitFor(
@@ -1624,7 +1626,8 @@ const SCENARIOS = {
         const closed = hub.eventsOf(C.sessionId).find((e) => e.type === "closed");
         if (closed) return { closed };
         const snapshot = await C.snapshot();
-        return snapshot.directory.length === 4 && snapshot.errors.length === 0
+        // A's microphone, and B's microphone and camera.
+        return snapshot.directory.length === 3 && snapshot.errors.length === 0
           ? { recovered: true }
           : null;
       },
@@ -1638,15 +1641,9 @@ const SCENARIOS = {
       .filter((c) => c.kind === "answer")
       .map((c) => `${c.negotiationId}:${c.status}`);
     const errors = snapshot.errors.map((e) => e.split("\n")[0]);
-    let what;
-    if (outcome.closed) {
-      check(outcome.closed.reason === "error", `C was closed with ${outcome.closed.reason}`);
-      what = `closed with ${outcome.closed.reason} ${seconds} s after the hold began`;
-      await leave(C);
-    } else {
-      await verifyReceiver(s.env, C, s.clients);
-      what = `recovered ${seconds} s after the hold began`;
-    }
+    check(!outcome.closed, `C was closed with ${outcome.closed?.reason} instead of recovering`);
+    await verifyReceiver(s.env, C, s.clients);
+    const what = `recovered ${seconds} s after the hold began`;
     const results = await verifyRoom(s.env, s.clients);
     return {
       summary:

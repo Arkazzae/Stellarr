@@ -665,21 +665,28 @@ describe("joining", () => {
     });
   });
 
-  it("sends its candidates and the end-of-candidates marker, one at a time, after the offer", async () => {
+  it("sends no candidates, so nothing queues ahead of its answer on a slow hub", async () => {
     const client = build();
     const pc = await joined(client);
+    // Each signal waits for the hub to take the one before it. On a link
+    // that holds the hub back, every signal ahead of the answer adds a round
+    // trip.
+    const slow = deferred<void>();
+    realtime.sendMediaSignal.mockImplementationOnce(async (signal) => {
+      realtime.media.push(signal);
+      await slow.promise;
+    });
 
     pc.onicecandidate?.({
       candidate: { toJSON: () => ({ candidate: "candidate:1", sdpMid: "0" }) } as RTCIceCandidate,
     });
     pc.onicecandidate?.({ candidate: null });
+    await answerOffer(pc);
+    await serverOffer(pc, 1, []);
+    slow.resolve();
 
-    await vi.waitFor(() => expect(realtime.mediaOfKind("candidate")).toHaveLength(2));
-    expect(realtime.media.map((signal) => signal.kind)).toEqual(["offer", "candidate", "candidate"]);
-    const [candidate, end] = realtime.mediaOfKind("candidate");
-    expect(JSON.parse(candidate!.payload)).toMatchObject({ candidate: "candidate:1" });
-    expect(end?.payload).toBe("null");
-    expect(end?.sessionId).toBe("media-session-1");
+    expect(realtime.mediaOfKind("candidate")).toHaveLength(0);
+    expect(realtime.media.map((signal) => signal.kind)).toEqual(["offer", "answer"]);
   });
 
   it("builds nothing for a session that opens after the call was left", async () => {
@@ -2784,12 +2791,13 @@ describe("receiving subscriptions", () => {
     const blocked = deferred<void>();
     realtime.sendMediaSignal.mockImplementation(async (signal) => {
       realtime.media.push(signal);
-      if (signal.kind === "candidate") await blocked.promise;
+      if (signal.kind === "offer") await blocked.promise;
     });
-    pc.onicecandidate?.({ candidate: null });
-    await vi.waitFor(() => expect(realtime.mediaOfKind("candidate")).toHaveLength(1));
+    const offers = realtime.mediaOfKind("offer").length;
+    void client.applySettings({ ...settings, opusProfile: "studio" });
+    await vi.waitFor(() => expect(realtime.mediaOfKind("offer")).toHaveLength(offers + 1));
 
-    // Both lists wait behind the candidate; the second puts back the first.
+    // Both lists wait behind the offer; the second puts back the first.
     await outlastPace();
     client.setReceivePreferences({ screen: { userId: "u-b", streamId: "scr-b" }, cameras: true });
     await outlastPace();

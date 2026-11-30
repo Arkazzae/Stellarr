@@ -803,8 +803,20 @@ async fn reset_and_stats_report_what_the_contract_says() {
             "heldBack": [],
             "holds": 0,
             "resumes": 0,
+            "lossFraction": null,
+            "rttMs": null,
         })
     );
+    // Each published track, with nothing said of its way in before a report.
+    let tracks = session["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2);
+    for track in tracks {
+        assert!(track["mid"].is_string());
+        assert!(track["kind"] == "audio" || track["kind"] == "video");
+        assert_eq!(track["bitrateBps"], 0);
+        assert!(track["lossFraction"].is_null());
+        assert!(track["jitterMs"].is_null());
+    }
 
     let reset = post(&server, "/v1/reset", json!({})).await;
     assert_eq!(reset.status, 200);

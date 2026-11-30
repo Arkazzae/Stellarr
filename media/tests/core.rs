@@ -184,7 +184,7 @@ fn an_answer_to_another_offer_is_stale() {
 }
 
 #[test]
-fn an_unanswered_offer_is_issued_again_and_the_third_closes_the_session() {
+fn an_answer_the_media_server_cannot_apply_ends_the_session() {
     let mut net = Net::new();
     let a = net.join(1);
     let b = net.join(2);
@@ -194,47 +194,48 @@ fn an_unanswered_offer_is_issued_again_and_the_third_closes_the_session() {
 
     net.clients[b].ignore_offers = true;
     net.publish(a, MediaKind::Video, "camera-a");
-    let first = last_offer(&net, b);
-    assert_eq!(first["payload"]["negotiationId"], 2);
+    let offer = last_offer(&net, b);
+    let answer = answer_for(&mut net, b, &offer);
+    // The browser took the offer, but its answer leaves out the last section.
+    let cut = answer.rfind("m=").unwrap();
+    let broken = &answer[..cut];
+    let session = net.clients[b].session_id.clone();
+    let id = offer["payload"]["negotiationId"].as_u64().unwrap();
+    assert!(matches!(
+        net.core.answer(net.now, &session, broken, id),
+        Err(ApiError::InvalidSdp(_))
+    ));
 
-    net.run_for(Duration::from_millis(9_900));
-    assert_eq!(offer_events(&net, b).len(), 2, "not yet");
+    // The offer is not taken back and made again on sections B no longer
+    // has: the session ends, and B starts over.
+    net.pump();
+    net.run_for(Duration::from_millis(100));
+    assert_eq!(net.client(b).closed.as_deref(), Some("error"));
+    assert!(!net.core.has_session(&session));
+    assert_eq!(offer_events(&net, b).len(), 2);
+}
 
-    net.run_for(Duration::from_millis(200));
-    let second = last_offer(&net, b);
-    assert_eq!(second["payload"]["negotiationId"], 3);
-    // The offer was rolled back and made again, so its new section is new.
-    let first_mids: Vec<&Value> = first["payload"]["tracks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| &t["mid"])
-        .collect();
-    let second_mids: Vec<&Value> = second["payload"]["tracks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| &t["mid"])
-        .collect();
-    assert_eq!(first_mids.len(), 2);
-    assert_eq!(first_mids[0], second_mids[0], "the live section stays");
-    assert_ne!(
-        first_mids[1], second_mids[1],
-        "the rolled back section is offered anew"
-    );
+#[test]
+fn an_unanswered_offer_waits_for_its_answer_and_closes_the_session_after_30_seconds() {
+    let mut net = Net::new();
+    let a = net.join(1);
+    let b = net.join(2);
+    net.publish(a, MediaKind::Audio, "mic-a");
+    net.publish(b, MediaKind::Audio, "mic-b");
+    net.connect_all();
 
-    net.run_for(Duration::from_secs(10));
-    assert_eq!(last_offer(&net, b)["payload"]["negotiationId"], 4);
+    // B never answers. The offer is not taken back or made again: B may
+    // still be about to apply it.
+    net.clients[b].ignore_offers = true;
+    net.publish(a, MediaKind::Video, "camera-a");
+    assert_eq!(last_offer(&net, b)["payload"]["negotiationId"], 2);
+    net.run_for(Duration::from_millis(29_900));
+    assert_eq!(offer_events(&net, b).len(), 2, "no offer is made again");
     assert_eq!(net.client(b).closed, None);
 
-    net.run_for(Duration::from_secs(10));
+    net.run_for(Duration::from_millis(200));
     assert_eq!(net.client(b).closed.as_deref(), Some("error"));
     assert!(!net.core.has_session(&net.clients[b].session_id));
-    assert_eq!(
-        offer_events(&net, b).len(),
-        4,
-        "the third unanswered offer is the last"
-    );
 
     // A stops forwarding to B and is told so.
     let a_tracks = net.client(a).directory.clone();
@@ -245,7 +246,7 @@ fn an_unanswered_offer_is_issued_again_and_the_third_closes_the_session() {
 }
 
 #[test]
-fn an_answer_resets_the_count_of_unanswered_offers() {
+fn an_offer_answered_late_is_taken_as_it_was_made() {
     let mut net = Net::new();
     let a = net.join(1);
     let b = net.join(2);
@@ -253,23 +254,38 @@ fn an_answer_resets_the_count_of_unanswered_offers() {
     net.publish(b, MediaKind::Audio, "mic-b");
     net.connect_all();
 
+    // B's page answers 25 seconds after the offer, as one on a link that
+    // holds its signals back would.
     net.clients[b].ignore_offers = true;
     net.publish(a, MediaKind::Video, "camera-a");
-    net.run_for(Duration::from_secs(21));
-    assert_eq!(offer_events(&net, b).len(), 4, "two offers went unanswered");
-
-    // B answers the third.
     let offer = last_offer(&net, b);
+    net.run_for(Duration::from_secs(25));
+    assert_eq!(offer_events(&net, b).len(), 2);
     let answer = answer_for(&mut net, b, &offer);
     let session = net.clients[b].session_id.clone();
     let id = offer["payload"]["negotiationId"].as_u64().unwrap();
     assert_eq!(net.core.answer(net.now, &session, &answer, id), Ok(()));
 
-    // Two more unanswered offers do not close the session.
-    net.publish(a, MediaKind::Video, "screen-a");
-    net.run_for(Duration::from_secs(21));
+    // The camera is live on the section that offer named, and the session
+    // lives on past the 30 seconds an answer may take.
+    net.clients[b].ignore_offers = false;
+    net.run_for(Duration::from_secs(10));
     assert_eq!(net.client(b).closed, None);
-    assert!(net.core.has_session(&session));
+    let video = offer["payload"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["kind"] == "video")
+        .unwrap()["mid"]
+        .clone();
+    assert!(
+        net.core
+            .directory(&session)
+            .unwrap()
+            .iter()
+            .any(|t| t.mid == video.as_str().unwrap())
+    );
+    assert_eq!(offer_events(&net, b).len(), 2, "nothing was left to offer");
 }
 
 #[test]
@@ -981,7 +997,7 @@ fn answers_are_applied_by_the_client_as_given() {
 }
 
 #[test]
-fn an_unanswered_withdrawal_is_offered_again() {
+fn a_withdrawal_answered_late_is_settled() {
     let mut net = Net::new();
     let a = net.join(1);
     let b = net.join(2);
@@ -1014,25 +1030,19 @@ fn an_unanswered_withdrawal_is_offered_again() {
             .is_empty()
     );
 
-    // The offer times out. Its withdrawal was already applied inside str0m,
-    // and still has to reach the browser.
-    net.run_for(Duration::from_millis(10_100));
-    let again = last_offer(&net, b);
-    assert_eq!(
-        again["payload"]["negotiationId"],
-        withdrawal["payload"]["negotiationId"].as_u64().unwrap() + 1
-    );
-    assert_eq!(direction(&again), sdp_text::Direction::Inactive);
+    // The withdrawal waits for B, however long B takes within the deadline.
+    let count = offer_events(&net, b).len();
+    net.run_for(Duration::from_secs(20));
+    assert_eq!(offer_events(&net, b).len(), count);
 
-    net.clients[b].ignore_offers = false;
-    let answer = answer_for(&mut net, b, &again);
+    let answer = answer_for(&mut net, b, &withdrawal);
     let session = net.clients[b].session_id.clone();
-    let id = again["payload"]["negotiationId"].as_u64().unwrap();
+    let id = withdrawal["payload"]["negotiationId"].as_u64().unwrap();
     assert_eq!(net.core.answer(net.now, &session, &answer, id), Ok(()));
 
     // Settled: nothing more to offer.
-    let count = offer_events(&net, b).len();
-    net.run_for(Duration::from_secs(11));
+    net.clients[b].ignore_offers = false;
+    net.run_for(Duration::from_secs(31));
     assert_eq!(offer_events(&net, b).len(), count);
     assert_eq!(net.client(b).closed, None);
 }
@@ -1215,7 +1225,7 @@ fn a_track_withdrawn_while_it_is_offered_on_a_reused_section_frees_it_again() {
     let mut net = Net::offline();
     let a = net.join(1);
     let b = net.join(2);
-    net.publish(b, MediaKind::Audio, "mic-b");
+    let mic_b = net.publish(b, MediaKind::Audio, "mic-b");
     let cam_a = net.publish(a, MediaKind::Video, "cam-a");
     let section = net.client(b).directory[0]["mid"]
         .as_str()
@@ -1226,8 +1236,8 @@ fn a_track_withdrawn_while_it_is_offered_on_a_reused_section_frees_it_again() {
         .unwrap();
     let sections = sdp_text::sections(offered_sdp(&last_offer(&net, b))).len();
 
-    // The camera is on for B only on an offer that times out, and is off
-    // again before that offer is rolled back.
+    // The camera is on for B only on an offer that B's own offer crosses,
+    // and is off again before that offer is rolled back.
     net.clients[b].ignore_offers = true;
     net.offer(a, |api| api.set_direction(cam_a, Direction::SendOnly))
         .1
@@ -1239,7 +1249,11 @@ fn a_track_withdrawn_while_it_is_offered_on_a_reused_section_frees_it_again() {
     net.offer(a, |api| api.set_direction(cam_a, Direction::Inactive))
         .1
         .unwrap();
-    net.run_for(Duration::from_millis(10_100));
+    // B mutes its microphone in an offer of its own before it has seen the
+    // media server's: the media server rolls its offer back and answers B.
+    net.offer(b, |api| api.set_direction(mic_b, Direction::Inactive))
+        .1
+        .unwrap();
     net.clients[b].ignore_offers = false;
     assert_eq!(net.client(b).closed, None);
     let session = net.client(b).session_id.clone();

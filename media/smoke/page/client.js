@@ -453,9 +453,8 @@ async function start({ sessionId, tuneOpus: tune = false, cbr = false, userId = 
   const pc = new RTCPeerConnection(config);
   state.pc = pc;
   pc.addEventListener("track", onTrack);
-  pc.addEventListener("icecandidate", (event) => {
-    send("candidate", event.candidate ? event.candidate.toJSON() : null);
-  });
+  // No candidate is sent, as the web client sends none: the ICE-lite media
+  // server learns this side's address from its checks.
   pc.addEventListener("negotiationneeded", () => {
     state.negotiationNeeded += 1;
   });

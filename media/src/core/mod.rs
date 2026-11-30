@@ -41,7 +41,9 @@ use crate::stun;
 use camera::Layer;
 use downlink::{INITIAL_ESTIMATE_BPS, Wanted};
 use limits::TrackLimit;
-use session::{Counter, OutState, PendingOffer, PtCache, Published, RoomKey, Session, TrackKey};
+use session::{
+    Counter, Ingress, OutState, PendingOffer, PtCache, Published, RoomKey, Session, TrackKey,
+};
 
 struct ReceiverChoice {
     section: usize,
@@ -64,10 +66,14 @@ const MAX_OUT_SECTIONS: usize = 48;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a connection that was up may stay down.
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a media server offer waits for its answer.
-pub const OFFER_TIMEOUT: Duration = Duration::from_secs(10);
-/// Unanswered offers in a row after which a session is closed.
-pub const MAX_UNANSWERED: u32 = 3;
+/// How long a media server offer may wait for its answer before the session
+/// is closed. The offer is never taken back on a timer: the hub delivers every
+/// signal in order, so a browser that is slow to answer, on a link that holds
+/// its signals back or with its page busy, still gets the offer and applies
+/// it, and an offer withdrawn meanwhile would leave the two sides describing
+/// different sections. A browser that has not answered in this long is gone,
+/// and a clean close lets it start over.
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 /// The shortest interval between two keyframe requests for one track.
 pub const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
 /// How many trickled candidates of one browser are handed to its `Rtc`.
@@ -226,6 +232,25 @@ pub struct SessionStats {
     pub egress: Traffic,
     pub dropped: Dropped,
     pub downlink: DownlinkStats,
+    /// The tracks the session publishes, as they arrive: what shows whether
+    /// a voice that sounds broken was broken on the publisher's link.
+    pub tracks: Vec<PublishedStats>,
+}
+
+/// One published track as it reaches the media server.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishedStats {
+    pub mid: String,
+    pub kind: &'static str,
+    /// What forwarding it costs a receiver now, in bits per second of RTP
+    /// payload.
+    pub bitrate_bps: u64,
+    /// The share of its packets lost on the way from the publisher, and how
+    /// unevenly they arrive, as the media server's last receiver report to
+    /// the publisher said; null before the first report.
+    pub loss_fraction: Option<f32>,
+    pub jitter_ms: Option<u32>,
 }
 
 /// What the limits on a session's sending turned away since it began.
@@ -264,6 +289,11 @@ pub struct DownlinkStats {
     /// began.
     pub holds: u64,
     pub resumes: u64,
+    /// The share of what the media server sends that the receiver's last
+    /// report says was lost, and the round trip to the receiver; null before
+    /// the first report.
+    pub loss_fraction: Option<f32>,
+    pub rtt_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -602,7 +632,26 @@ fn on_event(s: &mut Session, event: Event, now: Instant, work: &mut VecDeque<Wor
                 .smoothed_estimate(now, estimate.as_u64(), can_probe);
             queue_allocation(s, work);
         }
+        Event::MediaIngressStats(stats) => {
+            // Of a picture sent in two encodings, the main one speaks for the
+            // track.
+            let speaks = stats.rid.as_ref().is_none_or(|rid| &**rid == "main");
+            if let Some(track) = s.published_mut(stats.mid).filter(|_| speaks) {
+                // RTP clocks: Opus runs at 48 kHz, every video codec at 90.
+                let per_ms = if track.kind == MediaKind::Audio {
+                    48
+                } else {
+                    90
+                };
+                track.ingress = Some(Ingress {
+                    loss: stats.loss,
+                    jitter_ms: stats.jitter / per_ms,
+                });
+            }
+        }
         Event::PeerStats(stats) => {
+            s.downlink.loss = stats.egress_loss_fraction;
+            s.downlink.rtt_ms = stats.rtt.map(|rtt| rtt.as_millis() as u32);
             if let Some(estimate) = stats.bwe_tx {
                 s.downlink.raw_estimate(now, estimate.as_u64());
                 if s.downlink.dirty {
@@ -1263,6 +1312,21 @@ impl Core {
                         egress: s.egress.into(),
                         dropped: s.limits.dropped(),
                         downlink: self.downlink_stats(now, s),
+                        tracks: s
+                            .published
+                            .iter()
+                            .map(|t| PublishedStats {
+                                mid: t.mid.to_string(),
+                                kind: if t.kind == MediaKind::Audio {
+                                    "audio"
+                                } else {
+                                    "video"
+                                },
+                                bitrate_bps: t.meter.bps(now),
+                                loss_fraction: t.ingress.and_then(|i| i.loss),
+                                jitter_ms: t.ingress.map(|i| i.jitter_ms),
+                            })
+                            .collect(),
                     })
                     .collect(),
             })
@@ -1284,10 +1348,17 @@ impl Core {
                 let mid = o.directory_mid().filter(|m| d.held.contains(m))?;
                 let publisher = self.sessions.get(&o.source.session)?;
                 let track = publisher.published.iter().find(|t| t.mid == o.source.mid)?;
+                // What the encoding this receiver was given would cost: the
+                // low one of a picture sent in two, when that is the one.
+                let meter = if track.layered && o.camera.wanted == Layer::Thumbnail {
+                    &track.thumbnail_meter
+                } else {
+                    &track.meter
+                };
                 Some(HeldTrack {
                     mid: mid.to_string(),
                     user_id: publisher.user_id.clone(),
-                    cost_bps: track.meter.bps(now),
+                    cost_bps: meter.bps(now),
                 })
             })
             .collect();
@@ -1303,6 +1374,8 @@ impl Core {
             held_back,
             holds: d.holds,
             resumes: d.resumes,
+            loss_fraction: d.loss,
+            rtt_ms: d.rtt_ms,
         }
     }
 
@@ -1471,7 +1544,6 @@ impl Core {
         let ufrag = s.rtc.direct_api().local_ice_credentials().ufrag;
         let restarted = (ufrag != s.ufrag).then(|| std::mem::replace(&mut s.ufrag, ufrag.clone()));
         s.negotiation.remote_described = true;
-        s.negotiation.unanswered = 0;
         s.generation += 1;
         ctx.drain(s, now);
 
@@ -1548,6 +1620,7 @@ impl Core {
                         layered,
                         thumbnail_meter: Default::default(),
                         limit: TrackLimit::new(kind),
+                        ingress: None,
                     });
                     added.push((mid, kind));
                 }
@@ -1680,17 +1753,16 @@ impl Core {
         match accepted {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
+                // The browser applied the offer when it answered it. Taking
+                // the offer back here would leave the two sides describing
+                // different sections, so the session ends cleanly and the
+                // browser starts over.
                 warn!(session = %s.id, error = %e, "refused a browser answer");
-                let rolled_back = guard(|| s.roll_back_offer());
                 ctx.drain(s, now);
-                if rolled_back.is_err() || !s.rtc.is_alive() {
-                    ctx.work.push_back(Work::Close {
-                        key,
-                        reason: CloseReason::Error,
-                    });
-                } else {
-                    self.maybe_offer(now, key);
-                }
+                ctx.work.push_back(Work::Close {
+                    key,
+                    reason: CloseReason::Error,
+                });
                 return Err(ApiError::InvalidSdp(format!("{e}")));
             }
             Err(()) => {
@@ -1724,7 +1796,6 @@ impl Core {
             });
             return Ok(());
         }
-        s.negotiation.unanswered = 0;
         s.generation += 1;
         ctx.drain(s, now);
         s.downlink.dirty = true;
@@ -2170,7 +2241,34 @@ impl Core {
         };
 
         if !s.transport.ever_connected && now >= s.created_at + CONNECT_TIMEOUT {
-            info!(session = %s.id, "never connected");
+            // Where it stopped tells a network that drops the media port from
+            // a browser that never applied the answer and from DTLS that never
+            // finished.
+            let stage = if !s.negotiation.remote_described {
+                "the browser's offer was never answered"
+            } else if s.sources.is_empty() {
+                "no check reached the media port"
+            } else if matches!(
+                s.transport.ice,
+                IceConnectionState::Connected | IceConnectionState::Completed
+            ) {
+                "ICE connected, but DTLS did not finish"
+            } else {
+                "checks arrived, but ICE did not connect"
+            };
+            let tcp = s
+                .sources
+                .iter()
+                .filter(|e| e.protocol == Protocol::Tcp)
+                .count();
+            info!(
+                session = %s.id,
+                stage,
+                checked_udp = s.sources.len() - tcp,
+                checked_tcp = tcp,
+                offer_pending = s.negotiation.pending.is_some(),
+                "never connected"
+            );
             self.close(now, key, Some(CloseReason::TransportTimeout), true);
             return;
         }
@@ -2189,23 +2287,19 @@ impl Core {
             ctx.tick(s, now);
         }
 
-        if s.negotiation
+        if let Some(pending) = s
+            .negotiation
             .pending
             .as_ref()
-            .is_some_and(|p| now >= p.sent_at + OFFER_TIMEOUT)
+            .filter(|p| now >= p.sent_at + ANSWER_TIMEOUT)
         {
-            if guard(|| s.roll_back_offer()).is_err() {
-                self.close(now, key, Some(CloseReason::Error), true);
-                return;
-            }
-            ctx.drain(s, now);
-            s.negotiation.unanswered += 1;
-            info!(session = %s.id, unanswered = s.negotiation.unanswered, "an offer went unanswered");
-            if s.negotiation.unanswered >= MAX_UNANSWERED {
-                self.close(now, key, Some(CloseReason::Error), true);
-                return;
-            }
-            self.maybe_offer(now, key);
+            info!(
+                session = %s.id,
+                negotiation = pending.id,
+                "an offer stayed unanswered for 30 s"
+            );
+            self.close(now, key, Some(CloseReason::Error), true);
+            return;
         }
 
         let due: Vec<(Mid, KeyframeRequestKind)> =

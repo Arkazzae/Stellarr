@@ -592,7 +592,7 @@ fn a_withdrawn_section_carries_the_next_track_of_its_kind_whoever_publishes_it()
 }
 
 #[test]
-fn a_reused_section_carries_its_new_track_across_a_rolled_back_offer_and_a_collision() {
+fn a_reused_section_carries_its_new_track_across_a_collision() {
     let mut net = Net::new();
     let a = net.join(1);
     let b = net.join(2);
@@ -611,18 +611,13 @@ fn a_reused_section_carries_its_new_track_across_a_rolled_back_offer_and_a_colli
         .unwrap();
     net.run_for(Duration::from_millis(50));
 
-    // C's camera takes the section on an offer B does not answer. It times
-    // out and is made again.
+    // C's camera takes the section on an offer B has not answered.
     net.clients[b].ignore_offers = true;
     let cam_c = net.publish(c, MediaKind::Video, "cam-c");
-    let first = net.signals_of(b, "offer").len();
-    net.run_for(Duration::from_millis(10_100));
-    let offers = net.signals_of(b, "offer");
-    assert_eq!(offers.len(), first + 1);
-    let again = &offers.last().unwrap()["payload"];
-    assert_eq!(again["tracks"].as_array().unwrap().len(), 2);
+    let offered = &net.signals_of(b, "offer").last().unwrap()["payload"];
+    assert_eq!(offered["tracks"].as_array().unwrap().len(), 2);
     assert!(
-        again["tracks"]
+        offered["tracks"]
             .as_array()
             .unwrap()
             .iter()

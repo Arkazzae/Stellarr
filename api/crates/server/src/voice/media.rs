@@ -135,8 +135,9 @@ pub(super) async fn send_media_signal(
             plane::lose_session(cx.state(), cx.realtime(), &session.session_id);
         }
         SignalOutcome::Refused => return Err(visible(INVALID_MEDIA_SIGNAL)),
-        // A stale answer lost a race with a newer offer of the media server,
-        // which drops it by design; the browser answers that offer next.
+        // An answer to an offer the media server no longer waits for: one it
+        // rolled back in a collision, or one of an earlier session. The media
+        // server drops it, and there is nothing to undo.
         SignalOutcome::Accepted | SignalOutcome::Stale => {}
     }
     Ok(Value::Null)

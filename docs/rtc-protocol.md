@@ -79,7 +79,7 @@ Push to talk stays inside the client. `VoiceClient.setTalking(held, cut?)` repor
 - **1:1 E2EE noise guard:** Unencrypted 1:1 receivers keep remote tracks muted until the peer's `state` signal arrives, automatically upgrading to SFrame decryption if `encrypted: true` is announced ([End-to-end encrypted calls](./stellarr-media.md#end-to-end-encrypted-calls)).
 
 > [!NOTE]
-> `SendVoiceSignal` accepts `kind: "state"` only. SDP offers/answers, ICE candidates, and receive subscriptions use `OpenMediaSession`, `SendMediaSignal`, `MediaSignal`, and `MediaSessionClosed` ([Stellarr Media: Hub leg](./stellarr-media.md#hub-leg)).
+> `SendVoiceSignal` accepts `kind: "state"` only. SDP offers/answers and receive subscriptions use `OpenMediaSession`, `SendMediaSignal`, `MediaSignal`, and `MediaSessionClosed` ([Stellarr Media: Hub leg](./stellarr-media.md#hub-leg)).
 
 ### Hub methods (`client → server`)
 
@@ -92,7 +92,7 @@ Push to talk stays inside the client. `VoiceClient.setTalking(held, cut?)` repor
 | `PlaySoundboard` | Schedule a server soundboard clip (`+750 ms` start timestamp). |
 | `GetRtcClock` | Return server Unix timestamp (ms) for half-RTT clock offset estimation. |
 | `OpenMediaSession` | Allocate an SFU session on `stellarr-media` bound to the caller's seat. |
-| `SendMediaSignal` | Forward an SDP offer/answer, ICE candidate, or `subscriptions` list to `stellarr-media`. |
+| `SendMediaSignal` | Forward an SDP offer/answer or `subscriptions` list to `stellarr-media`. An ICE candidate is still accepted from older clients. |
 
 ### Hub events (`server → client`)
 
