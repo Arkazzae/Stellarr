@@ -488,3 +488,43 @@ test("capabilities name assets only where the host offers it, and session.assets
   assert.ok(!plain.capabilities.includes("assets"));
   assert.equal((await plain.assets.status()).supported, false);
 });
+
+test("stellarr dev lists the folder's release for the store, and an edit is a new release", async t => {
+  const { mkdtemp, writeFile, mkdir, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { startLocal } = await import("../dev/local.js");
+  const folder = await mkdtemp(join(tmpdir(), "stellarr-assets-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, "stellarr.json"), JSON.stringify({ protocol: 1, id: "packs", name: "Packs", description: "Big files.",
+    version: "1.0.0", launchModes: ["personal"] }));
+  await writeFile(join(folder, "index.html"), "<p>Packs</p>");
+  await mkdir(join(folder, "packs"));
+  await writeFile(join(folder, "packs", "world.bin"), bytes(4096));
+  await writeFile(join(folder, ".env"), "SECRET=1");
+  const opened = [];
+  t.after(() => { for (const server of opened) server.close(); });
+  const start = async dedicated => {
+    const { server, origin } = await startLocal(folder, 0, { dedicated });
+    opened.push(server);
+    return origin;
+  };
+  const origin = await start(false);
+  const first = await (await fetch(origin + "/_stellarr/dev/assets")).json();
+  assert.match(first.install, /^preview-[0-9a-f]{24}$/);
+  assert.match(first.digest, /^[0-9a-f]{64}$/);
+  assert.deepEqual(first.files, [{ path: "index.html", bytes: 12 }, { path: "packs/world.bin", bytes: 4096 },
+    { path: "stellarr.json", bytes: (await (await import("node:fs/promises")).stat(join(folder, "stellarr.json"))).size }],
+  "what a release of the folder would publish, and nothing else");
+  for (const module of ["/_stellarr/host/assets.js", "/_stellarr/host/asset-store.js"])
+    assert.equal((await fetch(origin + module)).status, 200, module);
+  // The parent fetches as `openAssetRelease` does: the same files the frame reads.
+  const config = await (await fetch(origin + "/_stellarr/config")).json();
+  const file = await fetch(new URL("packs/world.bin", config.frame), { credentials: "omit", redirect: "error", cache: "no-store" });
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), bytes(4096));
+  await writeFile(join(folder, "packs", "world.bin"), bytes(4096, 2));
+  const second = await (await fetch(origin + "/_stellarr/dev/assets")).json();
+  assert.equal(second.install, first.install);
+  assert.notEqual(second.digest, first.digest, "an edit is an Update");
+  assert.equal((await fetch(await start(true) + "/_stellarr/dev/assets")).status, 404, "a dedicated origin gets no copies in stage 1");
+});
