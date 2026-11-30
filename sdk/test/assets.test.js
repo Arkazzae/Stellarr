@@ -121,22 +121,90 @@ test("a dual-mode activity still shares one room across local voice tabs", async
   assert.deepEqual(second.changes[0].state, { score: 1 });
   assert.deepEqual(second.participants.map(person => person.id), [first.me.id, second.me.id]);
 });
-test("the local CLI serves its shell and activity on different hosts and supports media seeks", async t => {
+function get(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    request(url, { headers }, response => {
+      const chunks = [];
+      response.on("data", bytes => chunks.push(bytes));
+      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+    }).on("error", reject).end();
+  });
+}
+
+test("the local CLI frames the activity on its own address with an opaque origin by default", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "activity-opaque-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, "stellarr.json"), JSON.stringify({ ...manifest, connects: [{ host: "player.example", why: "Watch video" }] }));
+  await writeFile(join(folder, "index.html"), "<title>Test activity</title>");
+  await writeFile(join(folder, "pack.sep"), Buffer.from("0123456789"));
+  await mkdir(join(folder, "release"));
+  await writeFile(join(folder, "release", "stellarr-release.json"), "{}");
+  await writeFile(join(folder, "release", "example-0123456789abcdef.zip"), "archive");
+  const { server, origin } = await startLocal(folder, 0);
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const config = await (await fetch(origin + "/_stellarr/config")).json();
+  assert.equal(config.opaque, true);
+  assert.equal(config.origin, "null");
+  assert.deepEqual(config.embedHosts, ["player.example"]);
+  const files = config.frame.replace(/index\.html$/, "");
+  assert.match(files, new RegExp("^" + origin + "/_activity/[0-9a-f-]{36}/$"));
+  const page = await get(config.frame);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers["content-type"], "text/html; charset=utf-8");
+  assert.equal(page.headers["access-control-allow-origin"], "*");
+  assert.match(page.headers["content-security-policy"], /^sandbox allow-scripts allow-forms allow-presentation allow-downloads; /);
+  assert.match(page.headers["content-security-policy"], new RegExp(`frame-ancestors ${origin};`));
+  // A file of any type, read in part across origins.
+  const part = await get(files + "pack.sep", { range: "bytes=2-4" });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers["content-type"], "application/octet-stream");
+  assert.equal(part.body.toString(), "234");
+  assert.equal(part.headers["content-range"], "bytes 2-4/10");
+  assert.equal(part.headers["access-control-expose-headers"], "Content-Range, Accept-Ranges");
+  // As on the instance: the files only under the launch's key, the SDK across
+  // origins, never a service or shared worker, and no package at the root.
+  assert.equal((await get(origin + "/_activity/" + randomUUID() + "/index.html")).status, 403);
+  assert.equal((await get(config.frame, { "service-worker": "script" })).status, 403);
+  assert.equal((await get(config.frame, { "sec-fetch-dest": "sharedworker" })).status, 403);
+  assert.equal((await get(origin + "/pack.sep")).status, 404);
+  // What a release of the folder leaves out is missing here too.
+  assert.equal((await get(files + "release/example-0123456789abcdef.zip")).status, 404);
+  assert.equal((await get(files + "release/stellarr-release.json")).status, 404);
+  assert.equal((await get(files + ".hidden")).status, 404);
+  for (const module of ["v1.js", "media.js", "embed-frame.js"]) {
+    const sdk = await get(origin + "/_stellarr/sdk/" + module);
+    assert.equal(sdk.status, 200);
+    assert.equal(sdk.headers["access-control-allow-origin"], "*");
+    assert.equal(sdk.headers["content-security-policy"], undefined);
+  }
+  const embed = await get(files + "_stellarr/embed.html");
+  assert.equal(embed.status, 200);
+  assert.match(embed.headers["content-security-policy"], /frame-src https:\/\/player\.example;/);
+  assert.match((await get(origin + "/")).body.toString(), /iframe id="activity"/);
+  assert.match((await get(origin + "/")).headers["content-security-policy"], /frame-src 'self';/);
+  assert.equal((await get(origin + "/_stellarr/host/frame.js")).status, 200);
+});
+
+test("the local CLI serves its shell and activity on different hosts with --dedicated-origin and supports media seeks", async t => {
   const folder = await mkdtemp(join(tmpdir(), "activity-assets-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await writeFile(join(folder, "stellarr.json"), JSON.stringify({ ...manifest, connects: [{ host: "player.example", why: "Watch video" }] }));
   await writeFile(join(folder, "index.html"), "<title>Test activity</title>");
   await writeFile(join(folder, "clip.mp4"), Buffer.from("0123456789"));
-  const { server, origin } = await startLocal(folder, 0);
+  const { server, origin } = await startLocal(folder, 0, { dedicated: true });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const opened = await (await localRequest(origin, randomUUID(), { op: "open", frame: randomUUID(), initialState: {} })).json();
   assert.deepEqual(opened.embedHosts, ["player.example"]);
   assert.equal((await fetch(origin + "/_stellarr/media.js")).status, 200);
   assert.equal((await fetch(origin + "/_stellarr/host/gif-fixtures.js")).status, 200);
-  const { frame } = await (await fetch(origin + "/_stellarr/config")).json();
+  const config = await (await fetch(origin + "/_stellarr/config")).json();
+  const frame = new URL(config.frame).origin;
+  assert.equal(config.opaque, false);
+  assert.equal(config.origin, frame);
   assert.notEqual(frame, origin);
   assert.match(await (await fetch(origin)).text(), /iframe id="activity"/);
   assert.equal((await fetch(origin + "/clip.mp4")).status, 404);
+  assert.equal((await fetch(origin + "/_activity/" + randomUUID() + "/index.html")).status, 403);
   function asset(path, headers = {}) {
     return new Promise((resolve, reject) => {
       request(origin + path, { headers: { host: new URL(frame).host, ...headers } }, response => {

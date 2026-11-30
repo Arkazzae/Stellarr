@@ -1,6 +1,7 @@
 //! Owner-approved, immutable activity releases and their voice-bound sessions.
 mod artwork;
 mod authority;
+mod frame;
 mod live;
 pub(crate) mod hub;
 mod progress;

@@ -10,6 +10,7 @@ dialog::backdrop { background:#10151bb5 } dialog button { margin:.5rem .6rem 0 0
 </style>
 <header><strong id="name">Stellarr</strong><a href="/" target="_blank" rel="noopener">New player</a>
 <label>Game audio <input type="range" id="volume" aria-label="Game audio" min="0" max="100" value="100"></label><span id="devices"></span></header>
-<iframe id="activity" title="Activity" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads" allow="autoplay; encrypted-media; fullscreen; picture-in-picture"></iframe>
+<!-- local.js gives it the instance's sandbox and allow (frame.js) before it loads the activity. -->
+<iframe id="activity" title="Activity" sandbox></iframe>
 <script type="module" src="/_stellarr/host/local.js"></script>
 </html>

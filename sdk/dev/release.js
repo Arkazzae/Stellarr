@@ -50,7 +50,8 @@ async function makeZip(source, output, names) {
   }
 }
 
-export async function packageRelease(directories, destination) {
+/** `report(folder, files)` hears what each folder's release leaves out (see `describeFiles`). */
+export async function packageRelease(directories, destination, { report } = {}) {
   if (!directories.length || directories.length > 64) throw new Error("Select 1 to 64 published activity folders.");
   const output = resolve(destination);
   await mkdir(output, { recursive: true });
@@ -64,7 +65,8 @@ export async function packageRelease(directories, destination) {
     sources = await mkdtemp(join(tmpdir(), "stellarr-release-"));
     const ids = new Set();
     for (const dir of inputs) {
-      const { manifest, assets } = await readRelease(dir, canonicalOutput);
+      const { manifest, assets, skipped, untyped } = await readRelease(dir, canonicalOutput);
+      report?.(dir, { skipped, untyped });
       const { id, name, version } = manifest;
       if (ids.has(id)) throw new Error("Duplicate activity ID in this release: " + id);
       ids.add(id);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -140,4 +140,52 @@ test("validate ignores reserved, relative and external URLs and markup shown as 
   const { stdout, stderr } = await run(process.execPath, [cli, "validate", "--dir", source]);
   assert.match(stdout, /clean 1\.0\.0 · 4 files/);
   assert.equal(stderr, "");
+});
+
+test("validate and pack name every file they leave out, and package unknown types as binary data", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "activity-release-files-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const source = join(folder, "activity");
+  const output = join(folder, "release");
+  await activity(source, "files");
+  await mkdir(join(source, "packs"));
+  await writeFile(join(source, "packs", "level.sep"), Buffer.alloc(1024, 7));
+  await writeFile(join(source, "packs", "Rock.KTX2"), "texture");
+  await writeFile(join(source, "README"), "notes");
+  await writeFile(join(source, ".DS_Store"), "finder");
+  await mkdir(join(source, ".git"));
+  await writeFile(join(source, ".git", "HEAD"), "ref");
+  await mkdir(join(source, "node_modules", "lib"), { recursive: true });
+  await writeFile(join(source, "node_modules", "lib", "index.js"), "");
+  await writeFile(join(source, "package.json"), "{}");
+  await mkdir(join(source, "old"));
+  await writeFile(join(source, "old", "stellarr-release.json"), "{}");
+  await writeFile(join(source, "old", "files-0123456789abcdef.zip"), "archive");
+  await symlink(join(source, "index.html"), join(source, "linked.html"));
+
+  const { stdout, stderr } = await run(process.execPath, [cli, "validate", "--dir", source]);
+  assert.match(stdout, /files 1\.0\.0 · 7 files/);
+  for (const line of [
+    "Not published: .DS_Store (the name starts with a dot).",
+    "Not published: .git/ (the name starts with a dot).",
+    "Not published: linked.html (it is a symbolic link or not a regular file).",
+    "Not published: node_modules/ (the name is reserved).",
+    "Not published: old/ (it holds a release (stellarr-release.json)).",
+    "Not published: package.json (the name is reserved).",
+    "Served as application/octet-stream, (no extension) has no type of its own: README.",
+    "Served as application/octet-stream, .sep has no type of its own: packs/level.sep.",
+    "Served as application/octet-stream, .ktx2 has no type of its own: packs/Rock.KTX2.",
+  ]) assert.ok(stderr.split("\n").includes(line), line + "\n" + stderr);
+
+  const packed = await run(process.execPath, [cli, "pack", "--dir", source, "--out", output]);
+  assert.equal(packed.stderr, stderr);
+  const [{ asset }] = JSON.parse(await readFile(join(output, "stellarr-release.json"))).activities;
+  assert.deepEqual(zipPaths(await readFile(join(output, asset))),
+    ["README", "art/icon.png", "index.html", "packs/Rock.KTX2", "packs/level.sep", "script [1].js", "stellarr.json"]);
+  // The release folder inside the activity is named the next time instead of packaged.
+  const again = await run(process.execPath, [cli, "validate", "--dir", source]);
+  assert.match(again.stderr, /^Not published: old\/ \(it holds a release/m);
+  await mkdir(join(source, "dist"));
+  const nested = await run(process.execPath, [cli, "pack", "--dir", source, "--out", join(source, "dist")]);
+  assert.match(nested.stderr, /^Not published: dist\/ \(it is the release output folder\)\.$/m);
 });

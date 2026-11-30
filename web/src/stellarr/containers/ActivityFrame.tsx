@@ -8,6 +8,7 @@ import { createActivityGifs } from "@/lib/activities/gifs";
 import { detectDevice, type Participant } from "../../../../sdk/client.js";
 import { useLanguage } from "@/state/LanguageProvider";
 import { bindMediaHost, type HostMediaControls, type ActivityCamera } from "../../../../sdk/host/media-host.js";
+import { frameAttributes } from "../../../../sdk/host/frame.js";
 
 type Action = Record<string, unknown>;
 function framePortrait(person: Participant, base: string): Participant {
@@ -247,6 +248,8 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
   }, [target, title, permissions, embedHosts, room, liveRoom, realtime, camera, cloneLocalCamera, tile, onLost]);
 
   const roster = useMemo(() => framePlayers(players), [players]);
+  // What the owner approved with the release, as the server's headers allow it too.
+  const attributes = useMemo(() => frameAttributes({ opaque: Boolean(target.nonce), permissions }), [target, permissions]);
   // A stop is asked for in state, so the bar holds no reference to the host itself.
   const [stopping, setStopping] = useState<{ kind: DeviceKind } | null>(null);
   useEffect(() => {
@@ -282,7 +285,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
     </>}
     <div className="activity-viewport" ref={viewport}>
       <iframe key={target.generation} ref={frame} src={target.src} title={title} referrerPolicy="no-referrer"
-        sandbox={target.nonce ? "allow-scripts allow-forms allow-presentation allow-downloads" : "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads"} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" />
+        sandbox={attributes.sandbox} allow={attributes.allow} />
     </div>
   </>;
 }

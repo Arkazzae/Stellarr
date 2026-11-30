@@ -117,7 +117,9 @@ Start the local simulator from your project directory:
 npx @stellarr/sdk dev --dir .
 ```
 
-Open `http://127.0.0.1:4174/` in your browser. The simulator wraps your activity inside a local Stellarr host shell (`context.standalone === true`) on an isolated `game-<hash>.localhost` origin—matching production iframe isolation.
+Open `http://127.0.0.1:4174/` in your browser. The simulator wraps your activity inside a local Stellarr host shell (`context.standalone === true`) and frames it as a default Stellarr instance does: from `/_activity/<key>/` on the simulator's own address, in a sandboxed frame with an opaque origin, with the instance's `sandbox`, `allow`, Content Security Policy and headers.
+
+In that frame `localStorage`, `sessionStorage`, IndexedDB, the Cache API, the origin private file system and cookies throw, and service and shared workers are refused, exactly as after installation on a default instance. The simulator prints a notice about it in the browser console. Keep saves in [`session.progress`](rooms-and-state.md). Workers start from `blob:` URLs there; *Frame limits* in [Media, manifest, and publishing](media-and-publishing.md) lists what that frame cannot do.
 
 | Simulator feature | How to use it |
 | --- | --- |
@@ -126,6 +128,7 @@ Open `http://127.0.0.1:4174/` in your browser. The simulator wraps your activity
 | **Test Game audio** | Drag the **Game audio** slider (`0–100%`) in the top bar to verify your `session.media.volume` listener per tab. |
 | **Simulate mic & camera** | When `permissions` declares `media.microphoneLevel` or `media.cameraTile`, the top bar displays file pickers so you can loop local audio/video files, test consent prompts, mute, or revoke access without hardware. |
 | **Simulate GIF search** | When `permissions` declares `media.gifs`, searches answer from an offline set of generated images labelled with the query, with no network or key. The **GIFs** menu in the top bar turns GIFs off for this player or for the instance. |
+| **Preview a dedicated origin** | Pass `--dedicated-origin` to frame the activity on its own `game-<hash>.localhost` origin with its own storage, as an instance with `STELLARR_ACTIVITY_DOMAIN` does. Without it you see the default instance. |
 | **Pick a free port** | Pass `--port 0` to bind an available OS port. Restart `stellarr dev` only when you edit `stellarr.json`; HTML/JS/CSS edits reload on browser refresh. |
 
 ---
@@ -146,7 +149,7 @@ import { defineConfig } from "vite";
 export default defineConfig({ base: "./" });
 ```
 
-A default instance serves each launch under `/_activity/<key>/`. Use relative URLs for your own assets, such as `./sprites.png`. A leading slash resolves from the instance root. The local simulator serves the package at the root of its own origin, so it can mask this mistake. `stellarr validate` warns when a published HTML file uses a root-relative `src` or `href` such as `/assets/game.js`. The warning names the file and URL. Paths under `/_stellarr/` are reserved for Stellarr and are allowed.
+A default instance serves each launch under `/_activity/<key>/`. Use relative URLs for your own assets, such as `./sprites.png`. A leading slash resolves from the instance root, and `stellarr dev` shows that mistake as an instance does: the file is not found. (With `--dedicated-origin` the package sits at the root of its own origin, which masks it.) `stellarr validate` warns when a published HTML file uses a root-relative `src` or `href` such as `/assets/game.js`. The warning names the file and URL. Paths under `/_stellarr/` are reserved for Stellarr and are allowed.
 
 Import typed helpers directly from `@stellarr/sdk` and place `stellarr.json` inside your Vite `public/` folder so `vite build` copies it next to `dist/index.html`:
 

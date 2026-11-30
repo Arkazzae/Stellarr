@@ -71,7 +71,7 @@ No bundler is required to try the SDK. Create an empty folder with two files:
 npx @stellarr/sdk dev --dir .
 ```
 
-Open the printed `http://127.0.0.1:4174/` URL and click **New player** in the top bar to join the same room from a second tab. Notice how `session.state.set((cur) => ...)` runs an optimistic transaction—if two tabs click **Buzz!** at the exact same millisecond, only the first wins and the second cancels cleanly by returning `undefined`.
+Open the printed `http://127.0.0.1:4174/` URL and click **New player** in the top bar to join the same room from a second tab. The simulator frames the activity as a default Stellarr instance does, with an opaque origin: `localStorage`, IndexedDB, the Cache API and cookies throw there as they do after installation, so keep saves in `session.progress`. Notice how `session.state.set((cur) => ...)` runs an optimistic transaction—if two tabs click **Buzz!** at the exact same millisecond, only the first wins and the second cancels cleanly by returning `undefined`.
 
 ---
 
@@ -267,6 +267,8 @@ Players keep a small handle, the keyboard and Esc, and can refuse holds. `sessio
 ```sh
 # 1. Local simulator (--mode voice | personal, --port 0 for a random free port)
 npx stellarr dev --dir dist
+#    ...as on an instance with STELLARR_ACTIVITY_DOMAIN, where the frame has its own origin and storage
+npx stellarr dev --dir dist --dedicated-origin
 
 # 2. Pair with a live development Stellarr instance (Cockpit -> Integrations -> Connect project)
 npx stellarr dev --dir dist --instance http://localhost:3000
@@ -277,7 +279,7 @@ npx stellarr validate --dir dist
 npx stellarr pack --dir dist --out release
 ```
 
-`stellarr pack` verifies `icon` (`≤ 512 KiB` PNG/JPEG/WebP), bundles static assets (`≤ 256 MiB`, `≤ 8,192` files), and writes `<id>-<sha256>.zip` plus `stellarr-release.json` into `release/`. Attach both files to a GitHub Release tagged `<id>/v<version>` (for example, `quick-buzz/v0.1.0`), then paste your repository URL into **Cockpit → Activities**. Installed activities run on the instance's existing HTTPS address out of the box (using package-relative asset URLs); `STELLARR_ACTIVITY_DOMAIN` is optional.
+`stellarr pack` verifies `icon` (`≤ 512 KiB` PNG/JPEG/WebP), bundles static assets (`≤ 256 MiB`, `≤ 8,192` files), and writes `<id>-<sha256>.zip` plus `stellarr-release.json` into `release/`. It and `validate` name every file they leave out (dotfiles, `node_modules`, links, old release folders and the like) and list files with an extension Stellarr has no type for, which are published and served as `application/octet-stream`. Every file answers a `Range` request (`bytes=N-M` or `bytes=N-` from the default frame), so large packs can be read in parts. Attach both files to a GitHub Release tagged `<id>/v<version>` (for example, `quick-buzz/v0.1.0`), then paste your repository URL into **Cockpit → Activities**. Installed activities run on the instance's existing HTTPS address out of the box (using package-relative asset URLs); `STELLARR_ACTIVITY_DOMAIN` is optional.
 
 ---
 
@@ -286,5 +288,5 @@ npx stellarr pack --dir dist --out release
 - [Getting started tutorial](../docs/sdk/getting-started.md) — project setup, local simulator toolbar, and live voice-channel previews.
 - [Rooms, state & saves](../docs/sdk/rooms-and-state.md) — deep dive into concurrency, host failover, seats, secret assignments, and saves.
 - [Media, manifest & publishing](../docs/sdk/media-and-publishing.md) — `stellarr.json` schema, CSP `connects`, media permissions, and multi-activity repos.
-- [API & CLI reference](../docs/sdk/api-reference.md) — complete TypeScript types, error status codes, allowed MIME extensions, and runtime limits.
+- [API & CLI reference](../docs/sdk/api-reference.md) — complete TypeScript types, error status codes, file types and ranges, and runtime limits.
 - [Activity contract](CONTRACT.md) — security model, isolation guarantees, and open platform design items.

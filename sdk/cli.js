@@ -1,45 +1,54 @@
 #!/usr/bin/env node
 import { realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { readRelease } from "./dev/files.js";
+import { describeFiles, readRelease } from "./dev/files.js";
 import { warnAboutHtmlPaths } from "./dev/html-paths.js";
 import { packageRelease } from "./dev/release.js";
 import { startLocal } from "./dev/local.js";
+
+const warnAll = lines => { for (const line of lines) console.warn(line); };
 
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     dir: { type: "string", multiple: true }, out: { type: "string" }, port: { type: "string" }, mode: { type: "string" },
     instance: { type: "string" }, stop: { type: "string" }, pair: { type: "boolean" }, help: { type: "boolean" },
+    "dedicated-origin": { type: "boolean" },
   } });
   const command = positionals.join(" ");
   if (values.help || !["dev", "validate", "pack"].includes(command)) {
-    console.log("stellarr dev [--dir <published folder>] [--port <port>] [--mode personal|voice]\nstellarr dev [--dir <published folder>] --instance <origin> [--pair | --stop <invite>]\nstellarr validate [--dir <published folder>]\nstellarr pack [--dir <published folder> ...] [--out <release folder>]");
+    console.log("stellarr dev [--dir <published folder>] [--port <port>] [--mode personal|voice] [--dedicated-origin]\nstellarr dev [--dir <published folder>] --instance <origin> [--pair | --stop <invite>]\nstellarr validate [--dir <published folder>]\nstellarr pack [--dir <published folder> ...] [--out <release folder>]");
     if (!values.help) process.exitCode = 1;
     return;
   }
   const directories = values.dir ?? ["."];
   const instance = values.instance !== undefined;
   const paired = instance || values.stop !== undefined || values.pair;
-  if (command !== "dev" && (paired || values.port !== undefined || values.mode !== undefined))
-    throw new Error("--instance, --pair, --stop, --port and --mode are options for stellarr dev.");
+  const dedicated = values["dedicated-origin"] === true;
+  if (command !== "dev" && (paired || values.port !== undefined || values.mode !== undefined || dedicated))
+    throw new Error("--instance, --pair, --stop, --port, --mode and --dedicated-origin are options for stellarr dev.");
   if (command !== "pack" && values.out !== undefined) throw new Error("--out is an option for stellarr pack.");
   if (command === "pack") {
     const output = values.out ?? ".stellarr-release";
     if (!output.trim()) throw new Error("Choose a nonempty release output folder.");
-    const activities = await packageRelease(directories, output);
+    const report = directories.length > 1
+      ? (dir, files) => warnAll(describeFiles(files).map(line => dir + ": " + line))
+      : (_, files) => warnAll(describeFiles(files));
+    const activities = await packageRelease(directories, output, { report });
     console.log("Release in " + output + ": " + activities.map(item => item.asset).join(", ") + " and stellarr-release.json");
     return;
   }
   if (directories.length !== 1) throw new Error(command + " accepts one activity folder.");
   const root = await realpath(directories[0]);
   if (command === "validate") {
-    const { manifest, assets } = await readRelease(root);
-    warnAboutHtmlPaths(assets);
-    console.log(manifest.id + " " + manifest.version + " · " + assets.size + " files");
+    const release = await readRelease(root);
+    warnAboutHtmlPaths(release.assets);
+    warnAll(describeFiles(release));
+    console.log(release.manifest.id + " " + release.manifest.version + " · " + release.assets.size + " files");
     return;
   }
   if (instance) {
-    if (values.port !== undefined || values.mode !== undefined) throw new Error("--port and --mode are only available in a local preview.");
+    if (values.port !== undefined || values.mode !== undefined || dedicated)
+      throw new Error("--port, --mode and --dedicated-origin are only available in a local preview.");
     if (values.stop === "") throw new Error("Enter the tester invitation to stop.");
     const { registerPreview } = await import("./dev/pairing-cli.js");
     await registerPreview({ instance: values.instance, dir: root, stop: values.stop, pair: values.pair });
@@ -48,7 +57,10 @@ async function main() {
   if (paired) throw new Error("--stop and --pair require --instance.");
   const port = values.port ?? "4174";
   if (!/^\d+$/.test(port)) throw new Error("Invalid port.");
-  const { origin, manifest } = await startLocal(root, Number(port), { mode: values.mode });
+  const { origin, manifest } = await startLocal(root, Number(port), { mode: values.mode, dedicated });
   console.log(manifest.name + " — " + origin + "/");
+  console.log(dedicated
+    ? "The activity has an origin of its own, as on an instance with STELLARR_ACTIVITY_DOMAIN."
+    : "The activity runs as on a default instance: an opaque origin without browser storage (keep saves in session.progress). Add --dedicated-origin to preview an instance with STELLARR_ACTIVITY_DOMAIN.");
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

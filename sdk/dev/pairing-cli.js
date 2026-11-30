@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promi
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { pack } from "./files.js";
+import { describeFiles, pack } from "./files.js";
 
 const tokenPattern = /^[a-f0-9]{36}$/;
 
@@ -96,7 +96,8 @@ export async function registerPreview({ instance, dir, stop, pair }) {
   if (pair && stop) throw new Error("Use --stop with the original author pairing, without --pair.");
   const path = await pairingFile(origin, dir);
   let author = pair ? null : await savedPairing(path);
-  const files = stop ? null : await pack(dir);
+  const report = files => { for (const line of describeFiles(files)) console.warn(line); };
+  const files = stop ? null : await pack(dir, { report });
   if (!author) {
     if (stop) {
       await unlink(path).catch(error => { if (error.code !== "ENOENT") throw error; });

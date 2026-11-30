@@ -1,0 +1,93 @@
+{
+  "note": "The type each file of a release is served with, checked by sdk/test/assets.test.js and api/crates/server/src/activities/frame.rs. `extensions` is the whole table, compared in any case; any other file is `default`.",
+  "default": "application/octet-stream",
+  "extensions": {
+    "html": "text/html; charset=utf-8",
+    "css": "text/css",
+    "js": "text/javascript",
+    "mjs": "text/javascript",
+    "json": "application/json",
+    "txt": "text/plain",
+    "wasm": "application/wasm",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "ico": "image/x-icon",
+    "avif": "image/avif",
+    "woff": "font/woff",
+    "woff2": "font/woff2",
+    "ttf": "font/ttf",
+    "otf": "font/otf",
+    "mp3": "audio/mpeg",
+    "opus": "audio/ogg",
+    "ogg": "audio/ogg",
+    "wav": "audio/wav",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "gltf": "model/gltf+json",
+    "glb": "model/gltf-binary",
+    "bin": "application/octet-stream",
+    "data": "application/octet-stream"
+  },
+  "paths": [
+    {
+      "path": "index.html",
+      "type": "text/html; charset=utf-8"
+    },
+    {
+      "path": "art/Logo.PNG",
+      "type": "image/png"
+    },
+    {
+      "path": "models/Ship.GlB",
+      "type": "model/gltf-binary"
+    },
+    {
+      "path": "audio/theme.opus",
+      "type": "audio/ogg"
+    },
+    {
+      "path": "LICENSE",
+      "type": "text/plain"
+    },
+    {
+      "path": "docs/LICENSE",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "README",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "packs/level.sep",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "textures/rock.ktx2",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "build.v2/readme",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "assets/app.js.map",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "trailing.",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "archive.tar.gz",
+      "type": "application/octet-stream"
+    },
+    {
+      "path": "page.htm",
+      "type": "application/octet-stream"
+    }
+  ]
+}
