@@ -42,7 +42,93 @@ export function attachEmbed(container, url, { title = url.hostname, onLoad, onMe
 const gifCodes = ["permission", "unavailable", "declined", "rateLimited", "notFound", "failed"];
 const gifError = (code, message) => Object.assign(new Error(message), { code });
 
-export function createMedia({ context, permissions = [], volume: initialVolume = 1, embedHosts = [], hostedEmbeds = false }) {
+// Every rejection of `session.assets` carries one of these as `error.code`.
+export const assetCodes = ["notFound", "unavailable", "ended", "rateLimited", "aborted", "integrity", "failed"];
+export const assetError = (code, message) => Object.assign(new Error(message), { name: "AssetError", code });
+const encoder = new TextEncoder();
+// Names a server never publishes or that would mean something else in a URL:
+// `%` (an escape that could spell `..`), `?`, `#`, `:`, `\`, control
+// characters, empty segments, names starting with a dot and Stellarr's own
+// `_stellarr` and `node_modules`.
+const unsafePath = /[%?#:\\\p{Cc}]/u;
+
+/**
+ * The package-relative path of a file of the release as `session.assets` takes
+ * it, or null. The parent applies the same rules before it fetches anything.
+ */
+export function assetPath(value) {
+  if (typeof value !== "string" || !value || !value.isWellFormed() || unsafePath.test(value) ||
+      encoder.encode(value).length > 512) return null;
+  const parts = value.split("/");
+  if (parts.some(part => !part || part.startsWith(".") || part === "_stellarr" || part === "node_modules")) return null;
+  return value;
+}
+
+/**
+ * The address of a package file below `base` (which ends with `/`): each
+ * segment escaped, so a name can never leave the base or add a query. Null
+ * when the result is not below the base.
+ */
+export function assetUrl(base, path) {
+  if (assetPath(path) === null || typeof base !== "string" || !base.endsWith("/")) return null;
+  const url = new URL(path.split("/").map(encodeURIComponent).join("/"), base);
+  return url.href.startsWith(base) && !url.search && !url.hash ? url.href : null;
+}
+
+/** Where the package's own files are: `/_activity/<key>/` in the default frame, the origin's root on a dedicated one. */
+function packageRoot() {
+  const key = /^\/_activity\/[^/]+\//.exec(location.pathname)?.[0] ?? "/";
+  return new URL(key, location.href).href;
+}
+
+const assetCode = status => status === 404 ? "notFound" : [401, 403, 410].includes(status) ? "ended" : "failed";
+
+/** A file read straight from the package, where the host keeps no copies. */
+async function fetchAsset(path, { signal, onProgress } = {}) {
+  const url = assetUrl(packageRoot(), path);
+  if (!url) throw assetError("notFound", "This activity has no such file.");
+  let response;
+  try { response = await fetch(url, { signal }); }
+  catch { throw signal?.aborted ? assetError("aborted", "The request was aborted.") : assetError("failed", "The file did not load."); }
+  if (!response.ok) throw assetError(assetCode(response.status), "The file did not load.");
+  const type = response.headers.get("content-type") ?? "";
+  const length = Number(response.headers.get("content-length"));
+  const chunks = [];
+  let loaded = 0, shown = 0;
+  const report = done => {
+    const total = Number.isSafeInteger(length) && length >= loaded ? length : loaded;
+    try { onProgress?.({ loaded, total, files: { done: done ? 1 : 0, total: 1 } }); }
+    catch (error) { globalThis.reportError?.(error); }
+  };
+  try {
+    if (response.body) {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        if (Date.now() - shown >= 50) { shown = Date.now(); report(false); }
+      }
+    }
+  } catch { throw signal?.aborted ? assetError("aborted", "The request was aborted.") : assetError("failed", "The file did not load."); }
+  report(true);
+  return new Blob(chunks, { type });
+}
+
+/** What `status()` and `preload()` say where the host keeps no copies. */
+const uncached = paths => ({ supported: false, persistent: false, files: paths.map(path => ({ path, bytes: null, cached: false })),
+  cachedBytes: 0, totalBytes: null });
+
+function assetPaths(paths) {
+  if (!Array.isArray(paths)) throw new TypeError("Expected a list of file paths.");
+  const unique = [...new Set(paths)];
+  if (unique.length > 8192 || unique.some(path => assetPath(path) === null))
+    throw assetError("notFound", "This activity has no such file.");
+  return unique;
+}
+
+export function createMedia({ context, permissions = [], volume: initialVolume = 1, embedHosts = [], hostedEmbeds = false, assets: hostedAssets = false }) {
   const channel = new MessageChannel();
   const port = channel.port1;
   const pending = new Map();
@@ -52,6 +138,9 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
   let volume = initialVolume ?? 1;
   const embeds = new Map();
   const images = new Set();
+  const assetUrls = new Set();
+  const progress = new Map();
+  const assetReplies = new WeakSet();
   let closed = false;
   let sequence = 0;
   const post = data => { if (!closed) port.postMessage(data); };
@@ -69,6 +158,11 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
       devices.get("microphoneLevel")?.update(data.value);
     } else if (data.op === "ended") {
       devices.get(data.kind)?.end(data.reason);
+    } else if (data.op === "assetProgress") {
+      const listener = progress.get(data.id);
+      const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+      try { listener?.({ loaded: count(data.loaded), total: count(data.total), files: { done: count(data.done), total: count(data.files) } }); }
+      catch (error) { globalThis.reportError?.(error); }
     } else if (data.op === "reply") {
       pending.get(data.id)?.(data.error, data);
     }
@@ -199,20 +293,77 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
         release() { if (images.delete(url)) URL.revokeObjectURL(url); } };
     },
   };
+  // The parent keeps the release's files on the device and sends each as a
+  // Blob; it fetches only paths of this frame's own release. Without a host
+  // that offers this, the files come straight from the package, uncached.
+  function askAssets(message, { signal, onProgress } = {}) {
+    if (closed || window.parent === window) return Promise.reject(assetError("unavailable", "Files need an open Stellarr session."));
+    if (signal?.aborted) return Promise.reject(assetError("aborted", "The request was aborted."));
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const abort = () => { post({ op: "cancel", id }); finish("The request was aborted.", { code: "aborted" }); };
+      const finish = (error, data) => {
+        pending.delete(id);
+        progress.delete(id);
+        signal?.removeEventListener("abort", abort);
+        if (typeof error === "string") reject(assetError(assetCodes.includes(data?.code) ? data.code : "failed", error));
+        else resolve(data.value);
+      };
+      assetReplies.add(finish);
+      signal?.addEventListener("abort", abort, { once: true });
+      pending.set(id, finish);
+      if (typeof onProgress === "function") progress.set(id, onProgress);
+      post({ ...message, id });
+    });
+  }
+  function onePath(path) {
+    if (typeof path !== "string") throw new TypeError("Expected a file path.");
+    if (assetPath(path) === null) throw assetError("notFound", "This activity has no such file.");
+    return path;
+  }
+  async function getAsset(path, options = {}) {
+    onePath(path);
+    if (!hostedAssets) return fetchAsset(path, options);
+    const value = await askAssets({ op: "assetGet", path }, options);
+    if (!(value?.blob instanceof Blob)) throw assetError("failed", "The file did not load.");
+    return value.blob;
+  }
+  const assets = {
+    get: getAsset,
+    async url(path, options) {
+      const blob = await getAsset(path, options);
+      if (closed) throw assetError("unavailable", "The Stellarr session closed.");
+      const url = URL.createObjectURL(blob);
+      assetUrls.add(url);
+      return { url, type: blob.type, size: blob.size, release() { if (assetUrls.delete(url)) URL.revokeObjectURL(url); } };
+    },
+    async preload(paths, options) {
+      const unique = assetPaths(paths);
+      return hostedAssets ? askAssets({ op: "assetPreload", paths: unique }, options) : uncached(unique);
+    },
+    async status(paths) {
+      const unique = paths === undefined ? undefined : assetPaths(paths);
+      return hostedAssets ? askAssets({ op: "assetStatus", paths: unique }) : uncached(unique ?? []);
+    },
+  };
   return {
     volume: { get: () => volume, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } },
     embed: { mount: mountEmbed },
     microphoneLevel: { open: () => open("microphoneLevel") },
     cameraTile: { open: () => open("cameraTile"), mount },
     gifs,
+    assets,
     dispose() {
       if (closed) return;
       for (const embed of embeds.values()) embed.destroy();
       for (const remove of mounts) remove();
       for (const device of devices.values()) device.handle.stop();
-      for (const finish of pending.values()) finish("Session closed.");
+      for (const finish of pending.values())
+        finish("Session closed.", assetReplies.has(finish) ? { code: "unavailable" } : undefined);
       for (const url of images) URL.revokeObjectURL(url);
       images.clear();
+      for (const url of assetUrls) URL.revokeObjectURL(url);
+      assetUrls.clear();
       post({ op: "dispose" });
       closed = true;
       port.close();

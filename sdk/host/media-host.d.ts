@@ -1,3 +1,5 @@
+import type { HostAssets } from "./assets.js";
+export type { HostAssets } from "./assets.js";
 export type HostDeviceKind = "cameraTile" | "microphoneLevel";
 export interface HostMediaControls {
   stopCamera(): void;
@@ -47,6 +49,12 @@ export function bindMediaHost(options: {
   tile?(action: Record<string, unknown>): Promise<Record<string, string | null>>;
   /** Answers `media.gifs`; without it the activity hears `unavailable`. */
   gifs?: ActivityGifs;
+  /**
+   * Answers `session.assets` with the launch's release (`openAssetRelease`);
+   * the page also says `assets: true` in its `open` reply. The host checks
+   * every path against the release's index and the frame's limits first.
+   */
+  assets?: HostAssets;
   /** Where camera images are drawn, over the frame; a positioned ancestor of it. The page's body without it. */
   overlay?: HTMLElement;
   /**
