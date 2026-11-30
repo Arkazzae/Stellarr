@@ -42,25 +42,34 @@ For a live backup, download a full archive from **Cockpit → Backups**. To copy
 
 ## Try it
 
-With Docker and Compose 2.24 or newer, check out a server release and select its matching image. These commands set up a new instance.
+Install [Docker](https://docs.docker.com/get-docker/) with Compose 2.24 or newer, then run:
 
 ```bash
-git clone --depth 1 --branch server-v0.4.1 https://github.com/Arkazzae/Stellarr.git &&
-  cd Stellarr &&
-  cp .env.example .env &&
-  echo 'STELLARR_VERSION=0.4.1' >> .env
+curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh | bash
 ```
 
-Review the ports and data volume in `docker-compose.yml`. To host friends, [set the public address](#inviting-friends) in `.env` before starting. For a trial on this computer, the defaults work.
+The installer checks the machine, writes `docker-compose.yml` and `.env`, starts the container, and prints your address and a one-time setup code. It follows the latest stable release; to update later, run the same command again. Open the address (default `https://localhost/setup`) and enter the code to create your owner account and first server. The operator panel is at `/cockpit`.
+
+You can [read the script](install.sh) before running it. It downloads the installer for your platform from `stellarr.online/server-downloads/` and checks its SHA-256 sum. If the [GitHub CLI](https://cli.github.com/) is installed and signed in, it also verifies the installer's release attestation.
+
+### Set up by hand
+
+To skip the installer, check out the latest server release:
+
+```bash
+git clone --depth 1 --branch "server-v$(curl -fsSL https://stellarr.online/server-downloads/latest)" https://github.com/Arkazzae/Stellarr.git &&
+  cd Stellarr &&
+  cp .env.example .env
+```
+
+Compose runs the `latest` image, which follows stable releases. To stay on one version, set `STELLARR_VERSION` in `.env`. Review the ports and data volume in `docker-compose.yml`. To host friends, [set the public address](#inviting-friends) in `.env` before starting. For a trial on this computer, the defaults work.
 
 ```bash
 docker compose up -d --wait
 docker compose logs stellarr | grep 'Setup code'
 ```
 
-Open `https://localhost/setup` (or your configured address) and enter the code to create your owner account and first server. The operator panel is at `/cockpit`.
-
-The [quick start](docs/install/quick-start.md) also covers building from source and the optional guided installer.
+The [quick start](docs/install/quick-start.md) also covers the installer's options and building from source.
 
 ## Install the client
 
