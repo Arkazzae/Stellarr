@@ -144,6 +144,11 @@ async function directoryReady(receiver, clients) {
   });
 }
 
+/** The fixture whose tone and colour a client's page plays and shows. */
+function fixtureOf(client) {
+  return client.identity.fixture ?? client.name;
+}
+
 /** Waits until packets, and for video decoded frames, arrived on every section. */
 async function firstMedia(receiver, mapping) {
   return waitFor(`media on every section of ${receiver.name}`, async () => {
@@ -204,14 +209,14 @@ async function verifyReceiver(env, receiver, clients) {
       const colour = media?.rgb ? nearestColour(media.rgb) : null;
       row.colour = media?.rgb;
       check(
-        colour && colour.name === m.publisher.name && colour.distance < 100,
+        colour && colour.name === fixtureOf(m.publisher) && colour.distance < 100,
         `${receiver.name} mid ${m.mid}: the picture ${JSON.stringify(media?.rgb)} is not ${m.publisher.name}'s`,
       );
     } else {
       const tone = media ? nearestTone(media.peakHz) : null;
       row.toneHz = media && Math.round(media.peakHz);
       check(
-        tone && tone.name === m.publisher.name && tone.error < 30 && media.peakDb > -90,
+        tone && tone.name === fixtureOf(m.publisher) && tone.error < 30 && media.peakDb > -90,
         `${receiver.name} mid ${m.mid}: the sound (${row.toneHz} Hz, ${media?.peakDb} dB) is not ${m.publisher.name}'s`,
       );
     }
@@ -366,7 +371,7 @@ function receivedBetween(before, after, measured, mapping, ms) {
         concealedPct: samples > 0 ? (100 * delta("concealedSamples")) / samples : 100,
         concealmentEvents: delta("concealmentEvents"),
         jitterBufferMs: emitted > 0 ? (1000 * delta("jitterBufferDelay")) / emitted : null,
-        tone: tone && tone.name === m.publisher.name && tone.error < 30 && measured[m.mid].peakDb > -90,
+        tone: tone && tone.name === fixtureOf(m.publisher) && tone.error < 30 && measured[m.mid].peakDb > -90,
       });
     } else {
       pictures.push({
@@ -495,7 +500,7 @@ class Scenario {
       browser: this.env.browsers[fixture],
       url: this.env.url,
       hub: this.env.hub,
-      identity: { ...identity, name },
+      identity: { ...identity, name, fixture },
       roomId: this.room,
       userId: randomUUID(),
       tuneOpus: name === "A",
@@ -1722,16 +1727,26 @@ const SCENARIOS = {
   },
 
   /**
-   * Redundant voice (RED), through a relay that loses every fifth voice
-   * packet on its way up to the media server, as a poor uplink does.
-   * A's page puts RED before Opus for its microphone, as the web client
-   * does; the media server answers in that order and A sends its voice in
-   * RED, at the 128 kbit/s of the Auto profile. B, which has RED too, gets it
-   * as it came and fills every lost packet from the next one. C's browser
-   * offers no RED; its voice reaches B as plain Opus over the same loss, and
-   * B has only Opus's own error correction and concealment. A's voice
-   * reaches C as plain Opus. What goes over the wire is read at the relay,
-   * since Chromium's statistics name Opus for a RED stream as well.
+   * Redundant voice (RED), through a relay that loses voice packets on their
+   * way up to the media server, as a poor uplink does. A's page puts RED
+   * before Opus for its microphone; the media server answers in that order
+   * and A sends its voice in RED, at the 128 kbit/s of
+   * the Auto profile. B, which has RED too, gets it as it came and fills a
+   * lost packet from the next one. C's browser offers no RED; its voice
+   * reaches B as plain Opus, with only Opus's own error correction and
+   * concealment, and A's voice reaches C as plain Opus. D offers RED but
+   * lists Opus first, as Chromium does unless asked otherwise, and sends
+   * plain Opus;
+   * A's padding repeats the timestamp of the frame before it, which the
+   * media server's count of lost frames relies on. Losing every fifth
+   * packet of one voice and then of the other shows what RED repairs; random
+   * loss of both voices at once, single and in bursts, shows what it is
+   * worth against Opus's own correction once both encoders have been told of
+   * the same loss. Throughout, B is given A's repetition, and the media
+   * server sends on all of A's voice that reaches it. Then a link to B that
+   * carries both voices but not the repetition: B gets A's newest frames
+   * alone, and the repetition again once the link is wide. The wire is read
+   * at the relay, since Chromium's statistics name Opus for a RED stream too.
    */
   async red(s) {
     return relayed(s, "red", async (inner, nat) => {
@@ -1750,74 +1765,192 @@ const SCENARIOS = {
       });
       const atA = nat.addresses().filter((x) => !known.has(x));
       const { client: C, addresses: atC } = await joinThrough(inner, nat, "C", { red: false });
+      // D offers RED but lists Opus first, as Chromium does unless asked
+      // otherwise.
+      const { client: D, addresses: atD } = await joinThrough(inner, nat, "D", { fixture: "B", red: "offered" });
       const B = await inner.join("B", { mic: false });
       await B.receiveOnly("audio");
       const results = await verifyRoom(inner.env, inner.clients);
-      const atB = nat.addresses().filter((a) => !atA.includes(a) && !atC.includes(a));
-      const fromA = (await directoryReady(B, inner.clients)).mapping.find((m) => m.publisher.name === "A").mid;
-      const fromC = (await directoryReady(B, inner.clients)).mapping.find((m) => m.publisher.name === "C").mid;
+      const atB = nat.addresses().filter((x) => ![...atA, ...atC, ...atD].includes(x));
+      const onB = (await directoryReady(B, inner.clients)).mapping;
+      const fromA = onB.find((m) => m.publisher.name === "A").mid;
+      const fromC = onB.find((m) => m.publisher.name === "C").mid;
+      const aOnC = (await directoryReady(C, inner.clients)).mapping.find((m) => m.publisher.name === "A").mid;
 
-      // Payload types on the wire, by direction and browser.
+      // Voice packets on the wire, by direction, browser and payload type,
+      // and by browser and stream.
       const wire = { up: {}, down: {} };
+      const streams = { up: {}, down: {} };
+      const red = new Set();
+      // Of A's padding, how much repeats the timestamp of the voice frame
+      // before it, which the media server's count of lost frames relies on.
+      const padding = { total: 0, repeating: 0 };
+      const lastTs = new Map();
       const tap = (direction, address, data) => {
         if (!isVoice(data)) return;
-        const who = atA.includes(address) ? "A" : atC.includes(address) ? "C" : atB.includes(address) ? "B" : "?";
-        const key = `${who}:${data[1] & 0x7f}`;
-        wire[direction][key] = (wire[direction][key] ?? 0) + 1;
+        const who = atA.includes(address)
+          ? "A"
+          : atC.includes(address)
+            ? "C"
+            : atD.includes(address)
+              ? "D"
+              : atB.includes(address)
+                ? "B"
+                : "?";
+        const ssrc = `${who}:${data.readUInt32BE(8)}`;
+        const ts = data.readUInt32BE(4);
+        // Padding a browser probes its uplink with carries the RTP padding
+        // bit and goes to no receiver.
+        if (data[0] & 0x20) {
+          if (direction === "up" && who === "A") {
+            padding.total += 1;
+            if (lastTs.get(ssrc) === ts) padding.repeating += 1;
+          }
+          return;
+        }
+        if (direction === "up") lastTs.set(ssrc, ts);
+        const pt = data[1] & 0x7f;
+        if (pt === RED_PT) red.add(ssrc);
+        wire[direction][`${who}:${pt}`] = (wire[direction][`${who}:${pt}`] ?? 0) + 1;
+        streams[direction][ssrc] = (streams[direction][ssrc] ?? 0) + 1;
       };
       nat.taps.push(tap);
-      await sleep(3000);
-      nat.taps = nat.taps.filter((t) => t !== tap);
-      const a = (await sessionOf(A)).tracks[0];
-      const c = (await sessionOf(C)).tracks[0];
-      check(wire.up[`A:${RED_PT}`] > 100 && !wire.up[`A:${OPUS_PT}`], `A sends ${JSON.stringify(wire.up)}`);
-      check(wire.up[`C:${OPUS_PT}`] > 100 && !wire.up[`C:${RED_PT}`], `C sends ${JSON.stringify(wire.up)}`);
-      // B hears A in RED and C as plain Opus; C hears A as plain Opus.
-      check(wire.down[`B:${RED_PT}`] > 100 && wire.down[`B:${OPUS_PT}`] > 100, `B gets ${JSON.stringify(wire.down)}`);
-      check(wire.down[`C:${OPUS_PT}`] > 100 && !wire.down[`C:${RED_PT}`], `C gets ${JSON.stringify(wire.down)}`);
-      // The previous frame rides along in every packet.
-      check(a.redundancyBps > a.bitrateBps * 0.8, `the media server sees ${JSON.stringify(a)} of A`);
-      check(c.redundancyBps === 0, `the media server sees redundancy of C: ${JSON.stringify(c)}`);
-      check((await sessionOf(B)).downlink.redundancy, "B is not given the redundancy");
+      const count = (direction, who) =>
+        Object.entries(streams[direction])
+          .filter(([ssrc]) => ssrc.startsWith(`${who}:`) && red.has(ssrc))
+          .reduce((sum, [, n]) => sum + n, 0);
 
-      // The same loss on the way up, for one voice and then for the other.
-      const heard = async (mid) => {
-        const before = (await B.stats()).inbound[mid];
-        await sleep(8000);
-        const after = (await B.stats()).inbound[mid];
-        const d = (field) => after[field] - before[field];
-        return {
-          lostPct: (100 * d("packetsLost")) / (d("packetsLost") + d("packetsReceived")),
-          concealedPct: (100 * d("concealedSamples")) / d("totalSamplesReceived"),
-          events: d("concealmentEvents"),
+      // Whether B is given A's repetition, every second until the link to B
+      // is narrowed.
+      const given = [];
+      const watch = setInterval(() => {
+        sessionOf(B).then((x) => given.push(x?.downlink.redundancy));
+      }, 1000);
+      try {
+        await sleep(3000);
+        const a = (await sessionOf(A)).tracks[0];
+        const c = (await sessionOf(C)).tracks[0];
+        check(wire.up[`A:${RED_PT}`] > 100 && !wire.up[`A:${OPUS_PT}`], `A sends ${JSON.stringify(wire.up)}`);
+        check(wire.up[`C:${OPUS_PT}`] > 100 && !wire.up[`C:${RED_PT}`], `C sends ${JSON.stringify(wire.up)}`);
+        // Offering RED is not asking for it: D's voice goes out as plain Opus.
+        check(wire.up[`D:${OPUS_PT}`] > 100 && !wire.up[`D:${RED_PT}`], `D sends ${JSON.stringify(wire.up)}`);
+        // B hears A in RED and C as plain Opus; C hears A as plain Opus.
+        check(wire.down[`B:${RED_PT}`] > 100 && wire.down[`B:${OPUS_PT}`] > 100, `B gets ${JSON.stringify(wire.down)}`);
+        check(wire.down[`C:${OPUS_PT}`] > 100 && !wire.down[`C:${RED_PT}`], `C gets ${JSON.stringify(wire.down)}`);
+        // The previous frame rides along in every packet.
+        check(a.redundancyBps > a.bitrateBps * 0.8, `the media server sees ${JSON.stringify(a)} of A`);
+        check(c.redundancyBps === 0, `the media server sees redundancy of C: ${JSON.stringify(c)}`);
+
+        const heard = async (receiver, mid) => {
+          const before = (await receiver.stats()).inbound[mid];
+          await sleep(8000);
+          const after = (await receiver.stats()).inbound[mid];
+          const d = (field) => after[field] - before[field];
+          return {
+            lostPct: (100 * d("packetsLost")) / (d("packetsLost") + d("packetsReceived")),
+            concealedPct: (100 * d("concealedSamples")) / d("totalSamplesReceived"),
+            events: d("concealmentEvents"),
+          };
         };
-      };
-      nat.lose({ pt: RED_PT, every: 5, direction: "up" });
-      await sleep(2000);
-      const red = await heard(fromA);
-      const seenA = (await sessionOf(A)).tracks[0];
-      nat.lose({ pt: OPUS_PT, every: 5, direction: "up" });
-      await sleep(2000);
-      const plain = await heard(fromC);
-      nat.lose({ pt: 0, every: 0 });
-      const describe = (v) =>
-        `lost ${v.lostPct.toFixed(1)}% concealed ${v.concealedPct.toFixed(2)}% in ${v.events} events`;
 
-      check(red.lostPct > 15, `B lost only ${red.lostPct.toFixed(1)}% of A's voice: the relay did not drop it`);
-      check(plain.lostPct > 15, `B lost only ${plain.lostPct.toFixed(1)}% of C's voice: the relay did not drop it`);
-      check(seenA.lossFraction > 0.15, `the media server reports ${seenA.lossFraction} of A's voice lost on the way in`);
-      check(red.concealedPct < 1, `B conceals ${red.concealedPct.toFixed(2)}% of A's RED voice`);
-      check(
-        plain.concealedPct > red.concealedPct * 4,
-        `B conceals ${plain.concealedPct.toFixed(2)}% of C's plain voice, against ${red.concealedPct.toFixed(2)}% with RED`,
-      );
-      return {
-        summary:
-          `A ${Math.round(a.bitrateBps / 1000)}+${Math.round(a.redundancyBps / 1000)} kbit/s in RED; ` +
-          `every fifth voice packet lost on the way up: RED ${describe(red)}, ` +
-          `plain Opus ${describe(plain)}; ${summarise(results)}`,
-        results,
-      };
+        // Every fifth packet of A's voice lost on the way up; what reaches
+        // the media server of it is what B is sent.
+        nat.lose({ pt: RED_PT, every: 5, direction: "up", browsers: atA });
+        await sleep(2000);
+        const sentBefore = count("up", "A");
+        const gotBefore = count("down", "B");
+        const lostBefore = nat.lost.up;
+        const [redA, plainA] = await Promise.all([heard(B, fromA), heard(C, aOnC)]);
+        const sentA = count("up", "A") - sentBefore;
+        const lostA = nat.lost.up - lostBefore;
+        const arrived = sentA - lostA;
+        const forwarded = count("down", "B") - gotBefore;
+        const seenA = (await sessionOf(A)).tracks[0];
+        // Then of C's.
+        nat.lose({ pt: OPUS_PT, every: 5, direction: "up", browsers: atC });
+        await sleep(2000);
+        const sentCBefore = wire.up[`C:${OPUS_PT}`] ?? 0;
+        const lostCBefore = nat.lost.up;
+        const plainC = await heard(B, fromC);
+        const sentC = (wire.up[`C:${OPUS_PT}`] ?? 0) - sentCBefore;
+        const lostC = nat.lost.up - lostCBefore;
+        // Then random loss of both at once, single and in bursts.
+        const randomly = async (burst) => {
+          nat.lose({ pts: [RED_PT, OPUS_PT], mean: 0.12, burst, direction: "up", seed: 17, browsers: [...atA, ...atC] });
+          await sleep(4000);
+          const [ofA, ofC] = await Promise.all([heard(B, fromA), heard(B, fromC)]);
+          return { burst, red: ofA, plain: ofC };
+        };
+        const single = await randomly(1);
+        const bursts = await randomly(2.5);
+        nat.lose({ pt: 0 });
+        clearInterval(watch);
+        const givenThroughout = [...given];
+
+        // A link that carries both voices but not A's repetition, and then a
+        // wide one again; the same stream switches payload type each time.
+        const wide = { kbps: 20_000, queueMs: 300, delayMs: 20, jitterMs: 5, seed: 11 };
+        // Three voices with their headers take about 250 kbit/s of the wire,
+        // A's repetition another 150.
+        nat.shape(atB, { kbps: 300, queueMs: 300, delayMs: 20, jitterMs: 5, seed: 13 });
+        await waitFor("B to lose the redundancy", async () => !(await sessionOf(B)).downlink.redundancy, 30_000);
+        await sleep(3000);
+        const downBefore = { ...wire.down };
+        const narrow = await heard(B, fromA);
+        const narrowRed = (wire.down[`B:${RED_PT}`] ?? 0) - (downBefore[`B:${RED_PT}`] ?? 0);
+        nat.shape(atB, wide);
+        const widened = performance.now();
+        const returning = heard(B, fromA);
+        await waitFor("B to get the redundancy back", async () => (await sessionOf(B)).downlink.redundancy, 60_000, 500);
+        const returnedAfterMs = performance.now() - widened;
+        const switched = await returning;
+
+        const describe = (v) =>
+          `lost ${v.lostPct.toFixed(1)}% concealed ${v.concealedPct.toFixed(2)}% in ${v.events} events`;
+        const random = (r) => `burst ${r.burst}: RED ${describe(r.red)}, plain Opus ${describe(r.plain)}`;
+        check(
+          Math.abs(arrived - forwarded) <= 5,
+          `${arrived} packets of A's voice reached the media server and ${forwarded} went on to B`,
+        );
+        check(
+          padding.repeating === padding.total,
+          `${padding.total - padding.repeating} of A's ${padding.total} padding packets moved the timestamp`,
+        );
+        check(
+          givenThroughout.every((x) => x === true),
+          `B was not always given A's repetition: ${JSON.stringify(givenThroughout)}`,
+        );
+        const fifth = (lost, sent) => Math.abs(lost / sent - 0.2) < 0.02;
+        check(
+          fifth(lostA, sentA) && fifth(lostC, sentC),
+          `the relay dropped ${lostA} of A's ${sentA} voice packets and ${lostC} of C's ${sentC}`,
+        );
+        check(seenA.lossFraction > 0.15, `the media server reports ${seenA.lossFraction} of A's voice lost on the way in`);
+        check(redA.concealedPct < 1, `B conceals ${redA.concealedPct.toFixed(2)}% of A's RED voice`);
+        check(
+          plainC.concealedPct > redA.concealedPct * 4,
+          `B conceals ${plainC.concealedPct.toFixed(2)}% of C's plain voice, against ${redA.concealedPct.toFixed(2)}% with RED`,
+        );
+        // Newest frames alone on a link that carries them, and the switch
+        // back to RED on the same stream, conceal nothing.
+        check(narrowRed === 0, `B was sent ${narrowRed} RED packets while its link had no room for them`);
+        check(narrow.concealedPct < 1, `B conceals ${narrow.concealedPct.toFixed(2)}% of A's voice without its repetition`);
+        check(switched.concealedPct < 1, `B conceals ${switched.concealedPct.toFixed(2)}% of A's voice as RED comes back`);
+        return {
+          summary:
+            `A ${Math.round(a.bitrateBps / 1000)}+${Math.round(a.redundancyBps / 1000)} kbit/s in RED; ` +
+            `every fifth packet lost on the way up: A at B in RED ${describe(redA)}, A at C as plain Opus ` +
+            `${describe(plainA)}, C at B as plain Opus ${describe(plainC)}; 12% lost at random on the way up, ` +
+            `${random(single)}; ${random(bursts)}; on 300 kbit/s B gets A's newest frames alone ` +
+            `(${describe(narrow)}), RED back ${Math.round(returnedAfterMs)} ms after the link widened ` +
+            `(${describe(switched)}); ${padding.total} padding packets of A, each with the timestamp ` +
+            `of the frame before; ${summarise(results)}`,
+          results,
+        };
+      } finally {
+        clearInterval(watch);
+        nat.taps = nat.taps.filter((t) => t !== tap);
+      }
     });
   },
 

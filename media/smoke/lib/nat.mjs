@@ -159,11 +159,29 @@ export class LossyNat {
   }
 
   /**
-   * Loses every `every`-th RTP packet of payload type `pt` in both directions,
-   * or only on the way `direction` ("up" to the media server, "down" from it).
+   * Loses RTP packets of payload type `pt` (or of any of `pts`) in both
+   * directions, or only on the way `direction` ("up" to the media server,
+   * "down" from it): every `every`-th, or at random a mean of `mean` of each
+   * stream's packets in bursts of `burst` on average, the same on every run.
+   * Padding-only packets (the RTP padding bit), which a browser probes its
+   * uplink with between its media packets, are never lost and never
+   * counted, so the pattern is the media's own. `browsers` limits the rule
+   * to the packets of those browser addresses.
    */
-  lose({ pt, every, direction = null }) {
-    this.rule = { pt, every, direction };
+  lose({ pt, pts = [pt], every = 0, mean = 0, burst = 1, direction = null, seed = 5, browsers = null }) {
+    const leave = 1 / burst;
+    this.rule = {
+      pts,
+      browsers,
+      every,
+      direction,
+      mean,
+      leave,
+      enter: mean === 0 ? 0 : (mean * leave) / (1 - mean),
+      random: generator(seed),
+      // Whether each stream, by SSRC, is in a burst of losses.
+      bad: new Map(),
+    };
   }
 
   /** Every browser address this relay has heard from so far. */
@@ -204,13 +222,23 @@ export class LossyNat {
     }
   }
 
-  dropped(direction, data) {
-    if (!this.rule || !isRtp(data, this.rule.pt)) return false;
-    if (this.rule.direction && this.rule.direction !== direction) return false;
+  dropped(direction, data, browser) {
+    const rule = this.rule;
+    if (!rule || !rule.pts.some((pt) => isRtp(data, pt)) || data[0] & 0x20) return false;
+    if (rule.browsers && !rule.browsers.includes(browser)) return false;
+    if (rule.direction && rule.direction !== direction) return false;
     this.seen[direction] += 1;
-    if (this.seen[direction] % this.rule.every !== 0) return false;
-    this.lost[direction] += 1;
-    return true;
+    let lost;
+    if (rule.mean > 0) {
+      const ssrc = data.readUInt32BE(8);
+      const bad = rule.bad.get(ssrc) ? rule.random() >= rule.leave : rule.random() < rule.enter;
+      rule.bad.set(ssrc, bad);
+      lost = bad;
+    } else {
+      lost = rule.every > 0 && this.seen[direction] % rule.every === 0;
+    }
+    if (lost) this.lost[direction] += 1;
+    return lost;
   }
 
   fromBrowser(data, from) {
@@ -222,7 +250,7 @@ export class LossyNat {
       upstream.bind(0, "127.0.0.1");
       upstream.on("message", (reply) => {
         for (const tap of this.taps) tap("down", key, reply, performance.now());
-        if (this.dropped("down", reply)) return;
+        if (this.dropped("down", reply, key)) return;
         const link = this.sharedLink ?? this.links.get(key);
         if (link) link.push(reply, from);
         else this.socket.send(reply, from.port, from.address);
@@ -230,7 +258,7 @@ export class LossyNat {
       this.upstreams.set(key, upstream);
     }
     for (const tap of this.taps) tap("up", key, data, performance.now());
-    if (!this.dropped("up", data)) upstream.send(data, this.target, "127.0.0.1");
+    if (!this.dropped("up", data, key)) upstream.send(data, this.target, "127.0.0.1");
   }
 
   close() {

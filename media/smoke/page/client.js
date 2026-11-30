@@ -663,13 +663,17 @@ async function publish(
     const all = RTCRtpReceiver.getCapabilities("audio").codecs;
     const red = (c) => c.mimeType.toLowerCase() === "audio/red";
     const opus = (c) => c.mimeType.toLowerCase() === "audio/opus";
-    if (!state.red) {
+    if (state.red === "offered") {
+      // RED offered behind Opus, as Chromium offers it unless asked
+      // otherwise: nothing to change.
+    } else if (!state.red) {
       // A browser that does not offer RED at all.
       transceiver.setCodecPreferences(all.filter((c) => !red(c)));
-    } else if (!stereo) {
-      // As the web client does for its microphone: RED, then Opus. The
-      // media server answers in this order, and the browser sends with the
-      // first codec of the answer, so the voice goes out with redundancy.
+    } else if (!stereo && "userAgentData" in navigator) {
+      // A microphone that asks for redundancy, in Chromium, the one engine
+      // whose RED is proven here: RED, then Opus. The media server answers
+      // in this order, and the browser sends with the first codec of the
+      // answer, so the voice goes out with redundancy.
       transceiver.setCodecPreferences([...all.filter(red), ...all.filter(opus), ...all.filter((c) => !red(c) && !opus(c))]);
     }
   }
