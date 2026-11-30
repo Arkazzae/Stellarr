@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { Client, browserPath, engine, launch, servePage } from "./lib/browser.mjs";
 import { nearestColour, nearestTone, writeFixtures } from "./lib/fixtures.mjs";
 import { Hub, startMedia } from "./lib/media.mjs";
-import { LossyNat, TcpOnlyMediaRoute, isRtp } from "./lib/nat.mjs";
+import { LossyNat, OPUS_PT, RED_PT, TcpOnlyMediaRoute, isVoice } from "./lib/nat.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -281,9 +281,6 @@ function summarise(results) {
 
 // ------------------------------------------------------------ poor links
 
-/** Chromium's payload type for Opus, in both directions. */
-const OPUS_PT = 111;
-
 /** The poor downlinks of scenario q, slowest last. */
 const CAPS_KBPS = [512, 256, 128];
 /** How long a cap is held before it is measured, and how long it is measured. */
@@ -443,7 +440,7 @@ function percentiles(values) {
 }
 
 /**
- * Records when every Opus packet passes the relay on its way up from
+ * Records when every voice packet passes the relay on its way up from
  * `fromAddresses` and on its way down to `toAddresses`, by RTP timestamp,
  * which the media server keeps. The difference is the time a voice spends in
  * the media server.
@@ -452,7 +449,7 @@ function voiceTransit(nat, fromAddresses, toAddresses) {
   const up = new Map();
   const transits = [];
   const tap = (direction, address, data, at) => {
-    if (!isRtp(data, OPUS_PT)) return;
+    if (!isVoice(data)) return;
     const ts = data.readUInt32BE(4);
     if (direction === "up" && fromAddresses.includes(address)) up.set(ts, at);
     if (direction === "down" && toAddresses.includes(address) && up.has(ts)) {
@@ -491,7 +488,7 @@ class Scenario {
    * (STELLARR_SMOKE_E2EE), null none, and an object is laid over the room's
    * epoch. `cbr` asks A's voice encoder for a constant bitrate.
    */
-  async join(name, { mic = true, via, e2ee, cbr = false, initScript = null, pattern, fixture = name, screen = null } = {}) {
+  async join(name, { mic = true, via, e2ee, cbr = false, initScript = null, pattern, fixture = name, screen = null, red = true } = {}) {
     const identity = this.env.identities.find((i) => i.name === fixture);
     const wanted = e2ee === undefined ? (this.env.e2ee ? { ...this.env.e2ee } : null) : e2ee;
     const client = await Client.open({
@@ -505,6 +502,7 @@ class Scenario {
       cbr,
       initScript,
       screen,
+      red,
       e2ee:
         wanted === null
           ? null
@@ -1721,6 +1719,106 @@ const SCENARIOS = {
       await media.stop();
       nat.close();
     }
+  },
+
+  /**
+   * Redundant voice (RED), through a relay that loses every fifth voice
+   * packet on its way up to the media server, as a poor uplink does.
+   * A's page puts RED before Opus for its microphone, as the web client
+   * does; the media server answers in that order and A sends its voice in
+   * RED, at the 128 kbit/s of the Auto profile. B, which has RED too, gets it
+   * as it came and fills every lost packet from the next one. C's browser
+   * offers no RED; its voice reaches B as plain Opus over the same loss, and
+   * B has only Opus's own error correction and concealment. A's voice
+   * reaches C as plain Opus. What goes over the wire is read at the relay,
+   * since Chromium's statistics name Opus for a RED stream as well.
+   */
+  async red(s) {
+    return relayed(s, "red", async (inner, nat) => {
+      const media = inner.env.hub.control;
+      const sessionOf = async (client) => {
+        const stats = (await media.request("GET", "/v1/stats")).body;
+        return stats.rooms.flatMap((r) => r.sessions).find((x) => x.userId === client.userId);
+      };
+      // A's microphone at the Auto profile's ceiling, before it connects.
+      const known = new Set(nat.addresses());
+      const A = await inner.join("A", { mic: false });
+      await A.publish("mic", "audio", { maxBitrate: 128_000 });
+      await waitFor("A to reach the relay", async () => {
+        const stats = await A.stats();
+        return stats.pair?.state === "succeeded" && nat.addresses().some((x) => !known.has(x));
+      });
+      const atA = nat.addresses().filter((x) => !known.has(x));
+      const { client: C, addresses: atC } = await joinThrough(inner, nat, "C", { red: false });
+      const B = await inner.join("B", { mic: false });
+      await B.receiveOnly("audio");
+      const results = await verifyRoom(inner.env, inner.clients);
+      const atB = nat.addresses().filter((a) => !atA.includes(a) && !atC.includes(a));
+      const fromA = (await directoryReady(B, inner.clients)).mapping.find((m) => m.publisher.name === "A").mid;
+      const fromC = (await directoryReady(B, inner.clients)).mapping.find((m) => m.publisher.name === "C").mid;
+
+      // Payload types on the wire, by direction and browser.
+      const wire = { up: {}, down: {} };
+      const tap = (direction, address, data) => {
+        if (!isVoice(data)) return;
+        const who = atA.includes(address) ? "A" : atC.includes(address) ? "C" : atB.includes(address) ? "B" : "?";
+        const key = `${who}:${data[1] & 0x7f}`;
+        wire[direction][key] = (wire[direction][key] ?? 0) + 1;
+      };
+      nat.taps.push(tap);
+      await sleep(3000);
+      nat.taps = nat.taps.filter((t) => t !== tap);
+      const a = (await sessionOf(A)).tracks[0];
+      const c = (await sessionOf(C)).tracks[0];
+      check(wire.up[`A:${RED_PT}`] > 100 && !wire.up[`A:${OPUS_PT}`], `A sends ${JSON.stringify(wire.up)}`);
+      check(wire.up[`C:${OPUS_PT}`] > 100 && !wire.up[`C:${RED_PT}`], `C sends ${JSON.stringify(wire.up)}`);
+      // B hears A in RED and C as plain Opus; C hears A as plain Opus.
+      check(wire.down[`B:${RED_PT}`] > 100 && wire.down[`B:${OPUS_PT}`] > 100, `B gets ${JSON.stringify(wire.down)}`);
+      check(wire.down[`C:${OPUS_PT}`] > 100 && !wire.down[`C:${RED_PT}`], `C gets ${JSON.stringify(wire.down)}`);
+      // The previous frame rides along in every packet.
+      check(a.redundancyBps > a.bitrateBps * 0.8, `the media server sees ${JSON.stringify(a)} of A`);
+      check(c.redundancyBps === 0, `the media server sees redundancy of C: ${JSON.stringify(c)}`);
+      check((await sessionOf(B)).downlink.redundancy, "B is not given the redundancy");
+
+      // The same loss on the way up, for one voice and then for the other.
+      const heard = async (mid) => {
+        const before = (await B.stats()).inbound[mid];
+        await sleep(8000);
+        const after = (await B.stats()).inbound[mid];
+        const d = (field) => after[field] - before[field];
+        return {
+          lostPct: (100 * d("packetsLost")) / (d("packetsLost") + d("packetsReceived")),
+          concealedPct: (100 * d("concealedSamples")) / d("totalSamplesReceived"),
+          events: d("concealmentEvents"),
+        };
+      };
+      nat.lose({ pt: RED_PT, every: 5, direction: "up" });
+      await sleep(2000);
+      const red = await heard(fromA);
+      const seenA = (await sessionOf(A)).tracks[0];
+      nat.lose({ pt: OPUS_PT, every: 5, direction: "up" });
+      await sleep(2000);
+      const plain = await heard(fromC);
+      nat.lose({ pt: 0, every: 0 });
+      const describe = (v) =>
+        `lost ${v.lostPct.toFixed(1)}% concealed ${v.concealedPct.toFixed(2)}% in ${v.events} events`;
+
+      check(red.lostPct > 15, `B lost only ${red.lostPct.toFixed(1)}% of A's voice: the relay did not drop it`);
+      check(plain.lostPct > 15, `B lost only ${plain.lostPct.toFixed(1)}% of C's voice: the relay did not drop it`);
+      check(seenA.lossFraction > 0.15, `the media server reports ${seenA.lossFraction} of A's voice lost on the way in`);
+      check(red.concealedPct < 1, `B conceals ${red.concealedPct.toFixed(2)}% of A's RED voice`);
+      check(
+        plain.concealedPct > red.concealedPct * 4,
+        `B conceals ${plain.concealedPct.toFixed(2)}% of C's plain voice, against ${red.concealedPct.toFixed(2)}% with RED`,
+      );
+      return {
+        summary:
+          `A ${Math.round(a.bitrateBps / 1000)}+${Math.round(a.redundancyBps / 1000)} kbit/s in RED; ` +
+          `every fifth voice packet lost on the way up: RED ${describe(red)}, ` +
+          `plain Opus ${describe(plain)}; ${summarise(results)}`,
+        results,
+      };
+    });
   },
 
   /**

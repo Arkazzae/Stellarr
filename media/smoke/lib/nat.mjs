@@ -25,6 +25,15 @@ export function isRtp(data, pt) {
   return (second & 0x7f) === pt;
 }
 
+/** Chromium's payload types for a voice, both ways: Opus, and Opus in RED. */
+export const OPUS_PT = 111;
+export const RED_PT = 63;
+
+/** Whether a datagram is a voice packet, plain or with redundancy. */
+export function isVoice(data) {
+  return isRtp(data, OPUS_PT) || isRtp(data, RED_PT);
+}
+
 /** A generator that gives the same numbers on every run. */
 function generator(seed) {
   let state = seed >>> 0 || 1;
@@ -85,7 +94,7 @@ export class ShapedLink {
     }
     this.freeAt = start + size / this.bytesPerMs;
     this.maxQueueingMs = Math.max(this.maxQueueingMs, start - now);
-    if (isRtp(data, 111)) this.voiceQueueingMs.push(start - now);
+    if (isVoice(data)) this.voiceQueueingMs.push(start - now);
 
     this.bad = this.bad ? this.random() >= this.leave : this.random() < this.enter;
     if (this.bad) {
@@ -149,9 +158,12 @@ export class LossyNat {
     socket.on("message", (data, from) => this.fromBrowser(data, from));
   }
 
-  /** Loses every `every`-th RTP packet of payload type `pt` in both directions. */
-  lose({ pt, every }) {
-    this.rule = { pt, every };
+  /**
+   * Loses every `every`-th RTP packet of payload type `pt` in both directions,
+   * or only on the way `direction` ("up" to the media server, "down" from it).
+   */
+  lose({ pt, every, direction = null }) {
+    this.rule = { pt, every, direction };
   }
 
   /** Every browser address this relay has heard from so far. */
@@ -194,6 +206,7 @@ export class LossyNat {
 
   dropped(direction, data) {
     if (!this.rule || !isRtp(data, this.rule.pt)) return false;
+    if (this.rule.direction && this.rule.direction !== direction) return false;
     this.seen[direction] += 1;
     if (this.seen[direction] % this.rule.every !== 0) return false;
     this.lost[direction] += 1;

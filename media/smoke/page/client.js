@@ -239,9 +239,12 @@ function tuneSection(section) {
   const trailing = section.endsWith("\r\n");
   const lines = section.replace(/\r\n$/, "").split("\r\n");
   const opus = new Set();
+  const red = new Set();
   for (const line of lines) {
     const match = /^a=rtpmap:(\d+) opus\//i.exec(line);
     if (match) opus.add(match[1]);
+    const wrapped = /^a=rtpmap:(\d+) red\/48000/i.exec(line);
+    if (wrapped) red.add(wrapped[1]);
   }
   if (opus.size === 0) return section;
 
@@ -252,7 +255,10 @@ function tuneSection(section) {
   const tuning = state.cbr ? { ...base, cbr: "1" } : base;
 
   const [media, port, proto, ...pts] = lines[0].split(" ");
-  const ordered = [...pts.filter((p) => opus.has(p)), ...pts.filter((p) => !opus.has(p))];
+  // Opus first, behind RED where the browser put RED first, as the web
+  // client's preferOpusInSdp does.
+  const first = red.has(pts[0]) ? new Set([...red, ...opus]) : opus;
+  const ordered = [...pts.filter((p) => first.has(p) && red.has(p)), ...pts.filter((p) => opus.has(p)), ...pts.filter((p) => !first.has(p))];
   lines[0] = [media, port, proto, ...ordered].join(" ");
 
   let lastFmtp = -1;
@@ -441,9 +447,10 @@ function onTrack(event) {
   state.arrivals.push(arrival);
 }
 
-async function start({ sessionId, tuneOpus: tune = false, cbr = false, userId = null, e2ee = null, synthetic = null }) {
+async function start({ sessionId, tuneOpus: tune = false, cbr = false, userId = null, e2ee = null, synthetic = null, red = true }) {
   state.sessionId = sessionId;
   state.tuneOpus = tune;
+  state.red = red;
   state.cbr = cbr;
   state.userId = userId;
   state.synthetic = synthetic;
@@ -651,6 +658,20 @@ async function publish(
     const allowed = kind === "audio" ? ["audio/opus"] : ["video/vp8", "video/vp9", "video/rtx", "video/red", "video/ulpfec"];
     const all = RTCRtpReceiver.getCapabilities(kind).codecs;
     transceiver.setCodecPreferences(all.filter((c) => allowed.includes(c.mimeType.toLowerCase())));
+  }
+  if (kind === "audio" && !state.e2ee && !codec) {
+    const all = RTCRtpReceiver.getCapabilities("audio").codecs;
+    const red = (c) => c.mimeType.toLowerCase() === "audio/red";
+    const opus = (c) => c.mimeType.toLowerCase() === "audio/opus";
+    if (!state.red) {
+      // A browser that does not offer RED at all.
+      transceiver.setCodecPreferences(all.filter((c) => !red(c)));
+    } else if (!stereo) {
+      // As the web client does for its microphone: RED, then Opus. The
+      // media server answers in this order, and the browser sends with the
+      // first codec of the answer, so the voice goes out with redundancy.
+      transceiver.setCodecPreferences([...all.filter(red), ...all.filter(opus), ...all.filter((c) => !red(c) && !opus(c))]);
+    }
   }
   if (codec) {
     // The codec is moved to the front and nothing is removed, as the screen

@@ -131,7 +131,7 @@ export class Client {
    * worker? }`, with keys in base64. `initScript` runs in the page before its
    * own script.
    */
-  static async open({ browser, url, hub, identity, roomId, userId, tuneOpus = false, e2ee = null, cbr = false, initScript = null, screen = null }) {
+  static async open({ browser, url, hub, identity, roomId, userId, tuneOpus = false, e2ee = null, cbr = false, initScript = null, screen = null, red = true }) {
     const sessionId = await hub.createSession(roomId, userId);
     const chromiumEngine = engine() === "chromium";
     // `screen` sizes the page and the screen a share of it captures.
@@ -164,6 +164,7 @@ export class Client {
       cbr,
       userId,
       e2ee,
+      red,
       // Without fake devices the page draws the person's colour and plays their tone.
       synthetic: chromiumEngine ? null : { toneHz: identity.toneHz, rgb: identity.rgb },
     });
