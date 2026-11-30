@@ -6,18 +6,26 @@ import { join } from "node:path";
 import { previewProgress } from "./progress.js";
 import { readFile, realpath } from "node:fs/promises";
 import { createRoom, fail } from "./room.js";
-import { isSdkPath, localAsset, localManifest, roomOptions, serveAsset } from "./files.js";
+import { isSdkPath, localManifest, roomOptions, serveAsset, servedAsset, serveSdk } from "./files.js";
 import { json, problem, readJson } from "./http.js";
 import { createTileRelay } from "./tiles.js";
+import { embedDocument } from "../host/frame.js";
 
 const parentFiles = new Map([
   ["/", "local.html"], ["/_stellarr/host/local.js", "local.js"],
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
-  ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/media.js", "../media.js"],
+  ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
+  ["/_stellarr/media.js", "../media.js"],
 ]);
 const maxPersonalRooms = 128;
 
-export async function startLocal(root, port = 4174, { mode, clock = Date.now, progressDir = join(homedir(), ".stellarr-preview", "progress") } = {}) {
+/**
+ * The simulator frames the activity as an instance does: by default on its own
+ * address under /_activity/<key>/ with an opaque origin, or with `dedicated`
+ * on an origin of its own (`game-<hash>.localhost`), as an instance with
+ * STELLARR_ACTIVITY_DOMAIN does.
+ */
+export async function startLocal(root, port = 4174, { mode, dedicated = false, clock = Date.now, progressDir = join(homedir(), ".stellarr-preview", "progress") } = {}) {
   root = await realpath(root);
   const manifest = await localManifest(root);
   if (mode !== undefined && !["voice", "personal"].includes(mode))
@@ -42,30 +50,50 @@ export async function startLocal(root, port = 4174, { mode, clock = Date.now, pr
 
   const project = createHash("sha256").update(JSON.stringify([root, manifest.id])).digest("hex");
   const hostname = "game-" + createHash("sha256").update(root).digest("hex").slice(0,12) + ".localhost";
+  // The package address of a launch, as an instance gives each launch its own key.
+  const launch = "/_activity/" + randomUUID() + "/";
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid port.");
   const server = createServer(async (req, res) => {
     try {
       const listenPort = server.address().port;
       const origin = "http://127.0.0.1:" + listenPort;
-      const frame = "http://" + hostname + ":" + listenPort;
+      const ownOrigin = "http://" + hostname + ":" + listenPort;
+      const files = origin + launch;
       const host = "http://" + req.headers.host;
       const path = decodeURIComponent(new URL(req.url, origin).pathname);
       const read = req.method === "GET" || req.method === "HEAD";
-      if (host === frame) {
+      if (dedicated && host === ownOrigin) {
         if (!read) fail(405, "Expected GET.");
         const name = isSdkPath(path) ? path : path.slice(1) || "index.html";
-        return await serveAsset(res, name, isSdkPath(name) ? null : await localAsset(root, name), manifest, origin, req);
+        return await serveAsset(res, name, isSdkPath(name) ? null : await servedAsset(root, name), manifest, origin, req);
       }
       if (host !== origin) fail(403, "Unexpected host.");
-      if (read && isSdkPath(path)) return await serveAsset(res, path, null, manifest, origin, req);
+      if (path.startsWith("/_activity/")) {
+        if (!read) fail(405, "Expected GET.");
+        // The instance refuses a dedicated deployment's packages here, other
+        // launches' keys, and service and shared worker scripts.
+        if (dedicated || !path.startsWith(launch) || req.headers["service-worker"] !== undefined ||
+            ["serviceworker", "sharedworker"].includes(req.headers["sec-fetch-dest"]))
+          fail(403, "Open the activity from the preview.");
+        const name = path.slice(launch.length);
+        if (name === "_stellarr/embed.html") {
+          const { headers, body } = embedDocument({ origin, connects: manifest.connects });
+          res.writeHead(200, { ...headers, "Content-Length": Buffer.byteLength(body) });
+          return res.end(req.method === "HEAD" ? undefined : body);
+        }
+        return await serveAsset(res, name, await servedAsset(root, name), manifest, origin, req, files);
+      }
+      if (read && path.startsWith("/_stellarr/sdk/")) return await serveSdk(res, path, req);
       if (read && parentFiles.has(path)) {
         const bytes = await readFile(new URL("../host/" + parentFiles.get(path), import.meta.url));
         res.writeHead(200, { "Content-Type": path === "/" ? "text/html" : "text/javascript",
-          "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; frame-src " + frame + "; frame-ancestors 'none'; object-src 'none'",
+          "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; frame-src " + (dedicated ? ownOrigin : "'self'") + "; frame-ancestors 'none'; object-src 'none'",
           "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         return res.end(bytes);
       }
-      if (read && path === "/_stellarr/config") return json(res, { name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices, frame });
+      if (read && path === "/_stellarr/config") return json(res, { name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices,
+        frame: dedicated ? ownOrigin + "/index.html" : files + "index.html", origin: dedicated ? ownOrigin : "null", opaque: !dedicated,
+        embedHosts: (manifest.connects ?? []).map(entry => entry.host) });
       if (!["/_stellarr/dev/room", "/_stellarr/dev/tile"].includes(path)) fail(404, "File not found.");
       if (req.method !== "POST" || req.headers.origin !== origin) fail(403, "Unexpected origin.");
       const { token, action } = await readJson(req);

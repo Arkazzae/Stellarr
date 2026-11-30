@@ -109,7 +109,7 @@ session.shell.dock.peek();
 
 ```sh
 # Local multi-tab simulator (default port 4174, --port 0 for ephemeral port)
-stellarr dev [--dir <folder>] [--port <port>] [--mode voice|personal]
+stellarr dev [--dir <folder>] [--port <port>] [--mode voice|personal] [--dedicated-origin]
 
 # Live instance voice-channel preview (Cockpit pairing code)
 stellarr dev [--dir <folder>] --instance <origin> [--pair | --stop <tester-invite>]
@@ -123,19 +123,26 @@ stellarr pack [--dir <folder> ...] [--out <release-folder>]
 
 - `stellarr pack` accepts `1` to `64` `--dir` flags when packaging multiple activities into one release index (requires `zip` on Linux/macOS or PowerShell on Windows).
 - Automation can pipe a single-line pairing code into `stellarr dev --instance <origin> --pair`.
+- `stellarr dev` frames the activity as a default instance does: under `/_activity/<key>/` on the simulator's own address, with an opaque origin, the instance's `sandbox`, `allow`, CSP and headers, and a console notice that browser storage is unavailable there. `--dedicated-origin` frames it on `game-<hash>.localhost` instead, as an instance with `STELLARR_ACTIVITY_DOMAIN` does (that variant does not check the instance's per-launch cookie, so a `fetch` with `credentials: "omit"` succeeds there and gets `403` on an instance). `stellarr dev --instance` previews always use a dedicated preview origin.
+- `stellarr validate`, `stellarr pack` and `stellarr dev --instance` print each file or folder they leave out with the reason, and the published files whose extension has no type of its own.
 
 ---
 
 ## Allowed static files, errors, and limits
 
-### Allowed packaged file types (`sdk/dev/files.js`)
+### Packaged files, types and ranges (`sdk/dev/files.js`)
 
-| Category | Extensions / filenames | Notes |
+Every regular file of the published folder is packaged and served, except dotfiles, `node_modules`, `_stellarr`, `package.json`, `package-lock.json`, `stellarr-release.json`, symbolic links, the `--out` folder, a folder holding a `stellarr-release.json`, and paths over `512` bytes or with `\`, `:` or control characters. `UTF-8` `stellarr.json` and `index.html` are required at the root.
+
+| Category | Extensions (any case) | Served as |
 | --- | --- | --- |
-| **Documents & code** | `.html`, `.css`, `.js`, `.mjs`, `.json`, `.txt`, `.wasm`, `LICENSE` | UTF-8 `stellarr.json` + `index.html` required at root |
-| **Images** | `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.avif` | `icon` (`≤ 512 KiB`) & `cover` (`≤ 2 MiB`) must be PNG/JPEG/WebP |
-| **Audio & video** | `.mp3`, `.opus`, `.ogg`, `.wav`, `.mp4`, `.webm` | Served with `Accept-Ranges: bytes` (`206 Partial Content`) |
-| **Fonts & 3D/binary** | `.woff`, `.woff2`, `.ttf`, `.otf`, `.gltf`, `.glb`, `.bin`, `.data` | Paths `≤ 512` bytes; dotfiles, `node_modules`, `_stellarr`, and `package*.json` skipped |
+| **Documents & code** | `.html`, `.css`, `.js`, `.mjs`, `.json`, `.txt`, `.wasm`, and a root `LICENSE` | `text/html; charset=utf-8`, `text/css`, `text/javascript`, `application/json`, `text/plain`, `application/wasm` |
+| **Images** | `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.avif` | their image types; `icon` (`≤ 512 KiB`) and `cover` (`≤ 2 MiB`) must be PNG/JPEG/WebP |
+| **Audio & video** | `.mp3`, `.opus`, `.ogg`, `.wav`, `.mp4`, `.webm` | `audio/mpeg`, `audio/ogg`, `audio/wav`, `video/mp4`, `video/webm` |
+| **Fonts & 3D** | `.woff`, `.woff2`, `.ttf`, `.otf`, `.gltf`, `.glb` | `font/*`, `model/gltf+json`, `model/gltf-binary` |
+| **Anything else** | `.bin`, `.data`, `.ktx2`, `.gz`, … | `application/octet-stream`; `X-Content-Type-Options: nosniff` keeps it from running as a script, worker or style sheet |
+
+Every file answers a single `Range` with `206 Partial Content` and `Content-Range`, an unsatisfiable one with `416`, and several ranges or an `If-Range` with the whole file. `Accept-Ranges: bytes` is always sent, and the default frame can read `Content-Range` and `Accept-Ranges` across origins. From that frame only `bytes=N-M` and `bytes=N-` avoid a CORS preflight, which the package routes refuse; read the length from `Content-Range` or a `HEAD` request instead of asking for a suffix (`bytes=-N`). Files are served with `Cache-Control: no-store`.
 
 ### Error status codes (`error.status`)
 

@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { extname, relative, resolve, sep } from "node:path";
+import { embedFrameScript, frameHeaders, sdkHeaders } from "../host/frame.js";
 import { fail, record } from "./room.js";
 
 export const sdkPath = "/_stellarr/sdk/v1.js";
@@ -9,14 +10,22 @@ const modules = new Map([
 ]);
 export const isSdkPath = path => modules.has(path);
 export const roomOptions = ({ authority, seats, permissions }) => ({ authority, seats, permissions });
-const types = {
-  html: "text/html", css: "text/css", js: "text/javascript", mjs: "text/javascript",
+/**
+ * The type each file is served with, by its extension in any case. The server
+ * serves the same (`MEDIA_TYPES` in api/crates/server/src/activities/live.rs;
+ * sdk/test/fixtures/media-types.json holds both to it), and any other file as
+ * application/octet-stream, which `nosniff` keeps from running as a script or
+ * a style sheet.
+ */
+export const mediaTypes = {
+  html: "text/html; charset=utf-8", css: "text/css", js: "text/javascript", mjs: "text/javascript",
   json: "application/json", txt: "text/plain", wasm: "application/wasm", svg: "image/svg+xml", png: "image/png",
   jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", ico: "image/x-icon",
-  avif: "image/avif", woff: "font/woff", woff2: "font/woff2", mp3: "audio/mpeg",
-  ttf: "font/ttf", otf: "font/otf", gltf: "model/gltf+json", bin: "application/octet-stream",
-  data: "application/octet-stream", opus: "audio/ogg", ogg: "audio/ogg", wav: "audio/wav", mp4: "video/mp4", webm: "video/webm", glb: "model/gltf-binary",
+  avif: "image/avif", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf",
+  mp3: "audio/mpeg", opus: "audio/ogg", ogg: "audio/ogg", wav: "audio/wav", mp4: "video/mp4", webm: "video/webm",
+  gltf: "model/gltf+json", glb: "model/gltf-binary", bin: "application/octet-stream", data: "application/octet-stream",
 };
+const binary = "application/octet-stream";
 const maxBytes = 16 * 1024 * 1024;
 export const releaseBytesLimit = 256 * 1024 * 1024;
 export const uploadLimit = Math.ceil(maxBytes * 1.4) + 262144;
@@ -36,17 +45,32 @@ const authorFields = new Set(["name", "url"]);
 /** What an activity may say it is, as the server accepts and the clients name. */
 export const categories = ["games", "party", "drawing", "media", "quiz", "tools"];
 
-function portablePath(path) {
-  return typeof path === "string" && path && path.isWellFormed() && Buffer.byteLength(path) <= 512 &&
-    !/[\\:\p{Cc}]/u.test(path) && path.split("/").every(part => part && !part.startsWith(".") &&
-      !["node_modules", "_stellarr", "package.json", "package-lock.json"].includes(part));
+const reservedNames = ["node_modules", "_stellarr", "package.json", "package-lock.json"];
+
+/** Why a path is never published, or nothing when it may be. */
+function unpublished(path) {
+  if (typeof path !== "string" || !path || !path.isWellFormed() || Buffer.byteLength(path) > 512 ||
+      /[\\:\p{Cc}]/u.test(path) || path.split("/").some(part => !part))
+    return "the path is longer than 512 bytes or has a backslash, a colon or a control character";
+  const parts = path.split("/");
+  if (parts.some(part => part.startsWith("."))) return "the name starts with a dot";
+  if (parts.some(part => reservedNames.includes(part))) return "the name is reserved";
 }
 
-export function assetType(path) {
-  if (!portablePath(path)) return;
+const portablePath = path => unpublished(path) === undefined;
+
+/** The type a file is served with, by its name alone. */
+export function mediaType(path) {
   if (path === "LICENSE") return "text/plain";
   const extension = extname(path).slice(1).toLowerCase();
-  return Object.hasOwn(types, extension) ? types[extension] : undefined;
+  return Object.hasOwn(mediaTypes, extension) ? mediaTypes[extension] : binary;
+}
+
+/** Whether the table names its type; any other file is served as binary data. */
+const knownType = path => path === "LICENSE" || Object.hasOwn(mediaTypes, extname(path).slice(1).toLowerCase());
+
+export function assetType(path) {
+  if (portablePath(path)) return mediaType(path);
 }
 
 function artworkType(path, kind) {
@@ -210,38 +234,86 @@ export function manifestOf(bytes) {
   return value;
 }
 
-export async function serveAsset(res, path, bytes, manifest, parent, request) {
+const blank = /^[ \t]+|[ \t]+$/g;
+const token = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
+const largestNumber = 2n ** 63n - 1n;
+
+// `bytes=0-99`, `bytes=100-` and `bytes=-500`, read as the server reads them
+// (`parse_range` in api/crates/server/src/http/file.rs): any word as the unit,
+// spaces and tabs around the parts, and each number within 63 bits.
+function parseRange(text) {
+  const equals = text.indexOf("=");
+  const unit = text.slice(0, equals).replace(blank, "");
+  const spec = text.slice(equals + 1);
+  const dash = spec.indexOf("-");
+  if (equals < 0 || !token.test(unit) || dash < 0) return;
+  const number = part => {
+    part = part.replace(blank, "");
+    if (!part) return null;
+    if (part.length > 19 || !/^\d+$/.test(part) || BigInt(part) > largestNumber) return;
+    return BigInt(part);
+  };
+  const from = number(spec.slice(0, dash));
+  const to = number(spec.slice(dash + 1));
+  if (from === undefined || to === undefined || (from === null && to === null) ||
+      (from !== null && to !== null && from > to)) return;
+  return { from, to };
+}
+
+/**
+ * The one range a request asks for, as the server answers it: several ranges,
+ * an `If-Range` (these files have no validator to compare it with) and
+ * anything that does not read as a range get the whole file.
+ */
+export function rangeOf(headers, length) {
+  const header = headers?.range;
+  if (!length || typeof header !== "string" || header.includes(",") || headers["if-range"] !== undefined) return { whole: true };
+  const parsed = parseRange(header);
+  if (!parsed) return { whole: true };
+  const size = BigInt(length);
+  const { from, to } = parsed;
+  if (from !== null) {
+    if (from >= size) return { unsatisfiable: true };
+    return { first: Number(from), last: Number(to === null || to > size - 1n ? size - 1n : to) };
+  }
+  if (to === 0n) return { unsatisfiable: true };
+  return { first: Number(to >= size ? 0n : size - to), last: length - 1 };
+}
+
+/**
+ * Answers for a file of the frame, with the headers the instance sends.
+ * `files` is the package address of the default, opaque frame
+ * (`<parent>/_activity/<key>/`); without it the file is answered as from a
+ * dedicated origin.
+ */
+export async function serveAsset(res, path, bytes, manifest, parent, request, files) {
   if (isSdkPath(path)) bytes = await readFile(modules.get(path));
-  const external = (manifest.connects ?? []).map(entry => "https://" + entry.host).join(" ");
   const headers = {
-    "Content-Type": isSdkPath(path) ? "text/javascript" : assetType(path),
-    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Content-Security-Policy": [
-      "default-src 'self' " + external, "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' " + external,
-      "style-src 'self' 'unsafe-inline' " + external, "img-src 'self' data: blob: " + external, "object-src 'none'", "base-uri 'self'",
-      "form-action 'self'", "frame-ancestors " + (parent || "'none'"),
-    ].join("; "),
-    "Permissions-Policy": "microphone=(), camera=(), display-capture=()",
+    "Content-Type": isSdkPath(path) ? "text/javascript" : mediaType(path),
+    ...frameHeaders({ origin: parent, files, connects: manifest.connects, permissions: manifest.permissions }),
   };
   let status = 200;
-  if (/^(video|audio)\//.test(headers["Content-Type"])) {
-    headers["Accept-Ranges"] = "bytes";
-    const range = request?.headers.range;
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      const start = match?.[1] ? Number(match[1]) : Math.max(0, bytes.length - Number(match?.[2]));
-      const end = match?.[1] && match[2] ? Math.min(bytes.length - 1, Number(match[2])) : bytes.length - 1;
-      if (!match || (!match[1] && !match[2]) || start > end || start >= bytes.length) {
-        res.writeHead(416, { ...headers, "Content-Range": "bytes */" + bytes.length });
-        return res.end();
-      }
-      status = 206;
-      headers["Content-Range"] = "bytes " + start + "-" + end + "/" + bytes.length;
-      bytes = bytes.subarray(start, end + 1);
-    }
+  const range = rangeOf(request?.headers, bytes.length);
+  if (range.unsatisfiable) {
+    status = 416;
+    headers["Content-Range"] = "bytes */" + bytes.length;
+    bytes = Buffer.alloc(0);
+  } else if (!range.whole) {
+    status = 206;
+    headers["Content-Range"] = "bytes " + range.first + "-" + range.last + "/" + bytes.length;
+    bytes = bytes.subarray(range.first, range.last + 1);
   }
-  res.writeHead(status, { ...headers, "Content-Length": bytes.length });
+  res.writeHead(status, { ...headers, "Accept-Ranges": "bytes", "Content-Length": bytes.length });
   res.end(request?.method === "HEAD" ? undefined : bytes);
+}
+
+/** The SDK modules on the instance's own address, which the opaque frame imports across origins. */
+export async function serveSdk(res, path, request) {
+  const name = path.slice("/_stellarr/sdk/".length);
+  const source = name === "embed-frame.js" ? Buffer.from(embedFrameScript) :
+    isSdkPath(path) ? await readFile(modules.get(path)) : fail(404, "File not found.");
+  res.writeHead(200, { ...sdkHeaders, "Content-Length": source.length });
+  res.end(request?.method === "HEAD" ? undefined : source);
 }
 
 export async function localAsset(root, path) {
@@ -252,6 +324,23 @@ export async function localAsset(root, path) {
       await realpath(file).catch(() => null) !== file ||
       !(await lstat(file)).isFile()) fail(404, "File not found.");
   return readFile(file);
+}
+
+const releaseIndex = "stellarr-release.json";
+const holdsRelease = (root, folder) => lstat(resolve(root, folder, releaseIndex)).then(file => file.isFile(), () => false);
+
+/**
+ * A file of the folder as the simulator serves it: only what a release of the
+ * folder would hold, so nothing works in `stellarr dev` that is missing once
+ * installed.
+ */
+export async function servedAsset(root, path) {
+  if (!assetType(path)) fail(404, "File not found.");
+  const parts = path.split("/");
+  if (parts.at(-1) === releaseIndex) fail(404, "File not found.");
+  for (let depth = 1; depth < parts.length; depth++)
+    if (await holdsRelease(root, parts.slice(0, depth).join("/"))) fail(404, "File not found.");
+  return localAsset(root, path);
 }
 
 export async function localManifest(root) {
@@ -284,37 +373,69 @@ function finishAssets(assets, published) {
   return { manifest, assets };
 }
 
+/**
+ * Every file of the folder that is published, `skipped` with what is left out
+ * and why (a folder once, not each file in it), and `untyped` with the
+ * published files whose extension has no type of its own, which are served
+ * as application/octet-stream.
+ */
 async function collectAssets(root, published, omitDirectory) {
   root = await realpath(root);
   const assets = new Map();
+  const skipped = [];
+  const untyped = [];
   const filesLimit = published ? 8192 : 1024;
   const bytesLimit = published ? releaseBytesLimit : maxBytes;
   const exceedsLimit = () => fail(413, published ? "Release exceeds 256 MiB or 8192 files." : "Preview exceeds 16 MiB or 1024 files.");
   let total = 0;
   async function visit(prefix) {
-    for (const entry of await readdir(resolve(root, prefix), { withFileTypes: true })) {
+    const entries = await readdir(resolve(root, prefix), { withFileTypes: true });
+    entries.sort((first, second) => first.name < second.name ? -1 : first.name > second.name ? 1 : 0);
+    for (const entry of entries) {
       const path = prefix + entry.name;
-      if (!portablePath(path) || (published && entry.name === "stellarr-release.json")) continue;
-      if (entry.isDirectory()) {
-        if (resolve(root, path) !== omitDirectory) await visit(path + "/");
-      } else if (entry.isFile() && assetType(path)) {
+      const shown = entry.isDirectory() ? path + "/" : path;
+      const reason = unpublished(path) ?? (entry.name === releaseIndex ? "it is a release index" : undefined);
+      if (reason) skipped.push({ path: shown, reason });
+      else if (entry.isDirectory()) {
+        if (resolve(root, path) === omitDirectory) skipped.push({ path: shown, reason: "it is the release output folder" });
+        // Its archives would otherwise ship inside the next release.
+        else if (await holdsRelease(root, path)) skipped.push({ path: shown, reason: "it holds a release (stellarr-release.json)" });
+        else await visit(path + "/");
+      } else if (entry.isFile()) {
         if (assets.size >= filesLimit || total + (await lstat(resolve(root, path))).size > bytesLimit) exceedsLimit();
         const bytes = await localAsset(root, path);
         total += bytes.length;
         if (total > bytesLimit) exceedsLimit();
         assets.set(path, bytes);
-      }
+        if (!knownType(path)) untyped.push(path);
+      } else skipped.push({ path: shown, reason: "it is a symbolic link or not a regular file" });
     }
   }
   await visit("");
-  return finishAssets(assets, published);
+  return { ...finishAssets(assets, published), skipped, untyped };
 }
 
 export const readRelease = (root, omitDirectory) => collectAssets(root, true, omitDirectory);
 
+/** What `validate`, `pack` and a paired upload say about the files they leave out or serve as binary data. */
+export function describeFiles({ skipped = [], untyped = [] }) {
+  const lines = skipped.map(({ path, reason }) => `Not published: ${path} (${reason}).`);
+  const byExtension = new Map();
+  for (const path of untyped) {
+    const extension = extname(path).toLowerCase() || "(no extension)";
+    byExtension.set(extension, [...byExtension.get(extension) ?? [], path]);
+  }
+  for (const [extension, paths] of byExtension) {
+    const named = paths.slice(0, 5).join(", ") + (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
+    lines.push(`Served as application/octet-stream, ${extension} has no type of its own: ${named}.`);
+  }
+  return lines;
+}
+
 // Private previews carry the same files as JSON instead of ZIP.
-export async function pack(root) {
-  const { assets } = await collectAssets(root, false);
+export async function pack(root, { report } = {}) {
+  const { assets, skipped, untyped } = await collectAssets(root, false);
+  report?.({ skipped, untyped });
   return Object.fromEntries([...assets].map(([path, data]) => [path, data.toString("base64")]));
 }
 

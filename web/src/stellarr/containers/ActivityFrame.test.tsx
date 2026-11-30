@@ -2,6 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { FakeRealtimeClient } from "@/test/fakes";
+import frameParity from "../../../../sdk/test/fixtures/frame-parity.json";
 import { ActivityFrame, type FrameParts } from "./ActivityFrame";
 
 let locale = "pl";
@@ -19,6 +20,17 @@ vi.mock("@/lib/activities/gifs", () => ({
   }),
 }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+// The server sends the same sandbox in the opaque frame's policy, and the
+// simulator frames each case alike (sdk/test/fixtures/frame-parity.json).
+it.each(frameParity.frames)("frames the $label as the server allows it", frame => {
+  const src = frame.opaque ? "/_activity/" + frameParity.key + "/index.html" : "https://game.test/index.html";
+  render(<ActivityFrame src={src} title="Parity" permissions={frame.permissions} room={vi.fn(async () => ({}))} onLost={vi.fn()} />);
+  const element = screen.getByTitle<HTMLIFrameElement>("Parity");
+  expect(element).toHaveAttribute("sandbox", frame.sandbox);
+  expect(element).toHaveAttribute("allow", frame.allow);
+  expect(element).toHaveAttribute("referrerpolicy", "no-referrer");
+});
 
 it.each(["https://game.test/play", "/_activity/lease/index.html"])("passes live context, players and usable portrait URLs to %s", async src => {
   locale = "pl";

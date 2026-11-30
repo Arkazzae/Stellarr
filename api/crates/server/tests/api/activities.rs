@@ -943,6 +943,167 @@ async fn installed_packages_share_the_instance_address_with_isolated_revocable_a
     assert_eq!(browser.get(&shell_path).await.status, 403);
 }
 
+/// A large binary pack, a file of a type the server has no name for, a sound
+/// and an image named in capitals, as a release built for a 3D game holds them.
+fn game_files(server: &Server, installation: &str) -> Vec<u8> {
+    let pack: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
+    let db = server.database();
+    for (path, body) in [
+        ("index.html", b"<p>Game</p>".to_vec()),
+        ("assets/pack.bin", pack.clone()),
+        ("assets/level.sep", b"0123456789".to_vec()),
+        ("audio/tone.mp3", vec![0xff; 4096]),
+        ("art/Logo.PNG", crate::uploads::PNG.to_vec()),
+        ("assets/empty.json", Vec::new()),
+    ] {
+        db.execute(
+            "INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES(?1,?2,?3,?4)",
+            params![installation.to_uppercase(), "b".repeat(64), path, body],
+        )
+        .unwrap();
+    }
+    pack
+}
+
+#[tokio::test]
+async fn every_installed_file_answers_a_range_the_frame_can_read() {
+    let server = crate::uploads::started(&[]).await;
+    let owner = server.found("owner").await;
+    install(&server, INSTALL, &json!({
+        "id": "personal-demo", "name": "Demo", "version": "1.0.0", "description": "Board", "protocol": 1,
+        "launchModes": ["personal"],
+    }));
+    let pack = game_files(&server, INSTALL);
+    let launched = launch(&owner, INSTALL).await;
+    assert_eq!(launched.status, 200, "{}", launched.text());
+    let body = launched.json::<Value>();
+    let page = body["src"].as_str().unwrap().strip_prefix(ORIGIN).unwrap();
+    let files = page.strip_suffix("index.html").unwrap().to_owned();
+    // The opaque frame asks anonymously, across origins.
+    let browser = server.anonymous();
+    let get = |path: &str, headers: &[(&str, &str)]| {
+        let mut request = Request::new(Method::GET, &format!("{files}{path}"));
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        browser.send(request)
+    };
+
+    let part = get("assets/pack.bin", &[("Range", "bytes=1000-1999")]).await;
+    assert_eq!(part.status, 206, "{}", part.text());
+    assert_eq!(part.body.as_ref() as &[u8], &pack[1000..2000]);
+    assert_eq!(part.header("content-range"), Some("bytes 1000-1999/1048576"));
+    assert_eq!(part.header("content-length"), Some("1000"));
+    assert_eq!(part.header("content-type"), Some("application/octet-stream"));
+    assert_eq!(part.header("accept-ranges"), Some("bytes"));
+    assert_eq!(part.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(
+        part.header("access-control-expose-headers"),
+        Some("Content-Range, Accept-Ranges")
+    );
+    assert_eq!(part.header("cache-control"), Some("no-store"));
+    let tail = get("assets/pack.bin", &[("Range", "bytes=-16")]).await;
+    assert_eq!(tail.status, 206);
+    assert_eq!(tail.body.as_ref() as &[u8], &pack[pack.len() - 16..]);
+    let whole = get("assets/pack.bin", &[]).await;
+    assert_eq!(whole.status, 200);
+    assert_eq!(whole.body.len(), pack.len());
+    assert_eq!(whole.header("accept-ranges"), Some("bytes"));
+    // Nothing here has a validator for If-Range to match.
+    let unmatched = get(
+        "assets/pack.bin",
+        &[("Range", "bytes=0-9"), ("If-Range", "\"old\"")],
+    )
+    .await;
+    assert_eq!(unmatched.status, 200);
+    assert_eq!(unmatched.body.len(), pack.len());
+    let past = get("assets/pack.bin", &[("Range", "bytes=1048576-")]).await;
+    assert_eq!(past.status, 416);
+    assert_eq!(past.header("content-range"), Some("bytes */1048576"));
+    assert!(past.body.is_empty());
+    let several = get("assets/pack.bin", &[("Range", "bytes=0-1,4-5")]).await;
+    assert_eq!(several.status, 200);
+
+    let unknown = get("assets/level.sep", &[("Range", "bytes=2-4")]).await;
+    assert_eq!(unknown.status, 206);
+    assert_eq!(unknown.text(), "234");
+    assert_eq!(unknown.header("content-type"), Some("application/octet-stream"));
+    let sound = get("audio/tone.mp3", &[("Range", "bytes=0-99")]).await;
+    assert_eq!(sound.status, 206);
+    assert_eq!(sound.header("content-type"), Some("audio/mpeg"));
+    assert_eq!(sound.body.len(), 100);
+    let image = get("art/Logo.PNG", &[]).await;
+    assert_eq!(image.header("content-type"), Some("image/png"));
+    assert_eq!(image.body.as_ref() as &[u8], crate::uploads::PNG);
+    let document = get("index.html", &[("Range", "bytes=3-6")]).await;
+    assert_eq!(document.status, 206);
+    assert_eq!(document.text(), "Game");
+    assert_eq!(
+        document.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    // An empty file has no range to send: it answers whole.
+    for headers in [&[][..], &[("Range", "bytes=0-9")][..]] {
+        let empty = get("assets/empty.json", headers).await;
+        assert_eq!(empty.status, 200);
+        assert!(empty.body.is_empty());
+        assert_eq!(empty.header("content-length"), Some("0"));
+    }
+    assert_eq!(get("assets/missing.bin", &[]).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_dedicated_origin_answers_ranges_of_every_file() {
+    let server = Server::start_with(ACTIVITIES).await;
+    let owner = server.found("owner").await;
+    seed(&server, INSTALL, true);
+    let pack = game_files(&server, INSTALL);
+    let launched = launch(&owner, INSTALL).await;
+    assert_eq!(launched.status, 200, "{}", launched.text());
+    let (host, ticket) = launched.json::<Value>()["src"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("https://")
+        .unwrap()
+        .split_once('/')
+        .map(|(host, ticket)| (host.to_owned(), format!("/{ticket}")))
+        .unwrap();
+    let get = |path: &str, cookie: &str, range: &str| {
+        let addr = server.address();
+        let request = format!(
+            "GET /_activity-files{path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n{range}Connection: close\r\n\r\n"
+        );
+        async move { crate::support::raw_request(addr, request.as_bytes()).await }
+    };
+    let start = get(&ticket, "", "").await;
+    assert_eq!(start.status, 302);
+    let cookie = start
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let part = get("/assets/pack.bin", &cookie, "Range: bytes=524288-524351\r\n").await;
+    assert_eq!(part.status, 206, "{}", part.text());
+    assert_eq!(part.body, &pack[524288..524352]);
+    assert_eq!(
+        part.header("content-range"),
+        Some("bytes 524288-524351/1048576")
+    );
+    assert_eq!(part.header("accept-ranges"), Some("bytes"));
+    assert_eq!(part.header("access-control-allow-origin"), None);
+    let unknown = get("/assets/level.sep", &cookie, "Range: bytes=-3\r\n").await;
+    assert_eq!(unknown.status, 206);
+    assert_eq!(unknown.text(), "789");
+    let sdk = get("/_stellarr/sdk/v1.js", &cookie, "Range: bytes=0-5\r\n").await;
+    assert_eq!(sdk.status, 206);
+    assert_eq!(sdk.text(), "import");
+    let past = get("/assets/level.sep", &cookie, "Range: bytes=10-\r\n").await;
+    assert_eq!(past.status, 416);
+    assert_eq!(past.header("content-range"), Some("bytes */10"));
+}
+
 #[tokio::test]
 async fn private_progress_survives_a_release_and_server_restart_on_a_second_device() {
     let folder = crate::support::TempDir::new();

@@ -1,6 +1,6 @@
 mod camera;
 
-use super::{Installed, LaunchMode, authority::Authority, hostname, invalid, library};
+use super::{Installed, LaunchMode, authority::Authority, frame, hostname, invalid, library};
 use crate::{
     auth::{Caller, session},
     database::DbError,
@@ -1148,69 +1148,6 @@ pub(super) async fn room(
 }
 const SDK: &str = include_str!("../../../../../sdk/client.js");
 const MEDIA: &str = include_str!("../../../../../sdk/media.js");
-fn media_type(path: &str) -> &'static str {
-    match path.rsplit('.').next().unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript",
-        "json" => "application/json",
-        "css" => "text/css",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "avif" => "image/avif",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "wasm" => "application/wasm",
-        "mp4" => "video/mp4",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        _ => "application/octet-stream",
-    }
-}
-
-fn asset_content(
-    mut builder: axum::http::response::Builder,
-    headers: &HeaderMap,
-    content_type: &str,
-    bytes: Bytes,
-) -> Response {
-    use crate::http::file::{Range, range_for};
-
-    let length = bytes.len();
-    let media = content_type.starts_with("video/") || content_type.starts_with("audio/");
-    let range = if media && !headers.contains_key(header::IF_RANGE) {
-        range_for(headers, length as u64)
-    } else {
-        Range::Whole
-    };
-    let body = match range {
-        Range::Whole => bytes,
-        Range::Part(first, last) => {
-            builder = builder.status(StatusCode::PARTIAL_CONTENT).header(
-                header::CONTENT_RANGE,
-                format!("bytes {first}-{last}/{length}"),
-            );
-            bytes.slice(first as usize..=last as usize)
-        }
-        Range::Unsatisfiable => {
-            builder = builder
-                .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                .header(header::CONTENT_RANGE, format!("bytes */{length}"));
-            Bytes::new()
-        }
-    };
-    if media {
-        builder = builder.header(header::ACCEPT_RANGES, "bytes");
-    }
-    builder
-        .header(header::CONTENT_LENGTH, body.len().to_string())
-        .body(Body::from(body))
-        .expect("valid activity response")
-}
 pub(super) async fn asset_root(state: State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     asset(state, Path("index.html".to_owned()), headers).await
 }
@@ -1296,30 +1233,12 @@ pub(super) async fn asset(
             .header(header::SET_COOKIE,format!("__Host-stellarr-act-{key}={cookie}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned"))
             .header(header::CACHE_CONTROL,"no-store").header(header::REFERRER_POLICY,"no-referrer").body(Body::empty()).unwrap());
     }
-    let (content_type, bytes) = read_asset(&state, install, digest, path).await?;
-    let external = manifest
-        .connects
-        .iter()
-        .map(|c| format!("https://{}", c.host))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let csp = format!(
-        "default-src 'self' {external}; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' {external}; style-src 'self' 'unsafe-inline' {external}; img-src 'self' data: blob: {origin}/assets/ {external}; media-src 'self' blob: {external}; worker-src 'self' blob:; frame-ancestors {origin}; object-src 'none'; base-uri 'none'; form-action 'none'"
-    );
-    let builder = Response::builder()
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_str(&csp).map_err(ApiError::internal)?,
-        )
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::REFERRER_POLICY, "strict-origin-when-cross-origin")
-        .header(
-            "Permissions-Policy",
-            "camera=(), microphone=(), display-capture=()",
-        );
-    Ok(asset_content(builder, &headers, content_type, bytes))
+    let (content_type, served) = read_asset(&state, install, digest, path, &headers).await?;
+    frame::answer(
+        frame::dedicated_headers(&origin, &manifest),
+        content_type,
+        served,
+    )
 }
 
 fn avatar_path(path: &str) -> ApiResult<Option<(Id, Id)>> {
@@ -1396,30 +1315,52 @@ async fn verify_asset_session(state: &AppState, credential: (Id, i64, Id)) -> Ap
     Ok(())
 }
 
+/// The part of a file of the release that the request asks for. Only that
+/// part is read from the database, however large the file.
 async fn read_asset(
     state: &AppState,
     install: Id,
     digest: String,
     path: String,
-) -> ApiResult<(&'static str, Bytes)> {
+    headers: &HeaderMap,
+) -> ApiResult<(&'static str, frame::Served)> {
+    let wanted = frame::Wanted::of(headers);
     Ok(match path.as_str() {
-        "_stellarr/sdk/v1.js" => ("text/javascript", Bytes::from_static(SDK.as_bytes())),
-        "_stellarr/sdk/media.js" => ("text/javascript", Bytes::from_static(MEDIA.as_bytes())),
+        "_stellarr/sdk/v1.js" => (
+            "text/javascript",
+            frame::Served::of(Bytes::from_static(SDK.as_bytes()), &wanted),
+        ),
+        "_stellarr/sdk/media.js" => (
+            "text/javascript",
+            frame::Served::of(Bytes::from_static(MEDIA.as_bytes()), &wanted),
+        ),
         _ => {
-            let mime = media_type(&path);
-            let bytes = state
+            let mime = frame::media_type(&path);
+            let served = state
                 .database()
-                .read(move |db| -> ApiResult<Vec<u8>> {
+                .read(move |db| -> ApiResult<frame::Served> {
                     use rusqlite::OptionalExtension;
-                    db.query_row(
-                    "SELECT f.Content FROM ActivityFiles f JOIN ActivityInstalls i ON i.Id=f.Install
+                    let row: i64 = db.query_row(
+                    "SELECT f.rowid FROM ActivityFiles f JOIN ActivityInstalls i ON i.Id=f.Install
                      WHERE i.Enabled=1 AND f.Install=?1 AND f.Digest=?2 AND f.Path=?3",
                     rusqlite::params![install, digest, path],
                     |row| row.get(0),
-                ).optional()?.ok_or_else(ApiError::not_found)
+                ).optional()?.ok_or_else(ApiError::not_found)?;
+                    let blob =
+                        db.blob_open(rusqlite::MAIN_DB, c"ActivityFiles", c"Content", row, true)?;
+                    let length = blob.len() as u64;
+                    let range = wanted.range(length);
+                    let (start, count) = frame::Served::span(&range, length);
+                    let mut bytes = vec![0; count as usize];
+                    blob.read_at_exact(&mut bytes, start as usize)?;
+                    Ok(frame::Served {
+                        length,
+                        range,
+                        bytes: Bytes::from(bytes),
+                    })
                 })
                 .await?;
-            (mime, Bytes::from(bytes))
+            (mime, served)
         }
     })
 }
@@ -1473,107 +1414,83 @@ pub(super) async fn sandbox_asset(
     // Only Stellarr scripts run in this document. Its frame-src follows the
     // installation's grants, including on redirects to other providers.
     if path == "_stellarr/embed.html" {
-        let hosts = manifest
-            .connects
-            .iter()
-            .map(|c| format!("https://{}", c.host))
-            .filter(|host| host != &origin)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let frames = if hosts.is_empty() { "'none'" } else { &hosts };
-        return Ok(Response::builder()
-            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-            .header(header::CONTENT_SECURITY_POLICY, format!("default-src 'none'; script-src {origin}/_stellarr/sdk/embed-frame.js {origin}/_stellarr/sdk/media.js; style-src 'unsafe-inline'; frame-src {frames}; frame-ancestors {origin}; base-uri 'none'; form-action 'none'"))
-            .header(header::REFERRER_POLICY, "strict-origin")
-            .header(header::CACHE_CONTROL, "no-store")
-            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header("Permissions-Policy", "microphone=(), camera=(), display-capture=()")
-            .body(Body::from(r#"<!doctype html><html><head><script type="module" src="/_stellarr/sdk/embed-frame.js"></script><title>Embed</title></head><body style="margin:0;height:100vh"></body></html>"#)).unwrap());
+        return frame::embed_document(&origin, &manifest);
     }
-    let (mime, bytes) = read_asset(&state, install, digest, path).await?;
+    let (mime, served) = read_asset(&state, install, digest, path, &headers).await?;
     let files = format!("{origin}/_activity/{key}/");
-    let external = manifest
-        .connects
-        .iter()
-        .map(|c| format!("https://{}", c.host))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let frames = if external.is_empty() {
-        "'none'"
-    } else {
-        &external
-    };
-    let policy = format!(
-        "sandbox allow-scripts allow-forms allow-presentation allow-downloads; default-src 'none'; \
-         script-src {files} {origin}/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval' {external}; \
-         style-src {files} 'unsafe-inline' {external}; img-src {files} {origin}/assets/ data: blob: {external}; \
-         media-src {files} blob: {external}; font-src {files} data: {external}; \
-         connect-src {files} {origin}/_stellarr/sdk/ {external}; worker-src {files} blob:; \
-         frame-src {frames}; frame-ancestors {origin}; base-uri 'none'; form-action 'none'; object-src 'none'"
-    );
-    let builder = Response::builder()
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .header(header::CONTENT_SECURITY_POLICY, policy)
-        .header(header::REFERRER_POLICY, "strict-origin")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            "Permissions-Policy",
-            "microphone=(), camera=(), display-capture=()",
-        );
-    Ok(asset_content(builder, &headers, mime, bytes))
+    frame::answer(
+        frame::opaque_headers(&origin, &files, &manifest),
+        mime,
+        served,
+    )
 }
 
 pub(super) async fn sandbox_sdk(Path(file): Path<String>) -> ApiResult<Response> {
     let source = match file.as_str() {
         "v1.js" => SDK,
         "media.js" => MEDIA,
-        // postMessage must originate from the provider's immediate parent window.
-        "embed-frame.js" => r#"import { attachEmbed } from "./media.js"; window.mountStellarrEmbed = attachEmbed;"#,
+        "embed-frame.js" => frame::EMBED_FRAME,
         _ => return Err(ApiError::not_found()),
     };
-    Ok(Response::builder()
-        .header(header::CONTENT_TYPE, "text/javascript")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .header(header::CACHE_CONTROL, "no-cache")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .body(Body::from(source))
-        .unwrap())
+    let mut builder = Response::builder();
+    for (name, value) in frame::SDK_HEADERS {
+        builder = builder.header(name, value);
+    }
+    builder.body(Body::from(source)).map_err(ApiError::internal)
 }
 
 #[cfg(test)]
 mod asset_response_tests {
     use super::*;
 
+    /// Every file of a frame, whatever its type, answers ranges as the
+    /// simulator does (`sdk/test/fixtures/frame-parity.json`).
     #[tokio::test]
-    async fn installed_media_serves_browser_ranges() {
-        let mut headers = HeaderMap::new();
-        let content = Bytes::from_static(b"0123456789");
-        for (request, value, bytes) in [
-            ("bytes=0-1", "bytes 0-1/10", &b"01"[..]),
-            ("bytes=7-", "bytes 7-9/10", &b"789"[..]),
-            ("bytes=-3", "bytes 7-9/10", &b"789"[..]),
-        ] {
-            headers.insert(header::RANGE, HeaderValue::from_static(request));
-            let response =
-                asset_content(Response::builder(), &headers, "video/mp4", content.clone());
-            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-            assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
-            assert_eq!(response.headers()[header::CONTENT_RANGE], value);
-            assert_eq!(
-                axum::body::to_bytes(response.into_body(), 10)
-                    .await
-                    .unwrap(),
-                bytes
-            );
+    async fn installed_files_serve_browser_ranges() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../sdk/test/fixtures/frame-parity.json"
+        ))
+        .unwrap();
+        for case in fixture["ranges"]["cases"].as_array().unwrap() {
+            let label = case["label"].as_str().unwrap();
+            let mut headers = HeaderMap::new();
+            for line in case["range"]
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![case["range"].clone()])
+            {
+                if let Some(line) = line.as_str() {
+                    headers.append(header::RANGE, HeaderValue::from_str(line).unwrap());
+                }
+            }
+            if let Some(since) = case["ifRange"].as_str() {
+                headers.insert(header::IF_RANGE, HeaderValue::from_str(since).unwrap());
+            }
+            let length = case["length"].as_u64().unwrap();
+            let content: Bytes = (0..length).map(|byte| byte as u8).collect();
+            for content_type in ["video/mp4", "application/octet-stream", "text/html; charset=utf-8"] {
+                let served = frame::Served::of(content.clone(), &frame::Wanted::of(&headers));
+                let response = frame::answer(Vec::new(), content_type, served).unwrap();
+                assert_eq!(response.status(), case["status"].as_u64().unwrap() as u16, "{label}");
+                assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes", "{label}");
+                assert_eq!(
+                    response.headers().get(header::CONTENT_RANGE).map(|v| v.to_str().unwrap()),
+                    case["contentRange"].as_str(),
+                    "{label}"
+                );
+                let expected: Vec<u8> = match (case["first"].as_u64(), case["last"].as_u64()) {
+                    (Some(first), Some(last)) => (first..=last).map(|byte| byte as u8).collect(),
+                    _ if response.status() == StatusCode::OK => content.to_vec(),
+                    _ => Vec::new(),
+                };
+                assert_eq!(
+                    response.headers()[header::CONTENT_LENGTH],
+                    expected.len().to_string(),
+                    "{label}"
+                );
+                let body = axum::body::to_bytes(response.into_body(), 1 << 10).await.unwrap();
+                assert_eq!(body.as_ref(), expected.as_slice(), "{label}");
+            }
         }
-        headers.insert(header::RANGE, HeaderValue::from_static("bytes=20-"));
-        let response = asset_content(Response::builder(), &headers, "video/mp4", content.clone());
-        assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes */10");
-        let nonmedia = asset_content(Response::builder(), &headers, "text/html", content);
-        assert_eq!(nonmedia.status(), StatusCode::OK);
-        assert_eq!(nonmedia.headers()[header::CONTENT_LENGTH], "10");
     }
 }

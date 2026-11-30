@@ -1,0 +1,303 @@
+{
+  "note": "Frame attributes and the headers of every file of an installed release, checked by sdk/test/frame.test.js, web/src/stellarr/containers/ActivityFrame.test.tsx and api/crates/server/src/activities/frame.rs. Header names are lower case; content-type and content-length depend on the file and are left out of `frames`.",
+  "origin": "https://chat.test",
+  "key": "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
+  "frames": [
+    {
+      "label": "opaque frame without connects or permissions",
+      "opaque": true,
+      "connects": [],
+      "permissions": [],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval'; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline'; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob:; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data:; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src 'none'; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "opaque frame with connects and a media permission",
+      "opaque": true,
+      "connects": [
+        {
+          "host": "media.example",
+          "why": "Player"
+        },
+        {
+          "host": "chat.test",
+          "why": "Instance API"
+        }
+      ],
+      "permissions": [
+        "media.gifs"
+      ],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval' https://media.example https://chat.test; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline' https://media.example https://chat.test; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob: https://media.example https://chat.test; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob: https://media.example https://chat.test; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data: https://media.example https://chat.test; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ https://media.example https://chat.test; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src https://media.example https://chat.test; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "dedicated frame without connects or permissions",
+      "opaque": false,
+      "connects": [],
+      "permissions": [],
+      "sandbox": "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://chat.test/assets/; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors https://chat.test; object-src 'none'; base-uri 'none'; form-action 'none'",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    }
+  ],
+  "embeds": [
+    {
+      "label": "embed page without connects",
+      "connects": [],
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; script-src https://chat.test/_stellarr/sdk/embed-frame.js https://chat.test/_stellarr/sdk/media.js; style-src 'unsafe-inline'; frame-src 'none'; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=()"
+      },
+      "body": "<!doctype html><html><head><script type=\"module\" src=\"/_stellarr/sdk/embed-frame.js\"></script><title>Embed</title></head><body style=\"margin:0;height:100vh\"></body></html>"
+    },
+    {
+      "label": "embed page framing the approved hosts other than the instance",
+      "connects": [
+        {
+          "host": "media.example",
+          "why": "Player"
+        },
+        {
+          "host": "chat.test",
+          "why": "Instance API"
+        }
+      ],
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; script-src https://chat.test/_stellarr/sdk/embed-frame.js https://chat.test/_stellarr/sdk/media.js; style-src 'unsafe-inline'; frame-src https://media.example; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=()"
+      },
+      "body": "<!doctype html><html><head><script type=\"module\" src=\"/_stellarr/sdk/embed-frame.js\"></script><title>Embed</title></head><body style=\"margin:0;height:100vh\"></body></html>"
+    }
+  ],
+  "sdk": {
+    "content-type": "text/javascript",
+    "access-control-allow-origin": "*",
+    "cache-control": "no-cache",
+    "x-content-type-options": "nosniff"
+  },
+  "embedFrameScript": "import { attachEmbed } from \"./media.js\"; window.mountStellarrEmbed = attachEmbed;",
+  "ranges": {
+    "note": "Each file of a frame answers ranges as api/crates/server/src/http/file.rs reads them. The file is the bytes 0, 1, 2, ... of `length`; `first` and `last` name the part sent.",
+    "cases": [
+      {
+        "label": "a closed range",
+        "range": "bytes=0-1",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 0-1/10",
+        "first": 0,
+        "last": 1
+      },
+      {
+        "label": "an open-ended range",
+        "range": "bytes=7-",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 7-9/10",
+        "first": 7,
+        "last": 9
+      },
+      {
+        "label": "a suffix",
+        "range": "bytes=-3",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 7-9/10",
+        "first": 7,
+        "last": 9
+      },
+      {
+        "label": "a range past the end is cut at the end",
+        "range": "bytes=5-100",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 5-9/10",
+        "first": 5,
+        "last": 9
+      },
+      {
+        "label": "a suffix longer than the file is the whole file",
+        "range": "bytes=-20",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 0-9/10",
+        "first": 0,
+        "last": 9
+      },
+      {
+        "label": "spaces and tabs around the parts",
+        "range": "bytes = 2 -\t3",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 2-3/10",
+        "first": 2,
+        "last": 3
+      },
+      {
+        "label": "any word as the unit",
+        "range": "items=0-1",
+        "length": 10,
+        "status": 206,
+        "contentRange": "bytes 0-1/10",
+        "first": 0,
+        "last": 1
+      },
+      {
+        "label": "a start at the end",
+        "range": "bytes=10-",
+        "length": 10,
+        "status": 416,
+        "contentRange": "bytes */10"
+      },
+      {
+        "label": "a start past the end",
+        "range": "bytes=20-",
+        "length": 10,
+        "status": 416,
+        "contentRange": "bytes */10"
+      },
+      {
+        "label": "an empty suffix",
+        "range": "bytes=-0",
+        "length": 10,
+        "status": 416,
+        "contentRange": "bytes */10"
+      },
+      {
+        "label": "the largest number as a start",
+        "range": "bytes=9223372036854775807-",
+        "length": 10,
+        "status": 416,
+        "contentRange": "bytes */10"
+      },
+      {
+        "label": "no range",
+        "range": null,
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "a start after the end",
+        "range": "bytes=3-2",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "several ranges",
+        "range": "bytes=0-1,4-5",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "two Range lines",
+        "range": [
+          "bytes=0-1",
+          "bytes=4-5"
+        ],
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "no numbers",
+        "range": "bytes=-",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "no dash",
+        "range": "bytes=5",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "not a range",
+        "range": "bytes=abc",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "no unit",
+        "range": "=0-1",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "a number over 63 bits",
+        "range": "bytes=9223372036854775808-",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "more than nineteen digits",
+        "range": "bytes=00000000000000000001-",
+        "length": 10,
+        "status": 200,
+        "contentRange": null
+      },
+      {
+        "label": "an If-Range, which nothing here can match",
+        "range": "bytes=0-1",
+        "length": 10,
+        "status": 200,
+        "contentRange": null,
+        "ifRange": "\"anything\""
+      },
+      {
+        "label": "an If-Range with a date",
+        "range": "bytes=0-1",
+        "length": 10,
+        "status": 200,
+        "contentRange": null,
+        "ifRange": "Wed, 21 Oct 2015 07:28:00 GMT"
+      },
+      {
+        "label": "an empty file",
+        "range": "bytes=0-1",
+        "length": 0,
+        "status": 200,
+        "contentRange": null
+      }
+    ]
+  }
+}

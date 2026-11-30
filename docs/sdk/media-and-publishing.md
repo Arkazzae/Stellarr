@@ -243,7 +243,7 @@ npx stellarr pack --dir dist --out release
 - `synctube-<16-char-sha256>.zip` — deterministic archive with `index.html` and `stellarr.json` at its root.
 - `stellarr-release.json` — release index read by Cockpit (`protocol`, `id`, `name`, `version`, `asset`, `sha256`, `bytes`).
 
-*(Dotfiles, `node_modules`, `_stellarr`, `package.json`, and `package-lock.json` are excluded automatically.)*
+Dotfiles, `node_modules`, `_stellarr`, `package.json`, `package-lock.json`, symbolic links, the `--out` folder and any folder holding a `stellarr-release.json` are left out, and `validate` and `pack` name each with the reason. Every other file is packaged. A file whose extension Stellarr has no type for is served as `application/octet-stream`, and `validate` and `pack` list those too, so a stray `.map` or source file shows before it ships.
 
 ### Publish on GitHub Releases (single or monorepo)
 
