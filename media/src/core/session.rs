@@ -116,6 +116,69 @@ pub(crate) struct Published {
     /// What the publisher's link did to the track on its way in, from the
     /// last receiver report the media server sent it; none before the first.
     pub ingress: Option<Ingress>,
+    /// Of a voice, how its losses on the way in come: one at a time or in
+    /// runs.
+    pub loss_runs: LossRuns,
+}
+
+/// The runs of a voice's frames that never reached the media server, by
+/// length. One lost frame is what Opus's own correction and RED repair; a
+/// longer run is what neither does, and only a gap in sound shows none at
+/// all.
+///
+/// The sequence numbers alone would overcount: a browser probes its uplink
+/// with padding numbered with its voice, in bursts, and lost padding loses no
+/// sound. Padding repeats the timestamp of the frame before it, so a gap is
+/// counted as no more frames than the timestamps skipped, and never more
+/// than the numbers did. Silence that discontinuous transmission skips moves
+/// the timestamp but not the numbers, and counts as nothing either.
+#[derive(Debug, Default)]
+pub(crate) struct LossRuns {
+    /// The stream, sequence number and timestamp of the latest packet.
+    last: Option<(Ssrc, u64, u32)>,
+    /// The timestamp step of one frame: the smallest seen between two
+    /// packets numbered one after the other.
+    frame: Option<u32>,
+    /// Runs of one, two and three lost frames, and of four or more.
+    pub runs: [u64; 4],
+    /// Packets that arrived after a later one of the same stream.
+    pub late: u64,
+}
+
+impl LossRuns {
+    pub fn arrived(&mut self, ssrc: Ssrc, seq: u64, ts: u32) {
+        let Some((last_ssrc, last_seq, last_ts)) = self.last else {
+            self.last = Some((ssrc, seq, ts));
+            return;
+        };
+        // A new stream starts its own numbering and clock.
+        if ssrc != last_ssrc {
+            self.last = Some((ssrc, seq, ts));
+            self.frame = None;
+            return;
+        }
+        if seq <= last_seq {
+            self.late += 1;
+            return;
+        }
+        let step = ts.wrapping_sub(last_ts);
+        let numbered = seq - last_seq - 1;
+        if numbered == 0 && step > 0 && step < 1 << 31 {
+            self.frame = Some(self.frame.map_or(step, |f| f.min(step)));
+        }
+        let skipped = match self.frame {
+            // Within half a frame of a whole number of them.
+            Some(frame) if step < 1 << 31 => {
+                (u64::from(step) + u64::from(frame) / 2) / u64::from(frame)
+            }
+            _ => numbered + 1,
+        };
+        let missing = numbered.min(skipped.saturating_sub(1));
+        if missing > 0 {
+            self.runs[(missing.min(4) - 1) as usize] += 1;
+        }
+        self.last = Some((ssrc, seq, ts));
+    }
 }
 
 /// Loss and jitter of one published track as it arrives.
@@ -726,6 +789,44 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn losses_are_counted_by_the_length_of_their_run() {
+        let ssrc = Ssrc::from(7);
+        let mut runs = LossRuns::default();
+        // Frames of 960 numbered one after the other, but for the gaps.
+        for seq in [10, 11, 13, 16, 17, 30, 31, 29] {
+            runs.arrived(ssrc, seq, seq as u32 * 960);
+        }
+        // 12 alone, 14 and 15 together, 18 to 28 in a long run; 29 late.
+        assert_eq!(runs.runs, [1, 1, 0, 1]);
+        assert_eq!(runs.late, 1);
+    }
+
+    #[test]
+    fn lost_padding_and_skipped_silence_are_no_lost_frames() {
+        let ssrc = Ssrc::from(7);
+        let mut runs = LossRuns::default();
+        runs.arrived(ssrc, 1, 960);
+        runs.arrived(ssrc, 2, 1_920);
+        // Padding repeats the last frame's timestamp; five of it are lost
+        // between frames that follow one another.
+        runs.arrived(ssrc, 3, 1_920);
+        runs.arrived(ssrc, 9, 2_880);
+        assert_eq!(runs.runs, [0; 4]);
+        // Padding lost with a frame: one frame lost.
+        runs.arrived(ssrc, 13, 4_800);
+        assert_eq!(runs.runs, [1, 0, 0, 0]);
+        // Discontinuous transmission skips 400 ms of silence without a
+        // number.
+        runs.arrived(ssrc, 14, 4_800 + 19_200);
+        assert_eq!(runs.runs, [1, 0, 0, 0]);
+        // A new stream starts over, without a run or a late packet.
+        runs.arrived(Ssrc::from(8), 2, 77);
+        runs.arrived(Ssrc::from(8), 3, 77 + 960);
+        assert_eq!(runs.runs, [1, 0, 0, 0]);
+        assert_eq!(runs.late, 0);
+    }
 
     #[test]
     fn rewrite_starts_at_the_wire_sequence_number() {

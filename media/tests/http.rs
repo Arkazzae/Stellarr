@@ -816,6 +816,8 @@ async fn reset_and_stats_report_what_the_contract_says() {
         assert!(track["kind"] == "audio" || track["kind"] == "video");
         assert_eq!(track["bitrateBps"], 0);
         assert_eq!(track["redundancyBps"], 0);
+        assert_eq!(track["lossRuns"], json!([0, 0, 0, 0]));
+        assert_eq!(track["latePackets"], 0);
         assert!(track["lossFraction"].is_null());
         assert!(track["jitterMs"].is_null());
     }

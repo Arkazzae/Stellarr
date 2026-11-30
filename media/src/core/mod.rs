@@ -256,6 +256,13 @@ pub struct PublishedStats {
     /// the publisher said; null before the first report.
     pub loss_fraction: Option<f32>,
     pub jitter_ms: Option<u32>,
+    /// Of a voice, the runs of its packets that never arrived since it
+    /// began, of one, two and three packets and of four or more: single
+    /// losses are what Opus's correction and RED repair, longer runs are
+    /// heard. Zero for a picture.
+    pub loss_runs: [u64; 4],
+    /// Of a voice, packets that arrived after a later one.
+    pub late_packets: u64,
 }
 
 /// What the limits on a session's sending turned away since it began.
@@ -1342,6 +1349,8 @@ impl Core {
                                 redundancy_bps: t.redundancy_meter.bps(now),
                                 loss_fraction: t.ingress.and_then(|i| i.loss),
                                 jitter_ms: t.ingress.map(|i| i.jitter_ms),
+                                loss_runs: t.loss_runs.runs,
+                                late_packets: t.loss_runs.late,
                             })
                             .collect(),
                     })
@@ -1640,6 +1649,7 @@ impl Core {
                         redundancy_meter: Default::default(),
                         limit: TrackLimit::new(kind),
                         ingress: None,
+                        loss_runs: Default::default(),
                     });
                     added.push((mid, kind));
                 }
@@ -2465,15 +2475,20 @@ impl Core {
         let Some(track) = publisher.published.iter_mut().find(|t| t.mid == mid) else {
             return;
         };
-        // Padding a browser probes its uplink with, numbered with its voice,
-        // is for the media server alone. No receiver is sent it, and each
-        // one's numbering runs on past it as across a pause, so it shows no
-        // loss; nor does it count against the voice's limit, where a burst of
-        // it would take the place of voice packets.
-        if track.kind == MediaKind::Audio && packet.payload.is_empty() {
-            let room = publisher.room;
-            self.skip_for_receivers(TrackKey { session: from, mid }, room, packet);
-            return;
+        if track.kind == MediaKind::Audio {
+            track
+                .loss_runs
+                .arrived(packet.header.ssrc, *packet.seq_no, packet.header.timestamp);
+            // Padding a browser probes its uplink with, numbered with its
+            // voice, is for the media server alone. No receiver is sent it,
+            // and each one's numbering runs on past it as across a pause, so
+            // it shows no loss; nor does it count against the voice's limit,
+            // where a burst of it would take the place of voice packets.
+            if packet.payload.is_empty() {
+                let room = publisher.room;
+                self.skip_for_receivers(TrackKey { session: from, mid }, room, packet);
+                return;
+            }
         }
         // A packet over the track's limit is also left out of its cost, so
         // a flood takes no room in the receivers' downlinks.
