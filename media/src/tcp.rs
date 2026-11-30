@@ -17,9 +17,22 @@ use tracing::debug;
 use crate::core::{Core, Endpoint, MAX_DATAGRAM, Outgoing, SessionKey};
 
 const MAX_CONNECTIONS: usize = 512;
-const MAX_PENDING: usize = 64;
-const MAX_CONNECTIONS_PER_IP: usize = 8;
-const MAX_PENDING_PER_IP: usize = 4;
+/// Connections that have not yet proven they belong to a session, from every
+/// address together. Filling it takes `MAX_PENDING / MAX_PENDING_PER_IP`
+/// addresses, sixteen, each holding its share for `AUTH_TIMEOUT` at a time.
+const MAX_PENDING: usize = 256;
+/// Connections from one address that have not yet proven they belong to a
+/// session. Each lives at most `AUTH_TIMEOUT`. This is what keeps a flood from
+/// one place from taking the room everybody else needs to connect. A browser
+/// opens one for each of its interfaces at once and does not try a refused
+/// one again, so two people behind one NAT joining together need room for
+/// both of theirs.
+const MAX_PENDING_PER_IP: usize = 16;
+/// Connections one session may hold once they proved they are its own. A
+/// browser opens one for each of its interfaces, and people behind one NAT,
+/// a household, an office or a mobile carrier, share an address: the bound
+/// belongs to the session, never to the address.
+const MAX_CONNECTIONS_PER_SESSION: usize = 16;
 const RECEIVE_QUEUE: usize = 256;
 const SEND_QUEUE: usize = 64;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -132,9 +145,11 @@ impl TcpMedia {
 
     fn accept(&mut self, stream: TcpStream, remote: SocketAddr) {
         let ip = remote.ip().to_canonical();
-        if self.per_ip.get(&ip).is_some_and(|count| {
-            count.total >= MAX_CONNECTIONS_PER_IP || count.pending >= MAX_PENDING_PER_IP
-        }) {
+        if self
+            .per_ip
+            .get(&ip)
+            .is_some_and(|count| count.pending >= MAX_PENDING_PER_IP)
+        {
             return;
         }
         let Ok(local) = stream.local_addr() else {
@@ -192,12 +207,25 @@ impl TcpMedia {
         if peer.generation != frame.socket.generation {
             return;
         }
-        let session = core.handle_tcp(
-            Instant::now(),
-            frame.socket.endpoint,
-            &frame.data,
-            peer.session,
-        );
+        let known = peer.session;
+        let mut session =
+            core.handle_tcp(Instant::now(), frame.socket.endpoint, &frame.data, known);
+        // A session already holding its share of connections gets no more.
+        if known.is_none()
+            && let Some(key) = session
+            && self
+                .peers
+                .values()
+                .filter(|p| p.session == Some(key))
+                .count()
+                >= MAX_CONNECTIONS_PER_SESSION
+        {
+            debug!(remote = %frame.socket.endpoint.remote, "refused a TCP media socket past the session's share");
+            session = None;
+        }
+        let Some(peer) = self.peers.get_mut(&frame.socket.endpoint) else {
+            return;
+        };
         if let Some(authorize) = frame.authorize {
             if peer.session.is_none()
                 && let Some(session) = session

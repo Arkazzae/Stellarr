@@ -840,6 +840,41 @@ enum MediaWire {
         remote: SocketAddr,
         buffered: Vec<u8>,
     },
+    /// One TCP connection for each of several interfaces, as a browser on a
+    /// machine with a VPN and a container bridge or two opens them. Each has
+    /// a candidate address of its own; every one comes from 127.0.0.1.
+    TcpLinks {
+        links: Vec<TcpLink>,
+        remote: SocketAddr,
+    },
+}
+
+struct TcpLink {
+    stream: TcpStream,
+    local: SocketAddr,
+    buffered: Vec<u8>,
+}
+
+/// One RFC 4571 frame from `buffered`, reading more of `stream` if it can
+/// within a millisecond.
+async fn tcp_frame(stream: &mut TcpStream, buffered: &mut Vec<u8>) -> Option<Vec<u8>> {
+    loop {
+        if let Some(header) = buffered.get(..2) {
+            let len = u16::from_be_bytes(header.try_into().unwrap()) as usize;
+            if buffered.len() >= 2 + len {
+                let packet = buffered[2..2 + len].to_vec();
+                buffered.drain(..2 + len);
+                return Some(packet);
+            }
+        }
+        let n = tokio::time::timeout(Duration::from_millis(1), stream.read_buf(buffered))
+            .await
+            .ok()?
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+    }
 }
 
 impl MediaWire {
@@ -860,6 +895,21 @@ impl MediaWire {
                     .await
                     .unwrap();
                 stream.write_all(&packet.contents).await.unwrap();
+            }
+            Self::TcpLinks { links, remote } => {
+                assert_eq!(packet.proto, Protocol::Tcp);
+                assert_eq!(packet.destination, *remote);
+                let Some(link) = links.iter_mut().find(|l| l.local == packet.source) else {
+                    return;
+                };
+                // A connection the media server refused is closed; its
+                // checks go nowhere, as a browser's would.
+                let frame = [
+                    &u16::try_from(packet.contents.len()).unwrap().to_be_bytes()[..],
+                    &packet.contents,
+                ]
+                .concat();
+                let _ = link.stream.write_all(&frame).await;
             }
         }
     }
@@ -896,6 +946,14 @@ impl MediaWire {
                     .unwrap();
                 assert_ne!(n, 0, "the media server closed a live TCP transport");
             },
+            Self::TcpLinks { links, remote } => {
+                for link in links.iter_mut() {
+                    if let Some(packet) = tcp_frame(&mut link.stream, &mut link.buffered).await {
+                        return Some((Protocol::Tcp, *remote, link.local, packet));
+                    }
+                }
+                None
+            }
         }
     }
 }
@@ -938,6 +996,42 @@ impl NetworkClient {
         Self {
             rtc,
             wire,
+            session: create(server, user).await,
+            pending: None,
+            received: Vec::new(),
+        }
+    }
+
+    /// A client over `links` TCP connections, all from 127.0.0.1.
+    async fn with_tcp_links(server: &Server, user: u64, links: u8) -> Self {
+        let mut rtc = Rtc::builder().set_rtp_mode(true).build(Instant::now());
+        let remote = server.candidates()[0];
+        let mut wire = Vec::new();
+        for n in 0..links {
+            let stream = TcpStream::connect(remote).await.unwrap();
+            // The interface the browser would name; the connection itself
+            // comes from 127.0.0.1 like every other.
+            let local = SocketAddr::from(([10, 0, user as u8, n + 1], 9));
+            rtc.add_local_candidate(
+                Candidate::builder()
+                    .tcp()
+                    .host(local)
+                    .tcptype(TcpType::Active)
+                    .build()
+                    .unwrap(),
+            );
+            wire.push(TcpLink {
+                stream,
+                local,
+                buffered: Vec::new(),
+            });
+        }
+        Self {
+            rtc,
+            wire: MediaWire::TcpLinks {
+                links: wire,
+                remote,
+            },
             session: create(server, user).await,
             pending: None,
             received: Vec::new(),
@@ -1048,6 +1142,54 @@ async fn clients_forward_media_in_both_directions_between_tcp_and_udp() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_clients_talk_over_tcp_without_a_udp_route() {
     conversation_over_media(true, true).await;
+}
+
+/// Two people behind one address, as in a household, an office or on a
+/// mobile carrier's shared address, each with a browser that opens a TCP
+/// connection for each of its nine interfaces. A bound on the address would
+/// let the first person's connections leave the second none.
+#[tokio::test(flavor = "multi_thread")]
+async fn people_behind_one_address_all_connect_over_tcp() {
+    let server = server::start(config(SECRET)).await.unwrap();
+    let mut a = NetworkClient::with_tcp_links(&server, 1, 9).await;
+    let mut b = NetworkClient::with_tcp_links(&server, 2, 9).await;
+    for client in [&mut a, &mut b] {
+        let mut api = client.rtc.sdp_api();
+        api.add_media(
+            MediaKind::Audio,
+            Direction::SendOnly,
+            Some("mic".into()),
+            None,
+            None,
+        );
+        let (offer, pending) = api.apply().unwrap();
+        client.pending = Some(pending);
+        let body = json!({ "sdp": offer.to_sdp_string() });
+        let path = format!("/v1/sessions/{}/offer", client.session);
+        assert_eq!(post(&server, &path, body).await.status, 204);
+        client.drain().await;
+    }
+
+    let mut seen = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(a.rtc.is_connected() && b.rtc.is_connected()) {
+        assert!(
+            Instant::now() < deadline,
+            "connected: A {}, B {}",
+            a.rtc.is_connected(),
+            b.rtc.is_connected()
+        );
+        relay(&server, &mut [&mut a, &mut b], &mut seen).await;
+        a.pump().await;
+        b.pump().await;
+    }
+    let stats = get(&server, "/v1/stats").await;
+    let sessions = stats.body["rooms"][0]["sessions"].as_array().unwrap();
+    assert!(
+        sessions.iter().all(|s| s["state"] == "connected"),
+        "{sessions:?}"
+    );
+    server.shutdown().await.unwrap();
 }
 
 async fn conversation_over_media(tcp_a: bool, tcp_b: bool) {

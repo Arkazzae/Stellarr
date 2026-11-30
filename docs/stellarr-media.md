@@ -148,6 +148,7 @@ The [15-camera browser test](../media/smoke/README.md#shared-upload-with-15-came
 | Connect / disconnect / unanswered-offer timeouts | `30 s` / `30 s` / `30 s` | Closed with `transport-timeout` / `error` |
 | Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
 | Packets / payload of one published picture | `2,000/s` / `24 Mbit/s`, `1 s` burst | As for a sound |
+| TCP media connections | `16` unauthenticated per address (each at most `2 s`), `16` per session once authenticated; `256` unauthenticated and `512` in all | Refused or closed. The address bound counts only connections that have not proven a session, so people behind one NAT do not share the session bound, and filling the unauthenticated pool still takes 16 addresses |
 | Datagrams / STUN messages per session | `5,000/s` / `200/s`, `1 s` burst | Dropped before the connection sees them; `dropped.datagrams`; `warn` at most every `10 s`, never closed |
 
 A panic while reading a datagram, candidate or description costs only that input (dropped, or refused like a malformed one), or the one session whose connection already took it (closed with `error`), never the process. Panics are logged through `tracing`: one that ends the process always in full, caught ones in full five times a minute and only counted past that.
