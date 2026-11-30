@@ -7,9 +7,10 @@
 //! the receiver numbers Opus differently from the publisher, and cuts out the
 //! newest frame for a receiver that gets no redundancy.
 
-/// Browsers carry one older frame, two at most. A payload claiming more is
-/// not one a browser sent; libwebrtc's own receiver gives up at 32.
-const MAX_REDUNDANT: usize = 8;
+/// Browsers carry one older frame, a few at most. libwebrtc's own receiver
+/// gives up past 32, and so does this: a payload refused here is a voice
+/// fallen silent, so the bound is no tighter than the browsers' own.
+const MAX_REDUNDANT: usize = 32;
 
 /// A redundant block's header: F bit, payload type, 14-bit timestamp offset
 /// and 10-bit length. The primary's header is its first byte alone.
@@ -29,7 +30,8 @@ pub(crate) struct Red {
 impl Red {
     /// Reads the headers of `payload`. `None` when they do not add up, or
     /// when a block is of another codec than the Opus `pt` they wrap, which
-    /// no browser sends and no receiver could be given as Opus.
+    /// no browser sends and no receiver could be given as Opus. An empty
+    /// payload is padding, which never comes this far.
     pub fn parse(payload: &[u8], pt: u8) -> Option<Red> {
         let mut at = 0;
         let mut redundant = 0;

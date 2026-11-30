@@ -107,6 +107,7 @@ pub(crate) struct Limits {
     stun: Bucket,
     dropped_datagrams: Overflow,
     dropped_packets: Overflow,
+    refused_red: Overflow,
 }
 
 impl Default for Limits {
@@ -116,6 +117,7 @@ impl Default for Limits {
             stun: Bucket::per_second(STUN_PER_SECOND),
             dropped_datagrams: Overflow::default(),
             dropped_packets: Overflow::default(),
+            refused_red: Overflow::default(),
         }
     }
 }
@@ -148,6 +150,12 @@ impl Limits {
     /// away; see [`Overflow::drop_one`].
     pub fn packet_dropped(&mut self, now: Instant) -> Option<u64> {
         self.dropped_packets.drop_one(now)
+    }
+
+    /// Counts a RED payload of the session that did not add up and was
+    /// forwarded to nobody; see [`Overflow::drop_one`].
+    pub fn red_refused(&mut self, now: Instant) -> Option<u64> {
+        self.refused_red.drop_one(now)
     }
 
     pub fn dropped(&self) -> Dropped {

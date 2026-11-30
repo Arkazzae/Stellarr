@@ -760,11 +760,10 @@ impl Core {
             // RED alongside Opus, kept where the browser offers it too, as
             // Chromium does. Descriptions go back in the browser's own codec
             // order (`Session::describe`), so a browser that lists RED first
-            // for a section, as the web client does for its microphone,
-            // sends that voice with the previous frame repeated in every
-            // packet, and whoever receives it fills a lost packet from the
-            // next. Encrypted calls never offer it (docs/stellarr-media.md,
-            // "Redundant voice").
+            // for a section sends that voice with the previous frame
+            // repeated in every packet, and whoever receives it fills a lost
+            // packet from the next. Encrypted calls never offer it
+            // (docs/stellarr-media.md, "Redundant voice").
             .enable_opus(true, true)
             .enable_vp9(true)
             .enable_vp8(true)
@@ -2466,6 +2465,16 @@ impl Core {
         let Some(track) = publisher.published.iter_mut().find(|t| t.mid == mid) else {
             return;
         };
+        // Padding a browser probes its uplink with, numbered with its voice,
+        // is for the media server alone. No receiver is sent it, and each
+        // one's numbering runs on past it as across a pause, so it shows no
+        // loss; nor does it count against the voice's limit, where a burst of
+        // it would take the place of voice packets.
+        if track.kind == MediaKind::Audio && packet.payload.is_empty() {
+            let room = publisher.room;
+            self.skip_for_receivers(TrackKey { session: from, mid }, room, packet);
+            return;
+        }
         // A packet over the track's limit is also left out of its cost, so
         // a flood takes no room in the receivers' downlinks.
         if !track.limit.admit(now, packet.payload.len()) {
@@ -2497,8 +2506,17 @@ impl Core {
         };
         let red = if params.red() == Some(pt) {
             // No browser sends a RED payload that does not add up; one that
-            // does not is no use to any receiver.
+            // does not is no use to any receiver. It is said, since the
+            // voice falls silent.
             let Some(red) = Red::parse(&packet.payload, *params.pt()) else {
+                if let Some(refused) = publisher.limits.red_refused(now) {
+                    warn!(
+                        session = %publisher.id,
+                        %mid,
+                        refused,
+                        "a voice's redundant payload does not add up; dropping it"
+                    );
+                }
                 return;
             };
             Some(red)
@@ -2562,6 +2580,24 @@ impl Core {
 
         if starts {
             self.request_keyframe(now, from, mid, KeyframeRequestKind::Pli);
+        }
+    }
+
+    /// Leaves `packet` of `source` out for every receiver, numbering on past
+    /// it.
+    fn skip_for_receivers(&mut self, source: TrackKey, room: RoomKey, packet: &RtpPacket) {
+        let Core {
+            rooms, sessions, ..
+        } = self;
+        let Some(room) = rooms.get(&room) else {
+            return;
+        };
+        for target in room.sessions.iter().filter(|t| **t != source.session) {
+            if let Some(s) = sessions.get_mut(target)
+                && let Some(&idx) = s.out_by_source.get(&source)
+            {
+                s.outs[idx].rewrite.skip(packet.header.ssrc, *packet.seq_no);
+            }
         }
     }
 
@@ -2769,14 +2805,7 @@ fn forward_to(
         (None, _) => (pt, packet.payload.clone()),
         (Some(_), Some(red_pt)) if pt == params.pt() => (red_pt, packet.payload.clone()),
         (Some(red), Some(red_pt)) => (red_pt, red.relabelled(&packet.payload, *pt).into()),
-        (Some(red), None) => {
-            let primary = red.primary(&packet.payload);
-            // Nothing to play: a gap in the numbers says as much.
-            if primary.is_empty() {
-                return false;
-            }
-            (pt, primary.to_vec().into())
-        }
+        (Some(red), None) => (pt, red.primary(&packet.payload).to_vec().into()),
     };
 
     let Some((seq, ts)) =

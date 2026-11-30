@@ -219,3 +219,61 @@ fn a_red_payload_that_does_not_add_up_goes_nowhere_and_plain_opus_passes_beside_
     let opus_rx = net.client(listener).pt_of(Codec::Opus);
     assert_eq!(received(&net, listener, &mid), [(opus_rx, vec![9, 9, 9])]);
 }
+
+#[test]
+fn padding_on_a_voice_goes_to_nobody_and_never_takes_a_voice_packet_s_place() {
+    let mut net = Net::new();
+    let speaker = net.join_with(ROOM, 1, with_red);
+    let red = net.join_with(ROOM, 2, with_red);
+    let plain = net.join_with(ROOM, 3, without_red);
+    let mic = net.publish(speaker, MediaKind::Audio, "mic");
+    net.publish(red, MediaKind::Audio, "mic-2");
+    net.publish(plain, MediaKind::Audio, "mic-3");
+    net.connect_all();
+
+    // Chromium probes its uplink with padding on the voice's own stream,
+    // numbered with it and labelled like it, in bursts: here more of it than
+    // a voice may send in a second, between two voice packets.
+    let opus = net.client(speaker).pt_of(Codec::Opus);
+    let speaker_red = red_pt(&net, speaker).unwrap();
+    net.send(speaker, mic, speaker_red, &red_payload(opus, &[1], &[2]));
+    for _ in 0..200 {
+        net.send(speaker, mic, speaker_red, &[]);
+    }
+    net.send(speaker, mic, speaker_red, &red_payload(opus, &[2], &[3]));
+    net.step(Duration::from_millis(20));
+
+    let numbers = |i: usize, mid: &str| -> Vec<u16> {
+        net.client(i)
+            .received_on(mid)
+            .iter()
+            .map(|p| p.header.sequence_number)
+            .collect()
+    };
+    let on_red = voice_of(&net, red, 1);
+    let red_rx = red_pt(&net, red).unwrap();
+    assert_eq!(
+        received(&net, red, &on_red),
+        [
+            (
+                red_rx,
+                red_payload(net.client(red).pt_of(Codec::Opus), &[1], &[2])
+            ),
+            (
+                red_rx,
+                red_payload(net.client(red).pt_of(Codec::Opus), &[2], &[3])
+            ),
+        ]
+    );
+    let on_plain = voice_of(&net, plain, 1);
+    let opus_rx = net.client(plain).pt_of(Codec::Opus);
+    assert_eq!(
+        received(&net, plain, &on_plain),
+        [(opus_rx, vec![2]), (opus_rx, vec![3])]
+    );
+    // The numbers run on past the padding, so no receiver counts it lost.
+    for (i, mid) in [(red, &on_red), (plain, &on_plain)] {
+        let seqs = numbers(i, mid);
+        assert_eq!(seqs[1], seqs[0].wrapping_add(1), "{seqs:?}");
+    }
+}

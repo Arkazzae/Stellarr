@@ -285,8 +285,10 @@ pub(crate) struct Downlink {
     pub loss: Option<f32>,
     pub rtt_ms: Option<u32>,
     /// Whether the voices it receives are sent with the older frames they
-    /// repeat, or with their newest frames alone.
+    /// repeat, or with their newest frames alone, and since when what they
+    /// need has not fitted.
     pub redundancy: bool,
+    redundancy_clock: Clock,
 }
 
 impl Default for Downlink {
@@ -313,6 +315,7 @@ impl Default for Downlink {
             loss: None,
             rtt_ms: None,
             redundancy: true,
+            redundancy_clock: Clock::default(),
         }
     }
 }
@@ -360,12 +363,14 @@ impl Downlink {
         if self.dirty || (self.moved_at.is_some() && !self.measured) {
             return true;
         }
-        let clocks_running =
-            self.clocks.values().any(|c| {
-                c.over_since.is_some() || c.deep_since.is_some() || c.fits_since.is_some()
-            }) || self.padding.trial.is_some()
-                || self.padding.rest_until.is_some()
-                || (self.looks.still.is_some() && !self.held.is_empty());
+        let clocks_running = self
+            .clocks
+            .values()
+            .chain([&self.redundancy_clock])
+            .any(|c| c.over_since.is_some() || c.deep_since.is_some() || c.fits_since.is_some())
+            || self.padding.trial.is_some()
+            || self.padding.rest_until.is_some()
+            || (self.looks.still.is_some() && !self.held.is_empty());
         if clocks_running {
             return true;
         }
@@ -537,12 +542,31 @@ impl Downlink {
         // newest frames go on as plain Opus.
         let pictures = used;
         let redundancy: u64 = wanted.iter().map(|w| w.redundancy).sum();
+        let clock = &mut self.redundancy_clock;
         self.redundancy = match estimates {
             None => true,
-            Some((low, _, _)) => {
+            Some((low, raw, smoothed)) => {
                 let need = (used + redundancy) as f64;
                 if self.redundancy {
-                    need <= low * KEEP_TOLERANCE
+                    // Judged as a sent picture is: by the smoothed estimate,
+                    // through a passing dip and padding of the media server's
+                    // making, gone on a lasting excess or a deep drop.
+                    let deep = need * DEEP_DROP > raw;
+                    let over = need > smoothed * KEEP_TOLERANCE && !padding;
+                    if !deep {
+                        clock.deep_since = None;
+                    }
+                    if !over {
+                        clock.over_since = None;
+                    }
+                    let deep_for = deep.then(|| now - *clock.deep_since.get_or_insert(now));
+                    let over_for = over.then(|| now - *clock.over_since.get_or_insert(now));
+                    let gone = deep_for.is_some_and(|d| d >= DEEP_GRACE)
+                        || over_for.is_some_and(|d| d >= OVER_GRACE);
+                    if gone {
+                        *clock = Clock::default();
+                    }
+                    !gone
                 } else {
                     need <= low * HEADROOM
                 }
@@ -552,11 +576,13 @@ impl Downlink {
             used += redundancy;
         }
 
-        // A held picture that comes back takes the room of the redundancy.
-        let desired = match next_held {
-            Some((_, cost)) => used.max(pictures + cost),
-            None => used,
-        };
+        // What the estimator probes toward: what the pictures need, with the
+        // first held one or the redundancy, whichever is more. Redundancy
+        // not given yet counts as a held picture does, or a voice alone on
+        // the link would never show the room for it; a held picture that
+        // comes back takes its room.
+        let waiting = next_held.map_or(0, |(_, cost)| cost);
+        let desired = pictures + waiting.max(redundancy);
         let low = estimates.map_or(0.0, |(low, _, _)| low);
         let in_reach = desired as f64 <= low * PAD_REACH;
         let pad = self.pad(now, next_held.map(|(mid, _)| mid), in_reach, low);
@@ -1082,30 +1108,50 @@ mod tests {
         assert!(d.redundancy);
 
         // A share's low layer and the voice fit 650 kbit/s, and the voice's
-        // repetition does not on top: the picture comes first.
+        // repetition does not on top: the picture comes first. What was sent
+        // goes as a sent picture would, once the excess has lasted.
         let mut d = measured(650);
         let wanted = [redundant_audio("a", 128, 128), video("share", 500)];
         d.allocate(now, &wanted);
         assert!(d.held.is_empty());
+        assert!(d.redundancy);
+        d.allocate(ms(now, 2_000), &wanted);
+        assert!(d.held.is_empty());
         assert!(!d.redundancy);
         assert_eq!(d.allocation.forwarded, 628 * KBPS);
+        // The estimator is asked to find the room for it.
+        assert_eq!(d.allocation.desired, 756 * KBPS);
 
         // With room for both, it comes back only with headroom: 756 of
         // 850 is more than 85%, 756 of 900 is not.
         set(&mut d, now, 850);
-        d.allocate(ms(now, 100), &wanted);
+        d.allocate(ms(now, 2_100), &wanted);
         assert!(!d.redundancy);
         set(&mut d, now, 900);
-        d.allocate(ms(now, 200), &wanted);
+        d.allocate(ms(now, 2_200), &wanted);
         assert!(d.redundancy);
         assert_eq!(d.allocation.forwarded, 756 * KBPS);
         // Once given, it stays while the whole is within what a sent picture
-        // is allowed, and goes past that.
+        // is allowed, and rides out a dip past that as a picture does; a
+        // lasting one takes it away.
         set(&mut d, now, 700);
-        d.allocate(ms(now, 300), &wanted);
+        d.allocate(ms(now, 2_300), &wanted);
         assert!(d.redundancy);
         set(&mut d, now, 680);
-        d.allocate(ms(now, 400), &wanted);
+        d.allocate(ms(now, 2_400), &wanted);
+        assert!(d.redundancy);
+        assert!(d.needs_allocation(&wanted));
+        d.allocate(ms(now, 4_300), &wanted);
+        assert!(d.redundancy);
+        d.allocate(ms(now, 4_400), &wanted);
+        assert!(!d.redundancy);
+        // A deep drop takes it away sooner.
+        set(&mut d, now, 1_000);
+        d.allocate(ms(now, 4_500), &wanted);
+        assert!(d.redundancy);
+        set(&mut d, now, 450);
+        d.allocate(ms(now, 4_600), &wanted);
+        d.allocate(ms(now, 4_900), &wanted);
         assert!(!d.redundancy);
     }
 

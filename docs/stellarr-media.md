@@ -140,12 +140,22 @@ A voice can travel with redundancy (RED, RFC 2198): every packet carries the pre
 
 | Who | What it does |
 | --- | --- |
-| **Media server** | Enables RED beside Opus, and sends each description back in the browser's own codec order, so the browser decides per section. RED stays session-wide once negotiated (str0m keeps it only when the browser's first description offers it too). The SFU never decodes a frame: for a receiver that negotiated RED it forwards the payload as it came, relabelling every block's payload type when the receiver numbers Opus differently; for a receiver without RED it forwards the newest frame as plain Opus. A RED payload whose headers do not add up, or that carries another codec, is dropped. |
-| **Web client** | Puts RED before Opus for the microphone's section only (`setCodecPreferences`, kept by `preferOpusInSdp`), so the voice goes out in RED and shared sound does not. Chromium does it from there. |
-| **Downlink** | A voice's repeated frames are measured apart from its newest (`tracks[].redundancyBps` beside `bitrateBps`). A receiver is given them only from room its pictures leave: they stay while the whole fits within `1.1×` the estimate and come back at `85%`, like a picture. Without room, the receiver gets the newest frames alone (`downlink.redundancy: false`). |
-| **Encrypted calls** | Never negotiate RED: the media server would have to read and rewrite RED headers inside a sealed payload. The client leaves RED out of the codec list and out of the SDP. |
+| **Media server** | Enables RED beside Opus, and sends each description back in the browser's own codec order, so the browser decides per section. RED stays session-wide once negotiated (str0m keeps it only when the browser's first description offers it too). The SFU never decodes a frame: for a receiver that negotiated RED it forwards the payload as it came, relabelling every block's payload type when the receiver numbers Opus differently; for a receiver without RED it forwards the newest frame as plain Opus. A RED payload whose headers do not add up, or that carries another codec, is dropped, with a `warn` at most every `10 s`. |
+| **Browser** | Chromium offers RED behind Opus, so it sends plain Opus and receives RED. A page that lists RED first for its microphone's section (`setCodecPreferences`) sends that voice in RED; the web client does not yet, and the [browser test](../media/smoke/README.md) does in Chromium. |
+| **Downlink** | A voice's repeated frames are measured apart from its newest (`tracks[].redundancyBps` beside `bitrateBps`). A receiver is given them only from room its pictures leave: they stay while the whole fits within `1.1×` the estimate and come back at `85%`, like a picture, and the estimator probes for them while they wait. Without room, the receiver gets the newest frames alone (`downlink.redundancy: false`). The estimate also falls on a link that loses a tenth of its packets at random, so a receiver on such a link may lose the repetition just when it would help. |
+| **Encrypted calls** | Never negotiate RED: the media server would have to read and rewrite RED headers inside a sealed payload. An encrypted call's codec list offers Opus alone. |
 
 libwebrtc adds the previous frame only while the packet stays within `1,200` bytes, so a voice at up to about `128 kbit/s` (Auto, Premium and below) carries one, and the Studio profile's `256 kbit/s` frames carry none: RED costs Studio only its one-byte header. Chromium's `getStats` names Opus as the codec of a RED stream in both directions; the media server's stats and the payload type on the wire (`63` in Chromium) are what show it.
+
+What it is worth, from the browser test (`red` in [media/smoke](../media/smoke/README.md)), with packets lost on the way up:
+
+| Loss | RED | Plain Opus |
+| --- | ---: | ---: |
+| Every fifth packet, as it starts | `0%` concealed | `17.5%` concealed |
+| `12%` at random, one at a time, after the encoder has been told | `0.5%` | `0.5%` |
+| `12%` at random in runs of `2.5` on average | `4.5%` | `5.8%` |
+
+Opus's own in-band correction repairs single losses about as well once the receiver's reports have reached the encoder, which takes seconds; RED repairs them from the first packet and at full quality. Neither repairs a run of lost packets.
 
 ### Resource limits and current boundaries
 
@@ -159,7 +169,7 @@ The [15-camera browser test](../media/smoke/README.md#shared-upload-with-15-came
 | Published tracks / ICE candidates / remote sockets | `8` / `64` / `64` per session | `422 limit-exceeded` / ignored / dropped |
 | Receiving m-lines per session (carrying or offered a track, ending, or idle of either kind) | `48` | Joining: `422 limit-exceeded`; an existing receiver waits for a section of the right kind to become available. Other receivers continue independently |
 | Connect / disconnect / unanswered-offer timeouts | `30 s` / `30 s` / `30 s` | Closed with `transport-timeout` / `error` |
-| Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst (a RED packet stays within `1,200` bytes, `480 kbit/s` at 50 a second) | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
+| Packets / payload of one published sound | `150/s` / `512 kbit/s`, `1 s` burst (a RED packet stays within `1,200` bytes, `480 kbit/s` at 50 a second). Padding the browser probes its uplink with, numbered with its voice, is forwarded to nobody and not counted: each receiver's numbering runs on past it, so it shows no loss | Forwarded to nobody, left out of the track's cost; `dropped.packets` |
 | Packets / payload of one published picture | `2,000/s` / `24 Mbit/s`, `1 s` burst | As for a sound |
 | TCP media connections | `16` unauthenticated per address (each at most `2 s`), `16` per session once authenticated; `256` unauthenticated and `512` in all | Refused or closed. The address bound counts only connections that have not proven a session, so people behind one NAT do not share the session bound, and filling the unauthenticated pool still takes 16 addresses |
 | Datagrams / STUN messages per session | `5,000/s` / `200/s`, `1 s` burst | Dropped before the connection sees them; `dropped.datagrams`; `warn` at most every `10 s`, never closed |
