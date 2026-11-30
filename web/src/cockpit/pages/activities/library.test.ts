@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { selectPolish } from "../../test/locale";
-import { categoryLabel, playersLabel } from "./library";
+import { categoryLabel, permissionLabel, permissionShort, playersLabel } from "./library";
 
 selectPolish();
 
@@ -21,5 +21,16 @@ describe("categoryLabel", () => {
   it("names a category in the picker's words, and an unknown one as it is", () => {
     expect(categoryLabel("media")).toBe("Filmy i muzyka");
     expect(categoryLabel("arcade")).toBe("arcade");
+  });
+});
+
+describe("permissionLabel", () => {
+  it.each([
+    ["input.pointerLock", "Przechwytywanie wskaźnika myszy po kliknięciu w aktywności. Esc zawsze go zwalnia", "Blokada wskaźnika"],
+    ["clipboard.write", "Kopiowanie do schowka po kliknięciu w aktywności, bez odczytu schowka", "Schowek"],
+    ["display.wakeLock", "Utrzymywanie włączonego ekranu, gdy aktywność jest widoczna", "Ekran włączony"],
+  ])("names %s for the owner's review and for the table", (name, sentence, short) => {
+    expect(permissionLabel(name)).toBe(sentence);
+    expect(permissionShort(name)).toBe(short);
   });
 });

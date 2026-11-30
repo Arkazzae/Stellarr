@@ -130,6 +130,9 @@ export function permissionLabel(name: string): string {
   if (name === "media.microphoneLevel") return t("activities.mic");
   if (name === "media.cameraTile") return t("activities.camera");
   if (name === "media.gifs") return t("activities.gifs");
+  if (name === "input.pointerLock") return t("activities.pointerLock");
+  if (name === "clipboard.write") return t("activities.clipboardWrite");
+  if (name === "display.wakeLock") return t("activities.wakeLock");
   return name;
 }
 
@@ -138,6 +141,9 @@ export function permissionShort(name: string): string {
   if (name === "media.microphoneLevel") return t("activities.short.mic");
   if (name === "media.cameraTile") return t("activities.short.camera");
   if (name === "media.gifs") return t("activities.short.gifs");
+  if (name === "input.pointerLock") return t("activities.short.pointerLock");
+  if (name === "clipboard.write") return t("activities.short.clipboardWrite");
+  if (name === "display.wakeLock") return t("activities.short.wakeLock");
   return name;
 }
 

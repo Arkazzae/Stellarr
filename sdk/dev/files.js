@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { extname, relative, resolve, sep } from "node:path";
-import { embedFrameScript, frameHeaders, sdkHeaders } from "../host/frame.js";
+import { embedFrameScript, frameHeaders, framePermissions, sdkHeaders } from "../host/frame.js";
 import { fail, record } from "./room.js";
 
 export const sdkPath = "/_stellarr/sdk/v1.js";
@@ -42,6 +42,12 @@ const manifestFields = new Set(["protocol", "id", "name", "description", "versio
   "launchModes", ...optionalFields]);
 const connectFields = new Set(["host", "why"]);
 const authorFields = new Set(["name", "url"]);
+/**
+ * What a manifest may ask for, as the server accepts (`PERMISSIONS` in
+ * api/crates/server/src/activities/mod.rs). The frame permissions change the
+ * frame itself (see `../host/frame.js`).
+ */
+export const permissionNames = ["media.microphoneLevel", "media.cameraTile", "media.gifs", ...framePermissions];
 /** What an activity may say it is, as the server accepts and the clients name. */
 export const categories = ["games", "party", "drawing", "media", "quiz", "tools"];
 
@@ -205,7 +211,7 @@ export function manifestOf(bytes) {
   if (!Array.isArray(permissions) || permissions.some(permission => typeof permission !== "string"))
     fail(400, "Expected a list of permission names.");
   for (const permission of permissions)
-    if (!["media.microphoneLevel", "media.cameraTile", "media.gifs"].includes(permission)) fail(400, "Unsupported permission: " + permission);
+    if (!permissionNames.includes(permission)) fail(400, "Unsupported permission: " + permission);
   if (new Set(permissions).size !== permissions.length) fail(400, "Permission names must be unique.");
   if (value.devices !== undefined && (!Array.isArray(value.devices) || !value.devices.length ||
       value.devices.some(device => !["desktop", "tablet", "phone"].includes(device)))) fail(400, "Invalid supported devices.");

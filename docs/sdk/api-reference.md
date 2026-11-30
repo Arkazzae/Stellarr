@@ -29,7 +29,7 @@ import { connect, detectDevice } from "/_stellarr/sdk/v1.js";
 | --- | --- | --- |
 | `context` | `ActivityContext` | `{ standalone, launchMode, sessionId, me, place, locale, device }`. `place` is `{ id: string }` in `"voice"` mode and `null` in `"personal"` mode; `standalone` is `true` in `stellarr dev` and `false` on a Stellarr instance. |
 | `limits` | `ActivityLimits` | Active room limits (`stateBytes`, `messageBytes`, `writesPerSecond`, `messagesPerSecond`, `graceSeconds`, `emptySeconds`, `maxParticipants`). |
-| `capabilities` | `string[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, and granted `permissions`). |
+| `capabilities` | `ActivityCapability[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, and granted `permissions`). A granted `"input.pointerLock"`, `"clipboard.write"` or `"display.wakeLock"` means the frame may call `requestPointerLock()`, `navigator.clipboard.writeText()` / `write()` or `navigator.wakeLock.request("screen")` (the first two in a click). |
 | `now()` | `() => number` | Estimated server timestamp in milliseconds (continuously RTT-compensated). |
 | `close()` | `() => Promise<void>` | Leaves the session immediately, disposes active media handles/mounts, and sets `connection` to `"closed"`. |
 

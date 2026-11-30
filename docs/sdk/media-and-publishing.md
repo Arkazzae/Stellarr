@@ -191,7 +191,36 @@ In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG
 
 ---
 
-## 4. Complete `stellarr.json` manifest guide
+## 4. Pointer lock, clipboard and keeping the screen on
+
+A first-person game needs the mouse, a party game copies its room code, and a film should not let the screen sleep. Declare each in `stellarr.json`:
+
+```json
+{
+  "permissions": ["input.pointerLock", "clipboard.write", "display.wakeLock"]
+}
+```
+
+| Permission | What the frame gets | Browser API |
+| --- | --- | --- |
+| `input.pointerLock` | `allow-pointer-lock` in the frame's sandbox | `element.requestPointerLock()`, in a click |
+| `clipboard.write` | `clipboard-write` in the frame's `allow` and its `Permissions-Policy` | `navigator.clipboard.writeText()` or `write()`, in a click |
+| `display.wakeLock` | `screen-wake-lock` in the frame's `allow` and its `Permissions-Policy` | `navigator.wakeLock.request("screen")` |
+
+Cockpit shows each declared permission before the owner installs the release and marks a new one on update; installing approves it. Players are not asked again: the browser already requires a click for pointer lock and the clipboard, and releases a wake lock when the page is hidden. The frame can never read the clipboard. Undeclared, each call fails as it always has.
+
+`session.capabilities` names the granted ones, so the game can choose before it calls:
+
+```ts
+const mouseLook = session.capabilities.includes("input.pointerLock");
+canvas.addEventListener("click", () => {
+  if (mouseLook) void canvas.requestPointerLock();
+});
+```
+
+Esc always gives the pointer back, and the browser blocks taking it again without another click. In full screen one Esc also leaves full screen, and `requestFullscreen()` uses up the click it runs in, so ask for full screen and pointer lock in separate clicks. While the pointer is locked the player cannot reach Stellarr's dock with the mouse; Esc frees it. `stellarr dev` grants the same permissions to the same frame.
+
+## 5. Complete `stellarr.json` manifest guide
 
 Place `stellarr.json` beside `index.html` at the root of your published folder (`public/stellarr.json` in Vite):
 
@@ -227,7 +256,7 @@ By default, Stellarr serves every activity with a strict `Content-Security-Polic
 
 ---
 
-## 5. Packaging and publishing releases
+## 6. Packaging and publishing releases
 
 ### Validate and build deterministic archives
 

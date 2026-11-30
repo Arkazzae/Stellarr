@@ -49,6 +49,93 @@
       }
     },
     {
+      "label": "opaque frame with pointer lock only",
+      "opaque": true,
+      "connects": [],
+      "permissions": [
+        "input.pointerLock"
+      ],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads allow-pointer-lock",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads allow-pointer-lock; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval'; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline'; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob:; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data:; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src 'none'; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "opaque frame with clipboard write only",
+      "opaque": true,
+      "connects": [],
+      "permissions": [
+        "clipboard.write"
+      ],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval'; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline'; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob:; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data:; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src 'none'; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(self), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "opaque frame with wake lock only",
+      "opaque": true,
+      "connects": [],
+      "permissions": [
+        "display.wakeLock"
+      ],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval'; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline'; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob:; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data:; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src 'none'; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=(self)"
+      }
+    },
+    {
+      "label": "opaque frame with every frame permission",
+      "opaque": true,
+      "connects": [
+        {
+          "host": "media.example",
+          "why": "Player"
+        },
+        {
+          "host": "chat.test",
+          "why": "Instance API"
+        }
+      ],
+      "permissions": [
+        "input.pointerLock",
+        "clipboard.write",
+        "display.wakeLock"
+      ],
+      "sandbox": "allow-scripts allow-forms allow-presentation allow-downloads allow-pointer-lock",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write; screen-wake-lock",
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "Content-Range, Accept-Ranges",
+        "content-security-policy": "sandbox allow-scripts allow-forms allow-presentation allow-downloads allow-pointer-lock; default-src 'none'; script-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ 'unsafe-inline' 'wasm-unsafe-eval' https://media.example https://chat.test; style-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ 'unsafe-inline' https://media.example https://chat.test; img-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/assets/ data: blob: https://media.example https://chat.test; media-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob: https://media.example https://chat.test; font-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ data: https://media.example https://chat.test; connect-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ https://chat.test/_stellarr/sdk/ https://media.example https://chat.test; worker-src https://chat.test/_activity/6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b/ blob:; frame-src https://media.example https://chat.test; frame-ancestors https://chat.test; base-uri 'none'; form-action 'none'; object-src 'none'",
+        "referrer-policy": "strict-origin",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(self), screen-wake-lock=(self)"
+      }
+    },
+    {
       "label": "dedicated frame without connects or permissions",
       "opaque": false,
       "connects": [],
@@ -61,6 +148,84 @@
         "x-content-type-options": "nosniff",
         "referrer-policy": "strict-origin-when-cross-origin",
         "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "dedicated frame with connects, clipboard and wake lock",
+      "opaque": false,
+      "connects": [
+        {
+          "host": "media.example",
+          "why": "Player"
+        },
+        {
+          "host": "chat.test",
+          "why": "Instance API"
+        }
+      ],
+      "permissions": [
+        "clipboard.write",
+        "display.wakeLock"
+      ],
+      "sandbox": "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write; screen-wake-lock",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self' https://media.example https://chat.test; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://media.example https://chat.test; style-src 'self' 'unsafe-inline' https://media.example https://chat.test; img-src 'self' data: blob: https://chat.test/assets/ https://media.example https://chat.test; media-src 'self' blob: https://media.example https://chat.test; worker-src 'self' blob:; frame-ancestors https://chat.test; object-src 'none'; base-uri 'none'; form-action 'none'",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(self), screen-wake-lock=(self)"
+      }
+    },
+    {
+      "label": "dedicated frame with pointer lock only",
+      "opaque": false,
+      "connects": [],
+      "permissions": [
+        "input.pointerLock"
+      ],
+      "sandbox": "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads allow-pointer-lock",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://chat.test/assets/; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors https://chat.test; object-src 'none'; base-uri 'none'; form-action 'none'",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "dedicated frame with clipboard write only",
+      "opaque": false,
+      "connects": [],
+      "permissions": [
+        "clipboard.write"
+      ],
+      "sandbox": "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://chat.test/assets/; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors https://chat.test; object-src 'none'; base-uri 'none'; form-action 'none'",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(self), screen-wake-lock=()"
+      }
+    },
+    {
+      "label": "dedicated frame with wake lock only",
+      "opaque": false,
+      "connects": [],
+      "permissions": [
+        "display.wakeLock"
+      ],
+      "sandbox": "allow-scripts allow-same-origin allow-forms allow-presentation allow-downloads",
+      "allow": "autoplay; encrypted-media; fullscreen; picture-in-picture; screen-wake-lock",
+      "headers": {
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://chat.test/assets/; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors https://chat.test; object-src 'none'; base-uri 'none'; form-action 'none'",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "permissions-policy": "microphone=(), camera=(), display-capture=(), clipboard-write=(), screen-wake-lock=(self)"
       }
     }
   ],

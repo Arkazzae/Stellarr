@@ -61,8 +61,16 @@ enum LaunchMode {
 fn default_launch_modes() -> Vec<LaunchMode> {
     vec![LaunchMode::Voice]
 }
-/// What a manifest may ask for; `sdk/dev/files.js` accepts the same.
-const PERMISSIONS: [&str; 3] = ["media.microphoneLevel", "media.cameraTile", "media.gifs"];
+/// What a manifest may ask for; `sdk/dev/files.js` accepts the same. The last
+/// three change the frame itself (`frame.rs`) once the owner installs the release.
+const PERMISSIONS: [&str; 6] = [
+    "media.microphoneLevel",
+    "media.cameraTile",
+    "media.gifs",
+    "input.pointerLock",
+    "clipboard.write",
+    "display.wakeLock",
+];
 /// What a manifest may say an activity is, which the picker sorts by;
 /// `sdk/dev/files.js` accepts the same, and the clients name them.
 const CATEGORIES: [&str; 6] = ["games", "party", "drawing", "media", "quiz", "tools"];

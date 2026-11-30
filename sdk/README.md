@@ -249,7 +249,27 @@ In `stellarr dev`, pick any local audio or video file in the simulator header ba
 
 ---
 
-### 7. Full screen and Stellarr's dock (`session.shell.dock`)
+### 7. Pointer lock, the clipboard and keeping the screen on
+
+Declare what the game needs, and the instance owner approves it with the install:
+
+```json
+{ "permissions": ["input.pointerLock", "clipboard.write", "display.wakeLock"] }
+```
+
+Then use the browser's own APIs. `session.capabilities` names what was granted:
+
+```js
+canvas.onclick = () => {
+  if (session.capabilities.includes("input.pointerLock")) canvas.requestPointerLock();
+};
+copyButton.onclick = () => navigator.clipboard.writeText(roomCode); // clipboard.write
+const awake = await navigator.wakeLock.request("screen"); // display.wakeLock; ends when the page is hidden
+```
+
+Pointer lock and the clipboard need a click in the activity, and Esc always gives the player the pointer back (in full screen one Esc also leaves full screen, so ask for full screen and pointer lock in separate clicks). Without the declaration each call fails as before.
+
+### 8. Full screen and Stellarr's dock (`session.shell.dock`)
 
 In full screen a small dock comes up from the bottom edge with the call and the way out. If your game needs that edge (edge scrolling, a bottom HUD), hold it while a round runs and let it go afterwards:
 

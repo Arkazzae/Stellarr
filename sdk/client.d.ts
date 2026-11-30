@@ -66,10 +66,30 @@ export interface CommandDecision<S> {
   result?: JsonValue;
   assignments?: Record<string, JsonValue>;
 }
+/**
+ * A manifest permission that changes the frame itself. Once the instance owner
+ * installs a release that declares it, the frame may use the browser's own API:
+ * `element.requestPointerLock()` (`input.pointerLock`),
+ * `navigator.clipboard.writeText()` (`clipboard.write`) and
+ * `navigator.wakeLock.request("screen")` (`display.wakeLock`). The browser still
+ * asks for a user gesture where it always does.
+ */
+export type FramePermission = "input.pointerLock" | "clipboard.write" | "display.wakeLock";
+/** A manifest permission an activity may declare in `stellarr.json`. */
+export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | "media.gifs" | FramePermission;
+/** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
+export type ActivityCapability =
+  | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress"
+  | "host" | "commands" | "assignments" | "shell.dock" | ActivityPermission;
 export interface DevSession<S extends ActivityState> {
   context: ActivityContext;
   limits: ActivityLimits;
-  capabilities: string[];
+  /**
+   * What this session offers, including each granted permission, so code can
+   * adapt before it calls: `capabilities.includes("input.pointerLock")`.
+   * Newer hosts may add names.
+   */
+  capabilities: (ActivityCapability | (string & {}))[];
   now(): number;
   close(): Promise<void>;
   connection: Observable<"connected" | "reconnecting" | "closed">;
