@@ -60,6 +60,12 @@ export interface ActivityOwner {
   avatar: string | null;
 }
 
+/** One release of an installation whose files this device may keep. */
+export interface InstalledRelease {
+  install: string;
+  digest: string;
+}
+
 /** What a place may run, and who installs more. */
 export interface ActivityLibrary {
   activities: ActivityEntry[];
@@ -70,6 +76,12 @@ export interface ActivityLibrary {
   viewerIsOwner: boolean;
   /** For yourself: the names of activities that run only on a voice channel. */
   voiceOnly: string[];
+  /**
+   * Every release whose files this device may keep: each enabled
+   * installation's current one, and the ones your running sessions use. Null
+   * from a server that does not say, which is not an empty list.
+   */
+  installed: InstalledRelease[] | null;
 }
 
 /** A seat in a running activity: the frame to open and the lease that keeps it. */
@@ -83,6 +95,14 @@ export interface ActivityLaunch {
   host: string | null;
   /** External embed domains approved in the activity manifest. */
   embedHosts: string[];
+  /** The release this launch runs; null from a server that does not say. */
+  digest: string | null;
+}
+
+/** The files of a launch's release, as its file index lists them. */
+export interface ActivityFileIndex {
+  digest: string;
+  files: { path: string; bytes: number }[];
 }
 
 /** Why the server refused, by the `code` of its problem body. */
@@ -205,10 +225,20 @@ function parseOwner(value: unknown): ActivityOwner | null {
   return { id: value["id"], name: text(value["name"]), avatar: nullableText(value["avatar"]) };
 }
 
+function parseInstalled(value: unknown): InstalledRelease[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.flatMap((entry) =>
+    isRecord(entry) && typeof entry["install"] === "string" && typeof entry["digest"] === "string"
+      ? [{ install: entry["install"], digest: entry["digest"] }]
+      : [],
+  );
+}
+
 export function parseLibrary(value: unknown): ActivityLibrary {
   const record = isRecord(value) ? value : {};
   const entries = Array.isArray(record["activities"]) ? record["activities"] : [];
   return {
+    installed: parseInstalled(record["installed"]),
     activities: entries.map(parseEntry).filter((entry): entry is ActivityEntry => entry !== null),
     live: parseActivitySummary(record["live"]),
     owner: parseOwner(record["owner"]),
@@ -233,6 +263,20 @@ function parseLaunch(value: unknown, install: string | undefined): ActivityLaunc
     permissions: stringArray(record["permissions"]),
     host: nullableText(record["host"]),
     embedHosts: stringArray(record["embedHosts"]),
+    digest: nullableText(record["digest"]),
+  };
+}
+
+function parseFileIndex(value: unknown): ActivityFileIndex {
+  const record = isRecord(value) ? value : {};
+  const files = Array.isArray(record["files"]) ? record["files"] : [];
+  return {
+    digest: text(record["digest"]),
+    files: files.flatMap((file) =>
+      isRecord(file) && typeof file["path"] === "string" && typeof file["bytes"] === "number"
+        ? [{ path: file["path"], bytes: file["bytes"] }]
+        : [],
+    ),
   };
 }
 
@@ -242,9 +286,34 @@ export interface Lease {
 }
 
 export const activitiesApi = {
-  /** What the place may run. With a lease it also keeps that seat alive. */
+  /**
+   * What the place may run. With a lease it also keeps that seat alive. Each
+   * answer also tells the device which activities' files it may keep, and the
+   * rest are deleted (Disable, Uninstall and Update).
+   */
   async list(place: string, input: { device: DeviceClass; lease?: Lease }, signal?: AbortSignal) {
-    return parseLibrary(await post(place, "list", input, signal));
+    const library = parseLibrary(await post(place, "list", input, signal));
+    if (library.installed !== null) {
+      const installed = library.installed;
+      void import("./assets").then((store) => store.keepActivityAssets(installed)).catch(() => undefined);
+    }
+    return library;
+  },
+
+  /** The files of a launch's release with their lengths, for the copies the device keeps. */
+  async files(place: string, lease: Lease, signal?: AbortSignal): Promise<ActivityFileIndex> {
+    const response = await send(
+      `/api/activities/${encodeURIComponent(place)}/files/${encodeURIComponent(lease.install)}`,
+      { method: "GET", headers: { Accept: "application/json", "X-Stellarr-Access": lease.access } },
+      signal,
+    );
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // An unreadable index lists nothing.
+    }
+    return parseFileIndex(body);
   },
 
   /** Starts one, or with no install joins what runs on the channel. */

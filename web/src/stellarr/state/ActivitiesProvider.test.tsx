@@ -73,6 +73,7 @@ const seat = (access: string, install = "synctube"): ActivityLaunch => ({
   permissions: [],
   host: "u-maja",
   embedHosts: [],
+  digest: null,
 });
 const synctube = { install: "synctube", name: "SyncTube", icon: "/icon.png", seats: null };
 const summary: VoiceActivitySummary = {
@@ -89,6 +90,7 @@ const library: ActivityLibrary = {
   owner: null,
   viewerIsOwner: false,
   voiceOnly: [],
+  installed: null,
 };
 
 function mount() {

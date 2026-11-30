@@ -7,7 +7,7 @@ import { GIPHY_MARK } from "@/components/room/composer/GifBrowser";
 import { createActivityGifs } from "@/lib/activities/gifs";
 import { detectDevice, type Participant } from "../../../../sdk/client.js";
 import { useLanguage } from "@/state/LanguageProvider";
-import { bindMediaHost, type HostMediaControls, type ActivityCamera } from "../../../../sdk/host/media-host.js";
+import { bindMediaHost, type HostMediaControls, type ActivityCamera, type HostAssets } from "../../../../sdk/host/media-host.js";
 import { frameAttributes } from "../../../../sdk/host/frame.js";
 
 type Action = Record<string, unknown>;
@@ -90,9 +90,15 @@ interface ActivityFrameProps {
    * resolves true to allow. Without it the SDK host asks in its own dialog.
    */
   ask?: (kind: DeviceKind, signal: AbortSignal) => Promise<boolean>;
+  /**
+   * Opens the store of this launch's release for `session.assets`, once per
+   * frame. Offered to the default, opaque frame only: elsewhere the activity
+   * reads its files from the package.
+   */
+  assets?: () => HostAssets | undefined;
 }
 
-export function ActivityFrame({ src, title, permissions, embedHosts, muted = false, cameraOn, room, liveRoom, realtime, camera, cloneLocalCamera, tile, onLost, bar, ask, volume, reload = 0, shell }: ActivityFrameProps) {
+export function ActivityFrame({ src, title, permissions, embedHosts, muted = false, cameraOn, room, liveRoom, realtime, camera, cloneLocalCamera, tile, onLost, bar, ask, volume, reload = 0, shell, assets }: ActivityFrameProps) {
   const { t, locale } = useLanguage();
   // A reload is a new frame element with a new nonce: changing only the hash
   // of a frame's address would not load it again.
@@ -143,7 +149,9 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
     // This page asks GIPHY for the frame, which never reaches it.
     const gifs = permissions.includes("media.gifs")
       ? createActivityGifs({ locale: () => language.current, onUse: () => setGifsUsedBy(target.src) }) : undefined;
-    media.current = bindMediaHost({ frame: frame.current, origin, nonce, embedHosts, title, permissions,
+    // The release's files, which this page keeps and hands to the frame.
+    const store = nonce ? assets?.() : undefined;
+    media.current = bindMediaHost({ frame: frame.current, origin, nonce, embedHosts, title, permissions, assets: store,
       volume: levelRef.current, onDevices: kinds => setDevices(kinds),
       language: () => language.current ?? document.documentElement.lang, muted: () => callMuted.current,
       camera, cloneLocalCamera, tile: tile ? action => tile(action, controller.signal) : undefined, overlay: viewport.current ?? undefined, gifs,
@@ -214,6 +222,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
             if (shellRef.current) value.shell = { dock: shellRef.current.dock };
             if (embedHosts) value.embedHosts = nonce ? embedHosts.filter(host => "https://" + host !== location.origin) : embedHosts;
             value.hostedEmbeds = Boolean(nonce);
+            if (store) value.assets = true;
           }
           port.postMessage({ id: data.id, value });
         } catch (error) {
@@ -245,7 +254,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
         // Already torn down as far as it can be.
       }
     };
-  }, [target, title, permissions, embedHosts, room, liveRoom, realtime, camera, cloneLocalCamera, tile, onLost]);
+  }, [target, title, permissions, embedHosts, room, liveRoom, realtime, camera, cloneLocalCamera, tile, onLost, assets]);
 
   const roster = useMemo(() => framePlayers(players), [players]);
   // What the owner approved with the release, as the server's headers allow it too.

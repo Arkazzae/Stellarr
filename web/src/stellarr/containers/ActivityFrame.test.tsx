@@ -172,6 +172,28 @@ it("shows GIPHY's mark once the activity has used GIFs, and not before", async (
   expect(screen.getByAltText("gif.poweredBy")).toBeVisible();
 });
 
+it.each([
+  ["the default frame on the instance's address", "/_activity/" + frameParity.key + "/index.html", true],
+  ["a dedicated origin", "https://game.test/play", false],
+])("offers session.assets to %s only when kept copies are possible", async (_label, src, offered) => {
+  const store = { persistent: true, files: vi.fn(), get: vi.fn(), preload: vi.fn(), cached: vi.fn(), dispose: vi.fn() };
+  const assets = vi.fn(() => store);
+  const mounted = render(<ActivityFrame src={src} title="Packs" permissions={[]} room={vi.fn(async () => ({}))}
+    onLost={vi.fn()} assets={assets} />);
+  const frame = screen.getByTitle<HTMLIFrameElement>("Packs");
+  const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((event: unknown) => Promise<void>) };
+  const url = new URL(frame.src);
+  const nonce = new URLSearchParams(url.hash.slice(1)).get("stellarr");
+  window.dispatchEvent(Object.assign(new Event("message"), { source: frame.contentWindow, origin: nonce ? "null" : url.origin,
+    data: nonce ? { type: "stellarr:dev-connect:v1", nonce } : "stellarr:dev-connect:v1", ports: [port] }));
+  await act(async () => { await port.onmessage!({ data: { id: 1, input: { op: "open" } } }); });
+  expect(port.postMessage.mock.lastCall?.[0].value.assets).toBe(offered ? true : undefined);
+  expect(assets).toHaveBeenCalledTimes(offered ? 1 : 0);
+  mounted.unmount();
+  // The frame's store lets go of its release with the frame.
+  expect(store.dispose).toHaveBeenCalledTimes(offered ? 1 : 0);
+});
+
 it("routes installed session traffic to the hub and forwards events only to their frame", async () => {
   const realtime = new FakeRealtimeClient();
   const room = vi.fn(async () => ({ roomHub: true }));

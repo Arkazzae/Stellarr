@@ -5,6 +5,7 @@ import { Icon } from "@stellarr/icons";
 import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import { ConfirmDialog, useConfirm } from "@/components/primitives/ConfirmDialog";
 import { Popover } from "@/components/primitives/Popover";
+import { createActivityAssets } from "@/lib/activities/assets";
 import { ActivityCameraTransport } from "@/lib/activities/camera";
 import { activitiesApi } from "@/lib/activities/api";
 import { dockAlways, setDockAlways, useDockAlways } from "@/lib/activities/dockPreference";
@@ -382,6 +383,13 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
     [realtime, selfId, place, install, access],
   );
   const lost = useCallback(() => lose(slot, access), [lose, slot, access]);
+  // The release's files, kept on this device between sessions (`session.assets`).
+  const { digest, src } = session;
+  const assets = useMemo(
+    () => (digest === null || selfId === "" ? undefined
+      : () => createActivityAssets({ place, install, access, digest, src, account: selfId })),
+    [place, install, access, digest, src, selfId],
+  );
 
   const leaveFullscreen = async () => {
     if (document.fullscreenElement) await document.exitFullscreen?.().catch(() => undefined);
@@ -764,6 +772,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
         camera={camera}
         cloneLocalCamera={cloneLocalCamera}
         onLost={lost}
+        assets={assets}
         bar={bar}
         ask={ask}
         volume={level}

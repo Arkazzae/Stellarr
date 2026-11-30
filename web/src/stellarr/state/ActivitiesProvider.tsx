@@ -44,6 +44,8 @@ export interface ActivitySession {
   permissions: string[];
   /** External embed domains approved in the activity manifest. */
   embedHosts: string[];
+  /** The release it runs, which keys the copies of its files on this device; null when the server did not say. */
+  digest: string | null;
 }
 
 /** What the picker is asked to offer, and for whom. */
@@ -326,6 +328,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
           icon: summary?.install === reply.install ? summary.icon : null,
           permissions: reply.permissions,
           embedHosts: reply.embedHosts,
+          digest: reply.digest,
         });
         break;
       } catch (cause) {
@@ -405,6 +408,7 @@ export function ActivitiesProvider({ children }: { children: ReactNode }) {
         icon: picked.icon,
         permissions: reply.permissions,
         embedHosts: reply.embedHosts,
+        digest: reply.digest,
       };
       const { selfId: me, ui: view } = latest.current;
       setPicker(null);

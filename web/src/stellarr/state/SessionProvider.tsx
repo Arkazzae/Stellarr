@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import type { MessageKey, Translator } from "@/i18n";
+import { wipeActivityAssets } from "@/lib/activities/assetWipe";
 import { dismissActivityNotifications } from "@/lib/platform/badge";
 import { clearDrafts, forgetServerDrafts } from "@/lib/platform/drafts";
 import { setShareOwner } from "@/lib/platform/sharedFiles";
@@ -199,6 +200,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // status was advertised by another tab and is safe to inherit.
         setPresence(payload.user.presence === "offline" ? "online" : payload.user.presence);
         void setShareOwner(payload.user.id).catch(() => undefined);
+        // Activity files another account left on this browser profile go
+        // before this one can use the store.
+        const owner = payload.user.id;
+        void import("@/lib/activities/assets")
+          .then((store) => (ended.current ? undefined : store.claimActivityAssets(owner)))
+          .catch(() => undefined);
         ended.current = false;
         setBoot({
           phase: "ready",
@@ -333,6 +340,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       void ports.encryption.forget().catch(() => undefined);
       void clearTranslations().catch(() => undefined);
       void wipeStoredMessages().catch(() => undefined);
+      void wipeActivityAssets();
       void runtime.realtime.stop().catch(() => undefined);
       setLoginError(t("session.unauthorized"));
       setBoot(ANONYMOUS);
@@ -379,6 +387,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Stored translations can hold the text of this person's private messages.
       await clearTranslations().catch(() => undefined);
       await wipeStoredMessages().catch(() => undefined);
+      // The activity files kept on this device go with the account too.
+      await wipeActivityAssets();
       await ports.session.logout();
     } finally {
       ended.current = true;
