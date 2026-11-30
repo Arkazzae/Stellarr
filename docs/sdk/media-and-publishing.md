@@ -220,7 +220,29 @@ canvas.addEventListener("click", () => {
 
 Esc always gives the pointer back, and the browser blocks taking it again without another click. In full screen one Esc also leaves full screen, and `requestFullscreen()` uses up the click it runs in, so ask for full screen and pointer lock in separate clicks. While the pointer is locked the player cannot reach Stellarr's dock with the mouse; Esc frees it. `stellarr dev` grants the same permissions to the same frame.
 
-## 5. Complete `stellarr.json` manifest guide
+## 5. Frame limits: workers, threads and audio
+
+These were measured in Chrome in the default frame (an instance without `STELLARR_ACTIVITY_DOMAIN`, and `stellarr dev`) and in the dedicated-origin frame (`STELLARR_ACTIVITY_DOMAIN`, and `stellarr dev --dedicated-origin`).
+
+| Need | Default (opaque origin) | Dedicated origin |
+| --- | --- | --- |
+| `new Worker(url)` from a package file | Refused for the `null` origin | Works |
+| Worker from a `blob:` URL | Classic workers work, with `importScripts`, `fetch` and `WebAssembly.instantiateStreaming` of package URLs and `OffscreenCanvas` WebGL2. Module blob workers do not load. The worker is **not a secure context**: no WebGPU, WebCodecs, `crypto.subtle`, IndexedDB or OPFS | Works as a secure context, with WebGPU |
+| Shared and service workers | Refused | Work |
+| `SharedArrayBuffer`, WebAssembly threads | Unavailable: the frame is not cross-origin isolated, so shared memory cannot reach a worker | Unavailable, for the same reason |
+| `audioWorklet.addModule()` | Works with a package URL | Works with a package URL |
+| Browser storage | `localStorage`, IndexedDB, the Cache API, OPFS and cookies throw; use `session.progress` | Works, per release origin |
+| `Range` requests | `bytes=N-M` and `bytes=N-` only (the frame fetches across origins, and other forms need a preflight the instance refuses) | Every single range |
+
+Load an AudioWorklet processor from a file in the package. A `blob:` or `data:` module is refused because the frame's `script-src` does not list `blob:`:
+
+```ts
+await audioContext.audioWorklet.addModule(new URL("./mixer-processor.js", import.meta.url));
+```
+
+On the default frame, run GPU work on the page itself (or in the dedicated-origin mode), and give blob workers the CPU work that needs no secure context.
+
+## 6. Complete `stellarr.json` manifest guide
 
 Place `stellarr.json` beside `index.html` at the root of your published folder (`public/stellarr.json` in Vite):
 
@@ -256,7 +278,7 @@ By default, Stellarr serves every activity with a strict `Content-Security-Polic
 
 ---
 
-## 6. Packaging and publishing releases
+## 7. Packaging and publishing releases
 
 ### Validate and build deterministic archives
 
