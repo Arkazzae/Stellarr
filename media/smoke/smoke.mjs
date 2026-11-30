@@ -491,7 +491,7 @@ class Scenario {
    * (STELLARR_SMOKE_E2EE), null none, and an object is laid over the room's
    * epoch. `cbr` asks A's voice encoder for a constant bitrate.
    */
-  async join(name, { mic = true, via, e2ee, cbr = false, initScript = null, pattern, fixture = name } = {}) {
+  async join(name, { mic = true, via, e2ee, cbr = false, initScript = null, pattern, fixture = name, screen = null } = {}) {
     const identity = this.env.identities.find((i) => i.name === fixture);
     const wanted = e2ee === undefined ? (this.env.e2ee ? { ...this.env.e2ee } : null) : e2ee;
     const client = await Client.open({
@@ -504,6 +504,7 @@ class Scenario {
       tuneOpus: name === "A",
       cbr,
       initScript,
+      screen,
       e2ee:
         wanted === null
           ? null
@@ -831,6 +832,134 @@ const SCENARIOS = {
     await Promise.all(views.map(v => frames(v, 180)));
     check((await b.snapshot()).offersAnswered.length === offers, "changing layers renegotiated");
     return { summary: "one viewer switched 180p → 720p → 180p on the same mid; the other stayed at 180p with audio" };
+  },
+  /**
+   * A screen share as the web client sends it: the whole screen captured, in
+   * VP9, with the preset as `main` and a low layer of at most 720 lines, ten
+   * frames a second and 500 kbit/s as `thumb` (`SCREEN_LOW_LAYER` in
+   * web/src/stellarr/lib/voice/video/screenShare.ts). The browser encodes the
+   * two at their own sizes, and one viewer gets the low layer on the same mid
+   * while the other keeps the preset.
+   */
+  async "share-layers"(s) {
+    const a = await s.join("A", { screen: { width: 1920, height: 1080 } });
+    await a.publish("screen", "video", {
+      display: true,
+      codec: "VP9",
+      encodings: [
+        { rid: "thumb", scalabilityMode: "L1T1", scaleResolutionDownBy: 1080 / 720, maxFramerate: 10, maxBitrate: 500_000 },
+        { rid: "main", scalabilityMode: "L1T2", scaleResolutionDownBy: 1, maxFramerate: 30, maxBitrate: 2_500_000 },
+      ],
+    });
+    const b = await s.join("B");
+    const c = await s.join("C");
+    const clients = [a, b, c];
+    const views = await Promise.all([b, c].map(async (client) => {
+      const { mapping } = await directoryReady(client, clients);
+      const mid = mapping.find((m) => m.publication.kind === "video").mid;
+      const audio = mapping.filter((m) => m.publication.kind === "audio").map((m) => m.mid);
+      return { client, mid, audio };
+    }));
+    const [full, low] = views;
+    await full.client.subscribe([...full.audio, full.mid], []);
+    await low.client.subscribe([...low.audio, low.mid], [low.mid]);
+    const decoding = async (view, height) => {
+      await waitFor(`${view.client.name} decoding the share at ${height} lines`, async () => {
+        const picture = (await view.client.stats()).inbound[view.mid];
+        return picture?.codec?.startsWith("video/VP9") && picture.frameHeight === height && picture.framesDecoded >= 5;
+      }, 20_000).catch(async (error) => {
+        const source = (await a.stats()).encodings;
+        const inbound = (await view.client.stats()).inbound[view.mid];
+        throw new Error(`${error.message}; sender=${JSON.stringify(source)} receiver=${JSON.stringify(inbound)}`);
+      });
+    };
+    await Promise.all([decoding(full, 1080), decoding(low, 720)]);
+    const sent = (await a.stats()).encodings;
+    check(sent.thumb?.height === 720 && sent.main?.height === 1080, `the share's encodings were ${JSON.stringify(sent)}`);
+    // The viewer on the low layer moves to the preset on the same mid.
+    await low.client.subscribe([...low.audio, low.mid], []);
+    await decoding(low, 1080);
+    return {
+      summary: `the share went out at 1080 and 720 lines (${JSON.stringify(sent)}); one viewer decoded 1080, the other 720 and then 1080 on the same mid`,
+    };
+  },
+  /**
+   * A member whose link is below what the share costs, as a 1.5 Mbit/s path
+   * is below a game shared at 2.5 Mbit/s. In one encoding the share could
+   * never reach them. Asking for nothing smaller, as the web client never
+   * does for a share, they get its low layer once the media server has
+   * measured their link, and a member on a clean link keeps the preset.
+   * Chromium's software VP9 sends this headless screen at about 600 kbit/s,
+   * with two voices beside it, so the member's link here is 550 kbit/s: the
+   * preset does not fit it, the low layer does. The link also loses 1% in
+   * bursts and jitters, and the estimate of it swings between about 250 and
+   * 490 kbit/s; when it dips under the voices and the low layer together,
+   * the allocation holds the low layer back too until padding shows the room
+   * again, which on such a link can take most of a minute. What is checked
+   * is that the member gets the share in its low layer at all, which one
+   * encoding never gives them, not that it never pauses.
+   */
+  async "share-layers-slow"(s) {
+    return relayed(s, "share-layers-slow", async (inner, nat) => {
+      const { client: slow, addresses } = await joinThrough(inner, nat, "B");
+      nat.shape(addresses, poorLink(550));
+      const a = await inner.join("A", { screen: { width: 1920, height: 1080 } });
+      await directoryReady(a, inner.clients);
+      // A game: the share costs what its preset allows.
+      await a.publish("screen", "video", {
+        display: true,
+        motion: true,
+        codec: "VP9",
+        encodings: [
+          { rid: "thumb", scalabilityMode: "L1T1", scaleResolutionDownBy: 1080 / 720, maxFramerate: 10, maxBitrate: 500_000 },
+          { rid: "main", scalabilityMode: "L1T2", scaleResolutionDownBy: 1, maxFramerate: 30, maxBitrate: 2_500_000 },
+        ],
+      });
+      const c = await inner.join("C");
+      const watching = await Promise.all([slow, c].map(async (client) => {
+        const { mapping } = await directoryReady(client, inner.clients);
+        const mid = mapping.find((m) => m.publication.kind === "video").mid;
+        const audio = mapping.filter((m) => m.publication.kind === "audio").map((m) => m.mid);
+        await client.subscribe([...audio, mid], []);
+        return { client, mid };
+      }));
+      const decoding = async ({ client, mid }, height, within) => {
+        const started = Date.now();
+        await waitFor(`${client.name} decoding the share at ${height} lines`, async () => {
+          const picture = (await client.stats()).inbound[mid];
+          return picture?.codec?.startsWith("video/VP9") && picture.frameHeight === height && picture.framesDecoded >= 10;
+        }, within).catch(async (error) => {
+          const inbound = (await client.stats()).inbound[mid];
+          throw new Error(`${error.message}; receiver=${JSON.stringify(inbound)}; held=${JSON.stringify((await client.snapshot()).directory.filter((t) => t.heldBack))}`);
+        });
+        return Date.now() - started;
+      };
+      const [slowMs, cleanMs] = await Promise.all([
+        decoding(watching[0], 720, 45_000),
+        decoding(watching[1], 1080, 20_000),
+      ]);
+      // Over the next 25 seconds, once the media server has measured the link:
+      // the low layer keeps coming to B, at times paused, and the preset to C.
+      const window = async ({ client, mid }) => {
+        const before = (await client.stats()).inbound[mid];
+        await sleep(25_000);
+        const after = (await client.stats()).inbound[mid];
+        return {
+          frames: (after?.framesDecoded ?? 0) - (before?.framesDecoded ?? 0),
+          fps: Math.round(((after?.framesDecoded ?? 0) - (before?.framesDecoded ?? 0)) / 2.5) / 10,
+          height: after?.frameHeight ?? 0,
+          kbps: Math.round((((after?.bytesReceived ?? 0) - (before?.bytesReceived ?? 0)) * 8) / 25_000),
+        };
+      };
+      const [slowView, cleanView] = await Promise.all(watching.map(window));
+      check(slowView.height === 720 && slowView.frames >= 50, `B on 550 kbit/s: ${JSON.stringify(slowView)}`);
+      check(cleanView.height === 1080 && cleanView.fps >= 15, `C on a clean link: ${JSON.stringify(cleanView)}`);
+      return {
+        summary:
+          `B on 550 kbit/s: low layer after ${slowMs} ms, then ${slowView.fps} fps at ${slowView.height} lines; ` +
+          `C on a clean link: ${cleanView.fps} fps at ${cleanView.height} lines`,
+      };
+    });
   },
   async gallery(s) {
     const full = await measureGallery(s, 14);

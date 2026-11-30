@@ -179,7 +179,7 @@ flowchart LR
 
 | Mode | Profile | Max resolution | Frame rate | Max bitrate | Notes |
 | --- | --- | ---: | ---: | ---: | --- |
-| **Screen** (`detail`, `maintain-resolution`) | `Economy` / `Balanced` (default) / `Sharp` / `Ultra` | `720p` / `1080p` / `1440p` / `2160p` | `15` / `30` / `30` / `60 fps` | `1` / `2.5` / `5` / `12 Mb/s` | Live preset switch without renegotiation; VP9 → AV1 → VP8 → H.264 (VP9/VP8 in E2EE); forwarded [only to active viewers](./stellarr-media.md#receive-subscriptions) |
+| **Screen** (`detail`, `maintain-resolution`) | `Economy` / `Balanced` (default) / `Sharp` / `Ultra` | `720p` / `1080p` / `1440p` / `2160p` | `15` / `30` / `30` / `60 fps` | `1` / `2.5` / `5` / `12 Mb/s` | Live preset switch without renegotiation; VP9 → AV1 → VP8 → H.264 (VP9/VP8 in E2EE); forwarded [only to active viewers](./stellarr-media.md#receive-subscriptions). Outside E2EE a low layer (≤ `720p`, `10 fps`, `500 kb/s`) goes beside the preset, and the SFU sends it to a viewer whose link cannot carry the preset ([picture layers](./stellarr-media.md#picture-layers)) |
 | **Camera** (`motion`, `maintain-framerate`) | `Low` / `Standard` (default) / `High` | `854×480` / `1280×720` / `1920×1080` | `24` / `30` / `30 fps` | `0.7` / `1.5` / `3.0 Mb/s` | Shares `msid` (`cameraStreamId`) with mic for lip-sync; `replaceTrack` device swaps; priority below mics and watched screens ([downlink adaptation](./stellarr-media.md#downlink-adaptation)) |
 
 ## Key source map and verification

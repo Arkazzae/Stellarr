@@ -10,6 +10,7 @@ import {
 import {
   captureScreen,
   screenEncoding,
+  screenLowEncoding,
   screenTrackConstraints,
   type ScreenCapture,
   type ScreenRtpEncodingParameters,
@@ -395,7 +396,15 @@ export class LocalScreen {
     const capture = this.capture;
     if (!capture || link.screenVideoSender) return;
     try {
-      link.screenVideoSender = addSender(link, capture.video, capture.stream);
+      const quality = this.env.settings().screenShareQuality;
+      // Two encodings where the session takes layered pictures: the preset,
+      // and a low one the media server gives a member whose link cannot take
+      // the preset. An encrypted call sends the preset alone.
+      const encodings = [
+        { rid: "thumb", ...screenLowEncoding(capture.video, quality) },
+        { rid: "main", ...screenEncoding(quality) },
+      ];
+      link.screenVideoSender = addSender(link, capture.video, capture.stream, encodings);
       if (capture.audio) {
         link.screenAudioSender = addSender(link, capture.audio, capture.stream);
       }
@@ -473,7 +482,13 @@ export class LocalScreen {
       return false;
     }
     const encodings = sendEncodings(parameters);
-    for (const encoding of encodings) Object.assign(encoding, screenEncoding(quality));
+    const video = this.capture?.video;
+    for (const encoding of encodings) {
+      Object.assign(
+        encoding,
+        encoding.rid === "thumb" && video ? screenLowEncoding(video, quality) : screenEncoding(quality),
+      );
+    }
 
     try {
       await sender.setParameters({

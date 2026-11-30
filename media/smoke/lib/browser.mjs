@@ -112,6 +112,8 @@ export function launch(executablePath, identity) {
         args: [
           "--use-fake-device-for-media-stream",
           "--use-fake-ui-for-media-stream",
+          // A screen share captures the whole headless screen without a picker.
+          "--auto-select-desktop-capture-source=Entire screen",
           "--autoplay-policy=no-user-gesture-required",
           "--allow-loopback-in-peer-connection",
           `--use-file-for-fake-audio-capture=${identity.audio}`,
@@ -129,10 +131,14 @@ export class Client {
    * worker? }`, with keys in base64. `initScript` runs in the page before its
    * own script.
    */
-  static async open({ browser, url, hub, identity, roomId, userId, tuneOpus = false, e2ee = null, cbr = false, initScript = null }) {
+  static async open({ browser, url, hub, identity, roomId, userId, tuneOpus = false, e2ee = null, cbr = false, initScript = null, screen = null }) {
     const sessionId = await hub.createSession(roomId, userId);
     const chromiumEngine = engine() === "chromium";
-    const context = await browser.newContext(chromiumEngine ? { permissions: ["microphone", "camera"] } : {});
+    // `screen` sizes the page and the screen a share of it captures.
+    const context = await browser.newContext({
+      ...(chromiumEngine ? { permissions: ["microphone", "camera"] } : {}),
+      ...(screen ? { viewport: screen, screen } : {}),
+    });
     if (initScript) await context.addInitScript(initScript);
     const page = await context.newPage();
     const client = new Client({ hub, identity, roomId, userId, sessionId, context, page });

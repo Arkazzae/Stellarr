@@ -128,12 +128,23 @@ class FakePeerConnection {
   addTransceiver = vi.fn(
     (
       trackOrKind: MediaStreamTrack | "audio" | "video",
-      init: { direction: RTCRtpTransceiverDirection; streams?: FakeMediaStream[] },
+      init: {
+        direction: RTCRtpTransceiverDirection;
+        streams?: FakeMediaStream[];
+        sendEncodings?: RTCRtpEncodingParameters[];
+      },
     ) => {
       const track = typeof trackOrKind === "string" ? null : trackOrKind;
       const kind = typeof trackOrKind === "string" ? trackOrKind : (track!.kind as "audio" | "video");
+      const sender = new FakeSender(track);
+      // As a browser does, the sender reports the encodings it was made with.
+      if (init.sendEncodings) {
+        sender.parameters = {
+          encodings: init.sendEncodings.map((encoding) => ({ ...encoding })),
+        } as unknown as RTCRtpSendParameters;
+      }
       const transceiver = new FakeTransceiver(
-        new FakeSender(track),
+        sender,
         kind,
         init.direction,
         null,
@@ -310,6 +321,11 @@ class FakeIceProvider implements VoiceIceProvider {
   endSession = vi.fn(() => {
     this.session = [];
   });
+}
+
+/** The encoding that carries the preset: the only one, or the one named "main". */
+function main(parameters: RTCRtpSendParameters): RTCRtpEncodingParameters | undefined {
+  return parameters.encodings.find((e) => e.rid === "main") ?? parameters.encodings[0];
 }
 
 function fakeTrack(kind: "audio" | "video" = "audio", channelCount = 1): MediaStreamTrack {
@@ -3511,9 +3527,58 @@ describe("screen share", () => {
     const applied = sender.setParameters.mock.calls[0]?.[0] as RTCRtpSendParameters & {
       degradationPreference?: string;
     };
-    expect(applied.encodings[0]).toMatchObject({ maxBitrate: 2_500_000, maxFramerate: 30 });
+    expect(main(applied)).toMatchObject({ maxBitrate: 2_500_000, maxFramerate: 30 });
     // Readable text beats smooth frames on a desktop.
     expect(applied.degradationPreference).toBe("maintain-resolution");
+  });
+
+  it("sends a low layer beside the preset for members whose link cannot take it", async () => {
+    const picture = fakeTrack("video");
+    picture.getSettings = () => ({ height: 1440, width: 2560 });
+    getDisplayMedia.mockResolvedValueOnce(new FakeMediaStream([picture], "screen-a"));
+    const client = build();
+    const pc = await answered(client);
+
+    await client.startScreenShare();
+
+    expect(pc.addTransceiver).toHaveBeenLastCalledWith(picture, {
+      direction: "sendonly",
+      streams: [expect.anything()],
+      sendEncodings: [
+        expect.objectContaining({ rid: "thumb", maxBitrate: 500_000, maxFramerate: 10, scaleResolutionDownBy: 2 }),
+        expect.objectContaining({ rid: "main", maxBitrate: 2_500_000, maxFramerate: 30 }),
+      ],
+    });
+    // A new preset moves the preset; the low layer keeps its own caps.
+    const sender = pc.transceivers[1]!.sender;
+    await client.applySettings({ ...settings, screenShareQuality: "ultra" });
+    const applied = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
+    expect(main(applied)).toMatchObject({ maxBitrate: 12_000_000, maxFramerate: 60 });
+    expect(applied.encodings.find((e) => e.rid === "thumb")).toMatchObject({
+      maxBitrate: 500_000,
+      maxFramerate: 10,
+      scaleResolutionDownBy: 2,
+    });
+  });
+
+  it("sends the preset alone when the session takes no layered pictures", async () => {
+    realtime.cameraSimulcast = false;
+    const picture = fakeTrack("video");
+    getDisplayMedia.mockResolvedValueOnce(new FakeMediaStream([picture], "screen-a"));
+    const client = build();
+    const pc = await answered(client);
+
+    await client.startScreenShare();
+
+    expect(pc.addTransceiver).toHaveBeenLastCalledWith(picture, {
+      direction: "sendonly",
+      streams: [expect.anything()],
+    });
+    const sender = pc.transceivers[1]!.sender;
+    await vi.waitFor(() => expect(sender.setParameters).toHaveBeenCalled());
+    const applied = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
+    expect(applied.encodings).toHaveLength(1);
+    expect(applied.encodings[0]).toMatchObject({ maxBitrate: 2_500_000 });
   });
 
   it("changes capture and compression during a share", async () => {
@@ -3528,7 +3593,7 @@ describe("screen share", () => {
 
     expect(picture.applyConstraints).toHaveBeenCalledWith({ height: { max: 1440 }, frameRate: { max: 30 } });
     const applied = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
-    expect(applied.encodings[0]).toMatchObject({
+    expect(main(applied)).toMatchObject({
       maxBitrate: 5_000_000,
       maxFramerate: 30,
       scalabilityMode: "L1T2",
@@ -3547,8 +3612,8 @@ describe("screen share", () => {
     await client.applySettings({ ...settings, screenShareQuality: "ultra" });
 
     const fallback = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
-    expect(fallback.encodings[0]).toMatchObject({ maxBitrate: 12_000_000, maxFramerate: 60 });
-    expect(fallback.encodings[0]).not.toHaveProperty("scalabilityMode");
+    expect(main(fallback)).toMatchObject({ maxBitrate: 12_000_000, maxFramerate: 60 });
+    expect(main(fallback)).not.toHaveProperty("scalabilityMode");
     expect(client.getSnapshot().error).toBeNull();
   });
 
@@ -3747,9 +3812,9 @@ describe("camera", () => {
       }),
     });
     expect(sender.replaceTrack).toHaveBeenCalledWith(second.video);
-    expect(sender.setParameters).toHaveBeenLastCalledWith(
-      expect.objectContaining({ encodings: [expect.objectContaining({ maxBitrate: 3_000_000 })] }),
-    );
+    const applied = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
+    expect(main(applied)).toMatchObject({ maxBitrate: 3_000_000 });
+    expect(applied.encodings.find((e) => e.rid === "thumb")).toMatchObject({ maxBitrate: 200_000 });
     expect(realtime.leaveVoice).not.toHaveBeenCalled();
   });
 });

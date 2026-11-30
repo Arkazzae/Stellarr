@@ -537,6 +537,40 @@ function speechLike() {
   return destination.stream;
 }
 
+/**
+ * The whole screen, as the web client's share captures it. With `motion` the
+ * page first fills the screen with blocks of noise that change every frame,
+ * as a game does, so the share costs what its preset allows rather than what
+ * a still desktop does.
+ */
+async function displayCapture(motion = false) {
+  if (motion) {
+    const canvas = document.createElement("canvas");
+    canvas.width = innerWidth;
+    canvas.height = innerHeight;
+    canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:9999";
+    document.body.append(canvas);
+    const ctx = canvas.getContext("2d");
+    const block = 16;
+    const draw = () => {
+      for (let y = 0; y < canvas.height; y += block) {
+        for (let x = 0; x < canvas.width; x += block) {
+          const v = (Math.random() * 255) | 0;
+          ctx.fillStyle = `rgb(${v},${(v * 7) & 255},${(v * 13) & 255})`;
+          ctx.fillRect(x, y, block, block);
+        }
+      }
+      requestAnimationFrame(draw);
+    };
+    draw();
+  }
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: { height: { max: 1080 }, frameRate: { max: 30 } },
+  });
+  stream.getVideoTracks()[0].contentHint = "detail";
+  return stream;
+}
+
 async function capture(kind, busy, pattern) {
   if (busy) return busyCamera(busy);
   if (kind === "audio" && pattern === "speech") return speechLike();
@@ -589,10 +623,10 @@ function busyCamera({ rgb, width = 640, height = 480, fps = 30, block = 8 }) {
 async function publish(
   name,
   kind,
-  { via = "transceiver", codec, scalabilityMode, maxBitrate, stereo, busy, pattern, encodings } = {},
+  { via = "transceiver", codec, scalabilityMode, maxBitrate, stereo, busy, pattern, encodings, display, motion } = {},
 ) {
   if (state.refused) throw new Error(`refused to publish: ${state.refused}`);
-  const stream = await capture(kind, busy, pattern);
+  const stream = display ? await displayCapture(motion) : await capture(kind, busy, pattern);
   if (stereo) state.stereoStreams.add(stream.id);
   const track = stream.getTracks()[0];
   let transceiver;

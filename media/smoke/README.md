@@ -48,6 +48,8 @@ Run `node smoke.mjs udp tcp` against a freshly built SFU to verify direct media 
 | `d` | Leaving participant's forwarded m-lines transition to `inactive` and are removed from the directory; a later track of the same kind takes one of them, and the rest stay `inactive` |
 | `udp` | Direct UDP between each browser and the SFU with two-way audio |
 | `tcp` | Direct ICE-TCP with the advertised UDP route blocked and two-way audio and video. Both browsers reach the SFU from one address and open a connection per interface, as people behind one NAT do |
+| `share-layers` | A whole-screen capture shared as the web client does it, in VP9 with the preset as `main` and a 720-line, 10 fps, 500 kbit/s `thumb`: the browser encodes both, one viewer decodes 1080 lines, the other 720 and then 1080 on the same MID |
+| `share-layers-slow` | A game-like screen shared in two layers to a viewer whose shaped link is below what the preset costs: after the SFU has measured the link, that viewer keeps getting the 720-line layer while a viewer on a clean link keeps 1080 lines. With one encoding, as before, the share stays held back from that viewer |
 | `e` | Offer glare collision: browser ignores pending server offer, server rolls back and re-offers after answering browser |
 | `f` | Track swap (`replaceTrack` + `setStreams`) emits a `tracks` directory update without SDP renegotiation |
 | `g` | Selected ICE candidate pairs terminate at `stellarr-media` |

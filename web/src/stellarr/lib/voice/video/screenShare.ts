@@ -22,8 +22,23 @@ export interface ScreenShareProfile {
 
 export type ScreenRtpEncodingParameters = RTCRtpEncodingParameters & {
   /** Supported by Chromium for VP9/AV1, absent from older TypeScript DOM libs. */
-  scalabilityMode?: ScreenShareProfile["scalabilityMode"];
+  scalabilityMode?: ScreenShareProfile["scalabilityMode"] | "L1T1";
 };
+
+/**
+ * The share's second, smaller encoding, for the members whose link cannot
+ * take the preset: without it the media server can only send them the one
+ * encoding or none, and a member on a 1.5 Mbit/s path never sees a 2.5 Mbit/s
+ * share. The media server picks it per member by what their link carries, as
+ * it does a camera's thumbnail. Text stays legible at 720 lines, and a desktop
+ * changes slowly enough for ten frames a second; half of the economy preset
+ * leaves room for the voices on such a path.
+ */
+export const SCREEN_LOW_LAYER = Object.freeze({
+  maxHeight: 720,
+  maxFramerate: 10,
+  maxBitrate: 500_000,
+});
 
 export const DEFAULT_SCREEN_SHARE_QUALITY: ScreenShareQualityId = "balanced";
 
@@ -199,6 +214,24 @@ export function classifyScreenError(
     default:
       return new ScreenShareError("unavailable", t("voiceClient.screenFailed"));
   }
+}
+
+/** The low layer for this capture: at most 720 lines, whatever was picked. */
+export function screenLowEncoding(
+  track: MediaStreamTrack,
+  quality: ScreenShareQualityId = DEFAULT_SCREEN_SHARE_QUALITY,
+): ScreenRtpEncodingParameters {
+  const profile = SCREEN_SHARE_PROFILES[quality];
+  const height = track.getSettings?.().height || profile.maxHeight;
+  return {
+    maxBitrate: Math.min(SCREEN_LOW_LAYER.maxBitrate, profile.maxBitrate),
+    maxFramerate: Math.min(SCREEN_LOW_LAYER.maxFramerate, profile.maxFramerate),
+    scaleResolutionDownBy: Math.max(1, height / SCREEN_LOW_LAYER.maxHeight),
+    priority: "medium",
+    networkPriority: "medium",
+    // Each RID is a spatial stream of its own.
+    scalabilityMode: "L1T1",
+  };
 }
 
 /** Encoding parameters for the screen sender. */

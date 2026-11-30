@@ -128,9 +128,9 @@ Each receiver runs independent GoogCC bandwidth estimation (`str0m`) from its TW
 | **Resume backoff** | Resumes once required bitrate stays `≤ 85%` of estimate for `4 s` (doubling up to `64 s` on re-holds within `30 s`; `1 s` after padding proof for newly subscribed tracks). |
 | **Padding trials & stagnant reset** | Held tracks within `1.5×` run `6 s` padding probes (`15 s`, `30 s`, `60 s` rests). Stagnant estimates reset after `5 s` (repeating `10 s` → `2 min`). When audio alone exceeds estimate, all video and video padding stop. |
 
-### Camera layers
+### Picture layers
 
-When the session advertises `cameraSimulcast: true`, the web client can publish two encodings on one camera MID in an unencrypted call. The `main` RID uses the selected camera profile. The `thumb` RID targets a 180-pixel short edge, up to 15 fps and 200 kbit/s. The publisher's track limits cover the two encodings together.
+When the session advertises `cameraSimulcast: true`, the web client publishes two encodings on one MID in an unencrypted call, for a camera and for a screen share. The `main` RID uses the selected camera or share profile. A camera's `thumb` RID targets a 180-pixel short edge, up to 15 fps and 200 kbit/s. A share's `thumb` RID is its low layer: at most 720 lines, 10 fps and 500 kbit/s, so a member whose link cannot carry the preset still sees the share instead of nothing. The publisher's track limits cover the two encodings together.
 
 Each receiver can request thumbnails for selected MIDs. For a larger tile the SFU accounts for earlier subscriptions and can select the smaller encoding when the main one exceeds the remaining downlink budget. It switches on a keyframe and keeps the same receiving MID. An older deployment, an encrypted call, or a browser that negotiates one encoding uses single-stream forwarding. The SFU can still pause a picture and continue forwarding subscribed audio.
 

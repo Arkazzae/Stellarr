@@ -39,6 +39,10 @@ pub struct Feed {
     pub sent: u32,
     /// How long after it is first played the feed starts.
     delay: Duration,
+    /// A voice that speaks and falls quiet in turn: for how long each, and
+    /// the size of a packet while it is quiet. An encoder without DTX goes on
+    /// sending then, in packets of a few bytes.
+    spurts: Option<(Duration, Duration, usize)>,
     pub keyframes: u32,
     requests_seen: usize,
 }
@@ -62,6 +66,7 @@ impl Feed {
             next: None,
             sent: 0,
             delay: Duration::ZERO,
+            spurts: None,
             keyframes: 0,
             requests_seen: 0,
         }
@@ -71,6 +76,13 @@ impl Feed {
     /// feeds that start at once.
     pub fn after(mut self, delay: Duration) -> Feed {
         self.delay = delay;
+        self
+    }
+
+    /// Speaks for `talk` and is quiet for `quiet` in turn, sending packets of
+    /// `quiet_bytes` while it is quiet.
+    pub fn in_spurts(mut self, talk: Duration, quiet: Duration, quiet_bytes: usize) -> Feed {
+        self.spurts = Some((talk, quiet, quiet_bytes));
         self
     }
 
@@ -101,6 +113,18 @@ impl Feed {
         match self.kind {
             FeedKind::Voice { bytes } => {
                 let pt = net.client(self.client).pt_of(Codec::Opus);
+                let bytes = match self.spurts {
+                    Some((talk, quiet, quiet_bytes)) => {
+                        let into =
+                            (VOICE_INTERVAL * self.sent).as_millis() % (talk + quiet).as_millis();
+                        if into < talk.as_millis() {
+                            bytes
+                        } else {
+                            quiet_bytes
+                        }
+                    }
+                    None => bytes,
+                };
                 let payload = payload(self.tag, self.sent, 0, bytes);
                 net.send_rtp(self.client, self.mid, pt, &payload, true, self.sent * 960);
             }
