@@ -239,7 +239,7 @@ describe("ActivitiesPage", () => {
       id: "cards",
       name: "Cards",
       version: "2.1.0",
-      permissions: ["media.cameraTile", "media.microphoneLevel"],
+      permissions: ["media.cameraTile", "media.microphoneLevel", "input.pointerLock"],
       connects: [
         { host: "art.example.org", why: "Card illustrations" },
         { host: "stats.example.org", why: "Rankings" },
@@ -291,6 +291,7 @@ describe("ActivitiesPage", () => {
     expect(within(line(/Odczyt głośności mikrofonu/)).getByText("Dodano")).toBeTruthy();
     expect(within(line(/GIF-ów z GIPHY/)).getByText("Usunięto")).toBeTruthy();
     expect(within(line(/Pokazywanie kamery/)).queryByText("Dodano")).toBeNull();
+    expect(within(line(/Przechwytywanie wskaźnika myszy/)).getByText("Dodano")).toBeTruthy();
     expect(within(line("stats.example.org")).getByText("Nowy lub zmieniony")).toBeTruthy();
     expect(within(line("art.example.org")).queryByText("Nowy lub zmieniony")).toBeNull();
 

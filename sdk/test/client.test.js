@@ -262,3 +262,30 @@ test("the dock belongs to the host page: holds count, its pushes arrive, and a h
   assert.deepEqual(older.asked, []);
   assert.deepEqual(older.session.shell.dock.get(), { fullscreen: false, visible: false, held: false, height: 0 });
 });
+
+test("the frame permissions the owner approved are named in capabilities, and only those", async t => {
+  const previousWindow = globalThis.window;
+  const opened = [];
+  t.after(async () => {
+    await Promise.allSettled(opened.map(session => session.close()));
+    if (previousWindow) globalThis.window = previousWindow;
+    else delete globalThis.window;
+  });
+  async function open(permissions) {
+    const room = createRoom({ permissions });
+    const page = globalThis.window = new EventTarget();
+    page.parent = { postMessage(kind, _, [port]) {
+      if (kind !== "stellarr:dev-connect:v1") return;
+      port.onmessage = ({ data: { id, input } }) => port.postMessage({ id, value: room({ id: "alice", name: "Alice" }, input) });
+    } };
+    const session = await connect();
+    opened.push(session);
+    return session.capabilities;
+  }
+  const granted = await open(["input.pointerLock", "clipboard.write", "display.wakeLock", "media.gifs"]);
+  for (const name of ["input.pointerLock", "clipboard.write", "display.wakeLock", "media.gifs"]) assert.ok(granted.includes(name), name);
+  const plain = await open([]);
+  for (const name of ["input.pointerLock", "clipboard.write", "display.wakeLock"]) assert.ok(!plain.includes(name), name);
+  assert.ok((await open(["clipboard.write"])).includes("clipboard.write"));
+  assert.ok(!(await open(["clipboard.write"])).includes("input.pointerLock"));
+});
