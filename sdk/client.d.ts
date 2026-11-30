@@ -1,5 +1,6 @@
-import type { ActivityMedia } from "./media.js";
+import type { ActivityAssets, ActivityMedia } from "./media.js";
 export type { GifError, GifErrorCode, GifImage, GifItem, GifPage } from "./media.js";
+export type { ActivityAssets, AssetError, AssetErrorCode, AssetFile, AssetOptions, AssetProgress, AssetStatus, AssetUrl } from "./media.js";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type ActivityState = Record<string, JsonValue>;
@@ -80,7 +81,7 @@ export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | 
 /** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
 export type ActivityCapability =
   | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress"
-  | "host" | "commands" | "assignments" | "shell.dock" | ActivityPermission;
+  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | ActivityPermission;
 export interface DevSession<S extends ActivityState> {
   context: ActivityContext;
   limits: ActivityLimits;
@@ -101,6 +102,13 @@ export interface DevSession<S extends ActivityState> {
     save(data: ActivityState, expectedRevision: number): Promise<number>;
   };
   media: ActivityMedia;
+  /**
+   * The release's own files. With `"assets"` in `capabilities` the host keeps
+   * them on this device between sessions and hands them over as Blobs;
+   * anywhere else they are fetched from the package. An SDK from before this
+   * API has none: test `"assets" in session`.
+   */
+  assets: ActivityAssets;
   /** The page around the activity. Without a host that draws a dock, it stays hidden and `hold()` does nothing. */
   shell: { dock: ShellDock };
   participants: Observable<Participant[]>;

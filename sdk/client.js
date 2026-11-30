@@ -390,7 +390,7 @@ export async function connect({ initialState = {} } = {}) {
   const session = {
     context, limits, capabilities: ["context", "state", "theme", "participants", "messages", "clock", "seats",
       ...(opened.progress ? ["progress"] : []), ...(hosted ? ["host", "commands", "assignments"] : []),
-      ...(shellHost ? ["shell.dock"] : []), ...permissions],
+      ...(shellHost ? ["shell.dock"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
     locale: locale.api, device: device.api,
     progress: {
       load() { return retry({ op: "loadProgress" }); },
@@ -430,8 +430,12 @@ export async function connect({ initialState = {} } = {}) {
     },
   };
   try {
-    media = createMedia({ context, permissions, volume: opened.volume, embedHosts: opened.embedHosts, hostedEmbeds: opened.hostedEmbeds });
+    media = createMedia({ context, permissions, volume: opened.volume, embedHosts: opened.embedHosts, hostedEmbeds: opened.hostedEmbeds,
+      assets: opened.assets === true });
     session.media = media;
+    // The release's own files, kept on the device by a host that says so in
+    // `capabilities` ("assets"), and fetched from the package anywhere else.
+    session.assets = media.assets;
   } catch (error) { await depart("close").catch(() => {}); throw error; }
   timer = setTimeout(poll, opened.roomEvents ? 0 : pollInterval);
   return session;
