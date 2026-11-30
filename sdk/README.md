@@ -282,6 +282,23 @@ session.shell.dock.peek(); // show the dock for a moment
 
 Players keep a small handle, the keyboard and Esc, and can refuse holds. `session.shell.dock.subscribe(({ visible, height }) => ...)` tells you how much of the bottom the dock covers.
 
+### 9. Large files that stay on the device (`session.assets`)
+
+*Implemented after `0.5.0`, unreleased.* The default Stellarr frame has no storage of its own, so a file the activity `fetch()`es is downloaded again on every launch. `session.assets` asks Stellarr's page for the release's own files instead: where `capabilities` includes `"assets"`, the page keeps them on the player's device and the next launch makes no request. Elsewhere the same calls fetch from the package, so you can use them everywhere. No manifest permission is needed.
+
+```js
+const { assets } = session;
+await assets.preload(["packs/world.bin", "audio/theme.ogg"], {
+  onProgress: ({ loaded, total }) => { bar.value = loaded / total; },
+});
+const world = await assets.get("packs/world.bin");   // a Blob
+const theme = await assets.url("audio/theme.ogg");   // { url, type, size, release() }
+music.src = theme.url;                               // fetch(theme.url) works too
+const { files, cachedBytes, totalBytes } = await assets.status();
+```
+
+Paths are the release's own (`"packs/world.bin"`: no leading `/` or `./`, and no `%`, `?`, `#` or `:` in a name). Keep code and pages on relative URLs (`<script src>`, `import`): `assets` is for data such as meshes, textures, audio, WASM and level packs. Rejections carry `error.code` (`notFound`, `ended` when the session is over, `rateLimited`, `aborted`, `failed`). Stellarr deletes the copies when the player signs out, when the owner disables, uninstalls or updates the activity, and after 30 days unused. In `stellarr dev` the header's **Assets** menu chooses **Cached**, **Cold every launch** or **Slow network (4 MiB/s)** for testing a loading screen, **Forget files** empties the store as signing out does, and an edit to any file counts as an Update. `--dedicated-origin` keeps nothing, as an instance with `STELLARR_ACTIVITY_DOMAIN` does for now.
+
 ## CLI workflow: preview and publish
 
 ```sh
