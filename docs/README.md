@@ -43,6 +43,7 @@ Build multiplayer games, watch parties, and solo mini-apps with `@stellarr/sdk`â
 | [Rooms, state, and saves](sdk/rooms-and-state.md) | Choosing data channels, conflict-free `state.set(fn)`, host commands, spectator seats, secret player hands, `now()` timers, and `progress` saves |
 | [Media, manifest, and publishing](sdk/media-and-publishing.md) | **Game audio** volume, consented `microphoneLevel` & `cameraTile` overlays, `stellarr.json`, CSP `connects`, and Cockpit releases |
 | [API and CLI reference](sdk/api-reference.md) | Full `DevSession<S>` TypeScript API, observables, `stellarr` CLI flags, allowed asset extensions, error codes, and runtime limits |
+| [Large activity assets](sdk/large-assets.md) | Keeping an activity's files on players' devices (`session.assets`): measurements, security and lifecycle rules, the staged design, and the owner's decisions |
 
 ## Reference
 

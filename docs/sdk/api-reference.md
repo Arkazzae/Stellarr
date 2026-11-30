@@ -29,7 +29,7 @@ import { connect, detectDevice } from "/_stellarr/sdk/v1.js";
 | --- | --- | --- |
 | `context` | `ActivityContext` | `{ standalone, launchMode, sessionId, me, place, locale, device }`. `place` is `{ id: string }` in `"voice"` mode and `null` in `"personal"` mode; `standalone` is `true` in `stellarr dev` and `false` on a Stellarr instance. |
 | `limits` | `ActivityLimits` | Active room limits (`stateBytes`, `messageBytes`, `writesPerSecond`, `messagesPerSecond`, `graceSeconds`, `emptySeconds`, `maxParticipants`). |
-| `capabilities` | `ActivityCapability[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, and granted `permissions`). A granted `"input.pointerLock"`, `"clipboard.write"` or `"display.wakeLock"` means the frame may call `requestPointerLock()`, `navigator.clipboard.writeText()` / `write()` or `navigator.wakeLock.request("screen")` (the first two in a click). |
+| `capabilities` | `ActivityCapability[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, `"assets"` where the page keeps the release's files on the device, and granted `permissions`). A granted `"input.pointerLock"`, `"clipboard.write"` or `"display.wakeLock"` means the frame may call `requestPointerLock()`, `navigator.clipboard.writeText()` / `write()` or `navigator.wakeLock.request("screen")` (the first two in a click). |
 | `now()` | `() => number` | Estimated server timestamp in milliseconds (continuously RTT-compensated). |
 | `close()` | `() => Promise<void>` | Leaves the session immediately, disposes active media handles/mounts, and sets `connection` to `"closed"`. |
 
@@ -80,6 +80,44 @@ Every `Observable<T>` provides `get(): T` (returns a `structuredClone` snapshot)
 `EmbedOptions` accepts `title?: string`, `onLoad?(): void`, and `onMessage?(data: unknown): void`. `EmbedHandle` provides `setVisible(visible: boolean)`, `postMessage(data: unknown)`, and `destroy()`. `onMessage` receives messages from the mounted provider window and origin. `CameraTileMount` is callable to unmount the tile and has a `setVisible(visible: boolean)` method. Both visibility controls apply to the local viewer.
 
 `DeviceHandle` exposes `stop(): void` and `onEnded(listener: (reason: string) => void): () => void`.
+
+### Files of the release (`session.assets`)
+
+*Implemented after `0.5.0`, unreleased.* The activity's own files by package-relative path, for data that is large or used again: meshes, textures, audio, WASM, level packs. Where `capabilities` includes `"assets"`, Stellarr's page keeps them in its own storage on the player's device between sessions and hands each to the frame as a `Blob`; the frame never names an installation, a release or a URL, and the page fetches only files of the frame's own release. Anywhere else (`--dedicated-origin`, the paired preview, older instances) the same calls fetch the file from the package each time and keep nothing. Code and pages still load from relative URLs: scripts made from `blob:` URLs are refused by the frame's `script-src`.
+
+| API | Signature | Behavior |
+| --- | --- | --- |
+| `assets.get` | `(path: string, options?: AssetOptions) => Promise<Blob>` | The file, typed by its extension, from the device when kept. Concurrent calls for one file share one download. |
+| `assets.url` | `(path: string, options?: AssetOptions) => Promise<AssetUrl>` | `{ url, type, size, release() }`: a `blob:` URL made in the frame, for `<img>`, `<audio>`, `<video>`, a `Worker`, `createImageBitmap` or `fetch(url)` (`blob:` is in the frame's `connect-src`). `release()` revokes it; closing the session revokes the rest. |
+| `assets.preload` | `(paths: string[], options?: AssetOptions) => Promise<AssetStatus>` | Puts the files on the device without bringing their bytes into the frame, for a loading screen. Resolves at once, keeping nothing, where the host keeps no files. |
+| `assets.status` | `(paths?: string[]) => Promise<AssetStatus>` | `{ supported, persistent, files: [{ path, bytes, cached }], cachedBytes, totalBytes }`, for the whole release without `paths`. Where the host keeps no files: `supported: false`, `bytes` and `totalBytes` `null`, nothing cached. |
+
+`AssetOptions` is `{ signal?: AbortSignal; onProgress?(progress: AssetProgress): void }`, and `AssetProgress` is `{ loaded, total, files: { done, total } }` in bytes, at most every `50 ms` and once at the end. A path follows the release's own names (`"packs/world.bin"`, no leading `/` or `./`) and is refused with `notFound` when it has `%`, `?`, `#`, `:`, `\`, a control character, an empty segment, a name starting with a dot, a `_stellarr` or `node_modules` segment, or more than `512` bytes, or when the release has no such file. Rejections are `AssetError`s whose `code` is one of:
+
+| `error.code` | Meaning |
+| --- | --- |
+| `notFound` | The release has no such file, or the path breaks the rules above. |
+| `unavailable` | No open session: it closed, or the activity runs outside Stellarr. |
+| `ended` | The launch's lease ended (`403`/`410`): the player left, the host ended the session, or the owner disabled the activity. |
+| `rateLimited` | More than `64` requests waiting in this frame. |
+| `aborted` | The caller's `signal` aborted. |
+| `integrity` | Reserved for per-file hashes (a later release). |
+| `failed` | Network or storage failure: a stall of `30 s`, a file whose length differs from the release's index, or a second network error. |
+
+A full device is not an error: the file arrives without being kept, and `status()` says `cached: false`. Copies are deleted when the player signs out, when another account signs in on the same browser profile, when the owner disables, uninstalls or updates the activity (once the player's Stellarr page next lists activities), after `30` days unused, and least recently used first beyond `2 GiB` for all activities together. Different installations never share a copy. `AssetError`, `AssetErrorCode`, `AssetFile`, `AssetOptions`, `AssetProgress`, `AssetStatus`, `AssetUrl` and `ActivityAssets` are exported from `@stellarr/sdk`. An SDK from before this API has no `session.assets`: test `"assets" in session`.
+
+```ts
+const { assets } = session;
+await assets.preload(["packs/world.bin", "audio/theme.ogg"], {
+  onProgress: ({ loaded, total }) => { bar.value = loaded / total; },
+});
+const world = await assets.get("packs/world.bin");      // a Blob
+const theme = await assets.url("audio/theme.ogg");      // a blob: URL
+music.src = theme.url;
+const mesh = await loader.loadAsync((await assets.url("models/ship.glb")).url); // loaders that fetch(url) work
+```
+
+The design and its later stages (per-file hashes, the dedicated origin, streaming) are in [Large activity assets](large-assets.md).
 
 ### The page around the activity (`session.shell`)
 
