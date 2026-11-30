@@ -96,8 +96,17 @@ async fn the_automatic_backup_makes_one_verified_archive_and_a_restart_makes_no_
     ];
     let second = Server::start_in(folder.path(), &automatic).await;
     let checkpoint = folder.path().join("automatic-backup.json");
+    // The checkpoint is first saved naming the archive still to be sent, and
+    // only after that with the success; waiting for any checkpoint would read
+    // the first one on a slow machine.
+    let completed = || {
+        std::fs::read(&checkpoint)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|state| state["LastSuccessAt"].is_string())
+    };
     for _ in 0..400 {
-        if checkpoint.exists() && archives(folder.path()).len() == 1 {
+        if completed() && archives(folder.path()).len() == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
