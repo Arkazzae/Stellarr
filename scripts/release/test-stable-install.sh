@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run on a fresh runner after the latest installer and image have been promoted.
 set -euo pipefail
+# The release check fails when the attestation cannot be verified.
+export STELLARR_INSTALLER_REQUIRE_ATTESTATION=1
 version=${1:?expected version}
 work=$(mktemp -d)
 cp "$(dirname "$0")/../../install.sh" "$work/install.sh"

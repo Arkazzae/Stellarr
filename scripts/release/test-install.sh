@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run on a fresh release runner, after its versioned installer is public.
 set -euo pipefail
+# The release check fails when the attestation cannot be verified.
+export STELLARR_INSTALLER_REQUIRE_ATTESTATION=1
 version=${1:?release version}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)

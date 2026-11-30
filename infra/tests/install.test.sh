@@ -129,7 +129,17 @@ listening() {
 
 case $name in
   gh)
-    [[ "$1 $2" == 'attestation verify' && -s "$3" && ! -e $state/bad-attestation ]]
+    case "$1 $2" in
+      'attestation verify')
+        if [[ $3 == --help ]]; then
+          [[ -e $state/old-gh ]] || echo '      --source-ref string   Expected ref of the source repository'
+          exit 0
+        fi
+        [[ -s "$3" && ! -e $state/bad-attestation ]]
+        ;;
+      'auth token') [[ ! -e $state/signed-out-gh ]] ;;
+      *) false ;;
+    esac
     exit $?
     ;;
   uname)
@@ -645,12 +655,48 @@ case_install_sh() {
   expect_not_called docker
   expect_missing "$home/stellarr"
 
+  # Without a GitHub CLI that can check the attestation, the installer still
+  # runs on its SHA-256 sum, and says what went unchecked.
   new_case install-sh-missing-verifier
   through_install_sh
   rm "$bin/gh"
+  run --yes
+  expect_success
+  expect_shown "attestation was not checked: GitHub CLI (gh) is not installed"
+  expect_shown "Stellarr 1.4.0 is running"
+
+  new_case install-sh-old-verifier
+  through_install_sh
+  flag old-gh
   run --help
+  expect_success
+  expect_shown "attestation was not checked: this GitHub CLI (gh) is too old"
+  expect_not_called "--signer-workflow"
+
+  new_case install-sh-signed-out-verifier
+  through_install_sh
+  flag signed-out-gh
+  run --help
+  expect_success
+  expect_shown "attestation was not checked: GitHub CLI (gh) is not signed in"
+  expect_not_called "--signer-workflow"
+
+  new_case install-sh-unverified-bad-sum
+  through_install_sh
+  rm "$bin/gh"
+  rm "$case_assets/stellarr-installer.sha256"
+  echo "0000  stellarr-installer-x86_64-unknown-linux-musl" >"$case_assets/stellarr-installer.sha256"
+  run --yes
   expect_failure
-  expect_shown "requires GitHub CLI"
+  expect_shown "does not match its published SHA-256 sum"
+  expect_not_called docker
+
+  new_case install-sh-required-verifier
+  through_install_sh
+  rm "$bin/gh"
+  run STELLARR_INSTALLER_REQUIRE_ATTESTATION=1 --help
+  expect_failure
+  expect_shown "Could not check the installer's release attestation: GitHub CLI (gh) is not installed"
   expect_not_called curl
 
   new_case install-sh-before-first-release
