@@ -126,7 +126,32 @@ it("reads what a place may run, skipping entries it cannot use", async () => {
     owner: { id: "u-owner", name: "Owner", avatar: null },
     viewerIsOwner: true,
     voiceOnly: [],
+    // A server that does not say which releases may stay says nothing about the rest either.
+    installed: null,
   });
+});
+
+it("reads which releases the device may keep, the release a launch runs, and a launch's file index", async () => {
+  vi.mocked(request).mockResolvedValueOnce(Response.json({
+    activities: [],
+    installed: [{ install: "board", digest: "b".repeat(64) }, { install: 7, digest: "x" }, { install: "quiz" }],
+  }));
+  expect((await activitiesApi.list("personal", { device: "desktop" })).installed)
+    .toEqual([{ install: "board", digest: "b".repeat(64) }]);
+
+  vi.mocked(request).mockResolvedValueOnce(Response.json({ install: "board", access: "lease", src: "/_activity/k/index.html",
+    digest: "b".repeat(64) }));
+  expect((await activitiesApi.launch("personal", { install: "board", device: "desktop" })).digest).toBe("b".repeat(64));
+  vi.mocked(request).mockResolvedValueOnce(Response.json({ install: "board", access: "lease", src: "/_activity/k/index.html" }));
+  expect((await activitiesApi.launch("personal", { install: "board", device: "desktop" })).digest).toBeNull();
+
+  vi.mocked(request).mockResolvedValueOnce(Response.json({ digest: "b".repeat(64),
+    files: [{ path: "packs/world.bin", bytes: 1024 }, { path: "bad", bytes: "1" }, { bytes: 3 }] }));
+  const index = await activitiesApi.files("personal", { install: "board", access: "lease" });
+  expect(index).toEqual({ digest: "b".repeat(64), files: [{ path: "packs/world.bin", bytes: 1024 }] });
+  const [path, init] = vi.mocked(request).mock.lastCall ?? [];
+  expect(path).toBe("/api/activities/personal/files/board");
+  expect(init).toMatchObject({ method: "GET", headers: { "X-Stellarr-Access": "lease" } });
 });
 
 it("keeps the server's reason for a refusal, by the code in its problem body", async () => {

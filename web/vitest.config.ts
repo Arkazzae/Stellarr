@@ -19,6 +19,8 @@ const nodeTests = [
   "src/stellarr/design/{identity,identityColour,themeAccent,themeFile}.test.ts",
   "src/stellarr/i18n/{catalogs,polishText}.test.ts",
   "src/stellarr/lib/{artifacts,stellarr-ui}.test.ts",
+  // Hands Blobs over as the page does, which jsdom's Blob cannot.
+  "src/stellarr/lib/activities/assets.test.ts",
   "src/stellarr/lib/api/{*Parsers,clientExports,expect,parsers}.test.ts",
   "src/stellarr/lib/auth/{passwordStrength,qr,query,returnPath,username,webauthn}.test.ts",
   "src/stellarr/lib/{chatTranslation,e2ee,rtc,wallpaper}/*.test.ts",

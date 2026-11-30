@@ -82,6 +82,7 @@ describe("RailVoiceDock with your own activity", () => {
     icon: null,
     permissions: [],
     embedHosts: [],
+    digest: null,
   };
   const entry = () => screen.getByRole("button", { name: /^Whiteboard/ });
 

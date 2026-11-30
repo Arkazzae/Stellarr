@@ -51,6 +51,7 @@ const library = (patch: Partial<ActivityLibrary> = {}): ActivityLibrary => ({
   owner: null,
   viewerIsOwner: false,
   voiceOnly: [],
+  installed: null,
   ...patch,
 });
 const running: VoiceActivitySummary = {
@@ -334,6 +335,7 @@ it("brings back the window of what you already run on your own, instead of start
         icon: null,
         permissions: [],
         embedHosts: [],
+        digest: null,
       },
     },
   });
