@@ -385,7 +385,7 @@ function finishAssets(assets, published) {
  * published files whose extension has no type of its own, which are served
  * as application/octet-stream.
  */
-async function collectAssets(root, published, omitDirectory) {
+async function collectAssets(root, published, omitDirectory, needsIcon = published) {
   root = await realpath(root);
   const assets = new Map();
   const skipped = [];
@@ -418,10 +418,12 @@ async function collectAssets(root, published, omitDirectory) {
     }
   }
   await visit("");
-  return { ...finishAssets(assets, published), skipped, untyped };
+  return { ...finishAssets(assets, needsIcon), skipped, untyped };
 }
 
 export const readRelease = (root, omitDirectory) => collectAssets(root, true, omitDirectory);
+/** The files a release of the folder would hold, under the release's limits, for `stellarr dev` (no icon needed yet). */
+export const releaseFiles = root => collectAssets(root, true, undefined, false);
 
 /** What `validate`, `pack` and a paired upload say about the files they leave out or serve as binary data. */
 export function describeFiles({ skipped = [], untyped = [] }) {

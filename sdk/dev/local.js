@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { previewProgress } from "./progress.js";
 import { readFile, realpath } from "node:fs/promises";
 import { createRoom, fail } from "./room.js";
-import { isSdkPath, localManifest, roomOptions, serveAsset, servedAsset, serveSdk } from "./files.js";
+import { isSdkPath, localManifest, releaseFiles, roomOptions, serveAsset, servedAsset, serveSdk } from "./files.js";
 import { json, problem, readJson } from "./http.js";
 import { createTileRelay } from "./tiles.js";
 import { embedDocument } from "../host/frame.js";
@@ -15,6 +15,7 @@ const parentFiles = new Map([
   ["/", "local.html"], ["/_stellarr/host/local.js", "local.js"],
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
   ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
+  ["/_stellarr/host/assets.js", "assets.js"], ["/_stellarr/host/asset-store.js", "asset-store.js"],
   ["/_stellarr/media.js", "../media.js"],
 ]);
 const maxPersonalRooms = 128;
@@ -90,6 +91,17 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
           "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; frame-src " + (dedicated ? ownOrigin : "'self'") + "; frame-ancestors 'none'; object-src 'none'",
           "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         return res.end(bytes);
+      }
+      // The release this folder would publish, for `session.assets`: every
+      // published file with its length, and a digest of their contents, so an
+      // edit is a new release as an Update is on an instance.
+      if (read && path === "/_stellarr/dev/assets") {
+        if (dedicated) fail(404, "File not found.");
+        const { assets } = await releaseFiles(root);
+        const files = [...assets].map(([name, bytes]) => ({ path: name, bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex") }));
+        const digest = createHash("sha256").update(JSON.stringify(files.map(file => [file.path, file.sha256]))).digest("hex");
+        return json(res, { install: "preview-" + project.slice(0, 24), digest, files: files.map(({ path: name, bytes }) => ({ path: name, bytes })) });
       }
       if (read && path === "/_stellarr/config") return json(res, { name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices,
         frame: dedicated ? ownOrigin + "/index.html" : files + "index.html", origin: dedicated ? ownOrigin : "null", opaque: !dedicated,

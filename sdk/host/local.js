@@ -2,6 +2,7 @@ import { detectDevice } from "/_stellarr/sdk/v1.js";
 import { frameAttributes } from "./frame.js";
 import { createGifFixtures } from "./gif-fixtures.js";
 import { bindMediaHost } from "./media-host.js";
+import { openAssetRelease, retainAssets, wipeAssetStore } from "./assets.js";
 
 const config = await (await fetch("/_stellarr/config")).json();
 const frame = document.querySelector("#activity");
@@ -51,6 +52,7 @@ window.addEventListener("message", event => {
       }
       if (data.input.op === "open") {
         Object.assign(result, { standalone: true, volume: Number(slider.value)/100, hostedEmbeds: Boolean(nonce) });
+        if (assets) result.assets = true;
         if (nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== location.origin);
       }
       port.postMessage({ id: data.id, value: result });
@@ -67,9 +69,61 @@ if (config.permissions.includes("media.gifs")) {
   slider.closest("label").after(label);
   gifs = createGifFixtures({ mode: () => mode.value });
 }
+// `session.assets` as a default instance offers it: this page keeps the
+// folder's files in its own Cache Storage, keyed by a digest of their
+// contents, so an edit is a new release and the old copies go, as after an
+// Update. A dedicated origin gets no copies, as on an instance in stage 1.
+const assetModes = { cached: "Cached", cold: "Cold every launch", slow: "Slow network (4 MiB/s)" };
+let assetMode = "cached";
+try { assetMode = Object.hasOwn(assetModes, localStorage.getItem("stellarr.preview.assets")) ? localStorage.getItem("stellarr.preview.assets") : "cached"; }
+catch { /* The default. */ }
+let assets;
+if (config.opaque) {
+  const menu = document.createElement("select");
+  for (const [value, text] of Object.entries(assetModes)) menu.append(new Option(text, value, false, value === assetMode));
+  menu.onchange = () => { try { localStorage.setItem("stellarr.preview.assets", menu.value); } catch { /* For this page only. */ } location.reload(); };
+  const forget = document.createElement("button");
+  forget.type = "button";
+  forget.textContent = "Forget files";
+  forget.title = "Delete the copies this preview keeps, as signing out of Stellarr does";
+  forget.onclick = async () => { await wipeAssetStore(); location.reload(); };
+  const label = document.createElement("label");
+  label.append("Assets ", menu, forget);
+  slider.closest("label").after(label);
+  if (assetMode !== "cached") await wipeAssetStore();
+  const index = await fetch("/_stellarr/dev/assets").then(response => response.ok ? response.json() : null, () => null);
+  if (index && typeof index.install === "string" && typeof index.digest === "string") {
+    const release = { install: index.install, digest: index.digest };
+    void retainAssets({ keep: [release], account: "preview" });
+    assets = openAssetRelease({ base: new URL("./", new URL(config.frame, location.href)).href, release, account: "preview",
+      index: async () => index, fetch: assetMode === "slow" ? throttled(4 * 1024 * 1024) : undefined });
+  }
+}
+/** `fetch` whose bodies arrive at about `rate` bytes a second. */
+function throttled(rate) {
+  return async (url, init) => {
+    const response = await fetch(url, init);
+    if (!response.body) return response;
+    let started;
+    let sent = 0;
+    const body = response.body.pipeThrough(new TransformStream({
+      async transform(chunk, sink) {
+        started ??= performance.now();
+        for (let at = 0; at < chunk.byteLength; at += 65536) {
+          const part = chunk.subarray(at, at + 65536);
+          sent += part.byteLength;
+          const wait = started + sent / rate * 1000 - performance.now();
+          if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+          sink.enqueue(part);
+        }
+      },
+    }));
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
+}
 bindMediaHost({ frame, origin: config.origin, nonce, embedHosts: config.embedHosts, title: config.name, permissions: config.permissions,
   controls: document.querySelector("#devices"), volume: slider, language: () => navigator.language, tile: action => call("tile", action),
-  fixtures: true, gifs });
+  fixtures: true, gifs, assets });
 if (config.opaque) {
   console.info("Stellarr preview: the activity runs as on a default instance, in a frame with an opaque origin. " +
     "There localStorage, sessionStorage, IndexedDB, the Cache API, the origin private file system and cookies throw, " +
