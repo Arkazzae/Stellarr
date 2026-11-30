@@ -83,7 +83,8 @@ export function frameHeaders({ origin, files, connects = [], permissions = [] })
         directive("img-src", files, origin + "/assets/", "data:", "blob:", external),
         directive("media-src", files, "blob:", external),
         directive("font-src", files, "data:", external),
-        directive("connect-src", files, sdk, external),
+        // blob: lets a loader that fetches a URL read what `session.assets.url()` made in this frame.
+        directive("connect-src", files, sdk, "blob:", external),
         directive("worker-src", files, "blob:"),
         directive("frame-src", external.length ? external : "'none'"),
         directive("frame-ancestors", origin),
@@ -105,6 +106,8 @@ export function frameHeaders({ origin, files, connects = [], permissions = [] })
       directive("style-src", "'self'", "'unsafe-inline'", external),
       directive("img-src", "'self'", "data:", "blob:", origin + "/assets/", external),
       directive("media-src", "'self'", "blob:", external),
+      // What default-src gives, and blob: as in the opaque frame.
+      directive("connect-src", "'self'", "blob:", external),
       directive("worker-src", "'self'", "blob:"),
       directive("frame-ancestors", origin),
       directive("object-src", "'none'"),

@@ -160,7 +160,8 @@ pub(super) fn opaque_headers(origin: &str, files: &str, manifest: &Manifest) -> 
         directive("img-src", &[files, &assets, "data:", "blob:"], &external),
         directive("media-src", &[files, "blob:"], &external),
         directive("font-src", &[files, "data:"], &external),
-        directive("connect-src", &[files, &sdk], &external),
+        // A loader that fetches a URL reads what `session.assets.url()` made in the frame.
+        directive("connect-src", &[files, &sdk, "blob:"], &external),
         directive("worker-src", &[files, "blob:"], &[]),
         directive("frame-src", &[], &frames),
         directive("frame-ancestors", &[origin], &[]),
@@ -199,6 +200,8 @@ pub(super) fn dedicated_headers(origin: &str, manifest: &Manifest) -> Headers {
         directive("style-src", &["'self'", "'unsafe-inline'"], &external),
         directive("img-src", &["'self'", "data:", "blob:", &assets], &external),
         directive("media-src", &["'self'", "blob:"], &external),
+        // What default-src gives, and blob: as in the opaque frame.
+        directive("connect-src", &["'self'", "blob:"], &external),
         directive("worker-src", &["'self'", "blob:"], &[]),
         directive("frame-ancestors", &[origin], &[]),
         directive("object-src", &["'none'"], &[]),

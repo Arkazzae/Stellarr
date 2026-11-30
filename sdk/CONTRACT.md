@@ -33,7 +33,7 @@ flowchart LR
   - `SharedArrayBuffer` and WebAssembly threads are unavailable in every mode: the frame is not cross-origin isolated, so shared memory cannot be posted to a worker.
   - `audioWorklet.addModule()` works with a package URL (`new URL("./processor.js", import.meta.url)`) in both modes; a `blob:` or `data:` module is refused because `script-src` does not list `blob:`.
   - From the opaque frame, which fetches across origins, only the CORS-safelisted range forms `bytes=N-M` and `bytes=N-` reach the server: a suffix range (`bytes=-N`), several ranges, `If-Range` or any other non-safelisted header needs a preflight, which the package routes refuse. Take the length from `Content-Range` or a `HEAD` request.
-- **Default-deny CSP (*Implemented*):** `Content-Security-Policy` locks `default-src`, `script-src`, and `style-src` to `'self'` plus `https://<host>` entries declared in `connects` (`{ host, why }`) and approved by the owner in Cockpit. *(Because frames can still navigate themselves or open WebRTC channels, installing an activity remains an explicit owner trust decision.)*
+- **Default-deny CSP (*Implemented*):** `Content-Security-Policy` locks `default-src`, `script-src`, and `style-src` to `'self'` plus `https://<host>` entries declared in `connects` (`{ host, why }`) and approved by the owner in Cockpit. *Implemented after `0.5.0`, unreleased:* `connect-src` also lists `blob:` in both frames, so a loader that `fetch()`es a URL from `session.assets.url()` or `URL.createObjectURL()` reads it; a frame can make such a URL only from bytes it already holds. *(Because frames can still navigate themselves or open WebRTC channels, installing an activity remains an explicit owner trust decision.)*
 
 ---
 
