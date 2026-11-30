@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { withoutHeaderExtension } from "../rtc/sdp";
+import { withoutCodec, withoutHeaderExtension } from "../rtc/sdp";
 import { AUDIO_LEVEL_EXTENSION, encryptableCodecs, restrictForEncryption } from "./encryptedMedia";
 
 const codec = (mimeType: string, sdpFmtpLine?: string): RTCRtpCodec =>
@@ -103,5 +103,61 @@ describe("withoutHeaderExtension", () => {
     ]);
     expect(out).toContain("a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid");
     expect(withoutHeaderExtension("v=0\r\n", AUDIO_LEVEL_EXTENSION, "audio")).toBe("v=0\r\n");
+  });
+});
+
+describe("withoutCodec", () => {
+  const sdp = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 63 111 9 126",
+    "a=mid:0",
+    "a=rtpmap:63 red/48000/2",
+    "a=fmtp:63 111/111",
+    "a=rtpmap:111 opus/48000/2",
+    "a=rtcp-fb:111 transport-cc",
+    "a=fmtp:111 minptime=10;useinbandfec=1",
+    "a=rtpmap:9 G722/8000",
+    "a=rtpmap:126 telephone-event/8000",
+    "m=video 9 UDP/TLS/RTP/SAVPF 96 63",
+    "a=mid:1",
+    "a=rtpmap:96 VP8/90000",
+    "a=rtpmap:63 red/90000",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 63",
+    "a=mid:2",
+    "a=rtpmap:111 opus/48000/2",
+    "a=rtpmap:63 RED/48000/2",
+    "a=fmtp:63 111/111",
+    "",
+  ].join("\r\n");
+
+  it("drops the codec's payload types and their lines from every section of the kind", () => {
+    const lines = withoutCodec(sdp, "red", "audio").split("\r\n");
+    expect(lines).toEqual([
+      "v=0",
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111 9 126",
+      "a=mid:0",
+      "a=rtpmap:111 opus/48000/2",
+      "a=rtcp-fb:111 transport-cc",
+      "a=fmtp:111 minptime=10;useinbandfec=1",
+      "a=rtpmap:9 G722/8000",
+      "a=rtpmap:126 telephone-event/8000",
+      // A picture's redundancy is not the voice's.
+      "m=video 9 UDP/TLS/RTP/SAVPF 96 63",
+      "a=mid:1",
+      "a=rtpmap:96 VP8/90000",
+      "a=rtpmap:63 red/90000",
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+      "a=mid:2",
+      "a=rtpmap:111 opus/48000/2",
+      "",
+    ]);
+  });
+
+  it("leaves a description without the codec, or with nothing else, as it was", () => {
+    const plain = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+    expect(withoutCodec(plain, "red", "audio")).toBe(plain);
+    const only = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 63\r\na=rtpmap:63 red/48000/2\r\n";
+    expect(withoutCodec(only, "red", "audio")).toBe(only);
+    expect(withoutCodec("", "red", "audio")).toBe("");
   });
 });

@@ -225,11 +225,26 @@ export function tuneAudioSections(
   });
 }
 
+const RED_RTPMAP = /^a=rtpmap:(\d+)\s+red\/48000(?:\/\d+)?\s*$/i;
+
+/** Payload types mapped to a voice's RED in these lines, in declaration order. */
+function redPayloadTypes(lines: readonly string[]): string[] {
+  return lines.flatMap((line) => {
+    const payload = RED_RTPMAP.exec(line)?.[1];
+    return payload === undefined ? [] : [payload];
+  });
+}
+
 /**
- * Move Opus to the front of every audio m-line's payload list.
+ * Move Opus to the front of every audio m-line's payload list, behind RED
+ * where the browser put RED first.
  *
- * Used where `setCodecPreferences` is unavailable. It reorders and never
- * removes: dropping `telephone-event` or CN upsets some stacks.
+ * Used where `setCodecPreferences` is unavailable, and to keep what it set:
+ * the media server sends a description back in the browser's own order, and
+ * the browser sends with the first codec of it, so RED first on the
+ * microphone's section is what asks for its voice with redundancy. It
+ * reorders and never removes: dropping `telephone-event` or CN upsets some
+ * stacks.
  */
 export function preferOpusInSdp(sdp: string | undefined | null): string {
   return editSdp(sdp, (lines) => {
@@ -237,14 +252,17 @@ export function preferOpusInSdp(sdp: string | undefined | null): string {
     for (const section of mediaSections(lines)) {
       if (section.kind !== "audio") continue;
 
-      const opus = opusPayloadTypes(lines.slice(section.start, section.end));
+      const own = lines.slice(section.start, section.end);
+      const opus = opusPayloadTypes(own);
       // m=audio <port> <proto> <pt> <pt> ...
       const [media, port, proto, ...payloads] = (lines[section.start] ?? "").split(" ");
       if (opus.length === 0 || payloads.length === 0) continue;
+      const red = redPayloadTypes(own);
+      const first = red.includes(payloads[0] ?? "") ? [...red, ...opus] : opus;
 
       const promoted = [
-        ...opus.filter((payload) => payloads.includes(payload)),
-        ...payloads.filter((payload) => !opus.includes(payload)),
+        ...first.filter((payload) => payloads.includes(payload)),
+        ...payloads.filter((payload) => !first.includes(payload)),
       ];
       const reordered = [media, port, proto, ...promoted].join(" ");
       if (reordered !== lines[section.start]) {
@@ -272,6 +290,43 @@ export function withoutHeaderExtension(sdp: string | undefined | null, uri: stri
           changed = true;
         }
       }
+    }
+    return changed;
+  });
+}
+
+/**
+ * Drop the codec named `name` (as its `a=rtpmap` names it, in any case) from
+ * every section of `kind`: its payload types leave the m-line, and their
+ * rtpmap, fmtp and rtcp-fb lines go with them. A section left with no payload
+ * type at all is left as it was, since an empty m-line fails the whole call.
+ */
+export function withoutCodec(sdp: string | undefined | null, name: string, kind: string): string {
+  const rtpmap = /^a=rtpmap:(\d+)\s+([^/\s]+)\//;
+  const wanted = name.toLowerCase();
+  return editSdp(sdp, (lines) => {
+    let changed = false;
+    for (const section of mediaSections(lines).reverse()) {
+      if (section.kind !== kind) continue;
+      const own = lines.slice(section.start, section.end);
+      const dropped = new Set(
+        own.flatMap((line) => {
+          const match = rtpmap.exec(line);
+          return match?.[2]?.toLowerCase() === wanted && match[1] !== undefined ? [match[1]] : [];
+        }),
+      );
+      if (dropped.size === 0) continue;
+      // m=<kind> <port> <proto> <pt> <pt> ...
+      const [media, port, proto, ...payloads] = (lines[section.start] ?? "").split(" ");
+      const kept = payloads.filter((payload) => !dropped.has(payload));
+      if (kept.length === 0) continue;
+      const attribute = /^a=(?:rtpmap|fmtp|rtcp-fb):(\d+)[\s]/;
+      for (let index = section.end - 1; index > section.start; index -= 1) {
+        const payload = attribute.exec(lines[index] ?? "")?.[1];
+        if (payload !== undefined && dropped.has(payload)) lines.splice(index, 1);
+      }
+      lines[section.start] = [media, port, proto, ...kept].join(" ");
+      changed = true;
     }
     return changed;
   });
@@ -365,16 +420,27 @@ export function screenVideoCodecList(
 }
 
 /**
- * Reorder a receiver's codec list so Opus is offered first.
+ * The codec list of the microphone's section: RED first where the browser
+ * has it, then Opus, then everything else.
+ *
+ * The media server answers in the browser's own order and the browser sends
+ * with the first codec of the answer, so RED first sends the voice with the
+ * previous frame repeated in every packet: a receiver fills a packet lost on
+ * the way from the one after it. An encrypted call takes RED out again
+ * (`restrictForEncryption`), since the media server cannot read RED inside a
+ * sealed payload.
  *
  * Null when the browser reports no capabilities or no Opus, so the caller can
  * fall back to reordering the m-line by hand.
  */
-export function opusFirstCodecList(
-  codecs: readonly RTCRtpCodec[] | undefined,
-): RTCRtpCodec[] | null {
+export function voiceCodecList(codecs: readonly RTCRtpCodec[] | undefined): RTCRtpCodec[] | null {
   if (!codecs) return null;
   const isOpus = ({ mimeType }: RTCRtpCodec) => /\/opus$/i.test(mimeType);
+  const isRed = ({ mimeType }: RTCRtpCodec) => /\/red$/i.test(mimeType);
   if (!codecs.some(isOpus)) return null;
-  return [...codecs.filter(isOpus), ...codecs.filter((codec) => !isOpus(codec))];
+  return [
+    ...codecs.filter(isRed),
+    ...codecs.filter(isOpus),
+    ...codecs.filter((codec) => !isOpus(codec) && !isRed(codec)),
+  ];
 }

@@ -7,8 +7,9 @@ import {
 } from "../e2ee/encryptedMedia";
 import { RecoveryWatchdog } from "./lifecycle";
 import {
-  opusFirstCodecList,
   tuneLocalDescription,
+  voiceCodecList,
+  withoutCodec,
   withoutHeaderExtension,
   type AudioSectionTuning,
   type AudioTuningPlan,
@@ -201,7 +202,7 @@ export class Negotiator {
     }
   }
 
-  /** Opus first in the codec list, then the encoder ceiling. */
+  /** RED and Opus first in the codec list (`voiceCodecList`), then the encoder ceiling. */
   tuneMicSender(link: Link): void {
     const sender = link.micSender;
     if (!sender) return;
@@ -214,7 +215,7 @@ export class Negotiator {
         typeof RTCRtpReceiver !== "undefined" && RTCRtpReceiver.getCapabilities
           ? RTCRtpReceiver.getCapabilities("audio")
           : null;
-      const ordered = opusFirstCodecList(capabilities?.codecs);
+      const ordered = voiceCodecList(capabilities?.codecs);
       if (ordered && transceiver && typeof transceiver.setCodecPreferences === "function") {
         transceiver.setCodecPreferences(ordered);
       }
@@ -241,7 +242,12 @@ export class Negotiator {
     );
     let tuned = tuneLocalDescription(description, plan);
     if (encrypted && tuned.sdp) {
-      tuned = { ...tuned, sdp: withoutHeaderExtension(tuned.sdp, AUDIO_LEVEL_EXTENSION, "audio") };
+      // Redundant audio wraps the sealed frames in RED headers the media
+      // server reads and rewrites, which it cannot do to a sealed payload:
+      // an encrypted call never negotiates it, even where the browser
+      // ignored the codec list.
+      const sdp = withoutHeaderExtension(tuned.sdp, AUDIO_LEVEL_EXTENSION, "audio");
+      tuned = { ...tuned, sdp: withoutCodec(sdp, "red", "audio") };
     }
 
     try {

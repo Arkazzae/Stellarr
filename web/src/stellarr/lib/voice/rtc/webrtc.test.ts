@@ -220,12 +220,21 @@ class FakePeerConnection {
     const lines = ["v=0", "o=- 1 2 IN IP4 127.0.0.1", "s=-", "t=0 0"];
     this.transceivers.forEach((transceiver, index) => {
       const audio = transceiver.kind === "audio";
-      lines.push(`m=${transceiver.kind} 9 UDP/TLS/RTP/SAVPF ${audio ? "111" : "96"}`);
+      // Chromium offers RED for every voice, after Opus unless the codec
+      // preferences put it first.
+      const preferred = transceiver.setCodecPreferences.mock.lastCall?.[0] as RTCRtpCodec[] | undefined;
+      const redFirst = preferred?.[0]?.mimeType.toLowerCase() === "audio/red";
+      lines.push(`m=${transceiver.kind} 9 UDP/TLS/RTP/SAVPF ${audio ? (redFirst ? "63 111" : "111 63") : "96"}`);
       lines.push(`a=mid:${transceiver.mid ?? String(index)}`);
       lines.push(`a=${transceiver.direction}`);
       if (transceiver.streamId) lines.push(`a=msid:${transceiver.streamId} track-${index}`);
       if (audio) {
-        lines.push("a=rtpmap:111 opus/48000/2", "a=fmtp:111 minptime=10;useinbandfec=1");
+        lines.push(
+          "a=rtpmap:111 opus/48000/2",
+          "a=fmtp:111 minptime=10;useinbandfec=1",
+          "a=rtpmap:63 red/48000/2",
+          "a=fmtp:63 111/111",
+        );
       } else {
         lines.push("a=rtpmap:96 VP8/90000");
       }
@@ -3100,14 +3109,18 @@ describe("audio tuning", () => {
       expect(fmtp).toContain(parameter);
     }
     expect(sdp).toContain("a=ptime:20");
+    // RED stays offered, so the media server can ask for the voice with it.
+    expect(sdp).toContain("a=rtpmap:63 red/48000/2");
+    expect(sdp).toContain("a=fmtp:63 111/111");
   });
 
-  it("puts Opus first through setCodecPreferences", async () => {
+  it("puts RED and Opus first through setCodecPreferences, so the voice goes out with redundancy", async () => {
     vi.stubGlobal("RTCRtpReceiver", {
       getCapabilities: () => ({
         codecs: [
           { mimeType: "audio/PCMU", clockRate: 8000 },
           { mimeType: "audio/opus", clockRate: 48000, channels: 2 },
+          { mimeType: "audio/red", clockRate: 48000, channels: 2 },
         ],
       }),
     });
@@ -3116,7 +3129,11 @@ describe("audio tuning", () => {
     const pc = await joined(client);
 
     const ordered = pc.transceivers[0]?.setCodecPreferences.mock.calls[0]?.[0] as RTCRtpCodec[];
-    expect(ordered.map((codec) => codec.mimeType)).toEqual(["audio/opus", "audio/PCMU"]);
+    expect(ordered.map((codec) => codec.mimeType)).toEqual(["audio/red", "audio/opus", "audio/PCMU"]);
+    // The offer keeps that order: the media server answers in it, and the
+    // browser sends with the first codec of the answer.
+    const { sdp } = payloadOf(realtime.mediaOfKind("offer")[0]);
+    expect(sdp).toMatch(/^m=audio 9 UDP\/TLS\/RTP\/SAVPF 63 111$/m);
   });
 
   it("caps the default automatic sender at its 128 kb/s ceiling", async () => {
@@ -3966,6 +3983,9 @@ describe("encrypted private calls", () => {
     expect(fmtpOf(offer, "0")).toContain("cbr=1");
     expect(fmtpOf(offer, "0")).toContain("usedtx=0");
     expect(pc.transceivers[0]?.setCodecPreferences).toHaveBeenLastCalledWith([{ mimeType: "audio/opus" }]);
+    // No redundancy: the media server would have to rewrite sealed payloads.
+    expect(offer).not.toMatch(/red\/48000/);
+    expect(offer).toMatch(/^m=audio 9 UDP\/TLS\/RTP\/SAVPF 111$/m);
 
     pc.setState("failed");
     await vi.waitFor(() => expect(FakePeerConnection.instances).toHaveLength(2));
