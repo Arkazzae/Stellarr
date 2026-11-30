@@ -9,7 +9,10 @@ cp "$(dirname "$0")/../../install.sh" "$work/install.sh"
 cd "$work"
 # Keep the published media port outside the Linux runner's ephemeral port range.
 bash install.sh --yes --dir "$work/instance" --domain localhost --media-port 19490 --public-ip 127.0.0.1 --disable-turn
-test "$(docker inspect --format '{{.Config.Image}}' stellarr)" = "ghcr.io/arkazzae/stellarr:$version"
+# A default installation follows latest, which is this release once promoted.
+grep -Fx "STELLARR_VERSION=latest" "$work/instance/.env"
+test "$(docker inspect --format '{{.Config.Image}}' stellarr)" = "ghcr.io/arkazzae/stellarr:latest"
+test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' stellarr)" = "$version"
 curl -kfsS https://localhost/health/ready >/dev/null
 volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data/stellarr"}}{{.Name}}{{end}}{{end}}' stellarr)
 test -n "$volume"

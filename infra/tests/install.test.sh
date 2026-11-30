@@ -312,7 +312,14 @@ case $name in
             echo true >"$state/container/running"
             echo stellarr >"$state/container/label.com.docker.compose.project"
             echo "$compose_project" >"$state/container/label.com.docker.compose.project.working_dir"
-            if [[ -e $state/built ]]; then echo dev; else echo "$tag"; fi >"$state/container/label.org.opencontainers.image.version"
+            # The latest image carries the version of the release it is.
+            if [[ -e $state/built ]]; then
+              echo dev
+            elif [[ $tag == latest ]]; then
+              read_file release-version latest
+            else
+              echo "$tag"
+            fi >"$state/container/label.org.opencontainers.image.version"
             ;;
         esac
         ;;
@@ -455,6 +462,13 @@ container() {
   fi
   echo "$2" >"$state/container/label.org.opencontainers.image.version"
   touch "$state/image-$2"
+}
+
+# The installation in $1 follows latest, as the installer writes it now.
+follow_latest() {
+  local env
+  env=$(sed 's/^STELLARR_VERSION=.*/STELLARR_VERSION=latest/' "$1/.env")
+  printf '%s\n' "$env" >"$1/.env"
 }
 
 # An installation the installer made earlier, of release $2, in $1.
@@ -767,7 +781,11 @@ case_fresh_install() {
   cmp -s "$fixtures/env.example" "$home/stellarr/.env.example" || fail ".env.example is not 1.4.0's."
   local env_file="$home/stellarr/.env"
   expect_line "$env_file" "$marker"
-  expect_line "$env_file" "STELLARR_VERSION=1.4.0"
+  # .env follows latest, so a later pull takes the newest stable image.
+  expect_line "$env_file" "STELLARR_VERSION=latest"
+  [[ $(assignments STELLARR_TRACK "$env_file") -eq 0 ]] || fail ".env sets STELLARR_TRACK beside latest."
+  expect_called "image inspect ghcr.io/arkazzae/stellarr:latest"
+  expect_shown "Stellarr 1.4.0 is running"
   expect_line "$env_file" "STELLARR_DOMAIN=chat.example.com"
   expect_line "$env_file" "STELLARR_PUBLIC_IP=auto"
   expect_line "$env_file" "STELLARR_LANGUAGE=pl"
@@ -795,6 +813,7 @@ case_fresh_install() {
   expect_called "https GET https://raw.githubusercontent.com/Arkazzae/Stellarr/server-v1.4.0/docker-compose.yml"
   expect_not_called "server-downloads/latest"
   expect_line "$home/stellarr/.env" "STELLARR_VERSION=1.4.0"
+  expect_called "image inspect ghcr.io/arkazzae/stellarr:1.4.0"
 }
 
 case_piped_without_terminal() {
@@ -974,6 +993,7 @@ case_found_by_label() {
   new_case found-by-label
   local dir="$case_dir/srv/stellarr" before
   installed "$dir" 1.4.0
+  follow_latest "$dir"
   container "$dir" 1.4.0
   registration '{"setupRequired":false}'
   before=$(snapshot "$dir")
@@ -1104,8 +1124,9 @@ case_update() {
   backups=("$dir"/docker-compose.yml.bak-*)
   [[ ${#backups[@]} -eq 1 && -f ${backups[0]} ]] || fail "not exactly one backup of docker-compose.yml."
   cmp -s "$fixtures/compose-1.4.0" "${backups[0]}" || fail "the backup is not the previous docker-compose.yml."
-  sed 's/^STELLARR_VERSION=1.4.0$/STELLARR_VERSION=1.5.0/' "$case_dir/env-before" >"$case_dir/env-expected"
+  sed 's/^STELLARR_VERSION=1.4.0$/STELLARR_VERSION=latest/' "$case_dir/env-before" >"$case_dir/env-expected"
   cmp -s "$case_dir/env-expected" "$dir/.env" || fail ".env changed beyond STELLARR_VERSION."
+  expect_shown "Stellarr 1.5.0 is running"
   backups=("$dir"/.env.bak-*)
   [[ ${#backups[@]} -eq 1 ]] || fail ".env has more than one backup."
   cmp -s "$case_dir/env-before" "${backups[0]}" || fail "the backup is not the previous .env."
@@ -1137,6 +1158,23 @@ case_update() {
   expect_shown "Nothing was changed."
   cmp -s "$fixtures/compose-1.4.0" "$dir/docker-compose.yml" || fail "docker-compose.yml changed."
   expect_not_called "pull"
+
+  # Following latest, the update is from the release the container runs.
+  new_case update-following-latest
+  dir="$case_dir/srv/stellarr"
+  installed "$dir" 1.4.0
+  follow_latest "$dir"
+  container "$dir" 1.4.0
+  release 1.5.0
+  cp "$dir/.env" "$case_dir/env-before"
+  answer y
+  run --dir "$dir"
+  expect_success
+  expect_shown "Update Stellarr from 1.4.0 to 1.5.0?"
+  expect_shown "Latest release is 1.5.0"
+  cmp -s "$fixtures/compose-1.5.0" "$dir/docker-compose.yml" || fail "docker-compose.yml is not 1.5.0's."
+  cmp -s "$case_dir/env-before" "$dir/.env" || fail ".env changed."
+  expect_shown "Stellarr 1.5.0 is running"
 
   # An older release is not started on newer data.
   new_case downgrade
@@ -1183,7 +1221,7 @@ case_staged_installation() {
   run STELLARR_START_TIMEOUT=1 --yes
   expect_failure
   expect_called "up -d"
-  expect_line "$dir/.env" STELLARR_VERSION=1.5.0
+  expect_line "$dir/.env" STELLARR_VERSION=latest
   expect_missing "$dir/.stellarr-install-stage"
   cmp -s "$fixtures/compose-1.5.0" "$dir/docker-compose.yml" || fail "restored old configuration after start"
 
@@ -1241,7 +1279,7 @@ case_sidecar_preparation() {
     else
       run --yes
       expect_called "compose build helper"
-      expect_line "$dir/.env" STELLARR_VERSION=1.4.0
+      expect_line "$dir/.env" STELLARR_VERSION=latest
     fi
     expect_success
     expect_called "compose pull registry"
@@ -1278,7 +1316,7 @@ case_env_compose_syntax() {
   printf "\357\273\277PASSWORD='first\nCOMPOSE_PROJECT_NAME: unrelated\nlast'\n" >"$dir/.env"
   run --yes --no-start
   expect_success
-  printf "\357\273\277%s\nSTELLARR_VERSION=1.4.0\nPASSWORD='first\nCOMPOSE_PROJECT_NAME: unrelated\nlast'\n" "$marker" >"$case_dir/expected"
+  printf "\357\273\277%s\nSTELLARR_VERSION=latest\nPASSWORD='first\nCOMPOSE_PROJECT_NAME: unrelated\nlast'\n" "$marker" >"$case_dir/expected"
   cmp -s "$case_dir/expected" "$dir/.env" || fail "did not preserve the BOM or multiline value"
 }
 
@@ -1297,9 +1335,9 @@ case_env_raw_keys() {
   cp "$dir/.env" "$case_dir/env-before"
   run --yes --dir "$dir"
   expect_success
-  sed 's/^STELLARR_VERSION=1.4.0$/STELLARR_VERSION=1.5.0/' "$case_dir/env-before" >"$case_dir/env-expected"
+  sed 's/^STELLARR_VERSION=1.4.0$/STELLARR_VERSION=latest/' "$case_dir/env-before" >"$case_dir/env-expected"
   cmp -s "$case_dir/env-expected" "$dir/.env" || fail ".env changed beyond STELLARR_VERSION."
-  expect_line "$dir/.env" "STELLARR_VERSION=1.5.0"
+  expect_line "$dir/.env" "STELLARR_VERSION=latest"
   expect_line "$dir/.env" "Logging__LogLevel__Stellarr.Api.Requests=Warning"
   expect_line "$dir/.env" "  Oidc__Providers__work__Authority=https://id.example.com/realms/work  "
   expect_called "up -d --no-build --pull never @$dir"
@@ -1313,8 +1351,8 @@ case_env_without_marker() {
   cp "$dir/.env" "$case_dir/env-before"
   run --yes --dir "$dir"
   expect_success
-  { echo "$marker"; cat "$case_dir/env-before"; } >"$case_dir/env-expected"
-  cmp -s "$case_dir/env-expected" "$dir/.env" || fail "the adopted .env is not the old one under the marker."
+  { echo "$marker"; sed 's/^STELLARR_VERSION=1.4.0$/STELLARR_VERSION=latest/' "$case_dir/env-before"; } >"$case_dir/env-expected"
+  cmp -s "$case_dir/env-expected" "$dir/.env" || fail "the adopted .env is not the old one under the marker, following latest."
   backups=("$dir"/.env.bak-*)
   cmp -s "$case_dir/env-before" "${backups[0]}" || fail "the adopted .env has no backup."
 
@@ -1350,7 +1388,7 @@ case_env_without_marker() {
   expect_success
   [[ $(head -n 1 "$dir/.env") == "$marker" ]] || fail "the marker is not the first line of .env."
   [[ $(assignments STELLARR_VERSION "$dir/.env") -eq 1 ]] || fail ".env does not set STELLARR_VERSION once."
-  expect_line "$dir/.env" "STELLARR_VERSION=1.4.0"
+  expect_line "$dir/.env" "STELLARR_VERSION=latest"
 }
 
 # A Compose variable in a .env the installer wrote stops the run as well,
@@ -1406,7 +1444,7 @@ case_env_odd_values() {
   installed "$dir" 1.4.0
   container "$dir" 1.4.0
   printf '%s\r\n' "$marker" "STELLARR_DOMAIN=\`touch backtick\`.example.com" "STELLARR_PUBLIC_IP=\$(touch substituted)" \
-    'STELLARR_GIPHY_API_KEY="a b ; touch semicolon"' 'STELLARR_VERSION=1.4.0' >"$dir/.env"
+    'STELLARR_GIPHY_API_KEY="a b ; touch semicolon"' 'STELLARR_VERSION=latest' >"$dir/.env"
   printf 'STELLARR_LANGUAGE=en' >>"$dir/.env"
   cp "$dir/.env" "$case_dir/env-before"
   run --yes

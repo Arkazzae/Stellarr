@@ -1165,7 +1165,8 @@ impl Run {
             String::new()
         };
         let mut retained_newer = false;
-        self.target_tag = if requested.is_empty() || requested == "latest" {
+        let follows_latest = requested.is_empty() || requested == "latest";
+        self.target_tag = if follows_latest {
             self.target_track = requested.clone();
             let latest = self.resolve_track("latest")?;
             if requested.is_empty() && version_older(&latest, &existing_tag) {
@@ -1206,9 +1207,16 @@ impl Run {
         }
 
         self.target_version = self.target_tag.clone();
+        // Following latest, .env keeps the moving tag, so a later pull takes
+        // the newest stable image. The checks above and the Compose files go
+        // by the release it resolves to now.
+        if follows_latest && !retained_newer {
+            self.target_tag = "latest".into();
+            self.target_track = String::new();
+        }
         self.target_image = format!("{IMAGE}:{}", self.target_tag);
         self.files_ref = if self.o.reference.is_empty() {
-            format!("server-v{}", self.target_tag)
+            format!("server-v{}", self.target_version)
         } else {
             self.ui.ok(
                 &format!(
@@ -1222,10 +1230,7 @@ impl Run {
         if retained_newer {
             return Ok(());
         }
-        if self.owns_container
-            && self.container.version == self.target_version
-            && requested.is_empty()
-        {
+        if self.owns_container && self.container.version == self.target_version && follows_latest {
             self.ui.ok(
                 &format!(
                     "Stellarr {} in {} is the latest release",
@@ -1234,7 +1239,7 @@ impl Run {
                 ),
                 NONE,
             );
-        } else if requested.is_empty() {
+        } else if follows_latest {
             self.ui
                 .ok(&format!("Latest release is {}", self.target_version), NONE);
         } else if self.target_track.is_empty() {
@@ -2089,14 +2094,14 @@ impl Run {
         }
         let check = format!(
             "Check that this machine reaches ghcr.io and that {} is a release:",
-            self.target_tag
+            self.target_version
         );
         self.ui.text(
             Fd::Err,
             &[
                 "",
                 &check,
-                &format!("{SERVER_DOWNLOADS}/{}", self.target_tag),
+                &format!("{SERVER_DOWNLOADS}/{}", self.target_version),
             ],
         );
         Err(Stop(1))

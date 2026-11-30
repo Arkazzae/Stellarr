@@ -27,7 +27,7 @@ docker compose up -d
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
 | `STELLARR_VERSION` | image tag | `latest` | Tag of `ghcr.io/arkazzae/stellarr` pulled by Compose (`1.2.3` to pin a release, `1.2` to track a series). |
-| `STELLARR_TRACK` | release track | empty | Recorded by `install.sh` when tracking `latest` or a minor series while `STELLARR_VERSION` pins the resolved version. |
+| `STELLARR_TRACK` | release track | empty | Recorded by `install.sh` when it follows a stable series such as `1.2` while `STELLARR_VERSION` pins the resolved version. When it follows `latest`, the installer writes `latest` to `STELLARR_VERSION` and no track. |
 | `STELLARR_IMAGE` | image reference | empty | Overrides the full image reference (`stellarr-local:dev` when running `install.sh --build`). |
 
 ## Address and TLS

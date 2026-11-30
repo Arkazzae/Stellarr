@@ -29,7 +29,7 @@ Allow disk space for a one-time SQLite rebuild. Keep a separate copy of `/data/s
 
 ### Option A: Installer-managed instances (`install.sh`)
 
-Re-run the installer to update `docker-compose.yml` and `STELLARR_VERSION` while preserving your `.env` customizations:
+Re-run the installer to update `docker-compose.yml` to the new release while preserving your `.env` customizations:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh | bash
@@ -39,7 +39,7 @@ The installer finds the installation Docker is running. If it picks another dire
 
 `install.sh` runs the published installer after checking its SHA-256 sum. With a signed-in GitHub CLI it verifies the GitHub release attestation as well; without one it prints a warning and continues. To run the installer from source instead, use `cargo run --locked --manifest-path init/installer/Cargo.toml -- --dir /path/to/your/installation`.
 
-Pass `--version 1.2.3` (with `--yes` for unattended scripts) to pin an exact version. Avoid `--force` unless you intentionally want `.env` backed up and regenerated from defaults.
+An installation that follows `latest` keeps `STELLARR_VERSION=latest`. A plain `docker compose pull` and `docker compose up -d` also update it, but leave `docker-compose.yml` as it was, so prefer the installer for releases that change it. Pass `--version 1.2.3` (with `--yes` for unattended scripts) to pin an exact version. Avoid `--force` unless you intentionally want `.env` backed up and regenerated from defaults.
 
 ### Option B: Manual Docker Compose
 
@@ -77,9 +77,11 @@ To roll back to a pre-upgrade volume tarball (discarding writes made after the s
 docker compose down
 docker run --rm -v stellarr_stellarr_data:/data -v "$PWD":/backup alpine \
   sh -c "find /data -mindepth 1 -delete && tar xzf /backup/stellarr-data-YYYY-MM-DD.tar.gz -C /data"
-# Set STELLARR_VERSION back to the previous tag in .env, then start:
+# Set STELLARR_VERSION in .env to the release the backup was taken on, then start:
 docker compose up -d
 ```
+
+An installation that follows `latest` has no earlier version in `.env` or its backups. Use the version you recorded in step 1 before the backup, or the one the installer named when it asked to update.
 
 | Recovery method | Active sessions & trusted devices | When to use |
 | --- | --- | --- |

@@ -528,7 +528,8 @@ Settings, kept in .env (a terminal asks for the first three):
 
 Release:
   --version TAG        Run a release such as 1.4.0, or follow latest or a
-                       stable series such as 1.4 (default: the latest release)
+                       stable series such as 1.4 (default: latest, which .env
+                       keeps, so a later pull takes the newest stable image)
   --ref REF            Git tag or branch for Compose and settings files
                        (default: the selected release's Git tag)
   --build              Build the image from this checkout instead of pulling
