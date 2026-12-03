@@ -1112,6 +1112,71 @@ async fn a_retried_reply_after_the_instance_restarted_yields_the_first_message_i
 }
 
 #[tokio::test]
+async fn a_retry_of_an_answered_reply_after_the_invoker_lost_sendmessages_or_viewchannel_is_access_revoked_and_posts_nothing() {
+    let s = Scene::with(&[MANY]).await;
+    let mut p = s.play().await;
+    let sent = s.roll(&p, &s.ada, &s.games, "r1").await;
+    let seen = s.roll(&p, &s.ben, &s.games, "r2").await;
+    message_of(&reply(&mut p.bot, &sent, "2d6 → 8").await);
+    message_of(&reply(&mut p.bot, &seen, "2d6 → 9").await);
+    assert_eq!(s.bot_messages(&s.games), 2);
+
+    override_for(&s.server, &s.orbit, &s.games, &s.ada, 0, SEND_MESSAGES);
+    assert_eq!(error_of(&reply(&mut p.bot, &sent, "2d6 → 8").await), "access_revoked");
+    override_for(&s.server, &s.orbit, &s.games, &s.ben, 0, VIEW_CHANNEL);
+    assert_eq!(error_of(&reply(&mut p.bot, &seen, "2d6 → 9").await), "access_revoked");
+
+    assert_eq!(s.bot_messages(&s.games), 2, "no second message");
+    assert_eq!((s.row(&sent).state, s.row(&seen).state), (1, 1), "the rows stay answered");
+}
+
+#[tokio::test]
+async fn a_retry_of_an_answered_reply_after_the_invokers_account_was_disabled_is_access_revoked_and_posts_nothing() {
+    let s = Scene::new().await;
+    let mut p = s.play().await;
+    let interaction = s.roll(&p, &s.ada, &s.games, "r1").await;
+    message_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await);
+
+    s.server.database().execute("UPDATE \"Users\" SET \"IsDisabled\" = 1 WHERE \"Id\" = ?1", [id(&s.ada.id)]).unwrap();
+
+    assert_eq!(error_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await), "access_revoked");
+    assert_eq!(s.bot_messages(&s.games), 1, "no second message");
+    assert_eq!(s.row(&interaction).state, 1);
+}
+
+#[tokio::test]
+async fn a_retry_of_an_answered_reply_after_the_invoker_left_the_server_is_access_revoked_and_posts_nothing() {
+    let s = Scene::new().await;
+    let mut p = s.play().await;
+    let interaction = s.roll(&p, &s.ada, &s.games, "r1").await;
+    message_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await);
+
+    s.server.database().execute("DELETE FROM \"ServerMembers\" WHERE \"UserId\" = ?1", [id(&s.ada.id)]).unwrap();
+
+    assert_eq!(error_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await), "access_revoked");
+    assert_eq!(s.bot_messages(&s.games), 1, "no second message");
+    assert_eq!(s.row(&interaction).state, 1);
+}
+
+#[tokio::test]
+async fn a_retry_of_an_answered_reply_after_an_unrelated_members_role_changed_still_yields_the_first_message_id() {
+    let s = Scene::new().await;
+    let mut p = s.play().await;
+    let interaction = s.roll(&p, &s.ada, &s.games, "r1").await;
+    let first = message_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await);
+
+    let other = make_role(&s.server, &s.orbit, 0);
+    assign(&s.server, &s.orbit, &s.ben, other);
+    s.server
+        .database()
+        .execute("UPDATE \"ServerRoles\" SET \"Permissions\" = ?2 WHERE \"Id\" = ?1", params![other, SEND_MESSAGES | MANAGE_MESSAGES])
+        .unwrap();
+
+    assert_eq!(message_of(&reply(&mut p.bot, &interaction, "2d6 → 8").await), first);
+    assert_eq!(s.bot_messages(&s.games), 1);
+}
+
+#[tokio::test]
 async fn a_decline_after_a_change_that_concerns_the_interaction_ends_it_invalid_not_declined() {
     let s = Scene::new().await;
     let mut p = s.play().await;
