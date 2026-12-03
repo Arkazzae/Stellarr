@@ -7,7 +7,10 @@
 # to /hubs/bots with its token and reads `ready`, makes a full backup, restores
 # it with the operator's tool and a restart, signs in again, and runs `stellarr
 # status`. The webhook and bot legs go through the bundled nginx over HTTPS, as
-# a worker on the public address would.
+# a worker on the public address would. A sibling container on the instance's
+# Docker network then opens /hubs/bots over plain HTTP, which nginx serves to a
+# private peer, and is redirected everywhere else; a peer outside the private
+# ranges, and a peer listed as a trusted proxy, are redirected there too.
 # A message written after the backup must be gone after the restore, so that a
 # restore that did nothing fails.
 #
@@ -36,6 +39,8 @@ name="${STELLARR_SMOKE_NAME:-stellarr-smoke}"
 port="${STELLARR_SMOKE_PORT:-8444}"
 read -r -a limits <<<"${STELLARR_SMOKE_LIMITS:-}"
 volume="$name-data"
+network="$name-net"
+public_network="$name-public"
 base="https://localhost:$port"
 work="$(mktemp -d "${TMPDIR:-/tmp}/stellarr-smoke.XXXXXX")"
 jar="$work/cookies"
@@ -53,6 +58,7 @@ cleanup() {
   else
     docker rm -f "$name" >/dev/null 2>&1 || true
     docker volume rm "$volume" >/dev/null 2>&1 || true
+    docker network rm "$network" "$public_network" >/dev/null 2>&1 || true
     rm -rf "$work"
   fi
   exit "$status"
@@ -264,12 +270,74 @@ while time.time() < deadline:
 print("OPEN", flush=True)
 '
 
-step="starting $image as $name on port $port"
+# A request from a sibling container, as a bot worker deployed beside the
+# instance makes it: plain HTTP to the instance's name on port 80, from the
+# image itself (bash's /dev/tcp, no curl or python in it). With a token it asks
+# for the upgrade to stellarr.bot.v1; without one it is a plain request that
+# closes the connection. Prints what the instance answered, text only, for
+# three seconds at most.
+#   sibling NETWORK PATH [TOKEN [HEADER [METHOD]]]
+plain_script='
+path=$1 token=$2 extra=$3 method=${4:-GET}
+exec 3<>"/dev/tcp/'"$name"'/80"
+request="$method $path HTTP/1.1\r\nHost: '"$name"'\r\n"
+if [ -n "$token" ]; then
+  request+="Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+  request+="Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: stellarr.bot.v1\r\n"
+  request+="Authorization: Bearer $token\r\n"
+else
+  request+="Connection: close\r\n"
+fi
+[ -z "$extra" ] || request+="$extra\r\n"
+printf "%b\r\n" "$request" >&3
+timeout 3 cat <&3 | LC_ALL=C tr -c "[:print:]\r\n" "."
+true'
+
+sibling() {
+  local network=$1 arguments=()
+  shift
+  # A Python that writes CRLF (on Windows) leaves a CR on a value read with field.
+  for argument in "$@"; do arguments+=("${argument//$'\r'/}"); done
+  set -- "${arguments[@]}"
+  # MSYS_NO_PATHCONV: Git Bash on Windows would rewrite /hubs/bots as a file path.
+  MSYS_NO_PATHCONV=1 docker run --rm --network "$network" --entrypoint bash "$image" -c "$plain_script" sibling "$@"
+}
+
+# The sibling's request must be answered with a 308 to https.
+expect_plain_redirect() {
+  local reply
+  reply=$(sibling "$@") || fail "A sibling could not run: $reply"
+  head -n 1 <<<"$reply" | grep -q ' 308 ' || fail "Plain $2 from a sibling was not redirected: $(head -c 300 <<<"$reply")"
+  grep -qi '^location: https://' <<<"$reply" || fail "The redirect for plain $2 has no https location: $(head -c 300 <<<"$reply")"
+}
+
+# The sibling's upgrade must be taken: 101, stellarr.bot.v1 selected, and the
+# first frame is `ready`.
+expect_plain_gateway() {
+  local reply
+  reply=$(sibling "$@") || fail "A sibling could not run: $reply"
+  head -n 1 <<<"$reply" | grep -q ' 101 ' || fail "Plain /hubs/bots from a sibling was not upgraded: $(head -c 300 <<<"$reply")"
+  grep -qi '^sec-websocket-protocol: stellarr.bot.v1' <<<"$reply" || fail "The gateway did not select stellarr.bot.v1: $(head -c 300 <<<"$reply")"
+  grep -q '"type":"ready"' <<<"$reply" || fail "The gateway sent no ready frame to the sibling: $(tail -c 300 <<<"$reply")"
+}
+
+# Starts the instance; the arguments are more docker run options.
+start_instance() {
+  docker run -d --name "$name" -v "$volume:/data/stellarr" --network "$network" \
+    -e STELLARR_DOMAIN=localhost -e "STELLARR_HTTPS_PORT=$port" \
+    --health-interval 5s ${limits[@]+"${limits[@]}"} -p "127.0.0.1:$port:443" "$@" "$image" >/dev/null
+}
+
+step="starting $image as $name on port $port, on the network $network"
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker volume rm "$volume" >/dev/null 2>&1 || true
-docker run -d --name "$name" -v "$volume:/data/stellarr" \
-  -e STELLARR_DOMAIN=localhost -e "STELLARR_HTTPS_PORT=$port" \
-  --health-interval 5s ${limits[@]+"${limits[@]}"} -p "127.0.0.1:$port:443" "$image" >/dev/null
+docker network rm "$network" "$public_network" >/dev/null 2>&1 || true
+docker network create "$network" >/dev/null
+# 198.51.100.0/24 (TEST-NET-2) is not a private range: a peer in it is an
+# outside address as far as the instance can tell.
+docker network create --subnet 198.51.100.0/24 "$public_network" >/dev/null
+start_instance
+docker network connect "$public_network" "$name"
 before=''
 step="waiting for the container to be healthy"
 wait_healthy "$before"
@@ -384,6 +452,40 @@ python3 -I -c "$bot_script" "$port" "$bot_token" >"$work/bot" 2>"$work/bot-error
 grep -q READY "$work/bot" || fail "The gateway sent no ready frame."
 grep -q OPEN "$work/bot" || fail "The bot's socket did not stay open."
 
+# A worker deployed beside the instance connects with instance "http://NAME"
+# and allowPlaintext: plain port 80, from a private address on the network.
+# Only the bot gateway is served that way; everything else is redirected.
+step="opening /hubs/bots over plain HTTP from a sibling container"
+expect_plain_gateway "$network" /hubs/bots "$bot_token"
+
+step="plain HTTP from a sibling container is redirected everywhere else"
+expect_plain_redirect "$network" /hubs/app "$bot_token"
+expect_plain_redirect "$network" /hubs/bots/x "$bot_token"
+expect_plain_redirect "$network" /hubs/botsx "$bot_token"
+expect_plain_redirect "$network" '/hubs/bots?x=1' "$bot_token"
+expect_plain_redirect "$network" /hubs/bots/ "$bot_token"
+expect_plain_redirect "$network" "$hook_path" '' '' POST
+expect_plain_redirect "$network" /
+
+step="plain HTTP from an address that is not private is redirected, even for /hubs/bots"
+expect_plain_redirect "$public_network" /hubs/bots "$bot_token"
+
+# A peer listed in STELLARR_TRUSTED_PROXIES is a proxy, not a worker: the
+# same instance and data, started again with the network's subnet listed,
+# redirects a plain /hubs/bots unless the peer says it forwards HTTPS. The
+# instance keeps that setting for the steps below.
+step="restarting with the network's subnet as a trusted proxy"
+subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network")
+[[ -n $subnet ]] || fail "The network $network has no subnet."
+docker stop -t 75 "$name" >/dev/null
+docker rm "$name" >/dev/null
+before=''
+start_instance -e "STELLARR_TRUSTED_PROXIES=$subnet"
+wait_healthy "$before"
+step="a trusted proxy's plain /hubs/bots is redirected, unless it forwards https"
+expect_plain_redirect "$network" /hubs/bots "$bot_token"
+expect_plain_gateway "$network" /hubs/bots "$bot_token" 'X-Forwarded-Proto: https'
+
 step="the first connection paired the bot"
 expect_status 200 GET /api/cockpit/bots
 python3 -I -c '
@@ -449,4 +551,4 @@ docker exec "$name" sh -c '
 echo "=== END MEMORY ==="
 
 step=''
-echo "PASS: the image founded an owner, carried a message over the hub, kept a file, took a webhook and a bot worker through nginx, and came back from a backup."
+echo "PASS: the image founded an owner, carried a message over the hub, kept a file, took a webhook and a bot worker through nginx, served the bot gateway over plain HTTP to a sibling container only, and came back from a backup."
