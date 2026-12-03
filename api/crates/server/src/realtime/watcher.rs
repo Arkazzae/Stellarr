@@ -191,7 +191,17 @@ impl Monitor {
         } else {
             apply_access(state, changes).await?;
         }
+        let advanced = cursor != self.cursor;
         self.cursor = cursor;
+        if advanced {
+            // Bot interactions that these rows made invalid end now, and their
+            // callers are told, so that a revoked one is never a timeout. The
+            // reply's commit and the expiry worker settle them as well when
+            // nobody is connected, so a failure here is only logged.
+            if let Err(error) = crate::bots::endings::end_invalidated(state).await {
+                tracing::warn!(target: "Stellarr.Api.Realtime", %error, "Could not end invalidated bot interactions");
+            }
+        }
         Ok(())
     }
 
