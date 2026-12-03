@@ -31,6 +31,7 @@ stellarr-storage = { path = "../storage" }
 stellarr-timezone = { path = "../timezone" }
 stellarr-unicode = { path = "../unicode" }
 stellarr-webauthn = { path = "../webauthn" }
+stellarr-websocket = { path = "../websocket" }
 aws-lc-rs = { workspace = true }
 axum = { workspace = true, features = ["tokio", "http1", "matched-path", "query"] }
 bytes = { workspace = true }
@@ -50,7 +51,6 @@ semver = "1.0.28"
 workspace = true
 
 [dev-dependencies]
-stellarr-websocket = { path = "../websocket" }
 http = { workspace = true }
 # The unit tests of the permission rules count the statements a check runs.
 rusqlite = { workspace = true, features = ["trace"] }

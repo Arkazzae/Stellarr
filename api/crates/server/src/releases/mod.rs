@@ -18,7 +18,7 @@
 //! session starts with.
 
 mod catalogue;
-mod discovery;
+pub(crate) mod discovery;
 mod manifest;
 mod moment;
 mod version;
