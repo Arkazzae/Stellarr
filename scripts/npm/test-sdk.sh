@@ -15,3 +15,7 @@ node -e 'require("node:fs").writeFileSync("activity/icon.png",Buffer.from("iVBOR
 node_modules/.bin/stellarr validate --dir activity
 node_modules/.bin/stellarr pack --dir activity --out release
 test -s release/stellarr-release.json
+mkdir bot
+printf '%s\n' '{"protocol":1,"id":"dice","version":"1.0.0","name":"Dice","description":"Roll dice in a selected channel.","author":{"name":"Dice Club","url":"https://dice.example"},"permissions":["commands.respond"],"commands":[{"name":"rzut","description":"Roll dice, for example 2d6.","options":[{"name":"dice","description":"Dice expression","type":"string","required":true}]}]}' > bot/stellarr.bot.json
+test "$(node_modules/.bin/stellarr bot validate bot/stellarr.bot.json)" = "dice 1.0.0 · 1 command"
+node --input-type=module -e 'import {connectBot, decline} from "@stellarr/sdk/bots"; if (typeof connectBot !== "function" || typeof decline !== "function") process.exit(1)'
