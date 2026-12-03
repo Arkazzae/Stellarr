@@ -216,7 +216,26 @@ The address must be `https://` or `wss://`. The SDK accepts `http://` or `ws://`
 
 Two things to know before you use it:
 
-- The container Nginx that ships with Stellarr answers plain HTTP on its own port 80 with a redirect to HTTPS, unless the request comes from a trusted proxy that says it was HTTPS (see [Reverse proxy and TLS](../install/reverse-proxy-and-tls.md#run-behind-a-reverse-proxy)). The SDK refuses every redirect, so it cannot use that port. Use the instance's public `https://` address, even from a container on the same host, or point the worker at a proxy of yours that speaks plain HTTP and forwards as that page describes.
+- The container Nginx that ships with Stellarr serves `/hubs/bots`, and nothing else, over plain HTTP on its own port 80 to a peer on a loopback or private address that is not listed in `STELLARR_TRUSTED_PROXIES`. Every other path, and every other peer, still gets a redirect to HTTPS, which the SDK refuses. A worker in a container on the same Docker network as the instance can therefore use the instance's container name. With the default Compose file the container is `stellarr` and the network is `stellarr_default`:
+
+  ```yaml
+  services:
+    dice:
+      build: ./dice
+      restart: on-failure
+      environment:
+        STELLARR_URL: http://stellarr
+        ALLOW_PLAINTEXT: "true"
+        STELLARR_BOT_TOKEN: ${DICE_BOT_TOKEN}
+      networks: [stellarr]
+
+  networks:
+    stellarr:
+      name: stellarr_default
+      external: true
+  ```
+
+  A host listed in `STELLARR_TRUSTED_PROXIES` is treated as a proxy, not as a worker, and gets the redirect unless it sends `X-Forwarded-Proto: https`. Do not publish the plain port beyond the host: behind Docker's userland proxy, rootless Docker or Docker Desktop, an outside client of a published port can appear as a private address, so the default Compose file publishes it on the host's loopback only. Without this setup, use the instance's public `https://` address, even from a container on the same host, or point the worker at a proxy of yours that speaks plain HTTP and forwards as the [reverse proxy page](../install/reverse-proxy-and-tls.md#run-behind-a-reverse-proxy) describes.
 - In the [split Compose deployment](https://github.com/Arkazzae/Stellarr/tree/main/deploy/services) the `api` service listens on port 5000 inside the Compose network without a published port. A worker on that network could use `http://api:5000` with `allowPlaintext: true`. Do not publish that port to reach it from elsewhere.
 
 ## `connectBot`
