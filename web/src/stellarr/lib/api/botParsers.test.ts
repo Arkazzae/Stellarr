@@ -88,6 +88,13 @@ describe("a bot of the catalog as the server writes it", () => {
     });
   });
 
+  it("reads whether the instance's owner has the bot enabled, and reads a missing field as enabled", () => {
+    expect(parseBotEntry({ app: app({ enabled: false }), installation: installation() }, "entry").app.enabled).toBe(false);
+    expect(parseBotEntry({ app: app({ enabled: true }), installation: null }, "entry").app.enabled).toBe(true);
+    expect(parseBotEntry({ app: app(), installation: null }, "entry").app.enabled).toBe(true);
+    expect(() => parseBotEntry({ app: app({ enabled: "no" }), installation: null }, "entry")).toThrow(ApiError);
+  });
+
   it("refuses an entry with no app, a command with a type it does not know, or an app with no online flag", () => {
     expect(() => parseBotEntry({ installation: null }, "entry")).toThrow(ApiError);
     const odd = app({ commands: [{ name: "x", description: "y", options: [{ name: "n", description: "d", type: "float", required: false }] }] });

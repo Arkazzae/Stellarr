@@ -138,7 +138,11 @@ export function parseCommandsChanged(value: unknown): { serverId: string } | nul
     : null;
 }
 
-/** The causes a 429's problem may name in its `code`; the contract does not say, so these are the readable ones. */
+/**
+ * The causes a 429's problem names in its `code` (Appendix C.2): `slow_mode`,
+ * `rate_limited`, `pending_limit` and `bot_saturated`. The hyphenated and short
+ * spellings are kept for an instance that writes them so.
+ */
 const WAIT_CAUSES: Readonly<Record<string, BotWaitCause>> = {
   "slow-mode": "slow-mode",
   slow_mode: "slow-mode",
@@ -148,6 +152,9 @@ const WAIT_CAUSES: Readonly<Record<string, BotWaitCause>> = {
   pending: "pending",
   pending_limit: "pending",
   "pending-limit": "pending",
+  saturated: "saturated",
+  bot_saturated: "saturated",
+  "bot-saturated": "saturated",
 };
 
 /** `Retry-After` in whole seconds; null when it is absent or is not a number of seconds. */

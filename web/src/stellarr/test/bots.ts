@@ -20,6 +20,7 @@ export function botApp(overrides: Partial<BotApp> = {}): BotApp {
     operator: DICE_CLUB,
     version: "1.0.0",
     online: true,
+    enabled: true,
     commands: [
       {
         name: "roll",

@@ -68,6 +68,12 @@ export interface BotApp {
   operator: BotParty;
   version: string;
   online: boolean;
+  /**
+   * Whether the instance's owner has the bot enabled. A disabled bot is listed
+   * only where it is installed, and its commands are unavailable there until it
+   * is enabled again.
+   */
+  enabled: boolean;
   commands: ManifestCommand[];
 }
 

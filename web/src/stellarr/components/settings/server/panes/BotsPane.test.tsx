@@ -87,6 +87,20 @@ describe("the bots pane: the catalog", () => {
     expect(screen.getByText(new RegExp(t("srv.bots.offline")))).toBeVisible();
   });
 
+  it("says in the list that an installed bot the instance's owner turned off is turned off, not offline", () => {
+    renderWithConfirm(<BotsPane {...props({ entries: [installedBot({}, { enabled: false, online: false })] })} />);
+
+    expect(screen.getByText(new RegExp(t("srv.bots.disabled")))).toBeVisible();
+    expect(screen.queryByText(new RegExp(t("srv.bots.offline")))).toBeNull();
+  });
+
+  it("still says offline for an enabled bot that is installed and has no worker", () => {
+    renderWithConfirm(<BotsPane {...props({ entries: [installedBot({}, { enabled: true, online: false })] })} />);
+
+    expect(screen.getByText(new RegExp(t("srv.bots.offline")))).toBeVisible();
+    expect(screen.queryByText(new RegExp(t("srv.bots.disabled")))).toBeNull();
+  });
+
   it.each([
     ["active", "srv.bots.state.active"],
     ["needs-channel", "srv.bots.state.needsChannel"],
@@ -224,6 +238,21 @@ describe("the bots pane: an installed bot", () => {
     await user.click(screen.getByRole("button", { name: t("srv.bots.manageLabel", { name: NAME }) }));
     return { user, p };
   }
+
+  it("explains that a bot the instance's owner turned off has no commands until it is turned on again", async () => {
+    await openManage(installedBot({}, { enabled: false, online: false }));
+
+    expect(screen.getByText(t("srv.bots.explain.disabled"))).toBeVisible();
+    expect(screen.getByText(t("srv.bots.disabled"))).toBeVisible();
+    expect(screen.queryByText(t("srv.bots.offline"))).toBeNull();
+  });
+
+  it("does not explain a disabled bot for one that is enabled", async () => {
+    await openManage(installedBot({}, { enabled: true, online: false }));
+
+    expect(screen.queryByText(t("srv.bots.explain.disabled"))).toBeNull();
+    expect(screen.getByText(t("srv.bots.offline"))).toBeVisible();
+  });
 
   it("shows the channels it answers in ticked, and the revision and operator that were accepted", async () => {
     await openManage();

@@ -1,5 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
-import type { BotChange, BotChangeWhat, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
+import type { BotApp, BotChange, BotChangeWhat, BotInstallation, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
  * Text that a manifest's author wrote is drawn inside a run isolated for
@@ -30,6 +30,17 @@ export const STATE_LABEL: Readonly<Record<BotInstallationState, MessageKey>> = {
   "awaiting-revision": "srv.bots.state.awaitingRevision",
   "awaiting-operator": "srv.bots.state.awaitingOperator",
 };
+
+/**
+ * What the list and the manage view say of a bot's connection: a bot the
+ * instance's owner turned off is not "offline", it is off until they turn it on.
+ * One that is not installed is not offered when it is disabled, so only an
+ * installed one reads this way.
+ */
+export function connection(app: BotApp, installation: BotInstallation | null, t: Translator): string {
+  if (installation !== null && !app.enabled) return t("srv.bots.disabled");
+  return app.online ? t("srv.bots.online") : t("srv.bots.offline");
+}
 
 const OPTION_TYPE: Readonly<Record<ManifestOptionType, MessageKey>> = {
   string: "srv.bots.type.string",

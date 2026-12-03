@@ -75,8 +75,8 @@ export interface InteractionResult {
   reason: string | null;
 }
 
-/** Which of the three 429s it was, when the instance says; otherwise `unknown`. */
-export type BotWaitCause = "slow-mode" | "rate" | "pending" | "unknown";
+/** Which of the four 429s it was, when the instance says; otherwise `unknown`. */
+export type BotWaitCause = "slow-mode" | "rate" | "pending" | "saturated" | "unknown";
 
 export type BotRefusal =
   /** 503 `bot_unavailable`: nothing was stored and the command stays where it is. */

@@ -200,6 +200,11 @@ describe("a refused invocation", () => {
       cause: "pending",
       seconds: 10,
     });
+    expect(await refusal(problem(429, { code: "bot_saturated" }, { "Retry-After": "12" }))).toEqual({
+      reason: "wait",
+      cause: "saturated",
+      seconds: 12,
+    });
   });
 
   it("is an unknown kind of wait when the 429 names none, and has no wait when it gives none", async () => {
@@ -230,7 +235,7 @@ describe("a refused invocation", () => {
   });
 
   it("names a request id reused for another command as a 409, and a missing thing as a 404", async () => {
-    expect(await refusal(problem(409, { code: "request-reused" }))).toEqual({ reason: "reused" });
+    expect(await refusal(problem(409, { code: "request_reused" }))).toEqual({ reason: "reused" });
     expect(await refusal(problem(409, {}))).toEqual({ reason: "reused" });
     expect(await refusal(problem(404, {}))).toEqual({ reason: "gone" });
   });
