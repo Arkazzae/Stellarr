@@ -30,7 +30,7 @@ function kindOf(action: string | undefined): Kind | null {
   if (action.startsWith("invite.")) return "invites";
   if (action.startsWith("emoji.")) return "emoji";
   if (action.startsWith("sound")) return "soundboard";
-  if (action.startsWith("webhook.")) return "integrations";
+  if (action.startsWith("webhook.") || action.startsWith("bot.")) return "integrations";
   if (action.startsWith("server.")) return "server";
   return null;
 }
@@ -77,6 +77,11 @@ function sentenceKey(entry: AuditEntry): MessageKey | null {
     case "webhook.update": return "srv.audit.a.webhook.update";
     case "webhook.rotate": return "srv.audit.a.webhook.rotate";
     case "webhook.delete": return "srv.audit.a.webhook.delete";
+    case "bot.install": return "srv.audit.a.bot.install";
+    case "bot.channels": return "srv.audit.a.bot.channels";
+    case "bot.accept": return "srv.audit.a.bot.accept";
+    case "bot.operator": return "srv.audit.a.bot.operator";
+    case "bot.uninstall": return "srv.audit.a.bot.uninstall";
     default: return null;
   }
 }
@@ -103,6 +108,9 @@ const FIELD_LABEL: Record<string, MessageKey> = {
   rateLimited: "srv.audit.f.rateLimited",
   glyph: "srv.audit.f.glyph",
   trim: "srv.audit.f.trim",
+  channels: "srv.audit.f.channels",
+  version: "srv.audit.f.version",
+  operator: "srv.audit.f.operator",
 };
 
 const fieldLabel = (t: Translator, field: string) =>

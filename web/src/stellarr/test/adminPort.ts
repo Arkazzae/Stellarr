@@ -16,6 +16,7 @@ export const ALL_SUPPORTED: AdminSupport = {
   moderation: true,
   sections: true,
   webhooks: true,
+  bots: true,
 };
 
 export const NONE_SUPPORTED: AdminSupport = Object.fromEntries(

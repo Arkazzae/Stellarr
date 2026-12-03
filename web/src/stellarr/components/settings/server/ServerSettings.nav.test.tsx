@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
+import { polishAsRead as polish } from "@/test/translators";
 
 import { ServerSettings, type ServerSettingsProps } from "./ServerSettings";
 
@@ -282,6 +283,68 @@ describe("the Integrations group", () => {
     unmount();
 
     render(dialog(props({ initialPane: "webhooks" })));
+    expect(screen.getByRole("heading", { level: 2, name: "Przegląd" })).toBeVisible();
+  });
+});
+
+describe("the Bots pane in the Integrations group", () => {
+  const bots: NonNullable<ServerSettingsProps["bots"]> = {
+    entries: [],
+    failed: false,
+    channels: [{ id: "c1", name: "general" }],
+    onShow: vi.fn(),
+    onInstall: vi.fn(),
+    onChannels: vi.fn(),
+    onAccept: vi.fn(),
+    onUninstall: vi.fn(),
+  };
+
+  it("is not offered to anyone the dialog does not give it to", () => {
+    render(dialog(props()));
+
+    expect(screen.queryByRole("button", { name: polish("srv.nav.bots") })).toBeNull();
+  });
+
+  it("follows Webhooks in the group when it is given, and the group is there for it alone", () => {
+    render(dialog(props({ bots })));
+
+    const nav = screen.getByRole("navigation", { name: "Sekcje ustawień" });
+    expect(Array.from(nav.children, (child) => child.textContent).slice(-3)).toEqual([
+      "Dziennik zdarzeń",
+      polish("srv.group.integrations"),
+      polish("srv.nav.bots"),
+    ]);
+  });
+
+  it("is listed after Webhooks when both are given", () => {
+    render(dialog(props({ bots, webhooks: { list: null, failed: false, channels: [], onShow: vi.fn(), onCreate: vi.fn(), onRename: vi.fn(), onRotate: vi.fn(), onDelete: vi.fn() } })));
+
+    const nav = screen.getByRole("navigation", { name: "Sekcje ustawień" });
+    expect(Array.from(nav.children, (child) => child.textContent).slice(-3)).toEqual([
+      polish("srv.group.integrations"),
+      polish("srv.nav.webhooks"),
+      polish("srv.nav.bots"),
+    ]);
+  });
+
+  it("opens the pane with its title and detail line, and reads the list once", async () => {
+    const user = userEvent.setup();
+    const onShow = vi.fn();
+    render(dialog(props({ bots: { ...bots, onShow } })));
+
+    await user.click(screen.getByRole("button", { name: polish("srv.nav.bots") }));
+
+    expect(screen.getByRole("heading", { level: 2, name: polish("srv.nav.bots") })).toBeVisible();
+    expect(screen.getByText(polish("srv.detail.bots"))).toBeVisible();
+    expect(onShow).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens on the pane it is asked for, and on the overview when the pane is not offered", () => {
+    const { unmount } = render(dialog(props({ bots, initialPane: "bots" })));
+    expect(screen.getByRole("heading", { level: 2, name: polish("srv.nav.bots") })).toBeVisible();
+    unmount();
+
+    render(dialog(props({ initialPane: "bots" })));
     expect(screen.getByRole("heading", { level: 2, name: "Przegląd" })).toBeVisible();
   });
 });

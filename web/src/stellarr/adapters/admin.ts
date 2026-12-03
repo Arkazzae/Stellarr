@@ -43,6 +43,7 @@ export function createServerAdminAdapter(
         bans: manageBans,
         audit: can("viewAuditLog"),
         webhooks: manageServer,
+        bots: manageServer,
       };
     },
 
