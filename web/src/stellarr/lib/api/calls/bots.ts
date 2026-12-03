@@ -9,14 +9,14 @@ import type {
   BotApp,
   BotChange,
   BotChangeWhat,
-  BotCommand,
+  ManifestCommand,
   BotDifference,
   BotDifferenceKind,
   BotEntry,
   BotInstallation,
   BotInstallationState,
   BotOption,
-  BotOptionType,
+  ManifestOptionType,
   BotParty,
   BotPending,
   BotRefusalReason,
@@ -58,7 +58,7 @@ const CHANGES: readonly BotChangeWhat[] = [
   "permission.removed",
 ];
 
-const OPTION_TYPES: readonly BotOptionType[] = ["string", "integer", "boolean"];
+const OPTION_TYPES: readonly ManifestOptionType[] = ["string", "integer", "boolean"];
 
 const STATES: readonly BotInstallationState[] = ["active", "needs-channel", "awaiting-revision", "awaiting-operator"];
 
@@ -70,18 +70,18 @@ export const parseBotParty: Parse<BotParty> = (value, path) => {
 const parseOption: Parse<BotOption> = (value, path) => {
   const record = expectRecord(value, path);
   const type = expectString(record, "type", path);
-  if (!OPTION_TYPES.includes(type as BotOptionType)) {
+  if (!OPTION_TYPES.includes(type as ManifestOptionType)) {
     throw new ApiError("malformed", `${path}: "type" is not an option type`);
   }
   return {
     name: expectString(record, "name", path),
     description: expectString(record, "description", path),
-    type: type as BotOptionType,
+    type: type as ManifestOptionType,
     required: expectBoolean(record, "required", path),
   };
 };
 
-export const parseBotCommand: Parse<BotCommand> = (value, path) => {
+export const parseBotCommand: Parse<ManifestCommand> = (value, path) => {
   const record = expectRecord(value, path);
   return {
     name: expectString(record, "name", path),

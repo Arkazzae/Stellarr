@@ -1,5 +1,5 @@
 import type { MessageKey, Translator } from "@/i18n";
-import type { BotChange, BotChangeWhat, BotCommand, BotInstallationState, BotOptionType, BotParty } from "@/ports";
+import type { BotChange, BotChangeWhat, ManifestCommand, BotInstallationState, ManifestOptionType, BotParty } from "@/ports";
 
 /**
  * Text that a manifest's author wrote is drawn inside a run isolated for
@@ -31,13 +31,13 @@ export const STATE_LABEL: Readonly<Record<BotInstallationState, MessageKey>> = {
   "awaiting-operator": "srv.bots.state.awaitingOperator",
 };
 
-const OPTION_TYPE: Readonly<Record<BotOptionType, MessageKey>> = {
+const OPTION_TYPE: Readonly<Record<ManifestOptionType, MessageKey>> = {
   string: "srv.bots.type.string",
   integer: "srv.bots.type.integer",
   boolean: "srv.bots.type.boolean",
 };
 
-export function optionTypeLabel(t: Translator, type: BotOptionType): string {
+export function optionTypeLabel(t: Translator, type: ManifestOptionType): string {
   return t(OPTION_TYPE[type]);
 }
 
@@ -87,7 +87,7 @@ export function PartyLine({ party }: { party: BotParty }) {
 }
 
 /** The commands of a bot, each with its options: what a member can type. */
-export function CommandList({ commands, t }: { commands: readonly BotCommand[]; t: Translator }) {
+export function CommandList({ commands, t }: { commands: readonly ManifestCommand[]; t: Translator }) {
   return (
     <ul className="set-note" aria-label={t("srv.bots.commands")}>
       {commands.map((command) => (
