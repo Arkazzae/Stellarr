@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { BotsPage } from "./pages/bots-page";
 import { DashboardPage } from "./pages/dashboard-page";
 import { NotFoundPage } from "./pages/not-found-page";
 import { UsersPage } from "./pages/users-page";
@@ -9,6 +10,7 @@ describe("Cockpit's addresses", () => {
   it("give each page at its address", () => {
     expect(routes.match("/cockpit").page).toBe(DashboardPage);
     expect(routes.match("/cockpit/users").page).toBe(UsersPage);
+    expect(routes.match("/cockpit/bots").page).toBe(BotsPage);
     expect(routes.match("/cockpit/nope").page).toBe(NotFoundPage);
   });
 

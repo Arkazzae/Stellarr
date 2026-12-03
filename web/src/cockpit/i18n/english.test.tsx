@@ -104,6 +104,7 @@ describe("the navigation shell", () => {
       "Logs",
       "Backups",
       "Activities",
+      "Bots",
       "Integrations",
       "Settings",
     ]);

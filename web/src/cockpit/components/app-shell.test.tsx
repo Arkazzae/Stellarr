@@ -42,7 +42,7 @@ function activeLinks() {
 selectPolish();
 
 describe("AppShell navigation", () => {
-  it("lists the nine areas of the panel in order", () => {
+  it("lists the ten areas of the panel in order", () => {
     renderShell("/cockpit");
 
     const labels = within(sidebarNavigation())
@@ -56,6 +56,7 @@ describe("AppShell navigation", () => {
       "Logi",
       "Backup",
       "Aktywności",
+      "Boty",
       "Integracje",
       "Ustawienia",
     ]);
@@ -75,6 +76,7 @@ describe("AppShell navigation", () => {
       "/cockpit/logs",
       "/cockpit/backups",
       "/cockpit/activities",
+      "/cockpit/bots",
       "/cockpit/integrations",
       "/cockpit/settings",
     ]);
@@ -95,6 +97,7 @@ describe("AppShell navigation", () => {
     ["/cockpit/logs", "Logi"],
     ["/cockpit/backups", "Backup"],
     ["/cockpit/activities", "Aktywności"],
+    ["/cockpit/bots", "Boty"],
     ["/cockpit/integrations", "Integracje"],
     ["/cockpit/settings", "Ustawienia"],
   ])("marks the item for %s as the only active one and names it in the header", (path, label) => {
@@ -133,7 +136,7 @@ describe("AppShell mobile navigation", () => {
     await user.click(screen.getByRole("button", { name: "Otwórz nawigację" }));
     const sheet = await screen.findByRole("dialog");
     const sheetLinks = within(sheet).getAllByRole("link");
-    expect(sheetLinks).toHaveLength(9);
+    expect(sheetLinks).toHaveLength(10);
 
     await user.click(within(sheet).getByRole("link", { name: "Runtime" }));
 

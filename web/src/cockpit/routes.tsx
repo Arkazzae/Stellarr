@@ -3,6 +3,7 @@ import { defineRoutes } from "@stellarr/router";
 import { cockpitHref } from "./lib/paths";
 import { ActivitiesPage } from "./pages/activities-page";
 import { BackupsPage } from "./pages/backups-page";
+import { BotsPage } from "./pages/bots-page";
 import { DashboardPage } from "./pages/dashboard-page";
 import { IntegrationsPage } from "./pages/integrations-page";
 import { LogsPage } from "./pages/logs-page";
@@ -26,6 +27,7 @@ export const routes = defineRoutes({
     { path: cockpitHref("/runtime"), page: RuntimePage },
     { path: cockpitHref("/logs"), page: LogsPage },
     { path: cockpitHref("/activities"), page: ActivitiesPage },
+    { path: cockpitHref("/bots"), page: BotsPage },
     { path: cockpitHref("/backups"), page: BackupsPage },
     { path: cockpitHref("/integrations"), page: IntegrationsPage },
     { path: cockpitHref("/settings"), page: SettingsPage },

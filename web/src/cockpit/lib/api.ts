@@ -379,6 +379,8 @@ export interface CockpitSettings {
   giphyKeyConfigured: boolean;
   /** Whether server owners may make webhooks and whether they deliver. Off on a new instance. */
   incomingWebhooksEnabled: boolean;
+  /** How many days a superseded bot revision stays supported, from 1 to 365. */
+  botRevisionGraceDays: number;
   pushReady?: boolean;
   inviteMailEnabled: boolean;
   recoveryMailEnabled: boolean;
@@ -632,7 +634,10 @@ export const cockpitApi = {
   // save of the other settings leaves them as they are stored.
   updateSettings: (
     settings: CockpitSettings,
-    changes: CockpitIntegrationSwitches & CockpitSecurityChanges & Pick<CockpitSettings, "uploadUserLimitBytes"> = {},
+    changes: CockpitIntegrationSwitches &
+      CockpitSecurityChanges &
+      Pick<CockpitSettings, "uploadUserLimitBytes"> &
+      Partial<Pick<CockpitSettings, "botRevisionGraceDays">> = {},
     signal?: AbortSignal,
   ) =>
     request<CockpitSettings>(
