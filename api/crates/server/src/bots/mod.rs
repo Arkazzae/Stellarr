@@ -2,12 +2,29 @@
 //! worker answers the commands members run (`sdk/BOT-CONTRACT.md`).
 //!
 //! `manifest` reads `stellarr.bot.json`, which an owner imports in Cockpit.
+//! `catalog` is that side of it: the routes under `/api/cockpit/bots`, which
+//! admit an application, approve its updates, record its operator, make and
+//! rotate its credential, disable and remove it. `difference` says what an
+//! update changes and what that does to an installation. `hooks` are the seams
+//! that the gateway, the installations and the endings fill later, and
+//! `events` are the hub events the catalog publishes.
 
+mod catalog;
+pub mod difference;
+pub mod events;
+pub mod hooks;
 pub mod manifest;
+mod store;
 
-use crate::http::Endpoints;
+use crate::http::{ApiError, Endpoints, Problem};
 
-/// No route yet: the packages that follow add their files to this module.
+/// A manifest that fails a rule is a 400 that names the field and the rule.
+impl From<manifest::ManifestError> for ApiError {
+    fn from(error: manifest::ManifestError) -> ApiError {
+        Problem::invalid_field("manifest", error.message().to_string())
+    }
+}
+
 pub fn routes() -> Endpoints {
-    Endpoints::new()
+    catalog::routes()
 }
