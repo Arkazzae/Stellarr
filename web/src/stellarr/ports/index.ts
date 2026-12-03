@@ -27,6 +27,7 @@ export type * from "./session";
 export type * from "./soundboard";
 export * from "./voice";
 export * from "./webhooks";
+export * from "./bots";
 
 import type { Translator } from "@/i18n";
 
@@ -49,6 +50,7 @@ import type { SessionPort } from "./session";
 import type { SoundboardPort } from "./soundboard";
 import type { VoicePort, VoiceSettingsPort } from "./voice";
 import type { WebhooksPort } from "./webhooks";
+import type { BotsPort } from "./bots";
 
 /** Everything the app is wired with, assembled once in `@/adapters`. */
 export interface Ports {
@@ -79,6 +81,8 @@ export interface Ports {
   webhooks: WebhooksPort;
   /** What a channel's bots offer to be invoked, and how an invocation ends. */
   botCommands: BotCommandsPort;
+  /** The bots the instance offers this server, for its owner to install and manage. */
+  bots: BotsPort;
   voiceSettings: VoiceSettingsPort;
   /**
    * Created per session rather than per app: voice needs the signed-in user

@@ -150,6 +150,8 @@ export interface AdminSupport {
   sections: boolean;
   /** Whether the incoming webhooks can be managed. The owner only: the caller also checks who that is. */
   webhooks: boolean;
+  /** Whether bots can be installed and managed. The owner only: the caller also checks who that is. */
+  bots: boolean;
 }
 
 export type PermissionTargetType = "channel" | "section";

@@ -1,0 +1,119 @@
+import type { MessageKey, Translator } from "@/i18n";
+import type { BotChange, BotChangeWhat, BotCommand, BotInstallationState, BotOptionType, BotParty } from "@/ports";
+
+/**
+ * Text that a manifest's author wrote is drawn inside a run isolated for
+ * direction, so a directional character in it cannot reorder what is around
+ * it. In JSX that is `<bdi>`; inside a sentence it is this.
+ */
+export function isolate(text: string): string {
+  return `⁨${text}⁩`;
+}
+
+/** Whether two parties are the same name at the same address. */
+export function sameParty(a: BotParty, b: BotParty): boolean {
+  return a.name === b.name && a.url === b.url;
+}
+
+/** What each state of an installation means for the owner, and what they can do about it. */
+export const STATE_EXPLANATION: Readonly<Record<BotInstallationState, MessageKey>> = {
+  active: "srv.bots.explain.active",
+  "needs-channel": "srv.bots.explain.needsChannel",
+  "awaiting-revision": "srv.bots.explain.awaitingRevision",
+  "awaiting-operator": "srv.bots.explain.awaitingOperator",
+};
+
+/** The state of an installation in a word or two, for the list. */
+export const STATE_LABEL: Readonly<Record<BotInstallationState, MessageKey>> = {
+  active: "srv.bots.state.active",
+  "needs-channel": "srv.bots.state.needsChannel",
+  "awaiting-revision": "srv.bots.state.awaitingRevision",
+  "awaiting-operator": "srv.bots.state.awaitingOperator",
+};
+
+const OPTION_TYPE: Readonly<Record<BotOptionType, MessageKey>> = {
+  string: "srv.bots.type.string",
+  integer: "srv.bots.type.integer",
+  boolean: "srv.bots.type.boolean",
+};
+
+export function optionTypeLabel(t: Translator, type: BotOptionType): string {
+  return t(OPTION_TYPE[type]);
+}
+
+/** Each difference as a sentence for a person, by what differs and, for a description, what it describes. */
+const CHANGE: Readonly<Record<Exclude<BotChangeWhat, "description">, MessageKey>> = {
+  name: "srv.bots.change.name",
+  author: "srv.bots.change.author",
+  "command.added": "srv.bots.change.commandAdded",
+  "command.removed": "srv.bots.change.commandRemoved",
+  "option.added": "srv.bots.change.optionAdded",
+  "option.removed": "srv.bots.change.optionRemoved",
+  "option.type": "srv.bots.change.optionType",
+  "option.required": "srv.bots.change.optionRequired",
+  "permission.added": "srv.bots.change.permissionAdded",
+  "permission.removed": "srv.bots.change.permissionRemoved",
+  other: "srv.bots.change.other",
+};
+
+/** One difference between two revisions, worded for a person. */
+export function describeChange(t: Translator, change: BotChange): string {
+  const command = isolate(`/${change.command ?? ""}`);
+  const option = isolate(change.option ?? "");
+  if (change.what === "description") {
+    if (change.command === null) return t("srv.bots.change.description");
+    return change.option === null
+      ? t("srv.bots.change.descriptionCommand", { command })
+      : t("srv.bots.change.descriptionOption", { command, option });
+  }
+  return t(CHANGE[change.what], { command, option });
+}
+
+/** A name and, as a link when it is a safe one, the address that goes with it. */
+export function PartyLine({ party }: { party: BotParty }) {
+  return (
+    <>
+      <bdi>{party.name}</bdi>
+      {" · "}
+      {party.url.startsWith("https://") ? (
+        <a href={party.url} target="_blank" rel="noreferrer noopener" className="fld-link">
+          {party.url}
+        </a>
+      ) : (
+        <span>{party.url}</span>
+      )}
+    </>
+  );
+}
+
+/** The commands of a bot, each with its options: what a member can type. */
+export function CommandList({ commands, t }: { commands: readonly BotCommand[]; t: Translator }) {
+  return (
+    <ul className="set-note" aria-label={t("srv.bots.commands")}>
+      {commands.map((command) => (
+        <li key={command.name}>
+          <b>
+            /<bdi>{command.name}</bdi>
+          </b>{" "}
+          <bdi>{command.description}</bdi>
+          {command.options.length === 0 ? null : (
+            <ul>
+              {command.options.map((option) => (
+                <li key={option.name}>
+                  <bdi>{option.name}</bdi>{" "}
+                  <small>
+                    {optionTypeLabel(t, option.type)}
+                    {", "}
+                    {option.required ? t("srv.bots.option.required") : t("srv.bots.option.optional")}
+                  </small>
+                  {": "}
+                  <bdi>{option.description}</bdi>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}

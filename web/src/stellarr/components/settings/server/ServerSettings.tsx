@@ -16,6 +16,7 @@ import { RolesPane, type RolesPaneProps } from "@/components/settings/server/pan
 import { ServerMark } from "@/components/settings/server/panes/ServerMark";
 import { SoundboardPane, type SoundboardPaneProps } from "@/components/settings/server/panes/SoundboardPane";
 import { WebhooksPane, type WebhooksPaneProps } from "@/components/settings/server/panes/WebhooksPane";
+import { BotsPane, type BotsPaneProps } from "@/components/settings/server/panes/BotsPane";
 import { deleteServer, serverSubject } from "@/components/confirmations";
 import type { MessageKey } from "@/i18n";
 import { useLanguage } from "@/state/hooks";
@@ -31,7 +32,8 @@ export type SettingsPaneKey =
   | "zapr"
   | "bany"
   | "audyt"
-  | "webhooks";
+  | "webhooks"
+  | "bots";
 
 interface NavItem {
   label: MessageKey;
@@ -52,6 +54,7 @@ const ITEMS: Record<SettingsPaneKey, NavItem> = {
   bany: { label: "srv.nav.bans", icon: "ban", detail: "srv.detail.bans" },
   audyt: { label: "srv.nav.audit", icon: "clipboard", detail: "srv.detail.audit" },
   webhooks: { label: "srv.nav.webhooks", icon: "plug", detail: "srv.detail.webhooks" },
+  bots: { label: "srv.nav.bots", icon: "bot", detail: "srv.detail.bots" },
 };
 
 /**
@@ -61,7 +64,7 @@ const ITEMS: Record<SettingsPaneKey, NavItem> = {
 const GROUPS: readonly { caption: MessageKey; panes: readonly SettingsPaneKey[] }[] = [
   { caption: "srv.group.server", panes: ["prz", "kan", "emoji", "board"] },
   { caption: "srv.group.people", panes: ["ludzie", "role", "zapr", "bany", "audyt"] },
-  { caption: "srv.group.integrations", panes: ["webhooks"] },
+  { caption: "srv.group.integrations", panes: ["webhooks", "bots"] },
 ];
 
 export interface ServerSettingsProps {
@@ -85,6 +88,8 @@ export interface ServerSettingsProps {
   bans: BansPaneProps;
   /** The webhooks pane; given to the owner only, and without it the pane is not offered. */
   webhooks?: WebhooksPaneProps;
+  /** The bots pane; given to the owner only, and without it the pane is not offered. */
+  bots?: BotsPaneProps;
   /**
    * Deletes the server; given to the owner only. It sits alone at the bottom
    * of the navigation, the way Log out does in user settings.
@@ -134,11 +139,14 @@ function SettingsLayout({
   audit,
   bans,
   webhooks,
+  bots,
   onDeleteServer,
 }: LayoutProps) {
   const { locale, t } = useLanguage();
   const prompt = usePrompt();
-  const offered = (key: SettingsPaneKey) => key !== "webhooks" || webhooks !== undefined;
+  /** The panes of the Integrations group are given to the owner only. */
+  const offered = (key: SettingsPaneKey) =>
+    key === "webhooks" ? webhooks !== undefined : key === "bots" ? bots !== undefined : true;
   const [active, setActive] = useState<SettingsPaneKey>(offered(initialPane) ? initialPane : "prz");
   const current = ITEMS[active];
 
@@ -168,6 +176,8 @@ function SettingsLayout({
         return <AuditPane {...audit} />;
       case "webhooks":
         return webhooks === undefined ? null : <WebhooksPane {...webhooks} />;
+      case "bots":
+        return bots === undefined ? null : <BotsPane {...bots} />;
     }
   };
 

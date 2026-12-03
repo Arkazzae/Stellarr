@@ -15,6 +15,7 @@ import {
 
 import { withFreshSecondStep } from "./freshSecondStep";
 import type { ServerAdmin } from "./useServerAdmin";
+import { useBots } from "./useBots";
 import { useWebhooks } from "./useWebhooks";
 
 interface ServerSettingsDialogProps extends ServerAdmin {
@@ -56,6 +57,7 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
   const { t } = useLanguage();
   const { emoji, refresh: refreshEmoji } = useEmoji();
   const webhooks = useWebhooks();
+  const bots = useBots();
   // The listener's own playback preferences, for the soundboard preview: the
   // speaker calls are routed to, and the level a clip is mixed at.
   const playback = useSyncExternalStore(
@@ -243,6 +245,22 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
               onRename: webhooks.rename,
               onRotate: (webhookId) => withFreshSecondStep(() => webhooks.rotate(webhookId), t),
               onDelete: webhooks.remove,
+            },
+          }
+        : {})}
+      {...(viewerIsOwner && supported.bots
+        ? {
+            bots: {
+              entries: bots.entries,
+              failed: bots.failed,
+              channels: textChannels,
+              onShow: bots.load,
+              // Refused for want of a fresh second step, the page offers to confirm it
+              // and nothing changed: the pane hears that as no answer.
+              onInstall: (appId, channelIds) => withFreshSecondStep(() => bots.install(appId, channelIds), t),
+              onChannels: bots.setChannels,
+              onAccept: (appId, acceptance) => withFreshSecondStep(() => bots.accept(appId, acceptance), t),
+              onUninstall: bots.uninstall,
             },
           }
         : {})}

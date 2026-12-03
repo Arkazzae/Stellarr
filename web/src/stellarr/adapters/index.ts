@@ -19,6 +19,7 @@ import { eventCalls, type EventApiClient } from "@/lib/api/calls/events";
 import { integrationCalls, type IntegrationApiClient } from "@/lib/api/calls/integrations";
 import { pollCalls, type PollApiClient } from "@/lib/api/calls/polls";
 import { scheduledCalls, type ScheduledApiClient } from "@/lib/api/calls/scheduled";
+import { botCalls, type BotApiClient } from "@/lib/api/calls/bots";
 import { webhookCalls, type WebhookApiClient } from "@/lib/api/calls/webhooks";
 import { isUnauthorized } from "@/lib/api/errors";
 import type { Bootstrap, RtcConfig } from "@/lib/api/types";
@@ -49,6 +50,7 @@ import { createSoundboardAdapter } from "./soundboard";
 import { DirectoryStore } from "./store";
 import { loadedSignedInCode, loadSignedInCode } from "./signedInLoader";
 import { createVoiceSettingsAdapter } from "./voiceSettings";
+import { createBotsAdapter } from "./bots";
 import { createWebhooksAdapter } from "./webhooks";
 
 export interface Runtime {
@@ -84,6 +86,8 @@ export interface RuntimeOptions {
   webhooks?: WebhookApiClient;
   /** The bot command routes; same-origin HTTP by default. */
   botCommands?: BotCommandApiClient;
+  /** The owner's bot routes; same-origin HTTP by default. */
+  bots?: BotApiClient;
 }
 
 /** Copies the profile fields of the signed-in account onto their directory row. */
@@ -260,6 +264,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   const integrations = createIntegrationsAdapter(options.integrations ?? integrationCalls());
   const webhooks = createWebhooksAdapter(options.webhooks ?? webhookCalls());
   const botCommands = createBotCommandsAdapter(options.botCommands ?? botCommandCalls(), realtime);
+  const bots = createBotsAdapter(options.bots ?? botCalls());
   const events = createEventsAdapter(options.events ?? eventCalls(), realtime);
   const chat = createChatAdapter(api, realtime, reactionStore, readStore);
   const admin = createServerAdminAdapter(
@@ -385,6 +390,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     integrations,
     webhooks,
     botCommands,
+    bots,
     events,
     voiceSettings: createVoiceSettingsAdapter(voiceSettingsStore),
     createVoice,
