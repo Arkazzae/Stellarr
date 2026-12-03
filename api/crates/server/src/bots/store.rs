@@ -167,3 +167,133 @@ pub fn entry(db: &Connection, app: App) -> Result<Entry, ApiError> {
         installations,
     })
 }
+
+/// An installation of an application on a server, as the owner's routes and
+/// the worker that watches the revision limits read it.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub id: Id,
+    pub server: Id,
+    pub app: Id,
+    pub author: Id,
+    /// The revision the owner accepted.
+    pub version: String,
+    /// The operator the owner accepted.
+    pub operator_name: String,
+    pub operator_url: String,
+}
+
+const HELD_COLUMNS: &str = "\"Id\", \"ServerId\", \"AppId\", \"AuthorId\", \"Version\", \"OperatorName\", \"OperatorUrl\"";
+
+fn held_from(row: &Row<'_>) -> rusqlite::Result<Held> {
+    Ok(Held {
+        id: row.get(0)?,
+        server: row.get(1)?,
+        app: row.get(2)?,
+        author: row.get(3)?,
+        version: row.get(4)?,
+        operator_name: row.get(5)?,
+        operator_url: row.get(6)?,
+    })
+}
+
+/// The installation of the application on the server, if it has one.
+pub fn held(db: &Connection, server: Id, app: Id) -> rusqlite::Result<Option<Held>> {
+    db.query_row(
+        &format!(
+            "SELECT {HELD_COLUMNS} FROM \"BotInstallations\" WHERE \"ServerId\" = ?1 AND \"AppId\" = ?2"
+        ),
+        params![server, app],
+        held_from,
+    )
+    .optional()
+}
+
+/// Every installation on the server.
+pub fn held_on(db: &Connection, server: Id) -> rusqlite::Result<Vec<Held>> {
+    db.prepare(&format!(
+        "SELECT {HELD_COLUMNS} FROM \"BotInstallations\" WHERE \"ServerId\" = ?1"
+    ))?
+    .query_map([server], held_from)?
+    .collect()
+}
+
+/// Every installation of every server.
+pub fn held_everywhere(db: &Connection) -> rusqlite::Result<Vec<Held>> {
+    db.prepare(&format!("SELECT {HELD_COLUMNS} FROM \"BotInstallations\""))?
+        .query_map([], held_from)?
+        .collect()
+}
+
+/// The channels an installation may answer in, in the order the server lists
+/// them.
+pub fn channels(db: &Connection, installation: Id) -> rusqlite::Result<Vec<Id>> {
+    db.prepare(
+        "SELECT g.\"ChannelId\" FROM \"BotInstallationChannels\" g
+         LEFT JOIN \"Channels\" c ON c.\"Id\" = g.\"ChannelId\"
+         WHERE g.\"InstallationId\" = ?1 ORDER BY c.\"Position\", g.\"ChannelId\"",
+    )?
+    .query_map([installation], |row| row.get(0))?
+    .collect()
+}
+
+/// When the first revision newer than `pinned` was approved: the moment the
+/// count of days a superseded revision stays supported starts. Versions are
+/// approved in rising order, so the lowest version above `pinned` is the first
+/// one approved after it. `None` when there is none.
+pub fn first_newer_approval(
+    db: &Connection,
+    app: Id,
+    pinned: &str,
+) -> rusqlite::Result<Option<Timestamp>> {
+    let revisions: Vec<(String, Timestamp)> = db
+        .prepare("SELECT \"Version\", \"ApprovedAt\" FROM \"BotRevisions\" WHERE \"AppId\" = ?1")?
+        .query_map([app], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut first: Option<(String, Timestamp)> = None;
+    for (version, approved) in revisions {
+        if manifest::compare_versions(&version, pinned) != Some(std::cmp::Ordering::Greater) {
+            continue;
+        }
+        let earlier = first.as_ref().is_none_or(|(held, _)| {
+            manifest::compare_versions(&version, held) == Some(std::cmp::Ordering::Less)
+        });
+        if earlier {
+            first = Some((version, approved));
+        }
+    }
+    Ok(first.map(|(_, approved)| approved))
+}
+
+/// How long a superseded revision stays supported: the days the instance owner
+/// set in Cockpit (`BotRevisionGraceDays` of the instance server's operations
+/// row), 30 when there are none.
+pub fn grace(db: &Connection) -> rusqlite::Result<std::time::Duration> {
+    let days: Option<Option<i64>> = db
+        .query_row(
+            "SELECT \"BotRevisionGraceDays\" FROM \"OperationsSettings\"
+             WHERE \"ServerId\" = (SELECT \"Id\" FROM \"Servers\" ORDER BY \"CreatedAt\", \"Id\" LIMIT 1)",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let days = days
+        .flatten()
+        .filter(|days| *days > 0)
+        .unwrap_or(crate::instance::operations::DEFAULT_BOT_REVISION_GRACE_DAYS);
+    Ok(std::time::Duration::from_secs(days as u64 * 86_400))
+}
+
+/// When the limit of the installation's pinned revision runs out, or `None`
+/// while it is the current one.
+pub fn limit(
+    db: &Connection,
+    held: &Held,
+    app: &App,
+    grace: std::time::Duration,
+) -> rusqlite::Result<Option<Timestamp>> {
+    if held.version == app.current_version {
+        return Ok(None);
+    }
+    Ok(first_newer_approval(db, app.id, &held.version)?.map(|approved| approved.plus(grace)))
+}

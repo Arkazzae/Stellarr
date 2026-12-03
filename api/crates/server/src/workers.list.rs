@@ -1,6 +1,7 @@
 workers! {
     activities::updates,
     backups::schedule,
+    bots::revisions,
     housekeeping,
     cockpit::runtime,
     link_previews,

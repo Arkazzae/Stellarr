@@ -1104,8 +1104,8 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
         .unwrap();
 
     // Named by a webhook; nothing names it and it wrote nothing; nothing names
-    // it but it wrote; a bot's whose installation is not a thing yet; a
-    // person; a placeholder of imported messages.
+    // it but it wrote; a bot's that no installation names and one that an
+    // installation does; a person; a placeholder of imported messages.
     let named = webhook_author(&connection, server);
     connection
         .execute(
@@ -1125,6 +1125,29 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
         "Dice",
     )
     .unwrap();
+    let installed = crate::integrations::create_author(
+        &connection,
+        crate::integrations::Kind::Bot,
+        server,
+        Id::random(),
+        "Coin",
+    )
+    .unwrap();
+    let app = Id::random();
+    connection
+        .execute(
+            "INSERT INTO \"BotApps\" (\"Id\", \"Slug\", \"CurrentVersion\", \"OperatorName\", \"OperatorUrl\", \"CredentialHash\", \"PairedAt\", \"IsEnabled\", \"CreatedAt\", \"UpdatedAt\")
+             VALUES (?1, 'coin', '1.0.0', 'Coin Club', 'https://coin.example', NULL, NULL, 1, ?2, ?2)",
+            params![app, now()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO \"BotInstallations\" (\"Id\", \"ServerId\", \"AppId\", \"AuthorId\", \"Version\", \"OperatorName\", \"OperatorUrl\", \"ActorKey\", \"InstalledById\", \"CreatedAt\")
+             VALUES (?1, ?2, ?3, ?4, '1.0.0', 'Coin Club', 'https://coin.example', x'00', ?5, ?6)",
+            params![Id::random(), server, app, installed, Id::random(), now()],
+        )
+        .unwrap();
     let person = add_user(&connection);
     let placeholder = add_user(&connection);
     connection
@@ -1133,13 +1156,13 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
             [placeholder],
         )
         .unwrap();
-    let all = [named, idle, spoken, bot, person, placeholder];
+    let all = [named, idle, spoken, bot, installed, person, placeholder];
 
     place.run().await;
 
     assert_eq!(
         users_left(&connection, &all),
-        vec![named, spoken, bot, person, placeholder]
+        vec![named, spoken, installed, person, placeholder]
     );
     let described: i64 = connection
         .query_row(
@@ -1157,7 +1180,7 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
     place.run().await;
     assert_eq!(
         users_left(&connection, &all),
-        vec![named, bot, person, placeholder]
+        vec![named, installed, person, placeholder]
     );
 
     // And the webhook going leaves its author for the run after.
@@ -1165,8 +1188,15 @@ async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_
     place.run().await;
     assert_eq!(
         users_left(&connection, &all),
-        vec![bot, person, placeholder]
+        vec![installed, person, placeholder]
     );
+
+    // And so does an installation going, at the run after.
+    connection
+        .execute("DELETE FROM \"BotInstallations\"", [])
+        .unwrap();
+    place.run().await;
+    assert_eq!(users_left(&connection, &all), vec![person, placeholder]);
 }
 
 #[tokio::test]

@@ -67,9 +67,9 @@ pub fn routes() -> Endpoints {
 
 /// A name and an address: of the author, or of the operator.
 #[derive(Debug, Serialize)]
-struct Party {
-    name: String,
-    url: String,
+pub(super) struct Party {
+    pub(super) name: String,
+    pub(super) url: String,
 }
 
 /// An entry of the catalog as Cockpit shows it. It has no credential.
@@ -121,7 +121,7 @@ fn bot(state: &AppState, entry: Entry) -> Bot {
 }
 
 /// A conflict with its code and its title in the instance's language.
-fn conflict(
+pub(super) fn conflict(
     messages: &Messages,
     key: MessageKey,
     values: &[(&str, stellarr_messages::Value<'_>)],
@@ -442,6 +442,11 @@ async fn approve(
                         "UPDATE \"BotInstallations\" SET \"Version\" = ?2 WHERE \"Id\" = ?1",
                         params![installation.id, manifest.version],
                     )?;
+                    // The bot's name is the name of its author row, so a
+                    // name the update changed follows the installations it moves.
+                    if before.name != manifest.name {
+                        integrations::rename_author(tx, installation.author, &manifest.name)?;
+                    }
                     moved += 1;
                 } else {
                     pinned += 1;
@@ -476,6 +481,7 @@ async fn approve(
     if approval.changed {
         hooks::revisions_changed(&state, id);
         events::commands_changed(&state, &approval.servers);
+        state.bot_revisions_alarm().ring();
     }
     Ok(json_response(
         StatusCode::OK,

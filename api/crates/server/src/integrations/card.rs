@@ -128,7 +128,10 @@ fn active(db: &Connection, author: Id, kind: Kind) -> rusqlite::Result<bool> {
             [author],
             |row| row.get(0),
         ),
-        // Installations come with the bots' tables.
-        Kind::Bot => Ok(false),
+        Kind::Bot => db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM \"BotInstallations\" WHERE \"AuthorId\" = ?1)",
+            [author],
+            |row| row.get(0),
+        ),
     }
 }

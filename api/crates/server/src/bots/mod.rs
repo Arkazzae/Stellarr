@@ -6,14 +6,20 @@
 //! admit an application, approve its updates, record its operator, make and
 //! rotate its credential, disable and remove it. `difference` says what an
 //! update changes and what that does to an installation. `hooks` are the seams
-//! that the gateway, the installations and the endings fill later, and
-//! `events` are the hub events the catalog publishes.
+//! that the gateway and the endings fill later, and `events` are the hub
+//! events the catalog and the installations publish. `installations` is the
+//! server owner's side, `/api/admin/bots`: what a server can install, and
+//! installing, choosing channels, accepting a revision or an operator and
+//! uninstalling. `revisions` is the worker `bot-revisions`, which tells
+//! whom it concerns that a superseded revision's limit has run out.
 
 mod catalog;
 pub mod difference;
 pub mod events;
 pub mod hooks;
+mod installations;
 pub mod manifest;
+pub mod revisions;
 mod store;
 
 use crate::http::{ApiError, Endpoints, Problem};
@@ -26,5 +32,5 @@ impl From<manifest::ManifestError> for ApiError {
 }
 
 pub fn routes() -> Endpoints {
-    catalog::routes()
+    catalog::routes().merge(installations::routes())
 }
