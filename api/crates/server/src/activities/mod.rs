@@ -85,7 +85,7 @@ struct Author {
 
 /// An author's page: `https://`, a host as `connects` names one, and nothing
 /// but printable ASCII after it. `sdk/dev/files.js` accepts the same.
-fn author_url(url: &str) -> bool {
+pub(crate) fn author_url(url: &str) -> bool {
     url.len() <= 2048
         && url.strip_prefix("https://").is_some_and(|rest| {
             let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());

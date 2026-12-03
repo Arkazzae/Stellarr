@@ -15,6 +15,7 @@ groups! {
     direct,
     encryption,
     bootstrap,
+    bots,
     delivery,
     health,
     identity_providers,
