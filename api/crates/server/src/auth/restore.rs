@@ -23,6 +23,10 @@ use crate::values::Timestamp;
 /// - the period of every confirmed authenticator app that is now running, so a
 ///   code shown since cannot be shown to it again.
 ///
+/// Turned off: incoming webhooks (`IncomingWebhooksEnabled`), until the
+/// instance owner turns the switch on again. The webhooks stay as the copy has
+/// them.
+///
 /// Removed, since they only mean something half-way: open sign-in challenges,
 /// passkey sign-in ceremonies, desktop sign-ins with their approvals, and the
 /// identities an identity provider vouched for that were waiting to be linked.
@@ -58,6 +62,23 @@ pub(crate) fn end_what_a_copy_may_bring_back(
         "DELETE FROM \"PendingExternalIdentities\"",
     ] {
         tx.execute(statement, [])?;
+    }
+    // A copy does not decide for the instance owner that webhooks deliver:
+    // the webhooks and their secrets come back as the copy has them, and
+    // nothing delivers until the switch in Cockpit is turned on again. A copy
+    // from before the column existed has nothing to turn off.
+    let has_switch: bool = tx.query_row(
+        "SELECT count(*) > 0 FROM pragma_table_info('OperationsSettings')
+         WHERE name = 'IncomingWebhooksEnabled'",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_switch {
+        tx.execute(
+            "UPDATE \"OperationsSettings\" SET \"IncomingWebhooksEnabled\" = 0
+             WHERE \"IncomingWebhooksEnabled\" IS NOT NULL",
+            [],
+        )?;
     }
     Ok(())
 }
@@ -269,5 +290,48 @@ mod tests {
         let next = now.plus(std::time::Duration::from_secs(2));
         run(&mut connection, next);
         assert_eq!(step(&connection, app), Some(next.unix_seconds() / 30));
+    }
+
+    #[test]
+    fn incoming_webhooks_are_turned_off_and_a_null_stays_null() {
+        let (_folder, mut connection) = open();
+        let server = crate::values::Id::random();
+        connection
+            .execute(
+                "INSERT INTO \"Servers\" (\"Id\", \"Name\", \"CreatedAt\", \"SoundboardEveryoneCanPlay\", \"SoundboardRateLimited\")
+                 VALUES (?1, 'S', ?2, 1, 0)",
+                params![server, Timestamp::now()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO \"OperationsSettings\"
+                    (\"ServerId\", \"PublicUrl\", \"TimeZone\", \"MailingEnabled\", \"MailFromAddress\", \"MailSmtpHost\",
+                     \"MailSmtpPort\", \"MailSmtpUsername\", \"MailSmtpSecurity\", \"MailResendEnabled\", \"InviteMailEnabled\",
+                     \"RecoveryMailEnabled\", \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\",
+                     \"OrphanObjectRetentionDays\", \"AutomaticCleanupEnabled\", \"UpdatedAt\", \"IncomingWebhooksEnabled\")
+                 VALUES (?1, '', 'UTC', 0, '', '', 0, '', 'none', 0, 0, 0, 0, 14, 30, 1, 1, ?2, 1)",
+                params![server, Timestamp::now()],
+            )
+            .unwrap();
+        let column = |connection: &rusqlite::Connection| -> Option<i64> {
+            connection
+                .query_row(
+                    "SELECT \"IncomingWebhooksEnabled\" FROM \"OperationsSettings\"",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        run(&mut connection, Timestamp::now());
+        assert_eq!(column(&connection), Some(0));
+        connection
+            .execute(
+                "UPDATE \"OperationsSettings\" SET \"IncomingWebhooksEnabled\" = NULL",
+                [],
+            )
+            .unwrap();
+        run(&mut connection, Timestamp::now());
+        assert_eq!(column(&connection), None);
     }
 }

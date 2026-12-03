@@ -883,3 +883,94 @@ async fn changing_the_android_floor_asks_for_the_second_step_and_saying_it_again
     assert_eq!(asked.json::<Value>()["code"], "fresh-mfa-required");
     assert_eq!(scene.rows("SELECT \"AndroidMinimumVersion\" FROM \"OperationsSettings\"")[0][0], "0.4.0");
 }
+
+#[tokio::test]
+async fn incoming_webhooks_read_off_on_a_new_instance_and_the_switch_is_saved_and_read_back() {
+    let scene = Scene::new().await;
+    let put = |extra: Option<Value>| {
+        let mut body = settings_body();
+        if let Some(value) = extra {
+            body["incomingWebhooksEnabled"] = value;
+        }
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&body))
+    };
+    let read = || async { scene.owner.client.get("/api/cockpit/settings").await.json::<Value>() };
+
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(false));
+
+    let on = put(Some(json!(true))).await;
+    assert_eq!(on.status, 200, "{}", on.text());
+    assert_eq!(on.json::<Value>()["incomingWebhooksEnabled"], json!(true));
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(true));
+    assert_eq!(scene.rows("SELECT \"IncomingWebhooksEnabled\" FROM \"OperationsSettings\"")[0][0], "1");
+
+    // Left out, or null, it stays as it is.
+    assert_eq!(put(None).await.status, 200);
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(true));
+    assert_eq!(put(Some(json!(null))).await.status, 200);
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(true));
+
+    // Something that is not a boolean is refused and changes nothing.
+    assert_eq!(put(Some(json!("yes"))).await.status, 400);
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(true));
+
+    assert_eq!(put(Some(json!(false))).await.status, 200);
+    assert_eq!(read().await["incomingWebhooksEnabled"], json!(false));
+    assert_eq!(scene.rows("SELECT \"IncomingWebhooksEnabled\" FROM \"OperationsSettings\"")[0][0], "0");
+}
+
+#[tokio::test]
+async fn turning_incoming_webhooks_on_asks_for_the_second_step_and_off_or_the_same_value_does_not() {
+    let scene = Scene::new().await;
+    let put = |on: Value| {
+        let mut body = settings_body();
+        body["incomingWebhooksEnabled"] = on;
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&body))
+    };
+    let stored = || scene.rows("SELECT \"IncomingWebhooksEnabled\" FROM \"OperationsSettings\"");
+    stale(&scene);
+
+    // Off to off is not a change.
+    assert_eq!(put(json!(false)).await.status, 200);
+    let asked = put(json!(true)).await;
+    assert_eq!(asked.status, 403);
+    assert_eq!(asked.json::<Value>()["code"], "fresh-mfa-required");
+    assert_eq!(stored()[0][0], "0");
+
+    // A session that has just passed its second step turns it on.
+    scene.server.database().execute("UPDATE \"UserSessions\" SET \"MfaCompletedAt\" = ?1", [stellarr_api::values::Timestamp::now()]).unwrap();
+    assert_eq!(put(json!(true)).await.status, 200);
+    assert_eq!(stored()[0][0], "1");
+
+    // Staler again: saying it again and turning it off ask for nothing.
+    scene.server.database().execute("UPDATE \"UserSessions\" SET \"MfaCompletedAt\" = NULL", []).unwrap();
+    assert_eq!(put(json!(true)).await.status, 200);
+    assert_eq!(put(json!(null)).await.status, 200);
+    assert_eq!(stored()[0][0], "1");
+    assert_eq!(put(json!(false)).await.status, 200);
+    assert_eq!(stored()[0][0], "0");
+}
+
+#[tokio::test]
+async fn the_audit_of_the_instance_server_says_which_way_the_webhook_switch_went() {
+    let scene = Scene::new().await;
+    let put = |on: Value| {
+        let mut body = settings_body();
+        body["incomingWebhooksEnabled"] = on;
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&body))
+    };
+    let lines = |what: &str| scene.audit().iter().filter(|line| line.contains(what)).count();
+
+    assert_eq!(put(json!(false)).await.status, 200);
+    assert_eq!((lines("webhooks on"), lines("webhooks off")), (0, 0), "no change, no line");
+    assert_eq!(put(json!(true)).await.status, 200);
+    assert_eq!((lines("webhooks on"), lines("webhooks off")), (1, 0));
+    assert_eq!(put(json!(true)).await.status, 200);
+    assert_eq!(put(json!(null)).await.status, 200);
+    assert_eq!((lines("webhooks on"), lines("webhooks off")), (1, 0), "the same value is not a change");
+    assert_eq!(put(json!(false)).await.status, 200);
+    assert_eq!((lines("webhooks on"), lines("webhooks off")), (1, 1));
+    let actions = scene.rows("SELECT \"Action\" FROM \"ServerAuditEntries\" WHERE \"Summary\" LIKE '%incoming webhooks%'");
+    assert_eq!(actions.len(), 2);
+    assert!(actions.iter().all(|row| row[0] == "operator"));
+}

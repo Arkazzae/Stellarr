@@ -110,6 +110,16 @@ pub fn settings_updated(state: &AppState) -> Result<String, ApiError> {
         .get(MessageKey::AuditSettingsUpdated, &[])?)
 }
 
+/// The sentence of the audit line for turning incoming webhooks on or off.
+pub fn webhooks_switched(state: &AppState, on: bool) -> Result<String, ApiError> {
+    let key = if on {
+        MessageKey::AuditIncomingWebhooksEnabled
+    } else {
+        MessageKey::AuditIncomingWebhooksDisabled
+    };
+    Ok(state.messages().get(key, &[])?)
+}
+
 /// What a route of the panel that takes a JSON body is given: who is calling,
 /// the instance server, and the body as the route read it.
 pub struct Bound<T> {

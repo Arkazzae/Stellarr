@@ -86,6 +86,14 @@ pub struct Settings {
     pub updated_at: Timestamp,
     /// The oldest Android client the client gate admits; `None` admits all.
     pub android_minimum_version: Option<String>,
+    /// Whether webhooks may be made and delivered. Off on a new instance.
+    pub incoming_webhooks_enabled: bool,
+}
+
+/// What the column `IncomingWebhooksEnabled` says: NULL and 0 are off. The one
+/// reading of it, shared by the settings and by the webhook routes.
+pub fn incoming_webhooks_on(column: Option<i64>) -> bool {
+    column.is_some_and(|value| value != 0)
 }
 
 /// The settings of the instance server and whether they are stored.
@@ -101,7 +109,7 @@ const COLUMNS: &str = "\"PublicUrl\", \"TimeZone\", \"MailingEnabled\", \"MailFr
     \"RecoveryMailEnabled\", \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\",
     \"OrphanObjectRetentionDays\", \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\",
     \"AuthChallengeMinutes\", \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\"";
+    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\"";
 
 /// The row of `server`, or what the installation starts with. `config` is the
 /// layered configuration the defaults come from, and `server_created_at` is
@@ -146,6 +154,7 @@ pub fn load(
                     cli_recovery_minutes: row.get(24)?,
                     updated_at: row.get(25)?,
                     android_minimum_version: row.get(26)?,
+                    incoming_webhooks_enabled: incoming_webhooks_on(row.get(27)?),
                 })
             },
         )
@@ -207,6 +216,7 @@ pub fn defaults(server: Id, server_created_at: Timestamp, config: &Config) -> Se
         cli_recovery_minutes: 10,
         updated_at: server_created_at,
         android_minimum_version: None,
+        incoming_webhooks_enabled: false,
     }
 }
 
@@ -243,6 +253,8 @@ pub struct Update {
     pub cli_recovery_minutes: Option<i64>,
     /// `None` leaves the floor as it is; an empty text removes it.
     pub android_minimum_version: Option<String>,
+    /// `None` leaves the switch as it is.
+    pub incoming_webhooks_enabled: Option<bool>,
 }
 
 /// The update that changes nothing, so that one field can be replaced before
@@ -275,6 +287,7 @@ pub fn snapshot(server_name: &str, settings: &Settings) -> Update {
         email_code_sends_per_hour: Some(settings.email_code_sends_per_hour),
         cli_recovery_minutes: Some(settings.cli_recovery_minutes),
         android_minimum_version: Some(settings.android_minimum_version.clone().unwrap_or_default()),
+        incoming_webhooks_enabled: Some(settings.incoming_webhooks_enabled),
     }
 }
 
@@ -334,6 +347,9 @@ pub fn apply(settings: &mut Settings, update: &Update, now: Timestamp) -> String
         let version = version.trim();
         settings.android_minimum_version = (!version.is_empty()).then(|| version.to_string());
     }
+    settings.incoming_webhooks_enabled = update
+        .incoming_webhooks_enabled
+        .unwrap_or(settings.incoming_webhooks_enabled);
     settings.updated_at = now;
     update.instance_name.trim().to_string()
 }
@@ -379,6 +395,7 @@ pub fn save(
         settings.cli_recovery_minutes,
         settings.updated_at,
         settings.android_minimum_version,
+        settings.incoming_webhooks_enabled,
     ];
     if stored {
         transaction.execute(
@@ -390,7 +407,8 @@ pub fn save(
                 \"AutomaticCleanupEnabled\" = ?18, \"MfaRequirement\" = ?19, \"TrustedDeviceDays\" = ?20,
                 \"AuthChallengeMinutes\" = ?21, \"EmailCodeMinutes\" = ?22, \"EmailCodeCooldownSeconds\" = ?23,
                 \"EmailCodeMaxAttempts\" = ?24, \"EmailCodeSendsPerHour\" = ?25, \"CliRecoveryMinutes\" = ?26,
-                \"UpdatedAt\" = ?27, \"AndroidMinimumVersion\" = ?28
+                \"UpdatedAt\" = ?27, \"AndroidMinimumVersion\" = ?28,
+                \"IncomingWebhooksEnabled\" = ?29
              WHERE \"ServerId\" = ?1",
             values,
         )?;
@@ -402,9 +420,9 @@ pub fn save(
                 \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\", \"OrphanObjectRetentionDays\",
                 \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\", \"AuthChallengeMinutes\",
                 \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\")
+                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\")
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
             values,
         )?;
     }

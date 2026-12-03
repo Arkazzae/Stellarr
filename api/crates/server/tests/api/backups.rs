@@ -703,3 +703,65 @@ async fn after_a_restore_the_old_cookie_is_refused_and_a_sign_in_with_the_passwo
     assert_eq!(again.get("/api/cockpit/backups").await.status, 200);
     second.stop().await;
 }
+
+#[tokio::test]
+async fn after_a_restore_of_a_copy_with_webhooks_on_they_are_listed_but_off_until_the_owner_turns_them_on() {
+    let folder = crate::support::TempDir::new();
+    std::fs::create_dir_all(folder.path().join("db")).unwrap();
+    let first = Server::start_in(folder.path(), &[]).await;
+    let owner = first.found("owner").await;
+    let settings = |on: bool| {
+        json!({
+            "instanceName": "Orbit", "timeZone": "UTC", "mailingEnabled": false, "mailFromAddress": "",
+            "inviteMailEnabled": false, "recoveryMailEnabled": false, "alertMailEnabled": false,
+            "backupRetentionDays": 14, "logRetentionDays": 30, "orphanObjectRetentionDays": 1,
+            "automaticCleanupEnabled": true, "incomingWebhooksEnabled": on
+        })
+    };
+    let turn = |on: bool| Request::new(Method::PUT, "/api/cockpit/settings").json(&settings(on));
+    assert_eq!(owner.client.send(turn(true)).await.status, 200);
+    let channel: String = rusqlite::Connection::open(folder.path().join("db/stellarr.db"))
+        .unwrap()
+        .query_row("SELECT \"Id\" FROM \"Channels\" WHERE \"Kind\" = 0 ORDER BY \"Position\" LIMIT 1", [], |row| row.get(0))
+        .unwrap();
+    let made = owner.client.post_json("/api/admin/webhooks", &json!({ "name": "Deploys", "channelId": channel.to_lowercase() })).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let made = made.json::<Value>();
+    let id = made["webhook"]["id"].as_str().unwrap().to_string();
+    let url = made["url"].as_str().unwrap();
+    let path = format!("/api/webhooks/{id}/{}", url.rsplit('/').next().unwrap());
+    assert_eq!(first.anonymous().post_json(&path, &json!({ "content": "before" })).await.status, 204);
+
+    let started = owner
+        .client
+        .post_json("/api/cockpit/backups", &json!({"database": true, "objects": true, "keys": true, "instance": true}))
+        .await;
+    assert_eq!(started.status, 202, "{}", started.text());
+    let list = settled(&owner.client).await;
+    let archive = folder.path().join("backups").join(list["backups"][0]["id"].as_str().unwrap());
+    assert!(first.stop().await);
+
+    let applied = stellarr_api::backups::restore::apply(&archive, folder.path(), stellarr_api::values::Timestamp::now());
+    assert!(applied.is_ok(), "{applied:?}");
+
+    let second = Server::start_in(folder.path(), &[]).await;
+    let again = second.client();
+    assert_eq!(second.login(&again, "owner", crate::support::PASSWORD).await.status, 200);
+    // The switch is off, the copy's webhook is still there, and nothing delivers.
+    assert_eq!(again.get("/api/cockpit/settings").await.json::<Value>()["incomingWebhooksEnabled"], json!(false));
+    let stored: i64 = rusqlite::Connection::open(folder.path().join("db/stellarr.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM \"Webhooks\" WHERE \"Id\" = ?1 COLLATE NOCASE", [&id], |row| row.get(0))
+        .unwrap();
+    assert_eq!(stored, 1);
+    let listed = again.get("/api/admin/webhooks").await;
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert!(listed.json::<Value>()["webhooks"].as_array().unwrap().iter().any(|hook| hook["id"] == id.as_str()));
+    let refused = second.anonymous().post_json(&path, &json!({ "content": "after the restore" })).await;
+    assert_eq!(refused.status, 404);
+
+    // The owner turns the switch on, and the copy's URL works again.
+    assert_eq!(again.send(turn(true)).await.status, 200);
+    assert_eq!(second.anonymous().post_json(&path, &json!({ "content": "after the owner" })).await.status, 204);
+    second.stop().await;
+}

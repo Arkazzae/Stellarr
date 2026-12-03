@@ -4131,6 +4131,8 @@
     "AuditBackupCreated": "utworzył(a) backup {id}",
     "AuditBackupVerified": "zweryfikował(a) backup {id}",
     "AuditSettingsUpdated": "zaktualizował(a) ustawienia Cockpitu",
+    "AuditIncomingWebhooksEnabled": "włączył(a) przychodzące webhooki",
+    "AuditIncomingWebhooksDisabled": "wyłączył(a) przychodzące webhooki",
     "AuditSecretSet": "ustawił(a) sekret {name} w Cockpicie",
     "AuditSecretCleared": "usunął(-ęła) sekret {name} z Cockpitu",
     "AuditDesktopVersionsSet": "ustawił(a) wersje desktopu: minimum {minimum}, zalecana {recommended}",
