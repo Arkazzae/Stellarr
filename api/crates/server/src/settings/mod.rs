@@ -252,6 +252,63 @@ impl MediaServerSettings {
     }
 }
 
+/// The timings of the bot gateway (`/hubs/bots`): the contract's values
+/// (`sdk/BOT-CONTRACT.md`, section 5), which operators do not set. The Testing
+/// environment alone reads `Testing:BotPingMs`, `Testing:BotSilenceMs`,
+/// `Testing:BotSupersedeGuardMs`, `Testing:BotOfflineGraceMs` and
+/// `Testing:BotAuthWindowMs`, so that a test need not wait real minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotGatewayTiming {
+    /// A ping goes to a worker that was sent nothing for this long.
+    pub ping: Duration,
+    /// A connection from which nothing arrived for this long is closed with
+    /// 1001.
+    pub silence: Duration,
+    /// A connection that would supersede one accepted less than this long
+    /// before is closed with 1013 instead.
+    pub supersede_guard: Duration,
+    /// How long after its connection closed an application still counts as
+    /// there, and nothing is sent to the servers that have it installed.
+    pub offline_grace: Duration,
+    /// The window in which 30 failed authentications of one address are let.
+    pub auth_window: Duration,
+}
+
+impl BotGatewayTiming {
+    fn load(config: &Config, environment: &Environment) -> Result<BotGatewayTiming, SettingError> {
+        let mut timing = BotGatewayTiming {
+            ping: Duration::from_secs(20),
+            silence: Duration::from_secs(45),
+            supersede_guard: Duration::from_secs(5),
+            offline_grace: Duration::from_secs(30),
+            auth_window: Duration::from_secs(60),
+        };
+        if environment.is_testing() {
+            let milliseconds = |key: &str| -> Result<Option<Duration>, SettingError> {
+                Ok(config
+                    .number(key)?
+                    .map(|value| Duration::from_millis(u64::try_from(value.max(1)).unwrap_or(1))))
+            };
+            if let Some(value) = milliseconds("Testing:BotPingMs")? {
+                timing.ping = value;
+            }
+            if let Some(value) = milliseconds("Testing:BotSilenceMs")? {
+                timing.silence = value;
+            }
+            if let Some(value) = milliseconds("Testing:BotSupersedeGuardMs")? {
+                timing.supersede_guard = value;
+            }
+            if let Some(value) = milliseconds("Testing:BotOfflineGraceMs")? {
+                timing.offline_grace = value;
+            }
+            if let Some(value) = milliseconds("Testing:BotAuthWindowMs")? {
+                timing.auth_window = value;
+            }
+        }
+        Ok(timing)
+    }
+}
+
 /// What a secret is called in a printout: whether there is one, never what it is.
 fn secret_state(secret: &str) -> &'static str {
     if secret.is_empty() { "(none)" } else { "(set)" }
@@ -708,6 +765,8 @@ pub struct Settings {
     /// (`Testing:GiphyUrl`, a URL ending in a slash). Honoured in the Testing
     /// environment alone, and the one place a test can stand in for it.
     pub testing_giphy_url: Option<String>,
+    /// The timings of the bot gateway; see [`BotGatewayTiming`].
+    pub bot_gateway: BotGatewayTiming,
 }
 
 impl Settings {
@@ -785,6 +844,7 @@ impl Settings {
             event_log,
             testing_workers,
             testing_giphy_url,
+            bot_gateway: BotGatewayTiming::load(config, &environment)?,
             environment,
         })
     }

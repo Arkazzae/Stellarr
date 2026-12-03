@@ -476,6 +476,36 @@ fn the_waits_for_the_media_server_are_fixed_outside_the_testing_environment() {
     assert!(Settings::load(&env(&variables)).is_err());
 }
 
+#[test]
+fn the_timings_of_the_bot_gateway_are_the_contracts_outside_the_testing_environment() {
+    let timings = [
+        ("Testing__BotPingMs", "200"),
+        ("Testing__BotSilenceMs", "450"),
+        ("Testing__BotSupersedeGuardMs", "300"),
+        ("Testing__BotOfflineGraceMs", "700"),
+        ("Testing__BotAuthWindowMs", "900"),
+    ];
+
+    let production = production(&timings).unwrap().bot_gateway;
+    assert_eq!(production.ping, Duration::from_secs(20));
+    assert_eq!(production.silence, Duration::from_secs(45));
+    assert_eq!(production.supersede_guard, Duration::from_secs(5));
+    assert_eq!(production.offline_grace, Duration::from_secs(30));
+    assert_eq!(production.auth_window, Duration::from_secs(60));
+
+    let mut variables = vec![("STELLARR_ENVIRONMENT", "Testing")];
+    variables.extend(timings);
+    let testing = Settings::load(&env(&variables)).unwrap().bot_gateway;
+    assert_eq!(testing.ping, Duration::from_millis(200));
+    assert_eq!(testing.silence, Duration::from_millis(450));
+    assert_eq!(testing.supersede_guard, Duration::from_millis(300));
+    assert_eq!(testing.offline_grace, Duration::from_millis(700));
+    assert_eq!(testing.auth_window, Duration::from_millis(900));
+
+    variables.push(("Testing__BotPingMs", "soon"));
+    assert!(Settings::load(&env(&variables)).is_err());
+}
+
 fn oidc(extra: &[(&str, &str)]) -> Result<Settings, SettingError> {
     production(extra)
 }
