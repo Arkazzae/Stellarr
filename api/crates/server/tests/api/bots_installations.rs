@@ -710,6 +710,7 @@ async fn an_unpaired_or_disabled_bot_is_not_offered_and_cannot_be_installed_whil
     assert_eq!(shown["author"], operator());
     assert_eq!(shown["operator"], operator());
     assert_eq!(shown["online"], false);
+    assert_eq!(shown["enabled"], true);
     assert_eq!(shown["commands"][0]["name"], "rzut");
     assert_eq!(shown["commands"][0]["options"][0]["type"], "string");
     assert_eq!(listed[0]["app"]["id"], app.as_str());
@@ -721,12 +722,14 @@ async fn an_unpaired_or_disabled_bot_is_not_offered_and_cannot_be_installed_whil
     assert!(s.listed(&s.crew).await.is_empty());
     let kept = s.entry(&app).await;
     assert_eq!(kept["installation"]["state"], "active");
+    assert_eq!(kept["app"]["enabled"], false, "a disabled bot that is installed says so");
     let on_crew = s.install_as(&s.maya, &s.crew, &app, &[&s.crew_general]).await;
     assert_eq!((on_crew.status.as_u16(), code(&on_crew)), (409, "bot-unavailable".to_string()));
     // The installed one can still be managed and removed.
     assert_eq!(s.set_channels(&app, &[&s.general, &s.lounge]).await.status, 200);
     // Enabled again, it is offered again.
     assert_eq!(s.edit(&app, json!({ "enabled": true })).await.status, 200);
+    assert_eq!(s.entry(&app).await["app"]["enabled"], true);
     assert_eq!(s.listed(&s.crew).await.len(), 1);
     assert_eq!(s.install_as(&s.maya, &s.crew, &app, &[&s.crew_general]).await.status, 200);
     // Nothing that is not in the catalog can be installed.
