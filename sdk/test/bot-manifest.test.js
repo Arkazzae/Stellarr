@@ -33,9 +33,9 @@ test("raw bot manifests match Serde's treatment of duplicate and missing fields"
 
 test("the fixture covers the boundaries of section 2", () => {
   const labels = [...cases, ...rawCases].map(item => item.label).join("\n");
-  for (const word of ["80 bytes", "81 bytes", "240 bytes", "241 bytes", "32 commands", "33 commands", "8 options", "9 options",
+  for (const word of ["64 bytes", "65 bytes", "240 bytes", "241 bytes", "32 commands", "33 commands", "8 options", "9 options",
     "control character", "unknown root", "unknown author", "unknown command", "unknown option", "duplicate root", "duplicate name in the author",
-    "duplicate key in a command", "duplicate key in an option", "protocol 2", "unsupported permission", "unsupported option type", "author url over http"])
+    "duplicate key in a command", "duplicate key in an option", "protocol 2", "unsupported permission", "empty permissions", "duplicate permissions", "unsupported option type", "author url over http"])
     assert.match(labels, new RegExp(word), word);
 });
 
@@ -65,7 +65,7 @@ test("every violation is reported, each naming its field and its rule", () => {
 
 test("duplicate keys at every level are each named", () => {
   const raw = '{"protocol":1,"protocol":1,"id":"a","version":"1.0.0","name":"N","description":"D",' +
-    '"author":{"name":"A","name":"B","url":"https://a.example"},"permissions":[],' +
+    '"author":{"name":"A","name":"B","url":"https://a.example"},"permissions":["commands.respond"],' +
     '"commands":[{"name":"c","description":"D","description":"E","options":[{"name":"o","description":"D","type":"string","required":true,"type":"string"}]}]}';
   assert.deepEqual(checkBotManifest(raw).sort(), [
     "author.name: duplicate key.", "commands[0].description: duplicate key.", "commands[0].options[0].type: duplicate key.", "protocol: duplicate key.",

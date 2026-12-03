@@ -19,7 +19,7 @@ const optionTypes = ["string", "integer", "boolean"];
 const maxCommands = 32;
 const maxOptions = 8;
 /** `NAME_BYTES` and `DESCRIPTION_BYTES` in manifest.rs. */
-const nameBytes = 80;
+const nameBytes = 64;
 const descriptionBytes = 240;
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -201,10 +201,18 @@ export function checkBotManifest(bytes) {
   const permissions = found.get("permissions");
   if (permissions !== undefined) {
     if (!isArray(permissions)) problems.push(`permissions: expected a list, found ${describe(permissions)}.`);
-    else permissions.items.forEach((item, at) => {
-      if (!isString(item) || !permissionNames.includes(item.text))
-        problems.push(`permissions[${at}]: unsupported permission, this version knows ${permissionNames.join(", ")}.`);
-    });
+    else {
+      const seen = new Set();
+      permissions.items.forEach((item, at) => {
+        if (!isString(item) || !permissionNames.includes(item.text))
+          problems.push(`permissions[${at}]: unsupported permission, this version knows ${permissionNames.join(", ")}.`);
+        else if (seen.has(item.text)) problems.push(`permissions[${at}]: duplicates an earlier entry.`);
+        else seen.add(item.text);
+      });
+      // A manifest declares commands, and this capability is what delivers them.
+      if (!permissions.items.some(item => isString(item) && item.text === "commands.respond"))
+        problems.push("permissions: must contain commands.respond.");
+    }
   }
 
   const commands = found.get("commands");
