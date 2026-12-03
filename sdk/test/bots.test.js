@@ -518,6 +518,66 @@ test("an entry removed by interaction.error or by stopping does not make a late 
   assert.doesNotMatch(logs.text(), /after its window/, "stopping");
 });
 
+const droppedWarnings = (logs, what) => logs.lines.filter(line => new RegExp(`warn: .*${what}`).test(line));
+const unsent = logs => droppedWarnings(logs, "answer to interaction q9 could not be sent before its window ended; not sent");
+const unreceipted = logs => droppedWarnings(logs, "no receipt came for the answer to interaction q9 before its window ended; the instance may or may not have taken it");
+
+test("an answer computed while the connection is down, whose window ends before a reconnect, logs one warning and is never sent", async t => {
+  let release;
+  const { gw, conn, logs } = await session(t, { commands: { rzut: () => new Promise(resolve => { release = () => resolve("down roll"); }) } });
+  conn.send(invoke({ ttlMs: 150 }));
+  await until(() => release, "the handler to start");
+  conn.drop();
+  const second = await gw.connection(1, 2000);
+  release();
+  await sleep(200);
+  second.send(ready());
+  await sleep(60);
+  assert.equal(unsent(logs).length, 1, logs.text());
+  assert.equal(unreceipted(logs).length, 0, logs.text());
+  assert.deepEqual(answers(second), []);
+  second.send({ type: "ping" });
+  await second.frame(frame => frame.type === "pong");
+  assert.equal(unsent(logs).length, 1, "once only");
+  assert.deepEqual(answers(second), []);
+});
+
+test("an answer that was sent and never acknowledged logs one warning once its window has ended", async t => {
+  const { conn, logs } = await session(t, { commands: { rzut: () => "roll" } });
+  conn.send(invoke({ ttlMs: 80 }));
+  await conn.frame(frame => frame.type === "interaction.reply");
+  await lapse(conn, 120);
+  assert.equal(unreceipted(logs).length, 1, logs.text());
+  assert.equal(unsent(logs).length, 0, logs.text());
+  conn.send({ type: "ping" });
+  await conn.frame(frame => frame.type === "pong");
+  assert.equal(unreceipted(logs).length, 1, "once only");
+  assert.doesNotMatch(logs.text(), /after its window; not sent/);
+});
+
+test("an answer that was acknowledged or refused logs nothing about its window", async t => {
+  const { conn, logs } = await session(t, { commands: { rzut: () => "roll" } });
+  conn.send(invoke({ interactionId: "q9", ttlMs: 80 }));
+  conn.send(invoke({ interactionId: "q10", ttlMs: 80 }));
+  await conn.frame(frame => frame.interactionId === "q9");
+  await conn.frame(frame => frame.interactionId === "q10");
+  conn.send({ type: "interaction.result", interactionId: "q9", messageId: "m1" });
+  conn.send({ type: "interaction.error", interactionId: "q10", code: "expired" });
+  await sleep(120);
+  conn.send({ type: "ping" });
+  await conn.frame(frame => frame.type === "pong");
+  assert.deepEqual(logs.lines.filter(line => /window/.test(line)), []);
+});
+
+test("stopping the worker with an unacknowledged answer logs nothing about its window", async t => {
+  const { conn, bot, logs } = await session(t, { commands: { rzut: () => "roll" } });
+  conn.send(invoke({ ttlMs: 80 }));
+  await conn.frame(frame => frame.type === "interaction.reply");
+  await bot.close();
+  await sleep(120);
+  assert.doesNotMatch(logs.text(), /window/);
+});
+
 test("rate_limited is retried after retryAfterMs on the same connection, other errors are not", async t => {
   const { conn } = await session(t, { commands: { rzut: () => "roll" } });
   conn.send(invoke());

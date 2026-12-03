@@ -299,7 +299,7 @@ A handler that returns text sends it as the reply. The reply:
 - appears under the bot's name with a `bot` label and a line naming the member who used the command and the command, and carries no reference to another message;
 - always lands in the channel where the command was used. A destination or an author in a frame is invalid.
 
-A handler may be `async`. The reply has to commit within **15 seconds** of the instance accepting the command, and a worker that neither replies nor declines produces a timeout for the member. A reply that arrives after the window is not sent, and the SDK logs it.
+A handler may be `async`. The reply has to commit within **15 seconds** of the instance accepting the command, and a worker that neither replies nor declines produces a timeout for the member. A reply that arrives after the window is not sent, and the SDK logs it. A reply computed in time that the instance has not acknowledged when the window ends is logged too: as not sent if the connection was down the whole time, or, if it was sent, as having had no receipt, which leaves open whether the instance took it.
 
 A reply the SDK computed is kept. If the connection drops after your handler returned, the SDK sends the **same text** again over the new connection, without calling the handler again, until the instance acknowledges it, says a retry cannot help, or the window ends. For dice this keeps the original roll. The instance returns the first message for an identical retry within five minutes, even when that message was deleted since, and refuses a different text.
 
