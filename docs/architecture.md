@@ -199,7 +199,7 @@ docker compose exec stellarr stellarr-init reload nginx    # send SIGHUP to relo
 
 ### Nginx routing and cache policy
 
-Nginx listens on `:443` (TLS) and `:80` (redirecting to HTTPS unless a listed `STELLARR_TRUSTED_PROXIES` peer sends `X-Forwarded-Proto: https`):
+Nginx listens on `:443` (TLS) and `:80` (redirecting to HTTPS unless a listed `STELLARR_TRUSTED_PROXIES` peer sends `X-Forwarded-Proto: https`; the bot gateway, `/hubs/bots`, is served over plain HTTP to a private peer that is not a listed proxy):
 
 | Path pattern | Target | Cache / status policy |
 | --- | --- | --- |

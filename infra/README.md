@@ -10,7 +10,7 @@ Boot scripts, service configuration templates, Compose overlays, and shell contr
 | `settings.sh` | `/usr/local/lib/stellarr/settings.sh` | Shared `STELLARR_*` parser, validator, defaults table, and `public_url` resolver sourced by `entrypoint.sh` and `stellarr-cli.sh`. |
 | `stellarr-cli.sh` | `/usr/local/bin/stellarr` | `docker exec` wrapper around `/opt/stellarr/cli/stellarr` sourcing `settings.sh` (warns on malformed `.env` values without blocking offline CLI repair). |
 | `tls-maintenance.sh` | `/usr/local/bin/stellarr-tls-maintenance` | Manages `/data/stellarr/tls/{fullchain,privkey}.pem` (`prepare` on boot + 12-hour `watch` loop under `stellarr-init`). |
-| `nginx.conf` | `/etc/nginx/nginx.conf` (rendered) | Terminates TLS (`:443`), redirects `:80` unless a trusted proxy sends `X-Forwarded-Proto: https`, serves `/opt/stellarr/web`, and proxies API/WebSockets to `127.0.0.1:5000`. |
+| `nginx.conf` | `/etc/nginx/nginx.conf` (rendered) | Terminates TLS (`:443`), redirects `:80` unless a trusted proxy sends `X-Forwarded-Proto: https` (the one exception is `/hubs/bots`, served over plain HTTP to a private peer that is not a trusted proxy, for sibling bot workers), serves `/opt/stellarr/web`, and proxies API/WebSockets to `127.0.0.1:5000`. |
 | `turnserver.conf.template` | `/etc/turnserver.conf` (rendered) | `coturn` STUN/TURN (`:3478`), optional TURNS (`:5349`), UDP relay pool (`49160–49200`), and HMAC `use-auth-secret` template. |
 | `compose/` | *(Host Compose overlays)* | `build.yml` (local source build), `turn.yml` (optional TURN port publishing), and `dev.yml` (live-reload development stack). |
 
