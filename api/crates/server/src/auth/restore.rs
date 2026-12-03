@@ -27,6 +27,12 @@ use crate::values::Timestamp;
 /// instance owner turns the switch on again. The webhooks stay as the copy has
 /// them.
 ///
+/// Cleared: every bot's credential (`BotApps.CredentialHash` becomes NULL), so
+/// that no worker connects until the instance owner makes a new one in Cockpit.
+/// Disabling the bots would not do: enabling one again would bring back a token
+/// that was rotated, or handed to another operator, after the copy. Accepted
+/// revisions and operators stand as the copy has them.
+///
 /// Removed, since they only mean something half-way: open sign-in challenges,
 /// passkey sign-in ceremonies, desktop sign-ins with their approvals, and the
 /// identities an identity provider vouched for that were waiting to be linked.
@@ -62,6 +68,25 @@ pub(crate) fn end_what_a_copy_may_bring_back(
         "DELETE FROM \"PendingExternalIdentities\"",
     ] {
         tx.execute(statement, [])?;
+    }
+    // The bots' side of a copy: no credential stands, and no interaction waits
+    // for an answer or may still be told it was answered. A copy from before
+    // the tables existed has neither.
+    for (table, statement) in [
+        (
+            "BotApps",
+            "UPDATE \"BotApps\" SET \"CredentialHash\" = NULL WHERE \"CredentialHash\" IS NOT NULL",
+        ),
+        ("BotInteractions", "DELETE FROM \"BotInteractions\""),
+    ] {
+        let present: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
+        if present {
+            tx.execute(statement, [])?;
+        }
     }
     // A copy does not decide for the instance owner that webhooks deliver:
     // the webhooks and their secrets come back as the copy has them, and
@@ -290,6 +315,74 @@ mod tests {
         let next = now.plus(std::time::Duration::from_secs(2));
         run(&mut connection, next);
         assert_eq!(step(&connection, app), Some(next.unix_seconds() / 30));
+    }
+
+    #[test]
+    fn every_bot_credential_is_cleared_and_every_interaction_goes() {
+        let (_folder, mut connection) = open();
+        let now = Timestamp::now();
+        for (slug, credential) in [("dice", Some("h1")), ("poll", Some("h2")), ("idle", None)] {
+            connection
+                .execute(
+                    "INSERT INTO \"BotApps\" (\"Id\", \"Slug\", \"CurrentVersion\", \"OperatorName\", \"OperatorUrl\",
+                         \"CredentialHash\", \"PairedAt\", \"IsEnabled\", \"CreatedAt\", \"UpdatedAt\")
+                     VALUES (?1, ?2, '1.0.0', 'Op', 'https://op.example', ?3, ?4, 1, ?4, ?4)",
+                    params![crate::values::Id::random(), slug, credential, now],
+                )
+                .unwrap();
+        }
+        let server = crate::values::Id::random();
+        connection
+            .execute(
+                "INSERT INTO \"Servers\" (\"Id\", \"Name\", \"CreatedAt\", \"SoundboardEveryoneCanPlay\", \"SoundboardRateLimited\")
+                 VALUES (?1, 'S', ?2, 1, 0)",
+                params![server, now],
+            )
+            .unwrap();
+        for state in [0, 1] {
+            connection
+                .execute(
+                    "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+                         \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"JournalSeq\")
+                     VALUES (?1, ?2, ?1, ?1, ?1, ?1, 'r', 'rzut', 'D', ?3, ?4, ?4, 0)",
+                    params![crate::values::Id::random(), server, state, now],
+                )
+                .unwrap();
+        }
+        run(&mut connection, now);
+        assert_eq!(
+            count(
+                &connection,
+                "SELECT COUNT(*) FROM \"BotApps\" WHERE \"CredentialHash\" IS NOT NULL"
+            ),
+            0
+        );
+        assert_eq!(
+            count(&connection, "SELECT COUNT(*) FROM \"BotApps\""),
+            3,
+            "the catalog stands"
+        );
+        assert_eq!(
+            count(&connection, "SELECT COUNT(*) FROM \"BotInteractions\""),
+            0
+        );
+    }
+
+    #[test]
+    fn a_copy_from_before_the_bot_tables_existed_still_restores() {
+        let (_folder, mut connection) = open();
+        for table in [
+            "BotInteractions",
+            "BotInstallationChannels",
+            "BotInstallations",
+            "BotRevisions",
+            "BotApps",
+        ] {
+            connection
+                .execute(&format!("DROP TABLE \"{table}\""), [])
+                .unwrap();
+        }
+        run(&mut connection, Timestamp::now());
     }
 
     #[test]
