@@ -294,7 +294,7 @@ The instance has already checked the arguments against the manifest: a missing r
 
 A handler that returns text sends it as the reply. The reply:
 
-- is 1 to **2,000 UTF-16 units** (an emoji outside the basic plane counts as two) and not blank;
+- is 1 to **2,000 UTF-16 units** (an emoji outside the basic plane counts as two) and not blank, measured after white space is trimmed from both ends (the instance trims it too);
 - is plain text with the rules of a [webhook message](../admin/webhooks.md#how-a-message-looks-to-members): `@name`, `@everyone` and `@here` stay plain text and notify nobody, no preview is fetched, and a labelled link shows as its literal text;
 - appears under the bot's name with a `bot` label and a line naming the member who used the command and the command, and carries no reference to another message;
 - always lands in the channel where the command was used. A destination or an author in a frame is invalid.

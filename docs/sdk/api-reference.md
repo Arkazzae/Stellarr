@@ -212,7 +212,7 @@ import type {
 type CommandHandler = (context: CommandContext) => string | Decline | Promise<string | Decline>;
 ```
 
-A handler returns the reply (`1` to `2,000` UTF-16 units, not blank), a `decline(...)`, or a promise of either. A thrown error or a rejection declines with no reason and is logged. Any other value, and a reply that is blank or too long, declines and is logged.
+A handler returns the reply (`1` to `2,000` UTF-16 units after trimming white space from both ends, not blank), a `decline(...)`, or a promise of either. A thrown error or a rejection declines with no reason and is logged. Any other value, and a reply that is blank or too long, declines and is logged.
 
 | `CommandContext` field | Type | Description |
 | --- | --- | --- |
