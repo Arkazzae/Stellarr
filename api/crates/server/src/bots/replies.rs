@@ -294,11 +294,11 @@ fn standing(tx: &rusqlite::Connection, row: &Interaction, now: Timestamp) -> Res
 /// The answer to a frame for a row that is not pending, or that this frame
 /// has just ended without its message: from what the row says.
 ///
-/// `installed` is whether the installation still exists with the channel
-/// selected and its application enabled ([`still_installed`]): an identical
-/// retry of an answered reply gets the first `messageId` only while it is, and
-/// `access_revoked` otherwise ("while still authorized").
-fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::Duration, installed: bool) -> Answer {
+/// `authorized` is whether the row still has [`standing`], the checks a first
+/// reply passes: an identical retry of an answered reply gets the first
+/// `messageId` only while it does, and `access_revoked` otherwise ("while still
+/// authorized"). It is not asked of any other answer.
+fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::Duration, authorized: bool) -> Answer {
     let shown = how.shown;
     match (row.state, how.kind) {
         (Phase::Timeout, _) => Answer::error(Some(shown), "expired"),
@@ -310,7 +310,7 @@ fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::
             let ended = row.ended_at.unwrap_or(row.created_at);
             match row.message_id {
                 _ if ended.plus(receipt) <= now => Answer::error(Some(shown), "expired"),
-                Some(_) if row.reply_digest.as_deref() == Some(digest) && !installed => {
+                Some(_) if row.reply_digest.as_deref() == Some(digest) && !authorized => {
                     Answer::error(Some(shown), "access_revoked")
                 }
                 Some(message) if row.reply_digest.as_deref() == Some(digest) => Answer::stored(shown, message),
@@ -319,23 +319,6 @@ fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::
         }
         (Phase::Pending, _) => Answer::error(Some(shown), "unknown_interaction"),
     }
-}
-
-/// Whether the interaction's installation still exists with its channel
-/// selected and its application enabled: what a retry of an answered reply
-/// needs to be answered with the first message again. Less than [`standing`],
-/// which asks the invoker's own access too: the receipt is the bot's, and the
-/// contract names the grant ("while still authorized").
-fn still_installed(tx: &rusqlite::Connection, row: &Interaction) -> Result<bool, ApiError> {
-    Ok(tx.query_row(
-        "SELECT EXISTS (
-             SELECT 1 FROM \"BotInstallations\" AS installation
-             JOIN \"BotInstallationChannels\" AS channel ON channel.\"InstallationId\" = installation.\"Id\"
-             JOIN \"BotApps\" AS app ON app.\"Id\" = installation.\"AppId\"
-             WHERE installation.\"Id\" = ?1 AND channel.\"ChannelId\" = ?2 AND app.\"IsEnabled\" = 1)",
-        rusqlite::params![row.installation, row.channel],
-        |found| found.get(0),
-    )?)
 }
 
 /// What a frame is, for [`after_end`]: a reply with the keyed digest of its
@@ -370,8 +353,10 @@ fn reply(
     };
 
     if row.state != Phase::Pending {
-        let installed = row.state != Phase::Answered || still_installed(tx, &row)?;
-        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt, installed)));
+        // A retry of an answered reply is answered with the first message only
+        // while the invoker is still authorized: what a first reply asks.
+        let authorized = row.state != Phase::Answered || standing(tx, &row, now)?.is_some();
+        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt, authorized)));
     }
     // A first reply at or after the expiry fails; the row is settled first, so
     // that a revoked interaction is never a timeout.
