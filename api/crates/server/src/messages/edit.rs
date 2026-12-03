@@ -34,6 +34,9 @@ struct Found {
     groups: i64,
     /// Whether an integration posted it: a webhook or a bot, not a member.
     marked: bool,
+    /// The member a bot's reply is attributed to: the one who invoked the
+    /// command. Nobody else's message names one.
+    invoker: Option<Id>,
 }
 
 /// The channel of a message of the server, who wrote it and what it says,
@@ -41,7 +44,7 @@ struct Found {
 fn find(db: &rusqlite::Connection, server: Id, message: Id) -> rusqlite::Result<Option<Found>> {
     let found: Option<(Found, bool)> = db
         .query_row(
-            "SELECT m.\"ChannelId\", m.\"AuthorId\", m.\"Content\", m.\"GroupMention\", m.\"IsSystem\", m.\"IntegrationKind\" IS NOT NULL FROM \"Messages\" m
+            "SELECT m.\"ChannelId\", m.\"AuthorId\", m.\"Content\", m.\"GroupMention\", m.\"IsSystem\", m.\"IntegrationKind\" IS NOT NULL, m.\"InvokerId\" FROM \"Messages\" m
              WHERE m.\"Id\" = ?1 AND EXISTS (SELECT 1 FROM \"Channels\" c WHERE c.\"Id\" = m.\"ChannelId\" AND c.\"ServerId\" = ?2)",
             params![message, server],
             |row| {
@@ -52,6 +55,7 @@ fn find(db: &rusqlite::Connection, server: Id, message: Id) -> rusqlite::Result<
                         content: row.get(2)?,
                         groups: row.get(3)?,
                         marked: row.get(5)?,
+                        invoker: row.get(6)?,
                     },
                     row.get(4)?,
                 ))
@@ -97,6 +101,7 @@ pub async fn edit(
                 content: stored,
                 groups,
                 marked,
+                ..
             }) = find(tx, server, message)?
             else {
                 return Err(ApiError::not_found());
@@ -166,7 +171,9 @@ pub async fn edit(
 
 /// Removes a message. Its author may, and so may whoever can manage messages
 /// in that channel; everyone else is answered with 404, and so is anybody who
-/// does not view the channel, its author included.
+/// does not view the channel, its author included. The member a bot's reply
+/// names as its invoker may remove it as an author may (the line above it
+/// names them, and it counted as their post); that gives them nothing else.
 pub async fn delete(
     State(state): State<AppState>,
     caller: Caller,
@@ -178,14 +185,18 @@ pub async fn delete(
         .database()
         .write(move |tx| -> Result<_, ApiError> {
             let Some(Found {
-                channel, author, ..
+                channel,
+                author,
+                invoker,
+                ..
             }) = find(tx, server, message)?
             else {
                 return Err(ApiError::not_found());
             };
-            // Its author needs to see the channel; anybody else to manage
-            // messages there, which nobody holds where they do not see.
-            let allowed = if author == user {
+            // Its author, or the invoker of a bot's reply, needs to see the
+            // channel; anybody else to manage messages there, which nobody
+            // holds where they do not see.
+            let allowed = if author == user || invoker == Some(user) {
                 visibility::views(tx, user, channel)?
             } else {
                 authorization::allows(tx, user, &Scope::channel(server, channel), MANAGE_MESSAGES)?
