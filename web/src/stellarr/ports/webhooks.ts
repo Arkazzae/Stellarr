@@ -57,6 +57,11 @@ export function webhookNameBytes(name: string): number {
   return new TextEncoder().encode(name).length;
 }
 
+/** Whether a name holds a control character (U+0000 to U+001F, U+007F to U+009F), which the server refuses. */
+export function webhookNameHasControl(name: string): boolean {
+  return /\p{Cc}/u.test(name);
+}
+
 export interface WebhooksPort {
   list(): Promise<WebhookList>;
   /** Makes a webhook; asks for a fresh second step. */

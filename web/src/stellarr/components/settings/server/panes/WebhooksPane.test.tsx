@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -188,6 +188,20 @@ describe("the webhooks pane: making one", () => {
     await user.type(name, "ł".repeat(33));
     expect(create).toBeDisabled();
     await user.type(name, "{Backspace}");
+    expect(create).toBeEnabled();
+  });
+
+  it("will not create with a control character in the name, as the server refuses one", () => {
+    renderWithConfirm(<WebhooksPane {...props()} />);
+    const name = screen.getByRole("textbox", { name: /^Nazwa/ });
+    const create = screen.getByRole("button", { name: "Utwórz webhook" });
+
+    fireEvent.change(name, { target: { value: "Wy\u0007dania" } });
+    expect(create).toBeDisabled();
+    fireEvent.change(name, { target: { value: "Wy\u0085dania" } });
+    expect(create).toBeDisabled();
+    // A directional character is not a control character.
+    fireEvent.change(name, { target: { value: "Wy‮dania" } });
     expect(create).toBeEnabled();
   });
 
@@ -397,7 +411,7 @@ describe("the webhooks pane: refusals", () => {
     await fillAndCreate(user);
 
     const field = screen.getByRole("textbox", { name: /^Nazwa/ });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Podaj nazwę do 64 bajtów.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Podaj nazwę do 64 bajtów, bez znaków sterujących.");
     expect(field).toHaveAttribute("aria-invalid", "true");
     expect(field.closest(".frm-ctl")).toContainElement(screen.getByRole("alert"));
 
@@ -424,7 +438,7 @@ describe("the webhooks pane: refusals", () => {
     await user.click(screen.getByRole("button", { name: "Zmień nazwę: Wydania" }));
     await user.type(screen.getByRole("textbox", { name: /^Nowa nazwa/ }), "x{Enter}");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Podaj nazwę do 64 bajtów.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Podaj nazwę do 64 bajtów, bez znaków sterujących.");
     expect(screen.getByRole("textbox", { name: /^Nowa nazwa/ })).toHaveAttribute("aria-invalid", "true");
   });
 
