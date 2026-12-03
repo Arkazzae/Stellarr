@@ -277,6 +277,7 @@ print("OPEN", flush=True)
 # closes the connection. Prints what the instance answered, text only, for
 # three seconds at most.
 #   sibling NETWORK PATH [TOKEN [HEADER [METHOD]]]
+# shellcheck disable=SC2016 # the sibling's shell expands these
 plain_script='
 path=$1 token=$2 extra=$3 method=${4:-GET}
 exec 3<>"/dev/tcp/'"$name"'/80"
