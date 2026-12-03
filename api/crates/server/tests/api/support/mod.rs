@@ -14,6 +14,7 @@
 
 #![allow(dead_code)]
 
+mod bot;
 mod client;
 mod hub;
 mod log;
@@ -22,6 +23,8 @@ mod people;
 mod raw;
 mod server;
 
+#[allow(unused_imports)]
+pub use bot::{BotClient, Refused, upgrade as upgrade_bot};
 pub use client::{Client, Request, Response};
 pub use hub::{HubClient, upgrade, upgrade_with};
 pub use log::LogCapture;

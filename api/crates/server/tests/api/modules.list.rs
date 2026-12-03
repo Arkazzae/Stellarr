@@ -5,6 +5,7 @@ mod backups;
 mod bootstrap;
 mod bots_cockpit;
 mod bots_installations;
+mod bots_gateway;
 mod channels;
 mod client_gate;
 mod client_settings;

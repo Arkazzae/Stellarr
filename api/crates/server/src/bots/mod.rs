@@ -16,9 +16,11 @@
 mod catalog;
 pub mod difference;
 pub mod events;
+pub mod gateway;
 pub mod hooks;
 mod installations;
 pub mod manifest;
+pub mod replies;
 pub mod revisions;
 mod store;
 

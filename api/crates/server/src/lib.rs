@@ -250,6 +250,7 @@ pub async fn serve_with(
         state.plug_in_realtime(hub.clone());
         groups.push(realtime::endpoints(state.clone(), hub.clone()));
     }
+    groups.push(bots::gateway::endpoints(state.clone()));
 
     let (router, rules) = groups
         .into_iter()
@@ -311,6 +312,7 @@ pub async fn serve_with(
     if let Some(hub) = &realtime {
         hub.hub().close_all();
     }
+    bots::gateway::close_all(&state, bots::gateway::RESTARTING).await;
     let drained = tokio::time::timeout(grace, async {
         while servers.join_next().await.is_some() {}
     });

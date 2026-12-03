@@ -44,6 +44,7 @@ struct Inner {
     pin_attempts: AttemptLimiter,
     webhook_posts: WindowLimiter<Id>,
     webhook_lookups: WindowLimiter<String>,
+    bot_gateway: crate::bots::gateway::Gateway,
     sealer: Sealer,
     key_backup_sealer: Sealer,
     single_sign_on: SingleSignOn,
@@ -80,6 +81,7 @@ impl AppState {
                 webhook_posts: crate::webhooks::post_limiter(),
                 webhook_lookups: crate::webhooks::lookup_limiter(),
                 voice: Voice::new(&settings),
+                bot_gateway: crate::bots::gateway::Gateway::new(&settings.bot_gateway),
                 settings,
                 database,
                 events,
@@ -178,6 +180,12 @@ impl AppState {
     /// last minute; see [`crate::webhooks`].
     pub fn webhook_lookups(&self) -> &WindowLimiter<String> {
         &self.inner.webhook_lookups
+    }
+
+    /// The connections of the bots' workers and the limit on their failed
+    /// authentications; see [`crate::bots::gateway`].
+    pub fn bot_gateway(&self) -> &crate::bots::gateway::Gateway {
+        &self.inner.bot_gateway
     }
 
     /// Seals values for clients and the database; see [`crate::seal`].

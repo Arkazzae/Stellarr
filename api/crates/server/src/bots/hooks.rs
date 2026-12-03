@@ -24,12 +24,16 @@ pub enum Scope {
 /// and a limit that ran out. Filled by the gateway package (B5), which sends
 /// the connected worker `revisions.changed`; the installation package (B4)
 /// calls it at its own points.
-pub fn revisions_changed(_state: &AppState, _app: Id) {}
+pub fn revisions_changed(state: &AppState, app: Id) {
+    super::gateway::revisions_changed(state, app);
+}
 
 /// Closes the connection of the application's worker with `code`: 4401 after a
 /// rotation, a change of operator and a removal, 4403 after a disable. Called
 /// after the change has committed. Filled by the gateway package (B5).
-pub fn close_connection(_state: &AppState, _app: Id, _code: u16) {}
+pub fn close_connection(state: &AppState, app: Id, code: u16) {
+    super::gateway::close(state, app, code);
+}
 
 /// Marks the pending interactions of `scope` invalid, in the transaction of the
 /// change that makes them so (a disable, a change of operator, a rotation, a
@@ -39,10 +43,11 @@ pub fn invalidate_pending(_tx: &Connection, _scope: Scope) -> rusqlite::Result<(
     Ok(())
 }
 
-/// Whether the application's worker is connected now. False until the gateway
-/// package (B5) keeps a registry of connections.
-pub fn is_online(_state: &AppState, _app: Id) -> bool {
-    false
+/// Whether the application's worker is connected now. A worker whose
+/// connection closed a moment ago is not (`gateway::presence` tells that
+/// apart).
+pub fn is_online(state: &AppState, app: Id) -> bool {
+    super::gateway::presence(state, app) == super::gateway::Presence::Online
 }
 
 /// Whether the application's worker answers its invocations: false while the
