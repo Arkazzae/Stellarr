@@ -716,10 +716,11 @@ fn the_migration_stores_the_event_permissions_on_owner_and_administrator_roles()
     world.set_permissions(admin, crate::permissions::privileges::ADMINISTRATOR);
     // Back to before the events step; the steps after it (group mentions,
     // then the activity dates and update checks, the marker and settings
-    // columns and the webhook tables) run again too, and change nothing they
-    // have not changed already. Add the entries a migration appends.
+    // columns, the webhook tables, the bot column and tables) run again too,
+    // and change nothing they have not changed already. Add the entries a
+    // migration appends.
     let version: i64 = world.db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    world.db.pragma_update(None, "user_version", version - 11).unwrap();
+    world.db.pragma_update(None, "user_version", version - 13).unwrap();
     drop(
         Database::open(&DatabaseSettings {
             path: world.database.path().to_path_buf(),

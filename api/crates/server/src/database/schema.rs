@@ -155,6 +155,16 @@ const MIGRATIONS: &[Step] = &[
     },
     // Reads the marker columns above.
     Step::Sql(include_str!("../webhooks/schema.sql")),
+    // How many days an installation may stay on a revision an operator has
+    // since replaced (null is 30).
+    Step::Column {
+        table: "OperationsSettings",
+        column: "BotRevisionGraceDays",
+        definition: "INTEGER NULL",
+        then: "",
+    },
+    // The bot tables, and the journal trigger for an account's recovery state.
+    Step::Sql(include_str!("../bots/schema.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an
