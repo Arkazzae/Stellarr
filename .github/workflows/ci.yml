@@ -64,8 +64,11 @@ jobs:
               echo "$1=false" >> "$GITHUB_OUTPUT"
             fi
           }
-          # Run the native tests when either shared fixture changes.
-          check api '^(locales/|api/|sdk/(client|media|dev/room)\.js$|sdk/test/fixtures/manifest-parity\.json$|sdk/test/fixtures/bot-manifest-parity\.json$|web/src/stellarr/lib/messages/message-syntax\.json$|\.github/workflows/ci\.yml$)'
+          # Run the native tests when a shared fixture changes, or when anything
+          # the bots_sdk test reads does: the bots page and the SDK modules it
+          # imports (sdk/bots/ and, through it, sdk/dev/bot-manifest.js,
+          # files.js, room.js and sdk/host/frame.js).
+          check api '^(locales/|api/|sdk/(client|media|dev/(room|bot-manifest|files)|host/frame)\.js$|sdk/bots/|docs/sdk/bots\.md$|sdk/test/fixtures/manifest-parity\.json$|sdk/test/fixtures/bot-manifest-parity\.json$|web/src/stellarr/lib/messages/message-syntax\.json$|\.github/workflows/ci\.yml$)'
           # web/ holds the web client and Cockpit (web/src/cockpit/). It is a
           # workspace of one npm project with the shared packages, so a change
           # to them or to the root manifest or lockfile runs the web job too.
@@ -126,6 +129,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The end-to-end test bots_sdk runs the documented worker on the real SDK
+      # with node; without Node 22 it passes without running.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
