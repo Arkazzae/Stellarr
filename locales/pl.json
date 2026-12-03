@@ -4097,6 +4097,7 @@
     "SecurityEmailAttemptsRange": "Kod e-mail może dopuszczać od 1 do 10 prób.",
     "SecurityEmailSendsRange": "W ciągu godziny można wysłać od 1 do 60 kodów e-mail.",
     "SecurityCliRecoveryMinutesRange": "Poświadczenie odzyskiwania z CLI musi być ważne od 1 do 60 minut.",
+    "CockpitBotGraceRange": "Liczba dni, przez które wycofana wersja bota jest nadal obsługiwana, musi być liczbą całkowitą od 1 do 365.",
     "SecurityChallengeInvalid": "To logowanie wygasło. Zaloguj się ponownie.",
     "SecurityTooManyAttempts": "Zbyt wiele prób. Zaloguj się ponownie.",
     "SecurityCodeInvalid": "Kod zabezpieczający jest nieprawidłowy lub wygasł.",

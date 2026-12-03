@@ -98,6 +98,7 @@ struct SettingsDto {
     cli_recovery_minutes: i64,
     android_minimum_version: Option<String>,
     incoming_webhooks_enabled: bool,
+    bot_revision_grace_days: i64,
 }
 
 fn dto(
@@ -152,6 +153,7 @@ fn dto(
         cli_recovery_minutes: row.cli_recovery_minutes,
         android_minimum_version: row.android_minimum_version.clone(),
         incoming_webhooks_enabled: row.incoming_webhooks_enabled,
+        bot_revision_grace_days: row.bot_revision_grace_days,
     })
 }
 
@@ -237,6 +239,8 @@ struct Change {
     android_minimum_version: Option<String>,
     /// Left out or `null`: as it is.
     incoming_webhooks_enabled: Option<bool>,
+    /// Whole days from 1 to 365. Left out or `null`: as it is.
+    bot_revision_grace_days: Option<i32>,
 }
 
 impl Change {
@@ -327,6 +331,7 @@ impl Change {
             cli_recovery_minutes: wide(self.cli_recovery_minutes),
             android_minimum_version: self.android_minimum_version.clone(),
             incoming_webhooks_enabled: self.incoming_webhooks_enabled,
+            bot_revision_grace_days: wide(self.bot_revision_grace_days),
         }
     }
 }

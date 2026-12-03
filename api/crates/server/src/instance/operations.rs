@@ -88,7 +88,15 @@ pub struct Settings {
     pub android_minimum_version: Option<String>,
     /// Whether webhooks may be made and delivered. Off on a new instance.
     pub incoming_webhooks_enabled: bool,
+    /// How many days a superseded bot revision stays supported after a newer
+    /// one was approved (`BotRevisionGraceDays`; NULL reads as
+    /// [`DEFAULT_BOT_REVISION_GRACE_DAYS`]).
+    pub bot_revision_grace_days: i64,
 }
+
+/// The grace a new instance gives a superseded bot revision, in days
+/// (`sdk/BOT-CONTRACT.md`, section 3).
+pub const DEFAULT_BOT_REVISION_GRACE_DAYS: i64 = 30;
 
 /// What the column `IncomingWebhooksEnabled` says: NULL and 0 are off. The one
 /// reading of it, shared by the settings and by the webhook routes.
@@ -109,7 +117,8 @@ const COLUMNS: &str = "\"PublicUrl\", \"TimeZone\", \"MailingEnabled\", \"MailFr
     \"RecoveryMailEnabled\", \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\",
     \"OrphanObjectRetentionDays\", \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\",
     \"AuthChallengeMinutes\", \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\"";
+    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\",
+    \"BotRevisionGraceDays\"";
 
 /// The row of `server`, or what the installation starts with. `config` is the
 /// layered configuration the defaults come from, and `server_created_at` is
@@ -155,6 +164,9 @@ pub fn load(
                     updated_at: row.get(25)?,
                     android_minimum_version: row.get(26)?,
                     incoming_webhooks_enabled: incoming_webhooks_on(row.get(27)?),
+                    bot_revision_grace_days: row
+                        .get::<_, Option<i64>>(28)?
+                        .unwrap_or(DEFAULT_BOT_REVISION_GRACE_DAYS),
                 })
             },
         )
@@ -217,6 +229,7 @@ pub fn defaults(server: Id, server_created_at: Timestamp, config: &Config) -> Se
         updated_at: server_created_at,
         android_minimum_version: None,
         incoming_webhooks_enabled: false,
+        bot_revision_grace_days: DEFAULT_BOT_REVISION_GRACE_DAYS,
     }
 }
 
@@ -255,6 +268,8 @@ pub struct Update {
     pub android_minimum_version: Option<String>,
     /// `None` leaves the switch as it is.
     pub incoming_webhooks_enabled: Option<bool>,
+    /// `None` leaves the grace as it is.
+    pub bot_revision_grace_days: Option<i64>,
 }
 
 /// The update that changes nothing, so that one field can be replaced before
@@ -288,6 +303,7 @@ pub fn snapshot(server_name: &str, settings: &Settings) -> Update {
         cli_recovery_minutes: Some(settings.cli_recovery_minutes),
         android_minimum_version: Some(settings.android_minimum_version.clone().unwrap_or_default()),
         incoming_webhooks_enabled: Some(settings.incoming_webhooks_enabled),
+        bot_revision_grace_days: Some(settings.bot_revision_grace_days),
     }
 }
 
@@ -350,6 +366,10 @@ pub fn apply(settings: &mut Settings, update: &Update, now: Timestamp) -> String
     settings.incoming_webhooks_enabled = update
         .incoming_webhooks_enabled
         .unwrap_or(settings.incoming_webhooks_enabled);
+    settings.bot_revision_grace_days = keep(
+        update.bot_revision_grace_days,
+        settings.bot_revision_grace_days,
+    );
     settings.updated_at = now;
     update.instance_name.trim().to_string()
 }
@@ -396,6 +416,7 @@ pub fn save(
         settings.updated_at,
         settings.android_minimum_version,
         settings.incoming_webhooks_enabled,
+        settings.bot_revision_grace_days,
     ];
     if stored {
         transaction.execute(
@@ -408,7 +429,7 @@ pub fn save(
                 \"AuthChallengeMinutes\" = ?21, \"EmailCodeMinutes\" = ?22, \"EmailCodeCooldownSeconds\" = ?23,
                 \"EmailCodeMaxAttempts\" = ?24, \"EmailCodeSendsPerHour\" = ?25, \"CliRecoveryMinutes\" = ?26,
                 \"UpdatedAt\" = ?27, \"AndroidMinimumVersion\" = ?28,
-                \"IncomingWebhooksEnabled\" = ?29
+                \"IncomingWebhooksEnabled\" = ?29, \"BotRevisionGraceDays\" = ?30
              WHERE \"ServerId\" = ?1",
             values,
         )?;
@@ -420,9 +441,10 @@ pub fn save(
                 \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\", \"OrphanObjectRetentionDays\",
                 \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\", \"AuthChallengeMinutes\",
                 \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\")
+                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\", \"IncomingWebhooksEnabled\",
+                \"BotRevisionGraceDays\")
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
             values,
         )?;
     }
@@ -570,6 +592,12 @@ pub fn validate(
         problem(
             "cliRecoveryMinutes",
             messages.get(MessageKey::SecurityCliRecoveryMinutesRange, &[])?,
+        );
+    }
+    if ranged(update.bot_revision_grace_days, 1, 365) {
+        problem(
+            "botRevisionGraceDays",
+            messages.get(MessageKey::CockpitBotGraceRange, &[])?,
         );
     }
     // The same kind of version the desktop's floor takes.

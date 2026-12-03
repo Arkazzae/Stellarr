@@ -4192,6 +4192,7 @@
     "SecurityEmailAttemptsRange": "An e-mail code may allow 1 to 10 attempts.",
     "SecurityEmailSendsRange": "Between 1 and 60 e-mail codes may be sent per hour.",
     "SecurityCliRecoveryMinutesRange": "A CLI recovery credential must last 1 to 60 minutes.",
+    "CockpitBotGraceRange": "The days a superseded bot revision stays supported must be a whole number from 1 to 365.",
     "SecurityChallengeInvalid": "This sign-in has expired. Sign in again.",
     "SecurityTooManyAttempts": "Too many attempts. Sign in again.",
     "SecurityCodeInvalid": "The security code is invalid or has expired.",
