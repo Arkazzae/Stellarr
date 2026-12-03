@@ -24,6 +24,7 @@ const ENTRY = {
     operator: PARTY,
     version: "1.0.0",
     online: true,
+    enabled: true,
     commands: [],
   },
   installation: { id: "n1", channelIds: ["c1"], version: "1.0.0", operator: PARTY, state: "active", pending: null },

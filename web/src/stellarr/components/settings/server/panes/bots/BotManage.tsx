@@ -8,7 +8,7 @@ import { useLanguage } from "@/state/hooks";
 
 import { Fact } from "./BotInstallReview";
 import { ChannelPicker } from "./ChannelPicker";
-import { PartyLine, STATE_EXPLANATION, describeChange, isolate, sameParty } from "./botText";
+import { PartyLine, STATE_EXPLANATION, connection, describeChange, isolate, sameParty } from "./botText";
 
 type Installed = BotEntry & { installation: NonNullable<BotEntry["installation"]> };
 
@@ -46,6 +46,11 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
         <p className="set-note" role="status">
           {t(STATE_EXPLANATION[installation.state])}
         </p>
+        {app.enabled ? null : (
+          <p className="set-note" role="status">
+            {t("srv.bots.explain.disabled")}
+          </p>
+        )}
         <Fact label={t("srv.bots.review.madeBy")}>
           <PartyLine party={app.author} />
         </Fact>
@@ -54,7 +59,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
         </Fact>
         <Fact label={t("srv.bots.manage.version")}>{installation.version}</Fact>
         <Fact label={t("srv.bots.manage.status")}>
-          {app.online ? t("srv.bots.online") : t("srv.bots.offline")}
+          {connection(app, installation, t)}
         </Fact>
         <div className="sec-row ss-foot">
           <span className="ss-foot-note" />

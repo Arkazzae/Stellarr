@@ -28,6 +28,10 @@ describe("what a refused command says", () => {
       "This bot is still working on other commands. Try again in 9 s.",
     );
     expect(say({ reason: "wait", cause: "rate", seconds: 3 }).text).toBe("Too many commands at once. Try again in 3 s.");
+    expect(say({ reason: "wait", cause: "saturated", seconds: 12 }).text).toBe(
+      "This bot is busy with commands from many servers. Try again in 12 s.",
+    );
+    expect(say({ reason: "wait", cause: "saturated", seconds: null }).text).toBe("Wait a moment and try again.");
   });
 
   it("says no more than the wait when the instance does not say which limit it was", () => {

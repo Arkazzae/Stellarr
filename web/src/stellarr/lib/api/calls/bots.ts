@@ -122,6 +122,8 @@ const parseApp: Parse<BotApp> = (value, path) => {
     operator: parseBotParty(record["operator"], `${path}.operator`),
     version: expectString(record, "version", path),
     online: expectBoolean(record, "online", path),
+    // A server that does not say has no way to disable a bot: it is enabled.
+    enabled: record["enabled"] === undefined ? true : expectBoolean(record, "enabled", path),
     commands: expectArray(record["commands"], `${path}.commands`).map((item) =>
       parseBotCommand(item, `${path}.commands[]`),
     ),

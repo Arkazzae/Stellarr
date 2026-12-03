@@ -28,8 +28,8 @@ export function describeBotRefusal(
       return { text: t("composer.command.bot.refused.unavailable") };
     case "wait": {
       const { seconds, cause } = refusal;
-      // The three 429s are told apart only when the instance names the limit,
-      // which the contract does not yet say how; until then, no more than the wait is known.
+      // The four 429s are told apart by the code the instance names; without
+      // one, no more than the wait is known.
       if (seconds === null) return { text: t("composer.command.bot.refused.waitSoon") };
       return {
         text: t(
@@ -39,7 +39,9 @@ export function describeBotRefusal(
               ? "composer.command.bot.refused.pending"
               : cause === "rate"
                 ? "composer.command.bot.refused.rate"
-                : "composer.command.bot.refused.wait",
+                : cause === "saturated"
+                  ? "composer.command.bot.refused.saturated"
+                  : "composer.command.bot.refused.wait",
           { seconds },
         ),
       };

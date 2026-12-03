@@ -9,7 +9,7 @@ import { useLanguage } from "@/state/hooks";
 
 import { BotInstallReview } from "./bots/BotInstallReview";
 import { BotManage } from "./bots/BotManage";
-import { STATE_LABEL, isolate, sameParty } from "./bots/botText";
+import { STATE_LABEL, connection, isolate, sameParty } from "./bots/botText";
 
 export interface BotsPaneProps {
   /** The last list read; null until the first one arrives. */
@@ -206,7 +206,7 @@ export function BotsPane({ entries, failed, channels, onShow, onInstall, onChann
                   <small>
                     {parties}
                     {" · "}
-                    {app.online ? t("srv.bots.online") : t("srv.bots.offline")}
+                    {connection(app, installation, t)}
                     {" · "}
                     {installation === null ? t("srv.bots.state.none") : t(STATE_LABEL[installation.state])}
                   </small>
