@@ -11,16 +11,16 @@ export interface BotParty {
   url: string;
 }
 
-export type BotOptionType = "string" | "integer" | "boolean";
+export type ManifestOptionType = "string" | "integer" | "boolean";
 
 export interface BotOption {
   name: string;
   description: string;
-  type: BotOptionType;
+  type: ManifestOptionType;
   required: boolean;
 }
 
-export interface BotCommand {
+export interface ManifestCommand {
   name: string;
   description: string;
   options: BotOption[];
@@ -68,7 +68,7 @@ export interface BotApp {
   operator: BotParty;
   version: string;
   online: boolean;
-  commands: BotCommand[];
+  commands: ManifestCommand[];
 }
 
 /**
