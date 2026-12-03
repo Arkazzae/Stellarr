@@ -13,6 +13,10 @@ use crate::values::Id;
 pub enum Scope {
     /// Every pending interaction of the application, on every server.
     Application(Id),
+    /// Every pending interaction of one installation, in every channel.
+    Installation(Id),
+    /// The pending interactions of one installation in one channel.
+    Channel { installation: Id, channel: Id },
 }
 
 /// The list of manifest versions that installations are pinned to, or the

@@ -73,13 +73,18 @@ pub struct Operator {
 }
 
 /// Which accounts the housekeeping may delete: the author rows of webhooks
-/// that no webhook names and no message has as its author. A condition on a
-/// `Users` row, for `housekeeping::expired`. No trigger deletes an author
-/// row: a deleted channel or server takes its messages and its webhooks
-/// through triggers whose order is not promised, so this sweep collects what
-/// the routes' own [`retire_author`] did not.
-pub(crate) const UNNAMED_WEBHOOK_AUTHORS: &str = "\"Origin\" = 'webhook'
-    AND NOT EXISTS (SELECT 1 FROM \"Webhooks\" w WHERE w.\"AuthorId\" = \"Users\".\"Id\")
+/// that no webhook names and of bots that no installation names, when no
+/// message has them as its author. A condition on a `Users` row, for
+/// `housekeeping::expired`. No trigger deletes an author row: a deleted
+/// channel or server takes its messages and its webhooks and installations
+/// through triggers and cascades whose order is not promised, so this sweep
+/// collects what the routes' own [`retire_author`] did not.
+pub(crate) const UNNAMED_AUTHORS: &str = "(
+        (\"Origin\" = 'webhook'
+            AND NOT EXISTS (SELECT 1 FROM \"Webhooks\" w WHERE w.\"AuthorId\" = \"Users\".\"Id\"))
+        OR (\"Origin\" = 'bot'
+            AND NOT EXISTS (SELECT 1 FROM \"BotInstallations\" b WHERE b.\"AuthorId\" = \"Users\".\"Id\"))
+    )
     AND NOT EXISTS (SELECT 1 FROM \"Messages\" m WHERE m.\"AuthorId\" = \"Users\".\"Id\")";
 
 /// Makes the account that authors the messages of a webhook or a bot
