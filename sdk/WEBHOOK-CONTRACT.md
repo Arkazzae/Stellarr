@@ -1,8 +1,8 @@
 # Incoming webhook contract v1
 
-*Status: confirmed for implementation on 2026-12-03 and not implemented yet. Checked against `main` at `d53ac430` (2026-12-02).* This document defines how an external sender posts a text message to one Stellarr channel with a single HTTPS request. It is split out of the [bot contract](BOT-CONTRACT.md) because it has no dependency on the bot gateway and is the first use case. Section 2 defines the *integration-authored message*, which the bot contract reuses.
+*Status: confirmed on 2026-12-03 and implemented. Checked against `main` at `d53ac430` (2026-12-02) before the implementation, and corrected against the implementation on 2026-12-03 ([section 15](#15-as-built-2026-12-03)).* This document defines how an external sender posts a text message to one Stellarr channel with a single HTTPS request. It is split out of the [bot contract](BOT-CONTRACT.md) because it has no dependency on the bot gateway and is the first use case. Section 2 defines the *integration-authored message*, which the bot contract reuses.
 
-> Statements carry a status where it matters, and every one is now **Decided**: chosen in the review of 2026-11-27, or marked Proposed until the review of 2026-12-03 confirmed it and set the bound on names ([section 14](#14-decisions-of-2026-12-03)). Nothing is Proposed or Open. A named *Alternative* is the option not taken, kept for its reason. Unmarked text is carried over from the original proposal. The routes and tables below do not exist yet.
+> Statements carry a status where it matters, and every one is now **Decided**: chosen in the review of 2026-11-27, or marked Proposed until the review of 2026-12-03 confirmed it and set the bound on names ([section 14](#14-decisions-of-2026-12-03)). Nothing is Proposed or Open. A named *Alternative* is the option not taken, kept for its reason. Unmarked text is carried over from the original proposal. A statement marked *Implemented* was settled by the implementation where the reviews had said nothing: it describes what the code does and was put to no review.
 
 ## 1. Use case and participants
 
@@ -23,7 +23,7 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 
 - One row per webhook, and one per bot installation. It holds no permission anywhere, so no route that takes a member (roles, overrides, kick, ban, ownership) can name it.
 - `Username` is unique on the instance, so it is generated (`webhook:<id>`, `bot:<installationId>`) and never shown. The colon is what the Discord import's `discord:<id>` uses: registration allows no colon in a name (`accounts/register.rs`), so no account can hold or take such a name, and no text typed as a mention can spell it. The configured name is the row's `DisplayName`. It holds at most 64 UTF-8 bytes (section 3; [bot contract, section 2](BOT-CONTRACT.md#2-what-the-owners-approve)). Registration holds an account's display name to 64 UTF-16 units, and 64 bytes never come to more units than that, so an author row's name is no longer than a person's can be.
-- Deleting the webhook or installation deletes the row when it authored nothing. Otherwise the row stays, with its last display name, for as long as a message refers to it. A reinstall or a new webhook gets a new row.
+- Deleting the webhook or installation deletes the row when it authored nothing. Otherwise the row stays, with its last display name, for as long as a message refers to it. Once its last message is gone, housekeeping deletes the row, on an instance whose automatic cleanup is on (*Implemented*). A reinstall or a new webhook gets a new row.
 - *Alternative:* a real server member with a bot flag, excluded route by route from member lists, mentions, direct messages, roles and moderation. It costs an exclusion in every such route and a test for each.
 
 **Message marker (*Decided*).** The stored message carries an integration marker (kind, and for a bot reply the invoker and command, see the bot contract). Server and client both act on it:
@@ -53,6 +53,8 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 - **Second step (*Decided*).** Creating a webhook, rotating its secret and enabling webhooks in Cockpit require a fresh second step under the active MFA policy, as an ownership hand-over does (`fresh::require` in `administration/ownership.rs`) and as installing an activity does in Cockpit. *Alternative:* no second step.
 - Ownership transfer gives the new server owner management of existing webhooks. Their URLs keep working.
 - **Limit per server (*Decided*).** 20 webhooks.
+- **While the switch is off (*Implemented*).** Creating a webhook is refused, and nothing is delivered (section 5). Listing, renaming, rotating and deleting keep working, so an owner can clean up. Turning the switch off takes no second step.
+- The routes are in [section 15](#15-as-built-2026-12-03).
 
 ## 4. Request
 
@@ -71,7 +73,8 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 | `?thread_id`, `?with_components`, `?wait=false` | Accepted and ignored. |
 | `?wait=true` | 200 with a minimal message object (`id`, `channel_id`, `content`). Discord answers with the created message, and a sender that parses that body breaks on a 204. |
 | `embeds`, `components`, `poll`, `attachments`, `thread_name`, `applied_tags` | 400 naming the field, also when `content` is present, so that nothing a sender meant to show is dropped in silence. |
-| `multipart/form-data`, `payload_json`, files | 415. |
+| `multipart/form-data`, `payload_json`, files | 415. A JSON body that names `payload_json` or `files` answers 415 too (*Implemented*). |
+| `?wait` with a value other than `true` or `false` | 400 naming the parameter (*Implemented*). |
 | `/slack` and `/github` suffixes | Not routed: 404. |
 | Any other field | 400. |
 
@@ -87,8 +90,8 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 | Rate limited | 429 with `Retry-After` in whole seconds. |
 
 - Each accepted POST creates one message. The instance derives author and channel from the webhook record. The secret grants only posting to that channel.
-- **Idempotency (*Decided*).** A sender may add `Idempotency-Key` (1–64 visible ASCII characters). Within 5 minutes, a repeat with the same key and the same `content` on the same webhook answers 204 without a second message, including after an instance restart. Under `?wait=true` the repeat answers 200 with the first message's object. The same key with a different `content` answers 409. Without the header every accepted POST is a new message, as in the original. *Alternative:* no idempotency.
-- **Rate limits (*Decided*).** 30 posts per minute per webhook, and 30 failed lookups per minute per client address, each refused with 429 and `Retry-After`. The existing limiter counts per client address in a fixed window and sends no `Retry-After`, so this needs a limiter of its own.
+- **Idempotency (*Decided*).** A sender may add `Idempotency-Key` (1–64 visible ASCII characters). Within 5 minutes, a repeat with the same key and the same `content` on the same webhook answers 204 without a second message, including after an instance restart. Under `?wait=true` the repeat answers 200 with the first message's object. The same key with a different `content` answers 409. Without the header every accepted POST is a new message, as in the original. As implemented: the 409 carries the code `idempotency-key-reused`; a key that is out of its bounds, or sent twice, answers 400 naming `Idempotency-Key`; and a repeat the key answers still counts as a post for the rate limit. *Alternative:* no idempotency.
+- **Rate limits (*Decided*).** 30 posts per minute per webhook, and 30 failed lookups per minute per client address, each refused with 429 and `Retry-After`. The existing limiter counts per client address in a fixed window and sends no `Retry-After`, so this needs a limiter of its own. An address over the limit for failed lookups is refused before its id and secret are read, a correct secret included, until the minute is over (*Implemented*).
 
 ## 6. Lifecycle and revocation
 
@@ -135,6 +138,8 @@ Enabling and disabling webhooks is recorded as the panel's other changes are: `p
 | Try to register an account named `webhook:<id>` | Refused: a colon is not a name character. |
 
 ## 11. Where this meets the current code
+
+*This table describes `main` at `d53ac430`, before the implementation, and is kept as the record of what had to be built. Its "Today" column is no longer today's code. The schema came as several `MIGRATIONS` entries, since each added column is an entry of its own.*
 
 | Area | Today | Needed |
 | --- | --- | --- |
@@ -196,3 +201,29 @@ Every statement that was still marked Proposed was confirmed as written, and one
 | Backups | 6 | Confirmed: a restore disables incoming webhooks until the instance owner enables them again. |
 
 Nothing in this document is *Open* or awaits confirmation.
+
+## 15. As built (2026-12-03)
+
+The implementation followed the decisions above. Where this document said nothing and the code had to choose, the text now says what was built and marks it *Implemented*. None of these rows was put to a review.
+
+| Change | Section | What was built |
+| --- | --- | --- |
+| Housekeeping deletes an author row whose last message is gone | 2 | Only on an instance whose automatic cleanup is on. |
+| Management while the switch is off | 3 | Creating is refused with 409 `webhooks-disabled`; the rest keeps working. |
+| `payload_json` or `files` in a JSON body; a `?wait` that is neither `true` nor `false` | 4 | 415; 400 naming the parameter. |
+| The code of a reused key; a malformed key; a repeat counts for the rate | 5 | `idempotency-key-reused`; 400 naming `Idempotency-Key`. |
+| A limited address is refused before the lookup | 5 | Also with a correct secret. |
+| The schema is several `MIGRATIONS` entries | 11 | One for the tables and triggers, and one for each added column. |
+| The management routes | below | Section 3 gave their effects and no addresses. |
+
+**Management routes (*Implemented*).** For the current server owner, on the server named by `X-Stellarr-Server`, as the other `/api/admin/` routes are.
+
+| Route | Does | Answer |
+| --- | --- | --- |
+| `GET /api/admin/webhooks` | Lists the server's webhooks, the limit, and whether the instance's switch is on. No secret is listed. | 200 |
+| `POST /api/admin/webhooks` | Creates a webhook from a name and a channel and shows its URL once. Asks for a fresh second step. | 201 with the URL |
+| `PATCH /api/admin/webhooks/{id}` | Renames it. | 200 |
+| `POST /api/admin/webhooks/{id}/rotate` | Replaces the secret and shows the new URL once. Asks for a fresh second step. | 200 with the URL |
+| `DELETE /api/admin/webhooks/{id}` | Deletes it. | 204 |
+
+Creating answers 409 with the code `webhooks-disabled` while the instance's switch is off, and with `webhook-limit` for a twenty-first webhook. The switch itself is `incomingWebhooksEnabled` of the panel's settings (`PUT /api/cockpit/settings`), for the instance owner. The card of a webhook's author row is read from `GET /api/integrations/{id}` ([bot contract, C.6](BOT-CONTRACT.md#c6-the-reply-in-the-client)).
