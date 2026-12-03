@@ -48,7 +48,7 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 ## 3. Granting access
 
 - The instance owner enables incoming webhooks in Cockpit. The setting is off on a new instance.
-- The current server owner creates a named webhook for one existing text channel under *Server settings → Integrations → Webhooks*. Each webhook gets its own id, secret and author row. The name is nonblank, up to 64 UTF-8 bytes (80 until 2026-12-03), the bound a bot's name has.
+- The current server owner creates a named webhook for one existing text channel under *Server settings → Integrations → Webhooks*. Each webhook gets its own id, secret and author row. The name is nonblank, up to 64 UTF-8 bytes (80 until 2026-12-03), the bound a bot's name has. **It holds no control character (*Decided* on 2026-12-03, after the implementation):** U+0000–U+001F and U+007F–U+009F are refused on creation and on rename, as they are in a bot's name and a recorded operator's. Directional characters pass.
 - **Who may manage (*Decided*).** The current server owner only. Holding `manageServer` does not grant it. The same holds for bot installations.
 - **Second step (*Decided*).** Creating a webhook, rotating its secret and enabling webhooks in Cockpit require a fresh second step under the active MFA policy, as an ownership hand-over does (`fresh::require` in `administration/ownership.rs`) and as installing an activity does in Cockpit. *Alternative:* no second step.
 - Ownership transfer gives the new server owner management of existing webhooks. Their URLs keep working.
@@ -126,6 +126,7 @@ Enabling and disabling webhooks is recorded as the panel's other changes are: `p
 | Post with `?wait=true` | 200 with `id`, `channel_id` and `content`. One message. |
 | Create a twenty-first webhook on a server | Refused. The twenty existing ones keep working. |
 | Create a webhook with a name of 65 bytes | Refused naming the bound. |
+| Create a webhook, or rename one, with a control character in the name | Refused naming `name`. A directional character is accepted. |
 | Sign in with a desktop or Android client older than the release that ships the label | The client gate refuses it and names the minimum version. |
 | Post twice with the same `Idempotency-Key` and content, restarting the instance in between | One message, two 204 answers. |
 | Exceed the per-webhook rate | 429 with `Retry-After`. No message. |
@@ -195,6 +196,7 @@ Every statement that was still marked Proposed was confirmed as written, and one
 | --- | --- | --- |
 | The author row; the message marker with its table | 2 | Confirmed. |
 | Webhook names | 2, 3 | 64 UTF-8 bytes, down from 80, as a bot's name is. |
+| Control characters in a webhook name | 3 | Refused. Decided after the implementation, which had accepted them. |
 | Second step | 3 | Confirmed. |
 | The secret in a header; `content` in UTF-16 units; a body of 16 KiB | 4 | Confirmed. |
 | Idempotency | 5 | Confirmed. |
