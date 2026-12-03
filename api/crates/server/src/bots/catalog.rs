@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use stellarr_messages::{MessageKey, Messages};
 
 use super::difference::{self, Difference};
+use super::interactions::Interaction;
 use super::manifest::{self, BotCommand, BotManifest, NAME_BYTES};
 use super::store::{self, Entry};
 use super::{events, hooks};
@@ -515,6 +516,8 @@ struct Edits {
     close: Option<u16>,
     servers: Vec<Id>,
     commands: bool,
+    /// The interactions the edit ended `invalid`, whose invokers are told.
+    ended: Vec<Interaction>,
 }
 
 /// Records another operator and/or enables or disables the bot.
@@ -553,6 +556,7 @@ async fn edit(
             let mut token = None;
             let mut close = None;
             let mut commands = false;
+            let mut ended = Vec::new();
             let now = Timestamp::now();
             if let Some((operator_name, operator_url)) = operator
                 && (operator_name != app.operator_name || operator_url != app.operator_url)
@@ -563,7 +567,7 @@ async fn edit(
                         \"UpdatedAt\" = ?5 WHERE \"Id\" = ?1",
                     params![id, operator_name, operator_url, tokens::hash(&fresh), now],
                 )?;
-                hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
+                ended.extend(hooks::invalidate_pending(tx, hooks::Scope::Application(id))?);
                 panel::record(
                     tx,
                     server,
@@ -589,7 +593,7 @@ async fn edit(
                     params![id, enabled, now],
                 )?;
                 if !enabled {
-                    hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
+                    ended.extend(hooks::invalidate_pending(tx, hooks::Scope::Application(id))?);
                     close.get_or_insert(DISABLED);
                 }
                 let key = if enabled {
@@ -617,9 +621,11 @@ async fn edit(
                 close,
                 servers,
                 commands,
+                ended,
             })
         })
         .await?;
+    hooks::tell_invokers(&state, &edits.ended);
     if let Some(code) = edits.close {
         hooks::close_connection(&state, id, code);
     }
@@ -652,16 +658,16 @@ async fn rotate(
     let messages = *state.messages();
     let token = tokens::random(32);
     let kept = token.clone();
-    state
+    let ended = state
         .database()
-        .write(move |tx| -> Result<(), ApiError> {
+        .write(move |tx| -> Result<Vec<Interaction>, ApiError> {
             let app = store::find(tx, id)?.ok_or_else(ApiError::not_found)?;
             let name = store::current(tx, &app)?.manifest()?.name;
             tx.execute(
                 "UPDATE \"BotApps\" SET \"CredentialHash\" = ?2, \"UpdatedAt\" = ?3 WHERE \"Id\" = ?1",
                 params![id, tokens::hash(&kept), Timestamp::now()],
             )?;
-            hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
+            let ended = hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
             panel::record(
                 tx,
                 server,
@@ -671,9 +677,10 @@ async fn rotate(
                     &[("name", &name), ("slug", &app.slug)],
                 )?,
             )?;
-            Ok(())
+            Ok(ended)
         })
         .await?;
+    hooks::tell_invokers(&state, &ended);
     hooks::close_connection(&state, id, CREDENTIAL_ENDED);
     Ok(no_store(json_response(StatusCode::OK, &Issued { token })))
 }
@@ -688,13 +695,13 @@ async fn remove(
     Path(id): Path<Id>,
 ) -> ApiResult<Response> {
     let messages = *state.messages();
-    let servers = state
+    let (servers, ended) = state
         .database()
-        .write(move |tx| -> Result<Vec<Id>, ApiError> {
+        .write(move |tx| -> Result<(Vec<Id>, Vec<Interaction>), ApiError> {
             let app = store::find(tx, id)?.ok_or_else(ApiError::not_found)?;
             let name = store::current(tx, &app)?.manifest()?.name;
             let servers = store::servers(tx, id)?;
-            hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
+            let ended = hooks::invalidate_pending(tx, hooks::Scope::Application(id))?;
             for installation in store::installations(tx, id)? {
                 integrations::retire_author(tx, installation.author)?;
             }
@@ -708,9 +715,11 @@ async fn remove(
                     &[("name", &name), ("slug", &app.slug)],
                 )?,
             )?;
-            Ok(servers)
+            Ok((servers, ended))
         })
         .await?;
+    hooks::tell_invokers(&state, &ended);
+    state.bot_gateway().breaker().forget(id);
     hooks::close_connection(&state, id, CREDENTIAL_ENDED);
     events::commands_changed(&state, &servers);
     Ok(no_content())

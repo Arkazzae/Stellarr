@@ -37,6 +37,7 @@ pub use self::frames::Revisions;
 pub use self::registry::Presence;
 use self::failures::AuthFailures;
 use self::registry::{Command, Registry};
+use crate::bots::breaker::Breaker;
 use crate::bots::events;
 use crate::database::DbError;
 use crate::http::Endpoints;
@@ -80,6 +81,7 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 /// What the process keeps for the gateway; held in the application state.
 pub struct Gateway {
     registry: Registry,
+    breaker: Breaker,
     failures: AuthFailures,
     timing: BotGatewayTiming,
     instance: OnceCell<Id>,
@@ -89,6 +91,7 @@ impl Gateway {
     pub fn new(timing: &BotGatewayTiming) -> Gateway {
         Gateway {
             registry: Registry::default(),
+            breaker: Breaker::default(),
             failures: AuthFailures::new(timing.auth_window),
             timing: *timing,
             instance: OnceCell::new(),
@@ -97,6 +100,12 @@ impl Gateway {
 
     fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// The breaker of the endings package: what the instance does about a
+    /// worker that answers nothing.
+    pub(crate) fn breaker(&self) -> &Breaker {
+        &self.breaker
     }
 
     fn failures(&self) -> &AuthFailures {
@@ -153,6 +162,20 @@ pub fn send<T: Serialize>(state: &AppState, app: Id, frame: &T) -> bool {
         Ok(text) => state.bot_gateway().registry().tell(app, Command::Frame(text)),
         Err(_) => false,
     }
+}
+
+/// [`send`], answering the id of the connection the frame was queued on, which
+/// the breaker keeps to tell a timeout that counts from one that a lost
+/// connection explains. `None` when there is no live connection.
+pub fn send_on<T: Serialize>(state: &AppState, app: Id, frame: &T) -> Option<u64> {
+    let text = serde_json::to_string(frame).ok()?;
+    state.bot_gateway().registry().tell_on(app, Command::Frame(text))
+}
+
+/// The id of the application's live connection, when it has one. A new
+/// connection of the same worker has another id.
+pub fn connection(state: &AppState, app: Id) -> Option<u64> {
+    state.bot_gateway().registry().live_id(app)
 }
 
 /// Closes the application's live connection with `code`. False when it has

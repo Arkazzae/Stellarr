@@ -17,7 +17,8 @@
 //!    or a limit is reached; it dispatches nothing and counts for nothing.
 //! 4. 503 `bot_unavailable` while the worker is not `Online` (inside the 30
 //!    seconds after it closed, or after them) or the instance has stopped
-//!    dispatching to it.
+//!    dispatching to it (`breaker`: five timeouts in a row; the pause, then one
+//!    invocation as a trial).
 //! 5. 429 with `Retry-After` and a `code`: `rate_limited` (5 invocations per
 //!    10 seconds per member), `pending_limit` (64 pending per installation),
 //!    `bot_saturated` (256 per application), then slow mode (`slow_mode`,
@@ -266,7 +267,12 @@ pub async fn invoke(
             // The row is stored; what the worker is told is the time that is
             // left now. A worker that is not there misses the frame.
             frame.ttl_ms = u64::try_from(Timestamp::now().until(row.expires_at).as_millis()).unwrap_or(0);
-            gateway::send(&state, app, &frame);
+            // The breaker keeps the connection the frame went to: a timeout
+            // after that connection was lost or superseded is not counted.
+            if let Some(connection) = gateway::send_on(&state, app, &frame) {
+                state.bot_gateway().breaker().sent(app, row.id, connection);
+            }
+            state.bot_interactions_alarm().ring();
             Ok(json_response(StatusCode::ACCEPTED, &Status::of(&row)))
         }
     }
@@ -346,7 +352,7 @@ fn decide(
     }
 
     // 4. A worker that is not there, or that answers nothing.
-    if gateway::presence(state, app.id) != Presence::Online || !hooks::is_answering(state, app.id) {
+    if gateway::presence(state, app.id) != Presence::Online || !hooks::may_dispatch(state, app.id) {
         return Ok(Outcome::Unavailable);
     }
 
@@ -409,6 +415,10 @@ fn decide(
         },
     )?;
     state.bot_invocations().record(request.user);
+    // When the breaker is open and its pause is over, this invocation is the
+    // trial. Claimed here, in the transaction that accepted it, so that two
+    // invocations at once cannot both be.
+    hooks::claim_trial(state, app.id, id);
 
     let key: Vec<u8> = tx.query_row(
         "SELECT \"ActorKey\" FROM \"BotInstallations\" WHERE \"Id\" = ?1",

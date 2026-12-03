@@ -121,6 +121,54 @@ pub fn find_request(
     .optional()
 }
 
+fn collect(db: &Connection, tail: &str, values: impl rusqlite::Params) -> rusqlite::Result<Vec<Interaction>> {
+    let mut statement = db.prepare_cached(&format!("SELECT {COLUMNS} FROM \"BotInteractions\" {tail}"))?;
+    statement.query_map(values, from_row)?.collect()
+}
+
+/// Every pending interaction of an application.
+pub fn pending_of_application(db: &Connection, app: Id) -> rusqlite::Result<Vec<Interaction>> {
+    collect(db, "WHERE \"AppId\" = ?1 AND \"State\" = 0", [app])
+}
+
+/// Every pending interaction of an installation, in every channel.
+pub fn pending_of_installation(db: &Connection, installation: Id) -> rusqlite::Result<Vec<Interaction>> {
+    collect(db, "WHERE \"InstallationId\" = ?1 AND \"State\" = 0", [installation])
+}
+
+/// The pending interactions of an installation in one channel.
+pub fn pending_in_channel(db: &Connection, installation: Id, channel: Id) -> rusqlite::Result<Vec<Interaction>> {
+    collect(
+        db,
+        "WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2 AND \"State\" = 0",
+        params![installation, channel],
+    )
+}
+
+/// Every pending interaction, whatever its window.
+pub fn pending(db: &Connection) -> rusqlite::Result<Vec<Interaction>> {
+    collect(db, "WHERE \"State\" = 0", [])
+}
+
+/// The pending interactions whose window is over at `now`, the first to expire
+/// first, at most `limit`.
+pub fn due(db: &Connection, now: Timestamp, limit: i64) -> rusqlite::Result<Vec<Interaction>> {
+    collect(
+        db,
+        "WHERE \"State\" = 0 AND \"ExpiresAt\" <= ?1 ORDER BY \"ExpiresAt\" LIMIT ?2",
+        params![now, limit],
+    )
+}
+
+/// When the first pending interaction expires, if one is pending.
+pub fn next_expiry(db: &Connection) -> rusqlite::Result<Option<Timestamp>> {
+    db.query_row(
+        "SELECT MIN(\"ExpiresAt\") FROM \"BotInteractions\" WHERE \"State\" = 0",
+        [],
+        |row| row.get(0),
+    )
+}
+
 /// Removes an interaction, which the caller has found to be too old to answer
 /// a repeat any more.
 pub fn remove(db: &Connection, id: Id) -> rusqlite::Result<()> {

@@ -1,12 +1,15 @@
-//! The seams of the catalog towards the parts of the bot feature that come
-//! after it. Each function does nothing yet, or answers the neutral value, and
-//! is called wherever `sdk/BOT-CONTRACT.md` requires what it will do. The
-//! package that fills it replaces the body and leaves the call sites alone.
+//! The seams of the catalog and the installations towards the gateway and the
+//! endings: what they call wherever `sdk/BOT-CONTRACT.md` requires that a
+//! connection closes, that a worker is told, that pending interactions end, or
+//! that an invocation is let in.
 
 use rusqlite::Connection;
+use tokio::time::Instant;
 
+use super::endings::{self, End, Ended};
+use super::interactions::{self, Interaction};
 use crate::state::AppState;
-use crate::values::Id;
+use crate::values::{Id, Timestamp};
 
 /// What a set of pending interactions to invalidate is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,10 +40,34 @@ pub fn close_connection(state: &AppState, app: Id, code: u16) {
 
 /// Marks the pending interactions of `scope` invalid, in the transaction of the
 /// change that makes them so (a disable, a change of operator, a rotation, a
-/// removal), so that a reply cannot commit after it. Filled by the endings
-/// package (B8), which owns the interaction rows.
-pub fn invalidate_pending(_tx: &Connection, _scope: Scope) -> rusqlite::Result<()> {
-    Ok(())
+/// removal, an uninstall, a deselected channel), so that a reply cannot commit
+/// after it. Each one gives the invoker's slow-mode time back
+/// (`endings::end`).
+///
+/// It answers the rows it ended, which the caller hands to [`tell_invokers`]
+/// after its transaction has committed: nothing is told from inside it.
+pub fn invalidate_pending(tx: &Connection, scope: Scope) -> rusqlite::Result<Vec<Interaction>> {
+    let pending = match scope {
+        Scope::Application(app) => interactions::pending_of_application(tx, app)?,
+        Scope::Installation(installation) => interactions::pending_of_installation(tx, installation)?,
+        Scope::Channel { installation, channel } => interactions::pending_in_channel(tx, installation, channel)?,
+    };
+    let now = Timestamp::now();
+    let mut ended = Vec::new();
+    for row in pending {
+        if let Ended::Now(row) = endings::end(tx, row.id, End::Invalid, now)? {
+            ended.push(*row);
+        }
+    }
+    Ok(ended)
+}
+
+/// Tells the invokers of interactions that [`invalidate_pending`] ended, each
+/// `CommandFinished` with the outcome `invalid`. Called after the commit.
+pub fn tell_invokers(state: &AppState, ended: &[Interaction]) {
+    for row in ended {
+        endings::finished(state, row);
+    }
 }
 
 /// Whether the application's worker is connected now. A worker whose
@@ -50,9 +77,25 @@ pub fn is_online(state: &AppState, app: Id) -> bool {
     super::gateway::presence(state, app) == super::gateway::Presence::Online
 }
 
-/// Whether the application's worker answers its invocations: false while the
-/// breaker of the endings package (B8) has stopped dispatching to it. True
-/// until then.
-pub fn is_answering(_state: &AppState, _app: Id) -> bool {
-    true
+/// Whether the application's worker answers its invocations: false from the
+/// moment the breaker (`breaker`) has stopped dispatching to it until an answer
+/// closes it again, the pause being over or not. Cockpit's `answering`.
+pub fn is_answering(state: &AppState, app: Id) -> bool {
+    state.bot_gateway().breaker().answering(app)
+}
+
+/// Whether an invocation of the application is let in now: the breaker is
+/// closed, or its pause is over and no trial is under way. Asking claims
+/// nothing; [`claim_trial`] does, once the invocation has been accepted.
+pub fn may_dispatch(state: &AppState, app: Id) -> bool {
+    state.bot_gateway().breaker().may_dispatch(app, Instant::now())
+}
+
+/// The invocation `interaction` was accepted: when the breaker is open it is
+/// the trial. Called in the transaction that accepted it.
+pub fn claim_trial(state: &AppState, app: Id, interaction: Id) {
+    state
+        .bot_gateway()
+        .breaker()
+        .claim(app, interaction, &state.settings().bot_dispatch, Instant::now());
 }

@@ -12,8 +12,9 @@
 //!
 //! - is a frame of `type`, `interactionId` and `text` and nothing else, the
 //!   text of 1 to 2,000 UTF-16 units and not blank after trimming
-//!   (`invalid_reply`); the destination and the author are the instance's, so a
-//!   frame that names either is such a frame;
+//!   (`invalid_reply`), measured after trimming Unicode white space, and stored
+//!   and digested trimmed; the destination and the author are the instance's,
+//!   so a frame that names either is such a frame;
 //! - belongs to an interaction of the application that sent it
 //!   (`unknown_interaction` for any other id);
 //! - on a pending row inside its window, re-runs the checks of point 2 for the
@@ -26,9 +27,11 @@
 //!   `expired` (`access_revoked` if it was invalid);
 //! - on a row that has ended answers from the row: the same text within the
 //!   receipt window of an answer, whether or not the message still exists, the
-//!   first `messageId` again; another text `conflict`; after the window
-//!   `expired`. A declined row is `conflict`, a `timeout` row `expired` and an
-//!   `invalid` row `access_revoked`.
+//!   first `messageId` again, but only while the installation still exists with
+//!   the channel selected and its application is enabled (`access_revoked`
+//!   otherwise); another text `conflict`; after the window `expired`. A
+//!   declined row is `conflict`, a `timeout` row `expired` and an `invalid` row
+//!   `access_revoked`.
 //!
 //! A decline is `type`, `interactionId` and an optional `reason` of up to 200
 //! units without a control character. On a pending row inside its window it ends
@@ -235,14 +238,18 @@ async fn conclude(state: &AppState, settled: Result<Settled, ApiError>, shown: S
 }
 
 /// The text of a reply frame, when the frame is one: `type`, `interactionId`
-/// and `text` only, the text of 1 to 2,000 units that is not blank.
+/// and `text` only. The text is measured as an ordinary message's and a
+/// webhook's is: trimmed of Unicode white space, it is 1 to 2,000 UTF-16 units
+/// (so it is not blank). What is stored, and what the digest is of, is the
+/// trimmed text, so a retry that differs only in the white space around it is
+/// the same reply.
 fn reply_text(frame: &Frame) -> Option<String> {
     let only = frame.fields.keys().all(|key| matches!(key.as_str(), "type" | "interactionId" | "text"));
     let Some(Value::String(text)) = frame.fields.get("text") else {
         return None;
     };
-    let length = units(text);
-    (only && (1..=MAX_REPLY_UNITS).contains(&length) && !trimmed(text).is_empty()).then(|| text.clone())
+    let text = trimmed(text);
+    (only && (1..=MAX_REPLY_UNITS).contains(&units(text))).then(|| text.to_string())
 }
 
 /// The reason of a decline frame: `Some(None)` for none, `None` when the frame
@@ -286,7 +293,12 @@ fn standing(tx: &rusqlite::Connection, row: &Interaction, now: Timestamp) -> Res
 
 /// The answer to a frame for a row that is not pending, or that this frame
 /// has just ended without its message: from what the row says.
-fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::Duration) -> Answer {
+///
+/// `installed` is whether the installation still exists with the channel
+/// selected and its application enabled ([`still_installed`]): an identical
+/// retry of an answered reply gets the first `messageId` only while it is, and
+/// `access_revoked` otherwise ("while still authorized").
+fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::Duration, installed: bool) -> Answer {
     let shown = how.shown;
     match (row.state, how.kind) {
         (Phase::Timeout, _) => Answer::error(Some(shown), "expired"),
@@ -298,12 +310,32 @@ fn after_end(row: &Interaction, how: Asked, now: Timestamp, receipt: std::time::
             let ended = row.ended_at.unwrap_or(row.created_at);
             match row.message_id {
                 _ if ended.plus(receipt) <= now => Answer::error(Some(shown), "expired"),
+                Some(_) if row.reply_digest.as_deref() == Some(digest) && !installed => {
+                    Answer::error(Some(shown), "access_revoked")
+                }
                 Some(message) if row.reply_digest.as_deref() == Some(digest) => Answer::stored(shown, message),
                 _ => Answer::error(Some(shown), "conflict"),
             }
         }
         (Phase::Pending, _) => Answer::error(Some(shown), "unknown_interaction"),
     }
+}
+
+/// Whether the interaction's installation still exists with its channel
+/// selected and its application enabled: what a retry of an answered reply
+/// needs to be answered with the first message again. Less than [`standing`],
+/// which asks the invoker's own access too: the receipt is the bot's, and the
+/// contract names the grant ("while still authorized").
+fn still_installed(tx: &rusqlite::Connection, row: &Interaction) -> Result<bool, ApiError> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (
+             SELECT 1 FROM \"BotInstallations\" AS installation
+             JOIN \"BotInstallationChannels\" AS channel ON channel.\"InstallationId\" = installation.\"Id\"
+             JOIN \"BotApps\" AS app ON app.\"Id\" = installation.\"AppId\"
+             WHERE installation.\"Id\" = ?1 AND channel.\"ChannelId\" = ?2 AND app.\"IsEnabled\" = 1)",
+        rusqlite::params![row.installation, row.channel],
+        |found| found.get(0),
+    )?)
 }
 
 /// What a frame is, for [`after_end`]: a reply with the keyed digest of its
@@ -338,17 +370,18 @@ fn reply(
     };
 
     if row.state != Phase::Pending {
-        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt)));
+        let installed = row.state != Phase::Answered || still_installed(tx, &row)?;
+        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt, installed)));
     }
     // A first reply at or after the expiry fails; the row is settled first, so
     // that a revoked interaction is never a timeout.
     if row.expires_at <= now {
         return Ok(match endings::settle_late(tx, &row, now)? {
             Ended::Now(ended) => {
-                let answer = after_end(&ended, frame(), now, limits.receipt);
+                let answer = after_end(&ended, frame(), now, limits.receipt, true);
                 Settled::ended(answer, *ended)
             }
-            Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt)),
+            Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt, true)),
             Ended::Missing => unknown(shown),
         });
     }
@@ -379,7 +412,7 @@ fn reply(
         // transaction, and the slow-mode time comes back.
         return Ok(match endings::end(tx, row.id, End::Invalid, now)? {
             Ended::Now(ended) => Settled::ended(Answer::error(Some(shown.to_string()), "access_revoked"), *ended),
-            Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt)),
+            Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt, true)),
             Ended::Missing => unknown(shown),
         });
     };
@@ -418,7 +451,7 @@ fn decline(
     };
 
     if row.state != Phase::Pending {
-        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt)));
+        return Ok(Settled::answer(after_end(&row, frame(), now, limits.receipt, true)));
     }
     let ended = if row.expires_at <= now {
         endings::settle_late(tx, &row, now)?
@@ -429,10 +462,10 @@ fn decline(
     };
     Ok(match ended {
         Ended::Now(ended) => {
-            let answer = after_end(&ended, frame(), now, limits.receipt);
+            let answer = after_end(&ended, frame(), now, limits.receipt, true);
             Settled::ended(answer, *ended)
         }
-        Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt)),
+        Ended::Already(ended) => Settled::answer(after_end(&ended, frame(), now, limits.receipt, true)),
         Ended::Missing => unknown(shown),
     })
 }
@@ -478,6 +511,16 @@ mod tests {
         // A character outside the BMP is two units: 1,999 and one of them is 2,001.
         assert!(reply(&format!("{}{}", "a".repeat(1998), "😀")).is_some());
         assert!(reply(&format!("{}{}", "a".repeat(1999), "😀")).is_none());
+    }
+
+    #[test]
+    fn the_length_is_measured_after_trimming_and_the_trimmed_text_is_what_is_kept() {
+        let reply = |text: &str| reply_text(&frame(json!({ "type": "t", "interactionId": "q", "text": text })));
+        assert_eq!(reply("  2d6 → 8 \n\u{a0}").as_deref(), Some("2d6 → 8"));
+        assert_eq!(reply(&format!(" {} ", "a".repeat(2000))), Some("a".repeat(2000)));
+        assert!(reply(&format!(" {} ", "a".repeat(2001))).is_none());
+        assert!(reply(&format!("\n{}\u{2003}", "a".repeat(2000))).is_some(), "white space is not counted");
+        assert_eq!(reply("\t8"), reply("8 "), "a retry that differs in the white space is the same reply");
     }
 
     #[test]

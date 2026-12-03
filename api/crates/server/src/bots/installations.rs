@@ -25,6 +25,7 @@ use stellarr_messages::{MessageKey, Messages};
 
 use super::catalog::{Party, conflict};
 use super::difference::{self, Difference};
+use super::interactions::Interaction;
 use super::manifest::{BotCommand, BotManifest};
 use super::store::{self, App, Held};
 use super::{events, hooks};
@@ -261,10 +262,13 @@ struct Done {
     revisions: bool,
     /// The commands of the server's channels may have changed.
     commands: bool,
+    /// The interactions the change ended `invalid`, whose invokers are told.
+    ended: Vec<Interaction>,
 }
 
 /// Tells the rest of the feature what changed, after the commit.
 fn announce(state: &AppState, server: Id, app: Id, done: &Done) {
+    hooks::tell_invokers(state, &done.ended);
     if done.revisions {
         hooks::revisions_changed(state, app);
     }
@@ -382,6 +386,7 @@ async fn install(
                     entry: entry_of(tx, &writing, server, app)?,
                     revisions: false,
                     commands: false,
+                    ended: Vec::new(),
                 });
             }
             if !(app.enabled && app.paired) {
@@ -444,6 +449,7 @@ async fn install(
                 entry: entry_of(tx, &writing, server, app)?,
                 revisions: true,
                 commands: true,
+                ended: Vec::new(),
             })
         })
         .await?;
@@ -483,17 +489,19 @@ async fn edit_channels(
                     entry: entry_of(tx, &writing, server, app)?,
                     revisions: false,
                     commands: false,
+                    ended: Vec::new(),
                 });
             }
             let mut removed_names = Vec::new();
+            let mut ended = Vec::new();
             for &channel in &removed {
-                hooks::invalidate_pending(
+                ended.extend(hooks::invalidate_pending(
                     tx,
                     hooks::Scope::Channel {
                         installation: held.id,
                         channel,
                     },
-                )?;
+                )?);
                 tx.execute(
                     "DELETE FROM \"BotInstallationChannels\" WHERE \"InstallationId\" = ?1 AND \"ChannelId\" = ?2",
                     params![held.id, channel],
@@ -527,6 +535,7 @@ async fn edit_channels(
                 entry: entry_of(tx, &writing, server, app)?,
                 revisions: false,
                 commands: true,
+                ended,
             })
         })
         .await?;
@@ -664,6 +673,7 @@ async fn accept(
                 entry: entry_of(tx, &writing, server, app)?,
                 revisions,
                 commands,
+                ended: Vec::new(),
             })
         })
         .await?;
@@ -682,14 +692,14 @@ async fn uninstall(
 ) -> ApiResult<Response> {
     let _turn = state.mutation_gate().enter().await;
     let messages = *state.messages();
-    state
+    let ended = state
         .database()
-        .write(move |tx| -> Result<(), ApiError> {
+        .write(move |tx| -> Result<Vec<Interaction>, ApiError> {
             require_owner(tx, server, caller.user)?;
             let app = store::find(tx, app_id)?.ok_or_else(ApiError::not_found)?;
             let held = store::held(tx, server, app_id)?.ok_or_else(ApiError::not_found)?;
             let name = manifest_of(tx, &app)?.name;
-            hooks::invalidate_pending(tx, hooks::Scope::Installation(held.id))?;
+            let ended = hooks::invalidate_pending(tx, hooks::Scope::Installation(held.id))?;
             tx.execute("DELETE FROM \"BotInstallations\" WHERE \"Id\" = ?1", [held.id])?;
             integrations::retire_author(tx, held.author)?;
             let sentence = messages.get(MessageKey::AuditBotUninstalled, &[("name", &name)])?;
@@ -702,9 +712,10 @@ async fn uninstall(
                 (held.id, &name),
                 Vec::new(),
             )?;
-            Ok(())
+            Ok(ended)
         })
         .await?;
+    hooks::tell_invokers(&state, &ended);
     hooks::revisions_changed(&state, app_id);
     events::commands_changed(&state, &[server]);
     state.bot_revisions_alarm().ring();

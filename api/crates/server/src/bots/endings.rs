@@ -1,6 +1,6 @@
 //! How a pending interaction ends, for every place that ends one: the reply and
-//! the decline (`replies`), and the expiry worker, the watcher and the
-//! invalidation of a grant change of the endings package (B8)
+//! the decline (`replies`), and the expiry worker (`timeouts`), the watcher and the
+//! invalidation of a grant change (`hooks::invalidate_pending`)
 //! (`sdk/BOT-CONTRACT.md`, section 5, *How an interaction ends*).
 //!
 //! [`end`] runs in the write transaction of the caller, whatever ends the row.
@@ -16,9 +16,12 @@
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
+use tokio::time::Instant;
 
+use super::gateway;
 use super::interactions::{self, Interaction, State};
 use super::journal;
+use crate::database::DbError;
 use crate::events::{Audience, Event};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
@@ -144,13 +147,66 @@ impl Finished {
 }
 
 /// Tells the invoker's own connections, and nobody else's, that the
-/// interaction ended. Call it after the transaction of the end has committed.
+/// interaction ended, and tells the breaker (`breaker`), which counts the
+/// timeouts and answers of an application. Call it after the transaction of the
+/// end has committed, once for each row an end changed.
 pub fn finished(state: &AppState, row: &Interaction) {
     state.events().publish(Event::new(
         Audience::Users(vec![row.invoker]),
         "CommandFinished",
         &Finished::of(row),
     ));
+    state.bot_gateway().breaker().ended(
+        row.app,
+        row.id,
+        row.state,
+        gateway::connection(state, row.app),
+        &state.settings().bot_dispatch,
+        Instant::now(),
+    );
+}
+
+/// Ends every pending interaction that the journal now says is invalid, which
+/// is what the watcher does when it applies journal rows: the first of the
+/// three places that settle a row (the reply's commit and the timer at expiry
+/// are the others), so that a revoked interaction is never reported as a
+/// timeout. The pending rows are read first and the write transaction is taken
+/// only when one of them is invalid; each is read again in it, since another
+/// place may have settled it meanwhile. The callers are told after the commit.
+pub async fn end_invalidated(state: &AppState) -> Result<(), DbError> {
+    let any = state
+        .database()
+        .read(|db| -> Result<bool, DbError> {
+            for row in interactions::pending(db)? {
+                if journal::invalidates(db, &row)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+        .await?;
+    if !any {
+        return Ok(());
+    }
+    let ended = state
+        .database()
+        .write(|tx| -> Result<Vec<Interaction>, DbError> {
+            let now = Timestamp::now();
+            let mut ended = Vec::new();
+            for row in interactions::pending(tx)? {
+                if journal::invalidates(tx, &row)?
+                    && let Ended::Now(row) = end(tx, row.id, End::Invalid, now)?
+                {
+                    ended.push(*row);
+                }
+            }
+            Ok(ended)
+        })
+        .await?;
+    for row in &ended {
+        finished(state, row);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -177,6 +177,19 @@ impl Registry {
             .is_some_and(|live| live.commands.send(command).is_ok())
     }
 
+    /// Hands `command` to the live connection and answers its id (the one
+    /// `admit` gave it); `None` when there is none.
+    pub(super) fn tell_on(&self, app: Id, command: Command) -> Option<u64> {
+        let slots = self.lock();
+        let live = slots.get(&app)?.live.as_ref()?;
+        live.commands.send(command).ok().map(|()| live.id)
+    }
+
+    /// The id of the live connection, if there is one.
+    pub(super) fn live_id(&self, app: Id) -> Option<u64> {
+        self.lock().get(&app)?.live.as_ref().map(|live| live.id)
+    }
+
     /// Asks every live connection to close with `code`.
     pub(super) fn close_all(&self, code: u16, reason: &'static str) {
         for slot in self.lock().values() {
