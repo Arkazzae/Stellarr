@@ -366,6 +366,7 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
         )
         .into());
     }
+    let grace_changed = change.bot_revision_grace_days.is_some();
     let writing = state.clone();
     let answer = state
         .database()
@@ -395,5 +396,8 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
             Ok(dto(tx, &writing, name, &settings, &secrets)?)
         })
         .await?;
+    if grace_changed {
+        state.bot_revisions_alarm().ring();
+    }
     Ok(json_response(StatusCode::OK, &answer))
 }
