@@ -32,6 +32,8 @@ struct Found {
     content: String,
     /// The groups it calls on; see [`super::mentions`].
     groups: i64,
+    /// Whether an integration posted it: a webhook or a bot, not a member.
+    marked: bool,
 }
 
 /// The channel of a message of the server, who wrote it and what it says,
@@ -39,7 +41,7 @@ struct Found {
 fn find(db: &rusqlite::Connection, server: Id, message: Id) -> rusqlite::Result<Option<Found>> {
     let found: Option<(Found, bool)> = db
         .query_row(
-            "SELECT m.\"ChannelId\", m.\"AuthorId\", m.\"Content\", m.\"GroupMention\", m.\"IsSystem\" FROM \"Messages\" m
+            "SELECT m.\"ChannelId\", m.\"AuthorId\", m.\"Content\", m.\"GroupMention\", m.\"IsSystem\", m.\"IntegrationKind\" IS NOT NULL FROM \"Messages\" m
              WHERE m.\"Id\" = ?1 AND EXISTS (SELECT 1 FROM \"Channels\" c WHERE c.\"Id\" = m.\"ChannelId\" AND c.\"ServerId\" = ?2)",
             params![message, server],
             |row| {
@@ -49,6 +51,7 @@ fn find(db: &rusqlite::Connection, server: Id, message: Id) -> rusqlite::Result<
                         author: row.get(1)?,
                         content: row.get(2)?,
                         groups: row.get(3)?,
+                        marked: row.get(5)?,
                     },
                     row.get(4)?,
                 ))
@@ -62,7 +65,8 @@ fn find(db: &rusqlite::Connection, server: Id, message: Id) -> rusqlite::Result<
 /// act, putting new words under their name is another. Anyone else, moderators
 /// included, and any server notice, is answered with 404, so that probing
 /// cannot tell which ids exist. So is an author who no longer views the
-/// channel the message is in.
+/// channel the message is in. Nobody rewrites a message an integration posted,
+/// whatever they hold: its words are the sender's, and no member is its author.
 pub async fn edit(
     State(state): State<AppState>,
     caller: Caller,
@@ -92,11 +96,12 @@ pub async fn edit(
                 author,
                 content: stored,
                 groups,
+                marked,
             }) = find(tx, server, message)?
             else {
                 return Err(ApiError::not_found());
             };
-            if author != user || !visibility::views(tx, user, channel)? {
+            if marked || author != user || !visibility::views(tx, user, channel)? {
                 return Err(ApiError::not_found());
             }
             // A poll is not edited after it is sent, its words included:

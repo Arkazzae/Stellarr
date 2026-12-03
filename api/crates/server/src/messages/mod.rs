@@ -14,7 +14,7 @@ use crate::http::{ApiError, Endpoints, Problem};
 
 pub mod cursor;
 pub mod dto;
-mod edit;
+pub(crate) mod edit;
 mod history;
 pub mod mentions;
 pub mod post;

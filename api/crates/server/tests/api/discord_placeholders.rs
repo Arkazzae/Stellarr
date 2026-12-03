@@ -26,7 +26,7 @@ use discord::guild::{Ch, FakeGuild, ID};
 const AUTHOR: &str = "1";
 
 /// Every route with a person's id in its path, which the walk below covers.
-const ROUTES_NAMING_A_PERSON: [&str; 14] = [
+pub(crate) const ROUTES_NAMING_A_PERSON: [&str; 14] = [
     "/api/admin/bans/{userId}",
     "/api/admin/channels/{channelId}/members/{userId}",
     "/api/admin/invites/{invite_id}/members/{user_id}",
@@ -130,7 +130,7 @@ async fn world() -> World {
     }
 }
 
-async fn send(client: &Client, method: Method, path: &str, body: Option<Value>) -> u16 {
+pub(crate) async fn send(client: &Client, method: Method, path: &str, body: Option<Value>) -> u16 {
     let mut request = Request::new(method, path);
     if let Some(body) = body {
         request = request.json(&body);
@@ -361,7 +361,7 @@ fn server_id(w: &World) -> String {
 }
 
 /// The paths in the routes' source that name a person.
-fn routes_naming_a_person() -> BTreeSet<String> {
+pub(crate) fn routes_naming_a_person() -> BTreeSet<String> {
     fn walk(folder: &Path, found: &mut BTreeSet<String>) {
         for entry in std::fs::read_dir(folder).unwrap().flatten() {
             let path = entry.path();

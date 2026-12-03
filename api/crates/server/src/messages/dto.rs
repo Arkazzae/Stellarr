@@ -118,6 +118,30 @@ pub struct MessageDto {
     pub mentions_everyone: bool,
     /// Whether it calls on those who were online when it was posted.
     pub mentions_here: bool,
+    /// What marks the message as an integration's, and not a member's.
+    pub integration: Option<IntegrationDto>,
+}
+
+/// What marks a message that an integration posted, so that no reader takes
+/// it for a member's. Null on a member's message.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrationDto {
+    /// `webhook` or `bot`.
+    pub kind: &'static str,
+    /// For a bot's reply, the member who invoked the command, as their name
+    /// stands when the message is read; null when the account is gone, and
+    /// for a webhook.
+    pub invoker: Option<InvokerDto>,
+    /// The command a bot's reply answers.
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvokerDto {
+    pub id: Id,
+    pub display_name: String,
 }
 
 /// Pushed when the embeds of a message have been rebuilt; an empty list means
@@ -197,6 +221,31 @@ struct Row_ {
     has_poll: bool,
     has_event: bool,
     group_mention: i64,
+    integration: Option<IntegrationDto>,
+}
+
+/// The marker of a message from its columns: the kind, the invoker's id, the
+/// command and the invoker's name as it now is.
+fn marker_from(row: &Row<'_>, from: usize) -> rusqlite::Result<Option<IntegrationDto>> {
+    let Some(code) = row.get::<_, Option<i64>>(from)? else {
+        return Ok(None);
+    };
+    let kind = crate::integrations::Kind::from_code(code).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            from,
+            rusqlite::types::Type::Integer,
+            format!("{code} is not a kind of integration").into(),
+        )
+    })?;
+    let invoker: Option<Id> = row.get(from + 1)?;
+    let name: Option<String> = row.get(from + 3)?;
+    Ok(Some(IntegrationDto {
+        kind: kind.name(),
+        invoker: invoker
+            .zip(name)
+            .map(|(id, display_name)| InvokerDto { id, display_name }),
+        command: row.get(from + 2)?,
+    }))
 }
 
 fn message_from(row: &Row<'_>) -> rusqlite::Result<Row_> {
@@ -229,6 +278,7 @@ fn message_from(row: &Row<'_>) -> rusqlite::Result<Row_> {
         has_poll: row.get(18)?,
         has_event: row.get(19)?,
         group_mention: row.get(20)?,
+        integration: marker_from(row, 21)?,
     })
 }
 
@@ -237,7 +287,13 @@ const MESSAGE_COLUMNS: &str = "m.\"Id\", m.\"ChannelId\", m.\"AuthorId\", m.\"Is
     u.\"BannerUrl\", u.\"CustomStatus\", u.\"Bio\", u.\"Pronouns\", u.\"Origin\",
     EXISTS (SELECT 1 FROM \"Polls\" p WHERE p.\"MessageId\" = m.\"Id\"),
     EXISTS (SELECT 1 FROM \"ServerEventAnnouncements\" a WHERE a.\"MessageId\" = m.\"Id\"),
-    m.\"GroupMention\"";
+    m.\"GroupMention\", m.\"IntegrationKind\", m.\"InvokerId\", m.\"CommandName\", i.\"DisplayName\"";
+
+/// The rows [`MESSAGE_COLUMNS`] reads: the message, its author and, for a
+/// bot's reply, the member who invoked the command (an account that is gone
+/// leaves the name null).
+const MESSAGE_FROM: &str = "\"Messages\" m JOIN \"Users\" u ON u.\"Id\" = m.\"AuthorId\"
+    LEFT JOIN \"Users\" i ON i.\"Id\" = m.\"InvokerId\"";
 
 /// Reads the messages with these ids as they are shown in a transcript, in the
 /// order of `ids`; an id that is no message is left out. Reactions are counted
@@ -261,7 +317,7 @@ pub fn load(
     let mut found: HashMap<Id, Row_> = HashMap::with_capacity(ids.len());
     {
         let mut statement = db.prepare_cached(&format!(
-            "SELECT {MESSAGE_COLUMNS} FROM \"Messages\" m JOIN \"Users\" u ON u.\"Id\" = m.\"AuthorId\"
+            "SELECT {MESSAGE_COLUMNS} FROM {MESSAGE_FROM}
              WHERE m.\"Id\" IN (SELECT value FROM json_each(?1))"
         ))?;
         let rows = statement.query_map([&wanted], message_from)?;
@@ -278,7 +334,7 @@ pub fn load(
     let mut replies: HashMap<Id, Row_> = HashMap::new();
     if !reply_ids.is_empty() {
         let mut statement = db.prepare_cached(&format!(
-            "SELECT {MESSAGE_COLUMNS} FROM \"Messages\" m JOIN \"Users\" u ON u.\"Id\" = m.\"AuthorId\"
+            "SELECT {MESSAGE_COLUMNS} FROM {MESSAGE_FROM}
              WHERE m.\"Id\" IN (SELECT value FROM json_each(?1))"
         ))?;
         for row in statement.query_map([json_ids(&reply_ids)], message_from)? {
@@ -425,6 +481,7 @@ pub fn load(
             event: cards.get(&row.id).cloned(),
             mentions_everyone: row.group_mention & super::mentions::EVERYONE != 0,
             mentions_here: row.group_mention & super::mentions::HERE != 0,
+            integration: row.integration,
         });
     }
     Ok(out)
@@ -444,7 +501,7 @@ pub fn references(
     let mut found: HashMap<Id, Row_> = HashMap::with_capacity(ids.len());
     {
         let mut statement = db.prepare_cached(&format!(
-            "SELECT {MESSAGE_COLUMNS} FROM \"Messages\" m JOIN \"Users\" u ON u.\"Id\" = m.\"AuthorId\"
+            "SELECT {MESSAGE_COLUMNS} FROM {MESSAGE_FROM}
              WHERE m.\"Id\" IN (SELECT value FROM json_each(?1))"
         ))?;
         for row in statement.query_map([&wanted], message_from)? {

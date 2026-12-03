@@ -107,6 +107,7 @@ pub fn announcement(connection: &Connection, welcome: &Welcome) -> rusqlite::Res
         event: None,
         mentions_everyone: false,
         mentions_here: false,
+        integration: None,
     };
     Ok(Event::new(audience, "MessageCreated", &message))
 }

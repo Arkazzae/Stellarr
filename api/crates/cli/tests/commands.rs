@@ -749,6 +749,73 @@ fn users_and_sessions_expose_administrative_metadata_only() {
 }
 
 #[test]
+fn users_list_counts_the_accounts_of_webhooks_and_bots_apart_and_show_names_their_origin() {
+    use stellarr_api::integrations::{Kind, create_author};
+
+    let instance = Instance::started();
+    let connection = instance.db();
+    let server: Id = connection
+        .query_row("SELECT \"Id\" FROM \"Servers\"", [], |r| r.get(0))
+        .unwrap();
+    let before = instance.run(&["--json", "users", "list"]);
+    assert_eq!(before.exit, 0, "{}", before.output);
+    let (people, others) = (
+        before.json()["data"]["total"].as_i64().unwrap(),
+        before.json()["data"]["placeholders"].as_i64().unwrap(),
+    );
+    let (hook_owner, installation) = (Id::random(), Id::random());
+    create_author(
+        &connection,
+        Kind::Webhook,
+        server,
+        hook_owner,
+        "Deploy notices",
+    )
+    .unwrap();
+    create_author(&connection, Kind::Bot, server, installation, "Dice").unwrap();
+
+    let listed = instance.run(&["--json", "users", "list"]);
+
+    assert_eq!(listed.exit, 0, "{}", listed.output);
+    let data = listed.json()["data"].clone();
+    assert_eq!(data["total"], people, "they are nobody's account");
+    assert_eq!(data["placeholders"], others + 2);
+    for name in ["webhook:", "bot:", "Deploy notices", "Dice"] {
+        assert!(
+            !data["users"].to_string().contains(name),
+            "{name} is not listed: {data}"
+        );
+    }
+    let text = instance.run(&["users", "list"]);
+    assert!(
+        text.output.contains("webhooks and bots are not listed"),
+        "{}",
+        text.output
+    );
+
+    for (username, origin, name) in [
+        (format!("webhook:{hook_owner}"), "webhook", "Deploy notices"),
+        (format!("bot:{installation}"), "bot", "Dice"),
+    ] {
+        let shown = instance.run(&["--json", "users", "show", &username]);
+        assert_eq!(shown.exit, 0, "{}", shown.output);
+        let data = shown.json()["data"].clone();
+        assert_eq!(data["origin"], origin);
+        assert_eq!(data["username"], username);
+        assert_eq!(data["displayName"], name);
+        assert_eq!(data["disabled"], true);
+        assert!(data["email"].is_null());
+        let text = instance.run(&["users", "show", &username]);
+        assert!(
+            text.output.contains(&format!("Origin: {origin}")),
+            "{}",
+            text.output
+        );
+        assert!(text.output.contains("Disabled: yes"), "{}", text.output);
+    }
+}
+
+#[test]
 fn revoke_all_invalidates_sessions_and_approved_desktop_handoffs() {
     let instance = Instance::started();
     let jo = instance

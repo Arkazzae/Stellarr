@@ -3,6 +3,8 @@
 //! security stays; only what had a lifetime of minutes or days is removed,
 //! and only once it is long gone. A failed scheduled message is kept for its
 //! author to see why; once it goes, its files are orphans like any other.
+//! The accounts that author a webhook's messages go when nothing refers to
+//! them any more.
 
 use std::time::Duration;
 
@@ -21,7 +23,7 @@ struct Kind {
     grace_days: u64,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 9] = [
     Kind {
         table: "AuthChallenges",
         expired: "\"ExpiresAt\" < ?1",
@@ -61,6 +63,14 @@ const KINDS: [Kind; 8] = [
         table: "ScheduledMessages",
         expired: "\"FailedAt\" IS NOT NULL AND \"FailedAt\" < ?1",
         grace_days: crate::scheduled::FAILED_KEPT_DAYS,
+    },
+    // The accounts of webhooks that are gone and whose messages are gone.
+    // Nothing about them is timed: a webhook and its author row are made in
+    // one transaction, so a row nothing names was left by a delete.
+    Kind {
+        table: "Users",
+        expired: crate::integrations::UNNAMED_WEBHOOK_AUTHORS,
+        grace_days: 0,
     },
 ];
 

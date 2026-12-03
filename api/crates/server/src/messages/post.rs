@@ -15,6 +15,7 @@ use crate::auth::Caller;
 use crate::events::{Audience, Event, Presence};
 use crate::http::{ApiError, ApiResult, Json, Path, json_response};
 use crate::inbox::{self, Entry};
+use crate::integrations::Kind;
 use crate::link_previews::PreviewRequest;
 use crate::permissions::authorization::{Held, held_in_channel};
 use crate::permissions::membership::ActiveServer;
@@ -186,6 +187,104 @@ pub fn post(
         read,
         mentions: told.entries,
     })))
+}
+
+/// What marks a stored message as one an integration posted: a webhook's, or
+/// a bot's reply with the member who invoked the command and its name. The
+/// marker is stored with the message and shown with it; a member cannot set
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marker {
+    pub kind: Kind,
+    pub invoker: Option<Id>,
+    pub command: Option<String>,
+}
+
+impl Marker {
+    /// A message a webhook posted.
+    pub fn webhook() -> Marker {
+        Marker {
+            kind: Kind::Webhook,
+            invoker: None,
+            command: None,
+        }
+    }
+
+    /// A bot's reply to `command`, which `invoker` invoked.
+    pub fn bot(invoker: Id, command: &str) -> Marker {
+        Marker {
+            kind: Kind::Bot,
+            invoker: Some(invoker),
+            command: Some(command.to_string()),
+        }
+    }
+}
+
+/// Stores a message an integration posted, authored by `author`, the account
+/// of its webhook or installation, in a text channel of `server`, with the
+/// marker. It runs inside the caller's write transaction and gives back what
+/// [`announce`] needs once that transaction has committed. It does not join
+/// the `PostQueue`: it takes a write of its own, as the server
+/// events do.
+///
+/// What the caller has decided before it comes here is whether the integration
+/// may post to this channel at all: the author row holds no permission, so
+/// nothing is read of what it holds. The text is held to the length of any
+/// message. What is left out is everything that a member's post does for
+/// the people around it: the groups the words call on are stamped 0
+/// whatever anyone holds, so `@everyone` and `@wszyscy` are plain text; no
+/// inbox entry and no delivery is written for a mention; the author's read
+/// marker is not moved and nobody else's is; slow mode is not asked, and the
+/// post-time trigger skips a marked message. What it keeps is the rest of what
+/// makes a message: it is in the channel's history, in the journal sync
+/// replays and in the search index.
+pub fn post_integration(
+    db: &Connection,
+    messages: &Messages,
+    server: Id,
+    author: Id,
+    channel: Id,
+    text: &str,
+    marker: &Marker,
+) -> Result<Stored, Stop> {
+    visibility::place(db, channel, Some(server), Some(ChannelKind::Text), None)?
+        .ok_or_else(|| Stop::refused(Reason::Gone, ApiError::not_found()))?;
+    // The author row is the integration's own, of this server and of this
+    // kind; anything else is a mistake of the caller, not of the sender.
+    let genuine: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM \"IntegrationAuthors\" WHERE \"UserId\" = ?1 AND \"ServerId\" = ?2 AND \"Kind\" = ?3)",
+        params![author, server, marker.kind.code()],
+        |row| row.get(0),
+    )?;
+    if !genuine {
+        return Err(ApiError::internal("an integration posted as an account that is not its author").into());
+    }
+    let content = content_of(messages, Some(text), &[], false)?;
+    let id = Id::random();
+    db.prepare_cached(
+        "INSERT INTO \"Messages\" (\"Id\", \"ChannelId\", \"AuthorId\", \"IsSystem\", \"Content\", \"CreatedAt\", \"EditedAt\",
+             \"PinnedAt\", \"ReplyToMessageId\", \"GroupMention\", \"IntegrationKind\", \"InvokerId\", \"CommandName\")
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, NULL, NULL, NULL, 0, ?6, ?7, ?8)",
+    )?
+    .execute(params![
+        id,
+        channel,
+        author,
+        content,
+        Timestamp::now(),
+        marker.kind.code(),
+        marker.invoker,
+        marker.command
+    ])?;
+    let message = dto::load(db, messages, &[id], None)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::internal("a stored message was not found again"))?;
+    Ok(Stored {
+        message,
+        read: None,
+        mentions: Vec::new(),
+    })
 }
 
 /// Whether the submission could be posted now, as [`post`] decides it, with
@@ -519,11 +618,14 @@ pub(crate) async fn announce(
     }
 
     // Last: unfurling talks to hosts we do not control, and no send waits for
-    // one of them.
-    state.previews().enqueue(PreviewRequest {
-        channel,
-        message: stored.message.id,
-    });
+    // one of them. A marked message is never unfurled: its sender is not a
+    // member, and a link in it must not make the instance fetch a page.
+    if stored.message.integration.is_none() {
+        state.previews().enqueue(PreviewRequest {
+            channel,
+            message: stored.message.id,
+        });
+    }
     Ok(())
 }
 
