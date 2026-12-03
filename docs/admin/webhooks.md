@@ -38,7 +38,7 @@ Only the **owner of the server** can manage its webhooks. Holding `manageServer`
 | Rule | Value |
 | --- | --- |
 | Channel | One existing text channel per webhook |
-| Name | Not blank, up to 64 bytes in UTF-8 (a name in accented or non-Latin letters holds fewer than 64 characters) |
+| Name | Not blank, up to 64 bytes in UTF-8 (a name in accented or non-Latin letters holds fewer than 64 characters), with no control character |
 | Per server | Up to 20 webhooks. A twenty-first is refused and the existing ones keep working. |
 
 > [!IMPORTANT]
