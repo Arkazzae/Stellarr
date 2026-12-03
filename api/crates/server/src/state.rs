@@ -14,13 +14,14 @@ use crate::admission::AdmissionGate;
 use crate::auth::setup_code::SetupCode;
 use crate::database::{Database, MutationGate};
 use crate::events::{EventPublisher, Presence};
-use crate::http::{AttemptLimiter, Metrics};
+use crate::http::{AttemptLimiter, Metrics, WindowLimiter};
 use crate::identity_providers::SingleSignOn;
 use crate::link_previews::PreviewQueue;
 use crate::mail::MailDelivery;
 use crate::realtime::Realtime;
 use crate::seal::Sealer;
 use crate::settings::Settings;
+use crate::values::Id;
 use crate::voice::Voice;
 
 #[derive(Clone)]
@@ -40,6 +41,8 @@ struct Inner {
     poll_alarm: crate::background::Alarm,
     event_alarm: crate::background::Alarm,
     pin_attempts: AttemptLimiter,
+    webhook_posts: WindowLimiter<Id>,
+    webhook_lookups: WindowLimiter<String>,
     sealer: Sealer,
     key_backup_sealer: Sealer,
     single_sign_on: SingleSignOn,
@@ -73,6 +76,8 @@ impl AppState {
                 admission: AdmissionGate::new(&settings.uploads, settings.data_root.clone()),
                 messages: settings.messages(),
                 pin_attempts: AttemptLimiter::for_pin_unlock(&settings.rate_limits),
+                webhook_posts: crate::webhooks::post_limiter(),
+                webhook_lookups: crate::webhooks::lookup_limiter(),
                 voice: Voice::new(&settings),
                 settings,
                 database,
@@ -152,6 +157,18 @@ impl AppState {
     /// The tries of the encryption PIN each account has.
     pub fn pin_attempts(&self) -> &AttemptLimiter {
         &self.inner.pin_attempts
+    }
+
+    /// The posts each webhook has had accepted in the last minute; see
+    /// [`crate::webhooks`].
+    pub fn webhook_posts(&self) -> &WindowLimiter<Id> {
+        &self.inner.webhook_posts
+    }
+
+    /// The lookups of a webhook that failed, for each client address, in the
+    /// last minute; see [`crate::webhooks`].
+    pub fn webhook_lookups(&self) -> &WindowLimiter<String> {
+        &self.inner.webhook_lookups
     }
 
     /// Seals values for clients and the database; see [`crate::seal`].

@@ -4,7 +4,8 @@
 //! and only once it is long gone. A failed scheduled message is kept for its
 //! author to see why; once it goes, its files are orphans like any other.
 //! The accounts that author a webhook's messages go when nothing refers to
-//! them any more.
+//! them any more, and the idempotency keys of a webhook's posts once their
+//! five minutes are over.
 
 use std::time::Duration;
 
@@ -19,50 +20,54 @@ struct Kind {
     /// A condition on the row, using `?1` for the moment it must be older than.
     expired: &'static str,
     /// How long after its end a record is kept: a day for a challenge, thirty
-    /// for the rest.
-    grace_days: u64,
+    /// for the rest, nothing for an idempotency key, which is expired by its
+    /// own age.
+    grace: Duration,
 }
 
-const KINDS: [Kind; 9] = [
+const DAY: Duration = Duration::from_secs(86_400);
+const MONTH: Duration = Duration::from_secs(30 * 86_400);
+
+const KINDS: [Kind; 10] = [
     Kind {
         table: "AuthChallenges",
         expired: "\"ExpiresAt\" < ?1",
-        grace_days: 1,
+        grace: DAY,
     },
     Kind {
         table: "EmailOtpCodes",
         expired: "\"ExpiresAt\" < ?1",
-        grace_days: 1,
+        grace: DAY,
     },
     Kind {
         table: "CliRecoveryCredentials",
         expired: "\"ExpiresAt\" < ?1",
-        grace_days: 1,
+        grace: DAY,
     },
     Kind {
         table: "PendingExternalIdentities",
         expired: "\"ExpiresAt\" < ?1",
-        grace_days: 1,
+        grace: DAY,
     },
     Kind {
         table: "TrustedDevices",
         expired: "\"ExpiresAt\" < ?1",
-        grace_days: 30,
+        grace: MONTH,
     },
     Kind {
         table: "RecoveryCodes",
         expired: "\"UsedAt\" IS NOT NULL AND \"UsedAt\" < ?1",
-        grace_days: 30,
+        grace: MONTH,
     },
     Kind {
         table: "SecurityNotifications",
         expired: "\"SentAt\" IS NOT NULL AND \"SentAt\" < ?1",
-        grace_days: 30,
+        grace: MONTH,
     },
     Kind {
         table: "ScheduledMessages",
         expired: "\"FailedAt\" IS NOT NULL AND \"FailedAt\" < ?1",
-        grace_days: crate::scheduled::FAILED_KEPT_DAYS,
+        grace: Duration::from_secs(crate::scheduled::FAILED_KEPT_DAYS * 86_400),
     },
     // The accounts of webhooks that are gone and whose messages are gone.
     // Nothing about them is timed: a webhook and its author row are made in
@@ -70,7 +75,15 @@ const KINDS: [Kind; 9] = [
     Kind {
         table: "Users",
         expired: crate::integrations::UNNAMED_WEBHOOK_AUTHORS,
-        grace_days: 0,
+        grace: Duration::ZERO,
+    },
+    // A key stops counting five minutes after it was written (the post that
+    // finds it past that treats it as not there), so this only keeps the
+    // table from growing.
+    Kind {
+        table: "WebhookIdempotencyKeys",
+        expired: "\"CreatedAt\" < ?1",
+        grace: crate::webhooks::IDEMPOTENCY_WINDOW,
     },
 ];
 
@@ -78,7 +91,7 @@ const KINDS: [Kind; 9] = [
 /// at a time in short transactions of their own.
 pub async fn delete(state: &AppState, now: Timestamp, stop: Stopping<'_>) -> Result<(), DbError> {
     for kind in KINDS {
-        let before = now.minus(Duration::from_secs(kind.grace_days * 86_400));
+        let before = now.minus(kind.grace);
         super::journal::delete_in_chunks(state, kind.table, "rowid", kind.expired, before, stop)
             .await?;
     }

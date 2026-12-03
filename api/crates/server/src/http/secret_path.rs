@@ -14,8 +14,9 @@ use std::collections::HashSet;
 /// The parameters whose value is a secret: shown as [`MARK`]. `request_id` is
 /// the one of a desktop sign-in waiting in the browser: whoever opens its page
 /// signed in binds the request to themselves. An activity file path can carry
-/// a one-time launch ticket.
-pub const SECRETS: &[&str] = &["asset_key", "code", "path", "request_id"];
+/// a one-time launch ticket. `secret` is the last segment of a webhook's URL,
+/// with which anybody who holds it posts to its channel.
+pub const SECRETS: &[&str] = &["asset_key", "code", "path", "request_id", "secret"];
 
 /// What stands in the log for a secret.
 pub const MARK: &str = "***";
