@@ -41,6 +41,7 @@ struct Inner {
     poll_alarm: crate::background::Alarm,
     event_alarm: crate::background::Alarm,
     bot_revisions_alarm: crate::background::Alarm,
+    bot_interactions_alarm: crate::background::Alarm,
     pin_attempts: AttemptLimiter,
     webhook_posts: WindowLimiter<Id>,
     webhook_lookups: WindowLimiter<String>,
@@ -110,6 +111,7 @@ impl AppState {
                 poll_alarm: Default::default(),
                 event_alarm: Default::default(),
                 bot_revisions_alarm: Default::default(),
+                bot_interactions_alarm: Default::default(),
             }),
         }
     }
@@ -159,6 +161,12 @@ impl AppState {
     /// so that the worker that watches those limits looks again.
     pub fn bot_revisions_alarm(&self) -> &crate::background::Alarm {
         &self.inner.bot_revisions_alarm
+    }
+
+    /// Rung when an invocation is accepted, so that the worker that ends the
+    /// interactions nobody answered looks again at which expires first.
+    pub fn bot_interactions_alarm(&self) -> &crate::background::Alarm {
+        &self.inner.bot_interactions_alarm
     }
 
     pub fn metrics(&self) -> &Metrics {
