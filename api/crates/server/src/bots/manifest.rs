@@ -31,7 +31,7 @@ pub const MAX_COMMANDS: usize = 32;
 /// At most this many options to a command.
 pub const MAX_OPTIONS: usize = 8;
 /// A bot's or an author's name, in UTF-8 bytes.
-pub const NAME_BYTES: usize = 80;
+pub const NAME_BYTES: usize = 64;
 /// A description, in UTF-8 bytes.
 pub const DESCRIPTION_BYTES: usize = 240;
 
@@ -203,6 +203,13 @@ pub fn parse(bytes: &[u8]) -> Result<BotManifest, ManifestError> {
                 ));
             }
         }
+    }
+    // A manifest declares commands, and this capability is what delivers them.
+    if !permissions.iter().any(|p| p == "commands.respond") {
+        return Err(ManifestError::at("permissions", "must contain commands.respond"));
+    }
+    if permissions.iter().collect::<HashSet<_>>().len() != permissions.len() {
+        return Err(ManifestError::at("permissions", "must not list a permission twice"));
     }
     if !(1..=MAX_COMMANDS).contains(&raw.commands.len()) {
         return Err(ManifestError::at(
@@ -384,6 +391,11 @@ mod tests {
         named(with(&|v| v["description"] = "é".repeat(121).into()), "description: must be at most 240");
         named(with(&|v| v["name"] = "a\u{7}".into()), "name: must not contain a control character");
         named(with(&|v| v["permissions"] = ["x"].into()), "permissions[0]: unsupported permission");
+        named(with(&|v| v["permissions"] = Value::Array(vec![])), "permissions: must contain commands.respond");
+        named(
+            with(&|v| v["permissions"] = ["commands.respond", "commands.respond"].into()),
+            "permissions: must not list a permission twice",
+        );
         named(with(&|v| v["author"]["url"] = "http://a.example".into()), "author.url: must be an https://");
         named(
             with(&|v| v["commands"][0]["options"][0]["type"] = "float".into()),
