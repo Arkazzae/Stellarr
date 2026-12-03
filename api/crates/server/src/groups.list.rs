@@ -35,4 +35,5 @@ groups! {
     second_step,
     theme_sources,
     voice,
+    webhooks,
 }
