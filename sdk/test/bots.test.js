@@ -456,6 +456,68 @@ test("a reply is not retried once its window has passed, or after the instance s
   assert.deepEqual(second.received, []);
 });
 
+// prune() runs on every frame that arrives, so a ping after the window is what removes a running handler's entry.
+async function lapse(conn, ms) {
+  await sleep(ms);
+  conn.send({ type: "ping" });
+  await conn.frame(frame => frame.type === "pong");
+}
+const lateWarnings = logs => logs.lines.filter(line => /warn: .*interaction q9 came after its window; not sent/.test(line));
+const answers = conn => conn.received.filter(frame => frame.type === "interaction.reply" || frame.type === "interaction.decline");
+
+test("an answer that comes after its window, and after the entry was pruned, is logged once and not sent", async t => {
+  let release;
+  const { conn, logs } = await session(t, { commands: { rzut: () => new Promise(resolve => { release = () => resolve("too late"); }) } });
+  conn.send(invoke({ ttlMs: 60 }));
+  await until(() => release, "the handler to start");
+  await lapse(conn, 100);
+  release();
+  await sleep(40);
+  assert.equal(lateWarnings(logs).length, 1, logs.text());
+  assert.deepEqual(answers(conn), []);
+});
+
+test("a handler that throws after its window and its entry's pruning logs the late answer and does not claim a decline", async t => {
+  let fail;
+  const { conn, logs } = await session(t, { commands: { rzut: () => new Promise((_, reject) => { fail = () => reject(new Error("too slow to boom")); }) } });
+  conn.send(invoke({ ttlMs: 60 }));
+  await until(() => fail, "the handler to start");
+  await lapse(conn, 100);
+  fail();
+  await sleep(40);
+  assert.equal(lateWarnings(logs).length, 1, logs.text());
+  assert.match(logs.text(), /error: .*threw.*too slow to boom/s);
+  assert.doesNotMatch(logs.text(), /threw[^\n]*declined/);
+  assert.deepEqual(answers(conn), []);
+});
+
+test("an answer that settles inside its window is sent and logs no late warning", async t => {
+  const { conn, logs } = await session(t, { commands: { rzut: async () => { await sleep(20); return "in time"; } } });
+  conn.send(invoke({ ttlMs: 2000 }));
+  assert.equal((await conn.frame(frame => frame.type === "interaction.reply")).text, "in time");
+  await lapse(conn, 10);
+  assert.doesNotMatch(logs.text(), /after its window/);
+});
+
+test("an entry removed by interaction.error or by stopping does not make a late handler log a late answer", async t => {
+  const releases = {};
+  const { conn, bot, logs } = await session(t, {
+    commands: { rzut: ({ interactionId }) => new Promise(resolve => { releases[interactionId] = () => resolve("x"); }) }
+  });
+  conn.send(invoke({ interactionId: "q9", ttlMs: 60 }));
+  conn.send(invoke({ interactionId: "q10", ttlMs: 60 }));
+  await until(() => releases.q9 && releases.q10, "the handlers to start");
+  conn.send({ type: "interaction.error", interactionId: "q9", code: "expired" });
+  await sleep(100);
+  releases.q9();
+  await sleep(40);
+  assert.doesNotMatch(logs.text(), /after its window/, "interaction.error");
+  await bot.close();
+  releases.q10();
+  await sleep(40);
+  assert.doesNotMatch(logs.text(), /after its window/, "stopping");
+});
+
 test("rate_limited is retried after retryAfterMs on the same connection, other errors are not", async t => {
   const { conn } = await session(t, { commands: { rzut: () => "roll" } });
   conn.send(invoke());

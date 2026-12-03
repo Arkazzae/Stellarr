@@ -70,7 +70,8 @@ class Worker {
     this.failures = 0;
     this.stopped = false;
     this.info = { maxFrameBytes: defaultFrameBytes };
-    // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer }
+    // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer,
+    // lapsed: set when prune() removed the entry before any answer was computed }
     this.interactions = new Map();
     this.closed = new Promise(resolve => { this.finishClosed = resolve; });
     this.opened = new Promise(resolve => { this.finishOpened = resolve; });
@@ -267,7 +268,12 @@ class Worker {
   prune() {
     const at = now();
     for (const [id, entry] of this.interactions) {
-      if (entry.deadline <= at) { clearTimeout(entry.retry); this.interactions.delete(id); }
+      if (entry.deadline <= at) {
+        clearTimeout(entry.retry);
+        // The handler may still be running: the entry goes, but answer() must still say its reply came late.
+        if (entry.frame === null) entry.lapsed = true;
+        this.interactions.delete(id);
+      }
     }
   }
 
@@ -282,7 +288,7 @@ class Worker {
     if (this.interactions.has(id)) return; // a command is handled once
     const left = Number.isFinite(frame.ttlMs) ? frame.ttlMs : Date.parse(frame.expiresAt) - Date.now();
     const deadline = now() + (Number.isFinite(left) ? left : defaultPingIntervalMs - 5000);
-    const entry = { deadline, frame: null, retry: null };
+    const entry = { deadline, frame: null, retry: null, lapsed: false };
     this.interactions.set(id, entry);
 
     const handler = Object.hasOwn(this.commands, frame.name) ? this.commands[frame.name] : undefined;
@@ -295,7 +301,8 @@ class Worker {
     let outcome;
     try { outcome = await handler(context); }
     catch (error) {
-      this.log.error(`the handler of "${frame.name}" threw (interaction ${id}); declined:`, describe(error));
+      const late = entry.lapsed || now() >= entry.deadline; // answer() then logs that nothing was sent
+      this.log.error(`the handler of "${frame.name}" threw (interaction ${id})${late ? "" : "; declined"}:`, describe(error));
       this.answer(id, entry, { type: "interaction.decline", interactionId: id });
       return;
     }
@@ -329,7 +336,12 @@ class Worker {
   }
 
   answer(id, entry, frame) {
-    if (this.stopped || this.interactions.get(id) !== entry) return;
+    if (this.stopped) return;
+    if (entry.lapsed) {
+      this.log.warn(`the answer to interaction ${id} came after its window; not sent.`);
+      return;
+    }
+    if (this.interactions.get(id) !== entry) return;
     if (now() >= entry.deadline) {
       this.log.warn(`the answer to interaction ${id} came after its window; not sent.`);
       this.interactions.delete(id);
