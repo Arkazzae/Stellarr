@@ -26,9 +26,10 @@ Day-to-day server management, security policies, backups, and external integrati
 | Guide | Scope |
 | --- | --- |
 | [Servers, channels, and features](admin/servers-and-features.md) | Channels, threads, polls, 4K60 streams, soundboards, activities, PWA features, roles/permissions, private channels, 1:1 E2EE, and [Discord imports](admin/servers-and-features.md#import-from-discord) |
-| [Stellarr Cockpit](admin/cockpit.md) | `/cockpit` operator panel: users, servers, activities, runtime metrics, logs, backups, integrations, and settings |
+| [Stellarr Cockpit](admin/cockpit.md) | `/cockpit` operator panel: users, servers, activities, bots, runtime metrics, logs, backups, integrations, and settings |
 | [Operator CLI](admin/cli.md) | `stellarr` commands for health checks, DB settings, sealed secrets, session revocation, MFA recovery, and staged restores |
 | [Incoming webhooks](admin/webhooks.md) | Posting text to a channel with one HTTPS request: the Cockpit switch, creating and rotating URLs, request and response reference, Discord compatibility, rate limits, and keeping URLs secret |
+| [Bots](admin/bots.md) | Slash-command bots: what they can and cannot do, admitting one in Cockpit with its operator and credential, installing it on a server, what members see, updates and how long an old revision keeps working, changing the operator, limits, audit, restores, and troubleshooting |
 | [Account security](admin/account-security.md) | Passkeys, TOTP, email codes, OIDC linking and passwordless sign-ups, instance MFA policies, and recovery flows |
 | [Automatic backups](admin/backups.md) | Scheduled full `.zip` archives, archive structure, staged startup restores, and post-restore token cleanup |
 | [Cloudflare R2 offsite backups](admin/cloudflare-r2.md) | Direct S3 multipart streaming, the Backup Relay Worker, SHA-256 verification, and retention rules |
@@ -44,6 +45,7 @@ Build multiplayer games, watch parties, and solo mini-apps with `@stellarr/sdk`â
 | [Rooms, state, and saves](sdk/rooms-and-state.md) | Choosing data channels, conflict-free `state.set(fn)`, host commands, spectator seats, secret player hands, `now()` timers, and `progress` saves |
 | [Media, manifest, and publishing](sdk/media-and-publishing.md) | **Game audio** volume, consented `microphoneLevel` & `cameraTile` overlays, `stellarr.json`, CSP `connects`, and Cockpit releases |
 | [API and CLI reference](sdk/api-reference.md) | Full `DevSession<S>` TypeScript API, observables, `stellarr` CLI flags, allowed asset extensions, error codes, and runtime limits |
+| [Writing a bot](sdk/bots.md) | `@stellarr/sdk/bots` for slash-command bots: the `stellarr.bot.json` manifest and `stellarr bot validate`, `connectBot`, a complete Dice worker, handlers and declines, several revisions in one worker, reconnection and close codes, private certificates, and the wire protocol |
 | [Large activity assets](sdk/large-assets.md) | Keeping an activity's files on players' devices (`session.assets`): measurements, security and lifecycle rules, the staged design, and the owner's decisions |
 
 ## Reference

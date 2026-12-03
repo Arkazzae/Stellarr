@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.6.0`), `/_stellarr/sdk/v1.js`, `stellarr.json`, and the `stellarr` CLI.
+Complete technical reference for `@stellarr/sdk` (`0.6.0`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
 
 ---
 
@@ -157,12 +157,92 @@ stellarr validate [--dir <folder>]
 
 # Build deterministic release ZIP(s) + stellarr-release.json (default --out .stellarr-release)
 stellarr pack [--dir <folder> ...] [--out <release-folder>]
+
+# Check a bot manifest (stellarr.bot.json) and name every fault
+stellarr bot validate <file>
 ```
 
 - `stellarr pack` accepts `1` to `64` `--dir` flags when packaging multiple activities into one release index (requires `zip` on Linux/macOS or PowerShell on Windows).
 - Automation can pipe a single-line pairing code into `stellarr dev --instance <origin> --pair`.
 - `stellarr dev` frames the activity as a default instance does: under `/_activity/<key>/` on the simulator's own address, with an opaque origin, the instance's `sandbox`, `allow`, CSP and headers, and a console notice that browser storage is unavailable there. `--dedicated-origin` frames it on `game-<hash>.localhost` instead, as an instance with `STELLARR_ACTIVITY_DOMAIN` does (that variant does not check the instance's per-launch cookie, so a `fetch` with `credentials: "omit"` succeeds there and gets `403` on an instance). `stellarr dev --instance` previews always use a dedicated preview origin.
+- `stellarr bot validate <file>` takes exactly one file and no other option. A valid manifest prints `<id> <version> · <n> command(s)` and exits `0`. Each fault prints to stderr as `<file>: <path>: <problem>` and the exit status is `1`, as it is for a file that cannot be read or a wrong command line. The rules are in [Writing a bot](bots.md#the-manifest).
 - `stellarr validate`, `stellarr pack` and `stellarr dev --instance` print each file or folder they leave out with the reason, and the published files whose extension has no type of its own.
+
+---
+
+## Bot SDK (`@stellarr/sdk/bots`)
+
+The server-side entry point for [bot workers](bots.md). It needs Node.js `22+`, runs in a program of yours and not in a browser, and has no dependencies.
+
+```ts
+import { connectBot, decline } from "@stellarr/sdk/bots";
+import type {
+  Bot, BotArgument, BotLogger, BotManifest, CommandContext, CommandHandler, ConnectBotOptions, Decline,
+} from "@stellarr/sdk/bots";
+```
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `connectBot` | `connectBot(options: ConnectBotOptions): Promise<Bot>` | Connects to the instance's bot gateway (`/hubs/bots`) and serves `options.commands`. Rejects, before any request, for an address or an option the SDK refuses. Otherwise resolves after the first connection has settled: after `ready`, or when the instance refused the credential (`4401`) or reported the bot disabled (`4403`). While the instance cannot be reached it does not settle and retries until `signal` aborts. |
+| `decline` | `decline(reason?: string): Decline` | Returned by a handler instead of text: ends the invocation with no message. `reason`: up to `200` UTF-16 units without control characters, shown to the member who used the command alone; otherwise it is dropped with a warning. |
+
+### `ConnectBotOptions`
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `instance` | `string` | The instance's origin, `https://` or `wss://`. `http://` and `ws://` only with `allowPlaintext: true` and a loopback address, a private address (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `::1`, `fc00::/7`, `fe80::/10`) or a host name of one label. No path, query, fragment or credentials. |
+| `token` | `string` | The bot's credential: non-empty, without white space. Sent in `Authorization: Bearer` to this origin only; a redirect is never followed. |
+| `commands` | `Record<string, CommandHandler>` | Handlers by command name, across every revision the worker serves. |
+| `manifests?` | `(BotManifest \| string \| Uint8Array)[]` | The manifests the worker serves. Rejects before connecting when one is invalid (the rules of `stellarr bot validate`) or declares a command with no handler, and logs each revision in `ready.revisions.pinned` it has no manifest for. |
+| `allowPlaintext?` | `boolean` | Default `false`. |
+| `ca?` | `string \| Uint8Array \| (string \| Uint8Array)[]` | PEM certificate or authority for an instance whose certificate no public authority signed. The instance is then verified against it alone, and no option turns verification off. It relies on Node's global `WebSocket` using the plain `Agent` dispatcher (Node 22 and 24, as measured); where that does not hold, `connectBot` rejects instead of connecting unverified. |
+| `logger?` | `BotLogger` | `{ info?, warn?, error?, log? }`, each taking `(...parts)`. `log` is used for a level the logger has no method for. Default `console`. |
+| `signal?` | `AbortSignal` | Stops the worker. Aborting before `connectBot` resolves rejects it with the signal's reason; aborting afterwards closes the bot as `close()` does. |
+
+### `Bot`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `closed` | `Promise<number>` | Resolves with the close code when the SDK stops for good: `4001` (superseded), `4401` (credential refused), or `1000` after `close()`. |
+| `close()` | `() => Promise<number>` | Stops the worker (no reconnection, no more retries) and resolves like `closed`. |
+
+### `CommandHandler` and `CommandContext`
+
+```ts
+type CommandHandler = (context: CommandContext) => string | Decline | Promise<string | Decline>;
+```
+
+A handler returns the reply (`1` to `2,000` UTF-16 units, not blank), a `decline(...)`, or a promise of either. A thrown error or a rejection declines with no reason and is logged. Any other value, and a reply that is blank or too long, declines and is logged.
+
+| `CommandContext` field | Type | Description |
+| --- | --- | --- |
+| `interactionId` | `string` | The id of the invocation. |
+| `installationId` | `string` | One bot on one server. |
+| `serverId`, `channelId` | `string` | The instance's own ids. |
+| `actorId` | `string` | Opaque and stable within one installation. Never an account id. |
+| `manifestVersion` | `string` | The revision the installation is on: the exact shape of `args`. |
+| `name` | `string` | The command's name. |
+| `args` | `Record<string, BotArgument>` | `BotArgument` is `string \| number \| boolean`, validated by the instance. An omitted optional option is absent. |
+| `expiresAt` | `string` | UTC, RFC 3339. End of the 15-second window. |
+| `ttlMs` | `number` | Milliseconds left when the instance wrote the frame. |
+| `[field: string]` | `unknown` | A field a later version of the instance adds appears here too. |
+
+`BotManifest` is the parsed `stellarr.bot.json`: `{ protocol: 1; id; version; name; description; author: { name; url }; permissions: string[]; commands: { name; description; options: { name; description; type: "string" | "integer" | "boolean"; required: boolean }[] }[] }`.
+
+### Behavior and limits
+
+| Behavior | Value |
+| --- | --- |
+| Frame size | Up to `32 KiB` (`maxFrameBytes` in `ready`). A reply that does not fit is declined and logged. |
+| Time to answer | `15 s` from acceptance. A reply computed after the window is not sent. |
+| Reconnection | Exponential backoff with jitter from about `500 ms` to `30 s`, reset by `ready`. A connection attempt gives up after `10 s`. |
+| Liveness | The SDK answers the instance's `{"type":"ping"}` with `{"type":"pong"}` and treats a connection silent for twice `pingIntervalMs` (`20 s` by default) as lost. |
+| `4001`, `4401` | Terminal: `closed` resolves and nothing reconnects. |
+| `4403` | Retried once a minute. |
+| Any other close code | Reconnects with backoff. |
+| A reply retry | The computed text is sent again over a new connection, without calling the handler again, until the instance acknowledges it, answers a code other than `rate_limited`, or the window ends. |
+
+Close codes in full are in [Writing a bot](bots.md#close-codes). The instance's side of the protocol, with every frame and error code, is the [bot contract](../../sdk/BOT-CONTRACT.md).
 
 ---
 

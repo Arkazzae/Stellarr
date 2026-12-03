@@ -89,6 +89,8 @@ Before swapping the restored database into place, `auth::restore::end_what_a_cop
 
 A restore also brings back the [incoming webhooks](webhooks.md) the copy contains, including ones deleted or rotated since it was taken. For that reason the same step turns incoming webhooks off until the instance owner turns them on again in **Cockpit → Integrations**. Before you do, tell server owners to rotate the URLs of any webhook that may have leaked.
 
+The same step revokes every [bot](bots.md) credential in the copy and deletes the commands that were waiting for an answer, because the copy may hold a credential that was replaced since, or one handed to a former operator. The catalog, the installations, and the accepted revisions and operators come back as the copy has them, but no bot connects until you open **Cockpit → Bots**, choose **Replace credential** for each one, and give the new credential to its operator. A program that still uses the old credential is closed with code `4401`.
+
 *(Restoring a database without its matching `keys/master.key` leaves sealed secrets and TOTP seeds unreadable until cleared via `stellarr secrets clear` and re-enrolled.)*
 
 ### Safeguards and edge cases
