@@ -71,7 +71,8 @@ class Worker {
     this.stopped = false;
     this.info = { maxFrameBytes: defaultFrameBytes };
     // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer,
-    // lapsed: set when prune() removed the entry before any answer was computed }
+    // lapsed: set when prune() removed the entry before any answer was computed,
+    // sent: set once the answer's text has been written to a socket }
     this.interactions = new Map();
     this.closed = new Promise(resolve => { this.finishClosed = resolve; });
     this.opened = new Promise(resolve => { this.finishOpened = resolve; });
@@ -269,12 +270,21 @@ class Worker {
     const at = now();
     for (const [id, entry] of this.interactions) {
       if (entry.deadline <= at) {
-        clearTimeout(entry.retry);
         // The handler may still be running: the entry goes, but answer() must still say its reply came late.
         if (entry.frame === null) entry.lapsed = true;
-        this.interactions.delete(id);
+        this.expire(id, entry);
       }
     }
+  }
+
+  /** Drops an entry whose window ended; an answer that was computed but not acknowledged is said so, once. */
+  expire(id, entry) {
+    clearTimeout(entry.retry);
+    this.interactions.delete(id);
+    if (entry.frame === null) return; // no answer yet: answer() says so if one still comes
+    this.log.warn(entry.sent
+      ? `no receipt came for the answer to interaction ${id} before its window ended; the instance may or may not have taken it.`
+      : `the answer to interaction ${id} could not be sent before its window ended; not sent.`);
   }
 
   // --- handlers ---------------------------------------------------------------------------
@@ -288,7 +298,7 @@ class Worker {
     if (this.interactions.has(id)) return; // a command is handled once
     const left = Number.isFinite(frame.ttlMs) ? frame.ttlMs : Date.parse(frame.expiresAt) - Date.now();
     const deadline = now() + (Number.isFinite(left) ? left : defaultPingIntervalMs - 5000);
-    const entry = { deadline, frame: null, retry: null, lapsed: false };
+    const entry = { deadline, frame: null, retry: null, lapsed: false, sent: false };
     this.interactions.set(id, entry);
 
     const handler = Object.hasOwn(this.commands, frame.name) ? this.commands[frame.name] : undefined;
@@ -352,8 +362,8 @@ class Worker {
   }
 
   transmit(link, id, entry) {
-    if (entry.deadline <= now()) { this.interactions.delete(id); return; }
-    this.sendText(link, entry.frame);
+    if (entry.deadline <= now()) { this.expire(id, entry); return; }
+    if (this.sendText(link, entry.frame)) entry.sent = true;
   }
 
   // --- sending ----------------------------------------------------------------------------
