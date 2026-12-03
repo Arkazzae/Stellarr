@@ -118,6 +118,43 @@ const MIGRATIONS: &[Step] = &[
         then: "",
     },
     Step::Sql(include_str!("../activities/updates.sql")),
+    // What marks a message an integration posted: 1 a webhook, 2 a bot; for a
+    // bot's reply, the member who invoked it and the command. Null on a
+    // member's message.
+    Step::Column {
+        table: "Messages",
+        column: "IntegrationKind",
+        definition: "INTEGER NULL",
+        then: "",
+    },
+    Step::Column {
+        table: "Messages",
+        column: "InvokerId",
+        definition: "TEXT NULL",
+        then: "",
+    },
+    Step::Column {
+        table: "Messages",
+        column: "CommandName",
+        definition: "TEXT NULL",
+        then: "",
+    },
+    // Whether incoming webhooks are on (null and 0 are off), and the lowest
+    // Android client the instance accepts.
+    Step::Column {
+        table: "OperationsSettings",
+        column: "IncomingWebhooksEnabled",
+        definition: "INTEGER NULL",
+        then: "",
+    },
+    Step::Column {
+        table: "OperationsSettings",
+        column: "AndroidMinimumVersion",
+        definition: "TEXT NULL",
+        then: "",
+    },
+    // Reads the marker columns above.
+    Step::Sql(include_str!("../webhooks/schema.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

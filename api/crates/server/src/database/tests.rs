@@ -266,8 +266,8 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     // Includes the temporary scrub marker, cleared during key backup
     // initialization, the access change journal with its triggers, and the
     // tables of scheduled messages, of polls and of server events, and the
-    // findings of the activity update checks.
-    assert_eq!(objects, 367);
+    // findings of the activity update checks, and the webhook tables.
+    assert_eq!(objects, 377);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }
@@ -739,4 +739,207 @@ async fn chat_idle_time_and_rolled_back_changes_leave_the_watcher_asleep() {
     assert!(checks[0].contains(&first.to_db_text()));
     assert!(!checks[0].contains(&second.to_db_text()));
     assert_eq!(hub.registry().snapshot()[0].session, second);
+}
+
+fn table_or_column_exists(connection: &Connection, table: &str, column: Option<&str>) -> bool {
+    match column {
+        None => connection
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap(),
+        Some(column) => connection
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap(),
+    }
+}
+
+#[test]
+fn the_webhook_tables_and_marker_columns_exist_and_the_steps_run_again_harmlessly() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    let check = |db: &Connection| {
+        for table in ["IntegrationAuthors", "Webhooks", "WebhookIdempotencyKeys"] {
+            assert!(table_or_column_exists(db, table, None), "{table}");
+        }
+        for (table, column) in [
+            ("Messages", "IntegrationKind"),
+            ("Messages", "InvokerId"),
+            ("Messages", "CommandName"),
+            ("OperationsSettings", "IncomingWebhooksEnabled"),
+            ("OperationsSettings", "AndroidMinimumVersion"),
+        ] {
+            assert!(
+                table_or_column_exists(db, table, Some(column)),
+                "{table}.{column}"
+            );
+        }
+    };
+    check(&db);
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+
+    // All of them again, on a file that has every one already.
+    db.pragma_update(None, "user_version", 0).unwrap();
+    drop(Database::open(&settings).unwrap());
+    check(&db);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        version
+    );
+}
+
+/// A server with one channel, a member and an author row for a webhook.
+fn webhook_world(db: &Connection) -> (String, String, String, String) {
+    let (server, channel, member, author) = (
+        "server-1".to_string(),
+        "channel-1".to_string(),
+        "member-1".to_string(),
+        "author-1".to_string(),
+    );
+    let now = Timestamp::now();
+    db.execute(
+        "INSERT INTO \"Servers\" (\"Id\", \"Name\", \"CreatedAt\", \"SoundboardEveryoneCanPlay\", \"SoundboardRateLimited\")
+         VALUES (?1, 'S', ?2, 0, 0)",
+        params![server, now],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO \"Channels\" (\"Id\", \"ServerId\", \"Name\", \"Kind\", \"Position\", \"SlowModeSeconds\", \"HideAfterInactivityHours\", \"UserLimit\")
+         VALUES (?1, ?2, 'general', 0, 0, 0, 0, 0)",
+        params![channel, server],
+    )
+    .unwrap();
+    for (id, name) in [(&member, "member"), (&author, "webhook:1")] {
+        db.execute(
+            "INSERT INTO \"Users\" (\"Id\", \"Username\", \"NormalizedUsername\", \"DisplayName\", \"IsDisabled\", \"SessionVersion\",
+                                    \"SecurityRecoveryRequired\", \"AvatarColor\", \"CreatedAt\")
+             VALUES (?1, ?2, ?3, ?2, 0, 0, 0, '#777777', ?4)",
+            params![id, name, name.to_uppercase(), now],
+        )
+        .unwrap();
+    }
+    (server, channel, member, author)
+}
+
+fn insert_message(db: &Connection, channel: &str, author: &str, kind: Option<i64>, system: bool) {
+    db.execute(
+        "INSERT INTO \"Messages\" (\"Id\", \"ChannelId\", \"AuthorId\", \"IsSystem\", \"Content\", \"CreatedAt\", \"IntegrationKind\")
+         VALUES (?1, ?2, ?3, ?4, 'hi', ?5, ?6)",
+        params![Id::random(), channel, author, system, Timestamp::now(), kind],
+    )
+    .unwrap();
+}
+
+fn post_times(db: &Connection, user: &str) -> i64 {
+    db.query_row(
+        "SELECT count(*) FROM \"ChannelPostTimes\" WHERE \"UserId\" = ?1",
+        [user],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_marked_message_writes_no_post_time_and_an_ordinary_one_still_does() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    let (_, channel, member, author) = webhook_world(&db);
+
+    insert_message(&db, &channel, &author, Some(1), false);
+    insert_message(&db, &channel, &author, Some(2), false);
+    assert_eq!(
+        post_times(&db, &author),
+        0,
+        "a webhook's or bot's message starts no slow mode"
+    );
+
+    insert_message(&db, &channel, &member, None, true);
+    assert_eq!(
+        post_times(&db, &member),
+        0,
+        "a system message still does not"
+    );
+
+    insert_message(&db, &channel, &member, None, false);
+    assert_eq!(post_times(&db, &member), 1, "a member's message does");
+}
+
+#[test]
+fn deleting_a_channel_deletes_its_webhooks_and_deleting_a_server_deletes_all_of_its() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    let (server, channel, member, author) = webhook_world(&db);
+    db.execute(
+        "INSERT INTO \"Channels\" (\"Id\", \"ServerId\", \"Name\", \"Kind\", \"Position\", \"SlowModeSeconds\", \"HideAfterInactivityHours\", \"UserLimit\")
+         VALUES ('channel-2', ?1, 'other', 0, 1, 0, 0, 0)",
+        [&server],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO \"IntegrationAuthors\" (\"UserId\", \"ServerId\", \"Kind\") VALUES (?1, ?2, 1)",
+        [&author, &server],
+    )
+    .unwrap();
+    for (id, channel) in [("w1", channel.as_str()), ("w2", "channel-2")] {
+        db.execute(
+            "INSERT INTO \"Webhooks\" (\"Id\", \"ServerId\", \"ChannelId\", \"AuthorId\", \"Name\", \"SecretHash\", \"CreatedById\", \"CreatedAt\")
+             VALUES (?1, ?2, ?3, ?4, 'hook', 'hash', ?5, ?6)",
+            params![id, server, channel, author, member, Timestamp::now()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO \"WebhookIdempotencyKeys\" (\"WebhookId\", \"Key\", \"ContentHash\", \"MessageId\", \"CreatedAt\")
+             VALUES (?1, 'k', 'c', 'm', ?2)",
+            params![id, Timestamp::now()],
+        )
+        .unwrap();
+    }
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+
+    db.execute("DELETE FROM \"Channels\" WHERE \"Id\" = ?1", [&channel])
+        .unwrap();
+    assert_eq!(
+        count("Webhooks"),
+        1,
+        "only the deleted channel's webhook goes"
+    );
+    assert_eq!(count("WebhookIdempotencyKeys"), 1);
+    assert_eq!(
+        count("IntegrationAuthors"),
+        1,
+        "no trigger deletes an author row"
+    );
+    assert_eq!(count("Users"), 2);
+
+    db.execute("DELETE FROM \"Servers\" WHERE \"Id\" = ?1", [&server])
+        .unwrap();
+    assert_eq!(count("Webhooks"), 0);
+    assert_eq!(count("WebhookIdempotencyKeys"), 0);
+    assert_eq!(count("IntegrationAuthors"), 0);
+    assert_eq!(
+        count("Users"),
+        2,
+        "the author row waits for the housekeeping sweep"
+    );
 }
