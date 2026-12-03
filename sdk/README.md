@@ -320,6 +320,24 @@ npx stellarr pack --dir dist --out release
 
 ---
 
+## Bots
+
+The package also has `@stellarr/sdk/bots`, for **bot workers**: programs that run outside Stellarr, connect to an instance, and answer slash commands in the channels where a server owner installed them. It needs Node.js `22+`.
+
+```js
+import { connectBot, decline } from "@stellarr/sdk/bots";
+
+const bot = await connectBot({
+  instance: process.env.STELLARR_URL,
+  token: process.env.STELLARR_BOT_TOKEN,
+  commands: { rzut: ({ args }) => rollDice(args.dice) ?? decline("Use a form like 2d6.") },
+});
+```
+
+`rollDice` is your own function that returns text, or nothing for an expression it cannot read. Describe the bot in a `stellarr.bot.json` manifest and check it with `npx stellarr bot validate stellarr.bot.json`. The full guide, with a complete Dice worker, is [Writing a bot](../docs/sdk/bots.md); the instance owner's side is [Bots](../docs/admin/bots.md), and the protocol is the [bot contract](BOT-CONTRACT.md).
+
+---
+
 ## Further reading
 
 - [Getting started tutorial](../docs/sdk/getting-started.md) — project setup, local simulator toolbar, and live voice-channel previews.
