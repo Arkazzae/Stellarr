@@ -216,7 +216,7 @@ The address must be `https://` or `wss://`. The SDK accepts `http://` or `ws://`
 
 Two things to know before you use it:
 
-- The container Nginx that ships with Stellarr serves `/hubs/bots`, and nothing else, over plain HTTP on its own port 80 to a peer on a loopback or private address that is not listed in `STELLARR_TRUSTED_PROXIES`. Every other path, and every other peer, still gets a redirect to HTTPS, which the SDK refuses. A worker in a container on the same Docker network as the instance can therefore use the instance's container name. With the default Compose file the container is `stellarr` and the network is `stellarr_default`:
+- The container Nginx that ships with Stellarr serves `/hubs/bots`, and nothing else, over plain HTTP on its own port 80 to a peer on a private address that is not listed in `STELLARR_TRUSTED_PROXIES`. Every other path, and every other peer, still gets a redirect to HTTPS, which the SDK refuses. A worker in a container on the same Docker network as the instance can therefore use the instance's container name. With the default Compose file the container is `stellarr` and the network is `stellarr_default`:
 
   ```yaml
   services:
