@@ -260,6 +260,81 @@ impl AttemptLimiter {
     }
 }
 
+/// A fixed window of uses for each key, for a route that answers a refusal
+/// itself and has to say how long to wait: the pipeline's 429 has no
+/// `Retry-After`, and [`AttemptLimiter`] only says yes or no. A key is an
+/// address, an id, or whatever the route counts by.
+///
+/// [`WindowLimiter::try_acquire`] counts a use and refuses when the window is
+/// full. [`WindowLimiter::waiting`] only asks, and [`WindowLimiter::record`]
+/// only counts, for a route that decides what to count after it has looked at
+/// the request.
+pub struct WindowLimiter<K> {
+    limit: u32,
+    length: Duration,
+    windows: Mutex<Windows<K>>,
+}
+
+impl<K: Hash + Eq> WindowLimiter<K> {
+    pub fn new(limit: u32, length: Duration) -> WindowLimiter<K> {
+        WindowLimiter {
+            limit,
+            length,
+            windows: Mutex::new(Windows::default()),
+        }
+    }
+
+    /// Counts one use of `key`. When the window is full nothing is counted and
+    /// the answer is how long until it starts again.
+    pub fn try_acquire(&self, key: K) -> Result<(), Duration> {
+        self.try_acquire_at(key, Instant::now())
+    }
+
+    fn try_acquire_at(&self, key: K, now: Instant) -> Result<(), Duration> {
+        let mut windows = self.lock();
+        let length = self.length;
+        let window = windows.get(key, now, |_| length);
+        if take(window, self.limit, self.length, now) {
+            Ok(())
+        } else {
+            Err(self.until_over(window, now))
+        }
+    }
+
+    /// How long until `key` may be counted again when its window is full;
+    /// none when it is not. Counts nothing.
+    pub fn waiting(&self, key: &K) -> Option<Duration> {
+        self.waiting_at(key, Instant::now())
+    }
+
+    fn waiting_at(&self, key: &K, now: Instant) -> Option<Duration> {
+        let windows = self.lock();
+        let window = windows.table.get(key)?;
+        let over = now.saturating_duration_since(window.started) >= self.length;
+        (!over && window.used >= self.limit).then(|| self.until_over(window, now))
+    }
+
+    /// Counts one use of `key` and refuses nothing; a full window stays full.
+    pub fn record(&self, key: K) {
+        self.record_at(key, Instant::now());
+    }
+
+    fn record_at(&self, key: K, now: Instant) {
+        let _ = self.try_acquire_at(key, now);
+    }
+
+    fn until_over(&self, window: &Window, now: Instant) -> Duration {
+        self.length
+            .saturating_sub(now.saturating_duration_since(window.started))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Windows<K>> {
+        self.windows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +544,50 @@ mod tests {
         assert!(!limiter.try_acquire_at(maya, now));
         assert!(limiter.try_acquire_at(jo, now));
         assert!(limiter.try_acquire_at(maya, now + Duration::from_secs(901)));
+    }
+
+    #[test]
+    fn a_window_limiter_says_how_long_a_full_key_waits_and_counts_each_key_apart() {
+        let limiter = WindowLimiter::new(2, Duration::from_secs(60));
+        let start = Instant::now();
+
+        assert_eq!(limiter.try_acquire_at("a", start), Ok(()));
+        assert_eq!(
+            limiter.try_acquire_at("a", start + Duration::from_secs(10)),
+            Ok(())
+        );
+        assert_eq!(
+            limiter.try_acquire_at("a", start + Duration::from_secs(20)),
+            Err(Duration::from_secs(40))
+        );
+        assert_eq!(limiter.try_acquire_at("b", start), Ok(()));
+        assert_eq!(
+            limiter.waiting_at(&"a", start + Duration::from_secs(20)),
+            Some(Duration::from_secs(40))
+        );
+        assert_eq!(limiter.waiting_at(&"b", start), None);
+        assert_eq!(limiter.waiting_at(&"nobody", start), None);
+        // Once the window is over the key is free again, and asking counted nothing.
+        assert_eq!(
+            limiter.waiting_at(&"a", start + Duration::from_secs(61)),
+            None
+        );
+        assert_eq!(
+            limiter.try_acquire_at("a", start + Duration::from_secs(61)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn recording_counts_without_refusing_and_fills_the_window() {
+        let limiter = WindowLimiter::new(2, Duration::from_secs(60));
+        let now = Instant::now();
+
+        assert_eq!(limiter.waiting_at(&1, now), None);
+        limiter.record_at(1, now);
+        assert_eq!(limiter.waiting_at(&1, now), None);
+        limiter.record_at(1, now);
+        limiter.record_at(1, now);
+        assert_eq!(limiter.waiting_at(&1, now), Some(Duration::from_secs(60)));
     }
 }
