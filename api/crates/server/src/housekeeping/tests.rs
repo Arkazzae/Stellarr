@@ -410,6 +410,94 @@ async fn a_bots_interaction_goes_once_it_has_ended_and_its_receipt_window_is_ove
     assert_eq!(left, ["answered-inside", "pending-old"]);
 }
 
+#[tokio::test]
+async fn with_cleanup_off_an_ended_interaction_and_an_expired_key_still_go_and_the_retention_kinds_stay()
+ {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    let server = add_server(&connection);
+    {
+        let tx = connection.unchecked_transaction().unwrap();
+        operations::ensure(&tx, place.state.settings(), server).unwrap();
+        tx.commit().unwrap();
+    }
+    connection
+        .execute(
+            "UPDATE \"OperationsSettings\" SET \"AutomaticCleanupEnabled\" = 0",
+            [],
+        )
+        .unwrap();
+    for (request, state, ended) in [
+        ("answered-over", 1, Some(ago(316))),
+        ("declined-over", 2, Some(ago(316))),
+        ("answered-inside", 1, Some(ago(314))),
+        ("pending-old", 0, None),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+                     \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"EndedAt\", \"JournalSeq\", \"DeclineReason\")
+                 VALUES (?1, ?2, ?1, ?1, ?1, ?1, ?3, 'rzut', 'D', ?4, ?5, ?5, ?6, 0, 'no')",
+                params![Id::random(), server, request, state, ago(DAY * 2), ended],
+            )
+            .unwrap();
+    }
+    let webhook = Id::random();
+    for (key, written) in [("over", ago(301)), ("inside", ago(299))] {
+        connection
+            .execute(
+                "INSERT INTO \"WebhookIdempotencyKeys\" (\"WebhookId\", \"Key\", \"ContentHash\", \"MessageId\", \"CreatedAt\")
+                 VALUES (?1, ?2, 'h', ?3, ?4)",
+                params![webhook, key, Id::random(), written],
+            )
+            .unwrap();
+    }
+    // The retention kinds are the switch's: an author row nothing names, and a
+    // challenge long past its day.
+    let author = webhook_author(&connection, server);
+    insert_expired_kinds(&connection, Id::random(), ago(400 * DAY), None);
+
+    let summary = place.run().await;
+
+    assert!(!summary.enabled);
+    let left = |sql: &str| -> Vec<String> {
+        let mut found: Vec<String> = connection
+            .prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(
+        left("SELECT \"RequestId\" FROM \"BotInteractions\""),
+        ["answered-inside", "pending-old"]
+    );
+    assert_eq!(
+        left("SELECT \"Key\" FROM \"WebhookIdempotencyKeys\""),
+        ["inside"]
+    );
+    assert_eq!(users_left(&connection, &[author]), [author]);
+    assert_eq!(place.count("AuthChallenges"), 1);
+
+    // With cleanup on the same pass takes the retention kinds as well.
+    connection
+        .execute(
+            "UPDATE \"OperationsSettings\" SET \"AutomaticCleanupEnabled\" = 1",
+            [],
+        )
+        .unwrap();
+    assert!(place.run().await.enabled);
+    assert_eq!(users_left(&connection, &[author]), []);
+    assert_eq!(place.count("AuthChallenges"), 0);
+    assert_eq!(
+        left("SELECT \"RequestId\" FROM \"BotInteractions\""),
+        ["answered-inside", "pending-old"]
+    );
+}
+
 fn add_user(connection: &Connection) -> Id {
     let id = Id::random();
     connection
@@ -695,7 +783,7 @@ async fn one_run_removes_no_more_queued_objects_than_the_batch_and_the_oldest_fi
 }
 
 #[tokio::test]
-async fn with_cleanup_off_the_queue_is_still_emptied_and_nothing_else_is_pruned() {
+async fn with_cleanup_off_the_queue_is_still_emptied_and_no_retention_kind_is_pruned() {
     let place = Place::new(&[]);
     let connection = place.raw();
     let server = add_server(&connection);

@@ -4,9 +4,10 @@
 //! and only once it is long gone. A failed scheduled message is kept for its
 //! author to see why; once it goes, its files are orphans like any other.
 //! The accounts that author a webhook's or a bot's messages go when nothing
-//! refers to them any more, the idempotency keys of a webhook's posts once their
-//! five minutes are over, and the interactions of bots once they have ended and
-//! their receipt window has passed.
+//! refers to them any more, and only with automatic cleanup on. The idempotency
+//! keys of a webhook's posts once their five minutes are over, and the
+//! interactions of bots once they have ended and their receipt window has
+//! passed, go on every run: they are correctness and not retention.
 
 use std::time::Duration;
 
@@ -29,7 +30,9 @@ struct Kind {
 const DAY: Duration = Duration::from_secs(86_400);
 const MONTH: Duration = Duration::from_secs(30 * 86_400);
 
-const KINDS: [Kind; 11] = [
+/// The kinds that are retention: kept for a time and then removed, and only
+/// when the operator left automatic cleanup on.
+const KINDS: [Kind; 9] = [
     Kind {
         table: "AuthChallenges",
         expired: "\"ExpiresAt\" < ?1",
@@ -79,6 +82,13 @@ const KINDS: [Kind; 11] = [
         expired: crate::integrations::UNNAMED_AUTHORS,
         grace: Duration::ZERO,
     },
+];
+
+/// The kinds that are due whatever the operator chose for automatic cleanup:
+/// the contract has housekeeping delete them once their window has passed (a
+/// declined interaction keeps the bot's reason until then), so they are
+/// correctness and not retention.
+const DUE: [Kind; 2] = [
     // A key stops counting five minutes after it was written (the post that
     // finds it past that treats it as not there), so this only keeps the
     // table from growing.
@@ -99,10 +109,30 @@ const KINDS: [Kind; 11] = [
     },
 ];
 
-/// Deletes the expired records of every kind, each kind a thousand rows
-/// at a time in short transactions of their own.
+/// Deletes the records whose window has passed, whatever the operator chose
+/// for automatic cleanup. Each kind goes a thousand rows at a time in short
+/// transactions of their own.
+pub async fn delete_due(
+    state: &AppState,
+    now: Timestamp,
+    stop: Stopping<'_>,
+) -> Result<(), DbError> {
+    sweep(&DUE, state, now, stop).await
+}
+
+/// Deletes the expired records of the retention kinds, which only a run with
+/// automatic cleanup on reaches, in the same way.
 pub async fn delete(state: &AppState, now: Timestamp, stop: Stopping<'_>) -> Result<(), DbError> {
-    for kind in KINDS {
+    sweep(&KINDS, state, now, stop).await
+}
+
+async fn sweep(
+    kinds: &[Kind],
+    state: &AppState,
+    now: Timestamp,
+    stop: Stopping<'_>,
+) -> Result<(), DbError> {
+    for kind in kinds {
         let before = now.minus(kind.grace);
         super::journal::delete_in_chunks(state, kind.table, "rowid", kind.expired, before, stop)
             .await?;
