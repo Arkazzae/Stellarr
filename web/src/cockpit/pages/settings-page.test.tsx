@@ -54,6 +54,7 @@ const stored: CockpitSettings = {
   mailReady: true,
   giphyEnabled: false,
   giphyKeyConfigured: false,
+  incomingWebhooksEnabled: false,
   inviteMailEnabled: true,
   recoveryMailEnabled: true,
   alertMailEnabled: false,

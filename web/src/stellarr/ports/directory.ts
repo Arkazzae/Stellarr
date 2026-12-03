@@ -148,6 +148,8 @@ export interface AdminSupport {
   moderation: boolean;
   /** Whether rail sections can be created, renamed, reordered and assigned. */
   sections: boolean;
+  /** Whether the incoming webhooks can be managed. The owner only: the caller also checks who that is. */
+  webhooks: boolean;
 }
 
 export type PermissionTargetType = "channel" | "section";

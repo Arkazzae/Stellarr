@@ -15,6 +15,7 @@ import {
 
 import { withFreshSecondStep } from "./freshSecondStep";
 import type { ServerAdmin } from "./useServerAdmin";
+import { useWebhooks } from "./useWebhooks";
 
 interface ServerSettingsDialogProps extends ServerAdmin {
   open: boolean;
@@ -54,6 +55,7 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
   const voice = useVoice();
   const { t } = useLanguage();
   const { emoji, refresh: refreshEmoji } = useEmoji();
+  const webhooks = useWebhooks();
   // The listener's own playback preferences, for the soundboard preview: the
   // speaker calls are routed to, and the level a clip is mixed at.
   const playback = useSyncExternalStore(
@@ -71,6 +73,12 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
         ...(channel.sectionId === undefined ? {} : { sectionId: channel.sectionId }),
       })),
     [directory.channels],
+  );
+
+  // A webhook posts to a text channel; a voice room has no transcript to post to.
+  const textChannels = useMemo(
+    () => channels.filter((channel) => channel.kind === "text").map(({ id, name }) => ({ id, name })),
+    [channels],
   );
 
   const { server } = directory;
@@ -222,6 +230,22 @@ export function ServerSettingsDialog({ open, initialPane, data, reload }: Server
         bans: data.bans,
         onUnban: (userId) => reloadAfter(admin.unban(userId), reload),
       }}
+      {...(viewerIsOwner && supported.webhooks
+        ? {
+            webhooks: {
+              list: webhooks.list,
+              failed: webhooks.failed,
+              channels: textChannels,
+              onShow: webhooks.load,
+              // Refused for want of a fresh second step, the page offers to confirm it
+              // and nothing was made: the pane hears that as no answer.
+              onCreate: (input) => withFreshSecondStep(() => webhooks.create(input), t),
+              onRename: webhooks.rename,
+              onRotate: (webhookId) => withFreshSecondStep(() => webhooks.rotate(webhookId), t),
+              onDelete: webhooks.remove,
+            },
+          }
+        : {})}
       {...(viewerIsOwner && supported.server
         ? {
             onDeleteServer: async () => {

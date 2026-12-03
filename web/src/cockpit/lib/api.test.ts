@@ -237,6 +237,7 @@ describe("routes", () => {
     mailReady: true,
     giphyEnabled: true,
     giphyKeyConfigured: true,
+    incomingWebhooksEnabled: false,
     inviteMailEnabled: true,
     recoveryMailEnabled: false,
     alertMailEnabled: true,
