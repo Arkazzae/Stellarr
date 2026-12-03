@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { checkBotManifest } from "./dev/bot-manifest.js";
 import { describeFiles, readRelease } from "./dev/files.js";
 import { warnAboutHtmlPaths } from "./dev/html-paths.js";
 import { packageRelease } from "./dev/release.js";
@@ -8,15 +9,46 @@ import { startLocal } from "./dev/local.js";
 
 const warnAll = lines => { for (const line of lines) console.warn(line); };
 
+const usage = [
+  "stellarr dev [--dir <published folder>] [--port <port>] [--mode personal|voice] [--dedicated-origin]",
+  "stellarr dev [--dir <published folder>] --instance <origin> [--pair | --stop <invite>]",
+  "stellarr validate [--dir <published folder>]",
+  "stellarr pack [--dir <published folder> ...] [--out <release folder>]",
+  "stellarr bot validate <manifest file>",
+].join("\n");
+
+// `stellarr bot validate <file>`: every fault of a stellarr.bot.json, one to a line.
+async function validateBot(file) {
+  let bytes;
+  try { bytes = await readFile(file); } catch (error) { throw new Error("Cannot read " + file + ": " + (error.code ?? error.message)); }
+  const problems = checkBotManifest(bytes);
+  if (problems.length) {
+    for (const problem of problems) console.error(file + ": " + problem);
+    process.exitCode = 1;
+    return;
+  }
+  const manifest = JSON.parse(bytes.toString("utf8"));
+  console.log(manifest.id + " " + manifest.version + " · " + manifest.commands.length + (manifest.commands.length === 1 ? " command" : " commands"));
+}
+
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     dir: { type: "string", multiple: true }, out: { type: "string" }, port: { type: "string" }, mode: { type: "string" },
     instance: { type: "string" }, stop: { type: "string" }, pair: { type: "boolean" }, help: { type: "boolean" },
     "dedicated-origin": { type: "boolean" },
   } });
+  if (positionals[0] === "bot") {
+    if (values.help || positionals[1] !== "validate" || positionals.length !== 3) {
+      console.log(usage);
+      if (!values.help) process.exitCode = 1;
+      return;
+    }
+    await validateBot(positionals[2]);
+    return;
+  }
   const command = positionals.join(" ");
   if (values.help || !["dev", "validate", "pack"].includes(command)) {
-    console.log("stellarr dev [--dir <published folder>] [--port <port>] [--mode personal|voice] [--dedicated-origin]\nstellarr dev [--dir <published folder>] --instance <origin> [--pair | --stop <invite>]\nstellarr validate [--dir <published folder>]\nstellarr pack [--dir <published folder> ...] [--out <release folder>]");
+    console.log(usage);
     if (!values.help) process.exitCode = 1;
     return;
   }

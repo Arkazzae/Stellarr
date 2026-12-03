@@ -118,14 +118,14 @@ function hostname(host) {
 }
 
 /** An author's page: `https://`, a host as `connects` names one, and printable ASCII after it. */
-function authorUrl(url) {
+export function authorUrl(url) {
   if (typeof url !== "string" || Buffer.byteLength(url) > 2048 || !url.startsWith("https://")) return false;
   const rest = url.slice("https://".length);
   const end = rest.search(/[/?#]/);
   return hostname(end === -1 ? rest : rest.slice(0, end)) && /^[\x21-\x7e]*$/.test(rest);
 }
 
-function semver(version) {
+export function semver(version) {
   const match = typeof version === "string" && versionPattern.exec(version);
   return match && match[0] === version && !match[4]?.split(".").some(part => /^0\d+$/.test(part)) &&
     match.slice(1, 4).every(part => part.length < 20 || (part.length === 20 && part <= maximumVersionNumber));
