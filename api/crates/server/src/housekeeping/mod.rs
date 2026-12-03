@@ -12,7 +12,9 @@
 //!
 //! What a run does not touch: anything the operator switched automatic cleanup
 //! off for. Compacting the journal and emptying the deletion queue are
-//! correctness and not retention, so they run whatever the operator chose.
+//! correctness and not retention, so they run whatever the operator chose; so
+//! does the deletion of ended bot interactions and expired webhook idempotency
+//! keys, whose windows the contracts bind.
 
 mod expired;
 mod files;
@@ -99,6 +101,9 @@ pub async fn run(
             },
         )
         .await?;
+    // The receipts and keys whose window has passed go whatever the owner
+    // chose: the contracts bind them, and they are not retention.
+    expired::delete_due(state, now, stop).await?;
     if !retention.automatic_cleanup {
         // Explicit deletes and failed upload rollbacks are correctness, not
         // retention, so they are carried out whatever the owner chose.
