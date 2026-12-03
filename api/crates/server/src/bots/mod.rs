@@ -21,9 +21,13 @@
 //! read and change. `replies` takes the worker's reply and decline, `endings` is
 //! the one way a pending interaction ends, `journal` the rule that says a change
 //! after its acceptance has made it invalid, and `digest` the keyed digests the
-//! row keeps.
+//! row keeps. `outcome` is `GET /api/interactions/{interactionId}`, how a
+//! caller who missed `CommandFinished` reads the end, `timeouts` the worker
+//! `bot-interactions` that ends what nobody answered, and `breaker` what the
+//! instance does about a worker that answers nothing.
 
 mod arguments;
+mod breaker;
 mod catalog;
 mod commands;
 mod digest;
@@ -37,9 +41,11 @@ pub mod interactions;
 mod invoke;
 pub mod journal;
 pub mod manifest;
+mod outcome;
 pub mod replies;
 pub mod revisions;
 mod store;
+pub mod timeouts;
 
 use crate::http::{ApiError, Endpoints, Problem};
 
@@ -63,6 +69,8 @@ pub fn routes() -> Endpoints {
                 .authorized()
                 .post("/api/channels/{channelId}/commands", invoke::invoke)
                 .json_body_up_to(INVOCATION_BODY_BYTES)
+                .authorized()
+                .get("/api/interactions/{interactionId}", outcome::read)
                 .authorized(),
         )
 }

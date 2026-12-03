@@ -40,6 +40,7 @@ pub const OPEN: &[&str] = &[
     "id",
     "identityId",
     "identity_id",
+    "interactionId",
     "invite_id",
     "kind",
     "messageId",
