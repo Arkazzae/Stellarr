@@ -4097,6 +4097,7 @@
     "SecurityEmailAttemptsRange": "Ein E-Mail-Code kann 1 bis 10 Versuche erlauben.",
     "SecurityEmailSendsRange": "Zwischen 1 und 60 E-Mail-Codes können pro Stunde verschickt werden.",
     "SecurityCliRecoveryMinutesRange": "Eine CLI-Wiederherstellungsanmeldepflicht muss 1 bis 60 Minuten dauern.",
+    "CockpitBotGraceRange": "Die Tage, die eine abgelöste Bot-Version weiter unterstützt wird, müssen eine ganze Zahl von 1 bis 365 sein.",
     "SecurityChallengeInvalid": "Diese Anmeldung ist abgelaufen. Melden Sie sich noch einmal an.",
     "SecurityTooManyAttempts": "Zu viele Versuche. Melden Sie sich noch einmal an.",
     "SecurityCodeInvalid": "Der Sicherheitscode ist ungültig oder abgelaufen.",
