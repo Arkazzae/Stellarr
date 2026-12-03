@@ -88,7 +88,7 @@ pub fn enabled(db: &Connection) -> rusqlite::Result<bool> {
             |row| row.get(0),
         )
         .optional()?;
-    Ok(on.flatten().is_some_and(|value| value != 0))
+    Ok(crate::instance::operations::incoming_webhooks_on(on.flatten()))
 }
 
 /// The name of the channel, none when it is gone.
