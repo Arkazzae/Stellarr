@@ -43,11 +43,11 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
   return (
     <>
       <SettingsSection title={isolate(app.name)} bodyClassName="sec-list ss-list">
-        <p className="set-note" role="status">
+        <p className="acc-security-item acc-security-empty" role="status">
           {t(STATE_EXPLANATION[installation.state])}
         </p>
         {app.enabled ? null : (
-          <p className="set-note" role="status">
+          <p className="acc-security-item acc-security-empty" role="status">
             {t("srv.bots.explain.disabled")}
           </p>
         )}
@@ -81,7 +81,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
 
       {operatorWaits ? (
         <SettingsSection title={t("srv.bots.operator.title")} bodyClassName="sec-list ss-list">
-          <p className="set-note">{t("srv.bots.operator.help")}</p>
+          <p className="acc-security-item acc-security-empty">{t("srv.bots.operator.help")}</p>
           <Fact label={t("srv.bots.operator.new")}>
             <PartyLine party={app.operator} />
           </Fact>
@@ -104,7 +104,7 @@ export function BotManage({ entry, channels, busy, onChannels, onAccept, onUnins
       ) : null}
 
       {pending === null ? null : (
-        <SettingsSection title={t("srv.bots.revision.title", { version: pending.version })} bodyClassName="sec-list ss-list">
+        <SettingsSection title={t("srv.bots.revision.title", { version: pending.version })}>
           <p className="set-note">
             {t(stopped ? "srv.bots.revision.stopped" : "srv.bots.revision.stops", {
               version: installation.version,

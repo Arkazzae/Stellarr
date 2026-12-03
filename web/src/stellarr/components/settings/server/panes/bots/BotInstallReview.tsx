@@ -43,7 +43,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
   return (
     <>
       <SettingsSection title={t("srv.bots.review.title", { name: isolate(app.name) })} bodyClassName="sec-list ss-list">
-        <p className="set-note">
+        <p className="acc-security-item acc-security-empty">
           <bdi>{app.description}</bdi>
         </p>
         {same ? (
@@ -58,7 +58,7 @@ export function BotInstallReview({ app, channels, busy, onInstall, onCancel }: B
             <Fact label={t("srv.bots.review.runBy")}>
               <PartyLine party={app.operator} />
             </Fact>
-            <p className="set-note" role="note">
+            <p className="acc-security-item acc-security-empty" role="note">
               {t("srv.bots.review.differs", { operator: isolate(app.operator.name) })}
             </p>
           </>
