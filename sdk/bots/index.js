@@ -1,0 +1,402 @@
+// @stellarr/sdk/bots: the server-side end of sdk/BOT-CONTRACT.md, sections 5 and 6.
+import { checkBotManifest } from "../dev/bot-manifest.js";
+import { gatewayAddress, subprotocol } from "./address.js";
+import { createDialer } from "./transport.js";
+
+const defaultFrameBytes = 32 * 1024;
+const defaultPingIntervalMs = 20000;
+const replyUnits = 2000;
+const declineUnits = 200;
+const controls = /[\u0000-\u001f\u007f-\u009f]/;
+const now = () => performance.now();
+
+class Decline {
+  constructor(reason) { this.reason = reason; }
+}
+
+/** What a handler returns, instead of text, to end the invocation without a reply. */
+export function decline(reason) {
+  return new Decline(reason);
+}
+
+function manifestsOf(input) {
+  if (input === undefined) return null;
+  if (!Array.isArray(input)) throw new Error("connectBot: `manifests` must be a list of parsed stellarr.bot.json files.");
+  const found = [];
+  input.forEach((item, at) => {
+    let text;
+    try { text = typeof item === "string" ? item : item instanceof Uint8Array ? Buffer.from(item) : JSON.stringify(item); }
+    catch { throw new Error(`connectBot: manifests[${at}] cannot be read as JSON.`); }
+    if (typeof text !== "string" && !Buffer.isBuffer(text)) throw new Error(`connectBot: manifests[${at}] must be a parsed manifest.`);
+    const problems = checkBotManifest(text);
+    if (problems.length) throw new Error(`connectBot: manifests[${at}] is not a valid bot manifest:\n  ${problems.join("\n  ")}`);
+    found.push(JSON.parse(typeof text === "string" ? text : text.toString("utf8")));
+  });
+  return found;
+}
+
+function logging(hook) {
+  const target = hook ?? console;
+  const write = level => (...parts) => {
+    try { (target[level] ?? target.log ?? (() => {})).call(target, "[stellarr bots]", ...parts); }
+    catch { /* a broken logger must not stop the worker */ }
+  };
+  return { info: write("info"), warn: write("warn"), error: write("error") };
+}
+
+const describe = error => (error instanceof Error ? error.stack ?? error.message : String(error));
+
+class Worker {
+  constructor({ address, token, commands, manifests, dialer, log, timing }) {
+    this.address = address;
+    this.token = token;
+    this.commands = commands;
+    this.versions = manifests ? new Set(manifests.map(manifest => manifest.version)) : null;
+    this.dialer = dialer;
+    this.log = log;
+    this.timing = timing;
+    this.link = null;
+    this.timer = null;
+    this.failures = 0;
+    this.stopped = false;
+    this.info = { maxFrameBytes: defaultFrameBytes };
+    // interactionId -> { deadline, frame: JSON text of the answer once computed, retry: timer }
+    this.interactions = new Map();
+    this.closed = new Promise(resolve => { this.finishClosed = resolve; });
+    this.opened = new Promise(resolve => { this.finishOpened = resolve; });
+  }
+
+  // --- connecting -------------------------------------------------------------------------
+
+  connect() {
+    if (this.stopped) return;
+    this.timer = null;
+    const link = { ws: null, opened: false, ready: false, ended: false, features: new Set(), pingIntervalMs: defaultPingIntervalMs, upgrade: null, silence: null };
+    this.link = link;
+    try {
+      link.ws = this.dialer.open(this.address.url, { Authorization: `Bearer ${this.token}` });
+    } catch (error) {
+      this.log.error("could not open the connection:", describe(error));
+      this.lose(link);
+      return;
+    }
+    link.upgrade = setTimeout(() => this.lose(link, "the instance did not answer the upgrade in time"), this.timing.upgradeTimeoutMs);
+    const ws = link.ws;
+    ws.addEventListener("open", () => {
+      if (link.ended) return;
+      link.opened = true;
+      clearTimeout(link.upgrade);
+      this.listen(link);
+    });
+    // An error before `open` ends the attempt by itself: Node 22 sends no `close` after a refused upgrade.
+    ws.addEventListener("error", () => {
+      this.lose(link, link.opened ? "the connection failed" : "the connection could not be opened (refused upgrade, certificate or network)");
+    });
+    ws.addEventListener("close", event => this.closedBy(link, event.code, event.reason));
+    ws.addEventListener("message", event => {
+      if (link.ended) return;
+      this.listen(link);
+      this.receive(link, event.data);
+    });
+  }
+
+  /** Nothing has to arrive for twice the ping interval before a connection counts as lost. */
+  listen(link) {
+    clearTimeout(link.silence);
+    link.silence = setTimeout(() => this.lose(link, "nothing arrived for twice the ping interval"), 2 * link.pingIntervalMs);
+  }
+
+  /** Ends `link` once; false when it had ended already. */
+  end(link) {
+    if (link.ended) return false;
+    link.ended = true;
+    clearTimeout(link.upgrade);
+    clearTimeout(link.silence);
+    if (this.link === link) this.link = null;
+    try { link.ws?.close(1000); } catch { /* already closing */ }
+    return true;
+  }
+
+  lose(link, why) {
+    if (!this.end(link)) return;
+    const delay = this.backoff();
+    if (why) this.log.warn(why + "; reconnecting in " + Math.round(delay) + " ms.");
+    this.later(delay);
+  }
+
+  later(delay) {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.connect(), delay);
+  }
+
+  backoff() {
+    const { baseMs, maxMs, random } = this.timing;
+    const ceiling = Math.min(maxMs, baseMs * 2 ** Math.min(this.failures, 30));
+    this.failures++;
+    return ceiling / 2 + (random() * ceiling) / 2;
+  }
+
+  closedBy(link, code, reason) {
+    if (!this.end(link)) return;
+    const said = reason ? ` (${reason})` : "";
+    switch (code) {
+      case 4001:
+        this.stop(4001, "this connection was superseded by a newer one with the same credential (4001). Run one worker per credential. Not reconnecting.", true);
+        return;
+      case 4401:
+        this.stop(4401, "the instance does not accept this token (4401): it is unknown, revoked or rotated, or the bot's operator changed. The operator needs a new token. Not reconnecting.", true);
+        return;
+      case 4403:
+        this.log.warn(`the bot is disabled on the instance (4403); trying again in ${Math.round(this.timing.disabledRetryMs / 1000)} s.`);
+        this.finishOpened(); // a worker should not wait for ever on a disabled bot
+        this.later(this.timing.disabledRetryMs);
+        return;
+      case 1001:
+        this.log.info("the instance closed the connection after hearing nothing from this worker (1001); reconnecting.");
+        this.later(this.timing.baseMs / 2 + (this.timing.random() * this.timing.baseMs) / 2);
+        return;
+      case 1002:
+      case 1009:
+        this.log.warn(`the instance closed the connection with ${code}${said}: it could not read a frame this worker sent.`);
+        break;
+      default:
+        this.log.info(`the connection closed with ${code}${said}; reconnecting.`);
+    }
+    this.later(this.backoff());
+  }
+
+  stop(code, why, failed = false) {
+    if (this.stopped) return;
+    this.stopped = true;
+    clearTimeout(this.timer);
+    const ws = this.link?.ws;
+    if (this.link) this.end(this.link);
+    for (const entry of this.interactions.values()) clearTimeout(entry.retry);
+    this.interactions.clear();
+    if (why) (failed ? this.log.error : this.log.info)(why);
+    this.finishOpened();
+    const done = () => { this.dialer.close(); this.finishClosed(code); };
+    // `closed` settles when the connection is closed, so `await bot.close(); process.exit()` does not cut the
+    // closing handshake short. A server that never answers it is waited for a second at most.
+    if (!ws || ws.readyState === 3) { done(); return; }
+    const timer = setTimeout(done, this.timing.closeWaitMs);
+    ws.addEventListener("close", () => { clearTimeout(timer); done(); }, { once: true });
+  }
+
+  // --- receiving --------------------------------------------------------------------------
+
+  receive(link, data) {
+    if (typeof data !== "string") return; // the protocol speaks text frames only
+    let frame;
+    try { frame = JSON.parse(data); } catch { return; }
+    if (frame === null || typeof frame !== "object" || Array.isArray(frame) || typeof frame.type !== "string") return;
+    this.prune();
+    switch (frame.type) {
+      case "ready": this.ready(link, frame); break;
+      case "revisions.changed":
+        this.info.revisions = { current: frame.current, pinned: frame.pinned };
+        this.revisions(frame);
+        break;
+      case "ping": this.send(link, { type: "pong" }); break;
+      case "command.invoke": this.invoke(link, frame).catch(error => this.log.error("could not handle an invocation:", describe(error))); break;
+      case "interaction.result": this.interactions.delete(frame.interactionId); break;
+      case "interaction.error": this.refused(frame); break;
+      default: break; // a frame type this version does not know: ignored, as section 5 says
+    }
+  }
+
+  ready(link, frame) {
+    link.ready = true;
+    this.failures = 0;
+    const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
+    link.pingIntervalMs = positive(frame.pingIntervalMs) ? frame.pingIntervalMs : defaultPingIntervalMs;
+    link.features = new Set(Array.isArray(frame.features) ? frame.features.filter(name => typeof name === "string") : []);
+    this.info = {
+      maxFrameBytes: positive(frame.maxFrameBytes) ? frame.maxFrameBytes : defaultFrameBytes,
+      revisionGraceDays: frame.revisionGraceDays,
+      revisions: frame.revisions,
+      features: [...link.features]
+    };
+    this.listen(link);
+    this.revisions(frame.revisions);
+    this.finishOpened();
+    // A reply computed before the connection dropped goes out again, with the same text.
+    for (const [id, entry] of this.interactions) {
+      if (entry.frame !== null) this.transmit(link, id, entry);
+    }
+  }
+
+  revisions(source) {
+    const pinned = source?.pinned;
+    if (!this.versions || !Array.isArray(pinned)) return;
+    for (const version of pinned) {
+      if (typeof version === "string" && !this.versions.has(version))
+        this.log.warn(`the instance has installations pinned to revision ${version}, and no manifest for it was given: no check covers its handlers.`);
+    }
+  }
+
+  refused(frame) {
+    const entry = this.interactions.get(frame.interactionId);
+    if (!entry) return;
+    if (frame.code === "rate_limited" && Number.isFinite(frame.retryAfterMs) && frame.retryAfterMs > 0 && entry.frame !== null &&
+        now() + frame.retryAfterMs < entry.deadline) {
+      clearTimeout(entry.retry);
+      entry.retry = setTimeout(() => {
+        const link = this.link;
+        if (link?.ready && this.interactions.get(frame.interactionId) === entry) this.transmit(link, frame.interactionId, entry);
+      }, frame.retryAfterMs);
+      return;
+    }
+    // Every other code says a retry cannot help: expired, access_revoked, conflict, invalid_reply, unknown_interaction.
+    this.log.warn(`the instance refused the answer to interaction ${frame.interactionId}: ${frame.code}.`);
+    clearTimeout(entry.retry);
+    this.interactions.delete(frame.interactionId);
+  }
+
+  prune() {
+    const at = now();
+    for (const [id, entry] of this.interactions) {
+      if (entry.deadline <= at) { clearTimeout(entry.retry); this.interactions.delete(id); }
+    }
+  }
+
+  // --- handlers ---------------------------------------------------------------------------
+
+  async invoke(link, frame) {
+    const id = frame.interactionId;
+    if (typeof id !== "string" || id === "" || typeof frame.name !== "string") {
+      this.log.warn("ignored a command.invoke without an interactionId and a name.");
+      return;
+    }
+    if (this.interactions.has(id)) return; // a command is handled once
+    const left = Number.isFinite(frame.ttlMs) ? frame.ttlMs : Date.parse(frame.expiresAt) - Date.now();
+    const deadline = now() + (Number.isFinite(left) ? left : defaultPingIntervalMs - 5000);
+    const entry = { deadline, frame: null, retry: null };
+    this.interactions.set(id, entry);
+
+    const handler = Object.hasOwn(this.commands, frame.name) ? this.commands[frame.name] : undefined;
+    if (typeof handler !== "function") {
+      this.log.error(`no handler for the command "${frame.name}" (interaction ${id}); declined.`);
+      this.answer(id, entry, { type: "interaction.decline", interactionId: id });
+      return;
+    }
+    const { type, ...context } = frame;
+    let outcome;
+    try { outcome = await handler(context); }
+    catch (error) {
+      this.log.error(`the handler of "${frame.name}" threw (interaction ${id}); declined:`, describe(error));
+      this.answer(id, entry, { type: "interaction.decline", interactionId: id });
+      return;
+    }
+    this.answer(id, entry, this.frameFor(id, frame.name, outcome));
+  }
+
+  /** The frame a handler's outcome becomes: only ones the instance accepts. */
+  frameFor(id, name, outcome) {
+    const bare = { type: "interaction.decline", interactionId: id };
+    if (outcome instanceof Decline) {
+      const reason = outcome.reason;
+      if (reason === undefined || reason === null) return bare;
+      if (typeof reason === "string" && reason.length > 0 && reason.length <= declineUnits && !controls.test(reason))
+        return { ...bare, reason };
+      this.log.warn(`the decline reason of "${name}" was dropped: it must be up to ${declineUnits} characters without control characters.`);
+      return bare;
+    }
+    if (typeof outcome === "string") {
+      if (outcome.length >= 1 && outcome.length <= replyUnits && outcome.trim() !== "") {
+        const reply = { type: "interaction.reply", interactionId: id, text: outcome };
+        if (Buffer.byteLength(JSON.stringify(reply)) <= this.info.maxFrameBytes) return reply;
+        this.log.error(`the reply of "${name}" does not fit the instance's frame limit of ${this.info.maxFrameBytes} bytes; declined.`);
+        return bare;
+      }
+      this.log.error(`the reply of "${name}" must be 1 to ${replyUnits} characters and not blank (it was ${outcome.length}); declined.`);
+      return bare;
+    }
+    this.log.warn(`the handler of "${name}" returned ${outcome === undefined || outcome === null ? "nothing" : typeof outcome}, not text or decline(); declined.`);
+    return bare;
+  }
+
+  answer(id, entry, frame) {
+    if (this.stopped || this.interactions.get(id) !== entry) return;
+    if (now() >= entry.deadline) {
+      this.log.warn(`the answer to interaction ${id} came after its window; not sent.`);
+      this.interactions.delete(id);
+      return;
+    }
+    entry.frame = JSON.stringify(frame);
+    if (this.link?.ready) this.transmit(this.link, id, entry);
+  }
+
+  transmit(link, id, entry) {
+    if (entry.deadline <= now()) { this.interactions.delete(id); return; }
+    this.sendText(link, entry.frame);
+  }
+
+  // --- sending ----------------------------------------------------------------------------
+
+  /** `requires` names the `ready.features` entries a frame or field needs (none exist in v1). */
+  send(link, frame, requires = []) {
+    return this.sendText(link, JSON.stringify(frame), requires);
+  }
+
+  sendText(link, text, requires = []) {
+    const missing = requires.filter(name => !link.features.has(name));
+    if (missing.length) { this.log.warn(`not sent: the instance does not list the feature ${missing.join(", ")}.`); return false; }
+    if (Buffer.byteLength(text) > this.info.maxFrameBytes) { this.log.error("not sent: the frame is over the instance's limit."); return false; }
+    if (link.ended || link.ws?.readyState !== 1) return false;
+    try { link.ws.send(text); return true; }
+    catch (error) { this.log.warn("could not send a frame:", describe(error)); return false; }
+  }
+}
+
+const timingOf = internal => ({
+  upgradeTimeoutMs: 10000,
+  disabledRetryMs: 60000,
+  closeWaitMs: 1000,
+  baseMs: 500,
+  maxMs: 30000,
+  random: Math.random,
+  ...internal
+});
+
+/**
+ * Connects a worker to an instance's bot gateway and serves `commands` until it is closed or the
+ * instance stops it for good (4001, 4401). Resolves once the first connection has settled: after
+ * `ready`, or when the instance has already refused the credential or reported the bot disabled.
+ * A connection that cannot be made is retried, with the cause logged, until `signal` aborts.
+ */
+export async function connectBot(options) {
+  if (options === null || typeof options !== "object") throw new Error("connectBot: options are required.");
+  const { instance, token, commands, allowPlaintext, ca, logger, signal } = options;
+  const address = gatewayAddress(instance, { allowPlaintext });
+  if (typeof token !== "string" || token === "" || /[\s\u0000-\u001f]/.test(token))
+    throw new Error("connectBot: `token` must be the bot's credential, a non-empty string without white space.");
+  if (commands === null || typeof commands !== "object" || Array.isArray(commands) ||
+      Object.values(commands).some(handler => typeof handler !== "function"))
+    throw new Error("connectBot: `commands` must map each command name to a handler function.");
+  const manifests = manifestsOf(options.manifests);
+  if (manifests) {
+    const missing = [...new Set(manifests.flatMap(manifest => manifest.commands.map(command => command.name)))]
+      .filter(name => !Object.hasOwn(commands, name));
+    if (missing.length)
+      throw new Error(`connectBot: no handler for the declared command${missing.length > 1 ? "s" : ""} ${missing.map(name => `"${name}"`).join(", ")}.`);
+  }
+  if (signal?.aborted) throw signal.reason;
+  const dialer = createDialer({ protocols: [subprotocol], ca });
+  const worker = new Worker({ address, token, commands, manifests, dialer, log: logging(logger), timing: timingOf(options.internals) });
+  const settled = new Promise((resolve, reject) => {
+    worker.opened.then(resolve);
+    // Without this a worker that cannot reach the instance would wait, retrying, with no way to give up.
+    signal?.addEventListener("abort", () => { worker.stop(1000); reject(signal.reason); }, { once: true });
+  });
+  worker.connect();
+  await settled;
+  return Object.freeze({
+    closed: worker.closed,
+    close() {
+      worker.stop(1000);
+      return worker.closed;
+    }
+  });
+}
