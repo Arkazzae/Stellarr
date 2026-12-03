@@ -4227,6 +4227,8 @@
     "AuditBackupCreated": "created backup {id}",
     "AuditBackupVerified": "verified backup {id}",
     "AuditSettingsUpdated": "updated the operator panel settings",
+    "AuditIncomingWebhooksEnabled": "turned incoming webhooks on",
+    "AuditIncomingWebhooksDisabled": "turned incoming webhooks off",
     "AuditSecretSet": "set the secret {name} in the operator panel",
     "AuditSecretCleared": "removed the secret {name} from the operator panel",
     "AuditDesktopVersionsSet": "set the desktop versions: minimum {minimum}, recommended {recommended}",

@@ -4131,6 +4131,8 @@
     "AuditBackupCreated": "hat die Sicherung {id} erstellt",
     "AuditBackupVerified": "hat die Sicherung {id} geprüft",
     "AuditSettingsUpdated": "hat die Cockpit-Einstellungen aktualisiert",
+    "AuditIncomingWebhooksEnabled": "hat eingehende Webhooks eingeschaltet",
+    "AuditIncomingWebhooksDisabled": "hat eingehende Webhooks ausgeschaltet",
     "AuditSecretSet": "hat den Geheimwert {name} im Cockpit festgelegt",
     "AuditSecretCleared": "hat den Geheimwert {name} aus dem Cockpit entfernt",
     "AuditDesktopVersionsSet": "hat die Desktop-Versionen festgelegt: mindestens {minimum}, empfohlen {recommended}",

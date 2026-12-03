@@ -97,6 +97,7 @@ struct SettingsDto {
     email_code_sends_per_hour: i64,
     cli_recovery_minutes: i64,
     android_minimum_version: Option<String>,
+    incoming_webhooks_enabled: bool,
 }
 
 fn dto(
@@ -150,6 +151,7 @@ fn dto(
         email_code_sends_per_hour: row.email_code_sends_per_hour,
         cli_recovery_minutes: row.cli_recovery_minutes,
         android_minimum_version: row.android_minimum_version.clone(),
+        incoming_webhooks_enabled: row.incoming_webhooks_enabled,
     })
 }
 
@@ -233,6 +235,8 @@ struct Change {
     cli_recovery_minutes: Option<i32>,
     /// Left out or `null`: as it is. Empty text removes the floor.
     android_minimum_version: Option<String>,
+    /// Left out or `null`: as it is.
+    incoming_webhooks_enabled: Option<bool>,
 }
 
 impl Change {
@@ -279,6 +283,19 @@ impl Change {
         })
     }
 
+    /// Whether the request turns webhooks on. Turning them on lets a secret URL
+    /// put messages into channels, so it takes a fresh second step; turning
+    /// them off, or sending the value they have, does not.
+    fn turns_webhooks_on(&self, row: &Row) -> bool {
+        self.incoming_webhooks_enabled == Some(true) && !row.incoming_webhooks_enabled
+    }
+
+    /// Which way the switch went, when this request moves it.
+    fn webhooks_switched(&self, row: &Row) -> Option<bool> {
+        self.incoming_webhooks_enabled
+            .filter(|&on| on != row.incoming_webhooks_enabled)
+    }
+
     /// The whole of the request as the shared rules read it.
     fn update(&self) -> Update {
         let wide = |value: Option<i32>| value.map(i64::from);
@@ -309,6 +326,7 @@ impl Change {
             email_code_sends_per_hour: wide(self.email_code_sends_per_hour),
             cli_recovery_minutes: wide(self.cli_recovery_minutes),
             android_minimum_version: self.android_minimum_version.clone(),
+            incoming_webhooks_enabled: self.incoming_webhooks_enabled,
         }
     }
 }
@@ -352,17 +370,22 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
             // reset links goes, need a fresh one; the rest of the page does not.
             if (change.changes_account_security()
                 || change.changes_mail(&settings)
-                || change.changes_android_floor(&settings))
+                || change.changes_android_floor(&settings)
+                || change.turns_webhooks_on(&settings))
                 && !fresh::has_fresh_second_step(tx, caller.user, Some(caller.session), Timestamp::now())?
             {
                 return Err(fresh::refusal(&messages)?.into());
             }
+            let switched = change.webhooks_switched(&settings);
             let name = operations::apply(&mut settings, &update, Timestamp::now());
             operations::save(tx, &settings, stored, &name)?;
             if let Some(bytes) = change.upload_user_limit_bytes {
                 crate::admission::set_user_limit(tx, bytes)?;
             }
             panel::record(tx, server, caller.user, panel::settings_updated(&writing)?)?;
+            if let Some(on) = switched {
+                panel::record(tx, server, caller.user, panel::webhooks_switched(&writing, on)?)?;
+            }
             let secrets = secrets::read(tx, &writing.settings().secrets, writing.sealer())?;
             Ok(dto(tx, &writing, name, &settings, &secrets)?)
         })
