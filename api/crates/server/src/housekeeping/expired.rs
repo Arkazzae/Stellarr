@@ -4,8 +4,9 @@
 //! and only once it is long gone. A failed scheduled message is kept for its
 //! author to see why; once it goes, its files are orphans like any other.
 //! The accounts that author a webhook's or a bot's messages go when nothing
-//! refers to them any more, and the idempotency keys of a webhook's posts once their
-//! five minutes are over.
+//! refers to them any more, the idempotency keys of a webhook's posts once their
+//! five minutes are over, and the interactions of bots once they have ended and
+//! their receipt window has passed.
 
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ struct Kind {
 const DAY: Duration = Duration::from_secs(86_400);
 const MONTH: Duration = Duration::from_secs(30 * 86_400);
 
-const KINDS: [Kind; 10] = [
+const KINDS: [Kind; 11] = [
     Kind {
         table: "AuthChallenges",
         expired: "\"ExpiresAt\" < ?1",
@@ -85,6 +86,16 @@ const KINDS: [Kind; 10] = [
         table: "WebhookIdempotencyKeys",
         expired: "\"CreatedAt\" < ?1",
         grace: crate::webhooks::IDEMPOTENCY_WINDOW,
+    },
+    // An interaction of a bot that has ended. It still answers a repeat of its
+    // request id and a retry of its reply for the receipt window of five
+    // minutes (and the 15 seconds of its own window, which a repeat counts
+    // from the acceptance), so it stays that long after its end. A pending row
+    // has no end and is never touched: the worker `bot-interactions` ends it.
+    Kind {
+        table: "BotInteractions",
+        expired: "\"State\" <> 0 AND \"EndedAt\" IS NOT NULL AND \"EndedAt\" < ?1",
+        grace: Duration::from_secs(5 * 60 + 15),
     },
 ];
 
