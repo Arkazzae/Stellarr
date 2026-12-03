@@ -40,6 +40,7 @@ struct Inner {
     scheduled_alarm: crate::background::Alarm,
     poll_alarm: crate::background::Alarm,
     event_alarm: crate::background::Alarm,
+    bot_revisions_alarm: crate::background::Alarm,
     pin_attempts: AttemptLimiter,
     webhook_posts: WindowLimiter<Id>,
     webhook_lookups: WindowLimiter<String>,
@@ -101,6 +102,7 @@ impl AppState {
                 scheduled_alarm: Default::default(),
                 poll_alarm: Default::default(),
                 event_alarm: Default::default(),
+                bot_revisions_alarm: Default::default(),
             }),
         }
     }
@@ -143,6 +145,13 @@ impl AppState {
     /// starts, ends and reminds looks again at what is due next.
     pub fn event_alarm(&self) -> &crate::background::Alarm {
         &self.inner.event_alarm
+    }
+
+    /// Rung when what decides the moment a superseded bot revision runs out
+    /// changes (an approval, an acceptance, an uninstall, the grace setting),
+    /// so that the worker that watches those limits looks again.
+    pub fn bot_revisions_alarm(&self) -> &crate::background::Alarm {
+        &self.inner.bot_revisions_alarm
     }
 
     pub fn metrics(&self) -> &Metrics {
