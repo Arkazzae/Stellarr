@@ -266,8 +266,8 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     // Includes the temporary scrub marker, cleared during key backup
     // initialization, the access change journal with its triggers, and the
     // tables of scheduled messages, of polls and of server events, and the
-    // findings of the activity update checks, and the webhook tables.
-    assert_eq!(objects, 377);
+    // findings of the activity update checks, and the webhook and bot tables.
+    assert_eq!(objects, 399);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }
@@ -942,4 +942,305 @@ fn deleting_a_channel_deletes_its_webhooks_and_deleting_a_server_deletes_all_of_
         2,
         "the author row waits for the housekeeping sweep"
     );
+}
+
+#[test]
+fn the_bot_tables_and_columns_exist_and_the_steps_run_again_harmlessly() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    let check = |db: &Connection| {
+        for table in [
+            "BotApps",
+            "BotRevisions",
+            "BotInstallations",
+            "BotInstallationChannels",
+            "BotInteractions",
+        ] {
+            assert!(table_or_column_exists(db, table, None), "{table}");
+        }
+        for (table, column) in [
+            ("OperationsSettings", "BotRevisionGraceDays"),
+            ("BotApps", "Slug"),
+            ("BotApps", "CredentialHash"),
+            ("BotInstallations", "ActorKey"),
+            ("BotInteractions", "JournalSeq"),
+            ("BotInteractions", "ReplacedPostTime"),
+        ] {
+            assert!(
+                table_or_column_exists(db, table, Some(column)),
+                "{table}.{column}"
+            );
+        }
+        // The unique constraints, by the columns each index covers.
+        let unique = |table: &str| -> Vec<Vec<String>> {
+            let names: Vec<String> = db
+                .prepare(&format!(
+                    "SELECT name FROM pragma_index_list('{table}') WHERE \"unique\" = 1 AND origin = 'u'"
+                ))
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            names
+                .iter()
+                .map(|name| {
+                    db.prepare(&format!(
+                        "SELECT name FROM pragma_index_info('{name}') ORDER BY seqno"
+                    ))
+                    .unwrap()
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect()
+                })
+                .collect()
+        };
+        let has = |table: &str, columns: &[&str]| {
+            let wanted: Vec<String> = columns.iter().map(|c| c.to_string()).collect();
+            assert!(unique(table).contains(&wanted), "{table} {columns:?}");
+        };
+        has("BotApps", &["Slug"]);
+        has("BotApps", &["CredentialHash"]);
+        has("BotInstallations", &["ServerId", "AppId"]);
+        has(
+            "BotInteractions",
+            &["InstallationId", "ChannelId", "InvokerId", "RequestId"],
+        );
+    };
+    check(&db);
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+
+    // All of them again, on a file that has every one already.
+    db.pragma_update(None, "user_version", 0).unwrap();
+    drop(Database::open(&settings).unwrap());
+    check(&db);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        version
+    );
+}
+
+fn add_app(
+    db: &Connection,
+    id: &str,
+    slug: &str,
+    credential: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO \"BotApps\" (\"Id\", \"Slug\", \"CurrentVersion\", \"OperatorName\", \"OperatorUrl\", \"CredentialHash\",
+                                  \"IsEnabled\", \"CreatedAt\", \"UpdatedAt\")
+         VALUES (?1, ?2, '1.0.0', 'Op', 'https://op.example', ?3, 1, ?4, ?4)",
+        params![id, slug, credential, Timestamp::now()],
+    )
+}
+
+fn add_installation(
+    db: &Connection,
+    id: &str,
+    server: &str,
+    app: &str,
+    author: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO \"BotInstallations\" (\"Id\", \"ServerId\", \"AppId\", \"AuthorId\", \"Version\", \"OperatorName\",
+                                           \"OperatorUrl\", \"ActorKey\", \"InstalledById\", \"CreatedAt\")
+         VALUES (?1, ?2, ?3, ?4, '1.0.0', 'Op', 'https://op.example', zeroblob(32), ?4, ?5)",
+        params![id, server, app, author, Timestamp::now()],
+    )
+}
+
+fn add_interaction(
+    db: &Connection,
+    id: &str,
+    request: &str,
+    server: &str,
+    installation: &str,
+    channel: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+                                          \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"JournalSeq\")
+         VALUES (?1, ?2, ?3, 'app-1', ?4, 'member-1', ?5, 'roll', 'd', 0, ?6, ?6, 0)",
+        params![id, server, installation, channel, request, Timestamp::now()],
+    )
+}
+
+#[test]
+fn the_bot_constraints_refuse_a_second_installation_a_shared_slug_and_a_shared_credential() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    let (server, channel, _, author) = webhook_world(&db);
+
+    add_app(&db, "app-1", "dice", None).unwrap();
+    assert!(
+        add_app(&db, "app-2", "dice", None).is_err(),
+        "two applications may not share a slug"
+    );
+    add_app(&db, "app-2", "coin", None).unwrap();
+    add_app(&db, "app-3", "card", Some("hash")).unwrap();
+    assert!(
+        add_app(&db, "app-4", "tile", Some("hash")).is_err(),
+        "two applications may not share a credential"
+    );
+
+    add_installation(&db, "inst-1", &server, "app-1", &author).unwrap();
+    assert!(
+        add_installation(&db, "inst-2", &server, "app-1", &author).is_err(),
+        "one application is installed once on a server"
+    );
+    add_installation(&db, "inst-2", &server, "app-2", &author).unwrap();
+
+    add_interaction(&db, "i-1", "r-1", &server, "inst-1", &channel).unwrap();
+    assert!(
+        add_interaction(&db, "i-2", "r-1", &server, "inst-1", &channel).is_err(),
+        "a request id is taken once per invoker and channel"
+    );
+    add_interaction(&db, "i-3", "r-2", &server, "inst-1", &channel).unwrap();
+}
+
+#[test]
+fn deleting_things_takes_the_bot_rows_that_belong_to_them_and_leaves_the_rest() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    let (server, channel, _, author) = webhook_world(&db);
+    db.execute(
+        "INSERT INTO \"Channels\" (\"Id\", \"ServerId\", \"Name\", \"Kind\", \"Position\", \"SlowModeSeconds\", \"HideAfterInactivityHours\", \"UserLimit\")
+         VALUES ('channel-2', ?1, 'other', 0, 1, 0, 0, 0)",
+        [&server],
+    )
+    .unwrap();
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let channels = |installation: &str| -> Vec<String> {
+        db.prepare(
+            "SELECT \"ChannelId\" FROM \"BotInstallationChannels\" WHERE \"InstallationId\" = ?1 ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([installation], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    let select = |installation: &str, ids: &[&str]| {
+        for id in ids {
+            db.execute(
+                "INSERT INTO \"BotInstallationChannels\" (\"InstallationId\", \"ChannelId\") VALUES (?1, ?2)",
+                [installation, id],
+            )
+            .unwrap();
+        }
+    };
+    add_app(&db, "app-1", "dice", None).unwrap();
+    add_app(&db, "app-2", "coin", None).unwrap();
+    for app in ["app-1", "app-2"] {
+        db.execute(
+            "INSERT INTO \"BotRevisions\" (\"AppId\", \"Version\", \"Digest\", \"Manifest\", \"ApprovedAt\") VALUES (?1, '1.0.0', 'd', '{}', ?2)",
+            params![app, Timestamp::now()],
+        )
+        .unwrap();
+    }
+    add_installation(&db, "inst-1", &server, "app-1", &author).unwrap();
+    add_installation(&db, "inst-2", &server, "app-2", &author).unwrap();
+    select("inst-1", &[&channel, "channel-2"]);
+    select("inst-2", &[&channel]);
+
+    // A channel takes its own rows only.
+    db.execute("DELETE FROM \"Channels\" WHERE \"Id\" = ?1", [&channel])
+        .unwrap();
+    assert_eq!(channels("inst-1"), ["channel-2"]);
+    assert!(channels("inst-2").is_empty());
+    assert_eq!(count("BotInstallations"), 2);
+
+    // An installation goes and leaves its interactions.
+    add_interaction(&db, "i-1", "r-1", &server, "inst-1", "channel-2").unwrap();
+    db.execute(
+        "DELETE FROM \"BotInstallations\" WHERE \"Id\" = 'inst-1'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(count("BotInteractions"), 1);
+    assert_eq!(count("BotInstallationChannels"), 0);
+
+    // An application takes its revisions and installations.
+    db.execute("DELETE FROM \"BotApps\" WHERE \"Id\" = 'app-2'", [])
+        .unwrap();
+    assert_eq!(count("BotRevisions"), 1);
+    assert_eq!(count("BotInstallations"), 0);
+    assert_eq!(count("BotApps"), 1);
+
+    // A server takes its installations, their channel rows and interactions.
+    add_installation(&db, "inst-3", &server, "app-1", &author).unwrap();
+    select("inst-3", &["channel-2"]);
+    add_interaction(&db, "i-2", "r-2", &server, "inst-3", "channel-2").unwrap();
+    db.execute("DELETE FROM \"Servers\" WHERE \"Id\" = ?1", [&server])
+        .unwrap();
+    assert_eq!(count("BotInstallations"), 0);
+    assert_eq!(count("BotInstallationChannels"), 0);
+    assert_eq!(count("BotInteractions"), 0);
+    assert_eq!(count("BotApps"), 1, "the catalog belongs to no server");
+    assert_eq!(count("Users"), 2, "no trigger deletes an author row");
+}
+
+#[test]
+fn a_change_to_recovery_or_disabling_writes_one_user_row_and_another_column_none() {
+    let folder = TempDir::new();
+    let settings = database_settings(&folder);
+    drop(Database::open(&settings).unwrap());
+    let db = Connection::open(&settings.path).unwrap();
+    let (_, _, member, _) = webhook_world(&db);
+    let rows = |db: &Connection| -> Vec<(String, Option<String>)> {
+        db.prepare("SELECT Kind, Subject FROM RealtimeChanges ORDER BY Seq")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let before = rows(&db).len();
+
+    db.execute(
+        "UPDATE \"Users\" SET \"SecurityRecoveryRequired\" = 1 WHERE \"Id\" = ?1",
+        [&member],
+    )
+    .unwrap();
+    assert_eq!(
+        rows(&db)[before..],
+        [("user".to_string(), Some(member.clone()))]
+    );
+
+    db.execute(
+        "UPDATE \"Users\" SET \"IsDisabled\" = 1 WHERE \"Id\" = ?1",
+        [&member],
+    )
+    .unwrap();
+    assert_eq!(rows(&db).len(), before + 2);
+
+    // The same values again, or another column, write nothing.
+    db.execute(
+        "UPDATE \"Users\" SET \"SecurityRecoveryRequired\" = 1, \"IsDisabled\" = 1 WHERE \"Id\" = ?1",
+        [&member],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE \"Users\" SET \"DisplayName\" = 'Other' WHERE \"Id\" = ?1",
+        [&member],
+    )
+    .unwrap();
+    assert_eq!(rows(&db).len(), before + 2);
 }
