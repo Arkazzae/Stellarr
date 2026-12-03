@@ -320,6 +320,29 @@ async fn create_a_webhook_with_a_name_of_65_bytes_refused_naming_the_bound() {
     assert_eq!(w.rename(&w.maya, &id, &exact).await.status, 200);
 }
 
+#[tokio::test]
+async fn a_name_with_a_control_character_is_refused_on_create_and_rename_and_a_directional_one_is_not() {
+    let w = world().await;
+    let (id, _) = w.made("Plain").await;
+    let before = w.rows();
+
+    for bad in ["a\u{7}b", "a\u{1f}b", "a\u{7f}b", "a\u{85}b"] {
+        let refused = w.create(bad, &w.general).await;
+        assert_eq!(refused.status, 400, "{bad:?}: {}", refused.text());
+        assert!(refused.json::<Value>()["errors"]["name"].is_array(), "{bad:?}");
+        let renamed = w.rename(&w.maya, &id, bad).await;
+        assert_eq!(renamed.status, 400, "{bad:?}: {}", renamed.text());
+        assert!(renamed.json::<Value>()["errors"]["name"].is_array(), "{bad:?}");
+    }
+    assert_eq!(w.rows(), before, "a refused name makes no webhook");
+
+    let directional = "a\u{202e}b";
+    let made = w.create(directional, &w.general).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    assert_eq!(made.json::<Value>()["webhook"]["name"], directional);
+    assert_eq!(w.rename(&w.maya, &id, directional).await.status, 200);
+}
+
 fn count_authors(w: &World) -> i64 {
     w.server.database().query_row("SELECT count(*) FROM \"Users\" WHERE \"Origin\" = 'webhook'", [], |row| row.get(0)).unwrap()
 }

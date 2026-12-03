@@ -10,6 +10,7 @@ import {
   WEBHOOK_NAME_BYTES,
   WebhookRefusedError,
   webhookNameBytes,
+  webhookNameHasControl,
   type IssuedWebhook,
   type NewWebhook,
   type Webhook,
@@ -49,7 +50,7 @@ const REFUSAL_NOTICE: Record<string, MessageKey> = {
 
 function nameFits(name: string): boolean {
   const bytes = webhookNameBytes(name.trim());
-  return bytes > 0 && bytes <= WEBHOOK_NAME_BYTES;
+  return bytes > 0 && bytes <= WEBHOOK_NAME_BYTES && !webhookNameHasControl(name.trim());
 }
 
 /**

@@ -105,13 +105,14 @@ fn conflict(
     }
 }
 
-/// The name a webhook is given: trimmed, not blank, and at most
-/// [`MAX_NAME_BYTES`] bytes of UTF-8.
+/// The name a webhook is given: trimmed, not blank, at most
+/// [`MAX_NAME_BYTES`] bytes of UTF-8, with no control character (as a bot's name
+/// and an operator's are).
 ///
 /// A name that is not text is refused as a blank one is, naming the field.
 fn valid_name(messages: &Messages, name: Option<Value>) -> Result<String, ApiError> {
     let name = name.as_ref().and_then(Value::as_str).map_or("", str::trim);
-    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
         return Err(field_problem(
             "name",
             messages,
