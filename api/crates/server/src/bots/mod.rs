@@ -18,18 +18,24 @@
 //! that accepts an invocation and sends the worker `command.invoke`.
 //! `arguments` checks an invocation's arguments against the command, and
 //! `interactions` is the table of invocations, which the packages that end them
-//! read and change.
+//! read and change. `replies` takes the worker's reply and decline, `endings` is
+//! the one way a pending interaction ends, `journal` the rule that says a change
+//! after its acceptance has made it invalid, and `digest` the keyed digests the
+//! row keeps.
 
 mod arguments;
 mod catalog;
 mod commands;
+mod digest;
 pub mod difference;
+pub mod endings;
 pub mod events;
 pub mod gateway;
 pub mod hooks;
 mod installations;
 pub mod interactions;
 mod invoke;
+pub mod journal;
 pub mod manifest;
 pub mod replies;
 pub mod revisions;
