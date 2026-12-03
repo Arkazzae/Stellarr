@@ -228,6 +228,15 @@ describe("the bots pane: the install review", () => {
     expect(screen.getByText(t("srv.bots.noChannels"))).toBeVisible();
     expect(screen.getByRole("button", { name: t("srv.bots.install") })).toBeDisabled();
   });
+
+  it("keeps every note out of the box of rows: a note in it is a row of its own, not a bare paragraph", async () => {
+    await openReview({}, { operator: WAITING_OPERATOR });
+
+    expect(document.querySelector(".sec-list > .set-note")).toBeNull();
+    const rows = screen.getByRole("region", { name: t("srv.bots.review.title", { name: NAME }) });
+    expect(within(rows).getByRole("note").className).toContain("acc-security-item");
+    expect(within(rows).getByText("Roll dice in a channel.").closest("p")?.className).toContain("acc-security-item");
+  });
 });
 
 describe("the bots pane: an installed bot", () => {
@@ -442,6 +451,32 @@ describe("the bots pane: an installed bot", () => {
     await user.click(screen.getByRole("button", { name: t("srv.bots.back") }));
 
     expect(screen.getByRole("region", { name: t("srv.bots.title") })).toBeVisible();
+  });
+
+  it("keeps the notes of every card out of its box of rows, so none is drawn on the card's edge", async () => {
+    await openManage(
+      installedBot(
+        { state: "awaiting-revision", pending: pending() },
+        { enabled: false, online: false, operator: WAITING_OPERATOR },
+      ),
+    );
+
+    expect(document.querySelector(".sec-list > .set-note")).toBeNull();
+    const first = screen.getByRole("region", { name: NAME });
+    const statuses = within(first).getAllByRole("status");
+    expect(statuses).toHaveLength(2);
+    for (const note of statuses) {
+      expect(note.parentElement?.classList.contains("sec-list")).toBe(true);
+      expect(note.classList.contains("acc-security-item")).toBe(true);
+    }
+    // The newer revision has only notes and a footer, so its body is plain.
+    const revision = screen.getByRole("region", { name: t("srv.bots.revision.title", { version: "1.1.0" }) });
+    expect(revision.querySelector(".sec-list")).toBeNull();
+    const list = within(revision).getByRole("list", { name: t("srv.bots.revision.differencesLabel") });
+    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(0);
+    // The channels card has a plain body, where a note keeps its own spacing.
+    const channels = screen.getByRole("region", { name: t("srv.bots.channels") });
+    expect(within(channels).getByText(t("srv.bots.manage.channelsHelp")).className).toBe("set-note");
   });
 });
 
