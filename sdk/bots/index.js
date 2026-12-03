@@ -203,7 +203,8 @@ class Worker {
     let frame;
     try { frame = JSON.parse(data); } catch { return; }
     if (frame === null || typeof frame !== "object" || Array.isArray(frame) || typeof frame.type !== "string") return;
-    this.prune();
+    // A receipt settles the entry it names itself: the prune before it must not call that entry unanswered.
+    this.prune(frame.type === "interaction.result" || frame.type === "interaction.error" ? frame.interactionId : undefined);
     switch (frame.type) {
       case "ready": this.ready(link, frame); break;
       case "revisions.changed":
@@ -266,10 +267,10 @@ class Worker {
     this.interactions.delete(frame.interactionId);
   }
 
-  prune() {
+  prune(except) {
     const at = now();
     for (const [id, entry] of this.interactions) {
-      if (entry.deadline <= at) {
+      if (id !== except && entry.deadline <= at) {
         // The handler may still be running: the entry goes, but answer() must still say its reply came late.
         if (entry.frame === null) entry.lapsed = true;
         this.expire(id, entry);

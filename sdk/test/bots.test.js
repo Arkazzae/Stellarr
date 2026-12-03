@@ -555,6 +555,29 @@ test("an answer that was sent and never acknowledged logs one warning once its w
   assert.doesNotMatch(logs.text(), /after its window; not sent/);
 });
 
+test("a receipt that lands just after the window settles its interaction: no warning, and the entry is gone", async t => {
+  const { conn, logs } = await session(t, { commands: { rzut: () => "roll" } });
+  conn.send(invoke({ ttlMs: 80 }));
+  await conn.frame(frame => frame.type === "interaction.reply");
+  await sleep(120);
+  conn.send({ type: "interaction.result", interactionId: "q9", messageId: "m1" });
+  await sleep(40);
+  conn.send({ type: "ping" });
+  await conn.frame(frame => frame.type === "pong");
+  assert.deepEqual(logs.lines.filter(line => /q9|window/.test(line)), [], logs.text());
+});
+
+test("an interaction.error that lands just after the window is logged as the refusal it is, not as a missing receipt", async t => {
+  const { conn, logs } = await session(t, { commands: { rzut: () => "roll" } });
+  conn.send(invoke({ ttlMs: 80 }));
+  await conn.frame(frame => frame.type === "interaction.reply");
+  await sleep(120);
+  conn.send({ type: "interaction.error", interactionId: "q9", code: "expired" });
+  await sleep(40);
+  assert.equal(logs.lines.filter(line => /warn: .*the instance refused the answer to interaction q9: expired\./.test(line)).length, 1, logs.text());
+  assert.equal(unreceipted(logs).length, 0, logs.text());
+});
+
 test("an answer that was acknowledged or refused logs nothing about its window", async t => {
   const { conn, logs } = await session(t, { commands: { rzut: () => "roll" } });
   conn.send(invoke({ interactionId: "q9", ttlMs: 80 }));
