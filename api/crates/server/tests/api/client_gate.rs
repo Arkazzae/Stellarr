@@ -329,3 +329,108 @@ async fn a_saved_floor_that_is_not_a_version_means_there_is_no_floor() {
 
     assert_ne!(behind.status, 403);
 }
+
+fn insert_android_floor(server: &Server, floor: &str) {
+    let connection = Connection::open(server.database_path()).unwrap();
+    connection
+        .execute(
+            "INSERT INTO \"Servers\" (\"Id\", \"Name\", \"CreatedAt\", \"SoundboardEveryoneCanPlay\", \"SoundboardRateLimited\")
+             VALUES ('3D82DA44-8AA5-4BDF-9EE1-2902DF99880C', 'Stellarr', '2026-11-24 00:33:18', 1, 1)",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO \"OperationsSettings\" (\"ServerId\", \"PublicUrl\", \"TimeZone\", \"MailingEnabled\", \"MailFromAddress\",
+                 \"InviteMailEnabled\", \"RecoveryMailEnabled\", \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\",
+                 \"OrphanObjectRetentionDays\", \"AutomaticCleanupEnabled\", \"UpdatedAt\", \"AndroidMinimumVersion\")
+             VALUES ('3D82DA44-8AA5-4BDF-9EE1-2902DF99880C', '', 'UTC', 0, '', 0, 0, 0, 7, 7, 7, 0, '2026-11-24 00:33:18', ?1)",
+            [floor],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sign_in_with_a_desktop_or_android_client_older_than_the_release_that_ships_the_label() {
+    let server = Server::start_with(&[("Desktop__MinimumVersion", "0.5.0")]).await;
+    insert_android_floor(&server, "0.4.0");
+
+    let desktop = server
+        .client_of("desktop-linux", "0.4.9")
+        .send(login())
+        .await;
+    let android = server
+        .client_of("mobile-android", "0.3.9")
+        .send(login())
+        .await;
+
+    let desktop = problem_of(desktop).await;
+    assert_eq!(desktop["code"], "outdated-client");
+    assert_eq!(desktop["minimumVersion"], "0.5.0");
+    let android = problem_of(android).await;
+    assert_eq!(android["code"], "outdated-client");
+    assert_eq!(android["minimumVersion"], "0.4.0");
+    assert_eq!(
+        android["title"],
+        "This version of the app (0.3.9) is too old. 0.4.0 or newer is required."
+    );
+}
+
+#[tokio::test]
+async fn an_android_client_at_or_above_its_floor_is_let_through() {
+    let server = Server::start().await;
+    insert_android_floor(&server, " 0.4.0 ");
+
+    for version in ["0.4.0", "0.4.1", "1.0.0"] {
+        let response = server
+            .client_of("mobile-android", version)
+            .get("/api/session")
+            .await;
+        assert_ne!(response.status, 403, "{version}");
+    }
+    let behind = server
+        .client_of("mobile-android", "0.4")
+        .get("/api/session")
+        .await;
+    assert_eq!(problem_of(behind).await["minimumVersion"], "0.4.0");
+}
+
+#[tokio::test]
+async fn an_android_client_has_no_floor_until_the_operator_sets_one() {
+    // The desktop's configured default does not reach it either.
+    let server = Server::start_with(&[("Desktop__MinimumVersion", "5.0.0")]).await;
+
+    let before = server
+        .client_of("mobile-android", "0.0.1")
+        .get("/api/session")
+        .await;
+    assert_ne!(before.status, 403);
+
+    insert_android_floor(&server, "later");
+    let unreadable = server
+        .client_of("mobile-android", "0.0.1")
+        .get("/api/session")
+        .await;
+    assert_ne!(unreadable.status, 403);
+}
+
+#[tokio::test]
+async fn the_android_floor_leaves_the_desktop_and_the_browser_alone() {
+    let server = Server::start_with(&[("Desktop__MinimumVersion", "0.1.3")]).await;
+    insert_android_floor(&server, "9.0.0");
+
+    for kind in ["web", "cockpit"] {
+        let response = server.client_of(kind, "0.0.1").get("/api/session").await;
+        assert_ne!(response.status, 403, "{kind}");
+    }
+    let desktop = server
+        .client_of("desktop-linux", "0.1.2")
+        .get("/api/session")
+        .await;
+    assert_eq!(problem_of(desktop).await["minimumVersion"], "0.1.3");
+    let current = server
+        .client_of("desktop-linux", "0.1.3")
+        .get("/api/session")
+        .await;
+    assert_ne!(current.status, 403);
+}

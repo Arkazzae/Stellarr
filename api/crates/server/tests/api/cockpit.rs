@@ -807,3 +807,79 @@ async fn neither_an_invite_code_nor_the_setup_code_is_kept_in_a_log() {
         assert!(kept.contains("/***/***/***"), "{path}");
     }
 }
+
+fn settings_body() -> Value {
+    json!({
+        "instanceName": "Orbit", "timeZone": "UTC", "mailingEnabled": false, "mailFromAddress": "",
+        "inviteMailEnabled": true, "recoveryMailEnabled": true, "alertMailEnabled": false,
+        "backupRetentionDays": 14, "logRetentionDays": 30, "orphanObjectRetentionDays": 1, "automaticCleanupEnabled": true
+    })
+}
+
+#[tokio::test]
+async fn the_android_floor_is_read_back_checked_and_enforced_by_the_gate() {
+    let scene = Scene::new().await;
+    let put = |version: Value| {
+        let mut body = settings_body();
+        body["androidMinimumVersion"] = version;
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&body))
+    };
+    let read = || async { scene.owner.client.get("/api/cockpit/settings").await.json::<Value>() };
+    let session = |version: &str| {
+        let client = scene.server.client_of("mobile-android", version);
+        async move { client.get("/api/session").await }
+    };
+
+    assert!(read().await["androidMinimumVersion"].is_null());
+    assert_ne!(session("0.0.1").await.status, 403);
+
+    let saved = put(json!(" 0.4.0 ")).await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    assert_eq!(saved.json::<Value>()["androidMinimumVersion"], "0.4.0");
+    assert_eq!(read().await["androidMinimumVersion"], "0.4.0");
+    assert_eq!(scene.rows("SELECT \"AndroidMinimumVersion\" FROM \"OperationsSettings\"")[0][0], "0.4.0");
+    let refused = session("0.3.9").await;
+    assert_eq!(refused.status, 403);
+    assert_eq!(refused.json::<Value>()["minimumVersion"], "0.4.0");
+    assert_ne!(session("0.4.0").await.status, 403);
+
+    // A form that sends it back unchanged, or leaves it out, keeps it.
+    assert_eq!(put(json!("0.4.0")).await.status, 200);
+    assert_eq!(put(json!(null)).await.status, 200);
+    assert_eq!(
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&settings_body())).await.status,
+        200
+    );
+    assert_eq!(read().await["androidMinimumVersion"], "0.4.0");
+
+    // It is checked as the desktop's is.
+    for bad in ["1.0", "1.0.0-beta", "later", "1.2.3.4"] {
+        let refused = put(json!(bad)).await;
+        assert_eq!(refused.status, 400, "{bad}");
+        assert!(refused.json::<Value>()["errors"]["androidMinimumVersion"].is_array(), "{bad}");
+    }
+    assert_eq!(read().await["androidMinimumVersion"], "0.4.0");
+
+    // An empty text removes it.
+    assert_eq!(put(json!("")).await.status, 200);
+    assert!(read().await["androidMinimumVersion"].is_null());
+    assert_ne!(session("0.0.1").await.status, 403);
+}
+
+#[tokio::test]
+async fn changing_the_android_floor_asks_for_the_second_step_and_saying_it_again_does_not() {
+    let scene = Scene::new().await;
+    let put = |version: Value| {
+        let mut body = settings_body();
+        body["androidMinimumVersion"] = version;
+        scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/settings").json(&body))
+    };
+    assert_eq!(put(json!("0.4.0")).await.status, 200);
+    stale(&scene);
+    assert_eq!(put(json!("0.4.0")).await.status, 200);
+    assert_eq!(put(json!(null)).await.status, 200);
+    let asked = put(json!("0.5.0")).await;
+    assert_eq!(asked.status, 403);
+    assert_eq!(asked.json::<Value>()["code"], "fresh-mfa-required");
+    assert_eq!(scene.rows("SELECT \"AndroidMinimumVersion\" FROM \"OperationsSettings\"")[0][0], "0.4.0");
+}
