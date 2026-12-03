@@ -498,7 +498,7 @@ fn own_attachments(db: &Connection, owner: Id, ids: &[Id]) -> rusqlite::Result<V
 
 /// How many whole seconds the author still has to wait in a slow-mode
 /// channel, or none when they may post now.
-fn slow_mode_wait(last: Timestamp, seconds: i64, now: Timestamp) -> Option<i64> {
+pub(crate) fn slow_mode_wait(last: Timestamp, seconds: i64, now: Timestamp) -> Option<i64> {
     let may_post_at = last.plus(std::time::Duration::from_secs(u64::try_from(seconds).ok()?));
     if may_post_at <= now {
         return None;

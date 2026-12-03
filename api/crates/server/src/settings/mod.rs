@@ -309,6 +309,47 @@ impl BotGatewayTiming {
     }
 }
 
+/// The limits on invoking a bot's commands (`sdk/BOT-CONTRACT.md`, section 5):
+/// the contract's numbers, which operators do not set. The Testing environment
+/// alone reads `Testing:BotInvocationRate` and `Testing:BotPendingPerApplication`,
+/// so that a test need not make hundreds of requests inside ten seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotDispatchLimits {
+    /// How long an accepted invocation has to be answered.
+    pub window: Duration,
+    /// Invocations one member may make in `rate_window`.
+    pub rate: u32,
+    pub rate_window: Duration,
+    /// Interactions one installation may have waiting.
+    pub pending_per_installation: i64,
+    /// Interactions one application may have waiting, over all its servers.
+    pub pending_per_application: i64,
+    /// How long a request id answers a repeat.
+    pub receipt: Duration,
+}
+
+impl BotDispatchLimits {
+    fn load(config: &Config, environment: &Environment) -> Result<BotDispatchLimits, SettingError> {
+        let mut limits = BotDispatchLimits {
+            window: Duration::from_secs(15),
+            rate: 5,
+            rate_window: Duration::from_secs(10),
+            pending_per_installation: 64,
+            pending_per_application: 256,
+            receipt: Duration::from_secs(5 * 60),
+        };
+        if environment.is_testing() {
+            if let Some(value) = config.number("Testing:BotInvocationRate")? {
+                limits.rate = u32::try_from(value.max(1)).unwrap_or(u32::MAX);
+            }
+            if let Some(value) = config.number("Testing:BotPendingPerApplication")? {
+                limits.pending_per_application = value.max(1);
+            }
+        }
+        Ok(limits)
+    }
+}
+
 /// What a secret is called in a printout: whether there is one, never what it is.
 fn secret_state(secret: &str) -> &'static str {
     if secret.is_empty() { "(none)" } else { "(set)" }
@@ -767,6 +808,8 @@ pub struct Settings {
     pub testing_giphy_url: Option<String>,
     /// The timings of the bot gateway; see [`BotGatewayTiming`].
     pub bot_gateway: BotGatewayTiming,
+    /// The limits on invoking bot commands; see [`BotDispatchLimits`].
+    pub bot_dispatch: BotDispatchLimits,
 }
 
 impl Settings {
@@ -845,6 +888,7 @@ impl Settings {
             testing_workers,
             testing_giphy_url,
             bot_gateway: BotGatewayTiming::load(config, &environment)?,
+            bot_dispatch: BotDispatchLimits::load(config, &environment)?,
             environment,
         })
     }
