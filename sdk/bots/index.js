@@ -8,6 +8,16 @@ const defaultPingIntervalMs = 20000;
 const replyUnits = 2000;
 const declineUnits = 200;
 const controls = /[\u0000-\u001f\u007f-\u009f]/;
+// Mirrors `trimmed` in api/crates/server/src/messages/mod.rs, `trim_matches(char::is_whitespace)`: the Unicode
+// White_Space set. It is not what JavaScript's `trim()` strips (that has U+0085 missing and U+FEFF extra).
+const whiteSpace = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+/** The UTF-16 units of a reply once trimmed, as `reply_text` in api/crates/server/src/bots/replies.rs counts them. */
+function trimmedUnits(text) {
+  let start = 0, end = text.length;
+  while (start < end && whiteSpace.test(text[start])) start++;
+  while (end > start && whiteSpace.test(text[end - 1])) end--;
+  return end - start;
+}
 const now = () => performance.now();
 
 class Decline {
@@ -304,13 +314,14 @@ class Worker {
       return bare;
     }
     if (typeof outcome === "string") {
-      if (outcome.length >= 1 && outcome.length <= replyUnits && outcome.trim() !== "") {
+      const measured = trimmedUnits(outcome);
+      if (measured >= 1 && measured <= replyUnits) {
         const reply = { type: "interaction.reply", interactionId: id, text: outcome };
         if (Buffer.byteLength(JSON.stringify(reply)) <= this.info.maxFrameBytes) return reply;
         this.log.error(`the reply of "${name}" does not fit the instance's frame limit of ${this.info.maxFrameBytes} bytes; declined.`);
         return bare;
       }
-      this.log.error(`the reply of "${name}" must be 1 to ${replyUnits} characters and not blank (it was ${outcome.length}); declined.`);
+      this.log.error(`the reply of "${name}" must be 1 to ${replyUnits} UTF-16 units after white space is trimmed from both ends, and not blank (it was ${measured}); declined.`);
       return bare;
     }
     this.log.warn(`the handler of "${name}" returned ${outcome === undefined || outcome === null ? "nothing" : typeof outcome}, not text or decline(); declined.`);

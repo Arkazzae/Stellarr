@@ -520,6 +520,39 @@ test("replies and declines the instance would refuse are not sent: they become a
   assert.equal((await roomy.conn.frame(frame => frame.interactionId === "fits")).text.length, 2000);
 });
 
+test("a reply is measured after trimming, with the instance's white space, and sent as returned", async t => {
+  // `reply_text` in api/crates/server/src/bots/replies.rs trims with `trimmed`
+  // (`trim_matches(char::is_whitespace)`, Unicode White_Space) and counts UTF-16 units, 1 to 2,000.
+  const padded = " \n\t" + "a".repeat(2000) + "\u3000 \r\n";
+  const outcomes = {
+    padded: () => padded,
+    over: () => " " + "a".repeat(2001) + " ",
+    blankUnicode: () => "\u0085\u2028\u3000\u00a0",
+    // JS trim() strips U+FEFF; White_Space does not, so the instance counts it and accepts the text.
+    feffOnly: () => "\ufeff",
+    feffOver: () => "\ufeff" + "b".repeat(2000) + "\ufeff",
+    feffFits: () => "\ufeff" + "b".repeat(1998) + "\ufeff",
+    // JS trim() leaves U+0085; White_Space has it, so the instance trims it: 2,000 units plus two of them fit.
+    nelEdges: () => "\u0085" + "c".repeat(2000) + "\u0085",
+    // A character outside the basic plane is two units.
+    astralFits: () => "\u{1F600}".repeat(1000),
+    astralOver: () => "\u{1F600}".repeat(1000) + "d"
+  };
+  const { conn, logs } = await session(t, { commands: outcomes });
+  for (const name of Object.keys(outcomes)) conn.send(invoke({ interactionId: name, name }));
+  const results = {};
+  for (const name of Object.keys(outcomes)) results[name] = await conn.frame(frame => frame.interactionId === name);
+  const bare = id => ({ type: "interaction.decline", interactionId: id });
+  assert.equal(results.padded.type, "interaction.reply");
+  assert.equal(results.padded.text, padded);
+  for (const name of ["over", "blankUnicode", "astralOver", "feffOver"]) assert.deepEqual(results[name], bare(name), name);
+  assert.equal(results.feffOnly.text, "\ufeff");
+  assert.equal(results.feffFits.text.length, 2000);
+  assert.equal(results.nelEdges.text.length, 2002);
+  assert.equal(results.astralFits.text.length, 2000);
+  assert.match(logs.text(), /after white space is trimmed/);
+});
+
 test("options are checked before anything is sent", async () => {
   const good = { instance: "https://stellarr.example", token: "tok", commands: {} };
   await assert.rejects(connectBot(), /options are required/);
