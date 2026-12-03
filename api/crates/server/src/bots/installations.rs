@@ -77,6 +77,9 @@ struct AppDto {
     operator: Party,
     version: String,
     online: bool,
+    /// Whether the instance's owner has the bot enabled; a bot that is not is
+    /// listed only where it is installed, and exposes no command there.
+    enabled: bool,
     commands: Vec<BotCommand>,
 }
 
@@ -195,6 +198,7 @@ fn present(
             },
             version: app.current_version,
             online: hooks::is_online(state, app.id),
+            enabled: app.enabled,
             commands: current.commands,
         },
         installation,
