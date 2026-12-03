@@ -851,6 +851,65 @@ async fn webhooks_switched_off_answer_404_and_store_nothing_until_they_are_on_ag
     assert_eq!(w.messages(), before + 2);
 }
 
+/// Turns the switch through the Cockpit route, as the instance owner does.
+async fn cockpit_switch(w: &World, on: bool) -> Response {
+    w.owner
+        .client
+        .send(Request::new(Method::PUT, "/api/cockpit/settings").json(&json!({
+            "instanceName": "Orbit", "timeZone": "UTC", "mailingEnabled": false, "mailFromAddress": "",
+            "inviteMailEnabled": false, "recoveryMailEnabled": false, "alertMailEnabled": false,
+            "backupRetentionDays": 14, "logRetentionDays": 30, "orphanObjectRetentionDays": 1,
+            "automaticCleanupEnabled": true, "incomingWebhooksEnabled": on
+        })))
+        .await
+}
+
+#[tokio::test]
+async fn delete_the_channel_or_disable_webhooks_in_cockpit_then_post_404_and_nothing_stored_until_enabled_again() {
+    let w = world().await;
+    let survivor = w.hook("Survivor").await;
+    let doomed = {
+        let channel = Id::random();
+        let server: String = w.server.database().query_row("SELECT \"Id\" FROM \"Servers\" ORDER BY \"CreatedAt\", \"Id\" LIMIT 1", [], |row| row.get(0)).unwrap();
+        w.server
+            .database()
+            .execute(
+                "INSERT INTO \"Channels\" (\"Id\", \"ServerId\", \"Name\", \"Kind\", \"Position\", \"Topic\", \"SlowModeSeconds\", \"HideAfterInactivityHours\", \"UserLimit\", \"SectionId\")
+                 VALUES (?1, ?2, 'doomed', 0, 40, '', 0, 0, 0, NULL)",
+                params![channel, server],
+            )
+            .unwrap();
+        let made = w.owner.client.post_json("/api/admin/webhooks", &json!({ "name": "Doomed", "channelId": channel })).await;
+        assert_eq!(made.status, 201, "{}", made.text());
+        (Hook::from_answer(&made.json::<Value>()), channel)
+    };
+    let (doomed, channel) = doomed;
+    assert_eq!(w.say(&doomed, "while it lives").await.status, 204);
+    let before = w.messages();
+
+    // The channel goes, and its webhook with it.
+    let deleted = w.owner.client.send(Request::new(Method::DELETE, &format!("/api/admin/channels/{channel}"))).await;
+    assert_eq!(deleted.status, 204, "{}", deleted.text());
+    let gone = w.say(&doomed, "after").await;
+    assert_eq!(gone.status, 404);
+    assert!(empty(&gone));
+
+    // Webhooks off in Cockpit: the webhook that is left answers the same.
+    let off = cockpit_switch(&w, false).await;
+    assert_eq!(off.status, 200, "{}", off.text());
+    let refused = w.send(&format!("{}?wait=true", survivor.path()), r#"{"content":"off"}"#).await;
+    assert_eq!(refused.status, 404);
+    assert!(empty(&refused));
+    assert_eq!(w.messages(), before);
+    assert_eq!(w.total("SELECT COUNT(*) FROM \"Webhooks\""), 1, "the survivor is kept");
+
+    // On again in Cockpit: it works.
+    let on = cockpit_switch(&w, true).await;
+    assert_eq!(on.status, 200, "{}", on.text());
+    assert_eq!(w.say(&survivor, "back").await.status, 204);
+    assert_eq!(w.messages(), before + 1);
+}
+
 // ---- Idempotency
 
 async fn keyed(w: &World, hook: &Hook, key: &str, content: &str, wait: bool) -> Response {
