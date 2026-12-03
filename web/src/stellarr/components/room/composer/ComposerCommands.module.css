@@ -262,6 +262,42 @@
   color: var(--warn-text);
 }
 
+/* A bot's name and slug, in its row and in the hint, where it is also the way
+   to the bot's card. */
+.botLine {
+  flex: none;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-12);
+  color: var(--text-faint);
+}
+
+.botCard {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-12);
+  color: var(--accent-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.botCard:hover,
+.botCard:focus-visible {
+  text-decoration: underline;
+}
+
+.sameName {
+  margin: 0;
+  padding: 4px 10px 6px;
+  font-size: var(--text-12);
+  color: var(--warn-text);
+}
+
 .argumentHint {
   width: min(360px, 100%);
   transform: none;

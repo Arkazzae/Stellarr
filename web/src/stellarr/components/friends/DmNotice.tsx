@@ -56,6 +56,9 @@ export function DmNotice({
 }) {
   const { t, locale } = useLanguage();
 
+  // A command's notice belongs to a channel's transcript.
+  if (notice.kind === "command") return null;
+
   if (notice.kind === "sealed") {
     const reason = notice.reason;
     const detail =

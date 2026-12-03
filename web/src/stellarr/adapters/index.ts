@@ -13,6 +13,7 @@ import {
   type ApiClient,
   type SocialApiClient,
 } from "@/lib/api/client";
+import { botCommandCalls, type BotCommandApiClient } from "@/lib/api/calls/botCommands";
 import { encryptionCalls, type EncryptionApiClient } from "@/lib/api/calls/encryption";
 import { eventCalls, type EventApiClient } from "@/lib/api/calls/events";
 import { integrationCalls, type IntegrationApiClient } from "@/lib/api/calls/integrations";
@@ -30,6 +31,7 @@ import type { DesktopPort } from "@/ports/desktop";
 
 import { createAccountAdapter } from "./account";
 import { createServerAdminAdapter } from "./admin";
+import { createBotCommandsAdapter } from "./botCommands";
 import { createChatAdapter, createTypingAdapter } from "./chat";
 import { createDirectoryAdapter } from "./directory";
 import { callKeySource, createEncryption } from "./encryption";
@@ -80,6 +82,8 @@ export interface RuntimeOptions {
   events?: EventApiClient;
   /** The owner's webhook routes; same-origin HTTP by default. */
   webhooks?: WebhookApiClient;
+  /** The bot command routes; same-origin HTTP by default. */
+  botCommands?: BotCommandApiClient;
 }
 
 /** Copies the profile fields of the signed-in account onto their directory row. */
@@ -255,6 +259,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   const polls = createPollsAdapter(options.polls ?? pollCalls(), realtime);
   const integrations = createIntegrationsAdapter(options.integrations ?? integrationCalls());
   const webhooks = createWebhooksAdapter(options.webhooks ?? webhookCalls());
+  const botCommands = createBotCommandsAdapter(options.botCommands ?? botCommandCalls(), realtime);
   const events = createEventsAdapter(options.events ?? eventCalls(), realtime);
   const chat = createChatAdapter(api, realtime, reactionStore, readStore);
   const admin = createServerAdminAdapter(
@@ -379,6 +384,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     polls,
     integrations,
     webhooks,
+    botCommands,
     events,
     voiceSettings: createVoiceSettingsAdapter(voiceSettingsStore),
     createVoice,

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,6 +23,8 @@ import {
 } from "@/test/roomFakes";
 
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
+import type { CommandInput } from "@/components/room/composer/commandRegistry";
+import { ACCEPTED, botCommand, fakeBotCommands, finished } from "@/test/botCommands";
 
 import { RoomContainer } from "./RoomContainer";
 
@@ -53,6 +55,15 @@ const mocks = vi.hoisted(() => {
       voiceSettings: { subscribe: () => () => {}, getSnapshot: () => deviceSettings },
       chat: { listIndexed: async () => ({ messages: [], nextCursor: null }) },
       typing: { onTypingChanged: () => () => {}, typingIn: () => nobody },
+      // No bot offers a command here, and the connection stays up.
+      botCommands: {
+        list: async () => [],
+        invoke: async () => ({ interactionId: "q", state: "pending", expiresAt: "", messageId: null }),
+        interaction: async () => ({ interactionId: "q", channelId: "c", outcome: "pending", messageId: null, reason: null }),
+        onCommandsChanged: () => () => {},
+        onCommandFinished: () => () => {},
+      },
+      connection: { getStatus: () => "connected", subscribe: () => () => {} },
     },
     seen: {
       transcript: null as TranscriptProps | null,
@@ -407,5 +418,148 @@ describe("RoomContainer attachments", () => {
 
     expect(seenThread().attachments).toBe(seenTranscript().attachments);
     expect(seenPanel().callbacks).toBe(seenTranscript().attachments);
+  });
+});
+
+describe("RoomContainer bot commands", () => {
+  const DICE = botCommand();
+  const dice = (value: string): CommandInput => ({
+    text: (id) => (id === "dice" ? value : ""),
+    person: () => undefined,
+  });
+  const lastHost = () => mocks.seen.composers.at(-1)!.commandHost!;
+  const lastNotice = () => {
+    const group = seenTranscript().sections.at(-1)?.groups.at(-1);
+    return group?.notice?.kind === "command" ? { group, notice: group.notice } : null;
+  };
+
+  function arrange() {
+    const hub = fakeBotCommands([DICE]);
+    (mocks.ports as { botCommands: unknown }).botCommands = hub.port;
+    render(<RoomContainer />, { wrapper: ConfirmProvider });
+    return hub;
+  }
+
+  it("reads the open channel's commands and gives them to the composer", async () => {
+    const hub = arrange();
+
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    expect(hub.port.list.mock.calls[0]?.[0]).toBe("ch-general");
+    expect(hub.port.onCommandsChanged).toHaveBeenCalledWith("84ef8596-b119-42a4-94ee-a34c8be86ae3", expect.any(Function));
+  });
+
+  it("reads nothing while no text channel is open", () => {
+    mocks.ui = fakeUi({ activeTextChannelId: null });
+    mocks.chat = fakeChat({ channelId: null });
+    const hub = arrange();
+
+    expect(hub.port.list).not.toHaveBeenCalled();
+    expect(lastHost().bots).toEqual([]);
+  });
+
+  it("puts a pending line under the messages from the 202, with the command as typed and the bot's name", async () => {
+    arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+
+    const { group, notice } = lastNotice()!;
+    expect(notice).toMatchObject({ command: "/rzut 2d6", bot: "Dice", phase: "pending", reason: null });
+    expect(group.bodies).toEqual([]);
+    // Drawn by the room, as a notice of its own, and nowhere in a message.
+    render(<>{seenTranscript().renderNotice!(group.notice!, group)}</>);
+    expect(screen.getByRole("status")).toHaveTextContent("Oczekiwanie na odpowiedź bota Dice: /rzut 2d6");
+  });
+
+  it("takes the line away when the bot answered: the reply is an ordinary message", async () => {
+    const hub = arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+
+    act(() => hub.end(finished({ channelId: "ch-general", outcome: "answered" })));
+
+    expect(lastNotice()).toBeNull();
+  });
+
+  it("turns the line into a private notice with the bot's reason when it declined, and the reader can dismiss it", async () => {
+    const hub = arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+
+    act(() => hub.end(finished({ outcome: "declined", messageId: null, reason: "Not that one" })));
+
+    const { group, notice } = lastNotice()!;
+    expect(notice).toMatchObject({ phase: "declined", reason: "Not that one" });
+    render(<>{seenTranscript().renderNotice!(group.notice!, group)}</>);
+    expect(screen.getByRole("note")).toHaveTextContent("Powód podany przez bota: Not that one");
+    expect(lastHost().putBack).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Zamknij" }));
+    expect(lastNotice()).toBeNull();
+  });
+
+  it.each(["timeout", "invalid"] as const)("turns the line into a notice and puts the command back in the composer on %s", async (outcome) => {
+    const hub = arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+
+    act(() => hub.end(finished({ outcome, messageId: null })));
+
+    expect(lastNotice()?.notice).toMatchObject({ phase: outcome });
+    expect(lastHost().putBack).toEqual({ key: "q9", installationId: "n4", name: "rzut", values: { dice: "2d6" } });
+    // Taken once.
+    act(() => lastHost().onPutBack!("q9"));
+    expect(lastHost().putBack).toBeNull();
+    expect(lastNotice()?.notice).toMatchObject({ phase: outcome });
+  });
+
+  it("shows the invalid notice in neutral words that do not say the reader lost access", async () => {
+    const hub = arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+    act(() => hub.end(finished({ outcome: "invalid", messageId: null })));
+
+    const { group } = lastNotice()!;
+    render(<>{seenTranscript().renderNotice!(group.notice!, group)}</>);
+
+    expect(screen.getByRole("note")).toHaveTextContent("Ustawienia serwera zmieniły się, gdy komenda /rzut 2d6 była wykonywana.");
+  });
+
+  it("draws nothing for a notice of any other kind", async () => {
+    arrange();
+
+    expect(seenTranscript().renderNotice!({ kind: "sealed", reason: "lost", count: 1 }, {} as never)).toBeNull();
+  });
+
+  it("makes the transcript follow the reader's own command, as it follows their own message", async () => {
+    arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    const before = seenTranscript().followOwnSend;
+
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+
+    expect(seenTranscript().followOwnSend).toBe((before ?? 0) + 1);
+  });
+
+  it("starts no line when the instance refuses, and says why to the composer", async () => {
+    const hub = arrange();
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    hub.port.invoke.mockRejectedValueOnce(new Error("503"));
+
+    await act(async () => {
+      await expect(lastHost().invokeBot!(DICE, dice("2d6"))).rejects.toThrow("503");
+    });
+
+    expect(lastNotice()).toBeNull();
+  });
+
+  it("keeps no line for a command of another channel in this channel's transcript", async () => {
+    const hub = arrange();
+    hub.port.invoke.mockResolvedValueOnce({ ...ACCEPTED, interactionId: "q-elsewhere" });
+    await waitFor(() => expect(lastHost().bots).toEqual([DICE]));
+    await act(async () => lastHost().invokeBot!(DICE, dice("2d6")));
+    expect(lastNotice()).not.toBeNull();
+
+    mocks.chat = fakeChat({ channelId: "ch-other" });
+    mocks.ui = fakeUi({ activeTextChannelId: "ch-other" });
   });
 });

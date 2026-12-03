@@ -1,7 +1,8 @@
 import type { IconName } from "@stellarr/icons";
 import { BAN_REASON_MAX_LENGTH } from "@/components/confirmations";
-import type { MessageKey } from "@/i18n";
+import type { MessageKey, Translator } from "@/i18n";
 import type { MentionCandidate } from "@/lib/messages/composerMentions";
+import type { BotCommand } from "@/ports/botCommands";
 import { POLL_LIMITS } from "@/ports/polls";
 
 import { GIF_QUERY_MAX_LENGTH } from "./GifBrowser";
@@ -32,7 +33,23 @@ export type CommandId =
   | "kick"
   | "ban";
 
-export type CommandGroup = "add" | "message" | "server";
+/**
+ * The groups of the list: the client's own three, then the bots' commands,
+ * which are only there where the channel has any.
+ */
+export type CommandGroup = "add" | "message" | "server" | "bots";
+
+/**
+ * What a command says about itself. The client's own commands say it with a
+ * message key, which the reader's language translates; a bot's say it in the
+ * manifest's literal words, which nothing translates.
+ */
+export type CommandText = MessageKey | { literal: string };
+
+/** The words of `text` for the reader. */
+export function commandText(t: Translator, text: CommandText): string {
+  return typeof text === "string" ? t(text) : text.literal;
+}
 
 /**
  * Where the phone's sheet puts a command: a tile across the top, in the order
@@ -46,16 +63,21 @@ export const COMMAND_GROUPS: readonly { id: CommandGroup; label: MessageKey }[] 
   { id: "add", label: "composer.commands.group.add" },
   { id: "message", label: "composer.commands.group.message" },
   { id: "server", label: "composer.commands.group.server" },
+  { id: "bots", label: "composer.commands.group.bots" },
 ];
 
 export interface CommandArgument {
   id: string;
-  /** A person is picked from the same list that "@" opens; text is typed. */
-  kind: "text" | "person";
+  /**
+   * A person is picked from the same list that "@" opens; text is typed. A
+   * whole number is typed, and so is `true` or `false`, which the field
+   * offers as its two words.
+   */
+  kind: "text" | "person" | "integer" | "boolean";
   optional: boolean;
-  label: MessageKey;
+  label: CommandText;
   /** One sentence: what goes in and where it ends up. */
-  hint: MessageKey;
+  hint: CommandText;
   /** As long as the feature that receives it accepts. */
   maxLength?: number;
   /**
@@ -84,6 +106,12 @@ export interface CommandContext {
   openPoll?: (question: string) => void;
   /** Opens a new event; only for whoever may create events on the server. */
   openEvent?: () => void;
+  /**
+   * Gives a bot's command what was typed. Resolves once the instance has
+   * taken it; refuses with why not, and the command stays where it is. Only a
+   * channel's composer has it.
+   */
+  sendBot?: (command: BotCommand, input: CommandInput) => Promise<void>;
   recordVoice?: () => void;
   voiceBlocked?: MessageKey;
   enterCode: (language: string) => void;
@@ -113,26 +141,41 @@ export interface CommandInput {
 export type Availability = { shown: false } | { shown: true; blocked?: MessageKey };
 
 export interface ComposerCommand {
-  id: CommandId;
+  /** A bot's command has one made from its installation and name. */
+  id: string;
   group: CommandGroup;
   /** The name in the reader's language, without the slash. */
-  name: MessageKey;
-  /** The English name, which every language accepts. */
+  name: CommandText;
+  /** The English name, which every language accepts; a bot's command has no other, so it is the name. */
   alias: string;
   /** What the phone's sheet calls it, in a sentence's case. */
-  label: MessageKey;
+  label: CommandText;
   /** The short line beside the name. */
-  summary: MessageKey;
+  summary: CommandText;
   /** What it does, for the hint. */
-  detail: MessageKey;
+  detail: CommandText;
   /** A whole command as one would type it; only commands that take words have one. */
-  example?: MessageKey;
-  where: MessageKey;
+  example?: CommandText;
+  where: CommandText;
+  /** Set on a bot's command: what the instance listed, which is what is invoked. */
+  bot?: BotCommand;
   icon: IconName | "gif";
   sheet: SheetPlace;
   args: readonly CommandArgument[];
   available(context: CommandContext): Availability;
-  run(context: CommandContext, input: CommandInput): void;
+  /** A bot's command answers with the promise of its being taken; the others have nothing to wait for. */
+  run(context: CommandContext, input: CommandInput): void | Promise<void>;
+}
+
+/** The client's own commands: their words are all message keys. */
+export interface BuiltInCommand extends ComposerCommand {
+  id: CommandId;
+  name: MessageKey;
+  label: MessageKey;
+  summary: MessageKey;
+  detail: MessageKey;
+  example?: MessageKey;
+  where: MessageKey;
 }
 
 const READY: Availability = { shown: true };
@@ -171,7 +214,7 @@ function argument<Id extends CommandId, Arg extends string>(
   } as const;
 }
 
-export const COMMANDS: readonly ComposerCommand[] = [
+export const COMMANDS: readonly BuiltInCommand[] = [
   {
     id: "file",
     group: "add",

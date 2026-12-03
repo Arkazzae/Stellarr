@@ -217,6 +217,13 @@ function defaults(): HookStubs {
       integrations: {
         card: vi.fn(),
       },
+      botCommands: {
+        list: vi.fn(async () => []),
+        invoke: vi.fn(),
+        interaction: vi.fn(),
+        onCommandsChanged: () => () => {},
+        onCommandFinished: () => () => {},
+      },
       polls: {
         vote: vi.fn(),
         end: vi.fn(),

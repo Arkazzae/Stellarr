@@ -2,8 +2,11 @@ import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 
 import type { InterfaceLocale, Translator } from "@/i18n";
 import type { MentionCandidate } from "@/lib/messages/composerMentions";
+import { BOT_BOOLEAN_WORDS } from "@/lib/messages/botCommandInput";
+import type { BotIdentity } from "@/ports/botCommands";
 
-import { ArgumentHint } from "./CommandList";
+import { ArgumentHint, BotCardButton } from "./CommandList";
+import { commandText } from "./commandRegistry";
 import css from "./ComposerCommands.module.css";
 import { MentionList, mentionOptionId } from "./MentionList";
 import type { ActiveCommand } from "./useComposerCommands";
@@ -19,6 +22,10 @@ export interface CommandArgsProps {
   onText(id: string, value: string): void;
   onPerson(id: string, person: MentionCandidate | undefined): void;
   onFocusArgument(index: number): void;
+  /** Opens the card of the bot the command belongs to. */
+  onOpenBot?(bot: BotIdentity, anchor: HTMLElement): void;
+  /** The instance is taking the command: it cannot be sent twice. */
+  busy?: boolean;
   /** Enter: the command runs, or asks, once what it needs is there. */
   onRun(): void;
   /** Escape, or Backspace in an empty first argument: the command goes back to being text. */
@@ -40,14 +47,18 @@ export function CommandArgs({
   onText,
   onPerson,
   onFocusArgument,
+  onOpenBot,
+  busy = false,
   onRun,
   onBack,
   t,
 }: CommandArgsProps) {
   const { command, current } = active;
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const cardButton = useRef<HTMLButtonElement | null>(null);
   const hintId = useId();
   const peopleListId = useId();
+  const booleanListId = useId();
 
   const arg = command.args[current];
   const personArg = arg?.kind === "person" ? arg : undefined;
@@ -103,6 +114,8 @@ export function CommandArgs({
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         event.preventDefault();
         if (!event.shiftKey && listing && selectedPerson !== undefined) pick(index, selectedPerson);
+        // Back from the first field is the bot's card, which Tab from it leads on from.
+        else if (event.shiftKey && index === 0 && cardButton.current !== null) cardButton.current.focus();
         else move(index + (event.shiftKey ? -1 : 1));
         return;
       case "Escape":
@@ -148,9 +161,9 @@ export function CommandArgs({
       ) : arg === undefined ? null : (
         <ArgumentHint
           id={hintId}
-          label={t(arg.label)}
+          label={commandText(t, arg.label)}
           optional={arg.optional}
-          hint={t(arg.hint)}
+          hint={commandText(t, arg.hint)}
           {...(problems[arg.id] === undefined ? {} : { problem: problems[arg.id] })}
           t={t}
         />
@@ -163,6 +176,21 @@ export function CommandArgs({
         <span className={css.commandName} aria-hidden="true">
           /{active.name}
         </span>
+        {command.bot === undefined || onOpenBot === undefined ? null : (
+          <BotCardButton
+            ref={cardButton}
+            bot={command.bot.bot}
+            onOpen={onOpenBot}
+            // Escape leaves the command from here as it does from a field.
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              onBack();
+            }}
+            t={t}
+          />
+        )}
         {command.args.map((entry, index) => {
           const value = active.text[entry.id] ?? "";
           const placeholder = entry.optional ? t("composer.commands.optional") : "";
@@ -170,7 +198,7 @@ export function CommandArgs({
           const here = index === current;
           return (
             <label key={entry.id} className={here ? `${css.arg} ${css.current}` : css.arg}>
-              <i>{t(entry.label)}</i>
+              <i>{commandText(t, entry.label)}</i>
               <input
                 ref={(node) => {
                   inputs.current[index] = node;
@@ -192,6 +220,8 @@ export function CommandArgs({
                     ? mentionOptionId(peopleListId, selectedPerson)
                     : undefined
                 }
+                list={entry.kind === "boolean" ? booleanListId : undefined}
+                readOnly={busy}
                 aria-describedby={here ? describedBy : undefined}
                 aria-invalid={problems[entry.id] === undefined ? undefined : true}
                 onFocus={() => {
@@ -209,6 +239,14 @@ export function CommandArgs({
             </label>
           );
         })}
+        {command.args.some((entry) => entry.kind === "boolean") ? (
+          // The two words a true-or-false value is typed as, in every language.
+          <datalist id={booleanListId}>
+            {BOT_BOOLEAN_WORDS.map((word) => (
+              <option key={word} value={word} />
+            ))}
+          </datalist>
+        ) : null}
       </div>
     </>
   );

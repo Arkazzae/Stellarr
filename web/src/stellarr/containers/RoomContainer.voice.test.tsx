@@ -39,6 +39,15 @@ const mocks = vi.hoisted(() => ({
     // The composer's bar counts what waits here: nothing.
     scheduled: { subscribe: () => () => {}, getSnapshot: () => NOBODY },
     typing: { onTypingChanged: () => () => {}, typingIn: () => NOBODY },
+      // No bot offers a command here, and the connection stays up.
+      botCommands: {
+        list: async () => [],
+        invoke: async () => ({ interactionId: "q", state: "pending", expiresAt: "", messageId: null }),
+        interaction: async () => ({ interactionId: "q", channelId: "c", outcome: "pending", messageId: null, reason: null }),
+        onCommandsChanged: () => () => {},
+        onCommandFinished: () => () => {},
+      },
+      connection: { getStatus: () => "connected", subscribe: () => () => {} },
     voiceSettings: { subscribe: () => () => {}, getSnapshot: () => ({}), update: vi.fn() },
     soundboard: {
       live: {

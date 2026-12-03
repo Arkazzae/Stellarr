@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useSyncExternalStore, type ComponentProps } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps } from "react";
 
 import type { Message, ServerEvent } from "@/ports";
 import { DropOverlay } from "@/components/room/DropOverlay";
@@ -9,8 +9,12 @@ import {
   type TranscriptProps,
   type TranscriptSectionVM,
 } from "@/components/room/transcript/Transcript";
+import { CommandNotice } from "@/components/room/transcript/CommandNotice";
+import type { TranscriptNotice } from "@/components/room/transcript/MessageGroup";
 import { Typing } from "@/components/room/transcript/Typing";
 import { RoomHeader } from "@/components/room/RoomHeader";
+import { withCommandLines } from "@/state/botCommands/commandLines";
+import type { Invocation } from "@/state/botCommands/invocations";
 import {
   useAccount,
   useChatRoom,
@@ -24,6 +28,7 @@ import {
   useVoice,
 } from "@/state/hooks";
 
+import { useRoomCommands } from "./useRoomCommands";
 import { useJoinFromPopoutLink } from "./callPopout";
 import { CallStage } from "./CallStage";
 import { ChannelPanelContainer } from "./ChannelPanelContainer";
@@ -55,13 +60,23 @@ function RoomTyping({ channelId }: { channelId: string | null }) {
  * room around them.
  */
 function ChannelTranscript(
-  { noticeMessage, onNoticeConsumed, ...props }: Omit<
+  { noticeMessage, onNoticeConsumed, commandLines, ...props }: Omit<
     TranscriptProps,
     "sections" | "loading" | "firstUnreadGroupId" | "onLoadOlder" | "hasOlder" | "loadingOlder"
-  > & { noticeMessage: Message | null; onNoticeConsumed?: (value: null) => void },
+  > & {
+    noticeMessage: Message | null;
+    onNoticeConsumed?: (value: null) => void;
+    /** The commands this reader gave, which are drawn under the messages for as long as they last. */
+    commandLines: readonly Invocation[];
+  },
 ) {
   const chat = useChatTranscript();
-  const { revealMessage } = useChatRoom();
+  const { revealMessage, channelId } = useChatRoom();
+  const { locale } = useLanguage();
+  const sections = useMemo(
+    () => withCommandLines(chat.sections, commandLines, channelId, new Date(), locale),
+    [chat.sections, commandLines, channelId, locale],
+  );
   const jump = useRef<((id: string) => void) | null>(null);
   const { onJumpReady } = props;
   const registerJump = useCallback((action: (id: string) => void) => {
@@ -86,7 +101,7 @@ function ChannelTranscript(
     <Transcript
       {...props}
       onJumpReady={registerJump}
-      sections={chat.sections}
+      sections={sections}
       loading={chat.loading}
       firstUnreadGroupId={chat.firstUnreadGroupId}
       onLoadOlder={chat.loadOlder}
@@ -131,6 +146,16 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
   const translation = useChatTranslation(chat.channelId);
   const viewer = useAttachmentViewer();
   const threadLayout = useThreadLayout(chat.thread);
+  const commands = useRoomCommands(chat.channelId);
+  const { dismiss: dismissCommand } = commands;
+  // The notices of the commands this reader gave; a notice of any other kind is not this transcript's.
+  const renderNotice = useCallback(
+    (notice: TranscriptNotice) =>
+      notice.kind === "command" ? (
+        <CommandNotice notice={notice} onDismiss={() => dismissCommand(notice.id)} t={t} />
+      ) : null,
+    [dismissCommand, t],
+  );
   useJoinFromPopoutLink(ui.joinVoiceChannel, server.id, channels);
 
   const room = useRef<HTMLElement>(null);
@@ -173,6 +198,7 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
       key={threadPanelOpen ? `thread-${threadRootId}` : "channel"}
       channelName={textName}
       threadRootId={threadPanelOpen ? threadRootId : null}
+      commands={commands}
     />
   );
 
@@ -241,6 +267,9 @@ export function RoomContainer({ noticeMessage = null, onNoticeConsumed }: {
         <div className={inVoice ? "view" : "view active"}>
           <ChannelTranscript
             {...messageProps}
+            followOwnSend={chat.ownSendToken + commands.accepted}
+            renderNotice={renderNotice}
+            commandLines={commands.invocations}
             key={chat.channelId ?? "no-channel"}
             label={t("room.messagesOn", { channel: textName })}
             noticeMessage={noticeMessage?.channelId === chat.channelId ? noticeMessage : null}

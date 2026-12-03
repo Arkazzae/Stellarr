@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -13,13 +14,14 @@ import { Icon } from "@stellarr/icons";
 import { ContextMenu } from "@/components/primitives/ContextMenu";
 import { type InterfaceLocale, type MessageKey, type Translator } from "@/i18n";
 import { documentLocale, translateForDocument } from "@/i18n/defaultLocale";
-import type { CustomEmoji, OpenVoiceMessageCapture } from "@/ports";
+import type { BotCommand, BotIdentity, CustomEmoji, OpenVoiceMessageCapture } from "@/ports";
 
 import { AUTO_LANGUAGE } from "@/components/room/code/CodeLanguagePicker";
 import { ComposerChips, type ComposerChip } from "./ComposerChips";
 import { ComposerReplyBar } from "./ComposerBars";
 import { ComposerCodeHead, ComposerCodeLayers, composerCodeStyles as codeCss } from "./ComposerCode";
 import { ComposerFormatPanel } from "./ComposerFormatPanel";
+import { botEntries } from "./botCommandEntries";
 import { CommandArgs } from "./CommandArgs";
 import { CommandList, commandOptionId } from "./CommandList";
 import { CommandSheet, type SheetEntry, type SheetGroup } from "./CommandSheet";
@@ -27,6 +29,7 @@ import {
   COMMANDS,
   argumentProblems,
   argumentsComplete,
+  commandText,
   type CommandContext,
   type CommandInput,
   type ComposerCommand,
@@ -37,6 +40,7 @@ import scheduleCss from "./ComposerSchedule.module.css";
 import { presetRow, whenLabel } from "@/lib/schedule/scheduleLabels";
 import { parseWhen, schedulePresets, timeProblem, type TimeProblem } from "@/lib/schedule/scheduleTime";
 import { codeLanguageNamed } from "@/lib/messages/codeLanguages";
+import { describeBotRefusal } from "@/lib/messages/botCommandProblems";
 import { namesCommand } from "@/lib/messages/composerCommands";
 import { insertMention, type MentionCandidate } from "@/lib/messages/composerMentions";
 import { insertEmojiAt, insertSpoiler, toggleMarker } from "@/lib/messages/composerText";
@@ -134,6 +138,21 @@ export interface ComposerCommandHost {
   ban?(person: MentionCandidate, reason: string): void;
   /** Who a person argument offers; the host leaves out whoever cannot be chosen. */
   people?: readonly MentionCandidate[];
+  /**
+   * The bots' commands in this channel, drawn after the client's own. Only a
+   * channel's composer is given them: a thread's and a conversation's are not.
+   */
+  bots?: readonly BotCommand[];
+  /** Gives a bot's command; resolves once taken and refuses with why not. */
+  invokeBot?(command: BotCommand, input: CommandInput): Promise<void>;
+  /** Opens the card of a bot beside the control that was pressed. */
+  openBot?(bot: BotIdentity, anchor: HTMLElement): void;
+  /**
+   * A command that ended without an answer, to go back into the field with
+   * what was typed. The composer takes it once, by telling `onPutBack`.
+   */
+  putBack?: { key: string; installationId: string; name: string; values: Readonly<Record<string, string>> } | null;
+  onPutBack?(key: string): void;
 }
 
 /** Sending later, where the message can be scheduled. */
@@ -240,6 +259,10 @@ export function Composer({
   t = translateForDocument,
 }: ComposerProps) {
   const [voiceOpen, setVoiceOpen] = useState(false);
+  /** A bot's command is on its way to the instance, which has not said yet. */
+  const [commandBusy, setCommandBusy] = useState(false);
+  /** Why the instance did not take a bot's command, which stays in the field. */
+  const [commandRefusal, setCommandRefusal] = useState<string | null>(null);
   const [observedScope, setObservedScope] = useState(recordingScope);
   /**
    * The phone's sheet, while it is open. Its entries are made when it opens,
@@ -415,7 +438,8 @@ export function Composer({
   };
 
   const host = commandHost ?? {};
-  const { openPinned, openStatus, kick, ban } = host;
+  const { openPinned, openStatus, kick, ban, invokeBot } = host;
+  const botCommands = useMemo(() => botEntries(host.bots ?? [], t), [host.bots, t]);
 
   /** What the commands can do, for the draft a command would leave behind. */
   const contextFor = (base: CommandBase): CommandContext => ({
@@ -454,6 +478,7 @@ export function Composer({
             selectLater(base.caret);
           },
     openStatus,
+    sendBot: invokeBot,
     kick: kick === undefined ? undefined : (person) => askAfterFrame(() => kick(person)),
     ban: ban === undefined ? undefined : (person, reason) => askAfterFrame(() => ban(person, reason)),
     schedule:
@@ -471,6 +496,7 @@ export function Composer({
     caret: caretAt,
     enabled: !codeMode,
     contextFor,
+    bots: botCommands,
     t,
   });
   const active = commands.active;
@@ -540,11 +566,80 @@ export function Composer({
   };
 
   /** Puts a command in the field to be given its arguments. */
-  const beginCommand = (command: ComposerCommand, name: string, base: CommandBase, how: "plus" | "slash") => {
-    commands.begin(command, name, base, how);
+  const beginCommand = (
+    command: ComposerCommand,
+    name: string,
+    base: CommandBase,
+    how: "plus" | "slash",
+    values?: Readonly<Record<string, string>>,
+  ) => {
+    setCommandRefusal(null);
+    commands.begin(command, name, base, how, values);
     setText(base.text);
     trackCaret(base.caret);
   };
+
+  /**
+   * Gives a bot's command what was typed and waits for the instance to take
+   * it. A refusal is said here and the command stays where it is, to be sent
+   * again; once taken the draft is what the command found, as for any other.
+   */
+  const giveBotCommand = async (
+    command: ComposerCommand,
+    input: CommandInput,
+    base: CommandBase,
+  ): Promise<boolean> => {
+    const bot = command.bot;
+    if (bot === undefined || commandBusy) return false;
+    setCommandBusy(true);
+    setCommandRefusal(null);
+    try {
+      await command.run(contextFor(base), input);
+    } catch (error) {
+      const refusal = describeBotRefusal(error, bot, t);
+      setCommandRefusal(refusal.text);
+      const index = refusal.option === undefined ? -1 : command.args.findIndex((arg) => arg.id === refusal.option);
+      if (index >= 0) commands.focusArgument(index);
+      return false;
+    } finally {
+      setCommandBusy(false);
+    }
+    setText(base.text);
+    trackCaret(base.caret);
+    selectLater(base.caret);
+    return true;
+  };
+
+  // A command that ended without an answer goes back into the field as it was
+  // typed. Taken once: the host forgets it when told.
+  const putBack = host.putBack ?? null;
+  const putBackKey = putBack?.key ?? null;
+  useEffect(() => {
+    if (putBack === null) return;
+    const entry = botCommands.find(
+      (candidate) =>
+        candidate.bot?.installationId === putBack.installationId && candidate.bot.name === putBack.name,
+    );
+    if (entry === undefined) {
+      // The list of a channel just opened is empty until it is read; a list that has come
+      // and lacks the command means the bot no longer offers it, so there is nothing to put back.
+      if (botCommands.length > 0) host.onPutBack?.(putBack.key);
+      return;
+    }
+    host.onPutBack?.(putBack.key);
+    if (codeMode) return;
+    if (entry.args.length === 0) {
+      // Nothing to fill in: the typed command goes back as text, where Enter takes it from the list.
+      const typed = `/${commandText(t, entry.name)}`;
+      setText(typed);
+      trackCaret(typed.length);
+      selectLater(typed.length);
+      return;
+    }
+    beginCommand(entry, commandText(t, entry.name), { text, caret: caret.current ?? text.length }, "slash", putBack.values);
+    // Keyed on the command to put back and on the list it is looked up in: the rest is read as it is when it comes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [putBackKey, botCommands]);
 
   /**
    * Enter runs the selected command, or gives it its arguments. Tab does the
@@ -556,6 +651,12 @@ export function Composer({
     if (item.blocked !== undefined || base === null) return;
     if (item.command.args.length > 0) {
       beginCommand(item.command, item.name, base, commands.mode ?? "plus");
+      return;
+    }
+    if (item.command.bot !== undefined && how === "use") {
+      void giveBotCommand(item.command, NO_INPUT, base).then((taken) => {
+        if (taken) commands.close();
+      });
       return;
     }
     if (how === "complete" && commands.slash !== null) {
@@ -570,7 +671,13 @@ export function Composer({
   };
 
   const runActive = () => {
-    if (active === null || activeInput === null || !activeReady) return;
+    if (active === null || activeInput === null || !activeReady || commandBusy) return;
+    if (active.command.bot !== undefined) {
+      void giveBotCommand(active.command, activeInput, active.base).then((taken) => {
+        if (taken) commands.end();
+      });
+      return;
+    }
     commands.end();
     runCommand(active.command, activeInput, active.base);
   };
@@ -582,6 +689,7 @@ export function Composer({
    */
   const leaveCommand = (keepTyped: boolean) => {
     if (active === null) return;
+    setCommandRefusal(null);
     commands.end();
     if (keepTyped && active.from === "slash") {
       const typed = `/${active.name}`;
@@ -608,17 +716,19 @@ export function Composer({
     const word = typed[1] ?? "";
     const base: CommandBase = { text: "", caret: 0 };
     const context = contextFor(base);
-    const command = COMMANDS.find((entry) => {
-      if (entry.args.length === 0) return false;
-      const availability = entry.available(context);
-      return (
-        availability.shown &&
-        availability.blocked === undefined &&
-        namesCommand(word, { name: t(entry.name), alias: entry.alias })
-      );
-    });
-    if (command === undefined) return false;
-    beginCommand(command, t(command.name), base, "slash");
+    // Every command the name is a whole answer to, the client's own and the bots'.
+    const named = [...COMMANDS, ...botCommands].filter(
+      (entry) =>
+        entry.available(context).shown &&
+        namesCommand(word, { name: commandText(t, entry.name), alias: entry.alias }),
+    );
+    // A name that more than one command answers to runs nothing by itself: the
+    // list shows each of them while the word is typed, and the member picks.
+    const [command] = named;
+    if (named.length !== 1 || command === undefined || command.args.length === 0) return false;
+    const availability = command.available(context);
+    if (!availability.shown || availability.blocked !== undefined) return false;
+    beginCommand(command, commandText(t, command.name), base, "slash");
     return true;
   };
 
@@ -629,6 +739,7 @@ export function Composer({
   };
 
   const onCommandsButton = () => {
+    setCommandRefusal(null);
     if (sheetOpen) {
       setSheet(null);
       return;
@@ -820,20 +931,30 @@ export function Composer({
     const entry = (command: ComposerCommand): SheetEntry[] => {
       const availability = command.available(context);
       if (!availability.shown) return [];
-      const name = t(command.name);
+      const name = commandText(t, command.name);
+      const bot = command.bot;
       return [
         {
           id: command.id,
-          label: t(command.label),
-          detail: `/${name}`,
+          label: commandText(t, command.label),
+          detail: bot === undefined ? `/${name}` : t("composer.command.bot.line", { name: bot.bot.name, slug: bot.bot.slug }),
           icon: command.icon,
-          names: [name, command.alias, t(command.label)],
+          names: [
+            name,
+            command.alias,
+            commandText(t, command.label),
+            ...(bot === undefined ? [] : [bot.description, bot.bot.name, bot.bot.slug]),
+          ],
           disabled: availability.blocked !== undefined,
           // A tap is the whole choice: only what cannot run without its
-          // arguments (who to remove) asks for them in the field.
+          // arguments (who to remove) asks for them in the field. A bot's
+          // command always does, whatever it takes: its field says who gets it.
           onSelect: () => {
-            if (command.args.some((arg) => !arg.optional)) beginCommand(command, name, base, "plus");
-            else runCommand(command, NO_INPUT, base);
+            if (bot !== undefined || command.args.some((arg) => !arg.optional)) {
+              beginCommand(command, name, base, "plus");
+            } else {
+              runCommand(command, NO_INPUT, base);
+            }
           },
         },
       ];
@@ -864,6 +985,11 @@ export function Composer({
           id: "server",
           label: t("composer.commands.group.server"),
           entries: rows("server"),
+        },
+        {
+          id: "bots",
+          label: t("composer.commands.group.bots"),
+          entries: botCommands.flatMap(entry),
         },
       ],
     };
@@ -1021,9 +1147,11 @@ export function Composer({
               hintId={commandHintId}
               items={commands.items}
               grouped={commands.grouped}
+              sameName={commands.sameName}
               selectedIndex={commands.selectedIndex}
               onChoose={(item) => chooseCommand(item, "use")}
               onHover={commands.select}
+              {...(host.openBot === undefined ? {} : { onOpenBot: host.openBot })}
               t={t}
             />
           ) : mentionsShown ? (
@@ -1092,9 +1220,14 @@ export function Composer({
               )}
               people={host.people ?? NO_PEOPLE}
               locale={locale}
-              onText={commands.setArgument}
+              onText={(id, value) => {
+                setCommandRefusal(null);
+                commands.setArgument(id, value);
+              }}
               onPerson={commands.setPerson}
               onFocusArgument={commands.focusArgument}
+              {...(host.openBot === undefined ? {} : { onOpenBot: host.openBot })}
+              busy={commandBusy}
               onRun={runActive}
               onBack={() => leaveCommand(true)}
               t={t}
@@ -1154,6 +1287,7 @@ export function Composer({
                 const value = event.target.value;
                 const at = event.target.selectionStart;
                 clearSendError();
+                setCommandRefusal(null);
                 typing();
                 if (takeTypedCommand(value, at)) return;
                 setText(value);
@@ -1303,7 +1437,7 @@ export function Composer({
               <button
                 type="submit"
                 className={`send ${commandCss.run}`}
-                disabled={!activeReady}
+                disabled={!activeReady || commandBusy}
                 aria-label={t("composer.commands.run")}
                 title={t("composer.commands.run")}
               >
@@ -1428,6 +1562,11 @@ export function Composer({
       {sendError === null ? null : (
         <p className="composer-error" role="alert">
           {sendError}
+        </p>
+      )}
+      {commandRefusal === null ? null : (
+        <p className="composer-error" role="alert">
+          {commandRefusal}
         </p>
       )}
     </form>

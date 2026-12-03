@@ -1,10 +1,21 @@
 import { useState } from "react";
 
 import type { MessageKey, Translator } from "@/i18n";
-import { matchCommand, slashQuery, type CommandMatch } from "@/lib/messages/composerCommands";
+import {
+  matchCommand,
+  namesCommand,
+  slashQuery,
+  type CommandMatch,
+} from "@/lib/messages/composerCommands";
 import type { MentionCandidate } from "@/lib/messages/composerMentions";
 
-import { COMMANDS, type CommandContext, type CommandInput, type ComposerCommand } from "./commandRegistry";
+import {
+  COMMANDS,
+  commandText,
+  type CommandContext,
+  type CommandInput,
+  type ComposerCommand,
+} from "./commandRegistry";
 
 /** The draft a command leaves behind, and where the caret goes in it. */
 export interface CommandBase {
@@ -51,6 +62,8 @@ interface Options {
   enabled: boolean;
   /** What the commands can reach, for the draft they would leave behind. */
   contextFor(base: CommandBase): CommandContext;
+  /** The channel's bot commands as entries, drawn after the client's own. */
+  bots?: readonly ComposerCommand[];
   t: Translator;
 }
 
@@ -62,7 +75,9 @@ interface Options {
  * away until the draft changes. A list opened from the plus lasts until the
  * draft changes: typing is writing the message again.
  */
-export function useComposerCommands({ text, caret, enabled, contextFor, t }: Options) {
+const NO_BOTS: readonly ComposerCommand[] = [];
+
+export function useComposerCommands({ text, caret, enabled, contextFor, bots = NO_BOTS, t }: Options) {
   const [plus, setPlus] = useState<CommandBase | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [selection, setSelection] = useState({ key: "", index: 0 });
@@ -86,10 +101,10 @@ export function useComposerCommands({ text, caret, enabled, contextFor, t }: Opt
   let items: CommandItem[] = [];
   if (base !== null) {
     const context = contextFor(base);
-    for (const command of COMMANDS) {
+    for (const command of [...COMMANDS, ...bots]) {
       const availability = command.available(context);
       if (!availability.shown) continue;
-      const name = t(command.name);
+      const name = commandText(t, command.name);
       const match = matchCommand(query, { name, alias: command.alias });
       if (match === null) continue;
       items.push({ command, name, match, ...(availability.blocked === undefined ? {} : { blocked: availability.blocked }) });
@@ -98,16 +113,31 @@ export function useComposerCommands({ text, caret, enabled, contextFor, t }: Opt
     if (query !== "") items = items.sort((left, right) => left.match.rank - right.match.rank);
   }
 
+  // A whole name that more than one command answers to (the client's own and a
+  // bot's, or two bots') runs nothing by itself: nothing is selected until the
+  // member moves to the one they mean, so Enter and Tab have nothing to take.
+  const sameName =
+    query !== "" &&
+    items.filter((item) => namesCommand(query, { name: item.name, alias: item.command.alias })).length > 1
+      ? query
+      : null;
+
   const key = `${mode ?? ""}:${query}`;
   const firstReady = Math.max(0, items.findIndex((item) => item.blocked === undefined));
-  const selectedIndex =
-    selection.key === key ? Math.min(selection.index, Math.max(0, items.length - 1)) : firstReady;
+  const moved = selection.key === key;
+  const selectedIndex = moved
+    ? Math.min(selection.index, Math.max(0, items.length - 1))
+    : sameName !== null
+      ? -1
+      : firstReady;
   const open = mode !== null && items.length > 0;
 
   return {
     mode,
     open,
     items,
+    /** The typed name, while more than one command answers to it as a whole. */
+    sameName,
     /** Unfiltered, the list is drawn in its groups; filtered, best match first. */
     grouped: query === "",
     query,
@@ -131,15 +161,24 @@ export function useComposerCommands({ text, caret, enabled, contextFor, t }: Opt
     },
     step(direction: 1 | -1) {
       if (items.length === 0) return;
-      setSelection({ key, index: (selectedIndex + direction + items.length) % items.length });
+      // From no selection a step goes to the first or the last.
+      const next = selectedIndex < 0 ? (direction === 1 ? 0 : items.length - 1) : selectedIndex + direction;
+      setSelection({ key, index: (next + items.length) % items.length });
     },
     select(index: number) {
       setSelection({ key, index });
     },
     /** Puts the command in the field to be given its arguments; `from` is the draft it leaves. */
-    begin(command: ComposerCommand, name: string, from: CommandBase, how: ActiveCommand["from"]) {
+    begin(
+      command: ComposerCommand,
+      name: string,
+      from: CommandBase,
+      how: ActiveCommand["from"],
+      /** What the fields start with: a command put back after it ended without an answer. */
+      values: Readonly<Record<string, string>> = {},
+    ) {
       setPlus(null);
-      setActive({ command, name, from: how, base: from, text: {}, people: {}, current: 0 });
+      setActive({ command, name, from: how, base: from, text: values, people: {}, current: 0 });
     },
     setArgument(id: string, value: string) {
       setActive((current) =>

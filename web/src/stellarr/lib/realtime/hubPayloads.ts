@@ -12,6 +12,7 @@ import {
   parseEpochCreated,
   parseKeysChanged,
 } from "@/lib/api/encryptionParsers";
+import { BOT_COMMAND_EVENTS, parseCommandFinished, parseCommandsChanged } from "@/lib/api/calls/botCommands";
 import { EVENT_EVENTS, parseEventChanged, parseEventSignupChanged } from "@/lib/api/calls/events";
 import { parsePollUpdated, parsePollVoteChanged, POLL_EVENTS } from "@/lib/api/calls/polls";
 import {
@@ -321,6 +322,8 @@ export const HUB_DECODERS: { [E in RealtimeEventName]: HubDecoder<E> } = {
   [SCHEDULED_EVENTS.removed]: parseScheduledRemoved,
   [POLL_EVENTS.updated]: parsePollUpdated,
   [POLL_EVENTS.voteChanged]: parsePollVoteChanged,
+  [BOT_COMMAND_EVENTS.changed]: parseCommandsChanged,
+  [BOT_COMMAND_EVENTS.finished]: parseCommandFinished,
   [EVENT_EVENTS.changed]: parseEventChanged,
   [EVENT_EVENTS.signup]: parseEventSignupChanged,
   [RTC_HUB.events.participants]: decodeVoiceParticipants,
