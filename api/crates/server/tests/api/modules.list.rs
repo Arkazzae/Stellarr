@@ -7,6 +7,7 @@ mod bots_cockpit;
 mod bots_dispatch;
 mod bots_endings;
 mod bots_replies;
+mod bots_sdk;
 mod bots_installations;
 mod bots_gateway;
 mod channels;
