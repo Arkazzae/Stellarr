@@ -366,6 +366,50 @@ async fn a_webhook_s_idempotency_key_goes_once_its_five_minutes_are_over() {
     assert_eq!(left, ["inside", "just-made"]);
 }
 
+#[tokio::test]
+async fn a_bots_interaction_goes_once_it_has_ended_and_its_receipt_window_is_over_and_a_pending_one_never()
+ {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    let server = Id::random();
+    connection
+        .execute(
+            "INSERT INTO \"Servers\" (\"Id\", \"Name\", \"CreatedAt\", \"SoundboardEveryoneCanPlay\", \"SoundboardRateLimited\")
+             VALUES (?1, 'S', ?2, 1, 0)",
+            params![server, now()],
+        )
+        .unwrap();
+    // State 0 is pending, 1 answered, 3 timeout. The window of the receipt is
+    // five minutes and fifteen seconds past the end.
+    for (request, state, ended) in [
+        ("answered-over", 1, Some(ago(316))),
+        ("answered-inside", 1, Some(ago(314))),
+        ("timeout-over", 3, Some(ago(DAY))),
+        ("pending-old", 0, None),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO \"BotInteractions\" (\"Id\", \"ServerId\", \"InstallationId\", \"AppId\", \"ChannelId\", \"InvokerId\",
+                     \"RequestId\", \"Command\", \"ArgumentsDigest\", \"State\", \"ExpiresAt\", \"CreatedAt\", \"EndedAt\", \"JournalSeq\")
+                 VALUES (?1, ?2, ?1, ?1, ?1, ?1, ?3, 'rzut', 'D', ?4, ?5, ?5, ?6, 0)",
+                params![Id::random(), server, request, state, ago(DAY * 2), ended],
+            )
+            .unwrap();
+    }
+
+    place.run().await;
+
+    let mut left: Vec<String> = connection
+        .prepare("SELECT \"RequestId\" FROM \"BotInteractions\"")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    left.sort();
+    assert_eq!(left, ["answered-inside", "pending-old"]);
+}
+
 fn add_user(connection: &Connection) -> Id {
     let id = Id::random();
     connection
