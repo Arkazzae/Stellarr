@@ -18,6 +18,7 @@ export type * from "./notificationDelivery";
 export type * from "./notifications";
 export type * from "./presence";
 export * from "./events";
+export type * from "./integrations";
 export * from "./polls";
 export * from "./scheduled";
 export type * from "./security";
@@ -37,6 +38,7 @@ import type { NotificationDeliveryPort } from "./notificationDelivery";
 import type { NotificationPort } from "./notifications";
 import type { ConnectionPort, PresencePort } from "./presence";
 import type { EventsPort } from "./events";
+import type { IntegrationsPort } from "./integrations";
 import type { PollsPort } from "./polls";
 import type { ScheduledPort } from "./scheduled";
 import type { AccountSecurityPort } from "./security";
@@ -67,6 +69,8 @@ export interface Ports {
   scheduled: ScheduledPort;
   polls: PollsPort;
   events: EventsPort;
+  /** The cards of the webhooks and bots that write messages. */
+  integrations: IntegrationsPort;
   voiceSettings: VoiceSettingsPort;
   /**
    * Created per session rather than per app: voice needs the signed-in user

@@ -7,9 +7,11 @@ import { Avatar } from "@/components/primitives/Avatar";
 import { useConfirm } from "@/components/primitives/ConfirmDialog";
 import { ContextMenu, useContextMenu } from "@/components/primitives/ContextMenu";
 import { identityVars } from "@/design/identity";
+import type { Translator } from "@/i18n";
 import { formatFull } from "@/lib/format/format";
 import type {
   CustomEmoji,
+  MessageIntegration,
   MessageReference,
   Poll,
   Reaction,
@@ -42,6 +44,13 @@ export interface MessageBodyVM {
   poll?: Poll;
   /** The event this message announces, as it was when the message was read. */
   event?: ServerEvent;
+  /**
+   * A webhook or a bot wrote it. Per message and not per block, because the
+   * rules for acting on it are the message's own, and `own` is the block's.
+   */
+  integration?: MessageIntegration;
+  /** You gave the command this bot reply answers, which makes the reply yours to delete. */
+  invokedByYou?: true;
 }
 
 /**
@@ -72,6 +81,12 @@ export interface MessageGroupVM {
    * the session, and it may not have it.
    */
   own?: boolean;
+  /**
+   * A webhook or a bot wrote the block: it is labelled, a bot's reply names who
+   * invoked which command, and its name opens a card of the integration. A
+   * block is never mixed, and a bot's reply is always a block of its own.
+   */
+  integration?: MessageIntegration;
   /** ISO 8601, of the first message in the block. */
   timestamp: string;
   /**
@@ -191,6 +206,30 @@ function ReplyLine({
   );
 }
 
+/**
+ * Above a bot's reply: who gave the command and which one. The arguments are
+ * not stored, so there are none to show. Without a member (the account is
+ * gone) it names the command alone; without a command it says nothing.
+ */
+function IntegrationUsedLine({
+  integration,
+  t,
+}: {
+  integration: MessageIntegration;
+  t: Translator;
+}) {
+  const { command, invoker } = integration;
+  if (command === null) return null;
+  const typed = `/${command}`;
+  return (
+    <div className="msg-used">
+      {invoker === null
+        ? t("integration.usedCommandUnknownMember", { command: typed })
+        : t("integration.usedCommand", { name: invoker.displayName, command: typed })}
+    </div>
+  );
+}
+
 export function MessageGroup({
   authorId,
   authorName,
@@ -198,6 +237,7 @@ export function MessageGroup({
   eagerAvatar,
   system = false,
   own = false,
+  integration,
   timestamp,
   bodies,
   replyTo,
@@ -279,6 +319,8 @@ export function MessageGroup({
             pointed: menuTarget.pointed,
             own,
             fixed: menuBody.poll !== undefined,
+            marked: menuBody.integration !== undefined,
+            invokedByYou: menuBody.invokedByYou === true,
             canModerate,
             developerMode,
             onAction: onAction && ((action) => onAction(menuBody.id, action)),
@@ -308,6 +350,9 @@ export function MessageGroup({
         onOpen={openAuthor}
       />
       <div className="g-main">
+        {integration?.kind === "bot" ? (
+          <IntegrationUsedLine integration={integration} t={t} />
+        ) : null}
         <div className="msg-head">
           {openAuthor === undefined ? (
             <b
@@ -328,6 +373,9 @@ export function MessageGroup({
             </button>
           )}
           {bodies[0]?.event === undefined ? null : <span className="msg-tag">{t("event.tag")}</span>}
+          {integration === undefined ? null : (
+            <span className="msg-tag">{t(`integration.tag.${integration.kind}`)}</span>
+          )}
           <time dateTime={timestamp}>{formatFull(timestamp, locale)}</time>
         </div>
         {bodies.map((body) => {
@@ -357,6 +405,8 @@ export function MessageGroup({
                 // moderating one would delete the record of what the server did.
                 own: own && !system,
                 fixed: body.poll !== undefined,
+                marked: body.integration !== undefined,
+                invokedByYou: body.invokedByYou === true,
                 canModerate: canModerate && !system,
                 pinned: body.pinned,
                 t,

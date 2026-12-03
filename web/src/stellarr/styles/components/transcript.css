@@ -182,6 +182,9 @@
   .msg-translation-toggle:hover{background:var(--surface-overlay);color:var(--text-muted)}
   .msg-translation-toggle:active{background:var(--surface-field)}
   .msg-translation-error{color:var(--danger-text)}
+  /* Who gave the command a bot answered: one quiet line over the reply, in the
+     words of the reply line above a block rather than part of the message. */
+  .msg-used{font-size:var(--text-13);color:var(--text-faint);overflow-wrap:anywhere}
   .msg-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
   .msg-head b{font-size:var(--text-15);font-weight:600}
   .msg-head time{font-size:var(--text-12);color:var(--text-faint);font-variant-numeric:tabular-nums}

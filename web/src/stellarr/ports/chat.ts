@@ -34,6 +34,7 @@ export type {
   MessageId,
   MessageIndexKind,
   MessageIndexPage,
+  MessageIntegration,
   MessageReaction,
   MessageReference,
   MessageSyncChange,

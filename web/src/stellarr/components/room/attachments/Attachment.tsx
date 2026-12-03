@@ -28,7 +28,12 @@ export function Attachment({ part, callbacks = {}, priority = false, translation
   switch (part.kind) {
     case "text":
       return (
-        <TranslatedTextAttachment nodes={part.nodes} priority={priority} translation={translation} />
+        <TranslatedTextAttachment
+          nodes={part.nodes}
+          priority={priority}
+          translation={translation}
+          marked={part.marked === true}
+        />
       );
     case "image":
     case "gallery":

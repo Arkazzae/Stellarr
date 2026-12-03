@@ -234,7 +234,10 @@ export function toParts(message: Message, options: ToPartsOptions = {}): Message
   const content = message.content.trim();
   const parts: MessagePart[] = [];
 
-  const giphyId = giphyIdFromUrl(content);
+  // A webhook or a bot wrote it, not a member: what it says never makes a
+  // reader's client contact a third party, so its GIPHY link stays a link.
+  const marked = message.integration != null;
+  const giphyId = marked ? null : giphyIdFromUrl(content);
   if (giphyId !== null) {
     // GIPHY's terms prohibit proxying or storing its media. The message keeps
     // the canonical page link, so every reader resolves the current rendition
@@ -248,7 +251,12 @@ export function toParts(message: Message, options: ToPartsOptions = {}): Message
     // A group's word is a pill only where the server stamped the message: the
     // stamp is a field of the message, so a presenter that caches parts by
     // the message object parses again when an edit takes it away.
-    const inline = { emoji: options.emoji, mentions: options.mentions, groups: stampedGroups(message) };
+    const inline = {
+      emoji: options.emoji,
+      mentions: options.mentions,
+      groups: stampedGroups(message),
+      ...(marked ? { marked } : {}),
+    };
     parts.push(
       ...bodyParts(content, inline, new Set(previews.map((preview) => preview.url))),
       ...previews.map((preview) => preview.part),

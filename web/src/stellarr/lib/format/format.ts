@@ -234,6 +234,18 @@ export interface TranscriptSection {
  */
 const standsAlone = (message: Message) => message.line !== undefined || message.sealed !== undefined;
 
+/**
+ * A bot's reply is headed by the line that names who invoked which command, so
+ * a block holds only one such reply: two replies of one author row can answer
+ * different members or different commands, and each keeps its own line. A
+ * webhook's posts have nothing to name and group as a member's do, but never
+ * with a message of another kind.
+ */
+function joinsOnMarker(last: Message, message: Message): boolean {
+  const kind = message.integration?.kind;
+  return kind !== "bot" && last.integration?.kind === message.integration?.kind;
+}
+
 /** Splits a flat message list into day sections and author groups. */
 export function buildTranscript(
   messages: Message[],
@@ -279,7 +291,8 @@ export function buildTranscript(
       !message.replyTo &&
       last !== undefined &&
       !standsAlone(last) &&
-      !standsAlone(message);
+      !standsAlone(message) &&
+      joinsOnMarker(last, message);
 
     if (joinsGroup) {
       group.messages.push(message);

@@ -25,6 +25,10 @@ interface Viewer {
   canModerate: boolean;
   /** Nobody may rewrite it, as a poll's message. */
   fixed: boolean;
+  /** A webhook or a bot wrote it: nobody edits it, and no member's own-message rights apply. */
+  marked: boolean;
+  /** You gave the command this bot's reply answers. */
+  invokedByYou: boolean;
 }
 
 interface ActionSpec {
@@ -52,7 +56,7 @@ const ACTIONS: readonly ActionSpec[] = [
     label: "message.action.edit",
     // Only your own. Rewriting somebody else's message leaves their name over
     // words they never wrote, which no amount of moderator is a reason for.
-    allowedFor: ({ own, fixed }) => own && !fixed,
+    allowedFor: ({ own, fixed, marked }) => own && !fixed && !marked,
   },
   {
     action: "pin",
@@ -69,7 +73,10 @@ const ACTIONS: readonly ActionSpec[] = [
     action: "delete",
     icon: "trash",
     label: "message.action.delete",
-    allowedFor: ({ own, canModerate }) => own || canModerate,
+    // A webhook's post or a bot's reply is nobody's own: a moderator removes
+    // it, and so does the member whose command a bot answered.
+    allowedFor: ({ own, canModerate, marked, invokedByYou }) =>
+      marked ? canModerate || invokedByYou : own || canModerate,
     danger: true,
   },
 ];
@@ -95,6 +102,10 @@ export interface MessageToolbarProps {
   own?: boolean;
   /** Not to be rewritten even by its author: a poll goes out as it is. */
   fixed?: boolean;
+  /** A webhook or a bot wrote it: never edited, deleted only by a moderator or the invoker. */
+  marked?: boolean;
+  /** You gave the command this bot's reply answers: yours to delete. */
+  invokedByYou?: boolean;
   /** You may moderate this channel, which is a licence to delete, not to edit. */
   canModerate?: boolean;
   /** Already pinned: the same control unpins it, and says so. */
@@ -253,6 +264,8 @@ export function MessageToolbar({
   canAddReactions = true,
   own = false,
   fixed = false,
+  marked = false,
+  invokedByYou = false,
   canModerate = false,
   pinned = false,
   t = translateForDocument,
@@ -269,7 +282,7 @@ export function MessageToolbar({
   // Pressed rather than tabbed to, which has no direction.
   const pressing = useRef(false);
 
-  const viewer: Viewer = { own, canModerate, fixed };
+  const viewer: Viewer = { own, canModerate, fixed, marked, invokedByYou };
   const actions = ACTIONS.filter((spec) => spec.allowedFor?.(viewer) ?? true);
 
   // One button in both directions: the label follows the message rather than a

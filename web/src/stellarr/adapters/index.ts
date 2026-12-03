@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/client";
 import { encryptionCalls, type EncryptionApiClient } from "@/lib/api/calls/encryption";
 import { eventCalls, type EventApiClient } from "@/lib/api/calls/events";
+import { integrationCalls, type IntegrationApiClient } from "@/lib/api/calls/integrations";
 import { pollCalls, type PollApiClient } from "@/lib/api/calls/polls";
 import { scheduledCalls, type ScheduledApiClient } from "@/lib/api/calls/scheduled";
 import { isUnauthorized } from "@/lib/api/errors";
@@ -38,6 +39,7 @@ import { createNotificationAdapter } from "./notifications";
 import { createConnectionAdapter, createPresenceAdapter } from "./presence";
 import { ChannelReadStore } from "./readState";
 import { createEventsAdapter } from "./events";
+import { createIntegrationsAdapter } from "./integrations";
 import { createPollsAdapter } from "./polls";
 import { createScheduledAdapter } from "./scheduled";
 import { createSoundboardAdapter } from "./soundboard";
@@ -70,6 +72,8 @@ export interface RuntimeOptions {
   scheduled?: ScheduledApiClient;
   /** The poll routes; same-origin HTTP by default. */
   polls?: PollApiClient;
+  /** The card routes of webhooks and bots; same-origin HTTP by default. */
+  integrations?: IntegrationApiClient;
   /** The event routes; same-origin HTTP by default. */
   events?: EventApiClient;
 }
@@ -245,6 +249,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   const typing = createTypingAdapter(realtime);
   const scheduled = createScheduledAdapter(options.scheduled ?? scheduledCalls(), realtime);
   const polls = createPollsAdapter(options.polls ?? pollCalls(), realtime);
+  const integrations = createIntegrationsAdapter(options.integrations ?? integrationCalls());
   const events = createEventsAdapter(options.events ?? eventCalls(), realtime);
   const chat = createChatAdapter(api, realtime, reactionStore, readStore);
   const admin = createServerAdminAdapter(
@@ -367,6 +372,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     soundboard,
     scheduled,
     polls,
+    integrations,
     events,
     voiceSettings: createVoiceSettingsAdapter(voiceSettingsStore),
     createVoice,

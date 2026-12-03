@@ -33,6 +33,7 @@ import { DmRailContainer } from "./DmRailContainer";
 import { EncryptionDialogsContainer } from "./EncryptionDialogsContainer";
 import { FriendsRoomContainer } from "./FriendsRoomContainer";
 import { IncomingCallContainer } from "./IncomingCallContainer";
+import { IntegrationCardContainer } from "./IntegrationCardContainer";
 import { MiniProfileContainer } from "./MiniProfileContainer";
 import { ModalsContainer } from "./ModalsContainer";
 import { RailContainer } from "./RailContainer";
@@ -187,6 +188,7 @@ function Shell({ entry, onEntryHandled }: LaunchProps) {
           settings on the account. */}
       <ClientSettingsSync />
       <MiniProfileContainer />
+      <IntegrationCardContainer />
       <IncomingCallContainer />
     </>
   );

@@ -32,8 +32,18 @@ export interface PersonVM {
  * Raised by any control that names a person: a roster row, an avatar in the
  * transcript, a friend. The mini profile hangs off the clicked element, so the
  * element travels with the id.
+ *
+ * `integration` is set by the transcript when the name is a webhook's or a
+ * bot's, which is not a person: the card that opens is the integration's, and
+ * the name and kind the message showed are what it says until it has heard more.
  */
-export type OpenProfile = (userId: string, anchor: HTMLElement) => void;
+export type OpenProfile = (userId: string, anchor: HTMLElement, integration?: OpenedIntegration) => void;
+
+/** What a message already says of the webhook or bot whose name was pressed. */
+export interface OpenedIntegration {
+  kind: "webhook" | "bot";
+  name: string;
+}
 
 /** Where someone stands in relation to you; decides what the card offers. */
 export type ProfileRelation =

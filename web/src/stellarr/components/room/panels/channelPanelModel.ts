@@ -59,6 +59,8 @@ export interface PinnedMessageVM {
   id: string;
   authorId: string;
   authorName: string;
+  /** Set when a webhook or a bot wrote it, which the row labels beside the name. */
+  integration?: "webhook" | "bot";
   /** One line of it, or a phrase naming what it carries when it has no words. */
   preview: string;
   /** ISO 8601, when it was said. */

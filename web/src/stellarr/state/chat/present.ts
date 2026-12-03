@@ -75,6 +75,8 @@ type BodyVM = GroupVM["bodies"][number];
 type PartsVM = BodyVM["parts"];
 
 interface CachedBody {
+  /** Whose reader this was made for: the invoker's right to delete follows it. */
+  selfId: string | undefined;
   /** The parsing inputs these parts were made from. */
   emoji: ReadonlyMap<string, string>;
   mentions: ReadonlyMap<string, MentionTarget>;
@@ -145,7 +147,7 @@ function presentBody(
   context: PresentationContext,
   cache: TranscriptCache | undefined,
 ): BodyVM {
-  const { customEmoji, mentions, extFallback, pinnedIds, reactionsOf } = context;
+  const { customEmoji, mentions, extFallback, pinnedIds, reactionsOf, selfId } = context;
   const previous = cache?.bodies.get(message);
   const sameParsing =
     previous !== undefined &&
@@ -166,14 +168,25 @@ function presentBody(
     previous !== undefined &&
     sameParsing &&
     previous.pinned === pinned &&
+    // Only a bot's reply says anything about who is reading it.
+    (previous.selfId === selfId || message.integration?.kind !== "bot") &&
     sameReactions(previous.reactions, reactions)
   ) {
     return previous.body;
   }
 
+  // Marked messages are the exception to "own is per block": the reader may
+  // delete a bot's reply to a command they gave, which is the message's own
+  // fact. The same account that is named by the marker is never the author.
+  const integration = message.integration ?? undefined;
+  const invokedByYou =
+    integration?.kind === "bot" && selfId !== undefined && integration.invoker?.id === selfId;
+
   const body: BodyVM = {
     id: message.id,
     parts,
+    ...(integration === undefined ? {} : { integration }),
+    ...(invokedByYou ? { invokedByYou: true as const } : {}),
     ...(message.decrypted === true ? { encrypted: true } : {}),
     ...(pinned ? { pinned: true } : {}),
     ...(reactions.length > 0 ? { reactions } : {}),
@@ -181,6 +194,7 @@ function presentBody(
     ...(message.event === undefined ? {} : { event: message.event }),
   };
   cache?.bodies.set(message, {
+    selfId,
     emoji: customEmoji,
     mentions,
     extFallback,
@@ -217,6 +231,8 @@ function presentGroup(
     authorId: group.authorId,
     authorName: system ? server.name : group.authorName,
     ...(selfId !== undefined && group.authorId === selfId ? { own: true } : {}),
+    // A block is one kind of author: the head message says which.
+    ...(head?.integration == null ? {} : { integration: head.integration }),
     ...(face === undefined ? {} : { authorAvatarUrl: face }),
     ...(system ? { system: true } : {}),
     timestamp: group.startedAt,
@@ -342,6 +358,7 @@ export function pinnedRows(
       id: message.id,
       authorId: message.author.id,
       authorName: system ? serverName : authorName,
+      ...(message.integration == null ? {} : { integration: message.integration.kind }),
       preview,
       timestamp: message.createdAt,
       pinnedAt: message.pinnedAt,

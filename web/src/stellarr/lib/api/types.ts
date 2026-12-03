@@ -341,6 +341,19 @@ export interface MessageAuthor {
   displayName: string;
 }
 
+/**
+ * What marks a message that no member wrote: a webhook's post or a bot's
+ * reply. The server stores it and a member cannot set it, so the label, the
+ * rules for mentions and links and the actions on the message follow it.
+ */
+export interface MessageIntegration {
+  kind: "webhook" | "bot";
+  /** The member who invoked the command a bot replied to; null for a webhook or an account that is gone. */
+  invoker: { id: UserId; displayName: string } | null;
+  /** The command a bot replied to, without the slash. */
+  command: string | null;
+}
+
 export type EmbedKind = "link" | "video";
 
 /**
@@ -401,6 +414,13 @@ export interface Message {
   mentionsEveryone?: true;
   /** The same for `@here` or `@obecni`: those who were online. */
   mentionsHere?: true;
+  /**
+   * Set when a webhook or a bot wrote the message. The parser always sets it:
+   * null for a member's message, and for a server that does not send it. It
+   * may be absent on a message made elsewhere in the client, which reads the
+   * same as null.
+   */
+  integration?: MessageIntegration | null;
   /**
    * Direct messages only: the end-to-end encrypted body, with `content` empty.
    * The friends adapter decrypts it and takes this field off, so nothing above

@@ -118,7 +118,13 @@ function segments(content: string): BodySegment[] {
 /** Splits a body into its prose and its fenced blocks, in order. */
 function textAndCodeParts(content: string, options: ParseInlineOptions): MessagePart[] {
   return segments(content).map((segment): MessagePart => {
-    if (segment.kind === "prose") return { kind: "text", nodes: parseInline(segment.text, options) };
+    if (segment.kind === "prose") {
+      return {
+        kind: "text",
+        nodes: parseInline(segment.text, options),
+        ...(options.marked === true ? { marked: true as const } : {}),
+      };
+    }
     const authored = segment.fence.info.trim();
     const { source } = segment.fence;
     const language = resolveCodeLanguage(authored, source);
@@ -207,7 +213,7 @@ function withoutPreviewedLinks(parts: MessagePart[], previewed: ReadonlySet<stri
   return parts.flatMap((part): MessagePart[] => {
     if (part.kind !== "text") return [part];
     const nodes = withoutLinks(part.nodes, previewed);
-    return nodes.length === 0 ? [] : [{ kind: "text", nodes }];
+    return nodes.length === 0 ? [] : [{ ...part, nodes }];
   });
 }
 
