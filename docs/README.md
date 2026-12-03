@@ -28,6 +28,7 @@ Day-to-day server management, security policies, backups, and external integrati
 | [Servers, channels, and features](admin/servers-and-features.md) | Channels, threads, polls, 4K60 streams, soundboards, activities, PWA features, roles/permissions, private channels, 1:1 E2EE, and [Discord imports](admin/servers-and-features.md#import-from-discord) |
 | [Stellarr Cockpit](admin/cockpit.md) | `/cockpit` operator panel: users, servers, activities, runtime metrics, logs, backups, integrations, and settings |
 | [Operator CLI](admin/cli.md) | `stellarr` commands for health checks, DB settings, sealed secrets, session revocation, MFA recovery, and staged restores |
+| [Incoming webhooks](admin/webhooks.md) | Posting text to a channel with one HTTPS request: the Cockpit switch, creating and rotating URLs, request and response reference, Discord compatibility, rate limits, and keeping URLs secret |
 | [Account security](admin/account-security.md) | Passkeys, TOTP, email codes, OIDC linking and passwordless sign-ups, instance MFA policies, and recovery flows |
 | [Automatic backups](admin/backups.md) | Scheduled full `.zip` archives, archive structure, staged startup restores, and post-restore token cleanup |
 | [Cloudflare R2 offsite backups](admin/cloudflare-r2.md) | Direct S3 multipart streaming, the Backup Relay Worker, SHA-256 verification, and retention rules |

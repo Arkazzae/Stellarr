@@ -87,6 +87,8 @@ Before swapping the restored database into place, `auth::restore::end_what_a_cop
 | Unused email 2FA codes, password-reset links, email-change links, and CLI recovery credentials | Sealed TOTP seeds (advanced to the restore timestamp to block code replay) and unused recovery codes |
 | Open sign-in challenges, passkey ceremonies, desktop handoffs, and pending OIDC cookies | Client-encrypted E2EE key backups (`ProtectedAccountKeyBackups`, separate recovery key required), sealed Cockpit secrets (`keys/master.key` included in `keys/`), and host `instance-id` |
 
+A restore also brings back the [incoming webhooks](webhooks.md) the copy contains, including ones deleted or rotated since it was taken. For that reason the same step turns incoming webhooks off until the instance owner turns them on again in **Cockpit → Integrations**. Before you do, tell server owners to rotate the URLs of any webhook that may have leaked.
+
 *(Restoring a database without its matching `keys/master.key` leaves sealed secrets and TOTP seeds unreadable until cleared via `stellarr secrets clear` and re-enrolled.)*
 
 ### Safeguards and edge cases
