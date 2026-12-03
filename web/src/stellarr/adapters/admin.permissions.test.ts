@@ -53,6 +53,8 @@ describe("server admin adapter permissions", () => {
       soundboard: true,
       channels: false,
     });
+    expect(supported("manageServer").webhooks).toBe(true);
+    expect(supported("manageChannels").webhooks).toBe(false);
     expect(supported("manageChannels")).toMatchObject({ channels: true, sections: true });
     expect(supported("manageRoles").roles).toBe(true);
     expect(supported("manageMembers").members).toBe(true);

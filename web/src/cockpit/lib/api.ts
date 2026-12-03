@@ -322,7 +322,7 @@ export interface CockpitSecret {
 }
 
 /** An integration switch the operator flipped; one left out stays as stored. */
-export type CockpitIntegrationSwitches = Partial<Pick<CockpitSettings, "resendEnabled" | "giphyEnabled">>;
+export type CockpitIntegrationSwitches = Partial<Pick<CockpitSettings, "resendEnabled" | "giphyEnabled" | "incomingWebhooksEnabled">>;
 
 /** A sign-in provider configured in the environment, and the owner's switch for it. */
 export interface CockpitIdentityProvider {
@@ -377,6 +377,8 @@ export interface CockpitSettings {
   /** Whether the web client offers GIFs: switched on and with a key. */
   giphyEnabled: boolean;
   giphyKeyConfigured: boolean;
+  /** Whether server owners may make webhooks and whether they deliver. Off on a new instance. */
+  incomingWebhooksEnabled: boolean;
   pushReady?: boolean;
   inviteMailEnabled: boolean;
   recoveryMailEnabled: boolean;

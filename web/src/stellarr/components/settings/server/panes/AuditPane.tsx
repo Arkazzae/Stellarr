@@ -15,9 +15,9 @@ import { useLanguage } from "@/state/hooks";
 /** How many entries the server sends at a time. */
 export const AUDIT_PAGE = 50;
 
-type Kind = "server" | "channels" | "roles" | "members" | "moderation" | "invites" | "emoji" | "soundboard" | "operator";
+type Kind = "server" | "channels" | "roles" | "members" | "moderation" | "invites" | "emoji" | "soundboard" | "integrations" | "operator";
 
-const KINDS: readonly Kind[] = ["server", "channels", "roles", "members", "moderation", "invites", "emoji", "soundboard", "operator"];
+const KINDS: readonly Kind[] = ["server", "channels", "roles", "members", "moderation", "invites", "emoji", "soundboard", "integrations", "operator"];
 
 /** Which filter an action falls under; an entry without one (an older line) falls under none. */
 function kindOf(action: string | undefined): Kind | null {
@@ -30,6 +30,7 @@ function kindOf(action: string | undefined): Kind | null {
   if (action.startsWith("invite.")) return "invites";
   if (action.startsWith("emoji.")) return "emoji";
   if (action.startsWith("sound")) return "soundboard";
+  if (action.startsWith("webhook.")) return "integrations";
   if (action.startsWith("server.")) return "server";
   return null;
 }
@@ -72,6 +73,10 @@ function sentenceKey(entry: AuditEntry): MessageKey | null {
     case "sound.update": return "srv.audit.a.sound.update";
     case "sound.delete": return "srv.audit.a.sound.delete";
     case "soundboard.settings": return "srv.audit.a.soundboard.settings";
+    case "webhook.create": return "srv.audit.a.webhook.create";
+    case "webhook.update": return "srv.audit.a.webhook.update";
+    case "webhook.rotate": return "srv.audit.a.webhook.rotate";
+    case "webhook.delete": return "srv.audit.a.webhook.delete";
     default: return null;
   }
 }

@@ -25,6 +25,7 @@ export type * from "./security";
 export type * from "./session";
 export type * from "./soundboard";
 export * from "./voice";
+export * from "./webhooks";
 
 import type { Translator } from "@/i18n";
 
@@ -45,6 +46,7 @@ import type { AccountSecurityPort } from "./security";
 import type { SessionPort } from "./session";
 import type { SoundboardPort } from "./soundboard";
 import type { VoicePort, VoiceSettingsPort } from "./voice";
+import type { WebhooksPort } from "./webhooks";
 
 /** Everything the app is wired with, assembled once in `@/adapters`. */
 export interface Ports {
@@ -71,6 +73,8 @@ export interface Ports {
   events: EventsPort;
   /** The cards of the webhooks and bots that write messages. */
   integrations: IntegrationsPort;
+  /** The server owner's incoming webhooks. */
+  webhooks: WebhooksPort;
   voiceSettings: VoiceSettingsPort;
   /**
    * Created per session rather than per app: voice needs the signed-in user

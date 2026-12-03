@@ -15,6 +15,7 @@ import { OverviewPane, type OverviewPaneProps } from "@/components/settings/serv
 import { RolesPane, type RolesPaneProps } from "@/components/settings/server/panes/RolesPane";
 import { ServerMark } from "@/components/settings/server/panes/ServerMark";
 import { SoundboardPane, type SoundboardPaneProps } from "@/components/settings/server/panes/SoundboardPane";
+import { WebhooksPane, type WebhooksPaneProps } from "@/components/settings/server/panes/WebhooksPane";
 import { deleteServer, serverSubject } from "@/components/confirmations";
 import type { MessageKey } from "@/i18n";
 import { useLanguage } from "@/state/hooks";
@@ -29,7 +30,8 @@ export type SettingsPaneKey =
   | "role"
   | "zapr"
   | "bany"
-  | "audyt";
+  | "audyt"
+  | "webhooks";
 
 interface NavItem {
   label: MessageKey;
@@ -49,15 +51,17 @@ const ITEMS: Record<SettingsPaneKey, NavItem> = {
   zapr: { label: "srv.nav.invites", icon: "link", detail: "srv.detail.invites" },
   bany: { label: "srv.nav.bans", icon: "ban", detail: "srv.detail.bans" },
   audyt: { label: "srv.nav.audit", icon: "clipboard", detail: "srv.detail.audit" },
+  webhooks: { label: "srv.nav.webhooks", icon: "plug", detail: "srv.detail.webhooks" },
 };
 
 /**
- * Two groups, as user settings have: what the server is, then who is on it
- * and what they may do.
+ * What the server is, who is on it and what they may do, then what connects
+ * to it. A group with no pane to show is left out.
  */
 const GROUPS: readonly { caption: MessageKey; panes: readonly SettingsPaneKey[] }[] = [
   { caption: "srv.group.server", panes: ["prz", "kan", "emoji", "board"] },
   { caption: "srv.group.people", panes: ["ludzie", "role", "zapr", "bany", "audyt"] },
+  { caption: "srv.group.integrations", panes: ["webhooks"] },
 ];
 
 export interface ServerSettingsProps {
@@ -79,6 +83,8 @@ export interface ServerSettingsProps {
   soundboard: SoundboardPaneProps;
   audit: AuditPaneProps;
   bans: BansPaneProps;
+  /** The webhooks pane; given to the owner only, and without it the pane is not offered. */
+  webhooks?: WebhooksPaneProps;
   /**
    * Deletes the server; given to the owner only. It sits alone at the bottom
    * of the navigation, the way Log out does in user settings.
@@ -127,11 +133,13 @@ function SettingsLayout({
   soundboard,
   audit,
   bans,
+  webhooks,
   onDeleteServer,
 }: LayoutProps) {
   const { locale, t } = useLanguage();
   const prompt = usePrompt();
-  const [active, setActive] = useState<SettingsPaneKey>(initialPane);
+  const offered = (key: SettingsPaneKey) => key !== "webhooks" || webhooks !== undefined;
+  const [active, setActive] = useState<SettingsPaneKey>(offered(initialPane) ? initialPane : "prz");
   const current = ITEMS[active];
 
   /**
@@ -158,13 +166,17 @@ function SettingsLayout({
         return <BansPane {...bans} />;
       case "audyt":
         return <AuditPane {...audit} />;
+      case "webhooks":
+        return webhooks === undefined ? null : <WebhooksPane {...webhooks} />;
     }
   };
 
   const groups = GROUPS.map((group) => ({
     caption: t(group.caption),
-    items: group.panes.map((key) => ({ key, label: t(ITEMS[key].label), icon: ITEMS[key].icon })),
-  }));
+    items: group.panes
+      .filter(offered)
+      .map((key) => ({ key, label: t(ITEMS[key].label), icon: ITEMS[key].icon })),
+  })).filter((group) => group.items.length > 0);
 
   // The card runs the deletion itself, so a refusal is said there and not on
   // the pane behind it.

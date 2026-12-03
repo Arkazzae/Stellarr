@@ -233,6 +233,59 @@ describe("deleting the server", () => {
   });
 });
 
+describe("the Integrations group", () => {
+  const webhooks: NonNullable<ServerSettingsProps["webhooks"]> = {
+    list: { webhooks: [], limit: 20, enabled: true },
+    failed: false,
+    channels: [{ id: "c1", name: "ogólny" }],
+    onShow: vi.fn(),
+    onCreate: vi.fn(),
+    onRename: vi.fn(),
+    onRotate: vi.fn(),
+    onDelete: vi.fn(),
+  };
+
+  it("is not in the navigation of anyone but the owner, who is the one the dialog gives the pane to", () => {
+    render(dialog(props()));
+
+    expect(screen.queryByText("Integracje")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Webhooki" })).toBeNull();
+  });
+
+  it("is a third group after the people, with Webhooks in it, for the owner", () => {
+    render(dialog(props({ webhooks })));
+
+    const nav = screen.getByRole("navigation", { name: "Sekcje ustawień" });
+    expect(Array.from(nav.children, (child) => child.textContent).slice(-3)).toEqual([
+      "Dziennik zdarzeń",
+      "Integracje",
+      "Webhooki",
+    ]);
+  });
+
+  it("opens the pane with its title and detail line, and reads the list once", async () => {
+    const user = userEvent.setup();
+    const onShow = vi.fn();
+    render(dialog(props({ webhooks: { ...webhooks, onShow } })));
+
+    await user.click(screen.getByRole("button", { name: "Webhooki" }));
+
+    expect(screen.getByRole("heading", { level: 2, name: "Webhooki" })).toBeVisible();
+    expect(screen.getByText("Adresy, przez które inna usługa może pisać na kanale")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Webhooki" })).toBeVisible();
+    expect(onShow).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens on the pane it is asked for, and on the overview when the pane is not offered", () => {
+    const { unmount } = render(dialog(props({ webhooks, initialPane: "webhooks" })));
+    expect(screen.getByRole("heading", { level: 2, name: "Webhooki" })).toBeVisible();
+    unmount();
+
+    render(dialog(props({ initialPane: "webhooks" })));
+    expect(screen.getByRole("heading", { level: 2, name: "Przegląd" })).toBeVisible();
+  });
+});
+
 describe("ServerSettings dialog", () => {
   it("renders nothing while closed", () => {
     render(dialog(props({ open: false })));

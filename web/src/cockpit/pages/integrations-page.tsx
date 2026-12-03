@@ -163,6 +163,32 @@ function GiphyCard({ settings, apiKey, saving, onToggle, onSecretChanged }: Card
 }
 
 /**
+ * Incoming webhooks are the server owners' to make; this is the instance's
+ * switch for them. Turning it on is a security change, so the server may ask
+ * for a fresh second step first, and the dialog that offers it is the app's.
+ */
+function WebhooksCard({ settings, saving, onToggle }: Pick<CardProps, "settings" | "saving" | "onToggle">) {
+  return (
+    <Card className="gap-0 py-0">
+      <CardTitleRow icon="link" title={t("integrations.webhooks.title")}>
+        <StateBadge active={settings.incomingWebhooksEnabled} />
+      </CardTitleRow>
+      <div className="space-y-5 px-5 py-5">
+        <p className="text-sm text-muted-foreground">{t("integrations.webhooks.description")}</p>
+        <SwitchRow
+          id="incoming-webhooks-enabled"
+          label={t("integrations.webhooks.toggle")}
+          description={t("integrations.webhooks.toggleDescription")}
+          checked={settings.incomingWebhooksEnabled}
+          disabled={saving}
+          onCheckedChange={onToggle}
+        />
+      </div>
+    </Card>
+  );
+}
+
+/**
  * The sign-in providers come from the environment; whether each may create
  * accounts for people with an invite is the owner's call, here. A switch is a
  * security change, so the server may ask for a fresh second step first.
@@ -315,6 +341,16 @@ export function IntegrationsPage() {
                 )
               }
               onSecretChanged={secretChanged}
+            />
+            <WebhooksCard
+              settings={data}
+              saving={saving}
+              onToggle={(enabled) =>
+                void save(
+                  { incomingWebhooksEnabled: enabled },
+                  enabled ? t("integrations.webhooks.on") : t("integrations.webhooks.off"),
+                )
+              }
             />
             <SignInProvidersCard />
             <CloudflareSettings secrets={secrets.data ?? []} onSecretChanged={secretChanged} />

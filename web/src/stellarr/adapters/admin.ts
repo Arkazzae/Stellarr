@@ -42,6 +42,7 @@ export function createServerAdminAdapter(
         moderation: can("moderateMembers") || manageBans,
         bans: manageBans,
         audit: can("viewAuditLog"),
+        webhooks: manageServer,
       };
     },
 

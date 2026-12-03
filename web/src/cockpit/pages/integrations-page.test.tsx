@@ -61,6 +61,7 @@ const stored: CockpitSettings = {
   mailReady: true,
   giphyEnabled: false,
   giphyKeyConfigured: false,
+  incomingWebhooksEnabled: false,
   inviteMailEnabled: true,
   recoveryMailEnabled: true,
   alertMailEnabled: false,
@@ -295,5 +296,74 @@ describe("IntegrationsPage sign-in providers", () => {
     expect(cockpitApi.setProviderSignUp).toHaveBeenCalledExactlyOnceWith("work", true);
     expect((await screen.findByRole("status")).textContent).toContain("Dostawca Praca zakłada teraz konta");
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("IntegrationsPage incoming webhooks", () => {
+  const webhooksSwitch = () => screen.getByRole("switch", { name: "Zezwalaj na webhooki przychodzące" });
+
+  it("reads the switch from the settings: off on a new instance, on when the owner has allowed them", async () => {
+    const { unmount } = render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+    expect(webhooksSwitch().getAttribute("aria-checked")).toBe("false");
+    unmount();
+
+    settingsMock.mockResolvedValue({ ...stored, incomingWebhooksEnabled: true });
+    render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+    expect(webhooksSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("says under the switch what it allows", async () => {
+    render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+
+    expect(webhooksSwitch().getAttribute("aria-describedby")).toBe("incoming-webhooks-enabled-description");
+    expect(document.getElementById("incoming-webhooks-enabled-description")?.textContent).toContain(
+      "Właściciele serwerów mogą tworzyć adresy, które wysyłają tekst na kanał.",
+    );
+  });
+
+  it("saves the settings with webhooks allowed, and nothing else flipped", async () => {
+    const user = userEvent.setup();
+    updateMock.mockResolvedValue({ ...stored, incomingWebhooksEnabled: true });
+    render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+
+    settingsMock.mockResolvedValue({ ...stored, incomingWebhooksEnabled: true });
+    await user.click(webhooksSwitch());
+
+    expect(updateMock).toHaveBeenCalledExactlyOnceWith(stored, { incomingWebhooksEnabled: true });
+    expect(await screen.findByText("Webhooki przychodzące są teraz dozwolone.")).toBeTruthy();
+    expect(webhooksSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("saves the settings with webhooks forbidden again", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, incomingWebhooksEnabled: true });
+    updateMock.mockResolvedValue(stored);
+    render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+
+    settingsMock.mockResolvedValue(stored);
+    await user.click(webhooksSwitch());
+
+    expect(updateMock).toHaveBeenCalledExactlyOnceWith(
+      { ...stored, incomingWebhooksEnabled: true },
+      { incomingWebhooksEnabled: false },
+    );
+    expect(await screen.findByText("Webhooki przychodzące nie są już dozwolone.")).toBeTruthy();
+  });
+
+  it("leaves the switch where it was when the server refuses, and says why", async () => {
+    const user = userEvent.setup();
+    updateMock.mockRejectedValue(new CockpitApiError(403, "Ta operacja wymaga drugiego kroku.", {}, "fresh-mfa-required"));
+    render(<IntegrationsPage />);
+    await screen.findByText("Webhooki przychodzące");
+
+    await user.click(webhooksSwitch());
+
+    expect(await screen.findByText("Ta operacja wymaga drugiego kroku.")).toBeTruthy();
+    expect(webhooksSwitch().getAttribute("aria-checked")).toBe("false");
   });
 });
