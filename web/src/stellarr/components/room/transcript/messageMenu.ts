@@ -25,6 +25,10 @@ export interface MessageMenuInput {
   own: boolean;
   /** Not to be rewritten even by its author: a poll goes out as it is. */
   fixed?: boolean;
+  /** A webhook or a bot wrote it: never edited, deleted only by a moderator or the invoker. */
+  marked?: boolean;
+  /** You gave the command this bot's reply answers: yours to delete. */
+  invokedByYou?: boolean;
   canModerate: boolean;
   /** Adds "copy identifier", as the preference in the advanced settings promises. */
   developerMode: boolean;
@@ -105,6 +109,7 @@ function imageEntries(
  */
 export function messageMenuEntries(input: MessageMenuInput): MenuEntry[] {
   const { messageId, parts, pinned, own, fixed = false, canModerate, onAction, confirm, t } = input;
+  const { marked = false, invokedByYou = false } = input;
   const entries: MenuEntry[] = [];
 
   if (onAction !== undefined) {
@@ -116,7 +121,7 @@ export function messageMenuEntries(input: MessageMenuInput): MenuEntry[] {
     });
     entries.push(action("reply", "message.action.reply", "reply"));
     entries.push(action("thread", "message.action.thread", "thread"));
-    if (own && !fixed) entries.push(action("edit", "message.action.edit", "edit"));
+    if (own && !fixed && !marked) entries.push(action("edit", "message.action.edit", "edit"));
     // The label is read off the message so the menu and the toolbar cannot disagree.
     if (canModerate) {
       entries.push(
@@ -155,7 +160,10 @@ export function messageMenuEntries(input: MessageMenuInput): MenuEntry[] {
     });
   }
 
-  if ((own || canModerate) && onAction !== undefined) {
+  // A webhook's post or a bot's reply is nobody's own: a moderator removes it,
+  // and so does the member whose command a bot answered.
+  const mayDelete = marked ? canModerate || invokedByYou : own || canModerate;
+  if (mayDelete && onAction !== undefined) {
     entries.push("separator", {
       id: "delete",
       label: t("message.action.deleteMessage"),

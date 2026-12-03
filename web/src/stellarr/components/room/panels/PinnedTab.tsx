@@ -32,6 +32,9 @@ function PinBody({ item }: { item: PinnedMessageVM }) {
     <>
       <span className="cp-pin-head">
         <b>{item.authorName}</b>
+        {item.integration === undefined ? null : (
+          <span className="msg-tag">{t(`integration.tag.${item.integration}`)}</span>
+        )}
         <time dateTime={item.timestamp}>{formatFull(item.timestamp, locale)}</time>
       </span>
       <span className="cp-pin-text">

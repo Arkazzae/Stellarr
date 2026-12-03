@@ -214,6 +214,9 @@ function defaults(): HookStubs {
         signOut: vi.fn(),
         people: vi.fn(async () => ({ people: [], nextCursor: null })),
       },
+      integrations: {
+        card: vi.fn(),
+      },
       polls: {
         vote: vi.fn(),
         end: vi.fn(),
@@ -228,7 +231,7 @@ function defaults(): HookStubs {
         verification: vi.fn(async () => null),
       },
     }),
-    profile: stub<ProfileValue>({ open: null, toggle: vi.fn(), close: vi.fn() }),
+    profile: stub<ProfileValue>({ open: null, integration: null, toggle: vi.fn(), close: vi.fn() }),
     session: stub<SessionValue>({
       user: { id: "u-maja", username: "maja", displayName: "Maja", presence: "online" },
       presence: "online",

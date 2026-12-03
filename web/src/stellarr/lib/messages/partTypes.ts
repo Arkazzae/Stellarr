@@ -10,6 +10,8 @@ import type { InlineNode } from "./inline";
 export interface TextPart {
   kind: "text";
   nodes: InlineNode[];
+  /** A webhook or a bot wrote it: a translation of it is read with the same rules as the text. */
+  marked?: true;
 }
 
 export interface ImagePart {

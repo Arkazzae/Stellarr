@@ -31,6 +31,8 @@ export interface TranslatedTextAttachmentProps {
   translation?: MessageTranslationOptions;
   /** New messages jump ahead of older visible rows in the translation queue. */
   priority?: boolean;
+  /** A webhook or a bot wrote it: its translation is read without mentions or labelled links. */
+  marked?: boolean;
 }
 
 /** Two letters in a row once links are removed; numbers and emoji alone are left as they are. */
@@ -45,6 +47,7 @@ function isTranslatable(text: string): boolean {
 function translatedNodesOf(
   nodes: readonly InlineNode[],
   translated: string,
+  marked: boolean,
 ): InlineNode[] {
   const descendants = inlineDescendants(nodes);
   const emoji = new Map<string, string>();
@@ -70,6 +73,9 @@ function translatedNodesOf(
     ...(emoji.size > 0 ? { emoji } : {}),
     ...(mentions.size > 0 ? { mentions } : {}),
     ...(groups.size > 0 ? { groups } : {}),
+    // A translator may unescape what the source escaped: the rules of the
+    // original decide, so a labelled link cannot come back to hide its address.
+    ...(marked ? { marked } : {}),
   });
   const edit = nodes.find((node) => node.kind === "edited");
   return edit === undefined ? parsed : [...parsed, edit];
@@ -79,6 +85,7 @@ export function TranslatedTextAttachment({
   nodes,
   translation,
   priority = false,
+  marked = false,
 }: TranslatedTextAttachmentProps) {
   const enabled = translation?.enabled === true;
   const autoTranslate = translation?.autoTranslate === true;
@@ -103,8 +110,8 @@ export function TranslatedTextAttachment({
 
   const differs = translatedContent !== null && translatedContent !== source;
   const translatedNodes = useMemo(
-    () => (differs ? translatedNodesOf(nodes, translatedContent) : nodes),
-    [differs, nodes, translatedContent],
+    () => (differs ? translatedNodesOf(nodes, translatedContent, marked) : nodes),
+    [differs, nodes, translatedContent, marked],
   );
 
   if (!enabled || !translatable) {

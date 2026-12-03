@@ -68,6 +68,14 @@ export interface ParseInlineOptions {
    * becomes a pill only for these; it never resolves to a member.
    */
   groups?: ReadonlySet<GroupMention>;
+  /**
+   * The text was written by a webhook or a bot, not by a member. `@name` and a
+   * group's word stay text, and a labelled link `[label](url)` is drawn as
+   * those characters with the address as a link of its own, so a sender cannot
+   * hide a destination behind a label. Bare addresses, emphasis and code are
+   * read as ever.
+   */
+  marked?: boolean;
 }
 
 /* ---------------------------------------------------- literal text recognisers */
@@ -283,7 +291,9 @@ function nodesOf(spans: readonly Span[], options: ParseInlineOptions): InlineNod
   const flush = () => {
     if (plain.length === 0) return;
     const linked = linkify([{ kind: "text", text: plain }]);
-    emojify(mentionify(linked, options.mentions, options.groups), options.emoji).forEach(append);
+    // Nobody is called on by a message nobody wrote: no member and no group.
+    const called = options.marked === true ? linked : mentionify(linked, options.mentions, options.groups);
+    emojify(called, options.emoji).forEach(append);
     plain = "";
   };
 
@@ -301,6 +311,15 @@ function nodesOf(spans: readonly Span[], options: ParseInlineOptions): InlineNod
         append({ kind: "code", text: span.text });
         break;
       case "link":
+        if (options.marked === true) {
+          // The characters as sent, the address visible and its own link. The
+          // label is appended as it is, not read again, so an address written
+          // in it cannot join the one after it.
+          append({ kind: "text", text: `[${span.label}](` });
+          append({ kind: "link", href: span.href, text: span.href });
+          append({ kind: "text", text: ")" });
+          break;
+        }
         // Labels are plain: no mentions or emoji inside a link's own text.
         append({ kind: "link", href: span.href, text: span.label });
         break;

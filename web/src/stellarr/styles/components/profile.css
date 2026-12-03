@@ -139,6 +139,21 @@
     padding: 12px 16px 0;
   }
 
+  /* The card of a webhook or a bot: the face sits on the card, with no banner,
+     and the last block keeps a margin of its own where the person's card has
+     its message field. */
+  .integration-card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: flex-start;
+    padding-top: 16px;
+  }
+
+  .integration-card-end {
+    height: 16px;
+  }
+
   .mp-name {
     font-size: var(--text-20);
     font-weight: 700;

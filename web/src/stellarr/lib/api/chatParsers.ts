@@ -32,6 +32,7 @@ import type {
   MessageEmbed,
   MessageEmbedsUpdate,
   MessageHistoryPage,
+  MessageIntegration,
   MessageReaction,
   MessageReactionChanged,
   MessageReference,
@@ -152,6 +153,30 @@ function parseTimelineLine(value: unknown, path: string): TimelineLine | undefin
   return { kind, actorId: expectString(record, "actorId", path) };
 }
 
+/**
+ * The marker of a webhook's post or a bot's reply. A server that does not send
+ * one, and a value that is not one, read as a member's message: this never
+ * throws, because the message must stay readable. A kind this client knows
+ * with an invoker or a command it cannot read keeps the kind and leaves those
+ * out, so the rules that follow the kind still hold.
+ */
+export function parseIntegration(value: unknown): MessageIntegration | null {
+  if (!isRecord(value)) return null;
+  const kind = value["kind"];
+  if (kind !== "webhook" && kind !== "bot") return null;
+  const invoker = value["invoker"];
+  const invokerId = isRecord(invoker) ? optionalString(invoker, "id") : undefined;
+  const command = value["command"];
+  return {
+    kind,
+    invoker:
+      isRecord(invoker) && invokerId !== undefined && invokerId !== ""
+        ? { id: invokerId, displayName: optionalString(invoker, "displayName") ?? invokerId }
+        : null,
+    command: typeof command === "string" && command !== "" ? command : null,
+  };
+}
+
 export function parseMessage(value: unknown, path = "message"): Message {
   const record = expectRecord(value, path);
   const author = expectRecord(record["author"], `${path}.author`);
@@ -183,6 +208,8 @@ export function parseMessage(value: unknown, path = "message"): Message {
     // group mentions included, calls on nobody.
     ...(record["mentionsEveryone"] === true ? { mentionsEveryone: true as const } : {}),
     ...(record["mentionsHere"] === true ? { mentionsHere: true as const } : {}),
+    // Absent on a server that predates webhooks and bots: a member's message.
+    integration: parseIntegration(record["integration"]),
   };
 }
 

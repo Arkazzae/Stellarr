@@ -171,8 +171,14 @@ const MessageRow = memo(function MessageRow({
   onOpenAuthor,
 }: MessageRowProps) {
   const openAuthor = useCallback(
-    (anchor: HTMLElement) => onOpenAuthor?.(group.authorId, anchor),
-    [onOpenAuthor, group.authorId],
+    (anchor: HTMLElement) =>
+      group.integration === undefined
+        ? onOpenAuthor?.(group.authorId, anchor)
+        : onOpenAuthor?.(group.authorId, anchor, {
+            kind: group.integration.kind,
+            name: group.authorName,
+          }),
+    [onOpenAuthor, group.authorId, group.authorName, group.integration],
   );
   return (
     <MessageGroup

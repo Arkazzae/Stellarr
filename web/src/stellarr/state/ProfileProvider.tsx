@@ -20,14 +20,37 @@ interface OpenProfileState {
   autoFocus: boolean;
 }
 
+/**
+ * The card of a webhook or a bot, which is not a person and has no profile.
+ * It is kept apart from the person's card so that opening it asks nothing of
+ * the members, friends or roles that card is made from.
+ */
+interface OpenIntegrationState {
+  /** The author row of the webhook or the installation. */
+  authorId: string;
+  /** What the message said of it, which the card shows before and without the server's answer. */
+  kind: "webhook" | "bot";
+  name: string;
+  anchor: HTMLElement;
+  autoFocus: boolean;
+}
+
 export interface ProfileValue {
   /** The open card, or null when there is none. */
   open: OpenProfileState | null;
+  /** The open card of a webhook or a bot, or null. Never open together with `open`. */
+  integration: OpenIntegrationState | null;
   /**
    * Opens the card for `userId` beside `anchor`. Activating the same control
-   * again closes it, as any control that opens a panel must.
+   * again closes it, as any control that opens a panel must. With
+   * `integration`, `userId` is a webhook's or a bot's author row and the card
+   * that opens is theirs.
    */
-  toggle: (userId: string, anchor: HTMLElement) => void;
+  toggle: (
+    userId: string,
+    anchor: HTMLElement,
+    integration?: { kind: "webhook" | "bot"; name: string },
+  ) => void;
   close: () => void;
 }
 
@@ -47,6 +70,7 @@ const ProfileContext = createContext<ProfileValue | null>(null);
  */
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<OpenProfileState | null>(null);
+  const [integration, setIntegration] = useState<OpenIntegrationState | null>(null);
   // A click does not say how it was made, so the last pointer or key event
   // before it decides whether it was a touch.
   const lastInputWasTouch = useRef(false);
@@ -66,23 +90,31 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const toggle = useCallback((userId: string, anchor: HTMLElement) => {
-    setOpen((current) =>
-      current?.anchor === anchor
-        ? null
-        : {
-            userId,
-            anchor,
-            // A focused trigger is a keyboard user even if the last pointer
-            // event was a touch.
-            autoFocus: !lastInputWasTouch.current || anchor.matches(":focus-visible"),
-          },
-    );
+  const toggle = useCallback<ProfileValue["toggle"]>((userId, anchor, integration) => {
+    // A focused trigger is a keyboard user even if the last pointer event was a touch.
+    const autoFocus = !lastInputWasTouch.current || anchor.matches(":focus-visible");
+    if (integration !== undefined) {
+      setOpen(null);
+      setIntegration((current) =>
+        current?.anchor === anchor
+          ? null
+          : { authorId: userId, kind: integration.kind, name: integration.name, anchor, autoFocus },
+      );
+      return;
+    }
+    setIntegration(null);
+    setOpen((current) => (current?.anchor === anchor ? null : { userId, anchor, autoFocus }));
   }, []);
 
-  const close = useCallback(() => setOpen(null), []);
+  const close = useCallback(() => {
+    setOpen(null);
+    setIntegration(null);
+  }, []);
 
-  const value = useMemo<ProfileValue>(() => ({ open, toggle, close }), [open, toggle, close]);
+  const value = useMemo<ProfileValue>(
+    () => ({ open, integration, toggle, close }),
+    [open, integration, toggle, close],
+  );
 
   return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
 }

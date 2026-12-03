@@ -33,6 +33,8 @@ describe("parseMessage", () => {
       attachments: [],
       embeds: [],
       reactions: [],
+      // A server that does not send the marker sent a member's message.
+      integration: null,
     });
   });
 

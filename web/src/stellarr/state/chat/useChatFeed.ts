@@ -63,6 +63,8 @@ export function useChatFeed({
         // The server's stamp, never the words: anybody can type `@everyone`.
         mentionsEveryone: message.mentionsEveryone === true,
         mentionsHere: message.mentionsHere === true,
+        // A webhook or a bot calls on nobody, whatever its text says.
+        marked: message.integration != null,
         selfPresence,
       })) {
         playSystemFx("notification");

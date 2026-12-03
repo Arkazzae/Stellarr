@@ -17,6 +17,11 @@ export interface GroupCall {
    * those `@here` reaches, as the server does not count them either.
    */
   selfPresence?: Presence;
+  /**
+   * A webhook or a bot wrote the message. It calls on nobody: the server sends
+   * no inbox entry and the transcript styles no name, so neither does this.
+   */
+  marked?: boolean;
 }
 
 export interface MessageNotificationContext extends GroupCall {
@@ -58,6 +63,7 @@ export function callsOnReader(
   selfUsername: string | null,
   groups: GroupCall,
 ): boolean {
+  if (groups.marked === true) return false;
   if (calledAsGroup(groups)) return true;
   return selfUsername !== null && mentionsUsername(content, selfUsername);
 }
