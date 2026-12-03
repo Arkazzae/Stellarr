@@ -2,8 +2,12 @@
 # Uses a built image the way a person would, on a fresh data volume: waits for
 # it to be healthy, takes the setup code from its log, founds the owner through
 # nginx, signs in, posts a message and sees it arrive over the hub's WebSocket,
-# uploads a file and downloads it back, makes a full backup, restores it with
-# the operator's tool and a restart, signs in again, and runs `stellarr status`.
+# uploads a file and downloads it back, posts through an incoming webhook and
+# checks that the request log hides its secret, connects a bot worker's socket
+# to /hubs/bots with its token and reads `ready`, makes a full backup, restores
+# it with the operator's tool and a restart, signs in again, and runs `stellarr
+# status`. The webhook and bot legs go through the bundled nginx over HTTPS, as
+# a worker on the public address would.
 # A message written after the backup must be gone after the restore, so that a
 # restore that did nothing fails.
 #
@@ -193,6 +197,73 @@ while time.time() < deadline:
 sys.exit("no MessageCreated with the marker within 30 seconds" if clock_answered else "GetRtcClock did not answer")
 '
 
+# Opens /hubs/bots over the TLS WebSocket nginx serves, as a worker does: the
+# token in an Authorization header, the subprotocol stellarr.bot.v1, no cookie
+# and no Origin. Prints READY when the first frame is `ready`, then idles on the
+# open socket for three seconds and prints OPEN if the connection stayed up.
+bot_script='
+import socket, ssl, struct, sys, json, time, base64, os
+port, token = int(sys.argv[1]), sys.argv[2]
+context = ssl.create_default_context()
+context.check_hostname = False
+context.verify_mode = ssl.CERT_NONE
+raw = socket.create_connection(("localhost", port), timeout=20)
+sock = context.wrap_socket(raw, server_hostname="localhost")
+key = base64.b64encode(os.urandom(16)).decode()
+sock.sendall((
+    "GET /hubs/bots HTTP/1.1\r\nHost: localhost:%d\r\nUpgrade: websocket\r\n"
+    "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n"
+    "Sec-WebSocket-Protocol: stellarr.bot.v1\r\nAuthorization: Bearer %s\r\n\r\n" % (port, key, token)
+).encode())
+head = b""
+while not head.endswith(b"\r\n\r\n"):
+    chunk = sock.recv(1)
+    if not chunk:
+        sys.exit("the gateway closed the upgrade: %r" % head)
+    head += chunk
+if b" 101 " not in head.split(b"\r\n")[0]:
+    sys.exit("the gateway refused the upgrade: %r" % head)
+if b"\r\nsec-websocket-protocol: stellarr.bot.v1\r\n" not in head.lower():
+    sys.exit("the gateway did not select stellarr.bot.v1: %r" % head)
+
+def read(n):
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise EOFError
+        data += chunk
+    return data
+
+def frame():
+    first, second = read(2)
+    length = second & 0x7F
+    if length == 126:
+        length = struct.unpack(">H", read(2))[0]
+    elif length == 127:
+        length = struct.unpack(">Q", read(8))[0]
+    return first & 0x0F, read(length)
+
+sock.settimeout(10)
+opcode, payload = frame()
+if opcode == 8:
+    sys.exit("the gateway closed before ready: %r" % payload[:2].hex())
+record = json.loads(payload)
+if record.get("type") != "ready":
+    sys.exit("the first frame must be ready: %r" % record)
+print("READY", flush=True)
+sock.settimeout(1)
+deadline = time.time() + 3
+while time.time() < deadline:
+    try:
+        opcode, payload = frame()
+    except socket.timeout:
+        continue
+    if opcode == 8:
+        sys.exit("the gateway closed an idle connection: %r" % payload[:2].hex())
+print("OPEN", flush=True)
+'
+
 step="starting $image as $name on port $port"
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker volume rm "$volume" >/dev/null 2>&1 || true
@@ -247,6 +318,78 @@ expect_status 201 POST /api/uploads/images -F "file=@$work/upload.pdf;type=appli
 url=$(field url)
 expect_status 200 GET "$url"
 cmp -s "$work/upload.pdf" "$work/body" || fail "The downloaded file differs from the uploaded one."
+
+step="posting through an incoming webhook, with the secret in the path"
+expect_status 200 GET /api/cockpit/settings
+python3 -I -c '
+import json, sys
+settings = json.load(open(sys.argv[1]))
+keep = ["instanceName", "timeZone", "mailingEnabled", "mailFromAddress", "inviteMailEnabled", "recoveryMailEnabled",
+        "alertMailEnabled", "backupRetentionDays", "logRetentionDays", "orphanObjectRetentionDays", "automaticCleanupEnabled"]
+change = {key: settings[key] for key in keep}
+# A production instance has mail on with no sender yet, which the form refuses to save: this one sends none.
+for key in ["mailingEnabled", "inviteMailEnabled", "recoveryMailEnabled", "alertMailEnabled"]:
+    change[key] = False
+change["incomingWebhooksEnabled"] = True
+print(json.dumps(change))' "$work/body" >"$work/settings.json"
+expect_status 200 PUT /api/cockpit/settings -H 'Content-Type: application/json' -d "@$work/settings.json"
+expect_status 201 POST /api/admin/webhooks -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Smoke\",\"channelId\":\"$channel\"}"
+hook_path=$(python3 -I -c '
+import json, sys, urllib.parse
+print(urllib.parse.urlparse(json.load(open(sys.argv[1]))["url"]).path)' "$work/body")
+secret=${hook_path##*/}
+[[ $hook_path == /api/webhooks/*/* && -n $secret ]] || fail "The webhook's address is not /api/webhooks/<id>/<secret>: $hook_path"
+status=$(curl -ksS -o "$work/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+  -d '{"content":"smoke-webhook"}' "$base$hook_path") || fail "The webhook could not be reached."
+[[ $status == 204 ]] || fail "POST $base/api/webhooks/<id>/*** answered $status, not 204: $(head -c 400 "$work/body")"
+expect_status 200 GET "/api/channels/$channel/messages"
+grep -q 'smoke-webhook' "$work/body" || fail "The webhook's message is not in the channel."
+grep -q '"kind":"webhook"' "$work/body" || fail "The webhook's message does not carry the webhook marker."
+
+step="checking that the request log hides the webhook's secret"
+requests=''
+for _ in $(seq 1 10); do
+  docker logs "$name" >"$work/log" 2>&1
+  requests=$(grep -F 'POST /api/webhooks/' "$work/log" || true)
+  [[ -z $requests ]] || break
+  sleep 1
+done
+[[ -n $requests ]] || fail "The log has no line for the webhook's request."
+grep -qF '/***' <<<"$requests" || fail "The log line for the webhook does not show ***: $requests"
+docker logs "$name" >"$work/log" 2>&1
+if grep -qF -e "$secret" "$work/log"; then
+  fail "The container's log holds the webhook's secret."
+fi
+
+step="admitting a bot in Cockpit"
+python3 -I -c '
+import json
+manifest = {
+    "protocol": 1, "id": "smoke-dice", "version": "1.0.0", "name": "Smoke Dice",
+    "description": "Rolls dice for the smoke test.",
+    "author": {"name": "Smoke", "url": "https://smoke.example"},
+    "permissions": ["commands.respond"],
+    "commands": [{"name": "rzut", "description": "Roll dice.", "options": [
+        {"name": "dice", "description": "Dice expression", "type": "string", "required": True}]}],
+}
+print(json.dumps({"manifest": json.dumps(manifest), "operator": {"name": "Smoke", "url": "https://smoke.example"}}))' >"$work/bot.json"
+expect_status 201 POST /api/cockpit/bots -H 'Content-Type: application/json' -d "@$work/bot.json"
+bot_token=$(field token)
+[[ -n $bot_token ]] || fail "Admitting the bot answered no token."
+
+step="opening /hubs/bots through nginx with the bot's token"
+python3 -I -c "$bot_script" "$port" "$bot_token" >"$work/bot" 2>"$work/bot-error" \
+  || fail "The bot's socket through nginx failed: $(cat "$work/bot-error")"
+grep -q READY "$work/bot" || fail "The gateway sent no ready frame."
+grep -q OPEN "$work/bot" || fail "The bot's socket did not stay open."
+
+step="the first connection paired the bot"
+expect_status 200 GET /api/cockpit/bots
+python3 -I -c '
+import json, sys
+bot = json.load(open(sys.argv[1]))["bots"][0]
+sys.exit(0 if bot["paired"] else "the bot is not paired: %r" % bot)' "$work/body" || fail "The first connection did not pair the bot."
 
 step="making a full backup"
 expect_status 202 POST /api/cockpit/backups -H 'Content-Type: application/json' \
@@ -306,4 +449,4 @@ docker exec "$name" sh -c '
 echo "=== END MEMORY ==="
 
 step=''
-echo "PASS: the image founded an owner, carried a message over the hub, kept a file, and came back from a backup."
+echo "PASS: the image founded an owner, carried a message over the hub, kept a file, took a webhook and a bot worker through nginx, and came back from a backup."
