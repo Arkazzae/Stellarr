@@ -659,9 +659,9 @@ For the current server owner, on the server named by `X-Stellarr-Server`, as the
 
 | 409 | When |
 | --- | --- |
-| `bot-unavailable` | Installing a bot that is disabled or was never paired. |
+| `bot-not-ready` | Installing a bot that is disabled or was never paired. |
 | `bot-installed` | Installing again with other channels: changing them is an edit. |
 | `bot-version-changed` | Accepting a version that is no longer the current one. |
 | `bot-operator-changed` | Accepting an operator that is no longer the recorded one. |
 
-These codes are written with hyphens, as the instance's problem codes are. The codes of an invocation (C.2) are written with underscores, so `bot-unavailable` here and `bot_unavailable` there are two codes.
+These codes are written with hyphens, as the instance's problem codes are. The codes of an invocation (C.2) are written with underscores. The install refusal is `bot-not-ready` so that it cannot be taken for the invocation's `bot_unavailable` (it was `bot-unavailable` until 2026-12-03).
