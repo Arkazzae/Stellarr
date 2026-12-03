@@ -6,6 +6,10 @@
     ".": {
       "types": "./client.d.ts",
       "default": "./client.js"
+    },
+    "./bots": {
+      "types": "./bots/index.d.ts",
+      "default": "./bots/index.js"
     }
   },
   "bin": {
@@ -20,6 +24,7 @@
     "CONTRACT.md",
     "BOT-CONTRACT.md",
     "WEBHOOK-CONTRACT.md",
+    "bots/",
     "dev/",
     "host/",
     "LICENSE"
