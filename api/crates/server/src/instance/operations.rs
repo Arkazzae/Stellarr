@@ -84,6 +84,8 @@ pub struct Settings {
     pub email_code_sends_per_hour: i64,
     pub cli_recovery_minutes: i64,
     pub updated_at: Timestamp,
+    /// The oldest Android client the client gate admits; `None` admits all.
+    pub android_minimum_version: Option<String>,
 }
 
 /// The settings of the instance server and whether they are stored.
@@ -99,7 +101,7 @@ const COLUMNS: &str = "\"PublicUrl\", \"TimeZone\", \"MailingEnabled\", \"MailFr
     \"RecoveryMailEnabled\", \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\",
     \"OrphanObjectRetentionDays\", \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\",
     \"AuthChallengeMinutes\", \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\"";
+    \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\"";
 
 /// The row of `server`, or what the installation starts with. `config` is the
 /// layered configuration the defaults come from, and `server_created_at` is
@@ -143,6 +145,7 @@ pub fn load(
                     email_code_sends_per_hour: row.get(23)?,
                     cli_recovery_minutes: row.get(24)?,
                     updated_at: row.get(25)?,
+                    android_minimum_version: row.get(26)?,
                 })
             },
         )
@@ -203,6 +206,7 @@ pub fn defaults(server: Id, server_created_at: Timestamp, config: &Config) -> Se
         email_code_sends_per_hour: 10,
         cli_recovery_minutes: 10,
         updated_at: server_created_at,
+        android_minimum_version: None,
     }
 }
 
@@ -237,6 +241,8 @@ pub struct Update {
     pub email_code_max_attempts: Option<i64>,
     pub email_code_sends_per_hour: Option<i64>,
     pub cli_recovery_minutes: Option<i64>,
+    /// `None` leaves the floor as it is; an empty text removes it.
+    pub android_minimum_version: Option<String>,
 }
 
 /// The update that changes nothing, so that one field can be replaced before
@@ -268,6 +274,7 @@ pub fn snapshot(server_name: &str, settings: &Settings) -> Update {
         email_code_max_attempts: Some(settings.email_code_max_attempts),
         email_code_sends_per_hour: Some(settings.email_code_sends_per_hour),
         cli_recovery_minutes: Some(settings.cli_recovery_minutes),
+        android_minimum_version: Some(settings.android_minimum_version.clone().unwrap_or_default()),
     }
 }
 
@@ -323,6 +330,10 @@ pub fn apply(settings: &mut Settings, update: &Update, now: Timestamp) -> String
     );
     settings.cli_recovery_minutes =
         keep(update.cli_recovery_minutes, settings.cli_recovery_minutes);
+    if let Some(version) = &update.android_minimum_version {
+        let version = version.trim();
+        settings.android_minimum_version = (!version.is_empty()).then(|| version.to_string());
+    }
     settings.updated_at = now;
     update.instance_name.trim().to_string()
 }
@@ -367,6 +378,7 @@ pub fn save(
         settings.email_code_sends_per_hour,
         settings.cli_recovery_minutes,
         settings.updated_at,
+        settings.android_minimum_version,
     ];
     if stored {
         transaction.execute(
@@ -378,7 +390,7 @@ pub fn save(
                 \"AutomaticCleanupEnabled\" = ?18, \"MfaRequirement\" = ?19, \"TrustedDeviceDays\" = ?20,
                 \"AuthChallengeMinutes\" = ?21, \"EmailCodeMinutes\" = ?22, \"EmailCodeCooldownSeconds\" = ?23,
                 \"EmailCodeMaxAttempts\" = ?24, \"EmailCodeSendsPerHour\" = ?25, \"CliRecoveryMinutes\" = ?26,
-                \"UpdatedAt\" = ?27
+                \"UpdatedAt\" = ?27, \"AndroidMinimumVersion\" = ?28
              WHERE \"ServerId\" = ?1",
             values,
         )?;
@@ -390,9 +402,9 @@ pub fn save(
                 \"AlertMailEnabled\", \"BackupRetentionDays\", \"LogRetentionDays\", \"OrphanObjectRetentionDays\",
                 \"AutomaticCleanupEnabled\", \"MfaRequirement\", \"TrustedDeviceDays\", \"AuthChallengeMinutes\",
                 \"EmailCodeMinutes\", \"EmailCodeCooldownSeconds\", \"EmailCodeMaxAttempts\",
-                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\")
+                \"EmailCodeSendsPerHour\", \"CliRecoveryMinutes\", \"UpdatedAt\", \"AndroidMinimumVersion\")
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-                     ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
             values,
         )?;
     }
@@ -542,6 +554,16 @@ pub fn validate(
             messages.get(MessageKey::SecurityCliRecoveryMinutesRange, &[])?,
         );
     }
+    // The same kind of version the desktop's floor takes.
+    if let Some(version) = &update.android_minimum_version
+        && !version.trim().is_empty()
+        && crate::releases::parse_stable(version).is_none()
+    {
+        problem(
+            "androidMinimumVersion",
+            messages.get(MessageKey::CockpitVersionInvalid, &[])?,
+        );
+    }
     Ok(problems)
 }
 
@@ -632,6 +654,48 @@ mod tests {
         assert_eq!(again.settings.giphy_enabled, Some(true));
         assert_eq!(again.settings.resend_enabled, None);
         assert_eq!(instance_server(&connection).unwrap().unwrap().name, "Moon");
+    }
+
+    #[test]
+    fn the_android_floor_is_stored_cleared_and_checked_like_the_desktops() {
+        let (_folder, database) = new_database();
+        let mut connection = Connection::open(database.path()).unwrap();
+        let server = a_server(&connection);
+        let config = Config::default();
+        let mut loaded = load(&connection, server.id, server.created_at, &config).unwrap();
+        assert_eq!(loaded.settings.android_minimum_version, None);
+
+        let mut update = snapshot(&server.name, &loaded.settings);
+        update.android_minimum_version = Some(" 0.4.0 ".into());
+        assert!(validate(&update, &english()).unwrap().is_empty());
+        apply(&mut loaded.settings, &update, Timestamp::now());
+        let transaction = connection.transaction().unwrap();
+        save(&transaction, &loaded.settings, loaded.stored, &server.name).unwrap();
+        transaction.commit().unwrap();
+        let mut again = load(&connection, server.id, server.created_at, &config).unwrap();
+        assert_eq!(
+            again.settings.android_minimum_version.as_deref(),
+            Some("0.4.0")
+        );
+
+        // Leaving it out keeps it; an empty text removes it.
+        let mut update = snapshot(&server.name, &again.settings);
+        update.android_minimum_version = None;
+        apply(&mut again.settings, &update, Timestamp::now());
+        assert_eq!(
+            again.settings.android_minimum_version.as_deref(),
+            Some("0.4.0")
+        );
+        update.android_minimum_version = Some("  ".into());
+        apply(&mut again.settings, &update, Timestamp::now());
+        assert_eq!(again.settings.android_minimum_version, None);
+
+        for bad in ["1.2", "1.2.3.4", "two", "1.2.3-beta"] {
+            update.android_minimum_version = Some(bad.into());
+            let found = validate(&update, &english()).unwrap();
+            assert_eq!(found.len(), 1, "{bad}");
+            assert_eq!(found[0].0, "androidMinimumVersion");
+        }
     }
 
     #[test]

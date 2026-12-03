@@ -96,6 +96,7 @@ struct SettingsDto {
     email_code_max_attempts: i64,
     email_code_sends_per_hour: i64,
     cli_recovery_minutes: i64,
+    android_minimum_version: Option<String>,
 }
 
 fn dto(
@@ -148,6 +149,7 @@ fn dto(
         email_code_max_attempts: row.email_code_max_attempts,
         email_code_sends_per_hour: row.email_code_sends_per_hour,
         cli_recovery_minutes: row.cli_recovery_minutes,
+        android_minimum_version: row.android_minimum_version.clone(),
     })
 }
 
@@ -229,6 +231,8 @@ struct Change {
     email_code_sends_per_hour: Option<i32>,
     #[serde(default)]
     cli_recovery_minutes: Option<i32>,
+    /// Left out or `null`: as it is. Empty text removes the floor.
+    android_minimum_version: Option<String>,
 }
 
 impl Change {
@@ -266,6 +270,15 @@ impl Change {
             || self.resend_enabled.is_some_and(|resend| Some(resend) != row.resend_enabled)
     }
 
+    /// A new floor for the Android client turns away every older build, as the
+    /// desktop's does, so it takes a fresh second step.
+    fn changes_android_floor(&self, row: &Row) -> bool {
+        self.android_minimum_version.as_deref().is_some_and(|version| {
+            let version = version.trim();
+            version != row.android_minimum_version.as_deref().unwrap_or("")
+        })
+    }
+
     /// The whole of the request as the shared rules read it.
     fn update(&self) -> Update {
         let wide = |value: Option<i32>| value.map(i64::from);
@@ -295,6 +308,7 @@ impl Change {
             email_code_max_attempts: wide(self.email_code_max_attempts),
             email_code_sends_per_hour: wide(self.email_code_sends_per_hour),
             cli_recovery_minutes: wide(self.cli_recovery_minutes),
+            android_minimum_version: self.android_minimum_version.clone(),
         }
     }
 }
@@ -336,7 +350,9 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
             let Loaded { mut settings, stored } = load(tx, &writing, server)?;
             // Who may skip a second step, and where the mail with codes and
             // reset links goes, need a fresh one; the rest of the page does not.
-            if (change.changes_account_security() || change.changes_mail(&settings))
+            if (change.changes_account_security()
+                || change.changes_mail(&settings)
+                || change.changes_android_floor(&settings))
                 && !fresh::has_fresh_second_step(tx, caller.user, Some(caller.session), Timestamp::now())?
             {
                 return Err(fresh::refusal(&messages)?.into());

@@ -31,6 +31,7 @@ pub const KIND_HEADER: &str = "X-Stellarr-Client";
 pub const VERSION_HEADER: &str = "X-Stellarr-Client-Version";
 
 const DESKTOP_KIND: &str = "desktop-linux";
+const ANDROID_KIND: &str = "mobile-android";
 const UNSUPPORTED_CLIENT: &str = "unsupported-client";
 
 const GATED_PATHS: [&str; 7] = [
@@ -172,14 +173,12 @@ async fn find_refusal(pipeline: &Pipeline, kind: &str, reported: &str) -> Option
             None,
         ));
     };
-    // Only the desktop client has a floor to compare against.
-    if !kind.eq_ignore_ascii_case(DESKTOP_KIND) {
-        return None;
-    }
-    let minimum = find_minimum_desktop_version(pipeline).await?;
-    if version >= minimum {
-        return None;
-    }
+    // Only the desktop and the Android clients have a floor to compare against.
+    let minimum = match floor_of(kind)? {
+        Floor::Desktop => find_minimum_desktop_version(pipeline).await,
+        Floor::Android => find_minimum_android_version(pipeline).await,
+    };
+    let minimum = below(version, minimum)?;
     Some(refuse(
         "outdated-client",
         MessageKey::ClientOutdated,
@@ -188,20 +187,36 @@ async fn find_refusal(pipeline: &Pipeline, kind: &str, reported: &str) -> Option
     ))
 }
 
-/// The floor that the client discovery document publishes as well: what the
-/// operator saved, else the configured default. Both places state the same
-/// number, so a client is never told it is current and then refused.
-async fn find_minimum_desktop_version(pipeline: &Pipeline) -> Option<ClientVersion> {
-    let saved = pipeline
+/// The clients that have a version floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Floor {
+    Desktop,
+    Android,
+}
+
+fn floor_of(kind: &str) -> Option<Floor> {
+    if kind.eq_ignore_ascii_case(DESKTOP_KIND) {
+        Some(Floor::Desktop)
+    } else if kind.eq_ignore_ascii_case(ANDROID_KIND) {
+        Some(Floor::Android)
+    } else {
+        None
+    }
+}
+
+/// The floor that `version` is under, if there is a floor and it is.
+fn below(version: ClientVersion, floor: Option<ClientVersion>) -> Option<ClientVersion> {
+    floor.filter(|floor| version < *floor)
+}
+
+/// The version the operator saved in the settings row, as text.
+async fn find_saved_floor(pipeline: &Pipeline, sql: &'static str) -> Option<String> {
+    pipeline
         .state
         .database()
-        .read(|connection| -> Result<Option<String>, DbError> {
+        .read(move |connection| -> Result<Option<String>, DbError> {
             Ok(connection
-                .query_row(
-                    "SELECT \"DesktopMinimumVersion\" FROM \"OperationsSettings\" ORDER BY \"ServerId\" LIMIT 1",
-                    [],
-                    |row| row.get::<_, Option<String>>(0),
-                )
+                .query_row(sql, [], |row| row.get::<_, Option<String>>(0))
                 .optional()?
                 .flatten())
         })
@@ -209,7 +224,29 @@ async fn find_minimum_desktop_version(pipeline: &Pipeline) -> Option<ClientVersi
         // With no readable database nobody is signing in anyway, and the
         // endpoint behind the gate will fail by itself. A current client must
         // not be turned away because this lookup did.
-        .unwrap_or(None);
+        .unwrap_or(None)
+}
+
+/// The Android client's floor: what the operator saved in the Cockpit, and
+/// nothing else. No floor is saved until the operator sets one.
+async fn find_minimum_android_version(pipeline: &Pipeline) -> Option<ClientVersion> {
+    let saved = find_saved_floor(
+        pipeline,
+        "SELECT \"AndroidMinimumVersion\" FROM \"OperationsSettings\" ORDER BY \"ServerId\" LIMIT 1",
+    )
+    .await;
+    saved.as_deref().and_then(ClientVersion::parse)
+}
+
+/// The floor that the client discovery document publishes as well: what the
+/// operator saved, else the configured default. Both places state the same
+/// number, so a client is never told it is current and then refused.
+async fn find_minimum_desktop_version(pipeline: &Pipeline) -> Option<ClientVersion> {
+    let saved = find_saved_floor(
+        pipeline,
+        "SELECT \"DesktopMinimumVersion\" FROM \"OperationsSettings\" ORDER BY \"ServerId\" LIMIT 1",
+    )
+    .await;
     let configured = pipeline.state.settings().desktop.minimum_version.as_deref();
     let floor = match saved.as_deref().map(str::trim) {
         Some(saved) if !saved.is_empty() => Some(saved),
@@ -268,6 +305,31 @@ mod tests {
         assert!(at("0.1.1") < at("0.1.3"));
         assert!(at("9.9.9.9") > at("0.3.0"));
         assert!(at("0.2.9") < at("0.3.0"));
+    }
+
+    #[test]
+    fn only_the_desktop_and_the_android_clients_have_a_floor() {
+        assert_eq!(floor_of("desktop-linux"), Some(Floor::Desktop));
+        assert_eq!(floor_of("Desktop-Linux"), Some(Floor::Desktop));
+        assert_eq!(floor_of("mobile-android"), Some(Floor::Android));
+        assert_eq!(floor_of("MOBILE-ANDROID"), Some(Floor::Android));
+        assert_eq!(floor_of("web"), None);
+        assert_eq!(floor_of("cockpit"), None);
+    }
+
+    #[test]
+    fn a_client_below_its_floor_is_told_the_floor_and_one_at_it_is_not() {
+        let at = |text: &str| ClientVersion::parse(text).unwrap();
+        let floor = Some(at("0.4.0"));
+
+        let refused = below(at("0.3.9"), floor).expect("below the floor");
+        assert_eq!(refused.to_string(), "0.4.0");
+        assert!(below(at("0.4.0"), floor).is_none());
+        assert!(below(at("1.0.0"), floor).is_none());
+        // A number left out ranks below zero.
+        assert!(below(at("0.4"), floor).is_some());
+        // No floor is no refusal.
+        assert!(below(at("0.0.1"), None).is_none());
     }
 
     #[test]
