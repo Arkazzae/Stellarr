@@ -38,7 +38,7 @@ export const BOTS_PATH = "/api/admin/bots";
 
 /** The problem codes of a 409. */
 const CONFLICT_CODES: Readonly<Record<string, BotRefusalReason>> = {
-  "bot-unavailable": "unavailable",
+  "bot-not-ready": "unavailable",
   "bot-installed": "installed",
   "bot-version-changed": "version-changed",
   "bot-operator-changed": "operator-changed",

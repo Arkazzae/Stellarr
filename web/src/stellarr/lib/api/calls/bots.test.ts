@@ -125,7 +125,7 @@ describe("a refused bot change", () => {
   const accept = () => calls.acceptBot("a1", { version: "1.1.0" });
 
   it("names an install of a bot that is not available, and one that is installed with other channels", async () => {
-    expect(await reasonOf(problem(409, { code: "bot-unavailable" }), install)).toBe("unavailable");
+    expect(await reasonOf(problem(409, { code: "bot-not-ready" }), install)).toBe("unavailable");
     expect(await reasonOf(problem(409, { code: "bot-installed" }), install)).toBe("installed");
   });
 
