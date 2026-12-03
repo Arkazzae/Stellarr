@@ -12,19 +12,34 @@
 //! installing, choosing channels, accepting a revision or an operator and
 //! uninstalling. `revisions` is the worker `bot-revisions`, which tells
 //! whom it concerns that a superseded revision's limit has run out.
+//!
+//! The member's side is `commands`, `GET /api/channels/{channelId}/commands`,
+//! which lists what a member may invoke in a channel, and `invoke`, the `POST`
+//! that accepts an invocation and sends the worker `command.invoke`.
+//! `arguments` checks an invocation's arguments against the command, and
+//! `interactions` is the table of invocations, which the packages that end them
+//! read and change.
 
+mod arguments;
 mod catalog;
+mod commands;
 pub mod difference;
 pub mod events;
 pub mod gateway;
 pub mod hooks;
 mod installations;
+pub mod interactions;
+mod invoke;
 pub mod manifest;
 pub mod replies;
 pub mod revisions;
 mod store;
 
 use crate::http::{ApiError, Endpoints, Problem};
+
+/// The most bytes the body of an invocation holds: 8 options of 512 bytes, with
+/// room for the rest and for escapes.
+const INVOCATION_BODY_BYTES: usize = 16 * 1024;
 
 /// A manifest that fails a rule is a 400 that names the field and the rule.
 impl From<manifest::ManifestError> for ApiError {
@@ -34,5 +49,14 @@ impl From<manifest::ManifestError> for ApiError {
 }
 
 pub fn routes() -> Endpoints {
-    catalog::routes().merge(installations::routes())
+    catalog::routes()
+        .merge(installations::routes())
+        .merge(
+            Endpoints::new()
+                .get("/api/channels/{channelId}/commands", commands::list)
+                .authorized()
+                .post("/api/channels/{channelId}/commands", invoke::invoke)
+                .json_body_up_to(INVOCATION_BODY_BYTES)
+                .authorized(),
+        )
 }
