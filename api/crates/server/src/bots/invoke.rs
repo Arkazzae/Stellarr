@@ -319,7 +319,7 @@ fn decide(
     };
 
     // 2. The arguments, as the pinned revision shapes them.
-    let Checked { args, digest } = arguments::check(messages, command, request.args)?;
+    let Checked { args, digest } = arguments::check(messages, state.sealer(), command, request.args)?;
 
     // 3. A repeat of a request id.
     if let Some(row) = interactions::find_request(

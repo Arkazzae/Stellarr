@@ -17,9 +17,11 @@
 use serde_json::{Map, Value};
 use stellarr_messages::{MessageKey, Messages};
 
-use super::manifest::{self, BotCommand, OptionKind};
+use super::digest;
+use super::manifest::{BotCommand, OptionKind};
 use crate::http::{ApiError, Problem};
 use crate::messages::{field_problem, trimmed};
+use crate::seal::Sealer;
 
 /// The most bytes a string argument holds.
 pub const MAX_STRING_BYTES: usize = 512;
@@ -32,14 +34,19 @@ pub struct Checked {
     /// What the worker is sent: each value in its normal form (strings
     /// trimmed), omitted optional values absent.
     pub args: Map<String, Value>,
-    /// The SHA-256 of `args` in a fixed order, which is what a repeat of a
+    /// The keyed digest (`digest`) of `args` in a fixed order, which is what a repeat of a
     /// request id is compared by: the same arguments written differently
     /// (spaces round a string, an optional value left empty) are the same.
     pub digest: String,
 }
 
 /// Checks `given`, the `args` of the request, against `command`.
-pub fn check(messages: &Messages, command: &BotCommand, given: Option<Value>) -> Result<Checked, ApiError> {
+pub fn check(
+    messages: &Messages,
+    sealer: &Sealer,
+    command: &BotCommand,
+    given: Option<Value>,
+) -> Result<Checked, ApiError> {
     let given = match given {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(map)) => map,
@@ -111,7 +118,7 @@ pub fn check(messages: &Messages, command: &BotCommand, given: Option<Value>) ->
         .collect();
     let canonical = serde_json::to_vec(&ordered).map_err(ApiError::internal)?;
     Ok(Checked {
-        digest: manifest::digest(&canonical),
+        digest: digest::arguments(sealer, &canonical),
         args,
     })
 }
@@ -146,7 +153,7 @@ mod tests {
     }
 
     fn run(value: Value) -> Result<Checked, ApiError> {
-        check(&Messages::new(Language::English), &command(), Some(value))
+        check(&Messages::new(Language::English), &Sealer::from_key([7u8; 32]), &command(), Some(value))
     }
 
     /// The names the faults are filed under.
@@ -166,7 +173,7 @@ mod tests {
         assert_eq!(Value::Object(checked.args), json!({ "dice": "2d6" }));
 
         assert_eq!(named(run(json!({ "dice": "   " }))), ["args.dice"]);
-        assert_eq!(named(check(&Messages::new(Language::English), &command(), None)), ["args.dice"]);
+        assert_eq!(named(check(&Messages::new(Language::English), &Sealer::from_key([7u8; 32]), &command(), None)), ["args.dice"]);
     }
 
     #[test]
