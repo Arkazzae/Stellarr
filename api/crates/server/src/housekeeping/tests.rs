@@ -334,6 +334,38 @@ async fn short_lived_records_go_a_day_after_they_expire_and_the_rest_thirty() {
     }
 }
 
+#[tokio::test]
+async fn a_webhook_s_idempotency_key_goes_once_its_five_minutes_are_over() {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    let webhook = Id::random();
+    for (key, written) in [
+        ("over", ago(301)),
+        ("inside", ago(299)),
+        ("just-made", ago(0)),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO \"WebhookIdempotencyKeys\" (\"WebhookId\", \"Key\", \"ContentHash\", \"MessageId\", \"CreatedAt\")
+                 VALUES (?1, ?2, 'h', ?3, ?4)",
+                params![webhook, key, Id::random(), written],
+            )
+            .unwrap();
+    }
+
+    place.run().await;
+
+    let mut left: Vec<String> = connection
+        .prepare("SELECT \"Key\" FROM \"WebhookIdempotencyKeys\" ORDER BY \"Key\"")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    left.sort();
+    assert_eq!(left, ["inside", "just-made"]);
+}
+
 fn add_user(connection: &Connection) -> Id {
     let id = Id::random();
     connection
