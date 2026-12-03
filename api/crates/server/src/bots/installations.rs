@@ -114,7 +114,7 @@ struct Listing {
 /// What an installation waits for, if anything. An operator that is not the
 /// accepted one comes first: it is the one that sends the arguments to somebody
 /// the owner never approved.
-fn standing(
+pub(super) fn standing(
     held: &Held,
     app: &App,
     limit: Option<Timestamp>,
