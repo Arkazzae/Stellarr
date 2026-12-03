@@ -3,6 +3,7 @@ mod activities;
 mod assets;
 mod backups;
 mod bootstrap;
+mod bots_cockpit;
 mod channels;
 mod client_gate;
 mod client_settings;
