@@ -20,6 +20,7 @@ mod health;
 mod housekeeping;
 mod identity_providers;
 mod inbox;
+mod integration_authors;
 mod mail;
 mod message_views;
 mod messages;

@@ -58,8 +58,9 @@ pub fn list(runtime: &mut Runtime) -> CliOutcome {
     let database = runtime.open_database(false)?;
     let connection = &database.connection;
     let server = require_instance_server(connection)?;
-    // The accounts that only stand in for the authors of imported messages
-    // are nobody's account: they are counted apart and not listed.
+    // The accounts that only stand in for the authors of imported messages,
+    // and for the webhooks and bots that post to a server, are nobody's
+    // account: they are counted apart and not listed.
     let total: i64 = connection.query_row(
         "SELECT COUNT(*) FROM \"Users\" WHERE \"Origin\" IS NULL",
         [],
@@ -118,7 +119,7 @@ pub fn list(runtime: &mut Runtime) -> CliOutcome {
     }
     if placeholders > 0 {
         lines.push(format!(
-            "{placeholders} placeholder account(s) of imported messages are not listed; `users show` finds one by its username."
+            "{placeholders} account(s) that stand in for the authors of imported messages, webhooks and bots are not listed; `users show` finds one by its username."
         ));
     }
     let data = Json::object([

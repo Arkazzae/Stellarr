@@ -18,6 +18,7 @@ groups! {
     delivery,
     health,
     identity_providers,
+    integrations,
     messages,
     own_profile,
     polls,

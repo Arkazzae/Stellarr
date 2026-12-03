@@ -40,7 +40,8 @@ struct Source {
 }
 
 /// Rebuilds the cards of a message and returns them. Empty when the message
-/// has no link worth a card, or does not exist any more.
+/// has no link worth a card, or does not exist any more. A message an
+/// integration posted never has cards, whoever asks.
 pub async fn build(
     state: &AppState,
     fetcher: &Fetcher,
@@ -55,7 +56,7 @@ pub async fn build(
                 .query_row(
                     "SELECT m.\"Content\", m.\"AuthorId\", m.\"EditedAt\", p.\"Cards\"
                      FROM \"Messages\" m LEFT JOIN \"DiscordImportPreviews\" p ON p.\"MessageId\" = m.\"Id\"
-                     WHERE m.\"Id\" = ?1
+                     WHERE m.\"Id\" = ?1 AND m.\"IntegrationKind\" IS NULL
                        AND (NOT ?2 OR ((p.\"AttemptedAt\" IS NULL OR p.\"AttemptedAt\" < ?3)
                          AND NOT EXISTS (SELECT 1 FROM \"MessageEmbeds\" e WHERE e.\"MessageId\" = m.\"Id\")))",
                     params![message, imported, retry_before()],

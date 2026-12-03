@@ -1013,3 +1013,149 @@ async fn the_delivery_rows_are_the_dispatchers_and_a_run_never_touches_them() {
     place.run().await;
     assert_eq!(place.count("NotificationDeliveries"), 3);
 }
+
+/// A webhook author row made as the routes make one, in the server.
+fn webhook_author(connection: &Connection, server: Id) -> Id {
+    crate::integrations::create_author(
+        connection,
+        crate::integrations::Kind::Webhook,
+        server,
+        Id::random(),
+        "Alarm",
+    )
+    .unwrap()
+}
+
+fn add_message_by(connection: &Connection, channel: Id, author: Id) -> Id {
+    let id = Id::random();
+    connection
+        .execute(
+            "INSERT INTO \"Messages\" (\"Id\", \"ChannelId\", \"AuthorId\", \"IsSystem\", \"Content\", \"CreatedAt\", \"IntegrationKind\")
+             VALUES (?1, ?2, ?3, 0, 'x', ?4, 1)",
+            params![id, channel, author, now()],
+        )
+        .unwrap();
+    id
+}
+
+fn users_left(connection: &Connection, ids: &[Id]) -> Vec<Id> {
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM \"Users\" WHERE \"Id\" = ?1",
+                    [id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+                == 1
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_webhook_author_row_that_no_webhook_names_and_no_message_has_goes_and_the_others_stay() {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .unwrap();
+    let server = add_server(&connection);
+    let channel = Id::random();
+    connection
+        .execute(
+            "INSERT INTO \"Channels\" (\"Id\", \"ServerId\", \"Name\", \"Kind\", \"Position\", \"Topic\", \"SlowModeSeconds\", \"HideAfterInactivityHours\", \"UserLimit\", \"SectionId\")
+             VALUES (?1, ?2, 'general', 0, 0, '', 0, 0, 0, NULL)",
+            params![channel, server],
+        )
+        .unwrap();
+
+    // Named by a webhook; nothing names it and it wrote nothing; nothing names
+    // it but it wrote; a bot's whose installation is not a thing yet; a
+    // person; a placeholder of imported messages.
+    let named = webhook_author(&connection, server);
+    connection
+        .execute(
+            "INSERT INTO \"Webhooks\" (\"Id\", \"ServerId\", \"ChannelId\", \"AuthorId\", \"Name\", \"SecretHash\", \"CreatedById\", \"CreatedAt\")
+             VALUES (?1, ?2, ?3, ?4, 'Alarm', 'h', ?5, ?6)",
+            params![Id::random(), server, channel, named, Id::random(), now()],
+        )
+        .unwrap();
+    let idle = webhook_author(&connection, server);
+    let spoken = webhook_author(&connection, server);
+    let message = add_message_by(&connection, channel, spoken);
+    let bot = crate::integrations::create_author(
+        &connection,
+        crate::integrations::Kind::Bot,
+        server,
+        Id::random(),
+        "Dice",
+    )
+    .unwrap();
+    let person = add_user(&connection);
+    let placeholder = add_user(&connection);
+    connection
+        .execute(
+            "UPDATE \"Users\" SET \"Origin\" = 'discord', \"IsDisabled\" = 1 WHERE \"Id\" = ?1",
+            [placeholder],
+        )
+        .unwrap();
+    let all = [named, idle, spoken, bot, person, placeholder];
+
+    place.run().await;
+
+    assert_eq!(
+        users_left(&connection, &all),
+        vec![named, spoken, bot, person, placeholder]
+    );
+    let described: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM \"IntegrationAuthors\" WHERE \"UserId\" = ?1",
+            [idle],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(described, 0, "the row that says what it was goes with it");
+
+    // The messages go (a deleted channel does it), the row goes at the next run.
+    connection
+        .execute("DELETE FROM \"Messages\" WHERE \"Id\" = ?1", [message])
+        .unwrap();
+    place.run().await;
+    assert_eq!(
+        users_left(&connection, &all),
+        vec![named, bot, person, placeholder]
+    );
+
+    // And the webhook going leaves its author for the run after.
+    connection.execute("DELETE FROM \"Webhooks\"", []).unwrap();
+    place.run().await;
+    assert_eq!(
+        users_left(&connection, &all),
+        vec![bot, person, placeholder]
+    );
+}
+
+#[tokio::test]
+async fn the_sweep_of_author_rows_goes_a_chunk_at_a_time_and_leaves_none_behind() {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .unwrap();
+    let server = add_server(&connection);
+    // More than one chunk of a thousand.
+    connection.execute_batch("BEGIN").unwrap();
+    for _ in 0..2_300 {
+        webhook_author(&connection, server);
+    }
+    connection.execute_batch("COMMIT").unwrap();
+    let kept = add_user(&connection);
+
+    place.run().await;
+
+    assert_eq!(place.count("Users"), 1);
+    assert_eq!(place.count("IntegrationAuthors"), 0);
+    assert_eq!(users_left(&connection, &[kept]), vec![kept]);
+}
