@@ -696,7 +696,7 @@ async fn an_unpaired_or_disabled_bot_is_not_offered_and_cannot_be_installed_whil
     assert!(s.listed(&s.orbit).await.is_empty());
     let refused = s.install(&app, &[&s.general]).await;
     assert_eq!(refused.status, 409, "{}", refused.text());
-    assert_eq!(code(&refused), "bot-unavailable");
+    assert_eq!(code(&refused), "bot-not-ready");
     assert_eq!(s.count("SELECT COUNT(*) FROM \"BotInstallations\""), 0);
     assert_eq!(s.count("SELECT COUNT(*) FROM \"Users\" WHERE \"Origin\" = 'bot'"), 0, "a refusal leaves no author row");
 
@@ -724,7 +724,7 @@ async fn an_unpaired_or_disabled_bot_is_not_offered_and_cannot_be_installed_whil
     assert_eq!(kept["installation"]["state"], "active");
     assert_eq!(kept["app"]["enabled"], false, "a disabled bot that is installed says so");
     let on_crew = s.install_as(&s.maya, &s.crew, &app, &[&s.crew_general]).await;
-    assert_eq!((on_crew.status.as_u16(), code(&on_crew)), (409, "bot-unavailable".to_string()));
+    assert_eq!((on_crew.status.as_u16(), code(&on_crew)), (409, "bot-not-ready".to_string()));
     // The installed one can still be managed and removed.
     assert_eq!(s.set_channels(&app, &[&s.general, &s.lounge]).await.status, 200);
     // Enabled again, it is offered again.

@@ -42,7 +42,7 @@ use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 use crate::webhooks::store::channel_name;
 
-const UNAVAILABLE: &str = "bot-unavailable";
+const NOT_READY: &str = "bot-not-ready";
 const INSTALLED_ELSEWHERE: &str = "bot-installed";
 const VERSION_MOVED: &str = "bot-version-changed";
 const OPERATOR_MOVED: &str = "bot-operator-changed";
@@ -394,7 +394,7 @@ async fn install(
                 });
             }
             if !(app.enabled && app.paired) {
-                return Err(conflict(&messages, MessageKey::BotUnavailable, &[], UNAVAILABLE));
+                return Err(conflict(&messages, MessageKey::BotUnavailable, &[], NOT_READY));
             }
             let manifest = manifest_of(tx, &app)?;
             let id = Id::random();

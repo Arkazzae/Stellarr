@@ -178,7 +178,7 @@ describe("how a refusal reads", () => {
   const reasonOf = (error: unknown) => (error instanceof BotRefusedError ? error.reason : null);
 
   it.each([
-    ["bot-unavailable", "unavailable"],
+    ["bot-not-ready", "unavailable"],
     ["bot-installed", "installed"],
     ["bot-version-changed", "version-changed"],
     ["bot-operator-changed", "operator-changed"],
