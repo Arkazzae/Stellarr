@@ -506,6 +506,34 @@ fn the_timings_of_the_bot_gateway_are_the_contracts_outside_the_testing_environm
     assert!(Settings::load(&env(&variables)).is_err());
 }
 
+#[test]
+fn the_limits_on_bot_invocations_are_the_contracts_outside_the_testing_environment() {
+    let limits = [
+        ("Testing__BotInvocationRate", "40"),
+        ("Testing__BotPendingPerApplication", "3"),
+    ];
+
+    let production = production(&limits).unwrap().bot_dispatch;
+    assert_eq!(production.window, Duration::from_secs(15));
+    assert_eq!(
+        (production.rate, production.rate_window),
+        (5, Duration::from_secs(10))
+    );
+    assert_eq!(production.pending_per_installation, 64);
+    assert_eq!(production.pending_per_application, 256);
+    assert_eq!(production.receipt, Duration::from_secs(300));
+
+    let mut variables = vec![("STELLARR_ENVIRONMENT", "Testing")];
+    variables.extend(limits);
+    let testing = Settings::load(&env(&variables)).unwrap().bot_dispatch;
+    assert_eq!(testing.rate, 40);
+    assert_eq!(testing.pending_per_application, 3);
+    assert_eq!(testing.pending_per_installation, 64);
+
+    variables.push(("Testing__BotInvocationRate", "many"));
+    assert!(Settings::load(&env(&variables)).is_err());
+}
+
 fn oidc(extra: &[(&str, &str)]) -> Result<Settings, SettingError> {
     production(extra)
 }

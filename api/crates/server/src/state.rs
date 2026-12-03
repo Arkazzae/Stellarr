@@ -45,6 +45,7 @@ struct Inner {
     webhook_posts: WindowLimiter<Id>,
     webhook_lookups: WindowLimiter<String>,
     bot_gateway: crate::bots::gateway::Gateway,
+    bot_invocations: WindowLimiter<Id>,
     sealer: Sealer,
     key_backup_sealer: Sealer,
     single_sign_on: SingleSignOn,
@@ -82,6 +83,10 @@ impl AppState {
                 webhook_lookups: crate::webhooks::lookup_limiter(),
                 voice: Voice::new(&settings),
                 bot_gateway: crate::bots::gateway::Gateway::new(&settings.bot_gateway),
+                bot_invocations: WindowLimiter::new(
+                    settings.bot_dispatch.rate,
+                    settings.bot_dispatch.rate_window,
+                ),
                 settings,
                 database,
                 events,
@@ -186,6 +191,11 @@ impl AppState {
     /// authentications; see [`crate::bots::gateway`].
     pub fn bot_gateway(&self) -> &crate::bots::gateway::Gateway {
         &self.inner.bot_gateway
+    }
+
+    /// How many commands each member has invoked lately, by member.
+    pub fn bot_invocations(&self) -> &WindowLimiter<Id> {
+        &self.inner.bot_invocations
     }
 
     /// Seals values for clients and the database; see [`crate::seal`].
