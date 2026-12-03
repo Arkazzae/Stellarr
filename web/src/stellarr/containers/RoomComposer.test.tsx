@@ -9,8 +9,10 @@ import { readGiphyConfig } from "@/lib/giphy/giphy";
 import type * as GiphyModule from "@/lib/giphy/giphy";
 import { eventWindow } from "@/lib/events/eventSheetRequest";
 import { giphyChoice } from "@/lib/giphy/giphyChoice";
+import { botCommand } from "@/test/botCommands";
 
 import { RoomComposer } from "./RoomComposer";
+import type { RoomCommands } from "./useRoomCommands";
 
 const seen = vi.hoisted(() => ({ props: null as ComposerProps | null, sheet: null as PollSheetProps | null }));
 
@@ -45,6 +47,7 @@ const room = vi.hoisted(() => ({
     revealAccountPanel: vi.fn(),
   },
   closeThread: vi.fn(),
+  profile: { toggle: vi.fn() },
   directory: { canModerateMembers: false, canManageBans: false, canCreateEvents: false } as {
     canModerateMembers: boolean;
     canManageBans: boolean;
@@ -82,6 +85,7 @@ vi.mock("@/state/hooks", () => ({
     ...room.directory,
   }),
   useUi: () => room.ui,
+  useProfile: () => room.profile,
   useEmoji: () => ({ emoji: [] }),
   useLanguage: () => ({ locale: "pl", t: (key: string) => key }),
   usePorts: () => ({
@@ -91,8 +95,10 @@ vi.mock("@/state/hooks", () => ({
   }),
 }));
 
-async function renderComposer(threadRootId: string | null = null) {
-  render(<RoomComposer channelName="ogólny" threadRootId={threadRootId} />, { wrapper: ConfirmProvider });
+async function renderComposer(threadRootId: string | null = null, commands?: RoomCommands) {
+  render(<RoomComposer channelName="ogólny" threadRootId={threadRootId} {...(commands === undefined ? {} : { commands })} />, {
+    wrapper: ConfirmProvider,
+  });
   await act(async () => {
     await Promise.resolve();
   });
@@ -267,5 +273,95 @@ describe("RoomComposer's events", () => {
 
     expect(eventWindow.get()).toEqual({ kind: "create", announceOn: "c1" });
     eventWindow.close();
+  });
+});
+
+describe("RoomComposer's bot commands", () => {
+  const DICE = botCommand();
+  const commands = (overrides: Partial<RoomCommands> = {}): RoomCommands => ({
+    bots: [DICE],
+    invoke: vi.fn(async () => {}),
+    invocations: [],
+    accepted: 0,
+    dismiss: vi.fn(),
+    putBack: vi.fn(),
+    ...overrides,
+  });
+  const waiting = {
+    id: "q9",
+    channelId: "c1",
+    installationId: "n4",
+    name: "rzut",
+    typed: "/rzut 2d6",
+    bot: DICE.bot,
+    values: { dice: "2d6" },
+    startedAt: "2026-12-03T12:00:00Z",
+    expiresAt: "2026-12-03T12:00:15Z",
+    phase: { kind: "timeout" as const },
+    putBack: true,
+  };
+
+  it("offers the channel's list and the way to give a command in a channel's composer", async () => {
+    const room = commands();
+
+    const { commandHost } = await renderComposer(null, room);
+
+    expect(commandHost?.bots).toEqual([DICE]);
+    expect(commandHost?.invokeBot).toBe(room.invoke);
+  });
+
+  it("offers none in a thread's composer: a reply always lands in the channel", async () => {
+    const { commandHost } = await renderComposer("root-1", commands());
+
+    expect(commandHost?.bots).toBeUndefined();
+    expect(commandHost?.invokeBot).toBeUndefined();
+    expect(commandHost?.putBack).toBeUndefined();
+  });
+
+  it("offers none where nothing gives it the commands", async () => {
+    expect((await renderComposer()).commandHost?.bots).toBeUndefined();
+  });
+
+  it("opens the card of the bot, as a name in the transcript does, beside the control that was pressed", async () => {
+    const { commandHost } = await renderComposer(null, commands());
+    const anchor = document.createElement("button");
+
+    commandHost?.openBot?.(DICE.bot, anchor);
+
+    expect(room.profile.toggle).toHaveBeenCalledExactlyOnceWith("a-dice", anchor, { kind: "bot", name: "Dice" });
+  });
+
+  it("puts back a command that ended without an answer in this channel, once the composer says it took it", async () => {
+    const room = commands({ invocations: [waiting] });
+
+    const { commandHost } = await renderComposer(null, room);
+
+    expect(commandHost?.putBack).toEqual({ key: "q9", installationId: "n4", name: "rzut", values: { dice: "2d6" } });
+    commandHost?.onPutBack?.("q9");
+    expect(room.putBack).toHaveBeenCalledWith("q9");
+  });
+
+  it("puts nothing back that belongs to another channel, that was declined, or that was taken already", async () => {
+    for (const invocation of [
+      { ...waiting, channelId: "c2" },
+      { ...waiting, phase: { kind: "declined" as const, reason: null }, putBack: false },
+      { ...waiting, putBack: false },
+    ]) {
+      seen.props = null;
+      expect((await renderComposer(null, commands({ invocations: [invocation] }))).commandHost?.putBack).toBeNull();
+    }
+  });
+
+  it("puts back the newest, so one that can no longer be put back does not hold the others up", async () => {
+    const { commandHost } = await renderComposer(
+      null,
+      commands({ invocations: [waiting, { ...waiting, id: "q10", name: "status", installationId: "n5", values: {} }] }),
+    );
+
+    expect(commandHost?.putBack).toMatchObject({ key: "q10", name: "status" });
+  });
+
+  it("puts nothing back in a thread's composer, which has no such command", async () => {
+    expect((await renderComposer("root-1", commands({ invocations: [waiting] }))).commandHost?.putBack).toBeUndefined();
   });
 });

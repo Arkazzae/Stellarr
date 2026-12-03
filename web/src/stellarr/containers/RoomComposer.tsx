@@ -22,11 +22,13 @@ import {
   useEmoji,
   useLanguage,
   usePorts,
+  useProfile,
   useSession,
   useUi,
 } from "@/state/hooks";
 
 import { useMemberModeration } from "./useMemberMenu";
+import type { RoomCommands } from "./useRoomCommands";
 import { ScheduledDialogContainer } from "./ScheduledDialogContainer";
 import { useReaderZone, useWaitingHere } from "./useScheduled";
 
@@ -34,6 +36,8 @@ interface RoomComposerProps {
   channelName: string;
   /** The thread being answered, or null for the channel itself. */
   threadRootId: string | null;
+  /** The bots' commands of the open channel; without them the composer offers none. */
+  commands?: RoomCommands;
 }
 
 /**
@@ -41,7 +45,7 @@ interface RoomComposerProps {
  * one. A thread is written to the thread, so it neither names a reply target
  * nor offers to cancel one.
  */
-export function RoomComposer({ channelName, threadRootId }: RoomComposerProps) {
+export function RoomComposer({ channelName, threadRootId, commands }: RoomComposerProps) {
   const chat = useChatRoom();
   // The operator can turn GIFs off in Cockpit, and each person for themselves
   // in their settings; either way the composer offers no GIF button.
@@ -57,6 +61,7 @@ export function RoomComposer({ channelName, threadRootId }: RoomComposerProps) {
   const moderation = useMemberModeration();
   const confirm = useConfirm();
   const prompt = usePrompt();
+  const profile = useProfile();
 
   // The device settings the call also runs on, so a recording uses the
   // microphone and processing the reader chose.
@@ -137,7 +142,29 @@ export function RoomComposer({ channelName, threadRootId }: RoomComposerProps) {
    * Kicking and banning ask the same question cards the member menu does,
    * with the same deeds, and only for someone who may.
    */
+  // A command that ended without an answer goes back into this channel's field.
+  // The newest of them: one that can no longer be put back does not hold the others up.
+  const returning =
+    commands === undefined || inThread
+      ? undefined
+      : commands.invocations
+          .filter((invocation) => invocation.channelId === chat.channelId && invocation.putBack)
+          .at(-1);
+
   const commandHost: ComposerCommandHost = {
+    // A thread's reply always lands in the channel, with no `replyTo`: a thread offers no bot command.
+    ...(commands === undefined || inThread
+      ? {}
+      : {
+          bots: commands.bots,
+          invokeBot: commands.invoke,
+          openBot: (bot, anchor) => profile.toggle(bot.authorId, anchor, { kind: "bot", name: bot.name }),
+          putBack:
+            returning === undefined
+              ? null
+              : { key: returning.id, installationId: returning.installationId, name: returning.name, values: returning.values },
+          onPutBack: commands.putBack,
+        }),
     openPinned: () => {
       chat.closeThread();
       if (ui.channelPanel !== "pinned") ui.toggleChannelPanel("pinned");

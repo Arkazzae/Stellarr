@@ -7,6 +7,7 @@
  */
 
 export * from "./account";
+export * from "./botCommands";
 export * from "./chat";
 export type * from "./desktop";
 export type * from "./directory";
@@ -30,6 +31,7 @@ export * from "./webhooks";
 import type { Translator } from "@/i18n";
 
 import type { AccountPort } from "./account";
+import type { BotCommandsPort } from "./botCommands";
 import type { ChatPort, MessageActionsPort, TypingPort } from "./chat";
 import type { DesktopPort } from "./desktop";
 import type { DirectoryPort, ServerAdminPort } from "./directory";
@@ -75,6 +77,8 @@ export interface Ports {
   integrations: IntegrationsPort;
   /** The server owner's incoming webhooks. */
   webhooks: WebhooksPort;
+  /** What a channel's bots offer to be invoked, and how an invocation ends. */
+  botCommands: BotCommandsPort;
   voiceSettings: VoiceSettingsPort;
   /**
    * Created per session rather than per app: voice needs the signed-in user

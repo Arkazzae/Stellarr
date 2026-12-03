@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { Icon } from "@stellarr/icons";
 import type { Translator } from "@/i18n";
+import type { BotIdentity } from "@/ports/botCommands";
 
-import { COMMAND_GROUPS, type ComposerCommand } from "./commandRegistry";
+import { COMMAND_GROUPS, commandText, type ComposerCommand } from "./commandRegistry";
 import css from "./ComposerCommands.module.css";
 import type { CommandItem } from "./useComposerCommands";
 
@@ -52,9 +53,13 @@ export interface CommandListProps {
   hintId: string;
   items: readonly CommandItem[];
   grouped: boolean;
+  /** The typed name that more than one command answers to, which the list says it is waiting on. */
+  sameName?: string | null;
   selectedIndex: number;
   onChoose(item: CommandItem): void;
   onHover(index: number): void;
+  /** Opens the card of the bot a command belongs to, beside the control that was pressed. */
+  onOpenBot?(bot: BotIdentity, anchor: HTMLElement): void;
   t: Translator;
 }
 
@@ -69,9 +74,11 @@ export function CommandList({
   hintId,
   items,
   grouped,
+  sameName = null,
   selectedIndex,
   onChoose,
   onHover,
+  onOpenBot,
   t,
 }: CommandListProps) {
   const card = useRef<HTMLDivElement>(null);
@@ -126,11 +133,19 @@ export function CommandList({
             </span>{" "}
           </>
         ) : null}
-        <span className={css.summary}>{t(command.summary)}</span>
+        <span className={css.summary}>{commandText(t, command.summary)}</span>
         {command.args.length === 0 ? null : (
           <>
             {" "}
-            <span className={css.argList}>{command.args.map((arg) => t(arg.label)).join(", ")}</span>
+            <span className={css.argList}>{command.args.map((arg) => commandText(t, arg.label)).join(", ")}</span>
+          </>
+        )}
+        {command.bot === undefined ? null : (
+          <>
+            {" "}
+            <span className={css.botLine}>
+              <bdi>{t("composer.command.bot.line", { name: command.bot.bot.name, slug: command.bot.bot.slug })}</bdi>
+            </span>
           </>
         )}
       </button>
@@ -169,6 +184,11 @@ export function CommandList({
             {t("composer.commands.list")} <span>{items.length}</span>
           </div>
         )}
+        {sameName === null ? null : (
+          <p className={css.sameName} role="status">
+            {t("composer.commands.sameName", { name: `/${sameName}` })}
+          </p>
+        )}
         <div
           ref={list}
           id={id}
@@ -196,7 +216,7 @@ export function CommandList({
         </div>
       </div>
       {selected === undefined ? null : (
-        <CommandHint key={selected.command.id} ref={hint} id={hintId} item={selected} t={t} />
+        <CommandHint key={selected.command.id} ref={hint} id={hintId} item={selected} onOpenBot={onOpenBot} t={t} />
       )}
     </div>
   );
@@ -206,30 +226,34 @@ interface CommandHintProps {
   id: string;
   item: CommandItem;
   ref?: Ref<HTMLDivElement>;
+  onOpenBot: CommandListProps["onOpenBot"];
   t: Translator;
 }
 
 /** What the selected command does, what it takes, an example and where it works. */
-function CommandHint({ id, item, ref, t }: CommandHintProps) {
+function CommandHint({ id, item, ref, onOpenBot, t }: CommandHintProps) {
   const { command } = item;
   return (
     <div ref={ref} id={id} className={css.hint}>
       <p className={css.syntax}>
         /{item.name}
         {command.args.map((arg) => (
-          <span key={arg.id}>{t(arg.label)}</span>
+          <span key={arg.id}>{commandText(t, arg.label)}</span>
         ))}
       </p>
-      <p>{t(command.detail)}</p>
+      <p>{commandText(t, command.detail)}</p>
+      {command.bot === undefined || onOpenBot === undefined ? null : (
+        <BotCardButton bot={command.bot.bot} onOpen={onOpenBot} t={t} />
+      )}
       {command.args.length === 0 ? null : (
         <dl>
           {command.args.map((arg) => (
             <div key={arg.id}>
-              <dt>{t(arg.label)}</dt>
+              <dt>{commandText(t, arg.label)}</dt>
               <dd>
                 {arg.optional
-                  ? t("composer.commands.optionalHint", { hint: t(arg.hint) })
-                  : t(arg.hint)}
+                  ? t("composer.commands.optionalHint", { hint: commandText(t, arg.hint) })
+                  : commandText(t, arg.hint)}
               </dd>
             </div>
           ))}
@@ -237,12 +261,45 @@ function CommandHint({ id, item, ref, t }: CommandHintProps) {
       )}
       {command.example === undefined ? null : (
         <p className={css.example}>
-          {t("composer.commands.forExample")} <code>{t(command.example)}</code>
+          {t("composer.commands.forExample")} <code>{commandText(t, command.example)}</code>
         </p>
       )}
-      <p className={css.where}>{t(command.where)}</p>
+      <p className={css.where}>{commandText(t, command.where)}</p>
       {item.blocked === undefined ? null : <p className={css.blocked}>{t(item.blocked)}</p>}
     </div>
+  );
+}
+
+/**
+ * The bot's name and slug, which open its card: who receives what is typed,
+ * seen before anything is sent. The focus stays in the field, as it does for a
+ * row of the list, so pressing it must not blur it.
+ */
+export function BotCardButton({
+  ref,
+  bot,
+  onOpen,
+  onKeyDown,
+  t,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  bot: BotIdentity;
+  onOpen: (bot: BotIdentity, anchor: HTMLElement) => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void;
+  t: Translator;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onKeyDown={onKeyDown}
+      className={css.botCard}
+      aria-label={t("composer.command.bot.card", { name: bot.name })}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => onOpen(bot, event.currentTarget)}
+    >
+      <bdi>{t("composer.command.bot.line", { name: bot.name, slug: bot.slug })}</bdi>
+    </button>
   );
 }
 

@@ -1,0 +1,71 @@
+/* A command this reader gave: a line of their own in the channel, drawn as a
+   notice so it is plainly not a message anybody else sees. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: var(--sp-2) 20px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-13);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.pending {
+  border-style: solid;
+}
+
+.icon {
+  flex: none;
+  display: inline-flex;
+  padding-top: 2px;
+  color: var(--text-faint);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.text,
+.reason,
+.private {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  color: var(--text);
+}
+
+.reason {
+  color: var(--text-muted);
+}
+
+.private {
+  font-size: var(--text-12);
+  color: var(--text-faint);
+}
+
+.dismiss {
+  flex: none;
+  padding: 2px var(--sp-2);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.dismiss:hover,
+.dismiss:focus-visible {
+  text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .notice {
+    margin-inline: 16px;
+  }
+}

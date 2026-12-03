@@ -27,6 +27,7 @@ import type {
   RtcSignalKind,
 } from "@/lib/rtc/protocol";
 import type { NotificationInboxChangedEvent } from "@/ports/notifications";
+import type { InteractionResult } from "@/ports/botCommands";
 import type { EventSignupChange, ServerEvent } from "@/ports/events";
 import type { PollUpdate, PollVoteChange } from "@/ports/polls";
 import type { ScheduledMessage } from "@/ports/scheduled";
@@ -259,6 +260,10 @@ export interface RealtimeEventMap {
   EventChanged: ServerEvent;
   /** The reader's own place in an event, to their own connections only. */
   EventSignupChanged: EventSignupChange;
+  /** What a server's bots offer may have changed: read a channel's command list again. */
+  ChannelCommandsChanged: { serverId: string };
+  /** A command the reader gave ended, to their own connections only. */
+  CommandFinished: InteractionResult;
 }
 
 export type RealtimeEventName = keyof RealtimeEventMap;

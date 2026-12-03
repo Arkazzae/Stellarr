@@ -59,7 +59,26 @@ export interface MessageBodyVM {
  */
 export type TranscriptNotice =
   | { kind: "line"; line: TimelineLine; actorName: string }
-  | { kind: "sealed"; reason: SealedReason; count: number };
+  | { kind: "sealed"; reason: SealedReason; count: number }
+  | ({ kind: "command" } & CommandNoticeData);
+
+/**
+ * A command the reader gave in a channel and has not seen the end of, or the
+ * private notice it became. It is local to the reader's browser: never stored,
+ * never somebody else's to see. Every text in it is the bot's or the reader's
+ * own, and is drawn as literal text.
+ */
+export interface CommandNoticeData {
+  /** The interaction. */
+  id: string;
+  /** The command as typed, with what it was given. */
+  command: string;
+  /** The bot's name. */
+  bot: string;
+  phase: "pending" | "declined" | "timeout" | "invalid";
+  /** The bot's reason for a decline, when it gave one. */
+  reason: string | null;
+}
 
 /** What one author block on screen is. */
 export interface MessageGroupVM {
