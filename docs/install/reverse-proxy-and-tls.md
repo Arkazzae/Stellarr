@@ -155,6 +155,41 @@ Verify with `curl https://chat.example.com/health` (`{"status":"ready"}`) and co
 
 ---
 
+### Keep webhook URLs out of proxy logs
+
+Stellarr masks secrets in its own request logs, but a proxy you run logs what it is configured to log. The last segment of `/api/webhooks/<id>/<secret>` is the secret of an [incoming webhook](../admin/webhooks.md), so an access log that records request paths records a working credential. The bundled container Nginx writes no access log; this applies to your own proxy.
+
+Redact the segment in the access log, or have senders use the `Authorization: Bearer <secret>` header on `/api/webhooks/<id>`, which keeps the secret out of the path altogether.
+
+**Caddy:** filter the logged URI (add this inside the site block if you enable access logging):
+
+```txt
+log {
+    format filter {
+        wrap console
+        fields {
+            request>uri regexp "(/api/webhooks/[^/?]+/)[^/?]+" "$1***"
+        }
+    }
+}
+```
+
+**Nginx:** log a redacted copy of the URI. Place the `map` and `log_format` inside `http {}` and name the format in `access_log`:
+
+```nginx
+map $request_uri $logged_uri {
+    ~^(?<head>/api/webhooks/[^/?]+/)[^/?]+(?<tail>\?.*)?$ "$head***$tail";
+    default $request_uri;
+}
+
+log_format redacted '$remote_addr [$time_local] "$request_method $logged_uri" $status $body_bytes_sent';
+access_log /var/log/nginx/access.log redacted;
+```
+
+Nginx's error log can also quote the request line when an upstream fails, so the header form is the safer choice there. If a secret has already reached a log, rotate that webhook's URL.
+
+---
+
 ### Client addresses
 
 Until your proxy's connecting IP is listed in `STELLARR_TRUSTED_PROXIES`:

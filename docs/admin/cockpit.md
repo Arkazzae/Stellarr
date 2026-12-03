@@ -11,7 +11,9 @@ Every `/api/cockpit/*` endpoint enforces `InstanceOwner`—only the owner of the
 | `mfa.requirement` is `cockpit`, `admins`, or `everyone` | Session must have passed a real second factor (trusted-device cookies do not qualify) | `403 cockpit-mfa-required` |
 | Owner account has any 2FA method enrolled + sensitive write | Second factor completed within the **last 5 minutes** | `403 fresh-mfa-required` |
 
-Sensitive mutations gated by the 5-minute fresh MFA window include creating or disabling accounts, editing roles, transferring or deleting servers, managing activities, modifying secrets or mail/MFA/backup/R2 policies, and downloading backup archives. Every Cockpit write records an `operator` audit log entry in the same SQLite transaction.
+Sensitive mutations gated by the 5-minute fresh MFA window include creating or disabling accounts, editing roles, transferring or deleting servers, managing activities, turning incoming webhooks on, modifying secrets or mail/MFA/backup/R2 policies, and downloading backup archives. Every Cockpit write records an `operator` audit log entry in the same SQLite transaction.
+
+The **Integrations** page holds the instance-wide switch for [incoming webhooks](webhooks.md). It is off on a new instance. While it is off, server owners cannot create webhooks and every post to an existing one answers `404`; turning it back on makes the surviving webhooks work again.
 
 ## Pages
 
@@ -24,7 +26,7 @@ Sensitive mutations gated by the 5-minute fresh MFA window include creating or d
 | **Logs** | `/cockpit/logs` | Searchable, filterable 10,000-line in-memory ring buffer (`info`, `warn`, `error`) with request trace IDs and TSV export. |
 | **Activities** | `/cockpit/activities` | Install static multiplayer activities from GitHub repository/release URLs, review permissions and external hosts, enable/disable/update/uninstall entries, see when each was installed and last updated, and issue dev preview pairing codes ([Activity SDK](../sdk/getting-started.md)). The server checks each installation's repository for a newer stable release every 12 hours (an hour after a failed check) and stops a round at GitHub's request limit; **Check for updates** checks them all at once. |
 | **Backups** | `/cockpit/backups` | On-demand `.db` snapshots and full `.zip` archives, SHA-256 verification, archive downloads, and [automated backup schedules](backups.md). |
-| **Integrations** | `/cockpit/integrations` | Resend email API, GIPHY toggle and key validation, Web Push VAPID status, per-provider OIDC invite sign-up toggles, and [Cloudflare R2](cloudflare-r2.md) (`s3` or `worker`) with connection tests. |
+| **Integrations** | `/cockpit/integrations` | Resend email API, GIPHY toggle and key validation, Web Push VAPID status, per-provider OIDC invite sign-up toggles, the [incoming webhooks](webhooks.md) switch, and [Cloudflare R2](cloudflare-r2.md) (`s3` or `worker`) with connection tests. |
 | **Settings** | `/cockpit/settings` | Instance name, time zone, file storage quota, retention windows (`backups-days`, `logs-days`, `orphans-days`) and hourly cleanup, SMTP server, [MFA policy](account-security.md#instance-mfa-policy-operators), desktop client version floors, and Cockpit UI locale (`en`, `pl` or `de`). |
 
 ## Sealed secrets and log redaction
