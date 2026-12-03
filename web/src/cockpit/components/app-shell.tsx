@@ -61,6 +61,7 @@ const navigation: readonly NavigationGroup[] = [
     labelKey: "nav.group.configuration",
     items: [
       { labelKey: "nav.activities", href: cockpitHref("/activities"), icon: "folder" },
+      { labelKey: "nav.bots", href: cockpitHref("/bots"), icon: "bot" },
       { labelKey: "nav.integrations", href: cockpitHref("/integrations"), icon: "link" },
       { labelKey: "nav.settings", href: cockpitHref("/settings"), icon: "gear" },
     ],

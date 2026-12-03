@@ -238,6 +238,7 @@ describe("routes", () => {
     giphyEnabled: true,
     giphyKeyConfigured: true,
     incomingWebhooksEnabled: false,
+    botRevisionGraceDays: 30,
     inviteMailEnabled: true,
     recoveryMailEnabled: false,
     alertMailEnabled: true,
@@ -388,6 +389,16 @@ describe("routes", () => {
 
     expect(sentRequest().body).toMatchObject({ giphyEnabled: false });
     expect(sentRequest().body).not.toHaveProperty("resendEnabled");
+  });
+
+  it("sends the days a superseded bot revision stays supported only when the operator changed them", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(settings));
+
+    await cockpitApi.updateSettings(settings);
+    expect(sentRequest().body).not.toHaveProperty("botRevisionGraceDays");
+
+    await cockpitApi.updateSettings(settings, { botRevisionGraceDays: 45 });
+    expect(sentRequest().body).toMatchObject({ botRevisionGraceDays: 45 });
   });
 
   it("sends only the security settings the operator changed, with the stored rest", async () => {
