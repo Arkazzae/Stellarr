@@ -1,24 +1,40 @@
+<div align="center">
 
-
-![Stellarr](.github/assets/readme/logo-dark.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/readme/logo-light.svg" />
+  <img src=".github/assets/readme/logo-dark.svg" alt="Stellarr" width="260" />
+</picture>
 
 ### Talk on your own server.
 
 **A self-hosted Discord alternative built for you and your friends.**
 
-![MIT License](https://img.shields.io/badge/License-MIT-6f65d1?style=flat-square&labelColor=18181b)![Docker amd64 and arm64](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-6f65d1?style=flat-square&labelColor=18181b)![From 50 MiB Idle RAM](https://img.shields.io/badge/Idle%20RAM-from%2050%20MiB-3dd68c?style=flat-square&labelColor=18181b)![Documentation](https://img.shields.io/badge/Docs-arkazzae.github.io-18181b?style=flat-square&color=6f65d1)
+<p>
+  <a href="https://github.com/Arkazzae/Stellarr/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-6f65d1?style=flat-square&labelColor=18181b" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-6f65d1?style=flat-square&labelColor=18181b" alt="Docker amd64 and arm64" />
+  <img src="https://img.shields.io/badge/Idle%20RAM-from%2050%20MiB-3dd68c?style=flat-square&labelColor=18181b" alt="From 50 MiB Idle RAM" />
+  <a href="https://www.npmjs.com/package/@stellarr/sdk"><img src="https://img.shields.io/npm/v/%40stellarr%2Fsdk?style=flat-square&label=%40stellarr%2Fsdk&labelColor=18181b&color=6f65d1" alt="@stellarr/sdk on npm" /></a>
+  <a href="https://arkazzae.github.io/Stellarr/"><img src="https://img.shields.io/badge/Docs-arkazzae.github.io-18181b?style=flat-square&color=6f65d1" alt="Documentation" /></a>
+</p>
 
-**[Try it](#try-it)**  ·  [Features](#built-for-game-night)  ·  [Hosting](#hosting-options)  ·  [Inviting friends](#inviting-friends)  ·  [Website](https://stellarr.online)  ·  [Docs](https://arkazzae.github.io/Stellarr/)
+<p>
+  <a href="#try-it"><b>Try it</b></a> &nbsp;·&nbsp;
+  <a href="#built-for-game-night">Features</a> &nbsp;·&nbsp;
+  <a href="#activities--bots-sdk">SDK</a> &nbsp;·&nbsp;
+  <a href="#hosting-options">Hosting</a> &nbsp;·&nbsp;
+  <a href="#inviting-friends">Inviting friends</a> &nbsp;·&nbsp;
+  <a href="https://stellarr.online">Website</a> &nbsp;·&nbsp;
+  <a href="https://arkazzae.github.io/Stellarr/">Docs</a>
+</p>
 
-  
+<br />
 
+<img src=".github/assets/readme/showcase-hero.webp" alt="A tour of Stellarr: text channels with offline in-browser translation, voice rooms with RNNoise, GTCRN, and Speex noise reduction, dark and light themes, and Stellarr Cockpit." width="100%" />
 
-![A tour of Stellarr: text channels with offline in-browser translation, voice rooms with RNNoise, GTCRN, and Speex noise reduction, dark and light themes, and Stellarr Cockpit.](.github/assets/readme/showcase-hero.webp)
+</div>
 
-
-
-  
-
+<br />
 
 > [!WARNING]
 > Stellarr is an early preview and may still have breaking changes before v1.0. Optional 1:1 end-to-end encryption is experimental and has not been independently audited yet.
@@ -26,8 +42,6 @@
 Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the soundboard, bring over your favorite theme, and keep your group's chats on your own hardware.
 
 ---
-
-
 
 ## Built for game night
 
@@ -38,16 +52,37 @@ Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the
 - Make the app yours with dark and light themes, custom colors, and wallpapers. Share themes with friends as a file, or import a BetterDiscord theme.
 - Use the chat client and Cockpit in English, Polish, or German, and translate messages right inside the browser, offline and without character limits, starting with English and Polish.
 
-  
+<br />
 
-
-![Stellarr voice channel alongside Voice and video settings showing RNNoise, GTCRN, and Speex noise reduction.](.github/assets/readme/screen-voice.webp)
-
-
+<div align="center">
+  <img src=".github/assets/readme/screen-voice.webp" alt="Stellarr voice channel alongside Voice and video settings showing RNNoise, GTCRN, and Speex noise reduction." width="100%" />
+</div>
 
 ---
 
+## Activities & Bots SDK
 
+Activities are multiplayer apps and party games that run right inside a voice channel (or solo). Official activities live in [Arkazzae/StellarrActivities](https://github.com/Arkazzae/StellarrActivities) — paste that repository URL into **Cockpit → Activities** once to install **SyncTube**, **Whiteboard**, **Arcade Chess**, **Doodle Drift**, **Gif Me a Break**, or **Pyre** (with **Kings Reigns** and **Terminal Breach** also in the repository).
+
+<div align="center">
+  <a href="https://github.com/Arkazzae/StellarrActivities">
+    <img src="https://raw.githubusercontent.com/Arkazzae/StellarrActivities/main/docs/hero.webp" alt="Stellarr Activities: SyncTube, Whiteboard, Arcade Chess, Doodle Drift, Gif Me a Break, Pyre, Kings Reigns and Terminal Breach" width="100%" />
+  </a>
+</div>
+
+<br />
+
+Want to build your own? With [`@stellarr/sdk`](https://www.npmjs.com/package/@stellarr/sdk), an activity is just a static web app (`stellarr.json` + `index.html` + assets) with no game server, auth flow, or WebRTC plumbing to run. Stellarr isolates the bundle and gives you `connect()` for conflict-free shared state, host commands, secret player hands, cross-device saves, and consented mic/camera overlays. The same package ships `@stellarr/sdk/bots` for slash-command bots that reply only to invoked commands without reading channel history.
+
+```bash
+npx @stellarr/sdk dev --dir .
+```
+
+The built-in simulator runs a local multi-tab room so you can test multiplayer state before packaging a release for Cockpit.
+
+[Official activities repo](https://github.com/Arkazzae/StellarrActivities) · [SDK overview](sdk/README.md) · [Getting started](docs/sdk/getting-started.md) · [Rooms, state & saves](docs/sdk/rooms-and-state.md) · [Writing a bot](docs/sdk/bots.md)
+
+---
 
 ## Private by design
 
@@ -55,26 +90,25 @@ Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the
 - Flip on optional 1:1 end-to-end encryption for private DMs, file uploads, and voice or video calls, with a browser-generated recovery code for your key backup and safety codes for verifying contacts.
 - Lock down accounts with passkeys, TOTP, email codes, or your own OIDC provider, and schedule automatic daily backups to disk or Cloudflare R2.
 
-
-
 ---
-
-
 
 ## Hosting options
 
-![Stellarr single-container architecture: Nginx, Rust API and WebSocket hub, Rust str0m WebRTC SFU, optional coturn, and one persistent /data/stellarr volume.](.github/assets/readme/architecture-dark.png)
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/readme/architecture-light.png" />
+    <img src=".github/assets/readme/architecture-dark.png" alt="Stellarr single-container architecture: Nginx, Rust API and WebSocket hub, Rust str0m WebRTC SFU, optional coturn, and one persistent /data/stellarr volume." width="100%" />
+  </picture>
+</div>
 
-  
-
+<br />
 
 The **single-container release** runs on `amd64` and `arm64`, starting from 50 MiB of RAM at idle. Nginx serves the web client and Cockpit. Stellarr Init supervises Nginx, the Rust API, the WebRTC media server, and optional TURN. SQLite and uploaded files live under `/data/stellarr`.
 
 **Compose services** builds a separate image for each service. Choose it if you want to restart the API independently or collect web and media logs separately. [Deployment guide](deploy/services/README.md)
 
 For a live backup, download a full archive from **Cockpit → Backups**. To copy the data volume by hand, stop the container first and save your `.env` alongside it. [Backup and restore](docs/install/upgrading.md)
-
-
 
 ### Coming next
 
@@ -83,14 +117,13 @@ For a live backup, download a full archive from **Cockpit → Backups**. To copy
 
 ---
 
-
-
 ## Try it
 
-![Stellarr mascot assembling a home server rack and launching into orbit.](website/src/images/scenes/server-launch.webp)
+<div align="center">
+  <img src="website/src/images/scenes/server-launch.webp" alt="Stellarr mascot assembling a home server rack and launching into orbit." width="100%" />
+</div>
 
-  
-
+<br />
 
 Install [Docker](https://docs.docker.com/get-docker/) with Compose 2.24 or newer, then run:
 
@@ -102,10 +135,10 @@ The installer checks the machine, writes `docker-compose.yml` and `.env`, starts
 
 You can [read the script](install.sh) before running it. It downloads the installer for your platform from `stellarr.online/server-downloads/` and checks its SHA-256 sum. If the [GitHub CLI](https://cli.github.com/) is installed and signed in, it also verifies the installer's release attestation.
 
-**Set up by hand**
+<details>
+<summary><b>Set up by hand</b></summary>
 
-  
-
+<br />
 
 To skip the installer, check out the latest server release:
 
@@ -124,19 +157,15 @@ docker compose logs stellarr | grep 'Setup code'
 
 The [quick start](docs/install/quick-start.md) also covers the installer's options and building from source.
 
-
+</details>
 
 ---
-
-
 
 ## Install the client
 
 Open your instance over trusted HTTPS. After joining, choose **Install Stellarr** from the menu beneath the server list. Chrome and Edge offer an install dialog when available. In Safari on iPhone or iPad, choose **Share → Add to Home Screen**. On macOS, choose **File → Add to Dock**. The icon opens all your servers on that instance. For mentions and direct messages on a closed app, enable [Web Push](docs/admin/notifications.md).
 
 ---
-
-
 
 ## Inviting friends
 
@@ -153,25 +182,19 @@ Before sharing the link, open it on a phone using mobile data and join the same 
 
 ---
 
-
-
 ## Documentation
 
-Read the full docs at [arkazzae.github.io/Stellarr](https://arkazzae.github.io/Stellarr/) or browse `[docs/](docs/README.md)`:
+Read the full docs at [arkazzae.github.io/Stellarr](https://arkazzae.github.io/Stellarr/) or browse [`docs/`](docs/README.md):
 
-
-| Area                   | Guides                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Self-hosting**       | [Quick start](docs/install/quick-start.md) · [Requirements](docs/install/requirements.md) · [Configuration](docs/install/configuration.md) · [Reverse proxy and TLS](docs/install/reverse-proxy-and-tls.md) · [Hosting without port forwarding](docs/install/no-port-forwarding.md) · [Unraid](docs/install/unraid.md) · [Upgrading](docs/install/upgrading.md)                                                       |
-| **Administration**     | [Servers and features](docs/admin/servers-and-features.md) · [Stellarr Cockpit](docs/admin/cockpit.md) · [Operator CLI](docs/admin/cli.md) · [Bots](docs/admin/bots.md) · [Incoming webhooks](docs/admin/webhooks.md) · [Account security](docs/admin/account-security.md) · [Automatic backups](docs/admin/backups.md) · [Cloudflare R2](docs/admin/cloudflare-r2.md) · [Notifications](docs/admin/notifications.md) |
-| **Activity & Bot SDK** | [Getting started](docs/sdk/getting-started.md) · [Rooms, state, and saves](docs/sdk/rooms-and-state.md) · [Media, manifest, and publishing](docs/sdk/media-and-publishing.md) · [Writing a bot](docs/sdk/bots.md) · [API and CLI reference](docs/sdk/api-reference.md)                                                                                                                                                |
-| **Reference**          | [Architecture](docs/architecture.md) · [Themes and appearance](docs/themes.md) · [RTC and ports](docs/rtc-and-ports.md) · [Voice and RTC protocol](docs/rtc-protocol.md) · [Stellarr Media SFU](docs/stellarr-media.md) · [Localization](docs/localization.md)                                                                                                                                                        |
-| **Development**        | [Local setup](docs/development/local-setup.md) · [Codebase and testing](docs/development/codebase-and-testing.md)                                                                                                                                                                                                                                                                                                     |
-
+| Area | Guides |
+| --- | --- |
+| **Self-hosting** | [Quick start](docs/install/quick-start.md) · [Requirements](docs/install/requirements.md) · [Configuration](docs/install/configuration.md) · [Reverse proxy and TLS](docs/install/reverse-proxy-and-tls.md) · [Hosting without port forwarding](docs/install/no-port-forwarding.md) · [Unraid](docs/install/unraid.md) · [Upgrading](docs/install/upgrading.md) |
+| **Administration** | [Servers and features](docs/admin/servers-and-features.md) · [Stellarr Cockpit](docs/admin/cockpit.md) · [Operator CLI](docs/admin/cli.md) · [Bots](docs/admin/bots.md) · [Incoming webhooks](docs/admin/webhooks.md) · [Account security](docs/admin/account-security.md) · [Automatic backups](docs/admin/backups.md) · [Cloudflare R2](docs/admin/cloudflare-r2.md) · [Notifications](docs/admin/notifications.md) |
+| **Activity & Bot SDK** | [Getting started](docs/sdk/getting-started.md) · [Rooms, state, and saves](docs/sdk/rooms-and-state.md) · [Media, manifest, and publishing](docs/sdk/media-and-publishing.md) · [Writing a bot](docs/sdk/bots.md) · [API and CLI reference](docs/sdk/api-reference.md) |
+| **Reference** | [Architecture](docs/architecture.md) · [Themes and appearance](docs/themes.md) · [RTC and ports](docs/rtc-and-ports.md) · [Voice and RTC protocol](docs/rtc-protocol.md) · [Stellarr Media SFU](docs/stellarr-media.md) · [Localization](docs/localization.md) |
+| **Development** | [Local setup](docs/development/local-setup.md) · [Codebase and testing](docs/development/codebase-and-testing.md) |
 
 ---
-
-
 
 ## How it started
 
