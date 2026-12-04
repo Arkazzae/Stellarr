@@ -36,6 +36,12 @@
 
 <br />
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh | bash
+```
+
+<sub>Requires [Docker](https://docs.docker.com/get-docker/) with Compose 2.24+. See [Try it](#try-it) for details or manual setup, or [read the script](install.sh) first.</sub>
+
 > [!WARNING]
 > Stellarr is an early preview and may still have breaking changes before v1.0. Optional 1:1 end-to-end encryption is experimental and has not been independently audited yet.
 
