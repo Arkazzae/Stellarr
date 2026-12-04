@@ -335,6 +335,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!signedIn) return;
 
     const endSession = () => {
+      // A sign-out in progress here ends the session on the server too, which
+      // closes the socket; that is not an expired session to report.
+      if (ended.current) return;
       ended.current = true;
       // Signed out elsewhere: the keys of a session that ended go too.
       void ports.encryption.forget().catch(() => undefined);
@@ -377,6 +380,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [boot.phase, ports]);
 
   const logout = useCallback(async () => {
+    // Marked first: the server's own close of the socket must not read as an
+    // expired session while the request is still in flight.
+    ended.current = true;
     try {
       // Before the session goes: the server can still recognise the endpoint
       // and forget its row. The local unsubscribe happens inside regardless.

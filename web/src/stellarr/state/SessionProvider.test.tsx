@@ -369,6 +369,49 @@ describe("SessionProvider logout", () => {
   });
 });
 
+describe("SessionProvider logout racing the hub close", () => {
+  it("does not report an expired session when the hub ends the session mid-logout", async () => {
+    const user = userEvent.setup();
+    let sessionEnded = false;
+    const realtime = Object.assign(new FakeRealtimeClient(), { hasSessionEnded: () => sessionEnded });
+    const pending = deferred<void>();
+    const api = fullApi({ logout: vi.fn(() => pending.promise) });
+    mount(api, undefined, realtime);
+    await waitFor(() => expect(realtime.getStatus()).toBe("connected"));
+
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(api.logout).toHaveBeenCalledOnce());
+    act(() => {
+      sessionEnded = true;
+      realtime.drop();
+    });
+    await act(async () => pending.resolve());
+
+    await waitFor(() => expect(phase()).toHaveTextContent("anonymous"));
+    expect(screen.getByLabelText("login-error")).toHaveTextContent("none");
+  });
+
+  it("does not report an expired session when the check fails mid-logout", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<void>();
+    const api = fullApi({
+      logout: vi.fn(() => pending.promise),
+      session: vi.fn(async () => null),
+    });
+    const { realtime } = mount(api);
+    await waitFor(() => expect(realtime.getStatus()).toBe("connected"));
+
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(api.logout).toHaveBeenCalledOnce());
+    act(() => realtime.drop());
+    await waitFor(() => expect(api.session).toHaveBeenCalled());
+    await act(async () => pending.resolve());
+
+    await waitFor(() => expect(phase()).toHaveTextContent("anonymous"));
+    expect(screen.getByLabelText("login-error")).toHaveTextContent("none");
+  });
+});
+
 describe("SessionProvider as the signed-in app goes away", () => {
   it("says the session lives on when a reload takes the app away, as switching servers does", async () => {
     const user = userEvent.setup();
