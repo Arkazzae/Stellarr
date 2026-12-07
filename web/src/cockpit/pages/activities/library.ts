@@ -68,6 +68,23 @@ export interface ActivityChoice {
   bytes: number;
 }
 
+/** What an activity keeps in one scope of its shared storage. */
+export interface StoredScope {
+  records: number;
+  recordBytes: number;
+  boards: number;
+  entries: number;
+}
+
+/**
+ * What an installation keeps in shared storage: on the instance, and on
+ * channels, with how many channels hold any. Uninstall deletes all of it.
+ */
+export interface StorageUsage {
+  instance: StoredScope;
+  channel: StoredScope & { channels: number };
+}
+
 export interface ActivityLibrary {
   activities: InstalledActivity[];
   /** False when the instance cannot serve activities as it is set up. */
@@ -107,7 +124,23 @@ export const activityApi = {
    */
   check: (install: string) =>
     cockpitRequest<UpdateCheck>(`${BASE}/${encodeURIComponent(install)}/check`, { method: "POST" }),
+  /** What the installation keeps in shared storage. */
+  storage: (install: string, signal?: AbortSignal) =>
+    cockpitRequest<StorageUsage>(`${BASE}/${encodeURIComponent(install)}/storage`, {}, signal),
+  /** Deletes everything it keeps in shared storage, on the instance and on every channel; answers with what is left. */
+  wipeStorage: (install: string) => post<StorageUsage>(`${encodeURIComponent(install)}/storage/wipe`, {}),
 };
+
+/** Whether an installation keeps anything in shared storage. */
+export function storesAnything(usage: StorageUsage): boolean {
+  return [usage.instance, usage.channel].some((scope) => scope.records > 0 || scope.entries > 0);
+}
+
+/** Bytes of stored data: kilobytes below a megabyte, so a few records do not read as nothing. */
+export function formatStoredSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return formatSize(bytes);
+  return formatNumber(bytes / 1024, { style: "unit", unit: "kilobyte", maximumFractionDigits: 1 });
+}
 
 /** When the installed version came, and whether it came by an update; null when the server never kept it. */
 export function versionSince(entry: InstalledActivity): { at: string; updated: boolean } | null {
@@ -130,6 +163,7 @@ export function permissionLabel(name: string): string {
   if (name === "media.microphoneLevel") return t("activities.mic");
   if (name === "media.cameraTile") return t("activities.camera");
   if (name === "media.gifs") return t("activities.gifs");
+  if (name === "storage.shared") return t("activities.storageShared");
   if (name === "input.pointerLock") return t("activities.pointerLock");
   if (name === "clipboard.write") return t("activities.clipboardWrite");
   if (name === "display.wakeLock") return t("activities.wakeLock");
@@ -141,6 +175,7 @@ export function permissionShort(name: string): string {
   if (name === "media.microphoneLevel") return t("activities.short.mic");
   if (name === "media.cameraTile") return t("activities.short.camera");
   if (name === "media.gifs") return t("activities.short.gifs");
+  if (name === "storage.shared") return t("activities.short.storageShared");
   if (name === "input.pointerLock") return t("activities.short.pointerLock");
   if (name === "clipboard.write") return t("activities.short.clipboardWrite");
   if (name === "display.wakeLock") return t("activities.short.wakeLock");

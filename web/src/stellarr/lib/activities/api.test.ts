@@ -172,4 +172,10 @@ it("keeps the server's reason for a refusal, by the code in its problem body", a
   const unknown = await activitiesApi.launch("voice-1", { device: "desktop" }).catch((c: unknown) => c);
   expect(unknown).toMatchObject({ status: 500, code: null });
   expect(refusalText(t, unknown, "desktop")).toBe(t("activities.error.generic"));
+
+  // A frame's own request hands its reason and the problem's title on to the activity.
+  refuse(409, { title: "The record changed. Read it again.", status: 409, code: "conflict" });
+  const lease = { install: "board", access: "lease" };
+  const stale = await activitiesApi.act("voice-1", "room", { ...lease, action: { op: "storage" } }).catch((c: unknown) => c);
+  expect(stale).toMatchObject({ status: 409, code: null, reason: "conflict", message: "The record changed. Read it again." });
 });

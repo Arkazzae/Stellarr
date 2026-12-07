@@ -222,6 +222,37 @@ it("routes installed session traffic to the hub and forwards events only to thei
   expect(port.postMessage).not.toHaveBeenCalled();
 });
 
+it("keeps shared storage on the request route, with portraits the frame loads and the reason of each refusal", async () => {
+  const realtime = new FakeRealtimeClient();
+  const alice = { id: "a", name: "Alice", avatar: "/_stellarr/avatars/a/picture" };
+  const room = vi.fn(async (action: Record<string, unknown>) => {
+    if (action.op === "open") return { roomHub: true };
+    if (action.call === "boardTop") return { items: [{ rank: 1, person: { ...alice }, score: 7 }], total: 1 };
+    if (action.call === "boardGet") return { entry: { rank: 1, person: { ...alice }, score: 7 } };
+    throw Object.assign(new Error("The record changed. Read it again."), { status: 409, reason: "conflict" });
+  });
+  const liveRoom = vi.fn(async () => ({}));
+  render(<ActivityFrame src="https://game.test/play" title="Board" permissions={["storage.shared"]}
+    room={room} liveRoom={liveRoom} realtime={realtime} tile={async () => ({})} onLost={vi.fn()} />);
+  const frame = screen.getByTitle<HTMLIFrameElement>("Board");
+  const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((event: unknown) => Promise<void>) };
+  window.dispatchEvent(Object.assign(new Event("message"), { source: frame.contentWindow, origin: "https://game.test",
+    data: "stellarr:dev-connect:v1", ports: [port] }));
+  const answer = async (id: number, input: Record<string, unknown>) => {
+    await port.onmessage!({ data: { id, input } });
+    return port.postMessage.mock.lastCall?.[0];
+  };
+  await answer(1, { op: "open", roomEvents: true });
+  const portrait = new URL("_stellarr/avatars/a/picture", "https://game.test/play").href;
+  const top = await answer(2, { op: "storage", scope: "instance", call: "boardTop", board: "best" });
+  expect(top.value.items[0].person.avatar).toBe(portrait);
+  const mine = await answer(3, { op: "storage", scope: "instance", call: "boardGet", board: "best" });
+  expect(mine.value.entry.person.avatar).toBe(portrait);
+  expect(liveRoom).not.toHaveBeenCalled();
+  expect(await answer(4, { op: "storage", scope: "instance", call: "recordSet", key: "k", value: 1 }))
+    .toEqual({ id: 4, error: "The record changed. Read it again.", status: 409, code: "conflict" });
+});
+
 it("hands the bar each device the activity opens, stops one from there, and passes the page's volume on", async () => {
   const capture = vi.fn(() => new Promise<MediaStream>(() => {}));
   const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");

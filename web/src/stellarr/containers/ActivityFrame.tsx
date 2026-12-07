@@ -16,6 +16,17 @@ function framePortrait(person: Participant, base: string): Participant {
     ? { ...person, avatar: new URL(person.avatar.slice(1), base).href } : person;
 }
 
+/** The people a board names, with portraits the frame can load. */
+function storedPortraits(value: Action, base: string) {
+  const portrait = (row: unknown) => {
+    if (row && typeof row === "object" && "person" in row && row.person && typeof row.person === "object") {
+      (row as { person: Participant }).person = framePortrait(row.person as Participant, base);
+    }
+  };
+  if (Array.isArray(value.items)) value.items.forEach(portrait);
+  portrait(value.entry);
+}
+
 /** Somebody in the activity as its own roster says, named so two of the same name differ. */
 export interface FramePlayer {
   id: string;
@@ -198,7 +209,9 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
             port.postMessage({ id: data.id, value: {} });
             return;
           }
-          const request = roomEvents && liveRoom && !["open", "loadProgress", "saveProgress"].includes(op) ? liveRoom : room;
+          // Progress and shared storage are kept by the server, which only the request route reaches.
+          const kept = ["open", "loadProgress", "saveProgress", "storage"].includes(op);
+          const request = roomEvents && liveRoom && !kept ? liveRoom : room;
           const value = await request({ ...data.input, frame: id }, controller.signal);
           if (controller.signal.aborted || port !== connected) return;
           if (data.input.op === "open" || data.input.op === "read") {
@@ -215,6 +228,7 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
           }
           if (Array.isArray(value.participants)) value.participants = value.participants.map(person => framePortrait(person, portraitBase));
           if (value.me) value.me = framePortrait(value.me as Participant, portraitBase);
+          if (op === "storage") storedPortraits(value, portraitBase);
           if (data.input.op === "open") {
             roomEvents = Boolean(liveRoom && realtime && value.roomHub);
             value.roomEvents = roomEvents && data.input.roomEvents === true;
@@ -228,7 +242,10 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
         } catch (error) {
           if (controller.signal.aborted) return;
           const status = error instanceof Error && "status" in error ? error.status : 0;
-          port.postMessage({ id: data.id, error: error instanceof Error ? error.message : "Activity request failed.", status });
+          const message = error instanceof Error ? error.message : "Activity request failed.";
+          // A refusal of shared storage names its reason, which the activity reads as `error.code`.
+          const code = data.input.op === "storage" && error instanceof Error && "reason" in error ? error.reason : null;
+          port.postMessage({ id: data.id, error: message, status, ...(typeof code === "string" ? { code } : {}) });
           if (port === connected && ["open", "read"].includes(data.input.op) && [401, 403, 404, 410].some(s => s === status)) onLost();
         }
       };
