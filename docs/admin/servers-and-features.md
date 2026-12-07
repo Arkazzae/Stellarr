@@ -11,7 +11,7 @@ Create additional servers from the far-left server rail. Inside each server, tex
 
 ## Chat, drafts, and offline translation
 
-- **Rich messaging:** Markdown, syntax-highlighted code blocks, inline replies, side threads (`ThreadPanel`), multi-option polls, voice messages, 50+ built-in astronaut stickers, and custom server emojis (`EmojiPane`). Unsent text drafts and pending file attachments are restored automatically when reopening a channel or DM.
+- **Rich messaging:** Markdown, syntax-highlighted code blocks, inline replies, side threads (`ThreadPanel`), multi-option polls, voice messages, and custom server emojis (`EmojiPane`). Unsent text drafts and pending file attachments are restored automatically when reopening a channel or DM.
 - **Channel sidebars:** Inspect pinned messages, shared media, posted links, and FTS5 full-text search from the channel header.
 - **GIF search:** Optional GIPHY integration (when enabled in Cockpit); users can disable browser GIPHY requests individually in **Settings → Privacy**.
 - **Offline in-browser translation:** Clicking **Translate** on an English or Polish message (or enabling automatic translation in **Settings → Language**) runs Mozilla's Bergamot WebAssembly translator inside a local Web Worker. Translation models download from your own instance, verify against SHA-256 digests, and cache in IndexedDB with zero external API calls or character limits. See [Localization](../localization.md).

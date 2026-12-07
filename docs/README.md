@@ -13,7 +13,7 @@ Step-by-step installation, networking, TLS, and upgrade guides for operators.
 | --- | --- |
 | [Compose services](https://github.com/Arkazzae/Stellarr/tree/main/deploy/services) | Separate web, API, media, and optional TURN containers |
 | [Quick start](install/quick-start.md) | One-line `install.sh` setup, manual Docker Compose install, `/setup` wizard, and first voice call |
-| [Requirements](install/requirements.md) | Host sizing (~35 MiB idle RAM), storage quotas, published ports, LAN/NAT rules, and outbound network policy |
+| [Requirements](install/requirements.md) | Host sizing (from 50 MiB idle RAM), storage quotas, published ports, LAN/NAT rules, and outbound network policy |
 | [Configuration](install/configuration.md) | Precedence rules, all 61 `STELLARR_*` variables, raw `Section__Key` overrides, logging, and `docker run` |
 | [Reverse proxy and TLS](install/reverse-proxy-and-tls.md) | Custom CA certificates, Caddy and Nginx configs, `STELLARR_TRUSTED_PROXIES`, and direct WebRTC routing |
 | [Unraid](install/unraid.md) | User template installation, port-pair rules, Nginx Proxy Manager bridge setup, and CLI commands |

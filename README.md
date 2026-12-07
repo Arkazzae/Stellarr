@@ -53,7 +53,7 @@ Hop into voice, stream your game in 4K 60 fps without paying for Nitro, spam the
 
 - Stream games and screens up to 4K 60 fps with stereo audio and mid-stream quality switching, talk in Opus up to 256 kb/s, and clean up noisy mics right in the browser with Speex, RNNoise, or GTCRN.
 - Play activities together in a voice channel or open one solo, or build your own with the [Activity SDK](docs/sdk/getting-started.md). Add slash-command [bots](docs/admin/bots.md) and [incoming webhooks](docs/admin/webhooks.md) without giving them read access to your channels.
-- Run public and private channels with roles, threads, polls, and voice messages. Bring your own emojis and stickers, hit the server soundboard, or set a walk-on clip for when you join voice.
+- Run public and private channels with roles, threads, polls, and voice messages. Bring your own emojis, hit the server soundboard, or set a walk-on clip for when you join voice.
 - [Import from Discord](docs/admin/servers-and-features.md#import-from-discord) to copy selected public channels and message history into a new private Stellarr server. Copy attachments from the import report.
 - Make the app yours with dark and light themes, custom colors, and wallpapers. Share themes with friends as a file, or import a BetterDiscord theme.
 - Use the chat client and Cockpit in English, Polish, or German, and translate messages right inside the browser, offline and without character limits, starting with English and Polish.
@@ -126,7 +126,7 @@ For a live backup, download a full archive from **Cockpit → Backups**. To copy
 ## Try it
 
 <div align="center">
-  <img src="website/src/images/scenes/server-launch.webp" alt="Stellarr mascot assembling a home server rack and launching into orbit." width="100%" />
+  <img src=".github/assets/readme/server-launch.webp" alt="Stellarr mascot assembling a home server rack and launching into orbit." width="100%" />
 </div>
 
 <br />

@@ -217,7 +217,7 @@ Nginx listens on `:443` (TLS) and `:80` (redirecting to HTTPS unless a listed `S
 
 ## Architectural invariants and trade-offs
 
-1. **Single container, single writer on `/data/stellarr`:** SQLite WAL (`db/stellarr.db`), backup locks (`BackupJobs`), and local object storage assume exclusive ownership. Horizontal multi-container scaling is traded away for ~35 MiB idle RAM, zero external services, and single-directory backups.
+1. **Single container, single writer on `/data/stellarr`:** SQLite WAL (`db/stellarr.db`), backup locks (`BackupJobs`), and local object storage assume exclusive ownership. Horizontal multi-container scaling is traded away for idle RAM starting from 50 MiB, zero external services, and single-directory backups.
 2. **Channel authorization:** Each protected operation uses its SQLite transaction to read current membership, role assignments and applicable overrides. Opening a public text channel checks membership and visibility in one statement. Role and override changes apply on the next check.
 3. **Trigger-driven relational cascades:** Deleting a server or channel cascades synchronously via SQLite triggers (`database/schema.sql`) across channels, messages, attachment links, reactions, embeds, pins, FTS5 rows, and `MessageChanges`, leaving unreferenced blobs for the hourly orphan sweep.
 4. **Strict app isolation & `259,000`-byte gzip entry budget:** Bundled chunks live under `static/` (leaving `/assets/` for API downloads), `/release.json` hashes all emitted files outside JS chunks, and heavy signed-in subsystems stay behind dynamic `import()`.

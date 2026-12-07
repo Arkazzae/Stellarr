@@ -8,7 +8,7 @@ Stellarr ships as a single Docker container with zero external database, cache, 
 | --- | --- | --- |
 | **Runtime** | Docker Engine + Compose `2.24.0+` | Verify with `docker compose version` |
 | **Architecture** | `linux/amd64` or `linux/arm64` | Multi-arch image on GHCR |
-| **Memory** | `2 GiB+` host RAM recommended | ~35 MiB container RSS at idle; `4 GiB` default cap (`STELLARR_CONTAINER_MEMORY_LIMIT`); CI smoke-tested inside `512 MiB` RAM and `1` CPU |
+| **Memory** | `2 GiB+` host RAM recommended | from 50 MiB container RAM at idle; `4 GiB` default cap (`STELLARR_CONTAINER_MEMORY_LIMIT`); CI smoke-tested inside `512 MiB` RAM and `1` CPU |
 | **CPU** | `1+` cores (`4` CPU default cap) | Controlled via `STELLARR_CONTAINER_CPUS` |
 | **Process limit** | `512` PIDs | Controlled via `STELLARR_CONTAINER_PIDS_LIMIT` |
 | **Disk** | `2 GiB+` free minimum | ~390 MB unpacked image (~152 MB compressed) plus `/data/stellarr` |
