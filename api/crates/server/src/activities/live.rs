@@ -1,5 +1,6 @@
 mod camera;
 
+use super::shared_store::{Notice, Reach};
 use super::{Installed, LaunchMode, authority::Authority, frame, hostname, invalid, library};
 use crate::{
     auth::{Caller, session},
@@ -326,6 +327,46 @@ impl Sessions {
             publish_voice_activity(state, audience.clone(), change.channel, None);
         }
         publish_voice_activity(state, audience, change.channel, current);
+    }
+    /// Tells the rooms of an activity that a record of its shared storage
+    /// changed (`records.watch`): the instance scope reaches each of them, a
+    /// channel's the room that runs there, an account's own the rooms that
+    /// account is in. Each room queues the notice for the frames that watch
+    /// the scope, but the one in `origin` that made the change, and the hub
+    /// wakes them to read it.
+    pub(super) fn stored(&self, state: &AppState, origin: Place, notice: &Notice) {
+        let rooms = self.rooms.read().unwrap();
+        for (place, room) in rooms.iter() {
+            let live = room.lock().unwrap();
+            if live.installed.source != notice.source
+                || live.installed.manifest.id != notice.activity
+            {
+                continue;
+            }
+            let owner = match notice.reach {
+                Reach::Instance => None,
+                Reach::Channel(channel) if place.1 == Scope::Voice(channel) => None,
+                Reach::Mine(owner) if live.leases.contains_key(&owner) => Some(owner),
+                Reach::Channel(_) | Reach::Mine(_) => continue,
+            };
+            let skip = (*place == origin).then_some(notice.actor);
+            let woken = live.authority.stored(&notice.body, owner, skip);
+            let Some(hub) = state.realtime() else {
+                continue;
+            };
+            for user in woken {
+                let Some(stream) = live.leases.get(&user).and_then(|lease| lease.stream.as_ref())
+                else {
+                    continue;
+                };
+                match stellarr_hub::Outbound::single("ActivityRoomUpdate", &json!({"frame": stream.frame})) {
+                    Ok(message) => {
+                        hub.hub().send_to_connection(&stream.connection, &message);
+                    }
+                    Err(error) => tracing::warn!(%error, "a frame was not woken to read a notice"),
+                }
+            }
+        }
     }
     /// Ends every room of an installation that was turned off or removed.
     pub async fn remove(&self, state: &AppState, id: Id) {
@@ -1085,6 +1126,7 @@ pub(super) async fn hub_room(
                 | "transfer"
                 | "close"
                 | "disconnect"
+                | "watch"
         )
     ) {
         return Err(ApiError::bad_request());
@@ -1137,6 +1179,7 @@ pub(super) async fn storage_verdict(
                 Scope::Voice(room) => Some(room),
                 Scope::Personal(_) => None,
             },
+            account: caller.user,
         };
         Ok((output, store))
     })
@@ -1200,6 +1243,7 @@ pub(super) async fn room(
                     Scope::Voice(room) => Some(room),
                     Scope::Personal(_) => None,
                 },
+                account: caller.user,
             })),
             _ => None,
         };
@@ -1234,7 +1278,15 @@ pub(super) async fn room(
     match kept {
         Some(Kept::Progress(key)) => value = key.run(&state, input.action).await?,
         // The verdict of the room's authority, never the frame's request, says what to do.
-        Some(Kept::Shared(store)) => value = super::shared_store::run(&state, store, value).await?,
+        Some(Kept::Shared(store)) => {
+            let (answer, notice) = super::shared_store::run(&state, store, value).await?;
+            if let Some(notice) = notice {
+                state
+                    .activities()
+                    .stored(&state, (input.install, channel), &notice);
+            }
+            value = answer;
+        }
         None if input.action["op"] == "open" => {
             value["place"] = channel.place();
             value["launchMode"] = json!(channel.mode());
@@ -1242,6 +1294,8 @@ pub(super) async fn room(
             value["roomHub"] = json!(state.realtime().is_some());
             value["progress"] = json!(true);
             value["storage"] = json!(true);
+            value["storageMine"] = json!(true);
+            value["storageWatch"] = json!(true);
         }
         None => {}
     }

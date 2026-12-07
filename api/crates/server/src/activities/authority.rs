@@ -53,6 +53,8 @@ impl Authority {
                 globalThis.updateProfile = person => room.updateProfile(JSON.parse(person));
                 globalThis.revoke = id => room.revoke(id);
                 globalThis.expired = () => room.expired();
+                globalThis.stored = (notice, route) =>
+                    JSON.stringify(room.stored(JSON.parse(notice), JSON.parse(route)));
             "#)
         }).map_err(ApiError::internal)?;
         Ok(Self { context })
@@ -97,6 +99,25 @@ impl Authority {
                 ctx.globals().get::<_, Function>("expired")?.call(())
             })
             .unwrap_or(true)
+    }
+    /// Queues the notice of a changed record for those here who watch its
+    /// scope (`room.stored`): `owner` is whose own scope it is, `skip` who
+    /// made the change in this room. Answers whom to wake.
+    pub fn stored(&self, notice: &Value, owner: Option<Id>, skip: Option<Id>) -> Vec<Id> {
+        let route = serde_json::json!({ "owner": owner, "skip": skip });
+        let woken = self
+            .context
+            .with(|ctx| -> rquickjs::Result<String> {
+                ctx.globals()
+                    .get::<_, Function>("stored")?
+                    .call((notice.to_string(), route.to_string()))
+            })
+            .unwrap_or_default();
+        serde_json::from_str::<Vec<String>>(&woken)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| Id::parse(id))
+            .collect()
     }
 }
 
@@ -156,5 +177,36 @@ mod tests {
             call("bob", bob, json!({"op":"read","after":0}))["value"]["assignment"],
             "private"
         );
+    }
+
+    #[test]
+    fn notices_of_changed_records_reach_those_who_watch_but_the_writer() {
+        let manifest = serde_json::from_value(json!({
+            "protocol":1,"id":"notes","name":"Notes","description":"Pages","version":"1.0.0",
+            "permissions":["storage.shared"]
+        }))
+        .unwrap();
+        let room = Authority::new(&manifest).unwrap();
+        let (alice, bob) = (Id::random(), Id::random());
+        let call = |user: Id, input: Value| {
+            let mut input = input;
+            input["frame"] = json!(user);
+            room.run(&json!({"id":user,"name":"x"}), &input, &[]).unwrap()
+        };
+        for user in [alice, bob] {
+            let opened = call(user, json!({"op":"open","initialState":{}}));
+            assert!(opened["value"]["sessionId"].is_string(), "{opened}");
+            let watching = call(user, json!({"op":"watch","scopes":["instance","mine"]}));
+            assert_eq!(watching["value"]["watching"], json!(["instance", "mine"]), "{watching}");
+        }
+        let page = |scope: &str| json!({"scope":scope,"key":"page/1","revision":4,"deleted":false,"author":alice,"updatedAt":1});
+        assert_eq!(room.stored(&page("instance"), None, Some(alice)), [bob]);
+        assert_eq!(room.stored(&page("mine"), Some(alice), None), [alice]);
+        assert!(room.stored(&page("channel"), None, None).is_empty());
+        let read = call(bob, json!({"op":"read","after":0}));
+        assert_eq!(read["value"]["stored"][0]["key"], "page/1");
+        assert_eq!(read["value"]["stored"].as_array().unwrap().len(), 1);
+        let read = call(alice, json!({"op":"read","after":0}));
+        assert_eq!(read["value"]["stored"][0]["scope"], "mine");
     }
 }

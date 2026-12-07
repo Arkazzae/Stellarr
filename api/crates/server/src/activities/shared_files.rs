@@ -133,7 +133,7 @@ fn insert(db: &Connection, scoped: &Scoped, file: &File, key: &str) -> ApiResult
     if !installed {
         return Err(refuse("notFound", "This activity is no longer installed."));
     }
-    if !scoped.channel.is_empty() && !channel_exists(db, &scoped.channel)? {
+    if scoped.in_channel() && !channel_exists(db, &scoped.channel)? {
         return Err(refuse("notFound", "This channel no longer exists."));
     }
     let (count, total): (i64, i64) = db.query_row(
@@ -160,7 +160,8 @@ fn insert(db: &Connection, scoped: &Scoped, file: &File, key: &str) -> ApiResult
             "Your files in this activity would pass 64 MiB.",
         ));
     }
-    if !scoped.channel.is_empty() {
+    // An account's own files count to that account's limit alone.
+    if scoped.in_channel() {
         let here: i64 = db.query_row(
             "SELECT COALESCE(SUM(\"SizeBytes\"), 0) FROM \"ActivityStoredFiles\"
              WHERE \"Source\"=?1 AND \"Activity\"=?2 AND \"Channel\"=?3",
@@ -475,7 +476,8 @@ pub(super) async fn download(
 }
 
 /// A page of an installation's files for Cockpit, each with its scope and,
-/// in a channel, the channel and server it belongs to.
+/// in a channel, the channel and server it belongs to. Files of an account's
+/// own scope are its own: Cockpit counts them (`usage`) and lists none.
 pub(super) fn cockpit_page(
     db: &Connection,
     (source, activity): (&str, &str),
@@ -491,6 +493,7 @@ pub(super) fn cockpit_page(
          LEFT JOIN \"Servers\" s ON s.\"Id\" = c.\"ServerId\"
          LEFT JOIN \"DirectConversations\" d ON d.\"Id\" = f.\"Channel\"
          WHERE f.\"Source\"=?1 AND f.\"Activity\"=?2 AND f.\"Id\" > ?3
+           AND substr(f.\"Channel\", 1, 1) <> '@'
          ORDER BY f.\"Id\" LIMIT ?4",
     )?;
     let after = after.map(|id| id.to_db_text()).unwrap_or_default();
@@ -536,20 +539,23 @@ pub(super) fn cockpit_page(
 }
 
 /// Deletes one file of an installation from Cockpit; false when it has none
-/// by that id. The trigger queues its object for deletion.
+/// by that id among those Cockpit lists. The trigger queues its object for
+/// deletion.
 pub(super) fn cockpit_delete(
     db: &Connection,
     (source, activity): (&str, &str),
     id: Id,
 ) -> rusqlite::Result<bool> {
     Ok(db.execute(
-        "DELETE FROM \"ActivityStoredFiles\" WHERE \"Id\"=?1 AND \"Source\"=?2 AND \"Activity\"=?3",
+        "DELETE FROM \"ActivityStoredFiles\" WHERE \"Id\"=?1 AND \"Source\"=?2 AND \"Activity\"=?3
+           AND substr(\"Channel\", 1, 1) <> '@'",
         params![id, source, activity],
     )? > 0)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::shared_store::Reach;
     use super::*;
 
     const LIMITS: &str = include_str!("../../../../../sdk/test/fixtures/storage-limits.json");
@@ -588,6 +594,7 @@ mod tests {
         db.execute_batch(include_str!("shared_files.sql")).unwrap();
         db.execute_batch(include_str!("shared_file_uploads.sql"))
             .unwrap();
+        db.execute_batch(include_str!("own_store.sql")).unwrap();
         db
     }
 
@@ -606,7 +613,25 @@ mod tests {
             source: SOURCE.into(),
             activity: "board".into(),
             channel: channel.into(),
+            reach: if channel.is_empty() {
+                Reach::Instance
+            } else {
+                Reach::Channel(Id::parse(channel).unwrap_or_else(Id::random))
+            },
         }
+    }
+
+    fn own(account: Id) -> Scoped {
+        Scoped::of(
+            Store {
+                source: SOURCE.into(),
+                activity: "board".into(),
+                channel: None,
+                account,
+            },
+            "mine",
+        )
+        .unwrap()
     }
 
     /// Keeps a file of `bytes` by `author` without its bytes, and its key.
@@ -806,5 +831,47 @@ mod tests {
         let rest = list(&db, &store, Some(next), 3).unwrap();
         assert_eq!(rest["items"].as_array().unwrap().len(), 2);
         assert_eq!(rest["next"], Value::Null);
+    }
+
+    #[test]
+    fn an_accounts_own_files_count_to_it_alone_stay_out_of_cockpits_list_and_go_with_it() {
+        let db = database();
+        let alice = person(&db, "Alice");
+        let bob = person(&db, "Bob");
+        let sixteen = limits::FILE_BYTES;
+        // Files of her own: no channel holds them, and her 64 MiB does.
+        for _ in 0..4 {
+            keep(&db, &own(alice), alice, sixteen).unwrap();
+        }
+        let full = keep(&db, &own(alice), alice, 1).unwrap_err();
+        assert_eq!(status(full), StatusCode::INSUFFICIENT_STORAGE);
+        keep(&db, &own(bob), bob, sixteen).unwrap();
+        keep(&db, &scoped(""), bob, 1).unwrap();
+        let theirs = |who: Id| {
+            list(&db, &own(who), None, 100).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!((theirs(alice), theirs(bob)), (4, 1));
+        // Cockpit counts them, and lists only the instance's file.
+        let page = cockpit_page(&db, (SOURCE, "board"), None, 100).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["scope"], "instance");
+        let used = super::super::shared_store::usage(&db, SOURCE, "board").unwrap();
+        assert_eq!(used["mine"]["files"], 5);
+        assert_eq!(used["mine"]["accounts"], 2);
+        assert_eq!(used["channel"]["channels"], 0);
+        let hers = list(&db, &own(alice), None, 1).unwrap()["items"][0]["id"]
+            .as_str()
+            .and_then(Id::parse)
+            .unwrap();
+        assert!(!cockpit_delete(&db, (SOURCE, "board"), hers).unwrap());
+        // The account goes, and its files with it, their objects queued.
+        let before = queued(&db);
+        db.execute("DELETE FROM Users WHERE Id=?1", [alice])
+            .unwrap();
+        assert_eq!(theirs(alice), 0);
+        assert_eq!(queued(&db), before + 4);
     }
 }

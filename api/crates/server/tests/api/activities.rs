@@ -2067,6 +2067,8 @@ async fn shared_storage_is_kept_for_the_instance_and_per_channel_and_goes_with_i
         "instance": {"records": 1, "recordBytes": 7, "boards": 1, "entries": 1, "files": 0, "fileBytes": 0},
         "channel": {"records": 1, "recordBytes": 7, "boards": 0, "entries": 0, "files": 0, "fileBytes": 0,
             "channels": 1},
+        "mine": {"records": 0, "recordBytes": 0, "boards": 0, "entries": 0, "files": 0, "fileBytes": 0,
+            "accounts": 0},
     });
     assert_eq!(usage(owner).await, counted);
     let path = format!("/api/cockpit/activities/{INSTALL}/storage");
@@ -2509,4 +2511,107 @@ async fn activity_files_and_chat_uploads_count_against_budgets_of_their_own() {
     assert_eq!(upload(&bob, image("c.png")).await.status, 429);
     assert_eq!(put_file(&bob, "personal", &solos[1], query, b"three").await.status, 200);
     server.stop().await;
+}
+
+/// What somebody keeps of their own reaches nobody else, and is theirs to
+/// write from any seat. A frame that watches a scope hears what changes in it
+/// in every room of the activity, but not what it wrote itself.
+#[tokio::test]
+async fn an_accounts_own_storage_is_its_alone_and_a_watching_frame_hears_the_others() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({"authority": "host"}));
+    let mut alice_ws = browser(&rig, &rig.owner).await;
+    let mut bob_ws = browser(&rig, &bob).await;
+    alice_ws.join(rig.salon).await;
+    bob_ws.join(rig.salon).await;
+    let alice = launch_in(&rig.owner, rig.salon, json!({"install": INSTALL, "device": "desktop"}))
+        .await
+        .json::<Value>();
+    let joined = launch_in(&bob, rig.salon, json!({"device": "desktop"}))
+        .await
+        .json::<Value>();
+    let first = opened(&rig.owner, rig.salon, &alice).await;
+    assert_eq!((first["storageMine"].clone(), first["storageWatch"].clone()), (json!(true), json!(true)));
+    opened(&bob, rig.salon, &joined).await;
+    let (owner, salon) = (&rig.owner, rig.salon);
+    let channel = salon.to_string();
+
+    // Bob does not host, and writes his own all the same.
+    let draft = json!({"scope":"mine","call":"recordSet","key":"draft","value":"his"});
+    let written = stored(&bob, salon, &joined, draft).await;
+    assert_eq!(written.status, 200, "{}", written.text());
+    let get = json!({"scope":"mine","call":"recordGet","key":"draft"});
+    assert_eq!(stored(&bob, salon, &joined, get.clone()).await.json::<Value>()["record"]["value"], "his");
+    assert_eq!(stored(owner, salon, &alice, get).await.json::<Value>(), json!({"record": null}));
+    let query = "scope=mine&name=notes.txt&type=text%2Fplain";
+    let file = put_file(&bob, &channel, &joined, query, b"notes").await;
+    assert_eq!(file.status, 200, "{}", file.text());
+    let file = file.json::<Value>()["id"].clone();
+    assert_eq!(file_bytes(&bob, &channel, &joined, "mine", &file).await.status, 200);
+    refused(&file_bytes(owner, &channel, &alice, "mine", &file).await, 404, "notFound");
+    let files = json!({"scope":"mine","call":"fileList"});
+    assert_eq!(stored(owner, salon, &alice, files.clone()).await.json::<Value>()["items"], json!([]));
+    assert_eq!(stored(&bob, salon, &joined, files).await.json::<Value>()["items"].as_array().unwrap().len(), 1);
+    let board = json!({"scope":"mine","call":"boardSave","board":"best","score":1});
+    assert_eq!(stored(&bob, salon, &joined, board).await.status, 400);
+    // Cockpit counts what each account keeps, and lists none of it.
+    let counted = usage(owner).await;
+    assert_eq!(
+        (counted["mine"]["records"].clone(), counted["mine"]["files"].clone(), counted["mine"]["accounts"].clone()),
+        (json!(1), json!(1), json!(1))
+    );
+    let listed = get_files(owner).await;
+    assert_eq!(listed["items"], json!([]));
+
+    // Both frames watch, and their room sockets are their streams.
+    let args = |session: &Value, mut action: Value| {
+        action["frame"] = json!(FRAME);
+        json!([channel, {"install": session["install"], "access": session["access"], "action": action}])
+    };
+    let watch = json!({"op":"watch","scopes":["instance","mine"]});
+    let read = json!({"op":"read","after":0,"roomEvents":true});
+    for (ws, session) in [(&mut alice_ws, &alice), (&mut bob_ws, &joined)] {
+        let watching = ws.ok("ActivityRoom", args(session, watch.clone())).await;
+        assert_eq!(watching["value"]["watching"], json!(["instance", "mine"]));
+        ws.ok("ActivityRoom", args(session, read.clone())).await;
+    }
+    let doc = json!({"scope":"instance","call":"recordSet","key":"doc","value":1});
+    assert_eq!(stored(owner, salon, &alice, doc).await.status, 200);
+    assert_eq!(bob_ws.next_where("ActivityRoomUpdate", |_| true).await, json!({"frame": FRAME}));
+    let heard = bob_ws.ok("ActivityRoom", args(&joined, read.clone())).await;
+    let notices = &heard["value"]["stored"];
+    assert_eq!(notices.as_array().map(Vec::len), Some(1), "{heard}");
+    assert_eq!(
+        (notices[0]["scope"].clone(), notices[0]["key"].clone(), notices[0]["deleted"].clone()),
+        (json!("instance"), json!("doc"), json!(false))
+    );
+    assert_eq!(notices[0]["author"], owner.id.as_str());
+    // The frame that wrote hears nothing of it, and nobody hears of another's own.
+    let hers = json!({"scope":"mine","call":"recordSet","key":"draft","value":"hers"});
+    assert_eq!(stored(owner, salon, &alice, hers).await.status, 200);
+    let alone = alice_ws.ok("ActivityRoom", args(&alice, read.clone())).await;
+    assert!(alone["value"].get("stored").is_none(), "{alone}");
+    let quiet = bob_ws.ok("ActivityRoom", args(&joined, read.clone())).await;
+    assert!(quiet["value"].get("stored").is_none(), "{quiet}");
+
+    // Bob's own scope reaches his frame in a room of his own.
+    let solo = launch(&bob, INSTALL).await.json::<Value>();
+    let access = &solo["access"];
+    assert_eq!(room(&bob, access, json!({"op":"open","initialState":{}})).await.status, 200);
+    assert_eq!(room(&bob, access, json!({"op":"watch","scopes":["mine"]})).await.status, 200);
+    let gone = json!({"scope":"mine","call":"recordDelete","key":"draft"});
+    assert_eq!(stored(&bob, salon, &joined, gone).await.status, 200);
+    let elsewhere = room(&bob, access, json!({"op":"read","after":0})).await.json::<Value>();
+    assert_eq!(elsewhere["stored"][0]["key"], "draft", "{elsewhere}");
+    assert_eq!(elsewhere["stored"][0]["deleted"], true);
+    let here = bob_ws.ok("ActivityRoom", args(&joined, read)).await;
+    assert!(here["value"].get("stored").is_none(), "{here}");
+}
+
+/// Cockpit's list of an installation's files.
+async fn get_files(owner: &Person) -> Value {
+    let listed = get(owner, &format!("/api/cockpit/activities/{INSTALL}/storage/files")).await;
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    listed.json()
 }

@@ -175,6 +175,9 @@ const MIGRATIONS: &[Step] = &[
     // The uploads of those files under way, so that an object whose row was
     // never written is found and deleted.
     Step::Sql(include_str!("../activities/shared_file_uploads.sql")),
+    // An account's own scope of that storage, kept in its tables: the
+    // trigger that deletes its records with the account.
+    Step::Sql(include_str!("../activities/own_store.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an
