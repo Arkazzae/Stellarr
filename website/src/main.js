@@ -1,6 +1,5 @@
-import './styles.css';
-
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+import { ShaderSky } from './sky.js';
+import { Drift } from './drift.js';
 
 function storageGet(key) {
   try {
@@ -52,219 +51,124 @@ function initDrawer() {
   });
 }
 
-// A star field drawn on a canvas, with a shooting star every few seconds. The
-// sparks and the app window lean a little with the pointer and the scroll.
-class Sky {
-  static colors = ['243,244,246', '243,244,246', '243,244,246', '201,196,255', '186,206,255'];
-
-  constructor(section) {
-    this.section = section;
-    this.canvas = section.querySelector('.sky__stars');
-    this.ctx = this.canvas.getContext('2d');
-    this.sparks = [...section.querySelectorAll('.spark')];
-    this.window = section.querySelector('.window');
-    this.pointer = { x: 0, y: 0 };
-    this.eased = { x: 0, y: 0 };
-    this.stars = [];
-    this.shooting = null;
-    this.nextShooting = 0;
-    this.visible = true;
-    this.running = false;
-    this.frame = this.frame.bind(this);
-
-    window.addEventListener(
-      'pointermove',
-      (event) => {
-        if (event.pointerType && event.pointerType !== 'mouse') return;
-        this.pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
-        this.pointer.y = (event.clientY / window.innerHeight) * 2 - 1;
-      },
-      { passive: true },
-    );
-    new IntersectionObserver(([entry]) => {
-      this.visible = entry.isIntersecting;
-      this.update();
-    }).observe(section);
-    let resizeTimer;
-    window.addEventListener('resize', () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => this.reset(), 150);
-    });
-    this.reset();
-  }
-
-  get moving() {
-    return (
-      this.visible &&
-      !document.hidden &&
-      !reducedMotion.matches &&
-      !document.documentElement.classList.contains('motion-paused')
-    );
-  }
-
-  reset() {
-    const { width, height } = this.section.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = width;
-    this.height = height;
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
-    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const random = (min, max) => min + Math.random() * (max - min);
-    this.stars = Array.from({ length: Math.min(Math.round((width * height) / 2600), 460) }, () => {
-      const layer = Math.random() < 0.6 ? 0 : Math.random() < 0.7 ? 1 : 2;
-      return {
-        x: Math.random() * width,
-        y: Math.random() * height,
-        layer,
-        radius: [random(0.35, 0.8), random(0.7, 1.2), random(1.1, 1.7)][layer],
-        alpha: layer === 0 ? random(0.25, 0.6) : random(0.5, 0.95),
-        speed: random(0.6, 2.2),
-        phase: Math.random() * Math.PI * 2,
-        color: Sky.colors[Math.floor(Math.random() * Sky.colors.length)],
-        cross: layer === 2 && Math.random() < 0.35,
-      };
-    });
-    this.drawStill();
-    this.update();
-  }
-
-  update() {
-    if (this.moving && !this.running) {
-      this.running = true;
-      this.nextShooting = performance.now() / 1000 + 2.5;
-      requestAnimationFrame(this.frame);
-    } else if (!this.moving && this.running) {
-      this.running = false;
-      this.drawStill();
-    }
-  }
-
-  drawStill() {
-    this.ctx.clearRect(0, 0, this.width, this.height);
-    for (const star of this.stars) this.drawStar(star, 1, 0, 0);
-    this.sparks.forEach((spark) => (spark.style.transform = ''));
-    this.window?.style.removeProperty('--tilt-x');
-    this.window?.style.removeProperty('--tilt-y');
-  }
-
-  drawStar(star, twinkle, offsetX, offsetY) {
-    const { width, height, ctx } = this;
-    const x = (((star.x + offsetX * (star.layer + 1)) % width) + width) % width;
-    const y = (((star.y + offsetY * (star.layer + 1)) % height) + height) % height;
-    // Stars fade out towards the bottom, where the sky turns indigo.
-    const alpha = star.alpha * twinkle * Math.max(0, Math.min(1, 1.15 - y / height));
-    if (alpha <= 0.01) return;
-    ctx.fillStyle = `rgba(${star.color},${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(x, y, star.radius, 0, Math.PI * 2);
-    ctx.fill();
-    if (!star.cross) return;
-    const arm = star.radius * 5 * twinkle;
-    ctx.strokeStyle = `rgba(${star.color},${(alpha * 0.7).toFixed(3)})`;
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(x - arm, y);
-    ctx.lineTo(x + arm, y);
-    ctx.moveTo(x, y - arm);
-    ctx.lineTo(x, y + arm);
-    ctx.stroke();
-  }
-
-  drawShootingStar(time) {
-    const { width, height, ctx } = this;
-    const random = (min, max) => min + Math.random() * (max - min);
-    if (!this.shooting) {
-      if (time > this.nextShooting) {
-        this.shooting = {
-          x: random(width * 0.35, width * 1.05),
-          y: random(-20, height * 0.25),
-          vx: -random(520, 760),
-          vy: random(220, 320),
-          age: 0,
-          life: random(0.8, 1.2),
-        };
-      }
-      return;
-    }
-    const star = this.shooting;
-    star.age += 1 / 60;
-    const progress = star.age / star.life;
-    if (progress >= 1) {
-      this.shooting = null;
-      this.nextShooting = time + random(4, 9);
-      return;
-    }
-    const x = star.x + star.vx * star.age;
-    const y = star.y + star.vy * star.age;
-    const length = Math.hypot(star.vx, star.vy);
-    const tailX = x - (star.vx / length) * 140;
-    const tailY = y - (star.vy / length) * 140;
-    const gradient = ctx.createLinearGradient(x, y, tailX, tailY);
-    gradient.addColorStop(0, `rgba(243,244,246,${(0.9 * Math.sin(progress * Math.PI)).toFixed(3)})`);
-    gradient.addColorStop(1, 'rgba(201,196,255,0)');
-    ctx.strokeStyle = gradient;
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(tailX, tailY);
-    ctx.stroke();
-  }
-
-  frame(now) {
-    if (!this.running) return;
-    const time = now / 1000;
-    const { eased, pointer } = this;
-    eased.x += (pointer.x - eased.x) * 0.06;
-    eased.y += (pointer.y - eased.y) * 0.06;
-    const scrolled = Math.max(-this.height, Math.min(this.height, -this.section.getBoundingClientRect().top));
-    this.ctx.clearRect(0, 0, this.width, this.height);
-    for (const star of this.stars) {
-      this.drawStar(
-        star,
-        0.55 + 0.45 * Math.sin(time * star.speed + star.phase),
-        eased.x * -6,
-        eased.y * -4 - scrolled * 0.04,
-      );
-    }
-    this.drawShootingStar(time);
-    if (this.window) {
-      this.window.style.setProperty('--tilt-x', `${(eased.x * 4).toFixed(2)}deg`);
-      this.window.style.setProperty('--tilt-y', `${(eased.y * -3).toFixed(2)}deg`);
-    }
-    for (const spark of this.sparks) {
-      const depth = Number(spark.dataset.depth) || 0;
-      spark.style.transform = `translate3d(${(eased.x * -22 * depth).toFixed(2)}px,${(eased.y * -16 * depth - scrolled * 0.18 * depth).toFixed(2)}px,0)`;
-    }
-    requestAnimationFrame(this.frame);
-  }
+// The top bar sticks. It slides away while the page scrolls down and comes
+// back on the first scroll up, unless focus or the open menu is inside it.
+function initTopbar() {
+  const bar = document.querySelector('.top');
+  if (!bar) return;
+  let last = scrollY;
+  let queued = false;
+  const update = () => {
+    queued = false;
+    const y = scrollY;
+    const stuck = bar.getBoundingClientRect().top <= 0 && y > 0;
+    bar.classList.toggle('is-stuck', stuck);
+    if (Math.abs(y - last) < 6) return;
+    const keep = bar.contains(document.activeElement) || document.querySelector('.drawer.is-open');
+    bar.classList.toggle('is-hidden', y > last && y > bar.offsetHeight * 2 && !keep);
+    last = y;
+  };
+  addEventListener(
+    'scroll',
+    () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(update);
+    },
+    { passive: true },
+  );
+  bar.addEventListener('focusin', () => bar.classList.remove('is-hidden'));
+  update();
 }
 
-// The pause button stops the skies, the sparks and the tour film in the hero.
-function initMotion() {
-  const skies = [...document.querySelectorAll('[data-sky]')].map((section) => new Sky(section));
-  const toggle = document.querySelector('.motion-toggle');
-  const film = document.querySelector('.hero .window img');
-  const still = document.querySelector('.hero .window source').getAttribute('srcset');
-  const moving = film.getAttribute('src');
-  const root = document.documentElement;
+// Bots: the import ticks through its channels once it comes into view,
+// and the /roll box under the channel really rolls.
+function initBots() {
+  const demo = document.getElementById('import-demo');
+  if (demo) {
+    const rows = [...demo.querySelectorAll('[data-messages]')];
+    const total = demo.querySelector('[data-total]');
+    const bar = demo.querySelector('.import__bar');
+    const sum = rows.reduce((n, row) => n + Number(row.dataset.messages), 0);
+    const format = new Intl.NumberFormat('en-US');
+    const finish = () => {
+      rows.forEach((row) => row.classList.add('is-done'));
+      total.textContent = format.format(sum);
+      bar.style.setProperty('--progress', 1);
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+    else {
+      const seen = new IntersectionObserver(
+        ([entry]) => {
+          if (!entry.isIntersecting) return;
+          seen.disconnect();
+          let copied = 0;
+          rows.forEach((row, i) => {
+            setTimeout(() => {
+              row.classList.add('is-done');
+              copied += Number(row.dataset.messages);
+              total.textContent = format.format(copied);
+              bar.style.setProperty('--progress', (i + 1) / rows.length);
+            }, 500 + i * 650);
+          });
+        },
+        { threshold: 0.6 },
+      );
+      seen.observe(demo);
+    }
+  }
 
-  const apply = (paused) => {
-    root.classList.toggle('motion-paused', paused);
-    toggle.setAttribute('aria-pressed', String(paused));
-    toggle.setAttribute('aria-label', paused ? 'Play animations' : 'Pause animations');
-    film.src = paused ? still : moving;
-    skies.forEach((sky) => sky.update());
+  const form = document.getElementById('roll-form');
+  if (!form) return;
+  const log = document.querySelector('#bots-demo .chat__log');
+  const input = form.elements.dice;
+  let minute = 3;
+
+  const message = (author, text, bot, time) => {
+    const row = document.createElement('div');
+    row.className = 'msg is-new';
+    const face = bot
+      ? '<span class="msg__bot" aria-hidden="true"><svg class="icon"><use href="#i-game" /></svg></span>'
+      : '<img src="./src/images/avatars/09-echo-frog.webp" width="96" height="96" alt="" />';
+    const name = bot
+      ? `<b>${author}</b><span class="msg__tag">Bot</span>`
+      : `<b class="msg__author--kenji">${author}</b>`;
+    row.innerHTML = `${face}<div><p class="msg__meta">${name} ${time}</p><p class="msg__text"></p></div>`;
+    const body = row.querySelector('.msg__text');
+    if (bot) body.textContent = text;
+    else {
+      const cmd = document.createElement('span');
+      cmd.className = 'msg__command';
+      cmd.textContent = '/roll';
+      body.append(cmd, ` ${text}`);
+    }
+    log.append(row);
+    // The channel shows the latest few; older ones scroll off the top.
+    while (log.children.length > 4) log.firstElementChild.remove();
+    log.classList.toggle('is-full', log.scrollHeight > log.clientHeight + 1);
   };
-  toggle.addEventListener('click', () => {
-    const paused = !root.classList.contains('motion-paused');
-    storageSet('stellarr-motion', paused ? 'paused' : 'playing');
-    apply(paused);
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const match = input.value.trim().toLowerCase().match(/^(\d{0,2})d(\d{1,3})$/);
+    const count = match ? Math.min(Math.max(Number(match[1] || 1), 1), 10) : 0;
+    const sides = match ? Number(match[2]) : 0;
+    const time = `21:${String(minute).padStart(2, '0')}`;
+    minute = Math.min(minute + 1, 59);
+    message('Kenji', input.value.trim() || '?', false, time);
+    if (!count || sides < 2 || sides > 100) {
+      setTimeout(() => message('Dice', 'Try something like 2d6: up to 10 dice, 2 to 100 sides.', true, time), 350);
+    } else {
+      const dice = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides));
+      const sum = dice.reduce((a, b) => a + b, 0);
+      const list = dice.length === 1 ? `${dice[0]}` : `${dice.slice(0, -1).join(', ')} and ${dice.at(-1)}, ${sum} in total`;
+      setTimeout(() => message('Dice', `Kenji rolled ${count}d${sides}: ${list}.`, true, time), 350);
+    }
   });
-  document.addEventListener('visibilitychange', () => skies.forEach((sky) => sky.update()));
-  reducedMotion.addEventListener('change', () => skies.forEach((sky) => sky.reset()));
-  apply(storageGet('stellarr-motion') === 'paused');
+}
+
+function initSky() {
+  for (const section of document.querySelectorAll('[data-sky]')) new ShaderSky(section);
 }
 
 function initCallPanel() {
@@ -328,9 +232,8 @@ function initCallPanel() {
 // Each message switches between its original and its translation, with the
 // same Translate and Show original actions as the app.
 function initTranslation() {
-  for (const message of document.querySelectorAll('#translate-demo .msg')) {
-    const text = message.querySelector('.msg__text');
-    const action = message.querySelector('.msg__action');
+  for (const text of document.querySelectorAll('#theme-demo [data-original]')) {
+    const action = text.parentElement.querySelector('.theme-room__action');
     const original = text.dataset.original;
     action.addEventListener('click', () => {
       const showing = text.lang === 'en' ? 'pl' : 'en';
@@ -473,8 +376,11 @@ function initThemeDemo() {
 
 initAnnouncement();
 initDrawer();
-initMotion();
+initTopbar();
+initSky();
+new Drift('.story__art, .hosting__art, .install__art');
 initCallPanel();
 initTranslation();
+initBots();
 initThemeDemo();
 initCopy();

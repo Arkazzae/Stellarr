@@ -6,10 +6,25 @@
     <title>Stellarr | Talk on your own server</title>
     <meta name="description" content="Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs all of it." />
     <meta name="theme-color" content="#09090b" />
+    <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/svg+xml" href="./src/images/logo/small.svg" />
+    <!-- Dark from the first paint, before the stylesheet arrives. -->
+    <style>
+      html {
+        background: #101113;
+        color: #f3f4f6;
+      }
+    </style>
+    <!-- A link, not an import from main.js: the dev server then applies it before first paint too. -->
+    <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
     <svg class="sprite" aria-hidden="true">
+      <symbol id="i-image" viewBox="0 0 24 24"><path d="M8.5 2.5L15.5 2.5C19.7 2.5 21.5 4.3 21.5 8.5L21.5 15.5C21.5 19.7 19.7 21.5 15.5 21.5L8.5 21.5C4.3 21.5 2.5 19.7 2.5 15.5L2.5 8.5C2.5 4.3 4.3 2.5 8.5 2.5Z"/><path d="M9 10.5C10.1 10.5 11 9.6 11 8.5C11 7.4 10.1 6.5 9 6.5C7.9 6.5 7 7.4 7 8.5C7 9.6 7.9 10.5 9 10.5Z"/><path d="M3.2 18.5L8.1 15.2C8.9 14.7 10 14.8 10.7 15.4L11 15.7C11.8 16.4 13.1 16.4 13.9 15.7L18 12.2C18.8 11.5 20.1 11.5 20.9 12.2L21.5 12.7"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 19.5C15.7 19.5 19.5 15.7 19.5 11C19.5 6.3 15.7 2.5 11 2.5C6.3 2.5 2.5 6.3 2.5 11C2.5 15.7 6.3 19.5 11 19.5Z"/><path d="M21.5 21.5L17 17"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M14.5 2.5L21.5 9.5"/><path d="M19.5 7.5L15 12L15.6 16.8C15.7 17.5 15.1 18 14.5 17.6L6.4 9.5C6 8.9 6.5 8.3 7.2 8.4L12 9L16.5 4.5"/><path d="M10.5 13.5L3 21"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21.5C17.2 21.5 21.5 17.2 21.5 12C21.5 6.8 17.2 2.5 12 2.5C6.8 2.5 2.5 6.8 2.5 12C2.5 17.2 6.8 21.5 12 21.5Z"/><path d="M12 7V12L15 14"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2.5V5.5"/><path d="M16 2.5V5.5"/><path d="M3 9.5H21"/><path d="M8.5 4L15.5 4C19.5 4 21.5 5.8 21.5 9.5L21.5 16C21.5 19.7 19.5 21.5 15.5 21.5L8.5 21.5C4.5 21.5 2.5 19.7 2.5 16L2.5 9.5C2.5 5.8 4.5 4 8.5 4Z"/><path d="M8 14H8.01"/><path d="M12 14H12.01"/><path d="M16 14H16.01"/><path d="M8 17.5H8.01"/><path d="M12 17.5H12.01"/></symbol>
       <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M8.5 2.5L15.5 2.5C19.7 2.5 21.5 4.3 21.5 8.5L21.5 15.5C21.5 19.7 19.7 21.5 15.5 21.5L8.5 21.5C4.3 21.5 2.5 19.7 2.5 15.5L2.5 8.5C2.5 4.3 4.3 2.5 8.5 2.5Z"/><path d="M7 9L10 12L7 15"/><path d="M12.5 15H17"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8.5 5.75C8.75 3.5 10.1 2.5 13 2.5H17C20.3 2.5 21.5 3.7 21.5 7V11C21.5 14.1 20.4 15.3 18.25 15.5"/><path d="M7 8.5L11 8.5C14.15 8.5 15.5 9.85 15.5 13L15.5 17C15.5 20.15 14.15 21.5 11 21.5L7 21.5C3.85 21.5 2.5 20.15 2.5 17L2.5 13C2.5 9.85 3.85 8.5 7 8.5Z"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5L9.5 17L19 7.5"/></symbol>
@@ -44,56 +59,25 @@
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 21.5C6.75 21.5 2.5 17.25 2.5 12C2.5 6.75 6.75 2.5 12 2.5C17.25 2.5 21.5 6.4 21.5 11.2C21.5 14.3 19 16.5 16 16.5L14.4 16.5C13.5 16.5 12.9 17.2 12.9 18C12.9 18.4 13.1 18.7 13.3 19C13.6 19.4 13.8 19.8 13.8 20.2C13.8 21 13.1 21.5 12 21.5Z"/><path d="M7.5 11.5C8.05 11.5 8.5 11.95 8.5 12.5C8.5 13.05 8.05 13.5 7.5 13.5C6.95 13.5 6.5 13.05 6.5 12.5C6.5 11.95 6.95 11.5 7.5 11.5Z"/><path d="M9.25 6.75C9.8 6.75 10.25 7.2 10.25 7.75C10.25 8.3 9.8 8.75 9.25 8.75C8.7 8.75 8.25 8.3 8.25 7.75C8.25 7.2 8.7 6.75 9.25 6.75Z"/><path d="M14.25 6C14.8 6 15.25 6.45 15.25 7C15.25 7.55 14.8 8 14.25 8C13.7 8 13.25 7.55 13.25 7C13.25 6.45 13.7 6 14.25 6Z"/><path d="M17.75 9.5C18.3 9.5 18.75 9.95 18.75 10.5C18.75 11.05 18.3 11.5 17.75 11.5C17.2 11.5 16.75 11.05 16.75 10.5C16.75 9.95 17.2 9.5 17.75 9.5Z"/></symbol>
     </svg>
 
-    <section class="announce" id="announce" aria-label="Announcement">
+    <div class="announce" id="announce" role="region" aria-label="Announcement">
       <div class="announce__in">
         <p>Stellarr is an early preview. Expect breaking changes before v1.0.</p>
         <a href="https://github.com/Arkazzae/Stellarr">Follow progress on GitHub</a>
       </div>
       <button class="announce__close" type="button" aria-label="Hide announcement"><svg class="icon"><use href="#i-x" /></svg></button>
-    </section>
+    </div>
 
-    <header class="hero sky-section wave-bottom" data-sky>
-      <div class="sky" aria-hidden="true">
-        <canvas class="sky__stars"></canvas>
-        <div class="spark spark--1" data-depth="0.9"><div class="float float--alt"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-        <div class="spark spark--2 spark--small" data-depth="1.2"><div class="float"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-        <div class="spark spark--3 spark--small" data-depth="0.5"><div class="float float--slow"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-      </div>
-
-      <div class="container hero__content">
-        <nav class="nav" aria-label="Main">
-          <a class="nav__logo" href="#top" aria-label="Stellarr home"><img src="./src/images/logo/lockup-small.svg" alt="Stellarr" width="133" height="34" /></a>
-          <div class="nav__links">
-            <a href="#features">Features</a>
-            <a href="#install">Self-hosting</a>
-            <a href="https://arkazzae.github.io/Stellarr/">Docs</a>
-          </div>
-          <a class="btn btn--light btn--sm nav__cta" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>GitHub</a>
-          <button class="menu-button" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false"><svg class="icon"><use href="#i-menu" /></svg></button>
-        </nav>
-
-        <div class="hero__grid" id="top">
-          <div class="hero__text">
-            <h1>Talk on your own server.</h1>
-            <p class="hero__lead">Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs all of it. Messages and files stay on your server, and calls need no third-party media service.</p>
-          </div>
-          <div class="hero__art">
-            <div class="window">
-              <picture>
-                <source srcset="./src/images/film/app.webp" media="(prefers-reduced-motion: reduce)" />
-                <img src="./src/images/film/stellarr.webp" width="800" height="450" alt="A tour of Stellarr: friends planning game night in a text channel, translating a message, hanging out in voice with screen sharing, switching themes and checking Cockpit." />
-              </picture>
-            </div>
-          </div>
+    <header class="top">
+      <nav class="nav container" aria-label="Main">
+        <a class="nav__logo" href="#top" aria-label="Stellarr home"><img src="./src/images/logo/lockup-small.svg" alt="Stellarr" width="133" height="34" /></a>
+        <div class="nav__links">
+          <a href="#features">Features</a>
+          <a href="#install">Self-hosting</a>
+          <a href="https://arkazzae.github.io/Stellarr/">Docs</a>
         </div>
-
-        <div class="hero__actions">
-          <a class="btn btn--light btn--large" href="#install"><svg class="icon"><use href="#i-terminal" /></svg>Install the server</a>
-          <a class="btn btn--deep btn--large" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>View the source</a>
-        </div>
-      </div>
-
-      <button class="motion-toggle" type="button" aria-pressed="false" aria-label="Pause animations"><svg class="icon icon-pause"><use href="#i-pause" /></svg><svg class="icon icon-play"><use href="#i-play" /></svg></button>
+        <a class="btn btn--graphite btn--sm nav__cta" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>GitHub</a>
+        <button class="menu-button" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false"><svg class="icon"><use href="#i-menu" /></svg></button>
+      </nav>
     </header>
 
     <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Menu" aria-hidden="true">
@@ -107,297 +91,428 @@
       <a class="btn" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>GitHub</a>
     </div>
 
-    <main>
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title" data-sky>
+        <div class="sky" aria-hidden="true">
+          <canvas class="sky__gl"></canvas>
+          <div class="floater floater--s1 floater--spark" data-depth="0.4"><svg class="float sparkle" viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" /></svg></div>
+          <div class="floater floater--s2 floater--spark float-alt" data-depth="0.9"><svg class="float sparkle" viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" /></svg></div>
+          <div class="floater floater--s3 floater--spark float-slow" data-depth="0.6"><svg class="float sparkle" viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" /></svg></div>
+          <div class="floater floater--s4 floater--spark" data-depth="1.3"><svg class="float sparkle" viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" /></svg></div>
+        </div>
+
+        <div class="container hero__in">
+          <div class="hero__head">
+            <h1 id="hero-title">Talk on your own server.</h1>
+            <div class="hero__side">
+              <p class="hero__lead">Stellarr is self-hosted text and voice chat for small groups who already know each other. One Docker image runs all of it. Messages and files stay on your server, and calls need no third-party media service.</p>
+              <div class="hero__actions">
+                <a class="btn btn--large" href="#install"><svg class="icon"><use href="#i-terminal" /></svg>Install the server</a>
+                <a class="btn btn--graphite btn--large" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>View the source</a>
+              </div>
+            </div>
+          </div>
+          <div class="hero__stage">
+            <img class="hero__shot" src="./src/images/readme/screen-voice.webp" width="1600" height="662" alt="Stellarr in a voice call with Ola and Jonas, beside the Voice and video settings with microphone gain, noise reduction and echo cancellation." fetchpriority="high" />
+          </div>
+        </div>
+      </section>
+
+      <section class="group container" aria-labelledby="group-title">
+        <div class="group__intro">
+          <h2 id="group-title">For the people you already talk to</h2>
+          <p>Four or five friends, talking late in the evening from ordinary rooms. Until someone uploads their own picture, Stellarr gives each person one of 20 mascot faces and 14 banner scenes, and they look the same on every device.</p>
+        </div>
+        <ul class="friends" aria-label="Friends on a Stellarr server">
+          <li class="friend">
+            <img class="friend__room" src="./src/images/rooms/07-sunset-dunes.webp" width="1200" height="675" alt="" loading="lazy" decoding="async" />
+            <img class="friend__face" src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" loading="lazy" />
+            <p class="friend__name">Maya</p>
+            <p class="friend__state"><svg class="icon"><use href="#i-sound" /></svg>Speaking</p>
+          </li>
+          <li class="friend">
+            <img class="friend__room" src="./src/images/rooms/14-lily-pond.webp" width="1200" height="675" alt="" loading="lazy" decoding="async" />
+            <img class="friend__face" src="./src/images/avatars/09-echo-frog.webp" width="96" height="96" alt="" loading="lazy" />
+            <p class="friend__name">Kenji</p>
+            <p class="friend__state"><span class="presence presence--online"></span>Online</p>
+          </li>
+          <li class="friend">
+            <img class="friend__room" src="./src/images/rooms/12-bamboo-grove.webp" width="1200" height="675" alt="" loading="lazy" decoding="async" />
+            <img class="friend__face" src="./src/images/avatars/05-bao-panda.webp" width="96" height="96" alt="" loading="lazy" />
+            <p class="friend__name">Ola</p>
+            <p class="friend__state"><svg class="icon"><use href="#i-mic-off" /></svg>Microphone off</p>
+          </li>
+          <li class="friend">
+            <img class="friend__room" src="./src/images/rooms/04-moonlit-forest.webp" width="1200" height="675" alt="" loading="lazy" decoding="async" />
+            <img class="friend__face" src="./src/images/avatars/11-aster-owl.webp" width="96" height="96" alt="" loading="lazy" />
+            <p class="friend__name">Jonas</p>
+            <p class="friend__state"><span class="presence presence--idle"></span>Idle</p>
+          </li>
+          <li class="friend">
+            <img class="friend__room" src="./src/images/rooms/01-orbit-lounge.webp" width="1200" height="675" alt="" loading="lazy" decoding="async" />
+            <img class="friend__face" src="./src/images/avatars/01-pixel-cat.webp" width="96" height="96" alt="" loading="lazy" />
+            <p class="friend__name">Ada</p>
+            <p class="friend__state"><span class="presence presence--dnd"></span>Do not disturb</p>
+          </li>
+        </ul>
+      </section>
+
       <div class="features" id="features">
-        <section class="feature container">
-          <div class="card card--scene">
-            <div class="card__media card__media--scene">
-              <picture>
-                <source media="(max-width: 620px)" srcset="./src/images/scenes/group-chat-lounge-mobile.webp" width="800" height="450" />
-                <img class="scene" src="./src/images/scenes/group-chat-lounge.webp" width="1440" height="810" alt="" loading="lazy" decoding="async" />
-              </picture>
-              <div class="scene-list">
-                <ul class="offer" aria-label="Text chat in Stellarr">
-                  <li><svg class="icon"><use href="#i-hash" /></svg>Text channels</li>
-                  <li><svg class="icon"><use href="#i-send" /></svg>Direct messages</li>
-                  <li><svg class="icon"><use href="#i-thread" /></svg>Threads</li>
-                  <li><svg class="icon"><use href="#i-reply" /></svg>Replies</li>
-                  <li><svg class="icon"><use href="#i-chart" /></svg>Polls</li>
-                  <li><svg class="icon"><use href="#i-smiley" /></svg>Reactions</li>
-                  <li><svg class="icon"><use href="#i-mic" /></svg>Voice messages</li>
-                  <li><svg class="icon"><use href="#i-sticker" /></svg>Emoji and stickers</li>
-                  <li><svg class="icon"><use href="#i-sound" /></svg>Server soundboard</li>
-                  <li><svg class="icon"><use href="#i-at" /></svg>Mentions</li>
-                  <li><svg class="icon"><use href="#i-game" /></svg>Solo and shared activities</li>
-                </ul>
-              </div>
+        <section class="story story--chat container" aria-labelledby="chat-title">
+          <div class="story__text">
+            <h2 id="chat-title">Everything a group chat needs</h2>
+            <p>The tools your group already uses every day, on a server you run yourself. Add your own emoji, and give the server its own soundboard.</p>
+          </div>
+          <img class="story__art" src="./src/images/mascot/69-late-night-chat.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+          <ul class="offer" aria-label="Text chat in Stellarr">
+            <li tabindex="0"><svg class="icon"><use href="#i-hash" /></svg><span class="offer__name">Text channels</span><span class="offer__tip">A channel for each topic, with its own topic line, slow mode and roles that decide who can see it.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-send" /></svg><span class="offer__name">Direct messages</span><span class="offer__tip">One-to-one chats outside any server, with optional end-to-end encryption.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-thread" /></svg><span class="offer__name">Threads</span><span class="offer__tip">Branch a side conversation off any message, so the channel stays readable.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-reply" /></svg><span class="offer__name">Replies</span><span class="offer__tip">Answer one message in particular, quoted above yours.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-at" /></svg><span class="offer__name">Mentions</span><span class="offer__tip">@name pings a friend. @everyone and @here need a permission, so nobody spams them.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-smiley" /></svg><span class="offer__name">Reactions</span><span class="offer__tip">React with any emoji, the server's own included.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-sticker" /></svg><span class="offer__name">Custom emoji</span><span class="offer__tip">Upload the server's own emoji, PNG, GIF or WebP, for everyone to use in messages and reactions.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-chart" /></svg><span class="offer__name">Polls</span><span class="offer__tip">Ask with 2 to 10 answers, single or multiple choice, open from an hour to a week.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-mic" /></svg><span class="offer__name">Voice messages</span><span class="offer__tip">Record a clip right in the message box when typing is too slow.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-image" /></svg><span class="offer__name">Files and media previews</span><span class="offer__tip">Drop, paste or pick up to 10 files per message. Images and videos open in a full-screen viewer.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-search" /></svg><span class="offer__name">Message search</span><span class="offer__tip">Search a channel's whole history, file names and links included.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-pin" /></svg><span class="offer__name">Pinned messages</span><span class="offer__tip">Keep the messages that matter in the channel's Pinned tab.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-clock" /></svg><span class="offer__name">Scheduled messages</span><span class="offer__tip">Write it now and send it later, up to 30 days ahead.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-calendar" /></svg><span class="offer__name">Events with sign-ups</span><span class="offer__tip">Plan game night with seat limits, a waitlist, weekly or monthly repeats and a reminder 15 minutes before.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-sound" /></svg><span class="offer__name">Server soundboard</span><span class="offer__tip">Short clips the whole server shares, played straight into a voice call.</span></li>
+            <li tabindex="0"><svg class="icon"><use href="#i-game" /></svg><span class="offer__name">Solo and shared activities</span><span class="offer__tip">Mini-games and watch parties the server owner installs, played together in a call or on your own.</span></li>
+          </ul>
+        </section>
+
+        <section class="story container" aria-labelledby="voice-title">
+          <div class="story__text">
+            <h2 id="voice-title">Voice up to 256&nbsp;kb/s, streams in&nbsp;4K</h2>
+            <p>Leave voice on Auto for uneven connections or lock in up to 256 kb/s full-band Opus with error correction. Two neural networks, RNNoise and GTCRN, clean up the mic on your own device before anything is sent.</p>
+            <p>Screen shares go up to 2160p at 60 fps with their own stereo audio, and quality changes mid-share without picking the window again.</p>
+            <img class="story__art" src="./src/images/mascot/62-voice-studio.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+          </div>
+          <div class="desk" id="call-demo">
+            <div class="tabs" role="tablist" aria-label="Call settings">
+              <button type="button" role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="true" data-stage="voice">Voice</button>
+              <button type="button" role="tab" id="tab-screen" aria-controls="panel-screen" aria-selected="false" data-stage="screen">Screen share</button>
             </div>
-            <div class="card__text">
-              <h2>Everything a group chat needs</h2>
-              <p>The tools your group already uses every day, on a server you run yourself. Add your own emoji and stickers, and give the server its own soundboard.</p>
+            <div class="call">
+              <div class="call__stage">
+                <div class="tiles" data-stage="voice">
+                  <div class="tile is-speaking"><img src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" /><span class="name-tag">Maya<span class="sr-only">, speaking</span></span></div>
+                  <div class="tile"><img src="./src/images/avatars/09-echo-frog.webp" width="96" height="96" alt="" /><span class="name-tag">Kenji</span></div>
+                  <div class="tile"><img src="./src/images/avatars/05-bao-panda.webp" width="96" height="96" alt="" /><span class="name-tag"><svg class="icon"><use href="#i-mic-off" /></svg>Ola<span class="sr-only">, microphone off</span></span></div>
+                  <div class="tile"><img src="./src/images/avatars/11-aster-owl.webp" width="96" height="96" alt="" /><span class="name-tag">Jonas</span></div>
+                </div>
+                <div class="share" data-stage="screen" hidden>
+                  <div class="share__screen"><svg class="icon"><use href="#i-screencast" /></svg><span>Jonas is sharing a screen</span></div>
+                  <span class="name-tag"><svg class="icon"><use href="#i-screencast" /></svg>Jonas</span>
+                  <span class="share__spec" aria-live="polite">2160p, 60 fps</span>
+                </div>
+              </div>
+              <div class="panel">
+                <div id="panel-voice" role="tabpanel" aria-labelledby="tab-voice">
+                  <p class="panel__title">Voice quality</p>
+                  <div class="presets" role="radiogroup" aria-label="Voice quality">
+                    <button type="button" role="radio" aria-checked="true"><b>Auto</b><span>Up to 128 kb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false"><b>Economy</b><span>32 kb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false"><b>Balanced</b><span>64 kb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false"><b>Clarity</b><span>96 kb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false"><b>Premium</b><span>128 kb/s, FEC</span></button>
+                    <button type="button" role="radio" aria-checked="false"><b>Studio</b><span>256 kb/s, full band</span></button>
+                  </div>
+                  <p class="panel__title">Noise reduction</p>
+                  <div class="chips" role="radiogroup" aria-label="Noise reduction">
+                    <button type="button" role="radio" aria-checked="false" data-hint="Raw microphone audio.">Off</button>
+                    <button type="button" role="radio" aria-checked="false" data-hint="Built-in noise reduction. Always available.">Browser</button>
+                    <button type="button" role="radio" aria-checked="false" data-hint="A classic DSP filter. The lightest and the weakest.">Speex</button>
+                    <button type="button" role="radio" aria-checked="false" data-hint="A local neural network. Stronger against background noise.">RNNoise</button>
+                    <button type="button" role="radio" aria-checked="true" data-hint="A newer neural network. Better on keyboards, eating and sudden sounds; uses more CPU.">GTCRN</button>
+                  </div>
+                  <p class="panel__hint" aria-live="polite">A newer neural network. Better on keyboards, eating and sudden sounds; uses more CPU.</p>
+                </div>
+                <div id="panel-screen" role="tabpanel" aria-labelledby="tab-screen" hidden>
+                  <p class="panel__title">Screen share quality</p>
+                  <div class="presets" role="radiogroup" aria-label="Screen share quality">
+                    <button type="button" role="radio" aria-checked="false" data-spec="720p, 15 fps"><b>Economy</b><span>720p, 15 fps, 1 Mb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false" data-spec="1080p, 30 fps"><b>Balanced</b><span>1080p, 30 fps, 2.5 Mb/s</span></button>
+                    <button type="button" role="radio" aria-checked="false" data-spec="1440p, 30 fps"><b>Sharp</b><span>1440p, 30 fps, 5 Mb/s</span></button>
+                    <button type="button" role="radio" aria-checked="true" data-spec="2160p, 60 fps"><b>Ultra</b><span>2160p, 60 fps, 12 Mb/s</span></button>
+                  </div>
+                  <div class="setting"><span><b>Screen audio</b><small>Its own stereo track, 160 kb/s</small></span><span class="switch" aria-hidden="true"></span></div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        <section class="feature feature--flip container">
-          <div class="card">
-            <div class="card__media card__media--demo" id="call-demo">
-              <div class="tabs" role="tablist" aria-label="Call settings">
-                <button type="button" role="tab" id="tab-voice" aria-controls="panel-voice" aria-selected="true" data-stage="voice">Voice</button>
-                <button type="button" role="tab" id="tab-screen" aria-controls="panel-screen" aria-selected="false" data-stage="screen">Screen share</button>
-              </div>
-              <div class="call">
-                <div class="call__stage">
-                  <div class="tiles" data-stage="voice">
-                    <div class="tile is-speaking"><img src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" /><span class="name-tag">Maya<span class="sr-only">, speaking</span></span></div>
-                    <div class="tile"><img src="./src/images/avatars/09-echo-frog.webp" width="96" height="96" alt="" /><span class="name-tag">Kenji</span></div>
-                    <div class="tile"><img src="./src/images/avatars/05-bao-panda.webp" width="96" height="96" alt="" /><span class="name-tag"><svg class="icon"><use href="#i-mic-off" /></svg>Ola<span class="sr-only">, microphone off</span></span></div>
-                    <div class="tile"><img src="./src/images/avatars/11-aster-owl.webp" width="96" height="96" alt="" /><span class="name-tag">Jonas</span></div>
-                  </div>
-                  <div class="share" data-stage="screen" hidden>
-                    <img src="./src/images/film/screenshare.webp" width="800" height="450" alt="Jonas sharing a code editor in a voice channel" loading="lazy" />
-                    <span class="name-tag"><svg class="icon"><use href="#i-screencast" /></svg>Jonas</span>
-                    <span class="share__spec" aria-live="polite">2160p, 60 fps</span>
-                  </div>
+        <section class="story story--duo container" aria-labelledby="theme-title">
+          <div class="story__text">
+            <h2 id="theme-title">Your language, your colors</h2>
+            <p>Read a friend's message in your own language, in an app that looks the way you like. Try both in the window.</p>
+          </div>
+          <img class="story__art" src="./src/images/mascot/63-translation-orbit.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+          <ul class="pair">
+            <li>
+              <svg class="icon"><use href="#i-language" /></svg>
+              <b>Translate inside the chat</b>
+              <span>Mozilla's Bergamot engine translates in your browser, with no character limits. The models download from your own server and are checked against their SHA-256 hashes. English and Polish work today, with more languages planned.</span>
+            </li>
+            <li>
+              <svg class="icon"><use href="#i-palette" /></svg>
+              <b>Make the app look like yours</b>
+              <span>Dark and light palettes, your own colors and a wallpaper behind the chat. Share a theme as a file, or import a BetterDiscord <code>.theme.css</code> with external URLs stripped out.</span>
+            </li>
+          </ul>
+          <div class="desk" id="theme-demo">
+            <div class="theme-lab">
+              <div class="theme-room" data-palette="midnight" data-scheme="dark" data-wall="none">
+                <img class="theme-room__wall" data-wall-img="nook" src="./src/images/rooms/10-reading-nook.webp" width="1200" height="675" alt="" loading="lazy" hidden />
+                <img class="theme-room__wall" data-wall-img="observatory" src="./src/images/rooms/13-observatory.webp" width="1200" height="675" alt="" loading="lazy" hidden />
+                <img class="theme-room__wall" data-wall-img="dunes" src="./src/images/rooms/07-sunset-dunes.webp" width="1200" height="675" alt="" loading="lazy" hidden />
+                <img class="theme-room__wall" data-wall-img="pond" src="./src/images/rooms/14-lily-pond.webp" width="1200" height="675" alt="" loading="lazy" hidden />
+                <div class="theme-room__rail">
+                  <p class="theme-room__server">Friday Co-op</p>
+                  <span class="theme-room__chan is-active"><svg class="icon"><use href="#i-hash" /></svg>game-night</span>
+                  <span class="theme-room__chan"><svg class="icon"><use href="#i-hash" /></svg>clips</span>
+                  <span class="theme-room__chan"><svg class="icon"><use href="#i-sound" /></svg>lounge</span>
                 </div>
-                <div class="panel">
-                  <div id="panel-voice" role="tabpanel" aria-labelledby="tab-voice">
-                    <p class="panel__title">Voice quality</p>
-                    <div class="presets" role="radiogroup" aria-label="Voice quality">
-                      <button type="button" role="radio" aria-checked="true"><b>Auto</b><span>Up to 128 kb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false"><b>Economy</b><span>32 kb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false"><b>Balanced</b><span>64 kb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false"><b>Clarity</b><span>96 kb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false"><b>Premium</b><span>128 kb/s, FEC</span></button>
-                      <button type="button" role="radio" aria-checked="false"><b>Studio</b><span>256 kb/s, full band</span></button>
+                <div class="theme-room__main">
+                  <div class="theme-room__head"><span># game-night</span><span class="theme-room__label">Midnight</span></div>
+                  <div class="theme-room__msg">
+                    <img src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" />
+                    <div>
+                      <p class="theme-room__meta"><b>Maya</b> 20:54</p>
+                      <p class="theme-room__body" lang="en" data-original="en" data-en="Opening the lounge at 8. Bring snacks" data-pl="Otwieram lounge o 20. Weźcie przekąski">Opening the lounge at 8. Bring snacks</p>
+                      <button type="button" class="theme-room__action">Translate</button>
                     </div>
-                    <p class="panel__title">Noise reduction</p>
-                    <div class="chips" role="radiogroup" aria-label="Noise reduction">
-                      <button type="button" role="radio" aria-checked="false" data-hint="Raw microphone audio.">Off</button>
-                      <button type="button" role="radio" aria-checked="false" data-hint="Built-in noise reduction. Always available.">Browser</button>
-                      <button type="button" role="radio" aria-checked="false" data-hint="A classic DSP filter. The lightest and the weakest.">Speex</button>
-                      <button type="button" role="radio" aria-checked="false" data-hint="A local neural network. Stronger against background noise.">RNNoise</button>
-                      <button type="button" role="radio" aria-checked="true" data-hint="A newer neural network. Better on keyboards, eating and sudden sounds; uses more CPU.">GTCRN</button>
-                    </div>
-                    <p class="panel__hint" aria-live="polite">A newer neural network. Better on keyboards, eating and sudden sounds; uses more CPU.</p>
                   </div>
-                  <div id="panel-screen" role="tabpanel" aria-labelledby="tab-screen" hidden>
-                    <p class="panel__title">Screen share quality</p>
-                    <div class="presets" role="radiogroup" aria-label="Screen share quality">
-                      <button type="button" role="radio" aria-checked="false" data-spec="720p, 15 fps"><b>Economy</b><span>720p, 15 fps, 1 Mb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false" data-spec="1080p, 30 fps"><b>Balanced</b><span>1080p, 30 fps, 2.5 Mb/s</span></button>
-                      <button type="button" role="radio" aria-checked="false" data-spec="1440p, 30 fps"><b>Sharp</b><span>1440p, 30 fps, 5 Mb/s</span></button>
-                      <button type="button" role="radio" aria-checked="true" data-spec="2160p, 60 fps"><b>Ultra</b><span>2160p, 60 fps, 12 Mb/s</span></button>
+                  <div class="theme-room__msg">
+                    <img src="./src/images/avatars/05-bao-panda.webp" width="96" height="96" alt="" />
+                    <div>
+                      <p class="theme-room__meta"><b>Ola</b> 20:56</p>
+                      <p class="theme-room__body" lang="en" data-original="pl" data-en="I'm in at 8:30, save me a spot" data-pl="Wchodzę o 20:30, zostawcie mi miejsce">I'm in at 8:30, save me a spot</p>
+                      <button type="button" class="theme-room__action">Show original</button>
                     </div>
-                    <div class="setting"><span><b>Screen audio</b><small>Its own stereo track, 160 kb/s</small></span><span class="switch" aria-hidden="true"></span></div>
                   </div>
+                  <div class="theme-room__msg">
+                    <img src="./src/images/avatars/11-aster-owl.webp" width="96" height="96" alt="" />
+                    <div>
+                      <p class="theme-room__meta"><b>Jonas</b> 20:57</p>
+                      <p class="theme-room__body" lang="en" data-original="en" data-en="Imported my old BetterDiscord theme, it looks great here" data-pl="Zaimportowałem swój stary motyw z BetterDiscorda, wygląda tu świetnie">Imported my old BetterDiscord theme, it looks great here</p>
+                      <button type="button" class="theme-room__action">Translate</button>
+                    </div>
+                  </div>
+                  <p class="theme-room__foot">Translated in your browser. The message text never leaves your device.</p>
                 </div>
               </div>
-            </div>
-            <div class="card__text">
-              <h2>Voice up to 256&nbsp;kb/s, streams in&nbsp;4K</h2>
-              <p>Leave voice on Auto for uneven connections or lock in up to 256 kb/s full-band Opus with error correction. Two neural networks, RNNoise and GTCRN, clean up the mic on your own device before anything is sent.</p>
-              <p>Screen shares go up to 2160p at 60 fps with their own stereo audio, and quality changes mid-share without picking the window again.</p>
+              <div class="panel">
+                <p class="panel__title">Palette</p>
+                <div class="chips" role="radiogroup" aria-label="Theme palette" data-theme-group="palette">
+                  <button type="button" role="radio" aria-checked="true" data-value="midnight">Midnight</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="slate">Slate</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="evergreen">Evergreen</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="harbor">Harbor</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="amethyst">Amethyst</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="ink">Ink</button>
+                </div>
+                <p class="panel__title">Color scheme</p>
+                <div class="chips" role="radiogroup" aria-label="Color scheme" data-theme-group="scheme">
+                  <button type="button" role="radio" aria-checked="true" data-value="dark">Dark</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="light">Light</button>
+                </div>
+                <p class="panel__title">Wallpaper</p>
+                <div class="walls" role="radiogroup" aria-label="App wallpaper" data-theme-group="wall">
+                  <button type="button" role="radio" aria-checked="true" data-value="none"><span class="walls__none"></span>None</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="nook"><img src="./src/images/rooms/10-reading-nook.webp" width="1200" height="675" alt="" loading="lazy" />Reading nook</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="observatory"><img src="./src/images/rooms/13-observatory.webp" width="1200" height="675" alt="" loading="lazy" />Observatory</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="dunes"><img src="./src/images/rooms/07-sunset-dunes.webp" width="1200" height="675" alt="" loading="lazy" />Sunset dunes</button>
+                  <button type="button" role="radio" aria-checked="false" data-value="pond"><img src="./src/images/rooms/14-lily-pond.webp" width="1200" height="675" alt="" loading="lazy" />Lily pond</button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        <section class="feature container">
-          <div class="card">
-            <div class="card__media card__media--demo">
-              <div class="panel chat" id="translate-demo">
-                <div class="chat__head"><span># general</span><span class="chat__langs">English ⇄ Polski</span></div>
+        <section class="story story--flip container" aria-labelledby="bots-title">
+          <div class="story__text">
+            <h2 id="bots-title">Bring your Discord server along</h2>
+            <p>Import from Discord copies the public channels you pick, with their categories, threads, forum posts, message history and attachments, into a new private server. Authors keep their display names.</p>
+            <p>Add slash-command bots, or write your own with <code>@stellarr/sdk</code>. A bot answers only the commands members run, in the channels the server owner picks.</p>
+            <p>Incoming webhooks follow Discord's format, so many tools that post text to Discord work once you swap in the Stellarr URL.</p>
+            <img class="story__art" src="./src/images/mascot/67-signal-rescue.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+          </div>
+          <div class="desk desk--bots">
+            <div class="panel import" id="import-demo" aria-label="Import from Discord">
+              <div class="import__head">
+                <b>Import from Discord</b>
+                <span class="import__total"><span data-total>0</span> messages</span>
+              </div>
+              <ul class="import__list">
+                <li data-messages="8214"><svg class="icon import__kind"><use href="#i-hash" /></svg>general<span class="import__done"><svg class="icon"><use href="#i-check" /></svg>Copied</span></li>
+                <li data-messages="2960"><svg class="icon import__kind"><use href="#i-hash" /></svg>game-night<span class="import__done"><svg class="icon"><use href="#i-check" /></svg>Copied</span></li>
+                <li data-messages="412"><svg class="icon import__kind"><use href="#i-thread" /></svg>builds<span class="import__note">forum, 41 posts</span><span class="import__done"><svg class="icon"><use href="#i-check" /></svg>Copied</span></li>
+                <li data-messages="1306"><svg class="icon import__kind"><use href="#i-hash" /></svg>clips<span class="import__note">with attachments</span><span class="import__done"><svg class="icon"><use href="#i-check" /></svg>Copied</span></li>
+              </ul>
+              <div class="import__bar" aria-hidden="true"><i></i></div>
+            </div>
+
+            <div class="panel chat" id="bots-demo" aria-label="A bot and a webhook in a channel">
+              <div class="chat__head"><span># game-night</span><span class="chat__langs">Imported from Discord</span></div>
+              <div class="chat__log" aria-live="polite">
                 <div class="msg">
-                  <img src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" />
+                  <span class="msg__bot" aria-hidden="true"><svg class="icon"><use href="#i-server" /></svg></span>
                   <div>
-                    <p class="msg__meta"><b class="msg__author--maya">Maya</b> 20:54</p>
-                    <p class="msg__text" lang="en" data-original="en" data-en="Opening the lounge at 8. Bring snacks" data-pl="Otwieram lounge o 20. Weźcie przekąski">Opening the lounge at 8. Bring snacks</p>
-                    <button type="button" class="msg__action">Translate</button>
+                    <p class="msg__meta"><b>Game server</b><span class="msg__tag">Webhook</span> 21:00</p>
+                    <p class="msg__text">Valheim is back up. 3 of 10 slots taken.</p>
                   </div>
                 </div>
                 <div class="msg">
                   <img src="./src/images/avatars/09-echo-frog.webp" width="96" height="96" alt="" />
                   <div>
-                    <p class="msg__meta"><b class="msg__author--kenji">Kenji</b> 20:55</p>
-                    <p class="msg__text" lang="en" data-original="en" data-en="Running late, but I'm in" data-pl="Spóźnię się, ale będę">Running late, but I'm in</p>
-                    <button type="button" class="msg__action">Translate</button>
+                    <p class="msg__meta"><b class="msg__author--kenji">Kenji</b> 21:02</p>
+                    <p class="msg__text"><span class="msg__command">/roll</span> 2d6</p>
                   </div>
                 </div>
                 <div class="msg">
-                  <img src="./src/images/avatars/05-bao-panda.webp" width="96" height="96" alt="" />
+                  <span class="msg__bot" aria-hidden="true"><svg class="icon"><use href="#i-game" /></svg></span>
                   <div>
-                    <p class="msg__meta"><b class="msg__author--ola">Ola</b> 20:56</p>
-                    <p class="msg__text" lang="en" data-original="pl" data-en="I'm in at 8:30, save me a spot" data-pl="Wchodzę o 20:30, zostawcie mi miejsce">I'm in at 8:30, save me a spot</p>
-                    <button type="button" class="msg__action">Show original</button>
-                  </div>
-                </div>
-                <p class="chat__foot">Runs in your browser. The message text never leaves your device.</p>
-              </div>
-            </div>
-            <div class="card__text">
-              <h2>Translate inside the chat</h2>
-              <p>Mozilla's Bergamot engine translates messages right in your browser, with no character limits. The models download from your own server and are checked against their SHA-256 hashes before use.</p>
-              <p>English and Polish work today, with more languages planned.</p>
-            </div>
-          </div>
-        </section>
-
-        <section class="feature feature--flip container">
-          <div class="card">
-            <div class="card__media card__media--demo" id="theme-demo">
-              <div class="theme-lab">
-                <div class="theme-room" data-palette="midnight" data-scheme="dark" data-wall="none">
-                  <img class="theme-room__wall" data-wall-img="nook" src="./src/images/scenes/10-reading-nook.webp" width="1400" height="788" alt="" hidden />
-                  <img class="theme-room__wall" data-wall-img="observatory" src="./src/images/scenes/13-observatory.webp" width="1400" height="788" alt="" hidden />
-                  <div class="theme-room__rail">
-                    <p class="theme-room__server">Friday Co-op</p>
-                    <span class="theme-room__chan is-active"><svg class="icon"><use href="#i-hash" /></svg>game-night</span>
-                    <span class="theme-room__chan"><svg class="icon"><use href="#i-hash" /></svg>clips</span>
-                    <span class="theme-room__chan"><svg class="icon"><use href="#i-sound" /></svg>lounge</span>
-                  </div>
-                  <div class="theme-room__main">
-                    <div class="theme-room__head"><span># game-night</span><span class="theme-room__label">Midnight</span></div>
-                    <div class="theme-room__msg">
-                      <img src="./src/images/avatars/02-orbit-fox.webp" width="96" height="96" alt="" />
-                      <div>
-                        <p class="theme-room__meta"><b>Maya</b> 21:14</p>
-                        <p class="theme-room__body">Dropped my Harbor fork in #clips if anyone wants the JSON</p>
-                      </div>
-                    </div>
-                    <div class="theme-room__msg">
-                      <img src="./src/images/avatars/11-aster-owl.webp" width="96" height="96" alt="" />
-                      <div>
-                        <p class="theme-room__meta"><b>Jonas</b> 21:15</p>
-                        <p class="theme-room__body">Imported my old BetterDiscord <span class="theme-room__accent">.theme.css</span> too</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div class="panel">
-                  <p class="panel__title">Palette</p>
-                  <div class="chips" role="radiogroup" aria-label="Theme palette" data-theme-group="palette">
-                    <button type="button" role="radio" aria-checked="true" data-value="midnight" data-label="Midnight">Midnight</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="slate" data-label="Slate">Slate</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="evergreen" data-label="Evergreen">Evergreen</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="harbor" data-label="Harbor">Harbor</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="amethyst" data-label="Amethyst">Amethyst</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="ink" data-label="Ink">Ink</button>
-                  </div>
-                  <p class="panel__title">Color scheme</p>
-                  <div class="chips" role="radiogroup" aria-label="Color scheme" data-theme-group="scheme">
-                    <button type="button" role="radio" aria-checked="true" data-value="dark">Dark</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="light">Light</button>
-                  </div>
-                  <p class="panel__title">Wallpaper</p>
-                  <div class="chips" role="radiogroup" aria-label="App wallpaper" data-theme-group="wall">
-                    <button type="button" role="radio" aria-checked="true" data-value="none">None</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="nook">Reading nook</button>
-                    <button type="button" role="radio" aria-checked="false" data-value="observatory">Observatory</button>
+                    <p class="msg__meta"><b>Dice</b><span class="msg__tag">Bot</span> 21:02</p>
+                    <p class="msg__text">Kenji rolled 2d6: 4 and 5, 9 in total.</p>
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="card__text">
-              <h2>Make the app look like yours</h2>
-              <p>Switch between dark and light palettes, edit the colors yourself or put your own wallpaper behind the chat.</p>
-              <p>Save a theme to a file to share in chat, or import a BetterDiscord <code>.theme.css</code> file with external URLs stripped out automatically.</p>
-            </div>
-          </div>
-        </section>
-
-        <section class="feature container">
-          <div class="card card--scene">
-            <div class="card__media card__media--scene">
-              <img class="scene" src="./src/images/scenes/13-observatory.webp" width="1400" height="788" alt="" loading="lazy" />
-              <div class="scene-list">
-                <ul class="logins" aria-label="Ways to log in">
-                  <li><svg class="icon"><use href="#i-key" /></svg><div>Passkeys and security keys<small>Device passkeys or USB and NFC hardware keys</small></div></li>
-                  <li><svg class="icon"><use href="#i-lock" /></svg><div>Authenticator apps and email codes<small>Six-digit codes as a second factor</small></div></li>
-                  <li><svg class="icon"><use href="#i-users" /></svg><div>Your own OIDC provider<small>Link an identity or join by invite</small></div></li>
-                </ul>
-              </div>
-            </div>
-            <div class="card__text">
-              <h2>Private by design</h2>
-              <p>Your server stays on your machine, with no cloud accounts, ads or subscriptions. Noise suppression and translation run in the browser, and your server fetches link previews, so friends' browsers never contact outside sites.</p>
-              <p class="note"><strong>Optional 1:1 end-to-end encryption</strong> covers DMs, file uploads and calls, with a recovery code for your key backup and safety codes for verifying contacts. It is experimental and has not been independently audited yet.</p>
+              <form class="slash" id="roll-form">
+                <label class="slash__cmd" for="roll-dice">/roll</label>
+                <input id="roll-dice" name="dice" value="1d20" autocomplete="off" spellcheck="false" maxlength="8" aria-describedby="roll-hint" />
+                <button class="slash__send" type="submit" aria-label="Send"><svg class="icon"><use href="#i-send" /></svg></button>
+              </form>
+              <p class="chat__foot" id="roll-hint">Try it: dice like <code>3d6</code> or <code>1d20</code>. Bots and webhooks post text only, and only in the channels they were given.</p>
             </div>
           </div>
         </section>
 
-        <section class="hosting sky-section wave-top wave-bottom" data-sky aria-labelledby="hosting-title">
-          <div class="sky" aria-hidden="true">
-            <canvas class="sky__stars"></canvas>
-            <div class="spark spark--1" data-depth="0.9"><div class="float float--alt"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-            <div class="spark spark--2 spark--small" data-depth="1.2"><div class="float"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-            <div class="spark spark--3 spark--small" data-depth="0.6"><div class="float float--slow"><svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.4 16.6 11.1 24 12C16.6 12.9 12.9 16.6 12 24C11.1 16.6 7.4 12.9 0 12C7.4 11.1 11.1 7.4 12 0Z" /></svg></div></div>
-          </div>
-          <div class="container hosting__in">
-            <div class="hosting__art">
-              <div class="window window--mirror">
-                <img src="./src/images/film/cockpit.webp" width="800" height="450" alt="Cockpit runtime overview with requests, memory, connections and SQLite latency" loading="lazy" />
-              </div>
-            </div>
-            <div class="hosting__text">
-              <h2 id="hosting-title">Easy to host,<br />(over)engineered inside.</h2>
-              <p>No Postgres, Redis, LiveKit and five separate containers to wire up just to hang out with friends. The web app, Rust chat API, custom Rust media server and SQLite database all run in one container.</p>
-              <ul class="host-facts">
-                <li><svg class="icon"><use href="#i-server" /></svg><span><b>One container</b>amd64 or arm64, about 120–150 MiB of RAM at idle</span></li>
-                <li><svg class="icon"><use href="#i-database" /></svg><span><b>One folder</b>Everything lives in <code>/data/stellarr</code>, so a backup is one copied directory</span></li>
-                <li><svg class="icon"><use href="#i-dashboard" /></svg><span><b>Cockpit</b>Accounts, live logs, backups and settings in the browser</span></li>
-              </ul>
-              <a class="btn btn--light btn--large" href="#install"><svg class="icon"><use href="#i-terminal" /></svg>Install the server</a>
+        <section class="privacy container" aria-labelledby="privacy-title">
+          <div class="privacy__text">
+            <h2 id="privacy-title">Private by design</h2>
+            <p>Your server stays on your machine, with no cloud accounts, ads or subscriptions. Noise suppression and translation run in the browser, and your server fetches link previews, so friends' browsers never contact outside sites.</p>
+            <div class="e2ee">
+              <svg class="icon"><use href="#i-lock" /></svg>
+              <p><strong>Optional 1:1 end-to-end encryption</strong> covers DMs, file uploads and calls, with a recovery code for your key backup and safety codes for verifying contacts. It is experimental and has not been independently audited yet.</p>
             </div>
           </div>
-        </section>
 
-        <section class="container roadmap-wrap">
-          <div class="roadmap grain">
-            <div>
-              <h2>Coming next</h2>
-              <p class="roadmap__lead">What is planned after the preview.</p>
+          <div class="signin" role="group" aria-label="Ways to log in">
+            <div class="signin__head">
+              <img src="./src/images/logo/small.svg" width="40" height="40" alt="" />
+              <p><b>Sign in</b><span>chat.your-domain.net</span></p>
             </div>
-            <ul>
-              <li><svg class="icon"><use href="#i-mobile" /></svg><div><b>Desktop and mobile apps</b><span>Dedicated clients alongside the web app.</span></div></li>
-              <li><svg class="icon"><use href="#i-language" /></svg><div><b>More translation languages</b><span>Offline translation beyond English and Polish.</span></div></li>
-              <li><svg class="icon"><use href="#i-apps" /></svg><div><b>Discord server import</b><span>Bring over your server's structure and resources.</span></div></li>
+            <ul class="signin__ways">
+              <li class="signin__way signin__way--main"><svg class="icon"><use href="#i-key" /></svg><span><b>Passkeys and security keys</b>Device passkeys or USB and NFC hardware keys</span></li>
+              <li class="signin__way"><svg class="icon"><use href="#i-users" /></svg><span><b>Your own OIDC provider</b>Link an identity or join by invite</span></li>
             </ul>
+            <div class="signin__code">
+              <p><b>Authenticator apps and email codes</b>Six-digit codes as a second factor</p>
+              <div class="digits" aria-hidden="true"><span>4</span><span>8</span><span>1</span><span>9</span><span class="is-next"></span><span></span></div>
+            </div>
           </div>
         </section>
       </div>
 
-      <section class="install" id="install">
+      <section class="hosting" aria-labelledby="hosting-title">
         <div class="container">
-          <h2>Start your server</h2>
-          <p class="install__lead">You need Docker with Compose 2.24 or newer. This command checks the machine, writes the files and starts the container.</p>
-          <div class="command">
-            <code><span class="command__prompt">$ </span>curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh | bash</code>
-            <button class="btn btn--graphite" type="button" id="copy"><svg class="icon"><use href="#i-copy" /></svg><span>Copy</span></button>
+          <div class="hosting__in">
+            <div class="hosting__text">
+              <img class="hosting__art" src="./src/images/mascot/65-home-server-workshop.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+              <h2 id="hosting-title">Easy to host, (over)engineered inside.</h2>
+              <p>No Postgres, Redis, LiveKit and five separate containers to wire up just to hang out with friends. The web app, Rust chat API, custom Rust media server and SQLite database all run in one container.</p>
+              <ul class="host-facts">
+                <li><svg class="icon"><use href="#i-server" /></svg><span><b>One container</b>amd64 or arm64, starting from 50 MiB of RAM at idle</span></li>
+                <li><svg class="icon"><use href="#i-dashboard" /></svg><span><b>Cockpit</b>Accounts, live logs, backups and settings in the browser</span></li>
+              </ul>
+              <a class="link-arrow hosting__more" href="https://arkazzae.github.io/Stellarr/architecture">Read about the architecture <svg class="icon"><use href="#i-arrow" /></svg></a>
+            </div>
+
+            <figure class="box" aria-label="What runs inside the Stellarr container">
+              <div class="box__part">
+                <p class="box__label"><span>Services</span><span>started and watched by <code>stellarr-init</code>, PID 1</span></p>
+                <ul class="box__services">
+                  <li>
+                    <code class="box__name">nginx</code>
+                    <span class="box__port">:443</span>
+                    <span class="box__does">HTTPS, the web app and Cockpit</span>
+                  </li>
+                  <li>
+                    <code class="box__name">stellarr-api</code>
+                    <span class="box__port">127.0.0.1:5000</span>
+                    <span class="box__does">Chat, accounts and live updates, in Rust</span>
+                  </li>
+                  <li>
+                    <code class="box__name">stellarr-media</code>
+                    <span class="box__port">:49000 UDP + TCP</span>
+                    <span class="box__does">Voice, video and screen share, in Rust</span>
+                  </li>
+                  <li>
+                    <code class="box__name">coturn <span>optional</span></code>
+                    <span class="box__port">:3478 · :5349</span>
+                    <span class="box__does">TURN relay for friends behind strict networks</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="box__part">
+                <p class="box__label"><span>One folder</span><span>a backup is one copied directory</span></p>
+                <ul class="tree">
+                  <li class="tree__root"><svg class="icon"><use href="#i-database" /></svg><code>/data/stellarr</code></li>
+                  <li><code>db/stellarr.db</code><span>SQLite in WAL mode, with full-text search</span></li>
+                  <li><code>files/</code><span>Uploads, avatars, emoji and soundboard clips</span></li>
+                  <li><code>keys/master.key</code><span>Seals sessions, 2FA seeds and Cockpit secrets</span></li>
+                  <li><code>backups/</code><span>A full <code>.zip</code> every 24 hours, optionally to Cloudflare R2</span></li>
+                </ul>
+              </div>
+            </figure>
           </div>
-          <ol class="steps">
-            <li><b>Open Stellarr</b>Open the HTTPS address printed by the installer (usually <code>https://localhost</code>) and accept the warning about the container's self-signed certificate.</li>
-            <li><b>Create the owner account</b>Enter the setup code the installer prints. <code>/setup</code> creates your account and first server.</li>
-            <li><b>Invite friends</b>Set <code>STELLARR_DOMAIN</code> and <code>STELLARR_PUBLIC_IP</code>, forward HTTPS on <code>443/TCP</code> and media on <code>49000/UDP</code> and <code>49000/TCP</code>, and add a trusted HTTPS certificate. Use your configured ports if they differ.</li>
-          </ol>
-          <div class="install__actions">
-            <a class="btn" href="https://arkazzae.github.io/Stellarr/install/quick-start">Open the quick start</a>
-            <a class="link-arrow" href="https://arkazzae.github.io/Stellarr/install/unraid">Running Unraid? Use the template <svg class="icon"><use href="#i-arrow" /></svg></a>
+        </div>
+      </section>
+
+      <section class="roadmap container" aria-labelledby="roadmap-title">
+        <h2 id="roadmap-title">Coming next</h2>
+        <ul>
+          <li><svg class="icon"><use href="#i-mobile" /></svg><b>Desktop and mobile apps</b><span>Dedicated clients alongside the web app.</span></li>
+          <li><svg class="icon"><use href="#i-language" /></svg><b>More translation languages</b><span>Offline translation beyond English and Polish.</span></li>
+        </ul>
+      </section>
+
+      <section class="install" id="install" aria-labelledby="install-title">
+        <div class="container install__in">
+          <img class="install__art" src="./src/images/mascot/61-launch-mission.webp" width="560" height="840" alt="" loading="lazy" decoding="async" />
+          <div class="install__main">
+            <h2 id="install-title">Start your server</h2>
+            <p class="install__lead">You need Docker with Compose 2.24 or newer. This command checks the machine, writes the files and starts the container.</p>
+            <div class="command">
+              <code><span class="command__prompt">$ </span>curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh | bash</code>
+              <button class="btn btn--graphite" type="button" id="copy"><svg class="icon"><use href="#i-copy" /></svg><span>Copy</span></button>
+            </div>
+            <ol class="steps">
+              <li><b>Open Stellarr</b>Open the HTTPS address printed by the installer (usually <code>https://localhost</code>) and accept the warning about the container's self-signed certificate.</li>
+              <li><b>Create the owner account</b>Enter the setup code the installer prints. <code>/setup</code> creates your account and first server.</li>
+              <li><b>Invite friends</b>Set <code>STELLARR_DOMAIN</code> and <code>STELLARR_PUBLIC_IP</code>, forward HTTPS on <code>443/TCP</code> and media on <code>49000/UDP</code> and <code>49000/TCP</code>, and add a trusted HTTPS certificate. Use your configured ports if they differ.</li>
+            </ol>
+            <div class="install__actions">
+              <a class="btn" href="https://arkazzae.github.io/Stellarr/install/quick-start">Open the quick start</a>
+              <a class="link-arrow" href="https://arkazzae.github.io/Stellarr/install/unraid">Running Unraid? Use the template <svg class="icon"><use href="#i-arrow" /></svg></a>
+            </div>
           </div>
-          <picture class="install__scene">
-            <source media="(max-width: 620px)" srcset="./src/images/scenes/server-launch-mobile.webp" width="800" height="450" />
-            <img src="./src/images/scenes/server-launch.webp" width="1920" height="640" alt="" loading="lazy" decoding="async" />
-          </picture>
         </div>
       </section>
     </main>
 
-    <footer class="footer grain wave-top">
+    <footer class="footer">
       <div class="container">
         <div class="footer__top">
           <div class="footer__brand">
             <img src="./src/images/logo/lockup.svg" alt="Stellarr" width="204" height="52" loading="lazy" />
             <p>Self-hosted text and voice chat for small groups. Stellarr is experimental and in active development, so things may change between versions.</p>
-            <a class="btn btn--light btn--sm" href="https://github.com/Arkazzae/Stellarr"><svg class="icon"><use href="#i-code" /></svg>Source on GitHub</a>
           </div>
           <div class="footer__cols">
             <nav aria-label="Stellarr">

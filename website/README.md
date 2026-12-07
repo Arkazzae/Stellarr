@@ -19,10 +19,12 @@ npm run preview   # preview production build locally
 | Path | Role |
 | --- | --- |
 | `index.html` | Landing page copy, install snippet, interactive demos, and inline SVG icon sprite |
-| `src/styles.css`, `src/main.js` | Layout/tokens and interactive logic (starfield canvas pausing off-screen, in background tabs, on user toggle, or under `prefers-reduced-motion`; voice, translation, and theme demos) |
-| `src/images/` | WebP scenes, avatars (`96×96`), mascot cutouts (`520 px`), and still frames (`100`, `410`, `590`) from `src/images/film/stellarr.webp` |
+| `src/styles.css`, `src/main.js` | Layout/tokens and interactive logic (announcement, mobile menu, top bar that hides while scrolling down, copy button; voice, translation and themes sharing one app window, Discord import and `/roll` bot demos) |
+| `src/sky.js` | The hero's WebGL night sky (nebula, stars, a planet placed behind the app screenshot), rendered below device resolution at about 30 fps, paused off-screen and in hidden tabs, drawn once under `prefers-reduced-motion`; the CSS gradient under it stays where WebGL is missing |
+| `src/drift.js` | Light spring physics for the portrait mascot illustrations beside the sections: a slow bob, a short lag behind scrolling, and a rubber-band pull that springs back on release; it moves them, never rotates them, and runs only while one is on screen (no bob or lag, and no overshoot, under `prefers-reduced-motion`) |
+| `src/images/` | WebP exports from StellarrBranding: mascot illustrations (`mascot/`, `560 px` wide), profile banner scenes used for the friend cards and wallpapers (`rooms/`, `1200 px` wide), avatars (`avatars/`), and the README's voice screenshot (`readme/`) |
 | `functions/server-downloads/` | Cloudflare Pages Function resolving stable release channels and serving installer bundles from public GHCR OCI artifacts |
-| `src/images/logo/`, `src/images/film/stellarr.webp` | Logos and the published tour shared with the documentation and project README |
+| `src/images/logo/` | Logos shared with the documentation and the web client build |
 | `../web/public/fonts/`, `../install.sh` | Outfit and the installer served at `/install.sh` |
 
 ## Deployment (`stellarr.online`)
