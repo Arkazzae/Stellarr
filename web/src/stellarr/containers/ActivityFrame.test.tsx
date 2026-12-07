@@ -253,6 +253,37 @@ it("keeps shared storage on the request route, with portraits the frame loads an
     .toEqual({ id: 4, error: "The record changed. Read it again.", status: 409, code: "conflict" });
 });
 
+it("offers shared files where the server keeps storage, sent for the frame the page has connected", async () => {
+  const room = vi.fn(async (action: Record<string, unknown>) => (action.op === "open" ? { storage: true } : {}));
+  let connectedFrame: (() => string | undefined) | undefined;
+  const files = vi.fn((frame: () => string | undefined) => {
+    connectedFrame = frame;
+    return { put: vi.fn(), get: vi.fn() };
+  });
+  const connect = (title: string) => {
+    const frame = screen.getByTitle<HTMLIFrameElement>(title);
+    const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null as null | ((event: unknown) => Promise<void>) };
+    window.dispatchEvent(Object.assign(new Event("message"), { source: frame.contentWindow, origin: "https://game.test",
+      data: "stellarr:dev-connect:v1", ports: [port] }));
+    return async (input: Record<string, unknown>) => {
+      await port.onmessage!({ data: { id: 1, input } });
+      return port.postMessage.mock.lastCall?.[0].value;
+    };
+  };
+  render(<ActivityFrame src="https://game.test/play" title="Board" permissions={["storage.shared"]}
+    room={room} files={files} tile={async () => ({})} onLost={vi.fn()} />);
+  expect(connectedFrame?.()).toBeUndefined();
+  expect((await connect("Board")({ op: "open" })).storageFiles).toBe(true);
+  expect(connectedFrame?.()).toBe(room.mock.calls[0]![0].frame);
+  cleanup();
+  // An activity that did not ask for shared storage gets no files host.
+  files.mockClear();
+  render(<ActivityFrame src="https://game.test/play" title="Plain" permissions={[]}
+    room={room} files={files} tile={async () => ({})} onLost={vi.fn()} />);
+  expect((await connect("Plain")({ op: "open" })).storageFiles).toBeUndefined();
+  expect(files).not.toHaveBeenCalled();
+});
+
 it("hands the bar each device the activity opens, stops one from there, and passes the page's volume on", async () => {
   const capture = vi.fn(() => new Promise<MediaStream>(() => {}));
   const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");

@@ -361,7 +361,8 @@ describe("ActivitiesPage", () => {
 
   it("shows what an activity keeps for everyone, and deletes all of it only once confirmed", async () => {
     const shared = release({ id: "board", name: "Board", version: "1.0.0", permissions: ["storage.shared"] });
-    const scope = (records: number, recordBytes: number, boards: number, entries: number) => ({ records, recordBytes, boards, entries });
+    const scope = (records: number, recordBytes: number, boards: number, entries: number) =>
+      ({ records, recordBytes, boards, entries, files: 0, fileBytes: 0 });
     let usage = { instance: scope(12, 3 * 1024, 1, 40), channel: { ...scope(5, 512, 0, 0), channels: 3 } };
     api.mockImplementation(async (path) => {
       if (path === base) return { activities: [installed(shared, "board-install")], hosting: true, checkHours: 12 };
@@ -391,9 +392,56 @@ describe("ActivitiesPage", () => {
     expect(sent("/board-install/storage/wipe")).toHaveLength(1);
   });
 
+  it("lists the files an activity keeps with who sent them and where, a page at a time, and deletes one once confirmed", async () => {
+    const shared = release({ id: "board", name: "Board", version: "1.0.0", permissions: ["storage.shared"] });
+    const empty = { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0 };
+    const usage = { instance: { ...empty, files: 2, fileBytes: 3 * 1024 }, channel: { ...empty, files: 1, fileBytes: 2048, channels: 1 } };
+    const file = (id: string, name: string, place: Partial<{ scope: string; channel: unknown }> = {}) => ({
+      id, name, type: "image/png", size: 1024, createdAt: Date.UTC(2026, 10, 20, 12), author: { id: "u1", name: "Ala" },
+      scope: "instance", channel: null, ...place,
+    });
+    const salon = { scope: "channel", channel: { id: "c1", name: "salon", server: "Dom", direct: false } };
+    api.mockImplementation(async (path) => {
+      if (path === base) return { activities: [installed(shared, "board-install")], hosting: true, checkHours: 12 };
+      if (path === base + "/board-install/storage") return structuredClone(usage);
+      if (path === base + "/board-install/storage/files?limit=50") {
+        return { items: [file("f1", "mapa.png"), file("f2", "kanal.png", salon)], next: "f2" };
+      }
+      if (path === base + "/board-install/storage/files?limit=50&after=f2") {
+        return { items: [file("f3", "rozmowa.png", { scope: "channel", channel: { id: "d1", name: null, server: null, direct: true } })], next: null };
+      }
+      if (path === base + "/board-install/storage/files/f1/delete") {
+        return { ...structuredClone(usage), instance: { ...empty, files: 1, fileBytes: 2048 } };
+      }
+      throw new Error("Unexpected activity request " + path);
+    });
+    const user = userEvent.setup();
+    render(<ActivitiesPage />);
+    await screen.findByRole("row", { name: /Board/ });
+
+    await user.click(screen.getByRole("button", { name: "Akcje dla aktywności Board" }));
+    await user.click(screen.getByRole("menuitem", { name: "Szczegóły" }));
+    const dialog = screen.getByRole("dialog", { name: "Board" });
+    const map = await within(dialog).findByRole("row", { name: /mapa\.png/ });
+    expect(within(map).getByText("Ala")).toBeTruthy();
+    expect(within(map).getByText("Cała instancja")).toBeTruthy();
+    expect(within(within(dialog).getByRole("row", { name: /kanal\.png/ })).getByText("#salon · Dom")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Pokaż więcej" }));
+    const call = await within(dialog).findByRole("row", { name: /rozmowa\.png/ });
+    expect(within(call).getByText("Rozmowa prywatna")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Pokaż więcej" })).toBeNull();
+
+    await user.click(within(map).getByRole("button", { name: "Usuń plik mapa.png" }));
+    expect(sent("/board-install/storage/files/f1/delete")).toHaveLength(0);
+    await user.click(within(within(dialog).getByRole("row", { name: /mapa\.png/ })).getByRole("button", { name: "Usuń plik mapa.png" }));
+    await waitFor(() => expect(within(dialog).queryByRole("row", { name: /mapa\.png/ })).toBeNull());
+    expect(sent("/board-install/storage/files/f1/delete")).toHaveLength(1);
+    expect(within(dialog).getByRole("row", { name: /kanal\.png/ })).toBeTruthy();
+  });
+
   it("uninstalls from the row's menu only after the dialog confirms it", async () => {
     const library = [installed(release({ id: "cards", name: "Cards", version: "2.0.0" }), "cards-install")];
-    const nothing = { records: 0, recordBytes: 0, boards: 0, entries: 0 };
+    const nothing = { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0 };
     api.mockImplementation(async (path, options = {}) => {
       if (path === base) return { activities: structuredClone(library), hosting: true, checkHours: 12 };
       if (path === base + "/cards-install/storage") {
@@ -415,7 +463,7 @@ describe("ActivitiesPage", () => {
     const dialog = screen.getByRole("dialog", { name: "Odinstalować aktywność Cards?" });
     expect(sent("/cards-install/manage")).toHaveLength(0);
     // The owner learns what else goes before confirming.
-    expect(await within(dialog).findByText(/Rekordy: 2 \(2\skB\), wpisy w tablicach wyników: 4\./)).toBeTruthy();
+    expect(await within(dialog).findByText(/Rekordy: 2 \(2\skB\), wpisy w tablicach wyników: 4, pliki: 0 \(0\skB\)\./)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Odinstaluj" }));
     expect(await screen.findByText(/Nie zainstalowano jeszcze/)).toBeTruthy();

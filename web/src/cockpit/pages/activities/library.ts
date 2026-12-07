@@ -74,6 +74,31 @@ export interface StoredScope {
   recordBytes: number;
   boards: number;
   entries: number;
+  files: number;
+  fileBytes: number;
+}
+
+/**
+ * A file an activity keeps, with who sent it and where: on the instance, or
+ * on a channel with its name and server, or in a direct call, whose people
+ * stay private. A channel deleted meanwhile has no name.
+ */
+export interface StoredFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Milliseconds since 1970. */
+  createdAt: number;
+  author: { id: string; name: string | null };
+  scope: "instance" | "channel";
+  channel: { id: string; name: string | null; server: string | null; direct: boolean } | null;
+}
+
+/** A page of files in a fixed order, with the cursor of the next; null at the end. */
+export interface StoredFilePage {
+  items: StoredFile[];
+  next: string | null;
 }
 
 /**
@@ -129,11 +154,32 @@ export const activityApi = {
     cockpitRequest<StorageUsage>(`${BASE}/${encodeURIComponent(install)}/storage`, {}, signal),
   /** Deletes everything it keeps in shared storage, on the instance and on every channel; answers with what is left. */
   wipeStorage: (install: string) => post<StorageUsage>(`${encodeURIComponent(install)}/storage/wipe`, {}),
+  /** A page of the files it keeps, after the cursor of the page before. */
+  storedFiles: (install: string, after: string | null, signal?: AbortSignal) =>
+    cockpitRequest<StoredFilePage>(
+      `${BASE}/${encodeURIComponent(install)}/storage/files?${new URLSearchParams({ limit: "50", ...(after ? { after } : {}) }).toString()}`,
+      {},
+      signal,
+    ),
+  /** Deletes one file it keeps; answers with what it keeps now. */
+  deleteStoredFile: (install: string, file: string) =>
+    post<StorageUsage>(`${encodeURIComponent(install)}/storage/files/${encodeURIComponent(file)}/delete`, {}),
 };
 
 /** Whether an installation keeps anything in shared storage. */
 export function storesAnything(usage: StorageUsage): boolean {
-  return [usage.instance, usage.channel].some((scope) => scope.records > 0 || scope.entries > 0);
+  return [usage.instance, usage.channel].some((scope) => scope.records > 0 || scope.entries > 0 || scope.files > 0);
+}
+
+/** Where a file is kept, in words: the instance, a channel and its server, a direct call, or a channel that is gone. */
+export function filePlace(file: StoredFile): string {
+  const channel = file.channel;
+  if (file.scope === "instance" || channel === null) return t("activities.storage.instance");
+  if (channel.direct) return t("activities.storage.file.direct");
+  if (channel.name === null) return t("activities.storage.file.gone");
+  return channel.server === null
+    ? t("activities.storage.file.channel", { channel: channel.name })
+    : t("activities.storage.file.channelOn", { channel: channel.name, server: channel.server });
 }
 
 /** Bytes of stored data: kilobytes below a megabyte, so a few records do not read as nothing. */

@@ -65,17 +65,28 @@ export function forgetActiveServerId(): void {
  * answer is a `network` error; an abort is passed through untouched so callers
  * can tell a cancelled request from a failed one.
  */
+/**
+ * Who is calling, and from which server, as `request` says it; for a request
+ * this page sends some other way (an upload that reports its progress).
+ */
+export function clientHeaders(path: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "X-Stellarr-Client": CLIENT_KIND,
+    "X-Stellarr-Client-Version": CLIENT_VERSION,
+  };
+  const serverId = path.startsWith("/api/") ? readActiveServerId() : undefined;
+  if (serverId !== undefined) headers["X-Stellarr-Server"] = serverId;
+  return headers;
+}
+
 export async function request(
   path: string,
   init: RequestInit,
   signal?: AbortSignal,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("X-Stellarr-Client", CLIENT_KIND);
-  headers.set("X-Stellarr-Client-Version", CLIENT_VERSION);
-  const serverId = path.startsWith("/api/") ? readActiveServerId() : undefined;
-  if (serverId !== undefined && !headers.has("X-Stellarr-Server")) {
-    headers.set("X-Stellarr-Server", serverId);
+  for (const [name, value] of Object.entries(clientHeaders(path))) {
+    if (name !== "X-Stellarr-Server" || !headers.has(name)) headers.set(name, value);
   }
 
   try {
