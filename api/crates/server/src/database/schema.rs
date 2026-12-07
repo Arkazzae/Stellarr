@@ -165,6 +165,10 @@ const MIGRATIONS: &[Step] = &[
     },
     // The bot tables, and the journal trigger for an account's recovery state.
     Step::Sql(include_str!("../bots/schema.sql")),
+    // Shared storage of activities: records and boards, for the instance and
+    // per channel, and the triggers that delete them with an installation, a
+    // channel or a direct conversation.
+    Step::Sql(include_str!("../activities/shared_store.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

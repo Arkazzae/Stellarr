@@ -1961,3 +1961,204 @@ async fn a_look_for_an_update_is_kept_for_the_library_failure_and_all() {
     let library = get(&owner, "/api/cockpit/activities").await.json::<Value>();
     assert_eq!(library["activities"][0]["check"], check);
 }
+
+/// An installation of a demo that asks for shared storage, with `extra` in its manifest.
+fn storing(server: &Server, id: &str, extra: Value) {
+    let mut manifest = json!({"id":"board-demo","name":"Board","version":"1.0.0","description":"Board",
+        "protocol":1,"launchModes":["voice","personal"],"permissions":["storage.shared"]});
+    for (key, value) in extra.as_object().unwrap() {
+        manifest[key] = value.clone();
+    }
+    install(server, id, &manifest);
+}
+/// One shared storage call of a frame in a voice channel's session.
+async fn stored(who: &Person, channel: Id, session: &Value, mut action: Value) -> Response {
+    action["op"] = json!("storage");
+    action["frame"] = json!(FRAME);
+    post(
+        who,
+        &format!("/api/activities/{channel}/room"),
+        json!({"install":session["install"],"access":session["access"],"action":action}),
+    )
+    .await
+}
+/// Opens a frame of a voice channel's session.
+async fn opened(who: &Person, channel: Id, session: &Value) -> Value {
+    let answer = post(
+        who,
+        &format!("/api/activities/{channel}/room"),
+        json!({"install":session["install"],"access":session["access"],
+            "action":{"op":"open","initialState":{},"frame":FRAME}}),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()
+}
+/// What an installation keeps in shared storage, as Cockpit reads it.
+async fn usage(owner: &Person) -> Value {
+    let answer = get(owner, &format!("/api/cockpit/activities/{INSTALL}/storage")).await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()
+}
+
+#[tokio::test]
+async fn shared_storage_is_kept_for_the_instance_and_per_channel_and_goes_with_its_channel() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({}));
+    let mut alice_ws = rig.connect(&rig.owner).await;
+    let mut bob_ws = rig.connect(&bob).await;
+    alice_ws.join(rig.salon).await;
+    bob_ws.join(rig.salon).await;
+    let alice = launch_in(&rig.owner, rig.salon, json!({"install": INSTALL, "device": "desktop"}))
+        .await
+        .json::<Value>();
+    let joined = launch_in(&bob, rig.salon, json!({"device": "desktop"}))
+        .await
+        .json::<Value>();
+    assert_eq!(opened(&rig.owner, rig.salon, &alice).await["storage"], true);
+    opened(&bob, rig.salon, &joined).await;
+    let (owner, salon) = (&rig.owner, rig.salon);
+
+    let set = json!({"scope":"instance","call":"recordSet","key":"doc","value":{"v":1},"expected":0});
+    let first = stored(owner, salon, &alice, set.clone()).await;
+    assert_eq!(first.json::<Value>(), json!({"revision": 1}), "{}", first.text());
+    let read = stored(&bob, salon, &joined, json!({"scope":"instance","call":"recordGet","key":"doc"}))
+        .await
+        .json::<Value>();
+    assert_eq!(read["record"]["value"], json!({"v": 1}));
+    assert_eq!(read["record"]["author"], owner.id.as_str());
+    // Somebody else's write against the same revision loses, and says why.
+    let mut late = set.clone();
+    late["value"] = json!({"v": 2});
+    refused(&stored(&bob, salon, &joined, late).await, 409, "conflict");
+    let here = json!({"scope":"channel","call":"recordSet","key":"here","value":"salon"});
+    assert_eq!(stored(owner, salon, &alice, here).await.status, 200);
+
+    let save = json!({"scope":"instance","call":"boardSave","board":"best","score":7,"data":{"level":2}});
+    assert_eq!(stored(owner, salon, &alice, save).await.json::<Value>()["saved"], true);
+    // Under shared authority each person writes only their own entry.
+    let theirs = json!({"scope":"instance","call":"boardSave","board":"best","score":9,"for":owner.id});
+    refused(&stored(&bob, salon, &joined, theirs).await, 403, "readOnly");
+    let top = stored(&bob, salon, &joined, json!({"scope":"instance","call":"boardTop","board":"best"}))
+        .await
+        .json::<Value>();
+    assert_eq!(top["total"], 1);
+    assert_eq!(top["items"][0]["rank"], 1);
+    assert_eq!(top["items"][0]["person"]["id"], owner.id.as_str());
+    assert!(top["items"][0]["person"]["name"].is_string());
+    assert_eq!(top["items"][0]["data"], json!({"level": 2}));
+
+    // A launch of one's own reads the instance's data, and has no channel.
+    let solo = launch(&bob, INSTALL).await.json::<Value>();
+    let access = &solo["access"];
+    assert_eq!(
+        room(&bob, access, json!({"op":"open","initialState":{}})).await.status,
+        200
+    );
+    let fetch = |scope: &str, key: &str| json!({"op":"storage","scope":scope,"call":"recordGet","key":key});
+    assert_eq!(
+        room(&bob, access, fetch("instance", "doc")).await.json::<Value>()["record"]["revision"],
+        1
+    );
+    assert_eq!(room(&bob, access, fetch("channel", "here")).await.status, 400);
+
+    let counted = json!({
+        "instance": {"records": 1, "recordBytes": 7, "boards": 1, "entries": 1},
+        "channel": {"records": 1, "recordBytes": 7, "boards": 0, "entries": 0, "channels": 1},
+    });
+    assert_eq!(usage(owner).await, counted);
+    let path = format!("/api/cockpit/activities/{INSTALL}/storage");
+    assert_eq!(get(&bob, &path).await.status, 403);
+
+    // Deleting the channel deletes what the activity kept in it.
+    let removed = owner
+        .client
+        .send(Request::new(Method::DELETE, &format!("/api/admin/channels/{salon}")))
+        .await;
+    assert!(removed.status.is_success(), "{}", removed.text());
+    let left = usage(owner).await;
+    assert_eq!(left["instance"], counted["instance"]);
+    assert_eq!(left["channel"]["records"], 0);
+    assert_eq!(left["channel"]["channels"], 0);
+
+    let wiped = post(owner, &format!("{path}/wipe"), json!({})).await;
+    assert_eq!(wiped.status, 200, "{}", wiped.text());
+    assert_eq!(wiped.json::<Value>()["instance"]["records"], 0);
+    assert_eq!(
+        room(&bob, access, fetch("instance", "doc")).await.json::<Value>(),
+        json!({"record": null})
+    );
+    // Revisions keep counting after a wipe, so none is given twice.
+    let again = json!({"op":"storage","scope":"instance","call":"recordSet","key":"doc","value":3});
+    assert_eq!(room(&bob, access, again).await.json::<Value>()["revision"], 3);
+    let uninstalled = post(
+        owner,
+        &format!("/api/cockpit/activities/{INSTALL}/manage"),
+        json!({"action":"uninstall"}),
+    )
+    .await;
+    assert_eq!(uninstalled.status, 200, "{}", uninstalled.text());
+    let rows: i64 = rig
+        .server
+        .database()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM ActivityRecords) + (SELECT COUNT(*) FROM ActivityBoards)
+                + (SELECT COUNT(*) FROM ActivityStoreRevisions)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
+async fn under_host_authority_only_the_host_writes_and_without_the_permission_nobody_reads() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({"authority": "host"}));
+    seed(&rig.server, VOICE_ONLY, true);
+    let mut alice_ws = rig.connect(&rig.owner).await;
+    let mut bob_ws = rig.connect(&bob).await;
+    alice_ws.join(rig.salon).await;
+    bob_ws.join(rig.salon).await;
+    let alice = launch_in(&rig.owner, rig.salon, json!({"install": INSTALL, "device": "desktop"}))
+        .await
+        .json::<Value>();
+    let joined = launch_in(&bob, rig.salon, json!({"device": "desktop"}))
+        .await
+        .json::<Value>();
+    opened(&rig.owner, rig.salon, &alice).await;
+    opened(&bob, rig.salon, &joined).await;
+    let (owner, salon) = (&rig.owner, rig.salon);
+
+    let write = json!({"scope":"instance","call":"recordSet","key":"doc","value":1});
+    refused(&stored(&bob, salon, &joined, write).await, 403, "readOnly");
+    let for_bob = json!({"scope":"channel","call":"boardSave","board":"best","score":3,"for":bob.id});
+    assert_eq!(stored(owner, salon, &alice, for_bob).await.json::<Value>()["saved"], true);
+    let mine = json!({"scope":"channel","call":"boardGet","board":"best","person":bob.id});
+    let entry = stored(&bob, salon, &joined, mine.clone()).await.json::<Value>();
+    assert_eq!(entry["entry"]["person"]["id"], bob.id.as_str());
+    assert_eq!(entry["entry"]["rank"], 1);
+    let remove = json!({"scope":"channel","call":"boardRemove","board":"best"});
+    refused(&stored(&bob, salon, &joined, remove.clone()).await, 403, "readOnly");
+    let mut for_him = remove;
+    for_him["for"] = json!(bob.id);
+    assert_eq!(stored(owner, salon, &alice, for_him).await.status, 200);
+    assert_eq!(
+        stored(&bob, salon, &joined, mine).await.json::<Value>(),
+        json!({"entry": null})
+    );
+    // Somebody outside the session is nobody the host writes for.
+    let stranger = json!({"scope":"instance","call":"boardSave","board":"best","score":1,"for":Id::random()});
+    refused(&stored(owner, salon, &alice, stranger).await, 404, "notFound");
+
+    // An activity that never asked for shared storage reads none of it.
+    let plain = launch(&bob, VOICE_ONLY).await.json::<Value>();
+    let in_plain = |action: Value| json!({"install":VOICE_ONLY,"access":plain["access"],"action":action});
+    let route = "/api/activities/personal/room";
+    let open = json!({"op":"open","initialState":{},"frame":FRAME});
+    assert_eq!(post(&bob, route, in_plain(open)).await.status, 200);
+    let read = json!({"op":"storage","scope":"instance","call":"recordGet","key":"doc","frame":FRAME});
+    refused(&post(&bob, route, in_plain(read)).await, 403, "permission");
+}

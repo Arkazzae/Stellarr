@@ -266,8 +266,9 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     // Includes the temporary scrub marker, cleared during key backup
     // initialization, the access change journal with its triggers, and the
     // tables of scheduled messages, of polls and of server events, and the
-    // findings of the activity update checks, and the webhook and bot tables.
-    assert_eq!(objects, 399);
+    // findings of the activity update checks, the webhook and bot tables, and
+    // the shared storage of activities with its triggers.
+    assert_eq!(objects, 413);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }
