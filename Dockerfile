@@ -64,7 +64,7 @@ EOF
 # dependencies compiled from it stay cached across source edits. Stubbing every
 # file, not only src/main.rs, keeps targets that Cargo.toml names explicitly
 # (a [[test]] with harness = false, say) from failing the manifest check.
-FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS media-skeleton
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS media-skeleton
 WORKDIR /src/media
 COPY media/ ./
 RUN <<'EOF'
@@ -83,7 +83,7 @@ EOF
 # which link both binaries and which aws-lc-rs, the crypto backend of str0m,
 # compiles with. Bookworm's glibc 2.36 is older than the 2.39 of the final
 # image, so every symbol the binaries link against is there at run time.
-FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust-cross
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust-cross
 ARG BUILDARCH
 ARG TARGETARCH
 # RUSTUP_TOOLCHAIN pins the image's own toolchain even if the crate later adds
@@ -127,7 +127,7 @@ RUN cargo build --release --locked --target "$(cat /etc/rust-target)" \
 # The API's workspace with every Rust file replaced by an empty stub, like the
 # media crate's above. A change to one crate's source then leaves the
 # third-party dependencies cached.
-FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS api-skeleton
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS api-skeleton
 WORKDIR /src/api
 COPY api/ ./
 RUN <<'EOF'
@@ -186,7 +186,7 @@ RUN cargo build --release --locked --target "$(cat /etc/rust-target)" --bin stel
 # services. Each is a target of infra/compose/dev.yml that rebuilds and
 # restarts its bind-mounted crate. The stack mounts its own volume over the
 # registry, so the copy left by the install is dropped.
-FROM rust:1-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust-watch
+FROM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust-watch
 RUN cargo install --locked watchexec-cli@2.8.0 \
     && rm -rf "$CARGO_HOME/registry"
 WORKDIR /app
