@@ -221,7 +221,7 @@ async function recordHighScore(score: number) {
 
 ### 6. Leaderboards, shared records and files (`session.storage`)
 
-With `"permissions": ["storage.shared"]`, the server keeps data for everyone who launches the activity: `session.storage` across the instance, `session.storage.channel` for this voice channel or call (`null` when played solo). Records are JSON documents with revisions; boards keep one ranked entry per account; files hold up to `16 MiB` each:
+*Since `0.6.1`.* With `"permissions": ["storage.shared"]`, the server keeps data for everyone who launches the activity: `session.storage` across the instance, `session.storage.channel` for this voice channel or call (`null` when played solo). Records are JSON documents with revisions; boards keep one ranked entry per account; files hold up to `16 MiB` each:
 
 ```ts
 const best = session.storage.board("high-score");

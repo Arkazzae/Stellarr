@@ -22,7 +22,7 @@ flowchart LR
 ## Prerequisites
 
 - **Node.js `22+`.** The SDK uses the runtime's own `WebSocket` and has no dependencies.
-- `npm install @stellarr/sdk`
+- `npm install @stellarr/sdk`, `0.6.1` or later: the first release with the `@stellarr/sdk/bots` entry point.
 - A credential, which the instance owner generates in **Cockpit → Bots** and shows once.
 
 ## The manifest

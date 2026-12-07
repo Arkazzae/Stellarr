@@ -276,7 +276,7 @@ async function grantReward(skin: string, xpGain: number) {
 
 ## Shared storage (`session.storage`)
 
-`session.progress` is one player's; `session.storage` is everyone's. It keeps JSON records, ranked boards and files on the server for every launch of the activity on the instance, from any server, call or solo window, until the owner uninstalls the activity or deletes its data in Cockpit. Updates and restarts keep it. Ask for it in the manifest:
+*Since `0.6.1`.* `session.progress` is one player's; `session.storage` is everyone's. It keeps JSON records, ranked boards and files on the server for every launch of the activity on the instance, from any server, call or solo window, until the owner uninstalls the activity or deletes its data in Cockpit. Updates and restarts keep it. Ask for it in the manifest:
 
 ```json
 { "permissions": ["storage.shared"] }
