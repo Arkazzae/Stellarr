@@ -109,10 +109,25 @@ export interface ActivityMedia {
     load(id: string, size?: "preview" | "full"): Promise<GifImage>;
   };
 }
-export function createMedia(options: {context: unknown; permissions?: string[]; volume?: number; embedHosts?: string[]; hostedEmbeds?: boolean; assets?: boolean}): ActivityMedia & {assets: ActivityAssets; dispose(): void};
+/** A storage code a transfer of a shared file may end with. */
+export type FileErrorCode = "permission" | "readOnly" | "notFound" | "tooLarge" | "quota" | "rateLimited" | "unavailable" | "aborted" | "failed";
+export interface FileError extends Error { name: "StorageError"; code: FileErrorCode }
+/** The transfers of `session.storage.files`, which the SDK calls and an activity does not. */
+export interface FileTransfers {
+  put(scope: "instance" | "channel", blob: Blob, meta: { name: string; type: string },
+    options?: { signal?: AbortSignal; onProgress?(progress: { loaded: number; total: number }): void }): Promise<Record<string, unknown>>;
+  get(scope: "instance" | "channel", file: string, options?: { signal?: AbortSignal; onProgress?(progress: { loaded: number; total: number }): void }): Promise<Blob>;
+  url(scope: "instance" | "channel", file: string, options?: { signal?: AbortSignal; onProgress?(progress: { loaded: number; total: number }): void }):
+    Promise<{ url: string; type: string; size: number; release(): void }>;
+}
+export function createMedia(options: {context: unknown; permissions?: string[]; volume?: number; embedHosts?: string[]; hostedEmbeds?: boolean; assets?: boolean;
+  files?: boolean}): ActivityMedia & {assets: ActivityAssets; fileTransfers: FileTransfers; dispose(): void};
 /** Every `AssetErrorCode`. */
 export const assetCodes: readonly AssetErrorCode[];
 export function assetError(code: AssetErrorCode, message: string): AssetError;
+/** Every `FileErrorCode`. */
+export const fileCodes: readonly FileErrorCode[];
+export function fileError(code: FileErrorCode, message: string): FileError;
 /** The path if `session.assets` accepts it, else null. */
 export function assetPath(value: unknown): string | null;
 /** The file's address below `base` (ending with `/`), each segment escaped; null if it would leave `base`. */

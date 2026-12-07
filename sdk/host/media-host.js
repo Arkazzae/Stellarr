@@ -1,6 +1,7 @@
 import { embedUrl } from "../media.js";
 import { capture } from "./devices.js";
 import { createAssetBridge } from "./assets.js";
+import { createFileBridge } from "./shared-files.js";
 
 const kinds = ["microphoneLevel", "cameraTile"];
 // Per frame, because the instance's one GIPHY key also serves chat. CONTRACT.md §4 lists them.
@@ -11,7 +12,7 @@ const gifCodes = ["permission", "unavailable", "declined", "rateLimited", "notFo
 const gifTypes = ["image/gif", "image/webp", "image/svg+xml"];
 const gifError = (code, message) => Object.assign(new Error(message), { code });
 const pixels = value => Number.isSafeInteger(value) && value > 0 ? value : 1;
-export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, permissions = [], controls, tile, camera, cloneLocalCamera, volume = 1, muted = () => false, fixtures = false, language = "en", overlay, ask, labels = {}, gifs, assets, onDevices }) {
+export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, permissions = [], controls, tile, camera, cloneLocalCamera, volume = 1, muted = () => false, fixtures = false, language = "en", overlay, ask, labels = {}, gifs, assets, files, onDevices }) {
   const words = (en, polish) => (typeof language === "function" ? language() : language).startsWith("pl") ? polish : en;
   const deviceName = kind => kind === "microphoneLevel" ? words("Microphone", "Mikrofon") : words("Camera", "Kamera");
   const deviceFiles = new Map(), active = new Map(), mounts = new Map();
@@ -199,6 +200,13 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
     const requester = port;
     assetBridge.request(data, message => { if (!disposed && port === requester) requester.postMessage(message); });
   }
+  // Shared files, sent and fetched by the page with the account's session.
+  // Each frame that connects starts with limits of its own (`fileTransferLimits`).
+  let fileBridge = createFileBridge(files);
+  function file(data) {
+    const requester = port;
+    fileBridge.request(data, message => { if (!disposed && port === requester) requester.postMessage(message); });
+  }
   // Hosted media follows the activity viewport, including in fullscreen.
   function layout(node, bounds) {
     const r = frame.getBoundingClientRect();
@@ -307,6 +315,8 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
     gifRequests.clear();
     assetBridge.reset();
     assetBridge = createAssetBridge(assets);
+    fileBridge.reset();
+    fileBridge = createFileBridge(files);
     prompt?.cancel();
     for (const kind of active.keys()) stop(kind, "closed");
     for (const id of mounts.keys()) removeMount(id);
@@ -341,12 +351,15 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
           for (const [kind, device] of active) if (device.id === data.id) stop(kind, "stopped");
           gifRequests.get(data.id)?.abort();
           assetBridge.cancel(data.id);
+          fileBridge.cancel(data.id);
           return;
         case "gifSearch":
         case "gifLoad": return gif(data);
         case "assetGet":
         case "assetPreload":
         case "assetStatus": return asset(data);
+        case "filePut":
+        case "fileGet": return file(data);
         case "mount": return mount(data);
         case "unmount": return removeMount(data.id);
         case "dispose": return reset();

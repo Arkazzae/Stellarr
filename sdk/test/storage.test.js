@@ -163,7 +163,7 @@ test("record quotas count every scope of the activity, and a channel holds at mo
   assert.deepEqual(as("alice")({ call: "recordGet", key: "k1" }), { record: null });
   assert.throws(() => as("alice", "channel", null)({ call: "recordGet", key: "k1" }), { status: 400 });
   const { instance, channel } = shared.usage();
-  assert.deepEqual(instance, { records: 0, recordBytes: 0, boards: 0, entries: 0 });
+  assert.deepEqual(instance, { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0 });
   assert.equal(channel.records, 2001);
   assert.equal(channel.channels, 2);
   const many = createSharedStore();

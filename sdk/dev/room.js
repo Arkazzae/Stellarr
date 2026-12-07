@@ -42,7 +42,11 @@ export const storageLimits = Object.freeze({
 const storageCalls = {
   recordGet: false, recordList: false, recordSet: true, recordDelete: true,
   boardTop: false, boardGet: false, boardSave: true, boardRemove: true,
+  fileInfo: false, fileGet: false, fileList: false, filePut: true, fileDelete: true,
 };
+// The server names each file; a media type is metadata, never what serves it.
+const fileId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const mediaType = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/;
 // Control characters (C0, DEL, C1) and unpaired surrogates never name a record.
 const unsafeKey = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const boardName = /^[a-z0-9._-]{1,64}$/;
@@ -63,6 +67,10 @@ function storageJson(value, limit, what) {
 function storageCount(value, low, high, fallback, what) {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < low || value > high) fail(400, "Invalid " + what + ".");
+  return value;
+}
+function storageFile(value) {
+  if (typeof value !== "string" || !fileId.test(value)) fail(404, "No such file.", "notFound");
   return value;
 }
 function storageRevision(value) {
@@ -274,6 +282,21 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
         const after = input.after === undefined || input.after === null ? undefined : storageKey(input.after, "cursor");
         return { ...call, prefix, after,
           limit: storageCount(input.limit, 1, storageLimits.listLimit, storageLimits.listDefault, "page size") };
+      }
+      case "fileInfo":
+      case "fileGet":
+      case "fileDelete": return { ...call, file: storageFile(input.file) };
+      case "fileList": return { ...call,
+        after: input.after === undefined || input.after === null ? undefined : storageFile(input.after),
+        limit: storageCount(input.limit, 1, storageLimits.listLimit, storageLimits.listDefault, "page size") };
+      case "filePut": {
+        const name = input.name;
+        if (typeof name !== "string" || !name || unsafeKey.test(name)) fail(400, "Invalid file name.");
+        if (utf8Length(name) > storageLimits.keyBytes) fail(413, "The file name is longer than 256 bytes.", "tooLarge");
+        if (typeof input.type !== "string" || !mediaType.test(input.type)) fail(400, "Invalid media type.");
+        if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) fail(400, "Invalid file size.");
+        if (input.bytes > storageLimits.fileBytes) fail(413, "The file is larger than 16 MiB.", "tooLarge");
+        return { ...call, name, type: input.type, bytes: input.bytes };
       }
     }
     if (typeof input.board !== "string" || !boardName.test(input.board)) fail(400, "Invalid board name.");

@@ -3,6 +3,7 @@ import { frameAttributes } from "./frame.js";
 import { createGifFixtures } from "./gif-fixtures.js";
 import { bindMediaHost } from "./media-host.js";
 import { openAssetRelease, retainAssets, wipeAssetStore } from "./assets.js";
+import { httpFiles } from "./shared-files.js";
 
 const config = await (await fetch("/_stellarr/config")).json();
 const frame = document.querySelector("#activity");
@@ -56,6 +57,7 @@ window.addEventListener("message", event => {
       if (data.input.op === "open") {
         Object.assign(result, { standalone: true, volume: Number(slider.value)/100, hostedEmbeds: Boolean(nonce) });
         if (assets) result.assets = true;
+        if (files && result.storage === true) result.storageFiles = true;
         if (nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== location.origin);
       }
       port.postMessage({ id: data.id, value: result });
@@ -75,14 +77,31 @@ if (config.permissions.includes("media.gifs")) {
   gifs = createGifFixtures({ mode: () => mode.value });
 }
 // Shared storage lives beside the preview's saves until it is cleared here, as
-// Cockpit's "Delete data" clears it on an instance.
+// Cockpit's "Delete data" clears it on an instance. This page sends and
+// fetches the bytes of files for the frame, with the player's token and the
+// frame's id, as the web client does with the account's session.
+let files;
 if (config.permissions.includes("storage.shared")) {
+  const framed = () => {
+    if (!frameId) throw Object.assign(new Error("The activity is not connected."), { code: "unavailable" });
+    return frameId;
+  };
+  files = httpFiles({
+    put: ({ scope, name, type }) => ({
+      url: "/_stellarr/dev/storage/files?" + new URLSearchParams({ scope, name, type }),
+      headers: { "X-Stellarr-Token": token, "X-Stellarr-Frame": framed() },
+    }),
+    get: ({ scope, file }) => ({
+      url: "/_stellarr/dev/storage/file", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, action: { call: "fileGet", scope, file, frame: framed() } }),
+    }),
+  });
   const clear = document.createElement("button");
   clear.type = "button";
   clear.textContent = "Clear shared data";
-  clear.title = "Delete the records and boards session.storage keeps for this preview";
+  clear.title = "Delete the records, boards and files session.storage keeps for this preview";
   clear.onclick = async () => {
-    if (!confirm("Delete every record and board entry this preview keeps, in every scope?")) return;
+    if (!confirm("Delete every record, board entry and file this preview keeps, in every scope?")) return;
     const response = await fetch("/_stellarr/dev/storage/clear", { method: "POST" });
     clear.textContent = response.ok ? "Shared data cleared" : "Could not clear";
     setTimeout(() => { clear.textContent = "Clear shared data"; }, 2000);
@@ -143,7 +162,7 @@ function throttled(rate) {
 }
 bindMediaHost({ frame, origin: config.origin, nonce, embedHosts: config.embedHosts, title: config.name, permissions: config.permissions,
   controls: document.querySelector("#devices"), volume: slider, language: () => navigator.language, tile: action => call("tile", action),
-  fixtures: true, gifs, assets });
+  fixtures: true, gifs, assets, files });
 if (config.opaque) {
   console.info("Stellarr preview: the activity runs as on a default instance, in a frame with an opaque origin. " +
     "There localStorage, sessionStorage, IndexedDB, the Cache API, the origin private file system and cookies throw, " +

@@ -8,7 +8,7 @@ import { createSharedStore } from "./storage.js";
 import { readFile, realpath } from "node:fs/promises";
 import { createRoom, fail } from "./room.js";
 import { isSdkPath, localManifest, releaseFiles, roomOptions, serveAsset, servedAsset, serveSdk } from "./files.js";
-import { json, problem, readJson } from "./http.js";
+import { json, problem, readBytes, readJson } from "./http.js";
 import { createTileRelay } from "./tiles.js";
 import { embedDocument } from "../host/frame.js";
 
@@ -17,6 +17,7 @@ const parentFiles = new Map([
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
   ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
   ["/_stellarr/host/assets.js", "assets.js"], ["/_stellarr/host/asset-store.js", "asset-store.js"],
+  ["/_stellarr/host/shared-files.js", "shared-files.js"],
   ["/_stellarr/media.js", "../media.js"],
 ]);
 const maxPersonalRooms = 128;
@@ -57,15 +58,28 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
   const channel = launchMode === "voice" ? project.slice(0, 8) + "-" + project.slice(8, 12) + "-" + project.slice(12, 16) + "-" +
     project.slice(16, 20) + "-" + project.slice(20, 32) : null;
   // `session.storage`, kept beside the saves and, like them, per listening port.
-  let kept;
+  let opened;
   function sharedStore(listenPort) {
-    if (kept?.port === listenPort) return kept.store;
+    if (opened?.port === listenPort) return opened.store;
     const folder = join(storageDir, project, String(listenPort));
     const file = join(folder, "shared.json");
     let data;
     try { data = JSON.parse(readFileSync(file, "utf8")); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
-    const store = createSharedStore({ data, clock, person: id => ({ id, name: "Player " + id.slice(0, 4), avatar: null }),
+    // A file's bytes, named by the id the store gave it.
+    const kept = join(folder, "files");
+    const blobs = {
+      write(id, bytes) {
+        mkdirSync(kept, { recursive: true, mode: 0o700 });
+        writeFileSync(join(kept, id), bytes, { mode: 0o600 });
+      },
+      read(id) {
+        try { return readFileSync(join(kept, id)); }
+        catch (error) { if (error.code === "ENOENT") return null; throw error; }
+      },
+      remove(id) { rmSync(join(kept, id), { force: true }); },
+    };
+    const store = createSharedStore({ data, clock, blobs, person: id => ({ id, name: "Player " + id.slice(0, 4), avatar: null }),
       changed: () => {
         mkdirSync(folder, { recursive: true, mode: 0o700 });
         const temp = join(folder, randomUUID() + ".tmp");
@@ -74,8 +88,13 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
           renameSync(temp, file);
         } finally { rmSync(temp, { force: true }); }
       } });
-    kept = { port: listenPort, store };
+    opened = { port: listenPort, store };
     return store;
+  }
+  /** The player a page's token stands for. */
+  function player(token) {
+    if (typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token)) fail(400, "Invalid player token.");
+    return createHash("sha256").update(project + token).digest("hex").slice(0,24);
   }
   const hostname = "game-" + createHash("sha256").update(root).digest("hex").slice(0,12) + ".localhost";
   // The package address of a launch, as an instance gives each launch its own key.
@@ -140,11 +159,40 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
       if (read && path === "/_stellarr/config") return json(res, { name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices,
         frame: dedicated ? ownOrigin + "/index.html" : files + "index.html", origin: dedicated ? ownOrigin : "null", opaque: !dedicated,
         embedHosts: (manifest.connects ?? []).map(entry => entry.host) });
+      // The bytes of `session.storage.files`, which the page sends and fetches
+      // for the frame as an instance's web client does: the room's verdict
+      // comes before a byte is read.
+      if (path === "/_stellarr/dev/storage/files" || path === "/_stellarr/dev/storage/file") {
+        if (req.method !== "POST" || req.headers.origin !== origin) fail(403, "Unexpected origin.");
+        const upload = path.endsWith("/files");
+        let token, action;
+        if (upload) {
+          token = req.headers["x-stellarr-token"];
+          const query = new URL(req.url, origin).searchParams;
+          const declared = Number(req.headers["content-length"]);
+          if (!req.headers["content-length"] || !Number.isSafeInteger(declared)) fail(411, "Expected a Content-Length.");
+          action = { op: "storage", frame: req.headers["x-stellarr-frame"], scope: query.get("scope"), call: "filePut",
+            name: query.get("name"), type: query.get("type"), bytes: declared };
+        } else {
+          ({ token, action } = await readJson(req));
+          if (action?.call !== "fileGet") fail(400, "Unknown storage call.");
+          action = { ...action, op: "storage" };
+        }
+        const id = player(token);
+        const scope = shared ?? activePersonalRoom(id);
+        if (!scope) fail(404, "Open the personal preview first.");
+        const verdict = scope.room({ id, name: "Player " + id.slice(0,4) }, action);
+        const store = sharedStore(listenPort);
+        if (upload) return json(res, store.putFile(verdict, channel, await readBytes(req, verdict.bytes)));
+        const { bytes, type } = store.readFile(verdict, channel);
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": bytes.length,
+          "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "X-Stellarr-File-Type": type });
+        return res.end(bytes);
+      }
       if (!["/_stellarr/dev/room", "/_stellarr/dev/tile"].includes(path)) fail(404, "File not found.");
       if (req.method !== "POST" || req.headers.origin !== origin) fail(403, "Unexpected origin.");
       const { token, action } = await readJson(req);
-      if (typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token)) fail(400, "Invalid player token.");
-      const id = createHash("sha256").update(project + token).digest("hex").slice(0,24);
+      const id = player(token);
       const tile = path.endsWith("/tile");
       const opening = !tile && action?.op === "open";
       if (tile && !manifest.permissions?.includes("media.cameraTile")) fail(403, "Camera not declared.");
