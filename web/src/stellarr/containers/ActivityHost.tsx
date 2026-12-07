@@ -6,6 +6,7 @@ import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import { ConfirmDialog, useConfirm } from "@/components/primitives/ConfirmDialog";
 import { Popover } from "@/components/primitives/Popover";
 import { createActivityAssets } from "@/lib/activities/assets";
+import { createActivityFiles } from "@/lib/activities/sharedFiles";
 import { ActivityCameraTransport } from "@/lib/activities/camera";
 import { activitiesApi } from "@/lib/activities/api";
 import { dockAlways, setDockAlways, useDockAlways } from "@/lib/activities/dockPreference";
@@ -391,6 +392,12 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
     [place, install, access, digest, src, selfId],
   );
 
+  // Shared files, sent and fetched by this page with the launch's lease (`session.storage.files`).
+  const files = useCallback(
+    (frame: () => string | undefined) => createActivityFiles(place, { install, access }, frame),
+    [place, install, access],
+  );
+
   const leaveFullscreen = async () => {
     if (document.fullscreenElement) await document.exitFullscreen?.().catch(() => undefined);
   };
@@ -773,6 +780,7 @@ export function ActivityPanel({ slot, session, target }: PanelProps) {
         cloneLocalCamera={cloneLocalCamera}
         onLost={lost}
         assets={assets}
+        files={files}
         bar={bar}
         ask={ask}
         volume={level}

@@ -26,6 +26,7 @@ import {
   activityApi,
   categoryLabel,
   explain,
+  filePlace,
   formatSize,
   formatStoredSize,
   permissionLabel,
@@ -38,6 +39,7 @@ import {
   type ActivityRelease,
   type InstalledActivity,
   type StorageUsage,
+  type StoredFile,
   type StoredScope,
 } from "./library";
 
@@ -384,6 +386,117 @@ function useStorageUsage(install: string) {
 }
 
 /**
+ * The files an activity keeps, a page at a time in a fixed order, each with
+ * who sent it, where, and a delete of its own that asks first.
+ */
+function StoredFiles({ install, onUsage }: { install: string; onUsage: (usage: StorageUsage) => void }) {
+  const [files, setFiles] = useState<StoredFile[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [read, setRead] = useState<"loading" | "failed" | "ready">("loading");
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const { pending, failure, attempt } = useAttempt();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    activityApi.storedFiles(install, null, controller.signal).then(
+      (page) => {
+        setFiles(page.items);
+        setNext(page.next);
+        setRead("ready");
+      },
+      () => {
+        if (!controller.signal.aborted) setRead("failed");
+      },
+    );
+    return () => controller.abort();
+  }, [install]);
+
+  async function more(after: string) {
+    const page = await activityApi.storedFiles(install, after);
+    setFiles((current) => [...current, ...page.items]);
+    setNext(page.next);
+  }
+
+  if (read !== "ready") {
+    return <p className="text-muted-foreground">{t(read === "failed" ? "activities.storage.file.failed" : "activities.storage.file.loading")}</p>;
+  }
+  return (
+    <div className="space-y-2">
+      <h4 className="font-medium">{t("activities.storage.files")}</h4>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t("activities.storage.file.name")}</TableHead>
+            <TableHead>{t("activities.storage.file.author")}</TableHead>
+            <TableHead>{t("activities.storage.file.place")}</TableHead>
+            <TableHead className="text-right">{t("activities.col.size")}</TableHead>
+            <TableHead>{t("activities.storage.file.added")}</TableHead>
+            <TableHead>
+              <span className="sr-only">{t("activities.storage.file.delete")}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {files.map((file) => (
+            <TableRow key={file.id}>
+              <TableCell className="max-w-48 truncate" title={file.name}>
+                {file.name}
+              </TableCell>
+              <TableCell>{file.author.name ?? file.author.id}</TableCell>
+              <TableCell>{filePlace(file)}</TableCell>
+              <TableCell className="text-right tabular-nums">{formatStoredSize(file.size)}</TableCell>
+              <TableCell>{formatShortDateTime(new Date(file.createdAt).toISOString())}</TableCell>
+              <TableCell className="text-right">
+                {deleting === file.id ? (
+                  <span className="flex justify-end gap-1">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setDeleting(null)}>
+                      {t("activities.cancel")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger-solid"
+                      disabled={pending}
+                      aria-label={t("activities.storage.file.deleteNamed", { name: file.name })}
+                      onClick={() =>
+                        void attempt(async () => {
+                          onUsage(await activityApi.deleteStoredFile(install, file.id));
+                          setFiles((current) => current.filter((item) => item.id !== file.id));
+                          setDeleting(null);
+                        })
+                      }
+                    >
+                      {pending ? <Spinner /> : null}
+                      {t("activities.storage.file.delete")}
+                    </Button>
+                  </span>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="quiet"
+                    aria-label={t("activities.storage.file.deleteNamed", { name: file.name })}
+                    onClick={() => setDeleting(file.id)}
+                  >
+                    {t("activities.storage.file.delete")}
+                  </Button>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {next === null ? null : (
+        <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => void attempt(() => more(next))}>
+          {t("activities.storage.file.more")}
+        </Button>
+      )}
+      <Failure message={failure} />
+    </div>
+  );
+}
+
+/**
  * What the activity keeps for everyone, on the instance and on channels, and
  * a way to delete all of it. Shown when the activity asks for shared storage,
  * or still keeps some after a version that no longer asks.
@@ -419,6 +532,8 @@ function StoredData({ entry }: { entry: InstalledActivity }) {
                 <TableHead className="text-right">{t("activities.col.size")}</TableHead>
                 <TableHead className="text-right">{t("activities.storage.boards")}</TableHead>
                 <TableHead className="text-right">{t("activities.storage.entries")}</TableHead>
+                <TableHead className="text-right">{t("activities.storage.files")}</TableHead>
+                <TableHead className="text-right">{t("activities.storage.fileSize")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -429,10 +544,13 @@ function StoredData({ entry }: { entry: InstalledActivity }) {
                   <TableCell className="text-right">{formatStoredSize(scope.recordBytes)}</TableCell>
                   <TableCell className="text-right">{formatNumber(scope.boards)}</TableCell>
                   <TableCell className="text-right">{formatNumber(scope.entries)}</TableCell>
+                  <TableCell className="text-right">{formatNumber(scope.files)}</TableCell>
+                  <TableCell className="text-right">{formatStoredSize(scope.fileBytes)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          {usage.instance.files + usage.channel.files > 0 ? <StoredFiles install={entry.install} onUsage={setUsage} /> : null}
           {confirming ? (
             <Alert variant="destructive">
               <AlertDescription className="space-y-3">
@@ -501,6 +619,8 @@ export function UninstallStep({
   const records = usage ? usage.instance.records + usage.channel.records : 0;
   const bytes = usage ? usage.instance.recordBytes + usage.channel.recordBytes : 0;
   const entries = usage ? usage.instance.entries + usage.channel.entries : 0;
+  const files = usage ? usage.instance.files + usage.channel.files : 0;
+  const fileBytes = usage ? usage.instance.fileBytes + usage.channel.fileBytes : 0;
 
   return (
     <>
@@ -514,6 +634,8 @@ export function UninstallStep({
             records: formatNumber(records),
             size: formatStoredSize(bytes),
             entries: formatNumber(entries),
+            files: formatNumber(files),
+            fileSize: formatStoredSize(fileBytes),
           })}
         </p>
       ) : null}
