@@ -8,7 +8,7 @@ Every Stellarr activity gets four specialized data channels out of the box, and 
 flowchart TD
     Question{"What kind of data are you storing?"}
     Question -->|"Personal unlocks, settings"| Progress["session.progress (per-account, <= 64 KiB)"]
-    Question -->|"Leaderboards, libraries, saved boards for everyone"| Storage["session.storage (instance or channel, needs storage.shared)"]
+    Question -->|"Leaderboards, libraries, saved boards and files for everyone"| Storage["session.storage (instance or channel, needs storage.shared)"]
     Question -->|"Live cursors, strokes, physics snapshots"| Send["session.send / on (ephemeral JSON or Uint8Array)"]
     Question -->|"Shared room state"| Rules{"Need a trusted host for turns or secret hands?"}
     Rules -->|"No (polls, queues, boards)"| Shared["authority: 'shared' -> session.state.set()"]
@@ -21,7 +21,7 @@ flowchart TD
 | `session.commands` + `assignments` | Current room (`authority: "host"`) | Everyone sees the `patch`. The caller receives the `result`. The assigned player and the current host can read `assignments[id]`. | `64 KiB` cmd · `256 KiB` assignments | `32` writes/s |
 | `session.send` / `on` | Live connected peers only (best-effort) | Broadcast or unicast (`{ to: playerId }`) | `64 KiB` JSON or bytes | `96 / s` |
 | `session.progress` | Signed-in account across sessions, updates & devices | Private to the signed-in player | `64 KiB` JSON | `32 / s` |
-| `session.storage` | The instance, or one voice channel or call, until the owner uninstalls the activity or deletes its data | Everyone who launches the activity there | `64 KiB` per record · `4 KiB` per board entry | `16 / s` |
+| `session.storage` | The instance, or one voice channel or call, until the owner uninstalls the activity or deletes its data | Everyone who launches the activity there | `64 KiB` per record · `4 KiB` per board entry · `16 MiB` per file | `16 / s` |
 
 ---
 
@@ -276,7 +276,7 @@ async function grantReward(skin: string, xpGain: number) {
 
 ## Shared storage (`session.storage`)
 
-`session.progress` is one player's; `session.storage` is everyone's. It keeps JSON records and ranked boards on the server for every launch of the activity on the instance, from any server, call or solo window, until the owner uninstalls the activity or deletes its data in Cockpit. Updates and restarts keep it. Ask for it in the manifest:
+`session.progress` is one player's; `session.storage` is everyone's. It keeps JSON records, ranked boards and files on the server for every launch of the activity on the instance, from any server, call or solo window, until the owner uninstalls the activity or deletes its data in Cockpit. Updates and restarts keep it. Ask for it in the manifest:
 
 ```json
 { "permissions": ["storage.shared"] }
@@ -331,20 +331,46 @@ const mine = await best.get(null, { order: "asc" }); // your entry and rank, or 
 
 Equal scores rank by who got there first. Names and avatars are each person's current profile.
 
+### Files
+
+`files` keeps files of up to `16 MiB` each, in the same two scopes, for what does not fit a record: a drawing's exported image, a saved level, a replay:
+
+```ts
+const kept = await session.storage.channel?.files.put(blob, {
+  name: "board.png",              // a File's own name by default
+  onProgress: ({ loaded, total }) => showProgress(loaded / total),
+});
+// kept: { id, name, type, size, author, createdAt }
+
+const image = await session.storage.files.url(id); // { url, type, size, release() }
+img.src = image.url;               // a blob: URL made in this frame
+image.release();                   // when the image is gone; closing the session frees the rest
+
+const bytes = await session.storage.files.get(id, { signal }); // a Blob, typed as it was kept
+const info = await session.storage.files.info(id);            // the description, or null
+const { items, next } = await session.storage.files.list({ limit: 50 }); // in id order; pass next as after
+await session.storage.files.delete(id);
+```
+
+The Stellarr page around the frame sends and fetches the bytes with the player's session and hands them over as `Blob`s, so the frame never knows an address of the instance. `type` is the Blob's own media type without parameters (`application/octet-stream` when it has none), and it is only a label: the server never serves a file as that type, so a file cannot become a page of the instance. Each frame has `4` transfers under way and `32` waiting; more are refused with `rateLimited`. An upload also counts against the instance's own limits: `30` uploads a minute per player, chat attachments and emoji included (`rateLimited`), and the storage the instance allows each account and itself (`quota`). A transfer whose `signal` aborts is refused with `aborted`.
+
+Files count against `64 MiB` per player and `128 MiB` per channel for each activity, and `512 MiB` and `10,000` files for the activity in both scopes. They are in the instance's backups, like chat attachments.
+
 ### Who may write
 
-- Under `authority: "shared"` seated players write, and each writes only their own board entry. Spectators read.
-- Under `authority: "host"` only the elected host writes, and may save or remove the entry of anybody in its session with `{ for: playerId }`.
+- Under `authority: "shared"` seated players write, and each writes only their own board entry and deletes only their own files. Spectators read.
+- Under `authority: "host"` only the elected host writes, and may save or remove the entry of anybody in its session with `{ for: playerId }` and delete anybody's file.
 
-Every call needs the frame's live session. Refusals carry `error.code`: `permission` (the manifest did not ask), `readOnly`, `conflict`, `notFound`, `tooLarge`, `quota`, `rateLimited` (`16` calls a second per player), `unavailable` (an older host, or `stellarr dev --instance`) or `failed`.
+Every call needs the frame's live session. Refusals carry `error.code`: `permission` (the manifest did not ask), `readOnly`, `conflict`, `notFound`, `tooLarge`, `quota`, `rateLimited` (`16` calls a second per player, too many transfers, or more than `30` uploads a minute), `unavailable` (an older host, or `stellarr dev --instance`), `aborted` (a transfer you aborted) or `failed`.
 
 ### What it is not
 
 - **Not tamper-proof.** Scores and records are what players' browsers send, so a player can forge their own entry. Rank under host authority when that matters, and treat a board as friendly competition.
 - **Not live.** Nobody is told of another player's write. After a write, tell the room with `session.send("saved", { key })` and let each client read again.
-- **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image or a GIPHY URL. GIPHY's terms forbid keeping its media.
+- **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image, its bytes as a file, or a GIPHY URL. GIPHY's terms forbid keeping its media.
+- **Not a file host.** A file goes with the activity, its channel and the player who sent it. Cockpit lists every file with who sent it and where, and the owner deletes any of them.
 
-When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries go with it, and its records stay with `author: null`.
+When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries and files go with it, and its records stay with `author: null`.
 
 > [!NOTE]
-> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port; **Clear shared data** in the preview page empties it.
+> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. Files need `"storage.files"` too, which a host that does not carry their bytes leaves out. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port, files beside it; **Clear shared data** in the preview page empties it.
