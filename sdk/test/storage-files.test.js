@@ -42,11 +42,49 @@ test("the room checks a file's name, type and size before a byte moves, and who 
   for (const file of ["", "../x", randomUUID().toUpperCase()]) assert.throws(() => alice({ call: "fileGet", file }), { status: 404, code: "notFound" });
   assert.equal(alice({ call: "fileList", limit: 100 }).limit, 100);
   assert.throws(() => alice({ call: "fileList", limit: 101 }), { status: 400 });
-  // Carol came third to two seats: she reads files and keeps none.
+  // Carol came third to two seats: she reads files and keeps none, and her
+  // delete goes on to the store, which lets her take only what is hers.
   const file = randomUUID();
   assert.equal(carol({ call: "fileGet", file }).file, file);
   assert.throws(() => carol({ call: "filePut", name: "a", type: "image/png", bytes: 1 }), { status: 403, code: "readOnly" });
-  assert.throws(() => carol({ call: "fileDelete", file }), { status: 403, code: "readOnly" });
+  assert.deepEqual(carol({ call: "fileDelete", file }), { scope: "instance", call: "fileDelete", actor: "carol", host: false, file });
+});
+
+test("a file's author deletes it from any seat, a spectator nobody else's, and under host authority the host any", () => {
+  let time = 1000;
+  const shared = createSharedStore({ clock: () => time, blobs: memoryBlobs() });
+  /** A room whose people call with frames of their own. */
+  function people(authority, names) {
+    const run = createRoom({ permissions: ["storage.shared"], authority, clock: () => (time += 100) });
+    const frames = Object.fromEntries(names.map(name => [name, randomUUID()]));
+    const as = name => input => JSON.parse(JSON.stringify(run({ id: name, name }, { ...input, frame: frames[name] })));
+    const opened = Object.fromEntries(names.map(name => [name, as(name)({ op: "open", initialState: {} })]));
+    return { as, opened };
+  }
+  const put = act => shared.putFile(act({ op: "storage", scope: "instance", call: "filePut", name: "f", type: "a/b", bytes: 1 }), null, Buffer.from("x")).id;
+  const drop = (act, file) => shared.run(act({ op: "storage", scope: "instance", call: "fileDelete", file }), null);
+  const kept = file => shared.run({ scope: "instance", call: "fileInfo", file }, null).file !== null;
+
+  // Shared authority: Carol keeps a file while seated, then gives up her seat.
+  const plain = people("shared", ["alice", "carol"]);
+  const [mine, hers] = [put(plain.as("carol")), put(plain.as("alice"))];
+  plain.as("carol")({ op: "seat", claim: false });
+  assert.throws(() => put(plain.as("carol")), { status: 403, code: "readOnly" });
+  assert.throws(() => drop(plain.as("carol"), hers), { status: 403, code: "readOnly" });
+  assert.deepEqual(drop(plain.as("carol"), mine), {});
+  assert.deepEqual([kept(mine), kept(hers)], [false, true]);
+
+  // Host authority: Alice hosts, keeps two files and hands the session to Bob.
+  const hosted = people("host", ["alice", "bob"]);
+  assert.equal(hosted.opened.bob.host, "alice");
+  const [first, second] = [put(hosted.as("alice")), put(hosted.as("alice"))];
+  assert.equal(hosted.as("alice")({ op: "transfer", to: "bob", epoch: hosted.opened.bob.epoch }).host, "bob");
+  // A former host deletes her own file, and the host anybody's.
+  assert.deepEqual(drop(hosted.as("alice"), first), {});
+  const verdict = hosted.as("bob")({ op: "storage", scope: "instance", call: "fileDelete", file: second });
+  assert.equal(verdict.host, true);
+  assert.deepEqual(shared.run(verdict, null), {});
+  assert.deepEqual([kept(first), kept(second), kept(hers)], [false, false, true]);
 });
 
 /** The simulator's store, by default with bytes that only say how long they are and are kept nowhere. */

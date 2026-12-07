@@ -358,8 +358,9 @@ Files count against `64 MiB` per player and `128 MiB` per channel for each activ
 
 ### Who may write
 
-- Under `authority: "shared"` seated players write, and each writes only their own board entry and deletes only their own files. Spectators read.
+- Under `authority: "shared"` seated players write, and each writes only their own board entry. Spectators read.
 - Under `authority: "host"` only the elected host writes, and may save or remove the entry of anybody in its session with `{ for: playerId }` and delete anybody's file.
+- A file's author deletes it whatever their seat: a spectator, a player who gave up their seat and a former host still delete their own files, and nobody else's. They still need a live session of the activity, in that channel for the channel's files.
 
 Every call needs the frame's live session. Refusals carry `error.code`: `permission` (the manifest did not ask), `readOnly`, `conflict`, `notFound`, `tooLarge`, `quota`, `rateLimited` (`16` calls a second per player, too many transfers, or more than `30` uploads a minute), `unavailable` (an older host, or `stellarr dev --instance`), `aborted` (a transfer you aborted) or `failed`.
 

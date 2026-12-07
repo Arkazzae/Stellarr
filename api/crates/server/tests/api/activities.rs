@@ -2338,6 +2338,92 @@ async fn a_shared_file_lands_in_a_backup_and_comes_back_with_its_restore() {
     second.stop().await;
 }
 
+/// Alice and Bob in the salon's session of `INSTALL`, each with a frame open,
+/// and the connections that keep them in the salon.
+async fn both_in_the_salon(rig: &Rig, bob: &Person) -> (Value, Value, [Peer; 2]) {
+    let mut alice_ws = rig.connect(&rig.owner).await;
+    let mut bob_ws = rig.connect(bob).await;
+    alice_ws.join(rig.salon).await;
+    bob_ws.join(rig.salon).await;
+    let alice = launch_in(&rig.owner, rig.salon, json!({"install": INSTALL, "device": "desktop"}))
+        .await
+        .json::<Value>();
+    let joined = launch_in(bob, rig.salon, json!({"device": "desktop"}))
+        .await
+        .json::<Value>();
+    opened(&rig.owner, rig.salon, &alice).await;
+    opened(bob, rig.salon, &joined).await;
+    (alice, joined, [alice_ws, bob_ws])
+}
+/// One room operation of a frame in a voice channel's session.
+async fn in_room(who: &Person, channel: Id, session: &Value, mut action: Value) -> Response {
+    action["frame"] = json!(FRAME);
+    post(
+        who,
+        &format!("/api/activities/{channel}/room"),
+        json!({"install":session["install"],"access":session["access"],"action":action}),
+    )
+    .await
+}
+
+/// Under shared authority a file's author deletes it from any seat: a
+/// spectator their own and nobody else's.
+#[tokio::test]
+async fn a_shared_file_goes_by_its_author_even_from_a_spectator_s_seat() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({}));
+    let (alice, joined, _peers) = both_in_the_salon(&rig, &bob).await;
+    let (owner, salon) = (&rig.owner, rig.salon);
+    let query = "scope=channel&name=a.txt&type=text%2Fplain";
+    let channel = salon.to_string();
+    let bobs = put_file(&bob, &channel, &joined, query, b"bob").await.json::<Value>()["id"].clone();
+    let alices = put_file(owner, &channel, &alice, query, b"alice").await.json::<Value>()["id"].clone();
+
+    let watching = in_room(&bob, salon, &joined, json!({"op":"seat","claim":false})).await;
+    assert_eq!(watching.status, 200, "{}", watching.text());
+    assert!(!watching.json::<Value>()["seats"].as_array().unwrap().contains(&json!(bob.id)));
+    refused(&put_file(&bob, &channel, &joined, query, b"more").await, 403, "readOnly");
+    let drop = |file: &Value| json!({"scope":"channel","call":"fileDelete","file":file});
+    refused(&stored(&bob, salon, &joined, drop(&alices)).await, 403, "readOnly");
+    assert_eq!(stored(&bob, salon, &joined, drop(&bobs)).await.json::<Value>(), json!({}));
+    assert!(queued_for_deletion(&rig.server, &bobs));
+    let left = stored(&bob, salon, &joined, json!({"scope":"channel","call":"fileList"})).await;
+    let left = left.json::<Value>()["items"].as_array().unwrap().iter().map(|item| item["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(left, [alices]);
+}
+
+/// Under host authority the host deletes any file, and a host who handed the
+/// session on still deletes their own.
+#[tokio::test]
+async fn under_host_authority_the_host_deletes_any_file_and_a_former_host_their_own() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({"authority": "host"}));
+    let (alice, joined, _peers) = both_in_the_salon(&rig, &bob).await;
+    let (owner, salon) = (&rig.owner, rig.salon);
+    let query = "scope=instance&name=a.txt&type=text%2Fplain";
+    let channel = salon.to_string();
+    let first = put_file(owner, &channel, &alice, query, b"one").await.json::<Value>()["id"].clone();
+    let second = put_file(owner, &channel, &alice, query, b"two").await.json::<Value>()["id"].clone();
+    refused(&put_file(&bob, &channel, &joined, query, b"bob").await, 403, "readOnly");
+
+    let view = in_room(&bob, salon, &joined, json!({"op":"read","after":0})).await.json::<Value>();
+    assert_eq!(view["host"], owner.id.as_str());
+    let handed = in_room(owner, salon, &alice, json!({"op":"transfer","to":bob.id,"epoch":view["epoch"]})).await;
+    assert_eq!(handed.status, 200, "{}", handed.text());
+    assert_eq!(handed.json::<Value>()["host"], bob.id.as_str());
+
+    let drop = |file: &Value| json!({"scope":"instance","call":"fileDelete","file":file});
+    assert_eq!(stored(owner, salon, &alice, drop(&first)).await.json::<Value>(), json!({}));
+    assert_eq!(stored(&bob, salon, &joined, drop(&second)).await.json::<Value>(), json!({}));
+    for file in [&first, &second] {
+        assert!(queued_for_deletion(&rig.server, file));
+    }
+    let left = stored(&bob, salon, &joined, json!({"scope":"instance","call":"fileList"})).await;
+    assert_eq!(left.json::<Value>()["items"], json!([]));
+}
+
 /// The largest file there is passes whole through the parent page's route,
 /// and one byte more is refused on its declared size.
 #[tokio::test]
