@@ -20,7 +20,7 @@ ARG VERSION=dev
 # installs only web/, which links the shared packages it depends on. The
 # manifests come before the sources, so that editing a source file keeps the
 # install layer cached.
-FROM --platform=$BUILDPLATFORM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS web-build
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web-build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY web/package.json web/
