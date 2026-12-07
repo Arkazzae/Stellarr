@@ -2,7 +2,7 @@
 
 Every operator-facing setting uses a `STELLARR_*` variable with the same name across `.env`, `docker run -e`, and platform templates such as [Unraid](unraid.md). Built-in defaults live inside the image, so `.env` only needs the settings you override; empty or whitespace-only values count as unset.
 
-With Docker Compose, edit `.env` beside `docker-compose.yml` ([`.env.example`](../../.env.example) lists all 61 settings commented out) and recreate the container:
+With Docker Compose, edit `.env` beside `docker-compose.yml` ([`.env.example`](../../.env.example) lists all 68 settings commented out) and recreate the container:
 
 ```bash
 docker compose up -d
@@ -219,7 +219,7 @@ Logging__LogLevel__hyper=Warning
 ### Settings without a `STELLARR_*` name
 
 > [!NOTE]
-> `infra/tests/setting-names.test.sh` enforces exact parity of all 61 `STELLARR_*` names across `variables.rs`, `infra/*.sh`, `docker-compose.yml`, `.env.example`, and the tables above. Keep `.env.example` strictly to commented `# STELLARR_...=` lines because `install.sh` appends it verbatim when generating `.env`.
+> `infra/tests/setting-names.test.sh` enforces exact parity of all 68 `STELLARR_*` names across `variables.rs`, `infra/*.sh`, `docker-compose.yml`, `.env.example`, and the tables above. Keep `.env.example` strictly to commented `# STELLARR_...=` lines because `install.sh` appends it verbatim when generating `.env`.
 
 Low-level subsystems use case-insensitive `Section__Key` environment variables (`STELLARR_*` always wins when both exist):
 
