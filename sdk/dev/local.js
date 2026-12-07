@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from "node
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { previewProgress } from "./progress.js";
+import { createSharedStore } from "./storage.js";
 import { readFile, realpath } from "node:fs/promises";
 import { createRoom, fail } from "./room.js";
 import { isSdkPath, localManifest, releaseFiles, roomOptions, serveAsset, servedAsset, serveSdk } from "./files.js";
@@ -26,7 +27,8 @@ const maxPersonalRooms = 128;
  * on an origin of its own (`game-<hash>.localhost`), as an instance with
  * STELLARR_ACTIVITY_DOMAIN does.
  */
-export async function startLocal(root, port = 4174, { mode, dedicated = false, clock = Date.now, progressDir = join(homedir(), ".stellarr-preview", "progress") } = {}) {
+export async function startLocal(root, port = 4174, { mode, dedicated = false, clock = Date.now, progressDir = join(homedir(), ".stellarr-preview", "progress"),
+  storageDir = join(homedir(), ".stellarr-preview", "storage") } = {}) {
   root = await realpath(root);
   const manifest = await localManifest(root);
   if (mode !== undefined && !["voice", "personal"].includes(mode))
@@ -50,6 +52,31 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
   }
 
   const project = createHash("sha256").update(JSON.stringify([root, manifest.id])).digest("hex");
+  // The voice room's channel, as `context.place` names it on an instance; a
+  // personal room has none. Shared storage keys its channel scope by it.
+  const channel = launchMode === "voice" ? project.slice(0, 8) + "-" + project.slice(8, 12) + "-" + project.slice(12, 16) + "-" +
+    project.slice(16, 20) + "-" + project.slice(20, 32) : null;
+  // `session.storage`, kept beside the saves and, like them, per listening port.
+  let kept;
+  function sharedStore(listenPort) {
+    if (kept?.port === listenPort) return kept.store;
+    const folder = join(storageDir, project, String(listenPort));
+    const file = join(folder, "shared.json");
+    let data;
+    try { data = JSON.parse(readFileSync(file, "utf8")); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    const store = createSharedStore({ data, clock, person: id => ({ id, name: "Player " + id.slice(0, 4), avatar: null }),
+      changed: () => {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        const temp = join(folder, randomUUID() + ".tmp");
+        try {
+          writeFileSync(temp, JSON.stringify(store.snapshot()), { flag: "wx", mode: 0o600 });
+          renameSync(temp, file);
+        } finally { rmSync(temp, { force: true }); }
+      } });
+    kept = { port: listenPort, store };
+    return store;
+  }
   const hostname = "game-" + createHash("sha256").update(root).digest("hex").slice(0,12) + ".localhost";
   // The package address of a launch, as an instance gives each launch its own key.
   const launch = "/_activity/" + randomUUID() + "/";
@@ -103,6 +130,13 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
         const digest = createHash("sha256").update(JSON.stringify(files.map(file => [file.path, file.sha256]))).digest("hex");
         return json(res, { install: "preview-" + project.slice(0, 24), digest, files: files.map(({ path: name, bytes }) => ({ path: name, bytes })) });
       }
+      // Clears this preview's shared storage, as Cockpit's "Delete data" does on an instance.
+      if (path === "/_stellarr/dev/storage/clear") {
+        if (req.method !== "POST" || req.headers.origin !== origin) fail(403, "Unexpected origin.");
+        const store = sharedStore(listenPort);
+        store.wipe();
+        return json(res, store.usage());
+      }
       if (read && path === "/_stellarr/config") return json(res, { name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices,
         frame: dedicated ? ownOrigin + "/index.html" : files + "index.html", origin: dedicated ? ownOrigin : "null", opaque: !dedicated,
         embedHosts: (manifest.connects ?? []).map(entry => entry.host) });
@@ -124,6 +158,7 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
       if (tile) return json(res, scope.tiles(id, action));
       const response = scope.room({ id, name: "Player " + id.slice(0,4) }, action);
       if (!existing) personal.set(id, scope);
+      if (action.op === "storage") return json(res, sharedStore(listenPort).run(response, channel));
       if (action.op === "loadProgress" || action.op === "saveProgress") {
         // Each listener owns its port. Keep saves outside the published project directory.
         const folder = join(progressDir, project, String(listenPort));
@@ -140,7 +175,8 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
           } finally { rmSync(temp, { force: true }); }
         }));
       }
-      return json(res, opening ? { ...response, launchMode, progress: true, embedHosts: (manifest.connects ?? []).map(c => c.host) } : response);
+      return json(res, opening ? { ...response, launchMode, place: channel && { id: channel }, progress: true, storage: true,
+        embedHosts: (manifest.connects ?? []).map(c => c.host) } : response);
     } catch (error) { problem(res, error); }
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });

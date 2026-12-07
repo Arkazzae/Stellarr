@@ -77,11 +77,89 @@ export interface CommandDecision<S> {
  */
 export type FramePermission = "input.pointerLock" | "clipboard.write" | "display.wakeLock";
 /** A manifest permission an activity may declare in `stellarr.json`. */
-export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | "media.gifs" | FramePermission;
+export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | "media.gifs" | "storage.shared" | FramePermission;
 /** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
 export type ActivityCapability =
-  | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress"
+  | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress" | "storage"
   | "host" | "commands" | "assignments" | "shell.dock" | "assets" | ActivityPermission;
+/** Why a call on `session.storage` was refused. */
+export type StorageErrorCode =
+  | "permission" | "readOnly" | "conflict" | "notFound" | "tooLarge" | "quota" | "rateLimited" | "unavailable" | "failed";
+export interface StorageError extends Error {
+  name: "StorageError";
+  code: StorageErrorCode;
+}
+/** A shared JSON document. `author` is the account that wrote it last, null once that account is gone. */
+export interface StoredRecord<T extends JsonValue = JsonValue> {
+  key: string;
+  /** Changes on every write; never given twice in one activity, so a deleted and rewritten record does not repeat one. */
+  revision: number;
+  value: T;
+  author: string | null;
+  /** Milliseconds since 1970, by the server's clock. */
+  updatedAt: number;
+}
+export interface StoredRecords {
+  get<T extends JsonValue = JsonValue>(key: string): Promise<StoredRecord<T> | null>;
+  /**
+   * Writes a record and resolves its new revision. `expected` makes it a
+   * compare-and-set (`0`: the record must not exist yet), refused with
+   * `conflict`. A function gets the current value (undefined when there is
+   * none) and is run again on a conflict; returning undefined cancels.
+   */
+  set<T extends JsonValue = JsonValue>(key: string, value: T, options?: { expected?: number }): Promise<number>;
+  set<T extends JsonValue = JsonValue>(key: string, change: (current: T | undefined, record: StoredRecord<T> | null) => T | undefined): Promise<number | undefined>;
+  /** Deletes a record; one that is already gone is not an error. */
+  delete(key: string, options?: { expected?: number }): Promise<void>;
+  /** A page in key order (UTF-8 bytes): up to `limit` (1–100, default 50) records, fewer once it holds about 1 MiB of values. Pass `next` as `after` for the next page; null at the end. */
+  list(options?: { prefix?: string; after?: string | null; limit?: number }): Promise<{ items: (StoredRecord & { bytes: number })[]; next: string | null }>;
+}
+/** Somebody on a board, as their profile is now. */
+export interface BoardPerson {
+  id: string;
+  name: string;
+  avatar: string | null;
+}
+export interface BoardEntry {
+  /** 1 for the best; equal scores rank by who got there first. */
+  rank: number;
+  person: BoardPerson;
+  score: number;
+  data: JsonValue;
+  updatedAt: number;
+}
+/** One entry per account, ranked by the server: a leaderboard. */
+export interface StoredBoard {
+  readonly name: string;
+  /**
+   * Saves your entry, or under host authority the host saves anybody's in the
+   * session (`for`). `keep` lets the server keep the better of the old and new
+   * score; `saved` is false when it kept the old one.
+   */
+  save(entry: { score: number; data?: JsonValue }, options?: { keep?: "higher" | "lower"; for?: string }):
+    Promise<{ saved: boolean; score: number; data: JsonValue; updatedAt: number }>;
+  /** A page of the board, best first (`order: "desc"`, the default, puts the highest score first). */
+  top(options?: { order?: "desc" | "asc"; limit?: number; offset?: number }): Promise<{ items: BoardEntry[]; total: number }>;
+  /** Your entry, or that person's, with its rank in that order; null when there is none. */
+  get(person?: string | null, options?: { order?: "desc" | "asc" }): Promise<BoardEntry | null>;
+  remove(options?: { for?: string }): Promise<void>;
+}
+/** One scope of shared storage. */
+export interface StorageScope {
+  records: StoredRecords;
+  /** A named board: 1–64 characters of `a-z`, `0-9`, `.`, `_` and `-`. */
+  board(name: string): StoredBoard;
+}
+/**
+ * Data every launch of the activity on this instance shares, from any server,
+ * call or solo window, kept until the owner uninstalls it or deletes its data.
+ * Needs the `storage.shared` permission; without it every call is refused
+ * with `permission`, and a host without storage refuses with `unavailable`.
+ */
+export interface SharedStorage extends StorageScope {
+  /** The same, for this voice channel or call alone; null in a solo launch. */
+  channel: StorageScope | null;
+}
 export interface DevSession<S extends ActivityState> {
   context: ActivityContext;
   limits: ActivityLimits;
@@ -102,6 +180,7 @@ export interface DevSession<S extends ActivityState> {
     save(data: ActivityState, expectedRevision: number): Promise<number>;
   };
   media: ActivityMedia;
+  storage: SharedStorage;
   /**
    * The release's own files. With `"assets"` in `capabilities` the host keeps
    * them on this device between sessions and hands them over as Blobs;
