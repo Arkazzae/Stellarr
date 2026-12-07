@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.6.0`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
+Complete technical reference for `@stellarr/sdk` (`0.6.1`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
 
 ---
 
@@ -121,7 +121,7 @@ The design and its later stages (per-file hashes, the dedicated origin, streamin
 
 ### Shared storage (`session.storage`)
 
-Needs `"storage.shared"` in the manifest's `permissions`. `session.storage` is shared by every launch of the activity on the instance; `session.storage.channel` has the same calls for the voice channel or call the session runs in, and is `null` in a solo launch. The guide, with who may write and what it is not, is in [Rooms, state, and saves](rooms-and-state.md#shared-storage-session-storage).
+*Since `0.6.1`.* Needs `"storage.shared"` in the manifest's `permissions`. `session.storage` is shared by every launch of the activity on the instance; `session.storage.channel` has the same calls for the voice channel or call the session runs in, and is `null` in a solo launch. The guide, with who may write and what it is not, is in [Rooms, state, and saves](rooms-and-state.md#shared-storage-session-storage).
 
 | API | Signature | Behavior |
 | --- | --- | --- |
