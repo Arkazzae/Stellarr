@@ -1,7 +1,8 @@
 const randomUUID = () => globalThis.crypto.randomUUID();
 
-export function fail(status, message) {
-  throw Object.assign(new Error(message), { status });
+/** A refusal with an HTTP status and, for `session.storage`, the `error.code` the frame reads. */
+export function fail(status, message, code) {
+  throw Object.assign(new Error(message), code === undefined ? { status } : { status, code });
 }
 
 export function record(value) {
@@ -20,6 +21,55 @@ const byteSize = value => {
   return typeof Buffer === "undefined" ? globalThis.utf8ByteLength(text) : Buffer.byteLength(text);
 };
 const validLabel = value => typeof value === "string" && value.length > 0 && value.length <= 128;
+const utf8Length = text => typeof Buffer === "undefined" ? globalThis.utf8ByteLength(text) : Buffer.byteLength(text);
+
+/**
+ * Shared storage (`session.storage`) as the server and `stellarr dev` keep it.
+ * sdk/test/fixtures/storage-limits.json holds both to these numbers. Totals per
+ * activity count the instance scope and every channel together.
+ */
+export const storageLimits = Object.freeze({
+  keyBytes: 256, valueBytes: 64 * 1024, records: 10000, recordBytes: 32 * 1024 * 1024, channelRecords: 2000,
+  listLimit: 100, listDefault: 50, pageBytes: 1024 * 1024,
+  boardName: 64, boards: 64, channelBoards: 16, entryDataBytes: 4 * 1024, boardEntries: 100000,
+  topLimit: 100, topDefault: 10,
+  fileBytes: 16 * 1024 * 1024, files: 10000, activityFileBytes: 512 * 1024 * 1024,
+  accountFileBytes: 64 * 1024 * 1024, channelFileBytes: 128 * 1024 * 1024,
+  transfers: 4, transfersWaiting: 32, callsPerSecond: 16,
+});
+// Whether each call writes. Reads need a live lease only; writes need a seat,
+// or under host authority the host.
+const storageCalls = {
+  recordGet: false, recordList: false, recordSet: true, recordDelete: true,
+  boardTop: false, boardGet: false, boardSave: true, boardRemove: true,
+};
+// Control characters (C0, DEL, C1) and unpaired surrogates never name a record.
+const unsafeKey = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const boardName = /^[a-z0-9._-]{1,64}$/;
+
+function storageKey(value, field = "key") {
+  if (typeof value !== "string" || !value || unsafeKey.test(value)) fail(400, "Invalid record " + field + ".");
+  if (utf8Length(value) > storageLimits.keyBytes) fail(413, "The record " + field + " is longer than 256 bytes.", "tooLarge");
+  return value;
+}
+function storageJson(value, limit, what) {
+  if (value === undefined) fail(400, "Expected JSON " + what + ".");
+  const text = JSON.stringify(value);
+  if (text === undefined) fail(400, "Expected JSON " + what + ".");
+  const bytes = utf8Length(text);
+  if (bytes > limit) fail(413, "The " + what + " is larger than " + limit / 1024 + " KiB.", "tooLarge");
+  return { text, bytes };
+}
+function storageCount(value, low, high, fallback, what) {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value < low || value > high) fail(400, "Invalid " + what + ".");
+  return value;
+}
+function storageRevision(value) {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 0) fail(400, "Invalid expected revision.");
+  return value;
+}
 
 function checkObject(value, limit) {
   if (!record(value)) fail(400, "Expected a JSON object.");
@@ -153,7 +203,7 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
     if (!member) {
       if (members.size >= limits.maxParticipants) fail(429, "The session is full.");
       const occupied = [...members.values()].filter(item => item.seated).length;
-      member = { id: person.id, seated: seats == null || occupied < seats, writes: [], sends: [] };
+      member = { id: person.id, seated: seats == null || occupied < seats, writes: [], sends: [], stores: [] };
       members.set(person.id, member);
     }
     if (member.frame !== input.frame) {
@@ -190,6 +240,73 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
       recipient.messages.push(event);
     }
     return { accepted: true };
+  }
+
+  /**
+   * Checks a call on shared storage and says what the transport may do: the
+   * call with its arguments in normal form, who makes it (`actor`), whose
+   * board entry it concerns (`person`) and whether the caller is the elected
+   * host. The transport owns the data, keyed by the release's source and
+   * activity, and by the room's channel for `scope: "channel"`; a personal
+   * room has no channel and the transport refuses that scope there.
+   */
+  function storage(member, input, time) {
+    if (!permissions.includes("storage.shared"))
+      fail(403, "This activity did not ask for shared storage.", "permission");
+    const writes = Object.prototype.hasOwnProperty.call(storageCalls, input.call) ? storageCalls[input.call] : undefined;
+    if (writes === undefined || (input.scope !== "instance" && input.scope !== "channel"))
+      fail(400, "Unknown storage call.");
+    try { acceptRate(member.stores, storageLimits.callsPerSecond, time); }
+    catch (error) { fail(429, error.message, "rateLimited"); }
+    const leading = hosted && host === member.id;
+    if (writes && !(hosted ? leading : member.seated))
+      fail(403, hosted ? "Only the host writes shared data." : "Spectators read shared data only.", "readOnly");
+    const call = { scope: input.scope, call: input.call, actor: member.id, host: leading };
+    switch (input.call) {
+      case "recordGet": return { ...call, key: storageKey(input.key) };
+      case "recordDelete": return { ...call, key: storageKey(input.key), expected: storageRevision(input.expected) };
+      case "recordSet": {
+        const { text, bytes } = storageJson(input.value, storageLimits.valueBytes, "record value");
+        return { ...call, key: storageKey(input.key), value: text, bytes, expected: storageRevision(input.expected) };
+      }
+      case "recordList": {
+        const prefix = input.prefix === undefined || input.prefix === "" ? "" : storageKey(input.prefix, "prefix");
+        const after = input.after === undefined || input.after === null ? undefined : storageKey(input.after, "cursor");
+        return { ...call, prefix, after,
+          limit: storageCount(input.limit, 1, storageLimits.listLimit, storageLimits.listDefault, "page size") };
+      }
+    }
+    if (typeof input.board !== "string" || !boardName.test(input.board)) fail(400, "Invalid board name.");
+    const order = input.order === undefined ? "desc" : input.order;
+    if (order !== "desc" && order !== "asc") fail(400, 'Expected the order "desc" or "asc".');
+    // Each account writes its own entry; the host may write anybody's in the session.
+    let person = member.id;
+    if (input.call === "boardSave" || input.call === "boardRemove") {
+      if (input.for !== undefined && input.for !== member.id) {
+        if (!leading) fail(403, "Only the host writes another person's entry.", "readOnly");
+        if (typeof input.for !== "string" || !members.has(input.for)) fail(404, "That person is not in this session.", "notFound");
+        person = input.for;
+      }
+    } else if (input.person !== undefined && input.person !== null) {
+      if (!validLabel(input.person)) fail(400, "Invalid person.");
+      person = input.person;
+    }
+    const board = { ...call, board: input.board, person };
+    switch (input.call) {
+      case "boardSave": {
+        if (typeof input.score !== "number" || !Number.isFinite(input.score)) fail(400, "Expected a finite score.");
+        if (input.keep !== undefined && input.keep !== "higher" && input.keep !== "lower")
+          fail(400, 'Expected keep "higher" or "lower".');
+        const data = input.data === undefined || input.data === null ? null
+          : storageJson(input.data, storageLimits.entryDataBytes, "entry data").text;
+        return { ...board, score: input.score, data, keep: input.keep ?? null };
+      }
+      case "boardRemove": return board;
+      case "boardGet": return { ...board, order };
+      default: return { ...board, order,
+        limit: storageCount(input.limit, 1, storageLimits.topLimit, storageLimits.topDefault, "page size"),
+        offset: storageCount(input.offset, 0, storageLimits.boardEntries - 1, 0, "offset") };
+    }
   }
 
   function commandKey(person, id) { return JSON.stringify([person, id]); }
@@ -293,6 +410,8 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
           fail(400, "Expected a progress revision.");
         acceptRate(member.writes, limits.writesPerSecond, time);
         return {};
+      // As with progress, the transport owns the data and acts on this verdict.
+      case "storage": return storage(member, input, time);
       case "sync": return { ...view(member, time), changes: changes(input.after) };
       case "write": {
         requireSeat(member);

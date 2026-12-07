@@ -4,7 +4,8 @@ const pollInterval = 200;
 // Room presence expires after five seconds without a call.
 const heartbeatInterval = 2000;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const transient = error => !error.status || error.status >= 500;
+// A refusal that names its reason (`code`, from shared storage) is final.
+const transient = error => error.code === undefined && (!error.status || error.status >= 500);
 const clone = value => structuredClone(value);
 
 function embeddedTransport() {
@@ -18,7 +19,7 @@ function embeddedTransport() {
     if (!call) return;
     if (typeof data.error === "string") {
       const message = data.error || `Activity request failed (HTTP ${data.status}).`;
-      call.reject(Object.assign(new Error(message), { status: data.status }));
+      call.reject(Object.assign(new Error(message), { status: data.status, ...(typeof data.code === "string" ? { code: data.code } : {}) }));
     } else call.resolve(data.value);
   };
   connectPort("stellarr:dev-connect:v1", channel.port2);
@@ -97,6 +98,45 @@ function encodeMessage(data) {
   const json = JSON.stringify(data);
   if (json === undefined) throw new Error("Expected JSON data or bytes.");
   return { data: JSON.parse(json), binary: false, bytes: new TextEncoder().encode(json).length };
+}
+
+// Every rejection of `session.storage` carries one of these as `error.code`.
+const storageCodes = ["permission", "readOnly", "conflict", "notFound", "tooLarge", "quota", "rateLimited", "unavailable", "failed"];
+const storageError = (code, message) => Object.assign(new Error(message), { name: "StorageError", code });
+// The server checks the same (sdk/dev/room.js); checking here first saves a
+// round trip and names the fault before anything is sent.
+const unsafeKey = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const byteLength = text => new TextEncoder().encode(text).length;
+function recordKey(key, field = "key") {
+  if (typeof key !== "string" || !key || unsafeKey.test(key))
+    throw new TypeError(`Expected a record ${field}: a nonempty string without control characters.`);
+  if (byteLength(key) > 256) throw storageError("tooLarge", `The record ${field} is longer than 256 bytes.`);
+  return key;
+}
+/** The exact JSON once, so a later change by the caller cannot alter a retry. */
+function storedJson(value, limit, what) {
+  const text = JSON.stringify(value);
+  if (text === undefined) throw new TypeError(`Expected JSON ${what}.`);
+  if (byteLength(text) > limit) throw storageError("tooLarge", `The ${what} is larger than ${limit / 1024} KiB.`);
+  return JSON.parse(text);
+}
+function revisionOf(expected) {
+  if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0))
+    throw new TypeError("Expected a revision: a whole number from 0.");
+  return expected;
+}
+function pageSize(value, low, high, what) {
+  if (value !== undefined && (!Number.isSafeInteger(value) || value < low || value > high))
+    throw new RangeError(`Expected ${what} from ${low} to ${high}.`);
+  return value;
+}
+function orderOf(order) {
+  if (order !== undefined && order !== "desc" && order !== "asc") throw new TypeError('Expected the order "desc" or "asc".');
+  return order;
+}
+function personOf(person, what) {
+  if (person !== undefined && (typeof person !== "string" || !person)) throw new TypeError(`Expected ${what} as a participant id.`);
+  return person;
 }
 
 /** Join the activity running in the surrounding Stellarr page or local development room. */
@@ -387,9 +427,77 @@ export async function connect({ initialState = {} } = {}) {
     } finally { settlements.delete(onSettlement); }
   }
 
+  // Shared storage: granted with the release, and kept by hosts that say so.
+  const storageGranted = permissions.includes("storage.shared");
+  const storageHost = opened.storage === true;
+  async function store(scope, call, args) {
+    if (!storageGranted) throw storageError("permission", "This activity did not ask for shared storage (storage.shared).");
+    if (!storageHost) throw storageError("unavailable", "This host keeps no shared storage.");
+    try { return await retry({ op: "storage", scope, call, ...args }); }
+    catch (error) {
+      if (storageCodes.includes(error?.code)) throw storageError(error.code, error.message);
+      throw storageError(closed ? "unavailable" : "failed", error?.message || "Shared storage did not answer.");
+    }
+  }
+  function records(scope) {
+    const get = async key => (await store(scope, "recordGet", { key: recordKey(key) })).record ?? null;
+    return {
+      get,
+      async set(key, change, { expected } = {}) {
+        recordKey(key);
+        if (typeof change !== "function") {
+          const value = storedJson(change, 64 * 1024, "record value");
+          return (await store(scope, "recordSet", { key, value, expected: revisionOf(expected) })).revision;
+        }
+        if (expected !== undefined) throw new TypeError("A function reads the record itself: leave out expected.");
+        for (;;) {
+          const current = await get(key);
+          const next = change(current === null ? undefined : current.value, current);
+          if (next === undefined) return undefined;
+          const value = storedJson(next, 64 * 1024, "record value");
+          try { return (await store(scope, "recordSet", { key, value, expected: current?.revision ?? 0 })).revision; }
+          catch (error) { if (error.code !== "conflict") throw error; }
+        }
+      },
+      async delete(key, { expected } = {}) {
+        await store(scope, "recordDelete", { key: recordKey(key), expected: revisionOf(expected) });
+      },
+      async list({ prefix, after, limit } = {}) {
+        return store(scope, "recordList", { prefix: prefix === undefined || prefix === "" ? undefined : recordKey(prefix, "prefix"),
+          after: after === undefined || after === null ? undefined : recordKey(after, "cursor"), limit: pageSize(limit, 1, 100, "a page size") });
+      },
+    };
+  }
+  function board(scope, name) {
+    if (typeof name !== "string" || !/^[a-z0-9._-]{1,64}$/.test(name))
+      throw new TypeError("A board name is 1 to 64 characters of a-z, 0-9, '.', '_' and '-'.");
+    return {
+      name,
+      async save({ score, data } = {}, { keep, for: person } = {}) {
+        if (typeof score !== "number" || !Number.isFinite(score)) throw new TypeError("Expected a finite score.");
+        if (keep !== undefined && keep !== "higher" && keep !== "lower") throw new TypeError('Expected keep "higher" or "lower".');
+        return store(scope, "boardSave", { board: name, score, keep, for: personOf(person, "for"),
+          data: data === undefined ? undefined : storedJson(data, 4 * 1024, "entry data") });
+      },
+      async top({ order, limit, offset } = {}) {
+        return store(scope, "boardTop", { board: name, order: orderOf(order), limit: pageSize(limit, 1, 100, "a page size"),
+          offset: pageSize(offset, 0, 99999, "an offset") });
+      },
+      async get(person, { order } = {}) {
+        const reply = await store(scope, "boardGet", { board: name, person: personOf(person ?? undefined, "a person"), order: orderOf(order) });
+        return reply.entry ?? null;
+      },
+      async remove({ for: person } = {}) {
+        await store(scope, "boardRemove", { board: name, for: personOf(person, "for") });
+      },
+    };
+  }
+  const scoped = scope => ({ records: records(scope), board: name => board(scope, name) });
+
   const session = {
     context, limits, capabilities: ["context", "state", "theme", "participants", "messages", "clock", "seats",
-      ...(opened.progress ? ["progress"] : []), ...(hosted ? ["host", "commands", "assignments"] : []),
+      ...(opened.progress ? ["progress"] : []), ...(storageGranted && storageHost ? ["storage"] : []),
+      ...(hosted ? ["host", "commands", "assignments"] : []),
       ...(shellHost ? ["shell.dock"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
     locale: locale.api, device: device.api,
     progress: {
@@ -401,6 +509,9 @@ export async function connect({ initialState = {} } = {}) {
         return reply.revision;
       },
     },
+    // Data every launch of this activity on the instance shares, and, in a
+    // voice channel or call, data of that channel alone.
+    storage: { ...scoped("instance"), channel: context.place === null ? null : scoped("channel") },
     now: () => performance.now() + clockOffset, send, on,
     shell: { dock: { ...dock.api, hold: holdDock, peek: () => askDock("peek") } },
     close: () => depart("close"), connection: connection.api, theme: theme.api, participants: participants.api,

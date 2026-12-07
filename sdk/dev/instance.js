@@ -241,6 +241,9 @@ export function previewMiddleware({ origin, domain, apiOrigin, clock = Date.now 
       }
       person.avatar = lease.avatar?.bytes ? path : null;
     }
+    // A draft has no installation to keep shared data under; the frame hears
+    // `unavailable`, as from a host without shared storage.
+    if (input.action?.op === "storage") fail(503, "The paired preview keeps no shared storage. Run stellarr dev locally.", "unavailable");
     const response = draft.room(person, input.action);
     if (input.action.op === "saveProgress" || input.action.op === "loadProgress") {
       const saves = draft.author.progress;

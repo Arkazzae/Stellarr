@@ -15,7 +15,9 @@ export function json(res, data) {
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(data));
 }
+// A refusal of shared storage names its `error.code` in a header the page hands on to the frame.
 export function problem(res, error) {
-  res.writeHead(error.status || 500, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+  res.writeHead(error.status || 500, { "Content-Type": "text/plain", "Cache-Control": "no-store",
+    ...(error.status && typeof error.code === "string" ? { "X-Stellarr-Code": error.code } : {}) });
   res.end(error.status ? error.message : "The preview server could not complete this request.");
 }

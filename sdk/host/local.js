@@ -24,7 +24,10 @@ sessionStorage.setItem(key, token);
 async function call(route, action, keepalive = false) {
   const response = await fetch("/_stellarr/dev/" + route, { method: "POST", keepalive,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action }) });
-  if (!response.ok) throw Object.assign(new Error(await response.text()), { status: response.status });
+  if (!response.ok) {
+    const code = response.headers.get("X-Stellarr-Code");
+    throw Object.assign(new Error(await response.text()), { status: response.status, ...(code ? { code } : {}) });
+  }
   return response.json();
 }
 let connected, frameId;
@@ -56,7 +59,9 @@ window.addEventListener("message", event => {
         if (nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== location.origin);
       }
       port.postMessage({ id: data.id, value: result });
-    } catch (error) { port.postMessage({ id: data.id, error: error.message, status: error.status }); }
+    } catch (error) {
+      port.postMessage({ id: data.id, error: error.message, status: error.status, ...(error.code ? { code: error.code } : {}) });
+    }
   };
 });
 // The offline GIF set, and what this player's GIPHY settings would say.
@@ -68,6 +73,21 @@ if (config.permissions.includes("media.gifs")) {
   label.append("GIFs ", mode);
   slider.closest("label").after(label);
   gifs = createGifFixtures({ mode: () => mode.value });
+}
+// Shared storage lives beside the preview's saves until it is cleared here, as
+// Cockpit's "Delete data" clears it on an instance.
+if (config.permissions.includes("storage.shared")) {
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Clear shared data";
+  clear.title = "Delete the records and boards session.storage keeps for this preview";
+  clear.onclick = async () => {
+    if (!confirm("Delete every record and board entry this preview keeps, in every scope?")) return;
+    const response = await fetch("/_stellarr/dev/storage/clear", { method: "POST" });
+    clear.textContent = response.ok ? "Shared data cleared" : "Could not clear";
+    setTimeout(() => { clear.textContent = "Clear shared data"; }, 2000);
+  };
+  slider.closest("label").after(clear);
 }
 // `session.assets` as a default instance offers it: this page keeps the
 // folder's files in its own Cache Storage, keyed by a digest of their
