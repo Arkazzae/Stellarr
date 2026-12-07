@@ -165,7 +165,7 @@ flowchart LR
 | `storage` file · name · media type | `16 MiB` · `1–256` bytes of UTF-8 without control characters or lone surrogates · one plain `type/subtype` in lower case, no parameters | `tooLarge` · `400` · `400` |
 | `storage` files per account per activity / per channel per activity / per activity (both scopes) | `64 MiB` · `128 MiB` · `512 MiB` and `10,000` files | `quota` |
 | `storage` file transfers per frame | `4` under way, `32` waiting | `rateLimited` |
-| `storage` file uploads per account, counted with chat attachments and emoji | `30 / min` | `rateLimited` |
+| `storage` file uploads per account, counted apart from chat attachments and emoji · at once across the instance | `60 / min` · `4` under way, `16` waiting (`STELLARR_MAX_CONCURRENT_ACTIVITY_UPLOADS`) | `rateLimited` |
 | The instance's own storage limits (each account's stored bytes, the instance's, free disk) | Set by the instance | `quota` |
 | `graceSeconds` / `emptySeconds` / `maxParticipants` | `10 s` · `120 s` · `128` | Disconnect eviction / room state reset / `429` (`The session is full.`) |
 | Dev preview bundle (`stellarr dev --instance`) | `16 MiB` / `1,024` files | `413` (`Preview exceeds 16 MiB or 1024 files.`) |

@@ -22,8 +22,10 @@ use super::live::{ActivityParent, Scope, storage_verdict};
 use super::shared_store::{Scoped, Store, channel_exists, refuse};
 use crate::{
     auth::Caller,
-    http::{ApiError, ApiResult, Json, Path, Query, read_all},
+    http::{ApiError, ApiResult, Json, Path, Query},
+    object_store::staging_dir,
     state::AppState,
+    uploads::Staged,
     values::{Id, Timestamp},
 };
 
@@ -278,9 +280,10 @@ fn lease(headers: &HeaderMap) -> ApiResult<((Id, Id), String)> {
 }
 
 /// Stores one file. The room's verdict on the declared size comes before a
-/// byte is read, the body may not pass it, and the quotas are checked on
-/// the row in the same transaction that writes it; a refused row takes its
-/// object back out of the store.
+/// byte is read, and the body may not pass it: it goes to the staging folder
+/// as it arrives, so that the uploads under way hold no file whole in
+/// memory. The quotas are checked on the row in the same transaction that
+/// writes it; a refused row takes its object back out of the store.
 pub(super) async fn upload(
     State(state): State<AppState>,
     caller: Caller,
@@ -307,11 +310,13 @@ pub(super) async fn upload(
         storage_verdict(&state, channel, caller, &origin, lease, action).await?
     };
     let scoped = Scoped::of(store, verdict["scope"].as_str().unwrap_or_default())?;
-    let ceiling = usize::try_from(declared.clamp(0, limits::FILE_BYTES)).unwrap_or(0);
-    let bytes = read_all(&parts.headers, body, ceiling).await?;
-    if i64::try_from(bytes.len()).ok() != Some(declared) {
-        return Err(ApiError::bad_request());
-    }
+    // The room let no size through beyond the limit; this holds the body to it.
+    let length = u64::try_from(declared.clamp(0, limits::FILE_BYTES)).unwrap_or(0);
+    let staged = Staged::from_body(&staging_dir(state.settings()), length, body)
+        .await
+        .map_err(ApiError::internal)?
+        .filter(|staged| i64::try_from(staged.length).ok() == Some(declared))
+        .ok_or_else(ApiError::bad_request)?;
     let file = File {
         id: Id::random(),
         name: verdict["name"].as_str().unwrap_or_default().to_owned(),
@@ -323,12 +328,7 @@ pub(super) async fn upload(
     // The instance's own limits on stored bytes hold for these files too.
     let _admitted = crate::uploads::transfer::reserve(&state, caller.user, declared).await?;
     let key = object_key(file.id);
-    let mut reader: &[u8] = &bytes;
-    state
-        .storage()
-        .put(&key, &mut reader)
-        .await
-        .map_err(ApiError::internal)?;
+    crate::uploads::transfer::store_file(&state, &key, &staged).await?;
     let shown = file.shown();
     let kept = key.clone();
     let stored = state

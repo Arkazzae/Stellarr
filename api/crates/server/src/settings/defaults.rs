@@ -19,6 +19,7 @@ pub const BASE: &[(&str, &str)] = &[
     ("Uploads:MaxStoredBytes", "21474836480"),
     ("Uploads:MinimumFreeDataRootBytes", "1073741824"),
     ("Uploads:MaxConcurrentUploads", "4"),
+    ("Uploads:MaxConcurrentActivityUploads", "4"),
     ("Mail:Enabled", "false"),
     ("Mail:ResendApiKey", ""),
     ("Mail:FromAddress", ""),

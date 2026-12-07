@@ -208,7 +208,10 @@ async fn rate_limit(
     let Some(policy) = rules.rate_limit else {
         return next.run(request).await;
     };
-    if policy == RateLimitPolicy::Uploads {
+    if matches!(
+        policy,
+        RateLimitPolicy::Uploads | RateLimitPolicy::ActivityUploads
+    ) {
         return next.run(request).await;
     }
     // A request that is about to be refused for its content type reaches an
@@ -353,18 +356,23 @@ async fn route_checks(
         }
         other => other,
     };
-    let mut response = match refusal {
-        Some(refusal) => refusal,
-        None if rules.is_some_and(|rules| rules.rate_limit == Some(RateLimitPolicy::Uploads)) => {
-            match request.extensions().get::<Caller>().copied() {
-                Some(caller) => match pipeline.limiter.acquire_upload(caller.user).await {
-                    Some(_lease) => next.run(request).await,
-                    None => StatusCode::TOO_MANY_REQUESTS.into_response(),
-                },
-                None => ApiError::unauthorized().into_response(),
-            }
-        }
-        None => next.run(request).await,
+    // Uploads are counted per account, once it is known, in the pool of their kind.
+    let upload_pool = rules.and_then(|rules| rules.rate_limit).filter(|policy| {
+        matches!(
+            policy,
+            RateLimitPolicy::Uploads | RateLimitPolicy::ActivityUploads
+        )
+    });
+    let mut response = match (refusal, upload_pool) {
+        (Some(refusal), _) => refusal,
+        (None, Some(policy)) => match request.extensions().get::<Caller>().copied() {
+            Some(caller) => match pipeline.limiter.acquire_upload(policy, caller.user).await {
+                Some(_lease) => next.run(request).await,
+                None => StatusCode::TOO_MANY_REQUESTS.into_response(),
+            },
+            None => ApiError::unauthorized().into_response(),
+        },
+        (None, None) => next.run(request).await,
     };
     // A cookie that is due for renewal is left as it is when the handler has
     // signed in or out itself.

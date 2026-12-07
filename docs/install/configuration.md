@@ -73,6 +73,7 @@ Per-account storage limits can be updated live in **Cockpit → Settings → Fil
 | `STELLARR_UPLOAD_TOTAL_BYTES` | bytes | `21474836480` (20 GiB) | Maximum total upload storage across the instance. |
 | `STELLARR_MIN_FREE_BYTES` | bytes | `1073741824` (1 GiB) | Minimum free disk space preserved on `/data/stellarr`. |
 | `STELLARR_MAX_CONCURRENT_UPLOADS` | integer (`1–32`) | `4` | Maximum concurrent multipart uploads processed by the API. |
+| `STELLARR_MAX_CONCURRENT_ACTIVITY_UPLOADS` | integer (`1–32`) | `4` | Maximum concurrent uploads of files to activities' shared storage, counted apart from chat uploads; four times as many wait, and more are refused. |
 
 Per-file ceilings: images `10 MiB` (`+1 MiB` preview), audio `25 MiB`, general files `25 MiB`, video `100 MiB` (`+2 MiB` poster), HTTP body cap `128 MiB`.
 
@@ -227,7 +228,7 @@ Low-level subsystems use case-insensitive `Section__Key` environment variables (
 | `Oidc__Providers__<id>__*` | none | [Additional OIDC providers](#additional-oidc-providers) (`DisplayName`, `Authority`, `ClientId`, `ClientSecret`, `ClientSecretFile`, `TrustProviderMfa`, `ProviderMfaAmr`). |
 | `Logging__LogLevel__<Category>` | `Information` | Per-category [log level overrides](#logs). |
 | `Stellarr__Embeds__Enabled` | `true` | Background OpenGraph link previews (`MaxPerMessage=2`, `TimeoutSeconds=6`, `AllowPrivateNetworks=false`). |
-| `RateLimiting__<Policy>__PermitLimit` | varies | Per-window caps: `Login` (`10`/min), `LoginPoll` (`120`/min), `AuthWrite` (`5`/15 min), `SecurityWrite` (`30`/15 min), `InvitePreview` (`30`/min), `Uploads` (`30`/min), `PinUnlock` (`5`/15 min). |
+| `RateLimiting__<Policy>__PermitLimit` | varies | Per-window caps: `Login` (`10`/min), `LoginPoll` (`120`/min), `AuthWrite` (`5`/15 min), `SecurityWrite` (`30`/15 min), `InvitePreview` (`30`/min), `Uploads` (`30`/min, chat uploads and emoji), `ActivityUploads` (`60`/min, files of activities' shared storage), `PinUnlock` (`5`/15 min). |
 | `Maintenance__Enabled` | `true` | Hourly housekeeping worker (`InitialDelayMinutes=5`, `IntervalHours=1`, `BatchSize=1000`, `MessageChangeRetentionDays=30`). |
 | `Clients__RequireIdentification` | `true` | Enforces `X-Stellarr-Client` and `X-Stellarr-Client-Version` headers (`Allowed`: `web`, `cockpit`, `desktop-linux`, `mobile-android`). |
 | `Storage__Provider` | `FileSystem` | Attachment backend: `FileSystem` (`/data/stellarr/files`) or `S3` (`Storage__{Endpoint,Bucket,AccessKey,SecretKey}`). |

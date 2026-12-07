@@ -2,7 +2,9 @@
 //!
 //! Each policy counts requests in a fixed window of its own, per client
 //! address, except uploads, which count per account and share a concurrency
-//! limit across the instance. A request over its limit is
+//! limit across the instance. Files of activities' shared storage have a
+//! count and a concurrency limit of their own, apart from chat uploads. A
+//! request over its limit is
 //! answered with 429 and no body, with no `Retry-After`.
 //!
 //! A fixed window starts at the first request of its partition and runs for
@@ -43,6 +45,9 @@ pub enum RateLimitPolicy {
     PinUnlock,
     /// Uploads per account per minute and concurrent uploads across the instance.
     Uploads,
+    /// The same for files of activities' shared storage, counted apart, so
+    /// that a game that sends many files never holds up chat and the reverse.
+    ActivityUploads,
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -61,6 +66,7 @@ pub struct RateLimiter {
     limits: RateLimitSettings,
     windows: Mutex<Windows<(RateLimitPolicy, String)>>,
     uploads: Uploads,
+    activity_uploads: Uploads,
 }
 
 struct Window {
@@ -114,23 +120,62 @@ impl<K: Hash + Eq> Windows<K> {
     }
 }
 
+/// One pool of uploads: a count per account per minute, and how many run at
+/// once with a queue four times as long.
 struct Uploads {
+    per_minute_limit: u32,
     running: Arc<Semaphore>,
     queue: Semaphore,
     per_minute: Mutex<Windows<Id>>,
 }
 
+impl Uploads {
+    fn new(per_minute_limit: u32, concurrent: u32) -> Uploads {
+        let concurrent = concurrent as usize;
+        Uploads {
+            per_minute_limit,
+            running: Arc::new(Semaphore::new(concurrent)),
+            queue: Semaphore::new(concurrent * 4),
+            per_minute: Mutex::new(Windows::default()),
+        }
+    }
+
+    async fn acquire(&self, account: Id, now: Instant) -> Option<Lease> {
+        {
+            let mut windows = self
+                .per_minute
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let window = windows.get(account, now, |_| MINUTE);
+            if !take(window, self.per_minute_limit, MINUTE, now) {
+                return None;
+            }
+        }
+        // The queue is as long as four times what runs at once; beyond it a
+        // request is refused. The slot is released even if the wait is cancelled.
+        let permit = match Arc::clone(&self.running).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                let _slot = self.queue.try_acquire().ok()?;
+                Arc::clone(&self.running).acquire_owned().await.ok()?
+            }
+        };
+        Some(Lease {
+            _permit: Some(permit),
+        })
+    }
+}
+
 impl RateLimiter {
     pub fn new(limits: &RateLimitSettings) -> RateLimiter {
-        let concurrent = limits.concurrent_uploads as usize;
         RateLimiter {
             limits: limits.clone(),
             windows: Mutex::new(Windows::default()),
-            uploads: Uploads {
-                running: Arc::new(Semaphore::new(concurrent)),
-                queue: Semaphore::new(concurrent * 4),
-                per_minute: Mutex::new(Windows::default()),
-            },
+            uploads: Uploads::new(limits.uploads_per_minute, limits.concurrent_uploads),
+            activity_uploads: Uploads::new(
+                limits.activity_uploads_per_minute,
+                limits.concurrent_activity_uploads,
+            ),
         }
     }
 
@@ -154,7 +199,7 @@ impl RateLimiter {
             RateLimitPolicy::InvitePreview => (self.limits.invite_preview, MINUTE),
             RateLimitPolicy::DiscordImport => (20, MINUTE),
             RateLimitPolicy::PinUnlock => (self.limits.pin_unlock, PIN_UNLOCK_WINDOW),
-            RateLimitPolicy::Uploads => return None,
+            RateLimitPolicy::Uploads | RateLimitPolicy::ActivityUploads => return None,
         };
         let mut windows = self
             .windows
@@ -166,34 +211,26 @@ impl RateLimiter {
         take(window, limit, length, now).then_some(Lease { _permit: None })
     }
 
-    pub async fn acquire_upload(&self, account: Id) -> Option<Lease> {
-        self.acquire_upload_at(account, Instant::now()).await
+    /// Counts one upload of `account` against the pool of `policy`, which is
+    /// [`RateLimitPolicy::Uploads`] or [`RateLimitPolicy::ActivityUploads`],
+    /// and waits for its turn. None means it is over the limit.
+    pub async fn acquire_upload(&self, policy: RateLimitPolicy, account: Id) -> Option<Lease> {
+        self.acquire_upload_at(policy, account, Instant::now())
+            .await
     }
 
-    async fn acquire_upload_at(&self, account: Id, now: Instant) -> Option<Lease> {
-        let uploads = &self.uploads;
-        {
-            let mut windows = uploads
-                .per_minute
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let window = windows.get(account, now, |_| MINUTE);
-            if !take(window, self.limits.uploads_per_minute, MINUTE, now) {
-                return None;
-            }
-        }
-        // The queue is as long as four times what runs at once; beyond it a
-        // request is refused. The slot is released even if the wait is cancelled.
-        let permit = match Arc::clone(&uploads.running).try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                let _slot = uploads.queue.try_acquire().ok()?;
-                Arc::clone(&uploads.running).acquire_owned().await.ok()?
-            }
+    async fn acquire_upload_at(
+        &self,
+        policy: RateLimitPolicy,
+        account: Id,
+        now: Instant,
+    ) -> Option<Lease> {
+        let pool = if policy == RateLimitPolicy::ActivityUploads {
+            &self.activity_uploads
+        } else {
+            &self.uploads
         };
-        Some(Lease {
-            _permit: Some(permit),
-        })
+        pool.acquire(account, now).await
     }
 }
 
@@ -349,8 +386,13 @@ mod tests {
             uploads_per_minute: 2,
             pin_unlock: 5,
             concurrent_uploads: 2,
+            activity_uploads_per_minute: 1,
+            concurrent_activity_uploads: 1,
         }
     }
+
+    const UPLOADS: RateLimitPolicy = RateLimitPolicy::Uploads;
+    const ACTIVITY: RateLimitPolicy = RateLimitPolicy::ActivityUploads;
 
     #[tokio::test]
     async fn a_policy_lets_its_limit_through_per_address_and_no_more() {
@@ -486,15 +528,77 @@ mod tests {
         let now = Instant::now();
         let (first, second) = (Id::random(), Id::random());
 
-        assert!(limiter.acquire_upload_at(first, now).await.is_some());
-        assert!(limiter.acquire_upload_at(first, now).await.is_some());
-        assert!(limiter.acquire_upload_at(first, now).await.is_none());
-        assert!(limiter.acquire_upload_at(second, now).await.is_some());
         assert!(
             limiter
-                .acquire_upload_at(first, now + Duration::from_secs(61))
+                .acquire_upload_at(UPLOADS, first, now)
                 .await
                 .is_some()
+        );
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, first, now)
+                .await
+                .is_some()
+        );
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, first, now)
+                .await
+                .is_none()
+        );
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, second, now)
+                .await
+                .is_some()
+        );
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, first, now + Duration::from_secs(61))
+                .await
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn files_of_activities_count_apart_from_chat_uploads_and_the_reverse() {
+        let limiter = Arc::new(RateLimiter::new(&limits()));
+        let now = Instant::now();
+        let account = Id::random();
+
+        // The one activity upload of the minute runs; the next is over.
+        let running = limiter.acquire_upload_at(ACTIVITY, account, now).await;
+        assert!(running.is_some());
+        assert!(
+            limiter
+                .acquire_upload_at(ACTIVITY, account, now)
+                .await
+                .is_none()
+        );
+        // Chat uploads have their own count and their own places to run.
+        let chat = [
+            limiter.acquire_upload_at(UPLOADS, account, now).await,
+            limiter.acquire_upload_at(UPLOADS, account, now).await,
+        ];
+        assert!(chat.iter().all(Option::is_some));
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, account, now)
+                .await
+                .is_none()
+        );
+        // With chat at its limit, a new minute lets the activity in again,
+        // and it waits only for its own pool.
+        drop(running);
+        let later = now + Duration::from_secs(61);
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                limiter.acquire_upload_at(ACTIVITY, account, later)
+            )
+            .await
+            .unwrap()
+            .is_some()
         );
     }
 
@@ -506,8 +610,14 @@ mod tests {
         let now = Instant::now();
         let account = Id::random();
         let running = [
-            limiter.acquire_upload_at(account, now).await.unwrap(),
-            limiter.acquire_upload_at(account, now).await.unwrap(),
+            limiter
+                .acquire_upload_at(UPLOADS, account, now)
+                .await
+                .unwrap(),
+            limiter
+                .acquire_upload_at(UPLOADS, account, now)
+                .await
+                .unwrap(),
         ];
 
         // Eight more may wait, the ninth is refused.
@@ -516,7 +626,7 @@ mod tests {
                 let limiter = Arc::clone(&limiter);
                 tokio::spawn(async move {
                     limiter
-                        .acquire_upload_at(account, Instant::now())
+                        .acquire_upload_at(UPLOADS, account, Instant::now())
                         .await
                         .is_some()
                 })
@@ -524,7 +634,12 @@ mod tests {
             .collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(waiting.iter().all(|task| !task.is_finished()));
-        assert!(limiter.acquire_upload_at(account, now).await.is_none());
+        assert!(
+            limiter
+                .acquire_upload_at(UPLOADS, account, now)
+                .await
+                .is_none()
+        );
 
         drop(running);
         for task in waiting {

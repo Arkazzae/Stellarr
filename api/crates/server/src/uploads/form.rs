@@ -79,6 +79,46 @@ impl Staged {
         Ok(Some(staged))
     }
 
+    /// Receives a request whose whole body is one file, of the `length` its
+    /// `Content-Length` declared and the route allowed: written to the
+    /// staging folder as it arrives and never held whole. None when the body
+    /// breaks off, or turns out longer or shorter than declared.
+    pub(crate) async fn from_body(
+        staging: &Path,
+        length: u64,
+        mut body: axum::body::Body,
+    ) -> Result<Option<Self>, std::io::Error> {
+        use http_body_util::BodyExt;
+
+        let path = staging.join(format!("{}.part", Id::random()));
+        let mut file = File::create(&path).await?;
+        let mut staged = Self {
+            file_name: String::new(),
+            content_type: String::new(),
+            length: 0,
+            header: Vec::new(),
+            path: Some(path),
+        };
+        while let Some(frame) = body.frame().await {
+            let Ok(frame) = frame else {
+                return Ok(None);
+            };
+            let Ok(chunk) = frame.into_data() else {
+                continue;
+            };
+            staged.length += chunk.len() as u64;
+            if staged.length > length {
+                return Ok(None);
+            }
+            file.write_all(&chunk).await?;
+        }
+        if staged.length != length {
+            return Ok(None);
+        }
+        file.flush().await?;
+        Ok(Some(staged))
+    }
+
     /// The file opened for reading, from its first byte.
     pub async fn open(&self) -> std::io::Result<File> {
         match &self.path {
