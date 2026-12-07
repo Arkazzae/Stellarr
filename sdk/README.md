@@ -233,9 +233,13 @@ await session.storage.records.set("plays", (n: number | undefined) => (n ?? 0) +
 
 const kept = await session.storage.channel?.files.put(pngBlob, { name: "board.png" });
 const { url, release } = await session.storage.files.url(id);    // a blob: URL made in the frame
+
+await session.storage.mine.records.set("draft", text);           // this player's alone (0.6.2)
+const stop = session.storage.records.watch((change) =>            // others' writes (0.6.2)
+  change.missed ? reloadAll() : refresh(change.key));
 ```
 
-Seated players write and spectators read; under `authority: "host"` only the host writes. A file is deleted by whoever sent it, or by the host under host authority. Stellarr's page carries a file's bytes to and from the frame, which never knows the instance's address; check `capabilities.includes("storage.files")`. Players' browsers send the scores, so a player can forge their own: keep boards friendly, or rank under host authority. Nobody is told of another player's write; `send()` the room a nudge to read again. Store GIF ids, never GIF images, GIF bytes as files or GIPHY URLs. Refusals carry `error.code` (`conflict`, `readOnly`, `quota`…). Uninstalling the activity deletes everything, and the owner can delete it, or one file, in Cockpit. In `stellarr dev` the voice room has a channel, the solo window has none, and **Clear shared data** empties the store, files included.
+Seated players write and spectators read; under `authority: "host"` only the host writes. A file is deleted by whoever sent it, or by the host under host authority. Stellarr's page carries a file's bytes to and from the frame, which never knows the instance's address; check `capabilities.includes("storage.files")`. Players' browsers send the scores, so a player can forge their own: keep boards friendly, or rank under host authority. *Since `0.6.2`*, `session.storage.mine` keeps records and files only this player reads, and `records.watch` tells the frame of records others change, without their values (check `"storage.mine"` and `"storage.watch"` in `capabilities`; on older hosts `send()` the room a nudge to read again). Store GIF ids, never GIF images, GIF bytes as files or GIPHY URLs. Refusals carry `error.code` (`conflict`, `readOnly`, `quota`…). Uninstalling the activity deletes everything, and the owner can delete it, or one file, in Cockpit. In `stellarr dev` the voice room has a channel, the solo window has none, and **Clear shared data** empties the store, files included.
 
 ### 7. Game audio volume, voice level, and camera tiles
 
