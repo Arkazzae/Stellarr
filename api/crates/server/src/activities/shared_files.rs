@@ -39,9 +39,12 @@ pub(super) mod limits {
     pub const CHANNEL_FILE_BYTES: i64 = 128 * 1024 * 1024;
 }
 
+/// The folder of the store that holds these files' objects.
+pub(crate) const FILE_OBJECTS: &str = "activity-files/";
+
 /// Where a file's bytes are kept: a key that says nothing of its name.
 fn object_key(id: Id) -> String {
-    format!("activity-files/{id}")
+    format!("{FILE_OBJECTS}{id}")
 }
 
 struct File {
@@ -191,6 +194,57 @@ fn insert(db: &Connection, scoped: &Scoped, file: &File, key: &str) -> ApiResult
     Ok(())
 }
 
+/// Notes the upload of `key` as under way, before its object is written.
+fn begin(db: &Connection, key: &str, at: Timestamp) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO \"ActivityFileUploads\" (\"ObjectKey\", \"StartedAt\") VALUES (?1, ?2)",
+        params![key, at],
+    )?;
+    Ok(())
+}
+
+/// Keeps the row of an object whose upload was noted, and clears the note in
+/// the same transaction. A note the housekeeping took meanwhile means the
+/// object is queued for deletion: the file is not kept.
+fn finish(db: &Connection, scoped: &Scoped, file: &File, key: &str) -> ApiResult<()> {
+    let noted = db.execute(
+        "DELETE FROM \"ActivityFileUploads\" WHERE \"ObjectKey\"=?1",
+        [key],
+    )?;
+    if noted != 1 {
+        return Err(refuse("failed", "The upload took too long."));
+    }
+    insert(db, scoped, file, key)
+}
+
+/// Takes the object of an upload that is not kept back out of the store, and
+/// clears its note. A store that cannot be reached gets the key on the
+/// deletion queue instead; a database that cannot be written leaves the note
+/// for the housekeeping.
+async fn abandon(state: &AppState, key: &str) {
+    let deleted = state.storage().delete(key).await;
+    if let Err(cause) = &deleted {
+        tracing::warn!(%cause, key = %key, "an activity file that was not kept waits on the deletion queue");
+    }
+    let (key, queue) = (key.to_owned(), deleted.is_err());
+    let cleared = state
+        .database()
+        .write(move |tx| -> Result<(), crate::database::DbError> {
+            tx.execute(
+                "DELETE FROM \"ActivityFileUploads\" WHERE \"ObjectKey\"=?1",
+                [&key],
+            )?;
+            if queue {
+                crate::housekeeping::queue_deletion(tx, &key, Timestamp::now())?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(cause) = cleared {
+        tracing::warn!(%cause, "the note of an activity file that was not kept stays for the housekeeping");
+    }
+}
+
 fn verdict_file(verdict: &Value) -> ApiResult<Id> {
     verdict["file"]
         .as_str()
@@ -282,8 +336,10 @@ fn lease(headers: &HeaderMap) -> ApiResult<((Id, Id), String)> {
 /// Stores one file. The room's verdict on the declared size comes before a
 /// byte is read, and the body may not pass it: it goes to the staging folder
 /// as it arrives, so that the uploads under way hold no file whole in
-/// memory. The quotas are checked on the row in the same transaction that
-/// writes it; a refused row takes its object back out of the store.
+/// memory. The key is noted before the object is written; the quotas are
+/// checked on the row in the transaction that writes it and clears the note,
+/// and a refused row takes its object back out of the store. A note that
+/// stays, because the server stopped in between, is the housekeeping's.
 pub(super) async fn upload(
     State(state): State<AppState>,
     caller: Caller,
@@ -328,17 +384,23 @@ pub(super) async fn upload(
     // The instance's own limits on stored bytes hold for these files too.
     let _admitted = crate::uploads::transfer::reserve(&state, caller.user, declared).await?;
     let key = object_key(file.id);
-    crate::uploads::transfer::store_file(&state, &key, &staged).await?;
-    let shown = file.shown();
-    let kept = key.clone();
-    let stored = state
+    let noted = key.clone();
+    state
         .database()
-        .write(move |tx| insert(tx, &scoped, &file, &kept))
-        .await;
-    if let Err(error) = stored {
-        if let Err(cause) = state.storage().delete(&key).await {
-            tracing::warn!(%cause, key = %key, "an activity file the database refused stays in the store");
-        }
+        .write(move |tx| -> ApiResult<()> { Ok(begin(tx, &noted, Timestamp::now())?) })
+        .await?;
+    let shown = file.shown();
+    let kept: ApiResult<()> = async {
+        crate::uploads::transfer::store_file(&state, &key, &staged).await?;
+        let row = key.clone();
+        state
+            .database()
+            .write(move |tx| finish(tx, &scoped, &file, &row))
+            .await
+    }
+    .await;
+    if let Err(error) = kept {
+        abandon(&state, &key).await;
         return Err(error);
     }
     Ok(Json(shown))
@@ -524,6 +586,8 @@ mod tests {
         .unwrap();
         db.execute_batch(include_str!("shared_store.sql")).unwrap();
         db.execute_batch(include_str!("shared_files.sql")).unwrap();
+        db.execute_batch(include_str!("shared_file_uploads.sql"))
+            .unwrap();
         db
     }
 
@@ -683,6 +747,48 @@ mod tests {
             status(keep(&db, &instance, alice, 10).unwrap_err()),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[test]
+    fn a_file_is_kept_only_while_its_upload_is_noted_and_its_note_goes_with_the_row() {
+        let db = database();
+        let alice = person(&db, "Alice");
+        let store = scoped("");
+        let file = || File {
+            id: Id::random(),
+            name: "a.png".into(),
+            content_type: "image/png".into(),
+            bytes: 1,
+            author: alice,
+            created_at: 1,
+        };
+        let notes = |db: &Connection| -> i64 {
+            db.query_row("SELECT COUNT(*) FROM ActivityFileUploads", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        };
+        let kept = file();
+        let key = object_key(kept.id);
+        begin(&db, &key, Timestamp::now()).unwrap();
+        assert_eq!(notes(&db), 1);
+        finish(&db, &store, &kept, &key).unwrap();
+        assert_eq!(notes(&db), 0);
+
+        // The housekeeping took the note of a slow one: its object is queued
+        // for deletion, and no row may name it.
+        let late = file();
+        let key = object_key(late.id);
+        begin(&db, &key, Timestamp::now()).unwrap();
+        db.execute("DELETE FROM ActivityFileUploads", []).unwrap();
+        let refused = finish(&db, &store, &late, &key).unwrap_err();
+        assert_eq!(status(refused), StatusCode::INTERNAL_SERVER_ERROR);
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM ActivityStoredFiles", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[test]

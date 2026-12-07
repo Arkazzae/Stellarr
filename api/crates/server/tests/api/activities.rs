@@ -2305,6 +2305,18 @@ async fn a_shared_file_lands_in_a_backup_and_comes_back_with_its_restore() {
     let put = put_file(&owner, "personal", &solo, "scope=instance&name=save.bin&type=application%2Foctet-stream", b"level 3").await;
     assert_eq!(put.status, 200, "{}", put.text());
     let file = put.json::<Value>()["id"].clone();
+    // An upload the server stopped in the middle of: its object is in the
+    // store, its note stays, and no row names it.
+    let unfinished = format!("activity-files/{}", Id::random());
+    let left = folder.path().join("files").join(&unfinished);
+    std::fs::write(&left, b"half").unwrap();
+    first
+        .database()
+        .execute(
+            "INSERT INTO ActivityFileUploads (ObjectKey, StartedAt) VALUES (?1, '2026-01-01 00:00:00.0000000')",
+            [&unfinished],
+        )
+        .unwrap();
 
     let started = owner
         .client
@@ -2335,6 +2347,15 @@ async fn a_shared_file_lands_in_a_backup_and_comes_back_with_its_restore() {
     let got = file_bytes(&owner, "personal", &solo, "instance", &file).await;
     assert_eq!(got.status, 200, "{}", got.text());
     assert_eq!(got.body.as_ref(), b"level 3");
+    // The restore put back the store as the backup holds it, without the
+    // unfinished upload's object; its note came back with the database, for
+    // the housekeeping to clear.
+    assert!(!left.exists(), "the backup held {unfinished}");
+    let notes: i64 = second
+        .database()
+        .query_row("SELECT COUNT(*) FROM ActivityFileUploads", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(notes, 1);
     second.stop().await;
 }
 

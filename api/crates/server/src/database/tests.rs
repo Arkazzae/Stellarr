@@ -267,8 +267,9 @@ async fn a_new_database_has_the_schema_and_both_one_time_steps() {
     // initialization, the access change journal with its triggers, and the
     // tables of scheduled messages, of polls and of server events, and the
     // findings of the activity update checks, the webhook and bot tables, and
-    // the shared storage of activities and its files, with their triggers.
-    assert_eq!(objects, 422);
+    // the shared storage of activities, its files and their uploads under way,
+    // with their triggers.
+    assert_eq!(objects, 424);
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);
     assert!(search);
 }

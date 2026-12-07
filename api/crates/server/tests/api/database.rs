@@ -30,9 +30,9 @@ async fn a_new_data_folder_gets_a_database_with_the_schema_and_the_keys_folder()
         .unwrap();
 
     // Includes the findings of the activity update checks and their index, the
-    // webhook and bot tables, and the shared storage of activities and its
-    // files, with their triggers.
-    assert_eq!(objects, 421);
+    // webhook and bot tables, and the shared storage of activities, its files
+    // and their uploads under way, with their triggers.
+    assert_eq!(objects, 423);
     // Stored in the file: a connection from outside finds it too.
     assert_eq!(mode, "wal");
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);

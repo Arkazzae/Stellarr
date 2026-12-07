@@ -7,6 +7,7 @@ pub(crate) mod hub;
 mod progress;
 mod releases;
 mod shared_files;
+pub(crate) use shared_files::FILE_OBJECTS;
 mod shared_store;
 pub(crate) mod updates;
 
