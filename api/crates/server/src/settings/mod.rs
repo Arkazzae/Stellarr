@@ -710,6 +710,11 @@ pub struct RateLimitSettings {
     pub pin_unlock: u32,
     /// Uploads that run at once; more wait in a queue four times as long.
     pub concurrent_uploads: u32,
+    /// Files of activities' shared storage, which count apart from chat
+    /// uploads, per account per minute.
+    pub activity_uploads_per_minute: u32,
+    /// Those that run at once; more wait in a queue four times as long.
+    pub concurrent_activity_uploads: u32,
 }
 
 impl RateLimitSettings {
@@ -722,12 +727,11 @@ impl RateLimitSettings {
             let configured = config.number(&format!("RateLimiting:{name}:PermitLimit"))?;
             Ok(configured.map_or(fallback, |value| value.clamp(1, i64::from(u32::MAX)) as u32))
         };
-        let concurrent_uploads = if environment.is_testing() {
-            100
-        } else {
-            config
-                .number("Uploads:MaxConcurrentUploads")?
-                .map_or(4, |n| n.clamp(1, 32) as u32)
+        let concurrent = |key: &str| -> Result<u32, SettingError> {
+            if environment.is_testing() {
+                return Ok(100);
+            }
+            Ok(config.number(key)?.map_or(4, |n| n.clamp(1, 32) as u32))
         };
         Ok(RateLimitSettings {
             login: permit("Login", 10)?,
@@ -739,7 +743,9 @@ impl RateLimitSettings {
             invite_preview: permit("InvitePreview", 30)?,
             uploads_per_minute: permit("Uploads", 30)?,
             pin_unlock: permit("PinUnlock", 5)?,
-            concurrent_uploads,
+            concurrent_uploads: concurrent("Uploads:MaxConcurrentUploads")?,
+            activity_uploads_per_minute: permit("ActivityUploads", 60)?,
+            concurrent_activity_uploads: concurrent("Uploads:MaxConcurrentActivityUploads")?,
         })
     }
 }

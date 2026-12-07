@@ -2448,4 +2448,44 @@ async fn a_shared_file_holds_sixteen_mebibytes_and_not_a_byte_more() {
     let over = [largest.as_slice(), b"!"].concat();
     refused(&put_file(owner, "personal", &solo, query, &over).await, 413, "tooLarge");
     assert_eq!(usage(owner).await["instance"]["files"], 1);
+    // The bytes went through the staging folder, and nothing of them is left there.
+    assert_eq!(crate::uploads::staged(&rig.server), 0);
+}
+
+/// Files of activities have an upload budget of their own: a player who used
+/// it up still sends chat attachments, and one who used up chat's still
+/// sends files to an activity.
+#[tokio::test]
+async fn activity_files_and_chat_uploads_count_against_budgets_of_their_own() {
+    use crate::uploads::{image, upload};
+
+    let server = Server::start_with(&[
+        ("STELLARR_ENVIRONMENT", "Development"),
+        ("STELLARR_ACTIVITY_DOMAIN", "games.test"),
+        ("STELLARR_ACTIVITY_ORIGIN", ORIGIN),
+        ("Uploads__MinimumFreeDataRootBytes", "0"),
+        ("RateLimiting__Uploads__PermitLimit", "1"),
+        ("RateLimiting__ActivityUploads__PermitLimit", "1"),
+    ])
+    .await;
+    let owner = server.found("owner").await;
+    let bob = server.register("bob").await;
+    storing(&server, INSTALL, json!({}));
+    let query = "scope=instance&name=a.bin&type=application%2Foctet-stream";
+    let mut solos = Vec::new();
+    for who in [&owner, &bob] {
+        let solo = launch(who, INSTALL).await.json::<Value>();
+        assert_eq!(room(who, &solo["access"], json!({"op":"open","initialState":{}})).await.status, 200);
+        solos.push(solo);
+    }
+    // The owner uses up the activity's budget; chat still takes the attachment.
+    assert_eq!(put_file(&owner, "personal", &solos[0], query, b"one").await.status, 200);
+    let over = put_file(&owner, "personal", &solos[0], query, b"two").await;
+    assert_eq!(over.status, 429);
+    assert_eq!(upload(&owner, image("a.png")).await.status, 201);
+    // Bob uses up chat's; the activity still takes his file.
+    assert_eq!(upload(&bob, image("b.png")).await.status, 201);
+    assert_eq!(upload(&bob, image("c.png")).await.status, 429);
+    assert_eq!(put_file(&bob, "personal", &solos[1], query, b"three").await.status, 200);
+    server.stop().await;
 }

@@ -78,6 +78,8 @@ fn an_empty_production_environment_gets_the_documented_defaults() {
     assert_eq!(settings.rate_limits.uploads_per_minute, 30);
     assert_eq!(settings.rate_limits.pin_unlock, 5);
     assert_eq!(settings.rate_limits.concurrent_uploads, 4);
+    assert_eq!(settings.rate_limits.activity_uploads_per_minute, 60);
+    assert_eq!(settings.rate_limits.concurrent_activity_uploads, 4);
 }
 
 #[test]
@@ -287,10 +289,20 @@ fn a_permit_limit_is_held_at_one_or_more_and_testing_lifts_the_limits() {
     assert_eq!(set.rate_limits.auth_write, 50);
     let wide = production(&[("STELLARR_MAX_CONCURRENT_UPLOADS", "500")]).unwrap();
     assert_eq!(wide.rate_limits.concurrent_uploads, 32);
+    assert_eq!(wide.rate_limits.concurrent_activity_uploads, 4);
+    let apart = production(&[
+        ("STELLARR_MAX_CONCURRENT_ACTIVITY_UPLOADS", "0"),
+        ("RateLimiting__ActivityUploads__PermitLimit", "7"),
+    ])
+    .unwrap();
+    assert_eq!(apart.rate_limits.concurrent_activity_uploads, 1);
+    assert_eq!(apart.rate_limits.activity_uploads_per_minute, 7);
+    assert_eq!(apart.rate_limits.uploads_per_minute, 30);
 
     let testing = Settings::load(&env(&[("STELLARR_ENVIRONMENT", "Testing")])).unwrap();
     assert_eq!(testing.rate_limits.login, 10_000);
     assert_eq!(testing.rate_limits.concurrent_uploads, 100);
+    assert_eq!(testing.rate_limits.concurrent_activity_uploads, 100);
 }
 
 #[test]

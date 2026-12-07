@@ -59,6 +59,10 @@ pub const VARIABLES: &[Variable] = &[
         "STELLARR_MAX_CONCURRENT_UPLOADS",
         Some("Uploads:MaxConcurrentUploads"),
     ),
+    row(
+        "STELLARR_MAX_CONCURRENT_ACTIVITY_UPLOADS",
+        Some("Uploads:MaxConcurrentActivityUploads"),
+    ),
     // Mail.
     row("STELLARR_MAIL_ENABLED", Some("Mail:Enabled")),
     row("STELLARR_SMTP_PASSWORD", Some("Mail:SmtpPassword")),
@@ -188,6 +192,10 @@ mod tests {
         (
             "STELLARR_MAX_CONCURRENT_UPLOADS",
             "Uploads:MaxConcurrentUploads",
+        ),
+        (
+            "STELLARR_MAX_CONCURRENT_ACTIVITY_UPLOADS",
+            "Uploads:MaxConcurrentActivityUploads",
         ),
         ("STELLARR_MAIL_ENABLED", "Mail:Enabled"),
         ("STELLARR_SMTP_PASSWORD", "Mail:SmtpPassword"),

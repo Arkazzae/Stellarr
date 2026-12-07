@@ -618,7 +618,7 @@ pub fn routes() -> Endpoints {
             shared_files::upload,
         )
         .authorized()
-        .rate_limit(crate::http::RateLimitPolicy::Uploads)
+        .rate_limit(crate::http::RateLimitPolicy::ActivityUploads)
         .post(
             "/api/activities/{channel}/storage/file",
             shared_files::download,
