@@ -145,11 +145,7 @@ async fn fetch(_: Caller, Query(source): Query<Source>) -> ApiResult {
         .kind
         .content_type(&upstream_type)
         .ok_or_else(|| ApiError::status(StatusCode::UNSUPPORTED_MEDIA_TYPE))?;
-    let final_url = format!(
-        "https://{}{}",
-        answer.url.host_header(),
-        answer.url.path_and_query()
-    );
+    let final_url = header_address(&answer.url);
     let mut response = Response::new(Body::from(answer.body));
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -172,6 +168,20 @@ async fn fetch(_: Caller, Query(source): Query<Source>) -> ApiResult {
     Ok(response)
 }
 
+/// Where the file came from, as a header carries it: a path or a query
+/// beyond ASCII is percent-encoded, the way a browser writes that address.
+fn header_address(url: &Url) -> String {
+    let mut text = format!("https://{}", url.host_header());
+    for byte in url.path_and_query().bytes() {
+        if byte.is_ascii() {
+            text.push(char::from(byte));
+        } else {
+            text.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +201,20 @@ mod tests {
         );
         assert_eq!(Kind::Css.content_type("text/html"), None);
         assert_eq!(Kind::Picture.content_type("image/svg+xml"), None);
+    }
+
+    #[test]
+    fn the_address_in_the_header_is_ascii_even_when_the_link_was_not() {
+        let url = |text| Url::parse(text).unwrap();
+        let address = header_address(&url("https://example.com/motywy/żółty.css?tło=1"));
+        assert_eq!(
+            address,
+            "https://example.com/motywy/%C5%BC%C3%B3%C5%82ty.css?t%C5%82o=1"
+        );
+        assert!(HeaderValue::from_str(&address).is_ok());
+        assert_eq!(
+            header_address(&url("https://example.com/a%20b.css?x=1")),
+            "https://example.com/a%20b.css?x=1"
+        );
     }
 }
