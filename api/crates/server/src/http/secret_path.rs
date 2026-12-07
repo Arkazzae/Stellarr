@@ -37,6 +37,7 @@ pub const OPEN: &[&str] = &[
     "emoji",
     "emoji_id",
     "eventId",
+    "file",
     "id",
     "identityId",
     "identity_id",

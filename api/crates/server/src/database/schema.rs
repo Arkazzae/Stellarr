@@ -169,6 +169,9 @@ const MIGRATIONS: &[Step] = &[
     // per channel, and the triggers that delete them with an installation, a
     // channel or a direct conversation.
     Step::Sql(include_str!("../activities/shared_store.sql")),
+    // Files in that storage: a row per file and its object in the store,
+    // queued for deletion however the row goes.
+    Step::Sql(include_str!("../activities/shared_files.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

@@ -6,6 +6,7 @@ mod live;
 pub(crate) mod hub;
 mod progress;
 mod releases;
+mod shared_files;
 mod shared_store;
 pub(crate) mod updates;
 
@@ -493,6 +494,57 @@ async fn wipe_storage(
         .await?;
     Ok(Json(usage))
 }
+#[derive(Deserialize)]
+struct FilePage {
+    after: Option<Id>,
+    limit: Option<i64>,
+}
+/// A page of the files an installation keeps in shared storage, with the
+/// scope, channel and server of each.
+async fn stored_files(
+    State(state): State<AppState>,
+    _: InstanceOwner,
+    Path(id): Path<Id>,
+    crate::http::Query(page): crate::http::Query<FilePage>,
+) -> ApiResult<Json<Value>> {
+    let limit = page.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::bad_request());
+    }
+    let files = state
+        .database()
+        .read(move |db| -> ApiResult<Value> {
+            let (source, activity) = stored_as(db, id)?;
+            Ok(shared_files::cockpit_page(
+                db,
+                (&source, &activity),
+                page.after,
+                limit,
+            )?)
+        })
+        .await?;
+    Ok(Json(files))
+}
+/// Deletes one file an installation keeps, and answers with what it keeps now.
+async fn delete_stored_file(
+    State(state): State<AppState>,
+    Path((id, file)): Path<(Id, Id)>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    bind_then_gate::<Value>(&state, request, true).await?;
+    let _gate = state.activities().changes.write().await;
+    let usage = state
+        .database()
+        .write(move |tx| -> ApiResult<Value> {
+            let (source, activity) = stored_as(tx, id)?;
+            if !shared_files::cockpit_delete(tx, (&source, &activity), file)? {
+                return Err(ApiError::not_found());
+            }
+            Ok(shared_store::usage(tx, &source, &activity)?)
+        })
+        .await?;
+    Ok(Json(usage))
+}
 /// Looks for a newer release of one installation now, as the worker in
 /// `updates` does by itself, and answers with what it found. GitHub's request
 /// limit is a 429, so that Cockpit stops asking about the others.
@@ -551,6 +603,26 @@ pub fn routes() -> Endpoints {
         .get("/api/cockpit/activities/{id}/storage", storage)
         .authorized()
         .post("/api/cockpit/activities/{id}/storage/wipe", wipe_storage)
+        .json_body()
+        .authorized()
+        .get("/api/cockpit/activities/{id}/storage/files", stored_files)
+        .authorized()
+        .post(
+            "/api/cockpit/activities/{id}/storage/files/{file}/delete",
+            delete_stored_file,
+        )
+        .json_body()
+        .authorized()
+        .post(
+            "/api/activities/{channel}/storage/files",
+            shared_files::upload,
+        )
+        .authorized()
+        .rate_limit(crate::http::RateLimitPolicy::Uploads)
+        .post(
+            "/api/activities/{channel}/storage/file",
+            shared_files::download,
+        )
         .json_body()
         .authorized()
         .post("/api/activities/{channel}/list", live::available)

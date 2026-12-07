@@ -382,7 +382,7 @@ pub(super) fn config(state: &AppState) -> ApiResult<(String, String)> {
 }
 /// A wildcard deployment has a configured parent. For a fresh instance use
 /// the HTTPS origin the browser actually opened, including the public port.
-pub(super) struct ActivityParent(String);
+pub(super) struct ActivityParent(pub(super) String);
 
 impl axum::extract::FromRequestParts<AppState> for ActivityParent {
     type Rejection = ApiError;
@@ -1108,6 +1108,52 @@ pub(super) async fn hub_room(
         return Ok(reply);
     }
     Ok(json!({"value": reply["value"].take()}))
+}
+
+/// The room authority's verdict on a shared storage call that carries a
+/// file's bytes, which do not ride the `room` route, and whose data it
+/// reaches. The caller holds the activities gate. A refusal is a problem
+/// with its reason as `code`.
+pub(super) async fn storage_verdict(
+    state: &AppState,
+    channel: Scope,
+    caller: Caller,
+    origin: &str,
+    (install, access): (Id, Id),
+    action: Value,
+) -> ApiResult<(Value, super::shared_store::Store)> {
+    let input = Action {
+        install,
+        access,
+        action,
+    };
+    let person = json!({"id": caller.user});
+    let (mut output, store) = in_session(state, channel, caller, &input, origin, |live| {
+        let output = run_action(state, channel, live, caller, &person, &input.action, None)?;
+        let store = super::shared_store::Store {
+            source: live.installed.source.clone(),
+            activity: live.installed.manifest.id.clone(),
+            channel: match channel {
+                Scope::Voice(room) => Some(room),
+                Scope::Personal(_) => None,
+            },
+        };
+        Ok((output, store))
+    })
+    .await?;
+    if let Some(error) = output.get("error") {
+        let status = output["status"]
+            .as_u64()
+            .and_then(|s| StatusCode::from_u16(s as u16).ok())
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut problem = Problem::new(status)
+            .title(error.as_str().unwrap_or("Activity rejected the operation."));
+        if let Some(code) = output["code"].as_str() {
+            problem = problem.with("code", code);
+        }
+        return Err(problem.into());
+    }
+    Ok((output["value"].take(), store))
 }
 
 /// What a room call reaches beyond the session: an account's progress, or

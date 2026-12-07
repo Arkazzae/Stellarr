@@ -2064,8 +2064,9 @@ async fn shared_storage_is_kept_for_the_instance_and_per_channel_and_goes_with_i
     assert_eq!(room(&bob, access, fetch("channel", "here")).await.status, 400);
 
     let counted = json!({
-        "instance": {"records": 1, "recordBytes": 7, "boards": 1, "entries": 1},
-        "channel": {"records": 1, "recordBytes": 7, "boards": 0, "entries": 0, "channels": 1},
+        "instance": {"records": 1, "recordBytes": 7, "boards": 1, "entries": 1, "files": 0, "fileBytes": 0},
+        "channel": {"records": 1, "recordBytes": 7, "boards": 0, "entries": 0, "files": 0, "fileBytes": 0,
+            "channels": 1},
     });
     assert_eq!(usage(owner).await, counted);
     let path = format!("/api/cockpit/activities/{INSTALL}/storage");
@@ -2161,4 +2162,204 @@ async fn under_host_authority_only_the_host_writes_and_without_the_permission_no
     assert_eq!(post(&bob, route, in_plain(open)).await.status, 200);
     let read = json!({"op":"storage","scope":"instance","call":"recordGet","key":"doc","frame":FRAME});
     refused(&post(&bob, route, in_plain(read)).await, 403, "permission");
+}
+
+/// The parent page's upload of a file for a frame of this session: the lease
+/// and the frame ride in headers, the bytes are the body.
+async fn put_file(who: &Person, channel: &str, session: &Value, query: &str, bytes: &[u8]) -> Response {
+    let install = session["install"].as_str().unwrap_or(INSTALL);
+    let upload = request(&format!("/api/activities/{channel}/storage/files?{query}"))
+        .header("X-Stellarr-Install", install)
+        .header("X-Stellarr-Access", session["access"].as_str().unwrap())
+        .header("X-Stellarr-Frame", FRAME)
+        .bytes("application/octet-stream", bytes.to_vec());
+    who.client.send(upload).await
+}
+/// The parent page's download of one file's bytes for a frame of this session.
+async fn file_bytes(who: &Person, channel: &str, session: &Value, scope: &str, file: &Value) -> Response {
+    let install = session["install"].as_str().unwrap_or(INSTALL);
+    post(
+        who,
+        &format!("/api/activities/{channel}/storage/file"),
+        json!({"install":install,"access":session["access"],
+            "action":{"call":"fileGet","scope":scope,"file":file,"frame":FRAME}}),
+    )
+    .await
+}
+fn queued_for_deletion(server: &Server, file: &Value) -> bool {
+    server
+        .database()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM ObjectDeletions WHERE ObjectKey=?1)",
+            [format!("activity-files/{}", file.as_str().unwrap())],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn shared_files_pass_through_the_parent_page_and_go_by_their_author_or_from_cockpit() {
+    let rig = voice_rig().await;
+    let bob = rig.person("bob").await;
+    storing(&rig.server, INSTALL, json!({}));
+    let mut alice_ws = rig.connect(&rig.owner).await;
+    let mut bob_ws = rig.connect(&bob).await;
+    alice_ws.join(rig.salon).await;
+    bob_ws.join(rig.salon).await;
+    let alice = launch_in(&rig.owner, rig.salon, json!({"install": INSTALL, "device": "desktop"}))
+        .await
+        .json::<Value>();
+    let joined = launch_in(&bob, rig.salon, json!({"device": "desktop"}))
+        .await
+        .json::<Value>();
+    opened(&rig.owner, rig.salon, &alice).await;
+    opened(&bob, rig.salon, &joined).await;
+    let (owner, salon) = (&rig.owner, rig.salon.to_string());
+
+    let put = put_file(owner, &salon, &alice, "scope=instance&name=notes.txt&type=text%2Fplain", b"hello").await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    let notes = put.json::<Value>();
+    assert_eq!(notes["name"], "notes.txt");
+    assert_eq!(notes["type"], "text/plain");
+    assert_eq!(notes["size"], 5);
+    assert_eq!(notes["author"], owner.id.as_str());
+    assert!(notes["createdAt"].is_i64());
+    let put = put_file(&bob, &salon, &joined, "scope=channel&name=b%C3%B3b.bin&type=application%2Fx-save", b"bob").await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    let saved = put.json::<Value>();
+    assert_eq!(saved["name"], "bób.bin");
+
+    // The bytes come back inert; the type the frame gave rides beside them.
+    let got = file_bytes(&bob, &salon, &joined, "instance", &notes["id"]).await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.body.as_ref(), b"hello");
+    assert_eq!(got.header("content-type"), Some("application/octet-stream"));
+    assert_eq!(got.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(got.header("x-stellarr-file-type"), Some("text/plain"));
+    // Each scope holds its own files.
+    refused(&file_bytes(&bob, &salon, &joined, "channel", &notes["id"]).await, 404, "notFound");
+    let info = json!({"scope":"channel","call":"fileInfo","file":saved["id"]});
+    assert_eq!(stored(owner, rig.salon, &alice, info).await.json::<Value>(), json!({"file": saved}));
+    let page = stored(&bob, rig.salon, &joined, json!({"scope":"instance","call":"fileList"}))
+        .await
+        .json::<Value>();
+    assert_eq!(page, json!({"items": [notes], "next": null}));
+
+    // What the room refuses is refused before a byte is kept: a type that is
+    // more than a plain media type, and an upload without its lease.
+    let html = put_file(owner, &salon, &alice, "scope=instance&name=a.html&type=text%2Fhtml%3Bcharset%3Dutf-8", b"<p>").await;
+    assert_eq!(html.status, 400, "{}", html.text());
+    let mut leaseless = alice.clone();
+    leaseless["access"] = json!(Id::random());
+    assert_eq!(put_file(owner, &salon, &leaseless, "scope=instance&name=a&type=text%2Fplain", b"a").await.status, 403);
+
+    let counted = usage(owner).await;
+    assert_eq!((counted["instance"]["files"].clone(), counted["instance"]["fileBytes"].clone()), (json!(1), json!(5)));
+    assert_eq!((counted["channel"]["files"].clone(), counted["channel"]["fileBytes"].clone()), (json!(1), json!(3)));
+    assert_eq!(counted["channel"]["channels"], 1);
+
+    // Only the author deletes a file under shared authority.
+    let drop_notes = json!({"scope":"instance","call":"fileDelete","file":notes["id"]});
+    refused(&stored(&bob, rig.salon, &joined, drop_notes.clone()).await, 403, "readOnly");
+    assert_eq!(stored(owner, rig.salon, &alice, drop_notes.clone()).await.json::<Value>(), json!({}));
+    assert!(queued_for_deletion(&rig.server, &notes["id"]));
+    refused(&file_bytes(&bob, &salon, &joined, "instance", &notes["id"]).await, 404, "notFound");
+    // A delete whose answer was lost is asked again and finds nothing to do.
+    assert_eq!(stored(owner, rig.salon, &alice, drop_notes).await.status, 200);
+
+    // Cockpit lists each file with its scope, channel and server.
+    let path = format!("/api/cockpit/activities/{INSTALL}/storage/files");
+    assert_eq!(get(&bob, &path).await.status, 403);
+    let listed = get(owner, &path).await;
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    let listed = listed.json::<Value>();
+    assert_eq!(listed["next"], Value::Null);
+    let only = &listed["items"][0];
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(only["id"], saved["id"]);
+    assert_eq!(only["author"]["id"], bob.id.as_str());
+    assert!(only["author"]["name"].is_string());
+    assert_eq!(only["scope"], "channel");
+    assert_eq!(only["channel"]["id"], salon.as_str());
+    assert!(only["channel"]["name"].is_string());
+    assert!(only["channel"]["server"].is_string());
+    assert_eq!(only["channel"]["direct"], false);
+    let remove = format!("{path}/{}/delete", saved["id"].as_str().unwrap());
+    let removed = post(owner, &remove, json!({})).await;
+    assert_eq!(removed.status, 200, "{}", removed.text());
+    assert_eq!(removed.json::<Value>()["channel"]["files"], 0);
+    assert!(queued_for_deletion(&rig.server, &saved["id"]));
+    assert_eq!(post(owner, &remove, json!({})).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_shared_file_lands_in_a_backup_and_comes_back_with_its_restore() {
+    let folder = crate::support::TempDir::new();
+    std::fs::create_dir_all(folder.path().join("db")).unwrap();
+    let first = Server::start_in(folder.path(), ACTIVITIES).await;
+    let mut owner = first.found("owner").await;
+    storing(&first, INSTALL, json!({}));
+    let solo = launch(&owner, INSTALL).await.json::<Value>();
+    let access = &solo["access"];
+    assert_eq!(room(&owner, access, json!({"op":"open","initialState":{}})).await.status, 200);
+    let put = put_file(&owner, "personal", &solo, "scope=instance&name=save.bin&type=application%2Foctet-stream", b"level 3").await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    let file = put.json::<Value>()["id"].clone();
+
+    let started = owner
+        .client
+        .post_json(
+            "/api/cockpit/backups",
+            &json!({"database": true, "objects": true, "keys": true, "instance": true}),
+        )
+        .await;
+    assert_eq!(started.status, 202, "{}", started.text());
+    let list = crate::backups::settled(&owner.client).await;
+    let id = list["backups"][0]["id"].as_str().unwrap().to_string();
+    let archive = folder.path().join("backups").join(&id);
+    assert!(first.stop().await);
+    // Gone from the store after the backup, so that only the archive holds it.
+    let object = folder.path().join("files/activity-files").join(file.as_str().unwrap());
+    std::fs::remove_file(&object).unwrap();
+
+    let applied = stellarr_api::backups::restore::apply(
+        &archive,
+        folder.path(),
+        stellarr_api::values::Timestamp::now(),
+    );
+    assert!(applied.is_ok(), "{applied:?}");
+    let second = Server::start_in(folder.path(), ACTIVITIES).await;
+    owner.client = second.sign_in(&owner).await;
+    let solo = launch(&owner, INSTALL).await.json::<Value>();
+    assert_eq!(room(&owner, &solo["access"], json!({"op":"open","initialState":{}})).await.status, 200);
+    let got = file_bytes(&owner, "personal", &solo, "instance", &file).await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.body.as_ref(), b"level 3");
+    second.stop().await;
+}
+
+/// The largest file there is passes whole through the parent page's route,
+/// and one byte more is refused on its declared size.
+#[tokio::test]
+async fn a_shared_file_holds_sixteen_mebibytes_and_not_a_byte_more() {
+    let rig = voice_rig().await;
+    storing(&rig.server, INSTALL, json!({}));
+    let owner = &rig.owner;
+    let solo = launch(owner, INSTALL).await.json::<Value>();
+    assert_eq!(room(owner, &solo["access"], json!({"op":"open","initialState":{}})).await.status, 200);
+    let query = "scope=instance&name=big.bin&type=application%2Foctet-stream";
+    let largest: Vec<u8> = (0..16 * 1024 * 1024).map(|at: u32| (at % 251) as u8).collect();
+
+    let put = put_file(owner, "personal", &solo, query, &largest).await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    let kept = put.json::<Value>();
+    assert_eq!(kept["size"], 16 * 1024 * 1024);
+    let got = file_bytes(owner, "personal", &solo, "instance", &kept["id"]).await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.header("content-length"), Some("16777216"));
+    assert!(got.body.as_ref() == largest.as_slice(), "the bytes came back changed");
+
+    let over = [largest.as_slice(), b"!"].concat();
+    refused(&put_file(owner, "personal", &solo, query, &over).await, 413, "tooLarge");
+    assert_eq!(usage(owner).await["instance"]["files"], 1);
 }
