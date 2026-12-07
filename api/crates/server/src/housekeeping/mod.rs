@@ -1,8 +1,9 @@
 //! The housekeeping that keeps an instance from growing without bound. Once
-//! an hour it compacts the message journal, removes uploads nobody uses,
-//! removes from the object store what was queued for removal, prunes old
-//! backups and logs, and deletes the short-lived records of signing in once
-//! they are well past use.
+//! an hour it compacts the message journal, removes uploads nobody uses and
+//! the objects of activity files whose upload never finished, removes from
+//! the object store what was queued for removal, prunes old backups and logs,
+//! and deletes the short-lived records of signing in once they are well past
+//! use.
 //!
 //! A run never holds the one writer for long: each piece is its own short
 //! transaction (a delete is done a thousand rows at a time, one orphan or
@@ -11,16 +12,18 @@
 //! stopping between pieces.
 //!
 //! What a run does not touch: anything the operator switched automatic cleanup
-//! off for. Compacting the journal and emptying the deletion queue are
-//! correctness and not retention, so they run whatever the operator chose; so
-//! does the deletion of ended bot interactions and expired webhook idempotency
-//! keys, whose windows the contracts bind.
+//! off for. Compacting the journal, queueing the objects of unfinished
+//! activity file uploads and emptying the deletion queue are correctness and
+//! not retention, so they run whatever the operator chose; so does the
+//! deletion of ended bot interactions and expired webhook idempotency keys,
+//! whose windows the contracts bind.
 
 mod expired;
 mod files;
 mod journal;
 mod orphans;
 mod queue;
+mod unfinished;
 pub(crate) use queue::enqueue as queue_deletion;
 #[cfg(test)]
 mod tests;
@@ -78,6 +81,9 @@ const TARGET: &str = "Stellarr.Api.Maintenance";
 pub struct Summary {
     /// False when the operator switched automatic cleanup off.
     pub enabled: bool,
+    /// Objects of activity files whose upload never finished, queued for
+    /// deletion; counted even when cleanup is off.
+    pub unfinished_uploads: usize,
     pub orphan_attachments: usize,
     pub backup_files: usize,
     pub log_files: usize,
@@ -104,12 +110,17 @@ pub async fn run(
     // The receipts and keys whose window has passed go whatever the owner
     // chose: the contracts bind them, and they are not retention.
     expired::delete_due(state, now, stop).await?;
+    // An object nothing names because the server stopped during its upload
+    // is no one's choice to keep: it goes whatever the owner chose, in this
+    // run's drain.
+    let unfinished_uploads = unfinished::sweep(state, now, batch).await?;
     if !retention.automatic_cleanup {
         // Explicit deletes and failed upload rollbacks are correctness, not
         // retention, so they are carried out whatever the owner chose.
         queue::drain(state, batch, stop).await;
         return Ok(Summary {
             enabled: false,
+            unfinished_uploads,
             orphan_attachments: 0,
             backup_files: 0,
             log_files: 0,
@@ -138,6 +149,7 @@ pub async fn run(
 
     Ok(Summary {
         enabled: true,
+        unfinished_uploads,
         orphan_attachments,
         backup_files,
         log_files,
@@ -204,8 +216,9 @@ pub fn workers() -> Vec<Worker> {
                 Ok(summary) if summary.enabled => {
                     info!(
                         target: TARGET,
-                        "Maintenance removed {} orphan attachments, {} backup files and {} log files.",
+                        "Maintenance removed {} orphan attachments, {} unfinished activity file uploads, {} backup files and {} log files.",
                         summary.orphan_attachments,
+                        summary.unfinished_uploads,
                         summary.backup_files,
                         summary.log_files
                     );

@@ -717,10 +717,11 @@ fn the_migration_stores_the_event_permissions_on_owner_and_administrator_roles()
     // Back to before the events step; the steps after it (group mentions,
     // then the activity dates and update checks, the marker and settings
     // columns, the webhook tables, the bot column and tables, the shared
-    // storage of activities and its files) run again too, and change nothing
-    // they have not changed already. Add the entries a migration appends.
+    // storage of activities, its files and their uploads) run again too, and
+    // change nothing they have not changed already. Add the entries a
+    // migration appends.
     let version: i64 = world.db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-    world.db.pragma_update(None, "user_version", version - 15).unwrap();
+    world.db.pragma_update(None, "user_version", version - 16).unwrap();
     drop(
         Database::open(&DatabaseSettings {
             path: world.database.path().to_path_buf(),

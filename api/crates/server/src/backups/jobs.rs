@@ -18,6 +18,7 @@ use super::listing::{self, ARCHIVE_EXTENSION};
 use super::parts::Parts;
 use super::progress::Progress;
 use super::{BackupFailed, random_token, snapshot, space};
+use crate::activities::FILE_OBJECTS;
 use crate::secrets::{self, Source};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
@@ -324,6 +325,11 @@ async fn write_and_record(
 /// refers to, in key order. Deletions can run after the snapshot too, so a
 /// key the snapshot names is kept even when it disappeared before the
 /// listing: its absence is then reported, and an automatic backup fails safely.
+///
+/// An activity file's object goes only with the row that names it: one whose
+/// upload never finished, or finished after the snapshot, would come back
+/// from a restore with nothing to delete it. Without a snapshot the rows are
+/// the database's as it is now.
 async fn list_objects(
     state: &AppState,
     snapshot: Option<&Path>,
@@ -334,18 +340,36 @@ async fn list_objects(
     while let Some(item) = listing.next().await.map_err(|error| error.to_string())? {
         objects.insert(item.key.clone(), item);
     }
-    if let Some(path) = snapshot {
+    let activity_files: std::collections::HashSet<String> = if let Some(path) = snapshot {
         let path = path.to_path_buf();
         let referred = tokio::task::spawn_blocking(move || referred_by(&path))
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())?;
+        let mut named = std::collections::HashSet::new();
         for (key, size) in referred {
+            if key.starts_with(FILE_OBJECTS) {
+                named.insert(key.clone());
+            }
             objects
                 .entry(key.clone())
                 .or_insert(StoredObjectInfo { key, size });
         }
-    }
+        named
+    } else {
+        state
+            .database()
+            .read(|db| -> Result<std::collections::HashSet<String>, crate::database::DbError> {
+                let named = db
+                    .prepare("SELECT \"ObjectKey\" FROM \"ActivityStoredFiles\"")?
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(named)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    objects.retain(|key, _| !key.starts_with(FILE_OBJECTS) || activity_files.contains(key));
     let mut all: Vec<StoredObjectInfo> = objects.into_values().collect();
     all.sort_by(|left, right| utf16_order(&left.key, &right.key));
     Ok(all)

@@ -570,6 +570,59 @@ async fn an_upload_nobody_uses_goes_after_its_day_and_takes_its_objects_with_it(
     assert!(queued(&connection).is_empty());
 }
 
+/// Notes an activity file's upload as under way since `at`.
+fn note_upload(connection: &Connection, key: &str, at: Timestamp) {
+    connection
+        .execute(
+            "INSERT INTO \"ActivityFileUploads\" (\"ObjectKey\", \"StartedAt\") VALUES (?1, ?2)",
+            params![key, at],
+        )
+        .unwrap();
+}
+
+fn noted(connection: &Connection) -> Vec<String> {
+    connection
+        .prepare("SELECT \"ObjectKey\" FROM \"ActivityFileUploads\"")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_unfinished_activity_upload_goes_after_an_hour_and_one_under_way_stays() {
+    let place = Place::new(&[]);
+    let connection = place.raw();
+    // The server stopped between writing the object and the row that names
+    // it: the object and its note are left. Another upload is under way.
+    let (left, going) = ("activity-files/left", "activity-files/going");
+    let object = |key: &str| place.folder.path().join("files").join(key);
+    for key in [left, going] {
+        std::fs::create_dir_all(object(key).parent().unwrap()).unwrap();
+        std::fs::write(object(key), b"bytes").unwrap();
+    }
+    note_upload(&connection, left, ago(60 * 60 + 1));
+    note_upload(&connection, going, ago(60 * 60 - 1));
+
+    // With the store down, the object waits on the deletion queue.
+    place.store.failing.store(true, Ordering::Relaxed);
+    let summary = place.run().await;
+    assert_eq!(summary.unfinished_uploads, 1);
+    assert_eq!(queued(&connection), [left]);
+    assert_eq!(noted(&connection), [going]);
+    assert!(object(left).exists());
+
+    // Once the store answers, it goes; the upload under way is left alone.
+    place.store.failing.store(false, Ordering::Relaxed);
+    let summary = place.run().await;
+    assert_eq!(summary.unfinished_uploads, 0);
+    assert!(queued(&connection).is_empty());
+    assert!(!object(left).exists());
+    assert!(object(going).exists());
+    assert_eq!(noted(&connection), [going]);
+}
+
 #[tokio::test]
 async fn an_upload_that_something_refers_to_is_kept_whatever_its_age() {
     let place = Place::new(&[]);
@@ -805,6 +858,11 @@ async fn with_cleanup_off_the_queue_is_still_emptied_and_no_retention_kind_is_pr
             [ago(60)],
         )
         .unwrap();
+    note_upload(
+        &connection,
+        "activity-files/left",
+        Timestamp::now().minus(Duration::from_secs(2 * 60 * 60)),
+    );
     insert_expired_kinds(
         &connection,
         Id::random(),
@@ -823,6 +881,9 @@ async fn with_cleanup_off_the_queue_is_still_emptied_and_no_retention_kind_is_pr
 
     let summary = run(&place.state, Timestamp::now(), NEVER).await.unwrap();
     assert!(!summary.enabled);
+    // An unfinished upload is no retention kind: its object goes all the same.
+    assert_eq!(summary.unfinished_uploads, 1);
+    assert_eq!(place.count("ActivityFileUploads"), 0);
     assert_eq!(
         (
             summary.orphan_attachments,

@@ -172,6 +172,9 @@ const MIGRATIONS: &[Step] = &[
     // Files in that storage: a row per file and its object in the store,
     // queued for deletion however the row goes.
     Step::Sql(include_str!("../activities/shared_files.sql")),
+    // The uploads of those files under way, so that an object whose row was
+    // never written is found and deleted.
+    Step::Sql(include_str!("../activities/shared_file_uploads.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an
