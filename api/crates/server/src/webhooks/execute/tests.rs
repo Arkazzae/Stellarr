@@ -136,7 +136,8 @@ fn the_secret_of_the_header_form_is_a_bearer_token_alone() {
 fn an_idempotency_key_is_one_to_64_visible_ascii_characters() {
     let key = |value: &str| {
         let mut headers = HeaderMap::new();
-        headers.insert("idempotency-key", HeaderValue::from_str(value).unwrap());
+        // As bytes: a key beyond ASCII has to reach the check to be refused.
+        headers.insert("idempotency-key", HeaderValue::from_bytes(value.as_bytes()).unwrap());
         idempotency_key(&headers, &messages()).ok()
     };
     assert_eq!(idempotency_key(&HeaderMap::new(), &messages()).unwrap(), None);
