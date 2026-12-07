@@ -42,7 +42,7 @@ jobs:
         with:
           version: 4.0.10
       - if: matrix.package == 'audio-filters'
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e
         with:
           enable-cache: false
       - name: Compile GTCRN from the Stellarr source snapshot
