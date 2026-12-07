@@ -205,10 +205,11 @@ impl Client {
             .method(request.method)
             .uri(&request.path)
             .header("Host", self.address.to_string());
+        // Values go as bytes, so that a test can send what is beyond ASCII.
         for (name, value) in self.headers.iter().chain(&request.headers) {
             builder = builder.header(
                 HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                HeaderValue::from_str(value).unwrap(),
+                HeaderValue::from_bytes(value.as_bytes()).unwrap(),
             );
         }
         let cookies = self
