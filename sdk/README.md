@@ -107,14 +107,15 @@ npx stellarr dev --dir dist
 
 ## Choosing the right data channel
 
-`@stellarr/sdk` gives you four distinct primitives so you never have to abuse one mechanism for another:
+`@stellarr/sdk` gives you four distinct primitives, and shared storage on request, so you never have to abuse one mechanism for another:
 
 | Primitive | Persistence & visibility | Ideal for | Limit |
 | --- | --- | --- | --- |
 | **`session.state`** | Shared across room; survives reloads (`emptySeconds: 120 s`) | Lobby state, scores, queues, board positions (`authority: "shared"`) | `256 KiB` JSON, `32` writes/s |
 | **`session.commands` + `assignments`** | Host-decided state + per-seat secret state (`authority: "host"`) | Turn validation, trivia answers, hidden poker hands, charades prompts | `64 KiB` cmd/result, `256 KiB` assignments |
 | **`session.send` / `session.on`** | Ephemeral, best-effort (broadcast or unicast `to`, JSON or `Uint8Array`) | Pointers, drawing strokes, 60 Hz physics inputs (`latest: true`) | `64 KiB` / msg, `96` msgs/s |
-| **`session.progress`** | Private to each signed-in account across sessions, updates & devices | High scores, unlocked levels, personal keybinds/preferences | `64 KiB` JSON |
+| **`session.progress`** | Private to each signed-in account across sessions, updates & devices | Personal bests, unlocked levels, personal keybinds/preferences | `64 KiB` JSON |
+| **`session.storage`** | Shared by every launch on the instance, or (`.channel`) in one voice channel or call, until uninstall (`"permissions": ["storage.shared"]`) | Leaderboards, level libraries, a group's saved board | `64 KiB` / record, `16` calls/s |
 
 ---
 
@@ -218,7 +219,22 @@ async function recordHighScore(score: number) {
 }
 ```
 
-### 6. Game audio volume, voice level, and camera tiles
+### 6. Leaderboards and shared records (`session.storage`)
+
+With `"permissions": ["storage.shared"]`, the server keeps data for everyone who launches the activity: `session.storage` across the instance, `session.storage.channel` for this voice channel or call (`null` when played solo). Records are JSON documents with revisions; boards keep one ranked entry per account:
+
+```ts
+const best = session.storage.board("high-score");
+await best.save({ score }, { keep: "higher" });        // the server keeps the better one
+const { items } = await best.top({ limit: 10 });       // [{ rank, person: { id, name, avatar }, score }]
+
+await session.storage.channel?.records.set("drawing", strokes);  // this room's saved board
+await session.storage.records.set("plays", (n: number | undefined) => (n ?? 0) + 1);
+```
+
+Seated players write and spectators read; under `authority: "host"` only the host writes. Players' browsers send the scores, so a player can forge their own: keep boards friendly, or rank under host authority. Nobody is told of another player's write; `send()` the room a nudge to read again. Store GIF ids, never GIF images or GIPHY URLs. Refusals carry `error.code` (`conflict`, `readOnly`, `quota`…). Uninstalling the activity deletes everything, and the owner can delete it in Cockpit. In `stellarr dev` the voice room has a channel, the solo window has none, and **Clear shared data** empties the store.
+
+### 7. Game audio volume, voice level, and camera tiles
 
 - **Game audio (`0..1`):** Always scale your audio graph or `<audio>` elements by `session.media.volume` so each listener's **Game audio** slider in Stellarr works out of the box:
 
@@ -249,7 +265,7 @@ In `stellarr dev`, pick any local audio or video file in the simulator header ba
 
 ---
 
-### 7. Pointer lock, the clipboard and keeping the screen on
+### 8. Pointer lock, the clipboard and keeping the screen on
 
 Declare what the game needs, and the instance owner approves it with the install:
 
@@ -269,7 +285,7 @@ const awake = await navigator.wakeLock.request("screen"); // display.wakeLock; e
 
 Pointer lock and the clipboard need a click in the activity, and Esc always gives the player the pointer back (in full screen one Esc also leaves full screen, so ask for full screen and pointer lock in separate clicks). Without the declaration each call fails as before.
 
-### 8. Full screen and Stellarr's dock (`session.shell.dock`)
+### 9. Full screen and Stellarr's dock (`session.shell.dock`)
 
 In full screen a small dock comes up from the bottom edge with the call and the way out. If your game needs that edge (edge scrolling, a bottom HUD), hold it while a round runs and let it go afterwards:
 
@@ -282,7 +298,7 @@ session.shell.dock.peek(); // show the dock for a moment
 
 Players keep a small handle, the keyboard and Esc, and can refuse holds. `session.shell.dock.subscribe(({ visible, height }) => ...)` tells you how much of the bottom the dock covers.
 
-### 9. Large files that stay on the device (`session.assets`)
+### 10. Large files that stay on the device (`session.assets`)
 
 *Since `0.6.0`.* The default Stellarr frame has no storage of its own, so a file the activity `fetch()`es is downloaded again on every launch. `session.assets` asks Stellarr's page for the release's own files instead: where `capabilities` includes `"assets"`, the page keeps them on the player's device and the next launch makes no request. Elsewhere the same calls fetch from the package, so you can use them everywhere. No manifest permission is needed.
 

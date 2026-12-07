@@ -1,13 +1,14 @@
 # Rooms, state, and saves
 
-Every Stellarr activity gets four specialized data channels out of the box so you never have to force high-frequency cursor movement through persistent state or hide secret cards in public JSON.
+Every Stellarr activity gets four specialized data channels out of the box, and one more on request, so you never have to force high-frequency cursor movement through persistent state or hide secret cards in public JSON.
 
 ## Picking the right primitive
 
 ```mermaid
 flowchart TD
     Question{"What kind of data are you storing?"}
-    Question -->|"Personal unlocks, high scores, settings"| Progress["session.progress (per-account, <= 64 KiB)"]
+    Question -->|"Personal unlocks, settings"| Progress["session.progress (per-account, <= 64 KiB)"]
+    Question -->|"Leaderboards, libraries, saved boards for everyone"| Storage["session.storage (instance or channel, needs storage.shared)"]
     Question -->|"Live cursors, strokes, physics snapshots"| Send["session.send / on (ephemeral JSON or Uint8Array)"]
     Question -->|"Shared room state"| Rules{"Need a trusted host for turns or secret hands?"}
     Rules -->|"No (polls, queues, boards)"| Shared["authority: 'shared' -> session.state.set()"]
@@ -20,6 +21,7 @@ flowchart TD
 | `session.commands` + `assignments` | Current room (`authority: "host"`) | Everyone sees the `patch`. The caller receives the `result`. The assigned player and the current host can read `assignments[id]`. | `64 KiB` cmd · `256 KiB` assignments | `32` writes/s |
 | `session.send` / `on` | Live connected peers only (best-effort) | Broadcast or unicast (`{ to: playerId }`) | `64 KiB` JSON or bytes | `96 / s` |
 | `session.progress` | Signed-in account across sessions, updates & devices | Private to the signed-in player | `64 KiB` JSON | `32 / s` |
+| `session.storage` | The instance, or one voice channel or call, until the owner uninstalls the activity or deletes its data | Everyone who launches the activity there | `64 KiB` per record · `4 KiB` per board entry | `16 / s` |
 
 ---
 
@@ -269,3 +271,80 @@ async function grantReward(skin: string, xpGain: number) {
 
 > [!NOTE]
 > If your bundled activity might run on an older host build, check `session.capabilities.includes("progress")` before calling `session.progress`. In `stellarr dev`, local test saves live under `~/.stellarr-preview/progress` per project, port, and simulated tab.
+
+---
+
+## Shared storage (`session.storage`)
+
+`session.progress` is one player's; `session.storage` is everyone's. It keeps JSON records and ranked boards on the server for every launch of the activity on the instance, from any server, call or solo window, until the owner uninstalls the activity or deletes its data in Cockpit. Updates and restarts keep it. Ask for it in the manifest:
+
+```json
+{ "permissions": ["storage.shared"] }
+```
+
+It comes in two scopes with the same calls:
+
+| Scope | Shared by | Use it for |
+| --- | --- | --- |
+| `session.storage` | Every launch on the instance | Leaderboards, libraries of levels or templates, anything one channel should not own |
+| `session.storage.channel` | Sessions in this voice channel or call; `null` in a solo launch | Per-room artefacts: the board a group draws on, a saved game they come back to |
+
+Deleting a channel, its server or a direct conversation deletes that channel's data. A player reaches a channel's data only from a session in that channel; the frame never names the channel.
+
+### Records
+
+Records are JSON documents (`≤ 64 KiB`) under keys of up to `256` bytes. Each write gets a new revision, and no revision is given twice, so a record that was deleted and written again never looks unchanged:
+
+```ts
+const doc = await session.storage.channel?.records.get("board");
+// doc is null, or { key, revision, value, author, updatedAt }
+
+// Compare-and-set: refused with error.code "conflict" when someone wrote first.
+await session.storage.records.set("levels/forest", level, { expected: 0 }); // 0: must not exist yet
+
+// A function runs again on every conflict; returning undefined cancels.
+await session.storage.records.set("plays", (count: number | undefined) => (count ?? 0) + 1);
+
+// Pages in byte order of keys, up to 100 records and about 1 MiB of values each.
+let after: string | null = null;
+do {
+  const page = await session.storage.records.list({ prefix: "levels/", after });
+  for (const item of page.items) show(item.key, item.value);
+  after = page.next;
+} while (after);
+```
+
+A write the network lost an answer to can be sent again: the same compare-and-set from the same player succeeds once and returns the revision it got.
+
+### Boards
+
+A board keeps one entry per account and ranks them on the server:
+
+```ts
+const best = session.storage.board("fastest-lap");
+// Keeps the lower of the old and new time, atomically.
+const { saved } = await best.save({ score: lapMs, data: { car: "red" } }, { keep: "lower" });
+const { items, total } = await best.top({ order: "asc", limit: 10 });
+// items: [{ rank, person: { id, name, avatar }, score, data, updatedAt }]
+const mine = await best.get(null, { order: "asc" }); // your entry and rank, or null
+```
+
+Equal scores rank by who got there first. Names and avatars are each person's current profile.
+
+### Who may write
+
+- Under `authority: "shared"` seated players write, and each writes only their own board entry. Spectators read.
+- Under `authority: "host"` only the elected host writes, and may save or remove the entry of anybody in its session with `{ for: playerId }`.
+
+Every call needs the frame's live session. Refusals carry `error.code`: `permission` (the manifest did not ask), `readOnly`, `conflict`, `notFound`, `tooLarge`, `quota`, `rateLimited` (`16` calls a second per player), `unavailable` (an older host, or `stellarr dev --instance`) or `failed`.
+
+### What it is not
+
+- **Not tamper-proof.** Scores and records are what players' browsers send, so a player can forge their own entry. Rank under host authority when that matters, and treat a board as friendly competition.
+- **Not live.** Nobody is told of another player's write. After a write, tell the room with `session.send("saved", { key })` and let each client read again.
+- **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image or a GIPHY URL. GIPHY's terms forbid keeping its media.
+
+When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries go with it, and its records stay with `author: null`.
+
+> [!NOTE]
+> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port; **Clear shared data** in the preview page empties it.

@@ -29,7 +29,7 @@ import { connect, detectDevice } from "/_stellarr/sdk/v1.js";
 | --- | --- | --- |
 | `context` | `ActivityContext` | `{ standalone, launchMode, sessionId, me, place, locale, device }`. `place` is `{ id: string }` in `"voice"` mode and `null` in `"personal"` mode; `standalone` is `true` in `stellarr dev` and `false` on a Stellarr instance. |
 | `limits` | `ActivityLimits` | Active room limits (`stateBytes`, `messageBytes`, `writesPerSecond`, `messagesPerSecond`, `graceSeconds`, `emptySeconds`, `maxParticipants`). |
-| `capabilities` | `ActivityCapability[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, `"assets"` where the page keeps the release's files on the device, and granted `permissions`). A granted `"input.pointerLock"`, `"clipboard.write"` or `"display.wakeLock"` means the frame may call `requestPointerLock()`, `navigator.clipboard.writeText()` / `write()` or `navigator.wakeLock.request("screen")` (the first two in a click). |
+| `capabilities` | `ActivityCapability[]` | Supported host features (e.g. `"context"`, `"state"`, `"theme"`, `"participants"`, `"messages"`, `"clock"`, `"seats"`, `"progress"`, `"storage"` when the manifest's `"storage.shared"` is granted and the host keeps shared storage, plus `"host"`, `"commands"`, `"assignments"` when `authority === "host"`, `"shell.dock"` where the page draws a dock, `"assets"` where the page keeps the release's files on the device, and granted `permissions`). A granted `"input.pointerLock"`, `"clipboard.write"` or `"display.wakeLock"` means the frame may call `requestPointerLock()`, `navigator.clipboard.writeText()` / `write()` or `navigator.wakeLock.request("screen")` (the first two in a click). |
 | `now()` | `() => number` | Estimated server timestamp in milliseconds (continuously RTT-compensated). |
 | `close()` | `() => Promise<void>` | Leaves the session immediately, disposes active media handles/mounts, and sets `connection` to `"closed"`. |
 
@@ -118,6 +118,31 @@ const mesh = await loader.loadAsync((await assets.url("models/ship.glb")).url); 
 ```
 
 The design and its later stages (per-file hashes, the dedicated origin, streaming) are in [Large activity assets](large-assets.md).
+
+### Shared storage (`session.storage`)
+
+Needs `"storage.shared"` in the manifest's `permissions`. `session.storage` is shared by every launch of the activity on the instance; `session.storage.channel` has the same calls for the voice channel or call the session runs in, and is `null` in a solo launch. The guide, with who may write and what it is not, is in [Rooms, state, and saves](rooms-and-state.md#shared-storage-session-storage).
+
+| API | Signature | Behavior |
+| --- | --- | --- |
+| `records.get` | `(key: string) => Promise<StoredRecord \| null>` | `{ key, revision, value, author, updatedAt }`; `author` is null once that account is gone. |
+| `records.set` *(value)* | `(key: string, value: JsonValue, options?: { expected?: number }) => Promise<number>` | Writes the record (`≤ 64 KiB` JSON) and resolves its new revision. With `expected` it is a compare-and-set (`0`: must not exist), refused with `conflict`. A write replayed after a lost answer succeeds once. |
+| `records.set` *(fn)* | `(key: string, change: (current, record) => JsonValue \| undefined) => Promise<number \| undefined>` | Runs `change` on the current value (`undefined` when none) and again on every conflict; returning `undefined` cancels. |
+| `records.delete` | `(key: string, options?: { expected?: number }) => Promise<void>` | Deletes it; a missing record is no error. |
+| `records.list` | `(options?: { prefix?: string; after?: string \| null; limit?: number }) => Promise<{ items, next }>` | Up to `limit` (`1–100`, default `50`) records in UTF-8 byte order of keys, fewer once a page holds about `1 MiB` of values; each item adds `bytes`. Pass `next` as `after`; `null` at the end. |
+| `board(name)` | `(name: string) => StoredBoard` | A board named with `1–64` of `a-z`, `0-9`, `.`, `_`, `-`. One entry per account. |
+| `board.save` | `(entry: { score: number; data?: JsonValue }, options?: { keep?: "higher" \| "lower"; for?: string }) => Promise<{ saved, score, data, updatedAt }>` | Saves your entry (`data` `≤ 4 KiB`). `keep` keeps the better score atomically; `saved: false` when the old one stayed. `for` is the host's, under host authority. |
+| `board.top` | `(options?: { order?: "desc" \| "asc"; limit?: number; offset?: number }) => Promise<{ items, total }>` | Best first (`desc`, the default, puts the highest first); `limit` `1–100`, default `10`. Items are `{ rank, person: { id, name, avatar }, score, data, updatedAt }`; equal scores rank by who got there first. |
+| `board.get` | `(person?: string \| null, options?: { order?: "desc" \| "asc" }) => Promise<BoardEntry \| null>` | Your entry, or that person's, with its rank in that order. |
+| `board.remove` | `(options?: { for?: string }) => Promise<void>` | Removes your entry, or under host authority anybody's in the session. |
+
+Rejections are `StorageError`s whose `code` is one of `permission`, `readOnly`, `conflict`, `notFound`, `tooLarge`, `quota`, `rateLimited`, `unavailable` or `failed`. A key is `1–256` bytes of UTF-8 without control characters or lone surrogates. An activity keeps at most `10,000` records (`32 MiB` of values) and `64` boards of `100,000` entries across both scopes, and one channel at most `2,000` records and `16` boards. Each player makes at most `16` storage calls a second. `StorageError`, `StorageErrorCode`, `StoredRecord`, `StoredRecords`, `StoredBoard`, `BoardEntry`, `BoardPerson`, `StorageScope` and `SharedStorage` are exported from `@stellarr/sdk`.
+
+```ts
+const best = session.storage.board("high-score");
+await best.save({ score: points }, { keep: "higher" });
+const { items } = await best.top({ limit: 5 });
+```
 
 ### The page around the activity (`session.shell`)
 
@@ -273,5 +298,7 @@ Every file answers a single `Range` with `206 Partial Content` and `Content-Rang
 | `410` | Session ended (`connection` transitions to `"closed"`). |
 | `413` | Payload exceeds `stateBytes` (`256 KiB`), `messageBytes` (`64 KiB`), `progress` (`64 KiB`), preview (`16 MiB`), or release (`256 MiB`). |
 | `429` | Rate limit reached (`32` writes/s or `96` msgs/s), room at `maxParticipants` (`128`), or `128` pending undecided host commands. |
+
+`session.storage` refuses with a `StorageError`: read its `code` rather than its `status`.
 
 *(Transient `5xx` and network errors are retried automatically with `200 ms`–`2,000 ms` exponential backoff by `connect()` operations.)*
