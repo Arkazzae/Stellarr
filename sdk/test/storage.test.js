@@ -315,11 +315,13 @@ async function client(t, { permissions = ["storage.shared"], storage = true, lau
   const shared = createSharedStore();
   const sessions = [];
   t.after(() => Promise.allSettled(sessions.map(session => session.close())));
-  return async (id, { lose } = {}) => {
+  return async (id, { lose, refuse } = {}) => {
     const page = globalThis.window = new EventTarget();
     page.parent = { postMessage(kind, _, [port]) {
       if (kind !== "stellarr:dev-connect:v1") return;
       port.onmessage = ({ data: { id: serial, input } }) => {
+        const refusal = refuse?.(input);
+        if (refusal) return port.postMessage({ id: serial, error: refusal.message, status: refusal.status, code: refusal.code });
         try {
           let value = run({ id, name: id }, input);
           if (input.op === "open") Object.assign(value, { launchMode, place, storage, storageMine, storageWatch });
@@ -440,6 +442,18 @@ test("records.watch hears what others change under a prefix, first that it may h
   assert.equal(heard.length, 3);
   assert.throws(() => bob.storage.records.watch("no"), TypeError);
   assert.throws(() => bob.storage.records.watch(() => {}, { prefix: "a\nb" }), TypeError);
+});
+
+test("a watch refused for too many storage calls is asked again, and its listener still goes live", async t => {
+  let asked = 0;
+  const join = await client(t);
+  const busy = { status: 429, code: "rateLimited", message: "Too many storage calls." };
+  const alice = await join("alice", { refuse: input => (input.op === "watch" && asked++ === 0 ? busy : undefined) });
+  const heard = [];
+  alice.storage.records.watch(change => heard.push(change));
+  await until(() => heard.length === 1, 4000);
+  assert.deepEqual(heard, [{ missed: true }]);
+  assert.equal(asked, 2);
 });
 
 test("storage.mine keeps each account's records apart, for a spectator too, and a host without it refuses", async t => {

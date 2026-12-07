@@ -498,7 +498,12 @@ export async function connect({ initialState = {} } = {}) {
       const scopes = watchScopes.filter(scope => watchers.get(scope).size);
       if (scopes.join() !== watchedScopes) {
         try { await retry({ op: "watch", scopes }); }
-        catch { return; } // A later change of watchers asks again.
+        catch (error) {
+          // Too many storage calls this second: ask again in a moment. After
+          // any other refusal, a later change of watchers asks again.
+          if (error?.status === 429 && !closed) setTimeout(syncWatch, 1000);
+          return;
+        }
         watchedScopes = scopes.join();
       }
       for (const scope of scopes) for (const watcher of watchers.get(scope)) {
