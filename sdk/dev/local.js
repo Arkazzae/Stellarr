@@ -91,6 +91,21 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
     opened = { port: listenPort, store };
     return store;
   }
+  /**
+   * Tells the rooms of this preview that watch it that a record changed:
+   * the instance scope reaches every room, a channel's only the voice room
+   * and an account's own only that account. The frame that made the change
+   * hears nothing of it.
+   */
+  function heard(id, verdict, origin) {
+    return change => {
+      for (const scope of shared ? [shared] : [...personal.values()]) {
+        if (verdict.scope === "channel" && scope !== shared) continue;
+        scope.room.stored({ scope: verdict.scope, ...change },
+          { owner: verdict.scope === "mine" ? id : undefined, skip: scope === origin ? id : undefined });
+      }
+    };
+  }
   /** The player a page's token stands for. */
   function player(token) {
     if (typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token)) fail(400, "Invalid player token.");
@@ -206,7 +221,7 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
       if (tile) return json(res, scope.tiles(id, action));
       const response = scope.room({ id, name: "Player " + id.slice(0,4) }, action);
       if (!existing) personal.set(id, scope);
-      if (action.op === "storage") return json(res, sharedStore(listenPort).run(response, channel));
+      if (action.op === "storage") return json(res, sharedStore(listenPort).run(response, channel, heard(id, response, scope)));
       if (action.op === "loadProgress" || action.op === "saveProgress") {
         // Each listener owns its port. Keep saves outside the published project directory.
         const folder = join(progressDir, project, String(listenPort));
@@ -224,6 +239,7 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
         }));
       }
       return json(res, opening ? { ...response, launchMode, place: channel && { id: channel }, progress: true, storage: true,
+        storageMine: true, storageWatch: true,
         embedHosts: (manifest.connects ?? []).map(c => c.host) } : response);
     } catch (error) { problem(res, error); }
   });

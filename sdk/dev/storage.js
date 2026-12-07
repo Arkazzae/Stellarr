@@ -6,6 +6,10 @@ import { fail, storageLimits as limits } from "./room.js";
 const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const parse = text => text === null ? null : JSON.parse(text);
 const quota = message => fail(507, message, "quota");
+// An account's own scope is kept as "@" and its id, beside "" for the
+// instance and a channel's id, as the server keeps it.
+const own = scope => scope.startsWith("@");
+const channelScope = scope => scope !== "" && !own(scope);
 
 /** Best first: by score in the order asked for, then whoever got there first, then by id. */
 const ranking = order => (a, b) => {
@@ -28,8 +32,8 @@ export function memoryBlobs() {
  * server's rules and limits (api/crates/server/src/activities/shared_store.rs
  * and shared_files.rs). Each call comes as the room's verdict (`storage` in
  * room.js): the room has already checked the permission, the seat or host,
- * the arguments and the rate. `""` is the instance scope; any other scope is
- * a channel's id.
+ * the arguments and the rate. `""` is the instance scope, `"@"` and an
+ * account's id that account's own, and any other scope a channel's id.
  *
  * `data` is what `snapshot()` returned before, and `changed` hears each
  * change so the caller can write it to disk. `blobs` keeps the bytes of files
@@ -61,7 +65,7 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
     if (all.filter(row => row.author === actor).reduce((sum, row) => sum + row.size, 0) + size > limits.accountFileBytes)
       quota("Your files in this activity would pass 64 MiB.");
     const rows = files.get(scope) ?? new Map();
-    if (scope && [...rows.values()].reduce((sum, row) => sum + row.size, 0) + size > limits.channelFileBytes)
+    if (channelScope(scope) && [...rows.values()].reduce((sum, row) => sum + row.size, 0) + size > limits.channelFileBytes)
       quota("This channel's files of this activity would pass 128 MiB.");
     const id = randomUUID();
     blobs.write(id, bytes);
@@ -93,11 +97,14 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
 
   function scopeOf(verdict, channel) {
     if (verdict.scope === "instance") return "";
+    // The account the room says made the call, never one a frame names.
+    if (verdict.scope === "mine") return "@" + verdict.actor;
+    if (verdict.scope !== "channel") fail(400, "Unknown storage call.");
     if (typeof channel !== "string" || !channel) fail(400, "This session has no channel.");
     return channel;
   }
 
-  function setRecord({ key, value, bytes, expected, actor }, scope) {
+  function setRecord({ key, value, bytes, expected, actor }, scope, heard) {
     const rows = records.get(scope) ?? new Map();
     const current = rows.get(key);
     if (expected !== undefined && (current?.revision ?? 0) !== expected) {
@@ -109,16 +116,19 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
     // Writing again what the record already holds from the same person changes nothing.
     if (current && current.value === value && current.author === actor) return { revision: current.revision };
     if (!current && recordCount() >= limits.records) quota("This activity already holds 10000 records.");
-    if (!current && scope && rows.size >= limits.channelRecords) quota("This channel already holds 2000 records of this activity.");
+    if (!current && channelScope(scope) && rows.size >= limits.channelRecords) quota("This channel already holds 2000 records of this activity.");
+    if (!current && own(scope) && rows.size >= limits.accountRecords) quota("You already keep 2000 records of your own in this activity.");
     if (recordBytes() - (current?.bytes ?? 0) + bytes > limits.recordBytes) quota("This activity's records would pass 32 MiB.");
     const revision = ++sequence;
-    rows.set(key, { revision, previous: current?.revision ?? 0, value, bytes, author: actor, updatedAt: clock() });
+    const updatedAt = clock();
+    rows.set(key, { revision, previous: current?.revision ?? 0, value, bytes, author: actor, updatedAt });
     records.set(scope, rows);
     changed();
+    heard?.({ key, revision, deleted: false, author: actor, updatedAt });
     return { revision };
   }
 
-  function deleteRecord({ key, expected }, scope) {
+  function deleteRecord({ key, expected, actor }, scope, heard) {
     const rows = records.get(scope);
     const current = rows?.get(key);
     // Gone already, perhaps by this very call before its answer was lost.
@@ -127,6 +137,7 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
     rows.delete(key);
     if (!rows.size) records.delete(scope);
     changed();
+    heard?.({ key, revision: current.revision, deleted: true, author: actor, updatedAt: clock() });
     return {};
   }
 
@@ -157,7 +168,7 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
       return { saved: true, score, data: parse(text), updatedAt: current.updatedAt };
     if (!rows.size) {
       if (boardCount() >= limits.boards) quota("This activity already has 64 boards.");
-      if (scope && named.size >= limits.channelBoards) quota("This channel already has 16 boards of this activity.");
+      if (channelScope(scope) && named.size >= limits.channelBoards) quota("This channel already has 16 boards of this activity.");
     }
     if (!current && rows.size >= limits.boardEntries) quota("This board already holds 100000 entries.");
     const updatedAt = clock();
@@ -184,17 +195,23 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
   }
 
   return {
-    /** Answers one call; `channel` is the id of the room's channel, or null in a personal room. */
-    run(verdict, channel) {
+    /**
+     * Answers one call; `channel` is the id of the room's channel, or null in
+     * a personal room. `heard` hears of a record that changed, after the
+     * change is kept: `{ key, revision, deleted, author, updatedAt }`, where a
+     * deleted record names the revision it had.
+     */
+    run(verdict, channel, heard) {
       const scope = scopeOf(verdict, channel);
+      if (own(scope) && verdict.call.startsWith("board")) fail(400, "Unknown storage call.");
       switch (verdict.call) {
         // A missing record or entry is `null` inside an object: hosts pass on objects only.
         case "recordGet": {
           const row = records.get(scope)?.get(verdict.key);
           return { record: row ? shown(verdict.key, row) : null };
         }
-        case "recordSet": return setRecord(verdict, scope);
-        case "recordDelete": return deleteRecord(verdict, scope);
+        case "recordSet": return setRecord(verdict, scope, heard);
+        case "recordDelete": return deleteRecord(verdict, scope, heard);
         case "recordList": return listRecords(verdict, scope);
         case "boardSave": return save(verdict, scope);
         case "boardRemove": return remove(verdict, scope);
@@ -248,8 +265,9 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
         }
         return kept;
       };
-      const channels = new Set([...records.keys(), ...boards.keys(), ...files.keys()].filter(Boolean));
-      return { instance: count(scope => !scope), channel: { ...count(scope => !!scope), channels: channels.size } };
+      const kept = [...records.keys(), ...boards.keys(), ...files.keys()];
+      return { instance: count(scope => !scope), channel: { ...count(channelScope), channels: new Set(kept.filter(channelScope)).size },
+        mine: { ...count(own), accounts: new Set(kept.filter(own)).size } };
     },
     /** Deletes everything, files included. Revisions keep counting, so none is ever given twice. */
     wipe() {

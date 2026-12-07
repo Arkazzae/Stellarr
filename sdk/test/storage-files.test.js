@@ -87,6 +87,28 @@ test("a file's author deletes it from any seat, a spectator nobody else's, and u
   assert.deepEqual([kept(first), kept(second), kept(hers)], [false, false, true]);
 });
 
+test("an account's own files are its own: a spectator keeps them, nobody else reads them, and only the account's 64 MiB holds them", () => {
+  const { shared, put, run, players } = files();
+  const blobs = memoryBlobs();
+  const kept = createSharedStore({ blobs });
+  // Carol came third to two seats, and keeps her own file.
+  const mine = kept.putFile(players.carol({ call: "filePut", name: "n.txt", type: "text/plain", bytes: 2 }, "mine"), "room-1", Buffer.from("hi"));
+  assert.equal(kept.readFile(players.carol({ call: "fileGet", file: mine.id }, "mine"), "room-1").bytes.toString(), "hi");
+  for (const scope of ["mine", "instance", "channel"]) {
+    assert.throws(() => kept.readFile(players.bob({ call: "fileGet", file: mine.id }, scope), "room-1"), { code: "notFound" });
+    assert.deepEqual(kept.run(players.bob({ call: "fileList" }, scope), "room-1").items, []);
+  }
+  assert.deepEqual(kept.run(players.bob({ call: "fileDelete", file: mine.id }, "mine"), "room-1"), {});
+  assert.deepEqual(kept.run(players.carol({ call: "fileList" }, "mine"), "room-1").items, [mine]);
+  // Nine 16 MiB files in three accounts' own scopes: no channel cap, each account's own.
+  for (const who of ["alice", "bob"]) for (let index = 0; index < 4; index++) put(who, 16 * MiB, "mine");
+  assert.throws(() => put("alice", 1, "mine"), { code: "quota" });
+  assert.throws(() => put("alice", 1, "channel"), { code: "quota" });
+  put("carol", 16 * MiB, "mine");
+  assert.deepEqual(shared.usage().mine, { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 9, fileBytes: 144 * MiB, accounts: 3 });
+  assert.equal(run("carol", { call: "fileList" }, "mine").items.length, 1);
+});
+
 /** The simulator's store, by default with bytes that only say how long they are and are kept nowhere. */
 function files(options = {}) {
   let time = 5000;
@@ -111,6 +133,7 @@ test("files keep to 64 MiB per account, 128 MiB per channel and 512 MiB per acti
   assert.deepEqual(shared.usage(), {
     instance: { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 1, fileBytes: 16 * MiB },
     channel: { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 8, fileBytes: 128 * MiB, channels: 1 },
+    mine: { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0, accounts: 0 },
   });
   const crowd = files();
   let kept = 0;
@@ -249,7 +272,7 @@ async function client(t, { storageFiles = true, launchMode = "voice", place = { 
         try {
           frame ??= input.frame;
           let value = run({ id: who, name: who }, input);
-          if (input.op === "open") Object.assign(value, { launchMode, place, storage: true, storageFiles });
+          if (input.op === "open") Object.assign(value, { launchMode, place, storage: true, storageFiles, storageMine: true });
           if (input.op === "storage") value = shared.run(value, channel);
           port.postMessage({ id: serial, value });
         } catch (error) {
@@ -304,6 +327,21 @@ test("session.storage.files sends and fetches bytes through the page, describes 
   await alice.storage.files.delete(file.id);
   await assert.rejects(bob.storage.files.get(file.id), { code: "notFound" });
   assert.equal(await bob.storage.files.info(file.id), null);
+});
+
+test("session.storage.mine.files keeps an account's files for that account alone", async t => {
+  const join = await client(t);
+  const alice = await join("alice");
+  const bob = await join("bob");
+  // Bob has no seat and keeps his own file.
+  const his = await bob.storage.mine.files.put(new Blob(["his"]), { name: "his.txt" });
+  assert.equal(await (await bob.storage.mine.files.get(his.id)).text(), "his");
+  await assert.rejects(alice.storage.mine.files.get(his.id), { code: "notFound" });
+  await assert.rejects(alice.storage.files.get(his.id), { code: "notFound" });
+  assert.deepEqual(await alice.storage.mine.files.list(), { items: [], next: null });
+  assert.deepEqual((await bob.storage.mine.files.list()).items, [his]);
+  await bob.storage.mine.files.delete(his.id);
+  assert.equal(await bob.storage.mine.files.info(his.id), null);
 });
 
 test("a host that carries no file bytes says so, and a solo launch has no channel files", async t => {

@@ -26,10 +26,12 @@ const utf8Length = text => typeof Buffer === "undefined" ? globalThis.utf8ByteLe
 /**
  * Shared storage (`session.storage`) as the server and `stellarr dev` keep it.
  * sdk/test/fixtures/storage-limits.json holds both to these numbers. Totals per
- * activity count the instance scope and every channel together.
+ * activity count the instance scope, every channel and every account's own
+ * scope together.
  */
 export const storageLimits = Object.freeze({
   keyBytes: 256, valueBytes: 64 * 1024, records: 10000, recordBytes: 32 * 1024 * 1024, channelRecords: 2000,
+  accountRecords: 2000, notices: 64,
   listLimit: 100, listDefault: 50, pageBytes: 1024 * 1024,
   boardName: 64, boards: 64, channelBoards: 16, entryDataBytes: 4 * 1024, boardEntries: 100000,
   topLimit: 100, topDefault: 10,
@@ -52,6 +54,9 @@ const mediaType = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0
 // Control characters (C0, DEL, C1) and unpaired surrogates never name a record.
 const unsafeKey = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const boardName = /^[a-z0-9._-]{1,64}$/;
+// Where a call reaches: the instance, the room's channel, or the caller's own
+// account (`mine`), which only that account reads or writes.
+const storageScopes = ["instance", "channel", "mine"];
 
 function storageKey(value, field = "key") {
   if (typeof value !== "string" || !value || unsafeKey.test(value)) fail(400, "Invalid record " + field + ".");
@@ -131,6 +136,13 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
     }
   }
 
+  /** Notices a frame will not hear: it reads again what it shows once it is back. */
+  function lose(member) {
+    if (!member.watching?.size) return;
+    member.notices = [];
+    member.missed = true;
+  }
+
   function remove(member, time) {
     retired.add(member.frame);
     members.delete(member.id);
@@ -147,6 +159,7 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
         member.connected = false;
         member.offlineAt = offlineAt;
         member.messages = [];
+        lose(member);
         version++;
       }
       const until = member.offlineAt + limits.graceSeconds * 1000;
@@ -218,7 +231,9 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
     }
     if (member.frame !== input.frame) {
       if (member.frame) retired.add(member.frame);
-      Object.assign(member, { frame: input.frame, sequence: 0, committedRevision: 0, messages: [] });
+      // A new frame starts with no messages and watches nothing yet.
+      Object.assign(member, { frame: input.frame, sequence: 0, committedRevision: 0, messages: [],
+        watching: new Set(), notices: [], missed: false });
     }
     Object.assign(member, { name: person.name, username: person.username, avatar: person.avatar ?? null, connected: true, suspended: false, lastSeen: time });
     emptyAt = null;
@@ -264,12 +279,15 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
     if (!permissions.includes("storage.shared"))
       fail(403, "This activity did not ask for shared storage.", "permission");
     const seated = Object.prototype.hasOwnProperty.call(storageCalls, input.call) ? storageCalls[input.call] : undefined;
-    if (seated === undefined || (input.scope !== "instance" && input.scope !== "channel"))
+    // An account's own scope keeps records and files, and no boards.
+    if (seated === undefined || !storageScopes.includes(input.scope) || (input.scope === "mine" && input.call.startsWith("board")))
       fail(400, "Unknown storage call.");
     try { acceptRate(member.stores, storageLimits.callsPerSecond, time); }
     catch (error) { fail(429, error.message, "rateLimited"); }
-    const leading = hosted && host === member.id;
-    if (seated && !(hosted ? leading : member.seated))
+    // The account's own data is its own to write, whatever its seat and whoever hosts.
+    const own = input.scope === "mine";
+    const leading = !own && hosted && host === member.id;
+    if (seated && !own && !(hosted ? leading : member.seated))
       fail(403, hosted ? "Only the host writes shared data." : "Spectators read shared data only.", "readOnly");
     const call = { scope: input.scope, call: input.call, actor: member.id, host: leading };
     switch (input.call) {
@@ -332,6 +350,25 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
         limit: storageCount(input.limit, 1, storageLimits.topLimit, storageLimits.topDefault, "page size"),
         offset: storageCount(input.offset, 0, storageLimits.boardEntries - 1, 0, "offset") };
     }
+  }
+
+  /**
+   * Which scopes of shared storage this frame hears about. Each call names
+   * all of them; an empty list stops it. The transport tells the room of each
+   * record that changes (`stored` below), and the frame reads the notices.
+   */
+  function watch(member, input, time) {
+    if (!permissions.includes("storage.shared"))
+      fail(403, "This activity did not ask for shared storage.", "permission");
+    if (!Array.isArray(input.scopes) || input.scopes.length > storageScopes.length ||
+        input.scopes.some(scope => !storageScopes.includes(scope)) || new Set(input.scopes).size !== input.scopes.length)
+      fail(400, "Invalid watch.");
+    try { acceptRate(member.stores, storageLimits.callsPerSecond, time); }
+    catch (error) { fail(429, error.message, "rateLimited"); }
+    member.watching = new Set(input.scopes);
+    member.notices = member.notices.filter(notice => member.watching.has(notice.scope));
+    if (!member.watching.size) member.missed = false;
+    return { watching: [...member.watching] };
   }
 
   function commandKey(person, id) { return JSON.stringify([person, id]); }
@@ -420,6 +457,8 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
         const metadata = input.roomEvents === true && input.version === version
           ? { version, epoch, now: time } : view(member, time);
         const response = { ...metadata, changes: changes(input.after), messages: member.messages.splice(0) };
+        if (member.notices.length) response.stored = member.notices.splice(0);
+        if (member.missed) { response.storedMissed = true; member.missed = false; }
         if (host === person.id && pending.size) {
           response.command = pending.values().next().value;
           response.commandRevision = revision;
@@ -437,6 +476,7 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
         return {};
       // As with progress, the transport owns the data and acts on this verdict.
       case "storage": return storage(member, input, time);
+      case "watch": return watch(member, input, time);
       case "sync": return { ...view(member, time), changes: changes(input.after) };
       case "write": {
         requireSeat(member);
@@ -481,6 +521,7 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
           member.connected = false;
           member.offlineAt = time;
           member.messages = [];
+          lose(member);
           version++;
         }
         return { disconnected: true };
@@ -499,6 +540,31 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
     }
   }
   room.updateProfile = updateProfile;
+  /**
+   * A record of shared storage changed: `notice` is `{ scope, key, revision,
+   * deleted, author, updatedAt }` as this room's frames see it. The transport
+   * calls this after the change is kept, on every room of the activity the
+   * scope reaches. `owner` names the account whose own scope it is (`mine`),
+   * and `skip` the person whose frame in this room made the change, who knows
+   * of it already. Notices of one key replace each other; a frame that has
+   * more waiting than it can hold, or that is away, hears that it missed
+   * some. Answers who has notices to read.
+   */
+  room.stored = (notice, { owner, skip } = {}) => {
+    const woken = [];
+    if (ended || !storageScopes.includes(notice?.scope) || typeof notice.key !== "string") return woken;
+    for (const member of members.values()) {
+      if (!member.watching?.has(notice.scope) || member.id === skip) continue;
+      if (notice.scope === "mine" && member.id !== owner) continue;
+      if (!member.connected) { lose(member); continue; }
+      member.notices = member.notices.filter(old => old.scope !== notice.scope || old.key !== notice.key);
+      if (member.notices.length >= storageLimits.notices) lose(member);
+      else member.notices.push({ scope: notice.scope, key: notice.key, revision: notice.revision, deleted: notice.deleted === true,
+        author: notice.author ?? null, updatedAt: notice.updatedAt });
+      woken.push(member.id);
+    }
+    return woken;
+  };
   const originalSessionId = sessionId;
   room.expired = () => {
     expire(clock());

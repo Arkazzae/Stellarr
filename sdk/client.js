@@ -350,6 +350,7 @@ export async function connect({ initialState = {} } = {}) {
       device.update(context.device);
       apply(packet);
       for (const message of packet.messages ?? []) deliver(message);
+      hear(packet);
       void processCommand(packet).catch(() => {});
     } catch (error) {
       if (closed) return;
@@ -452,21 +453,80 @@ export async function connect({ initialState = {} } = {}) {
   }
 
   // Shared storage: granted with the release, and kept by hosts that say so.
+  // An account's own scope and notices of changes came later: hosts that
+  // keep them say so apart.
   const storageGranted = permissions.includes("storage.shared");
   const storageHost = opened.storage === true;
-  async function store(scope, call, args) {
+  const mineHost = storageHost && opened.storageMine === true;
+  const watchHost = storageHost && opened.storageWatch === true;
+  function storageGate(scope) {
     if (!storageGranted) throw storageError("permission", "This activity did not ask for shared storage (storage.shared).");
     if (!storageHost) throw storageError("unavailable", "This host keeps no shared storage.");
+    if (scope === "mine" && !mineHost) throw storageError("unavailable", "This host keeps no storage of your own.");
+  }
+  async function store(scope, call, args) {
+    storageGate(scope);
     try { return await retry({ op: "storage", scope, call, ...args }); }
     catch (error) {
       if (storageCodes.includes(error?.code)) throw storageError(error.code, error.message);
       throw storageError(closed ? "unavailable" : "failed", error?.message || "Shared storage did not answer.");
     }
   }
+  // Who hears of changes to records, by scope. The room is told which scopes
+  // this frame watches, and a read brings their notices. A listener goes live
+  // once the room watches its scope for it, and first hears `{ missed: true }`.
+  const watchScopes = ["instance", "channel", "mine"];
+  const watchers = new Map(watchScopes.map(scope => [scope, new Set()]));
+  let watchedScopes = "";
+  let watchSync = Promise.resolve();
+  function tell(scope, change) {
+    for (const watcher of watchers.get(scope) ?? []) {
+      if (watcher.live && (change.missed || change.key.startsWith(watcher.prefix))) notify(watcher.listener, { ...change });
+    }
+  }
+  function hear(packet) {
+    if (packet.storedMissed) for (const scope of watchScopes) tell(scope, { missed: true });
+    for (const notice of Array.isArray(packet.stored) ? packet.stored : []) {
+      if (!watchScopes.includes(notice?.scope) || typeof notice.key !== "string") continue;
+      tell(notice.scope, { key: notice.key, revision: notice.revision, deleted: notice.deleted === true,
+        author: notice.author ?? null, updatedAt: notice.updatedAt });
+    }
+  }
+  function syncWatch() {
+    watchSync = watchSync.then(async () => {
+      if (closed) return;
+      const scopes = watchScopes.filter(scope => watchers.get(scope).size);
+      if (scopes.join() !== watchedScopes) {
+        try { await retry({ op: "watch", scopes }); }
+        catch { return; } // A later change of watchers asks again.
+        watchedScopes = scopes.join();
+      }
+      for (const scope of scopes) for (const watcher of watchers.get(scope)) {
+        if (watcher.live) continue;
+        watcher.live = true;
+        notify(watcher.listener, { missed: true });
+      }
+    });
+  }
+  function watch(scope, listener, { prefix } = {}) {
+    if (typeof listener !== "function") throw new TypeError("Expected a listener function.");
+    const start = prefix === undefined || prefix === "" ? "" : recordKey(prefix, "prefix");
+    storageGate(scope);
+    if (!watchHost) throw storageError("unavailable", "This host tells of no changes to shared storage.");
+    assertOpen();
+    const watcher = { listener, prefix: start, live: false };
+    watchers.get(scope).add(watcher);
+    syncWatch();
+    return () => {
+      if (!watchers.get(scope).delete(watcher)) return;
+      syncWatch();
+    };
+  }
   function records(scope) {
     const get = async key => (await store(scope, "recordGet", { key: recordKey(key) })).record ?? null;
     return {
       get,
+      watch: (listener, options) => watch(scope, listener, options),
       async set(key, change, { expected } = {}) {
         recordKey(key);
         if (typeof change !== "function") {
@@ -519,11 +579,13 @@ export async function connect({ initialState = {} } = {}) {
   // A file's bytes travel between the parent page and the instance, and reach
   // this frame over the media port; its other calls go through the room.
   const filesHost = opened.storageFiles === true;
-  function fileGate() {
+  function checkFiles(scope) {
     if (!storageGranted) throw storageError("permission", "This activity did not ask for shared storage (storage.shared).");
     if (!filesHost) throw storageError("unavailable", "This host keeps no shared files.");
+    if (scope === "mine" && !mineHost) throw storageError("unavailable", "This host keeps no storage of your own.");
   }
   function files(scope) {
+    const fileGate = () => checkFiles(scope);
     return {
       async put(blob, { name, type, signal, onProgress } = {}) {
         fileGate();
@@ -558,6 +620,7 @@ export async function connect({ initialState = {} } = {}) {
     context, limits, capabilities: ["context", "state", "theme", "participants", "messages", "clock", "seats",
       ...(opened.progress ? ["progress"] : []), ...(storageGranted && storageHost ? ["storage"] : []),
       ...(storageGranted && storageHost && filesHost ? ["storage.files"] : []),
+      ...(storageGranted && mineHost ? ["storage.mine"] : []), ...(storageGranted && watchHost ? ["storage.watch"] : []),
       ...(hosted ? ["host", "commands", "assignments"] : []),
       ...(shellHost ? ["shell.dock"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
     locale: locale.api, device: device.api,
@@ -571,8 +634,10 @@ export async function connect({ initialState = {} } = {}) {
       },
     },
     // Data every launch of this activity on the instance shares, and, in a
-    // voice channel or call, data of that channel alone.
-    storage: { ...scoped("instance"), channel: context.place === null ? null : scoped("channel") },
+    // voice channel or call, data of that channel alone; and this account's
+    // own records and files, which nobody else reads.
+    storage: { ...scoped("instance"), channel: context.place === null ? null : scoped("channel"),
+      mine: { records: records("mine"), files: files("mine") } },
     now: () => performance.now() + clockOffset, send, on,
     shell: { dock: { ...dock.api, hold: holdDock, peek: () => askDock("peek") } },
     close: () => depart("close"), connection: connection.api, theme: theme.api, participants: participants.api,

@@ -17,7 +17,7 @@ export const fileTransferLimits = {
 };
 
 const codeOf = error => fileCodes.includes(error?.code) ? error.code : "failed";
-const scopes = ["instance", "channel"];
+const scopes = ["instance", "channel", "mine"];
 const fileFields = ["id", "name", "type", "size", "author", "createdAt"];
 
 /** Only what the server says about a file reaches the frame. */
