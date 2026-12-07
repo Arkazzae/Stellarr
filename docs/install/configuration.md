@@ -158,7 +158,7 @@ Production containers run a full `.zip` backup every 24 hours by default. Schedu
 | `STELLARR_CLOUDFLARE_R2_ACCESS_KEY` | string | empty | R2 S3 access key ID in `s3` mode. |
 | `STELLARR_CLOUDFLARE_R2_SECRET_KEY` | string | empty | R2 S3 secret access key in `s3` mode. |
 | `STELLARR_CLOUDFLARE_R2_WORKER_TOKEN` | string | empty | Bearer token (`BACKUP_TOKEN`) in `worker` mode. |
-| `STELLARR_CLOUDFLARE_R2_PREFIX` | string | `stellarr` | Key prefix (`<prefix>/<server-uuid>/backup-...zip`). |
+| `STELLARR_CLOUDFLARE_R2_PREFIX` | string | `stellarr` | Key prefix (`<prefix>/<server-uuid>/backup-...zip`); printable ASCII in `worker` mode. |
 
 ## Language, identity, and integrations
 
