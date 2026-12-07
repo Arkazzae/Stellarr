@@ -897,6 +897,38 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_call_keeps_its_own_data_until_the_conversation_goes() {
+        let db = database();
+        let alice = person(&db, "Alice");
+        let call = Id::random();
+        db.execute("INSERT INTO DirectConversations(Id) VALUES(?1)", [call])
+            .unwrap();
+        let store = scoped(&call.to_db_text());
+        store
+            .set_record(
+                &db,
+                verdict(alice, json!({"call": "recordSet", "key": "k", "value": 1})),
+            )
+            .unwrap();
+        store
+            .save(
+                &db,
+                verdict(
+                    alice,
+                    json!({"call": "boardSave", "board": "best", "person": alice, "score": 1}),
+                ),
+            )
+            .unwrap();
+        let used = usage(&db, &store.source, &store.activity).unwrap();
+        assert_eq!(used["channel"]["records"], 1);
+        assert_eq!(used["channel"]["entries"], 1);
+        db.execute("DELETE FROM DirectConversations WHERE Id=?1", [call])
+            .unwrap();
+        let used = usage(&db, &store.source, &store.activity).unwrap();
+        assert_eq!(used["channel"], json!({"records": 0, "recordBytes": 0, "boards": 0, "entries": 0, "channels": 0}));
+    }
+
+    #[test]
     fn boards_keep_the_better_score_and_rank_ties_by_who_came_first() {
         let db = database();
         let alice = person(&db, "Alice");
