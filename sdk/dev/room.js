@@ -37,12 +37,14 @@ export const storageLimits = Object.freeze({
   accountFileBytes: 64 * 1024 * 1024, channelFileBytes: 128 * 1024 * 1024,
   transfers: 4, transfersWaiting: 32, callsPerSecond: 16,
 });
-// Whether each call writes. Reads need a live lease only; writes need a seat,
-// or under host authority the host.
+// Whether each call needs a seat, or under host authority the host. Reads
+// need a live lease only, and so does a file's delete: its author deletes it
+// whatever their seat, and under host authority the host deletes any file,
+// which the transport decides from `actor` and `host`.
 const storageCalls = {
   recordGet: false, recordList: false, recordSet: true, recordDelete: true,
   boardTop: false, boardGet: false, boardSave: true, boardRemove: true,
-  fileInfo: false, fileGet: false, fileList: false, filePut: true, fileDelete: true,
+  fileInfo: false, fileGet: false, fileList: false, filePut: true, fileDelete: false,
 };
 // The server names each file; a media type is metadata, never what serves it.
 const fileId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -261,13 +263,13 @@ export function createRoom({ authority = "shared", seats, permissions = [], limi
   function storage(member, input, time) {
     if (!permissions.includes("storage.shared"))
       fail(403, "This activity did not ask for shared storage.", "permission");
-    const writes = Object.prototype.hasOwnProperty.call(storageCalls, input.call) ? storageCalls[input.call] : undefined;
-    if (writes === undefined || (input.scope !== "instance" && input.scope !== "channel"))
+    const seated = Object.prototype.hasOwnProperty.call(storageCalls, input.call) ? storageCalls[input.call] : undefined;
+    if (seated === undefined || (input.scope !== "instance" && input.scope !== "channel"))
       fail(400, "Unknown storage call.");
     try { acceptRate(member.stores, storageLimits.callsPerSecond, time); }
     catch (error) { fail(429, error.message, "rateLimited"); }
     const leading = hosted && host === member.id;
-    if (writes && !(hosted ? leading : member.seated))
+    if (seated && !(hosted ? leading : member.seated))
       fail(403, hosted ? "Only the host writes shared data." : "Spectators read shared data only.", "readOnly");
     const call = { scope: input.scope, call: input.call, actor: member.id, host: leading };
     switch (input.call) {

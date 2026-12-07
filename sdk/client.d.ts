@@ -178,7 +178,11 @@ export interface StoredFiles {
   info(id: string): Promise<StoredFile | null>;
   /** A page in id order: up to `limit` (1–100, default 50) files. Pass `next` as `after` for the next page; null at the end. */
   list(options?: { after?: string | null; limit?: number }): Promise<{ items: StoredFile[]; next: string | null }>;
-  /** Deletes a file: its author may, or under host authority the host. One that is already gone is not an error. */
+  /**
+   * Deletes a file. Its author may, whatever their seat (a spectator, a player
+   * who gave up their seat, a former host), and under host authority so may
+   * the host, any file. One that is already gone is not an error.
+   */
   delete(id: string): Promise<void>;
 }
 /** One scope of shared storage. */
