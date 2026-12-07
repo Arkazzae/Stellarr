@@ -1,6 +1,6 @@
 # API and CLI reference
 
-Complete technical reference for `@stellarr/sdk` (`0.6.1`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
+Complete technical reference for `@stellarr/sdk` (`0.6.2`), `/_stellarr/sdk/v1.js`, `stellarr.json`, the `stellarr` CLI, and the `@stellarr/sdk/bots` entry point for bot workers.
 
 ---
 
