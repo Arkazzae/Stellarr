@@ -363,7 +363,9 @@ fn referred_by(snapshot: &Path) -> rusqlite::Result<Vec<(String, u64)>> {
          UNION ALL
          SELECT \"PreviewObjectKey\", coalesce(\"PreviewSizeBytes\", 0) FROM \"ImageAttachments\" WHERE \"PreviewObjectKey\" IS NOT NULL
          UNION ALL
-         SELECT \"ObjectKey\", \"SizeBytes\" FROM \"ServerEmoji\"",
+         SELECT \"ObjectKey\", \"SizeBytes\" FROM \"ServerEmoji\"
+         UNION ALL
+         SELECT \"ObjectKey\", \"SizeBytes\" FROM \"ActivityStoredFiles\"",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((

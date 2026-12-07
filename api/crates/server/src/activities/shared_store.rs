@@ -97,10 +97,10 @@ fn given<T>(value: Option<T>) -> ApiResult<T> {
 }
 
 /// One scope of one activity: `channel` is `""` for the instance.
-struct Scoped {
-    source: String,
-    activity: String,
-    channel: String,
+pub(super) struct Scoped {
+    pub(super) source: String,
+    pub(super) activity: String,
+    pub(super) channel: String,
 }
 
 struct Record {
@@ -117,6 +117,28 @@ fn parsed(text: &str) -> ApiResult<Value> {
 }
 
 impl Scoped {
+    /// What a verdict on `scope` reaches of `store`: the channel scope only
+    /// where the session runs in one.
+    pub(super) fn of(store: Store, scope: &str) -> ApiResult<Scoped> {
+        let channel = match scope {
+            "instance" => String::new(),
+            "channel" => store
+                .channel
+                .ok_or_else(|| -> ApiError {
+                    Problem::new(StatusCode::BAD_REQUEST)
+                        .title("This session has no channel.")
+                        .into()
+                })?
+                .to_db_text(),
+            _ => return Err(ApiError::bad_request()),
+        };
+        Ok(Scoped {
+            source: store.source,
+            activity: store.activity,
+            channel,
+        })
+    }
+
     fn record(&self, db: &Connection, key: &str) -> rusqlite::Result<Option<Record>> {
         db.query_row(
             "SELECT Revision, Previous, Value, Bytes, Author, UpdatedAt FROM ActivityRecords
@@ -521,7 +543,7 @@ impl Scoped {
 
 /// Whether the room's channel or direct conversation still exists. A write
 /// after it is gone would leave rows that nothing deletes.
-fn channel_exists(db: &Connection, channel: &str) -> rusqlite::Result<bool> {
+pub(super) fn channel_exists(db: &Connection, channel: &str) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM \"Channels\" WHERE \"Id\"=?1)
              OR EXISTS(SELECT 1 FROM \"DirectConversations\" WHERE \"Id\"=?1)",
@@ -533,24 +555,12 @@ fn channel_exists(db: &Connection, channel: &str) -> rusqlite::Result<bool> {
 /// Answers one call on the room's verdict. The caller holds the activities
 /// gate for reading, so an Uninstall cannot run in between.
 pub(super) async fn run(state: &AppState, store: Store, verdict: Value) -> ApiResult<Value> {
+    let call = verdict["call"].as_str().unwrap_or_default();
+    if call.starts_with("file") {
+        return super::shared_files::run(state, store, verdict).await;
+    }
     let verdict: Verdict = serde_json::from_value(verdict).map_err(ApiError::internal)?;
-    let channel = match verdict.scope.as_str() {
-        "instance" => String::new(),
-        "channel" => store
-            .channel
-            .ok_or_else(|| -> ApiError {
-                Problem::new(StatusCode::BAD_REQUEST)
-                    .title("This session has no channel.")
-                    .into()
-            })?
-            .to_db_text(),
-        _ => return Err(ApiError::bad_request()),
-    };
-    let scoped = Scoped {
-        source: store.source,
-        activity: store.activity,
-        channel,
-    };
+    let scoped = Scoped::of(store, &verdict.scope)?;
     match verdict.call.as_str() {
         "recordGet" => {
             state
@@ -602,7 +612,7 @@ pub(super) async fn run(state: &AppState, store: Store, verdict: Value) -> ApiRe
 
 /// What an activity keeps, for each scope, as Cockpit shows it.
 pub(super) fn usage(db: &Connection, source: &str, activity: &str) -> rusqlite::Result<Value> {
-    let nothing = json!({ "records": 0, "recordBytes": 0, "boards": 0, "entries": 0 });
+    let nothing = json!({ "records": 0, "recordBytes": 0, "boards": 0, "entries": 0, "files": 0, "fileBytes": 0 });
     let mut scopes = [nothing.clone(), nothing];
     let mut records = db.prepare(
         "SELECT Channel <> '', COUNT(*), COALESCE(SUM(Bytes), 0) FROM ActivityRecords
@@ -634,9 +644,25 @@ pub(super) fn usage(db: &Connection, source: &str, activity: &str) -> rusqlite::
         scopes[usize::from(channel)]["boards"] = json!(count);
         scopes[usize::from(channel)]["entries"] = json!(entries);
     }
+    let mut files = db.prepare(
+        "SELECT Channel <> '', COUNT(*), COALESCE(SUM(SizeBytes), 0) FROM ActivityStoredFiles
+         WHERE Source=?1 AND Activity=?2 GROUP BY Channel <> ''",
+    )?;
+    for row in files.query_map(params![source, activity], |row| {
+        Ok((
+            row.get::<_, bool>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (channel, count, bytes) = row?;
+        scopes[usize::from(channel)]["files"] = json!(count);
+        scopes[usize::from(channel)]["fileBytes"] = json!(bytes);
+    }
     let channels: i64 = db.query_row(
         "SELECT COUNT(*) FROM (SELECT Channel FROM ActivityRecords WHERE Source=?1 AND Activity=?2 AND Channel <> ''
-         UNION SELECT Channel FROM ActivityBoards WHERE Source=?1 AND Activity=?2 AND Channel <> '')",
+         UNION SELECT Channel FROM ActivityBoards WHERE Source=?1 AND Activity=?2 AND Channel <> ''
+         UNION SELECT Channel FROM ActivityStoredFiles WHERE Source=?1 AND Activity=?2 AND Channel <> '')",
         params![source, activity],
         |row| row.get(0),
     )?;
@@ -645,8 +671,8 @@ pub(super) fn usage(db: &Connection, source: &str, activity: &str) -> rusqlite::
     Ok(json!({ "instance": instance, "channel": channel }))
 }
 
-/// Deletes everything an activity keeps, in both scopes. Revisions keep
-/// counting, so none is ever given twice.
+/// Deletes everything an activity keeps, in both scopes, files included.
+/// Revisions keep counting, so none is ever given twice.
 pub(super) fn wipe(db: &Connection, source: &str, activity: &str) -> rusqlite::Result<()> {
     db.execute(
         "DELETE FROM ActivityRecords WHERE Source=?1 AND Activity=?2",
@@ -654,6 +680,11 @@ pub(super) fn wipe(db: &Connection, source: &str, activity: &str) -> rusqlite::R
     )?;
     db.execute(
         "DELETE FROM ActivityBoards WHERE Source=?1 AND Activity=?2",
+        params![source, activity],
+    )?;
+    // Each file's object is queued for deletion by `shared_files.sql`.
+    db.execute(
+        "DELETE FROM ActivityStoredFiles WHERE Source=?1 AND Activity=?2",
         params![source, activity],
     )?;
     Ok(())
@@ -699,7 +730,12 @@ mod tests {
              CREATE TABLE ActivityInstalls (Id TEXT PRIMARY KEY, Source TEXT, Activity TEXT);",
         )
         .unwrap();
+        db.execute_batch(
+            "CREATE TABLE ObjectDeletions (ObjectKey TEXT PRIMARY KEY, QueuedAt TEXT NOT NULL);",
+        )
+        .unwrap();
         db.execute_batch(include_str!("shared_store.sql")).unwrap();
+        db.execute_batch(include_str!("shared_files.sql")).unwrap();
         db
     }
 
@@ -925,7 +961,10 @@ mod tests {
         db.execute("DELETE FROM DirectConversations WHERE Id=?1", [call])
             .unwrap();
         let used = usage(&db, &store.source, &store.activity).unwrap();
-        assert_eq!(used["channel"], json!({"records": 0, "recordBytes": 0, "boards": 0, "entries": 0, "channels": 0}));
+        assert_eq!(
+            used["channel"],
+            json!({"records": 0, "recordBytes": 0, "boards": 0, "entries": 0, "files": 0, "fileBytes": 0, "channels": 0})
+        );
     }
 
     #[test]

@@ -368,11 +368,11 @@ fn the_migration_gives_the_permission_to_owners_and_administrators_and_adds_the_
     };
 
     // The step runs again on a file that has the column already, and so do
-    // the twelve after it (the activity dates and update checks, the marker
+    // the thirteen after it (the activity dates and update checks, the marker
     // and settings columns, the webhook tables, the bot column and tables,
-    // the shared storage of activities), which change nothing they have not
-    // changed already. Add the entries a migration appends.
-    reopen(13);
+    // the shared storage of activities and its files), which change nothing
+    // they have not changed already. Add the entries a migration appends.
+    reopen(14);
 
     assert_eq!(mask(world.owner_role), ALL);
     assert_eq!(mask(admins) & MENTION_EVERYONE, MENTION_EVERYONE);

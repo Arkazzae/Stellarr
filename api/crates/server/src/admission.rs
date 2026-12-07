@@ -201,7 +201,7 @@ impl AdmissionGate {
 }
 
 /// What is stored already: the sizes of every attachment's object and its
-/// poster and preview, and of every emoji.
+/// poster and preview, of every emoji and of every activity's stored file.
 struct Stored {
     user: i64,
     total: i64,
@@ -211,6 +211,8 @@ impl Stored {
     fn of(db: &Connection, user: Id) -> rusqlite::Result<Stored> {
         const ATTACHMENTS: &str = "SELECT COALESCE(SUM(\"SizeBytes\" + COALESCE(\"PosterSizeBytes\", 0) + COALESCE(\"PreviewSizeBytes\", 0)), 0) FROM \"ImageAttachments\"";
         const EMOJI: &str = "SELECT COALESCE(SUM(\"SizeBytes\"), 0) FROM \"ServerEmoji\"";
+        const ACTIVITY_FILES: &str =
+            "SELECT COALESCE(SUM(\"SizeBytes\"), 0) FROM \"ActivityStoredFiles\"";
         let of_user = |sql: &str| -> rusqlite::Result<i64> {
             db.query_row(
                 &format!("{sql} WHERE \"UploadedById\" = ?1"),
@@ -220,8 +222,12 @@ impl Stored {
         };
         let all = |sql: &str| -> rusqlite::Result<i64> { db.query_row(sql, [], |row| row.get(0)) };
         Ok(Stored {
-            user: of_user(ATTACHMENTS)?.saturating_add(of_user(EMOJI)?),
-            total: all(ATTACHMENTS)?.saturating_add(all(EMOJI)?),
+            user: of_user(ATTACHMENTS)?
+                .saturating_add(of_user(EMOJI)?)
+                .saturating_add(of_user(ACTIVITY_FILES)?),
+            total: all(ATTACHMENTS)?
+                .saturating_add(all(EMOJI)?)
+                .saturating_add(all(ACTIVITY_FILES)?),
         })
     }
 }
