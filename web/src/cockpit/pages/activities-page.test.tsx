@@ -359,16 +359,18 @@ describe("ActivitiesPage", () => {
     expect(api.mock.calls.filter(([called]) => called.endsWith("/check"))).toHaveLength(1);
   });
 
-  it("shows what an activity keeps for everyone, and deletes all of it only once confirmed", async () => {
+  it("shows what an activity keeps for everyone and of people's own, and deletes all of it only once confirmed", async () => {
     const shared = release({ id: "board", name: "Board", version: "1.0.0", permissions: ["storage.shared"] });
     const scope = (records: number, recordBytes: number, boards: number, entries: number) =>
       ({ records, recordBytes, boards, entries, files: 0, fileBytes: 0 });
-    let usage = { instance: scope(12, 3 * 1024, 1, 40), channel: { ...scope(5, 512, 0, 0), channels: 3 } };
+    let usage = {
+      instance: scope(12, 3 * 1024, 1, 40), channel: { ...scope(5, 512, 0, 0), channels: 3 }, mine: { ...scope(7, 900, 0, 0), accounts: 2 },
+    };
     api.mockImplementation(async (path) => {
       if (path === base) return { activities: [installed(shared, "board-install")], hosting: true, checkHours: 12 };
       if (path === base + "/board-install/storage") return structuredClone(usage);
       if (path === base + "/board-install/storage/wipe") {
-        usage = { instance: scope(0, 0, 0, 0), channel: { ...scope(0, 0, 0, 0), channels: 0 } };
+        usage = { instance: scope(0, 0, 0, 0), channel: { ...scope(0, 0, 0, 0), channels: 0 }, mine: { ...scope(0, 0, 0, 0), accounts: 0 } };
         return structuredClone(usage);
       }
       throw new Error("Unexpected activity request " + path);
@@ -384,6 +386,10 @@ describe("ActivitiesPage", () => {
     expect(within(instance).getByText("12")).toBeTruthy();
     expect(within(instance).getByText("40")).toBeTruthy();
     expect(within(dialog).getByRole("row", { name: /Kanały: 3/ })).toBeTruthy();
+    // What people keep of their own is counted, and nobody lists it here.
+    const own = within(dialog).getByRole("row", { name: /Własne dane osób: 2/ });
+    expect(within(own).getByText("7")).toBeTruthy();
+    expect(within(dialog).getByText(/Własne dane widzi tylko osoba/)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Usuń dane" }));
     expect(sent("/board-install/storage/wipe")).toHaveLength(0);
@@ -395,7 +401,9 @@ describe("ActivitiesPage", () => {
   it("lists the files an activity keeps with who sent them and where, a page at a time, and deletes one once confirmed", async () => {
     const shared = release({ id: "board", name: "Board", version: "1.0.0", permissions: ["storage.shared"] });
     const empty = { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0 };
-    const usage = { instance: { ...empty, files: 2, fileBytes: 3 * 1024 }, channel: { ...empty, files: 1, fileBytes: 2048, channels: 1 } };
+    const usage = {
+      instance: { ...empty, files: 2, fileBytes: 3 * 1024 }, channel: { ...empty, files: 1, fileBytes: 2048, channels: 1 }, mine: { ...empty, accounts: 0 },
+    };
     const file = (id: string, name: string, place: Partial<{ scope: string; channel: unknown }> = {}) => ({
       id, name, type: "image/png", size: 1024, createdAt: Date.UTC(2026, 10, 20, 12), author: { id: "u1", name: "Ala" },
       scope: "instance", channel: null, ...place,
@@ -445,7 +453,10 @@ describe("ActivitiesPage", () => {
     api.mockImplementation(async (path, options = {}) => {
       if (path === base) return { activities: structuredClone(library), hosting: true, checkHours: 12 };
       if (path === base + "/cards-install/storage") {
-        return { instance: { ...nothing, records: 2, recordBytes: 2048 }, channel: { ...nothing, entries: 4, channels: 1 } };
+        return {
+          instance: { ...nothing, records: 2, recordBytes: 2048 }, channel: { ...nothing, entries: 4, channels: 1 },
+          mine: { ...nothing, records: 3, recordBytes: 1024, files: 1, fileBytes: 1024, accounts: 1 },
+        };
       }
       if (path === base + "/cards-install/manage") {
         expect(options.body).toEqual({ action: "uninstall" });
@@ -463,7 +474,7 @@ describe("ActivitiesPage", () => {
     const dialog = screen.getByRole("dialog", { name: "Odinstalować aktywność Cards?" });
     expect(sent("/cards-install/manage")).toHaveLength(0);
     // The owner learns what else goes before confirming.
-    expect(await within(dialog).findByText(/Rekordy: 2 \(2\skB\), wpisy w tablicach wyników: 4, pliki: 0 \(0\skB\)\./)).toBeTruthy();
+    expect(await within(dialog).findByText(/Rekordy: 5 \(3\skB\), wpisy w tablicach wyników: 4, pliki: 1 \(1\skB\)\./)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Odinstaluj" }));
     expect(await screen.findByText(/Nie zainstalowano jeszcze/)).toBeTruthy();

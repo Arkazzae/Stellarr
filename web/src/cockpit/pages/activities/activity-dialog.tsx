@@ -33,6 +33,7 @@ import {
   playersLabel,
   releaseTag,
   repositoryName,
+  storedScopes,
   storesAnything,
   type ActivityArtwork,
   type ActivityChoice,
@@ -512,6 +513,7 @@ function StoredData({ entry }: { entry: InstalledActivity }) {
     ? [
         [t("activities.storage.instance"), usage.instance],
         [t("activities.storage.channels", { count: formatNumber(usage.channel.channels) }), usage.channel],
+        [t("activities.storage.mine", { count: formatNumber(usage.mine.accounts) }), usage.mine],
       ]
     : [];
 
@@ -550,6 +552,7 @@ function StoredData({ entry }: { entry: InstalledActivity }) {
               ))}
             </TableBody>
           </Table>
+          {usage.mine.accounts > 0 ? <p className="text-muted-foreground">{t("activities.storage.mineNote")}</p> : null}
           {usage.instance.files + usage.channel.files > 0 ? <StoredFiles install={entry.install} onUsage={setUsage} /> : null}
           {confirming ? (
             <Alert variant="destructive">
@@ -616,11 +619,12 @@ export function UninstallStep({
 }) {
   const { pending, failure, attempt } = useAttempt();
   const { usage } = useStorageUsage(entry.install);
-  const records = usage ? usage.instance.records + usage.channel.records : 0;
-  const bytes = usage ? usage.instance.recordBytes + usage.channel.recordBytes : 0;
-  const entries = usage ? usage.instance.entries + usage.channel.entries : 0;
-  const files = usage ? usage.instance.files + usage.channel.files : 0;
-  const fileBytes = usage ? usage.instance.fileBytes + usage.channel.fileBytes : 0;
+  const total = (field: keyof StoredScope) => (usage ? storedScopes(usage).reduce((sum, scope) => sum + scope[field], 0) : 0);
+  const records = total("records");
+  const bytes = total("recordBytes");
+  const entries = total("entries");
+  const files = total("files");
+  const fileBytes = total("fileBytes");
 
   return (
     <>
