@@ -795,6 +795,18 @@ fn an_enabled_offsite_destination_has_to_be_possible_before_the_start() {
         ("STELLARR_CLOUDFLARE_R2_ENDPOINT", "https://relay.example"),
     ]);
     assert!(relay.is_ok());
+    // The relay is given the key in a header, so its prefix is ASCII; S3
+    // takes the same prefix in the path.
+    let beyond_ascii = ("STELLARR_CLOUDFLARE_R2_PREFIX", "kopie/żółw");
+    let relay = production(&[
+        ("STELLARR_CLOUDFLARE_R2_ENABLED", "true"),
+        ("STELLARR_CLOUDFLARE_R2_MODE", "worker"),
+        ("STELLARR_CLOUDFLARE_R2_ENDPOINT", "https://relay.example"),
+        beyond_ascii,
+    ]);
+    assert!(relay.is_err());
+    let s3 = production(&[good.as_slice(), &[beyond_ascii]].concat());
+    assert_eq!(s3.unwrap().cloudflare_r2.prefix, "kopie/żółw");
 }
 
 #[test]

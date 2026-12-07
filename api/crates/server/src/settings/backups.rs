@@ -100,7 +100,13 @@ impl CloudflareR2Settings {
                     && !self.region.trim().is_empty()
                     && has_safe_prefix(&self.prefix)
             }
-            R2_MODE_WORKER => is_plain_https_url(&self.endpoint) && has_safe_prefix(&self.prefix),
+            // The relay takes the key in a header, which carries printable
+            // ASCII alone; S3 writes the key into its path, encoded.
+            R2_MODE_WORKER => {
+                is_plain_https_url(&self.endpoint)
+                    && has_safe_prefix(&self.prefix)
+                    && self.prefix.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            }
             _ => false,
         }
     }
