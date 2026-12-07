@@ -123,18 +123,22 @@ const REFUSALS: readonly ActivityRefusal[] = [
 
 /**
  * A refused or failed activities request. `status` is 0 when no answer came;
- * `message` is the body's text, which a frame's own requests hand on to the
- * activity.
+ * `message` is the body's text, or a problem's title, which a frame's own
+ * requests hand on to the activity. `reason` is the problem's code as the
+ * server gave it, such as `conflict` or `quota` for shared storage, which the
+ * activity reads as `error.code`.
  */
 export class ActivityRequestError extends Error {
   readonly status: number;
   readonly code: ActivityRefusal | null;
+  readonly reason: string | null;
 
-  constructor(status: number, code: ActivityRefusal | null, message: string) {
+  constructor(status: number, code: ActivityRefusal | null, message: string, reason: string | null = code) {
     super(message);
     this.name = "ActivityRequestError";
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -143,14 +147,28 @@ function refusalOf(code: string | null): ActivityRefusal | null {
 }
 
 async function failure(response: Response): Promise<ActivityRequestError> {
-  const code = refusalOf(await problemCode(response));
+  const reason = await problemCode(response);
   let text = "";
   try {
     text = await response.text();
   } catch {
     // The status and the code say enough.
   }
-  return new ActivityRequestError(response.status, code, text || `Activity request failed (${response.status}).`);
+  // A problem says what went wrong in its title; its whole body is no message.
+  if (reason !== null) {
+    try {
+      const problem = JSON.parse(text) as unknown;
+      if (isRecord(problem) && typeof problem["title"] === "string") text = problem["title"];
+    } catch {
+      // The body read as JSON for its code, so this does not happen.
+    }
+  }
+  return new ActivityRequestError(
+    response.status,
+    refusalOf(reason),
+    text || `Activity request failed (${response.status}).`,
+    reason,
+  );
 }
 
 async function send(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {

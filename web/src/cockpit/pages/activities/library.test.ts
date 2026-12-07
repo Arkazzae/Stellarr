@@ -29,6 +29,11 @@ describe("permissionLabel", () => {
     ["input.pointerLock", "Przechwytywanie wskaźnika myszy po kliknięciu w aktywności. Esc zawsze go zwalnia", "Blokada wskaźnika"],
     ["clipboard.write", "Kopiowanie do schowka po kliknięciu w aktywności, bez odczytu schowka", "Schowek"],
     ["display.wakeLock", "Utrzymywanie włączonego ekranu, gdy aktywność jest widoczna", "Ekran włączony"],
+    [
+      "storage.shared",
+      "Wspólne dane: zapisuje dane i pliki widoczne dla wszystkich na tej instancji albo na kanale, na którym działa",
+      "Wspólne dane",
+    ],
   ])("names %s for the owner's review and for the table", (name, sentence, short) => {
     expect(permissionLabel(name)).toBe(sentence);
     expect(permissionShort(name)).toBe(short);

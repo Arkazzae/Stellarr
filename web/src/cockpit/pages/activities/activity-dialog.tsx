@@ -11,24 +11,34 @@ import {
   Input,
   Label,
   Spinner,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@stellarr/ui";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { t } from "../../i18n";
-import { formatShortDateTime } from "../../i18n/format";
+import { formatNumber, formatShortDateTime } from "../../i18n/format";
 import {
   activityApi,
   categoryLabel,
   explain,
   formatSize,
+  formatStoredSize,
   permissionLabel,
   playersLabel,
   releaseTag,
   repositoryName,
+  storesAnything,
   type ActivityArtwork,
   type ActivityChoice,
   type ActivityRelease,
   type InstalledActivity,
+  type StorageUsage,
+  type StoredScope,
 } from "./library";
 
 /** An activity's icon, or its initial where the package ships none. */
@@ -357,12 +367,117 @@ export function ReviewStep({
   );
 }
 
+/** What an installation keeps in shared storage; null until the server answers, and when it cannot. */
+function useStorageUsage(install: string) {
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [unread, setUnread] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    activityApi.storage(install, controller.signal).then(setUsage, () => {
+      if (!controller.signal.aborted) setUnread(true);
+    });
+    return () => controller.abort();
+  }, [install]);
+
+  return { usage, unread, setUsage };
+}
+
+/**
+ * What the activity keeps for everyone, on the instance and on channels, and
+ * a way to delete all of it. Shown when the activity asks for shared storage,
+ * or still keeps some after a version that no longer asks.
+ */
+function StoredData({ entry }: { entry: InstalledActivity }) {
+  const { usage, unread, setUsage } = useStorageUsage(entry.install);
+  const [confirming, setConfirming] = useState(false);
+  const { pending, failure, attempt } = useAttempt();
+  const kept = usage !== null && storesAnything(usage);
+  if (!entry.manifest.permissions.includes("storage.shared") && !kept) return null;
+
+  const rows: [string, StoredScope][] = usage
+    ? [
+        [t("activities.storage.instance"), usage.instance],
+        [t("activities.storage.channels", { count: formatNumber(usage.channel.channels) }), usage.channel],
+      ]
+    : [];
+
+  return (
+    <section className="space-y-2 text-sm">
+      <h3 className="font-medium">{t("activities.storage")}</h3>
+      {usage === null ? (
+        <p className="text-muted-foreground">{t(unread ? "activities.storage.failed" : "activities.storage.loading")}</p>
+      ) : !kept ? (
+        <p className="text-muted-foreground">{t("activities.storage.empty")}</p>
+      ) : (
+        <>
+          <Table className="tabular-nums">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("activities.storage.scope")}</TableHead>
+                <TableHead className="text-right">{t("activities.storage.records")}</TableHead>
+                <TableHead className="text-right">{t("activities.col.size")}</TableHead>
+                <TableHead className="text-right">{t("activities.storage.boards")}</TableHead>
+                <TableHead className="text-right">{t("activities.storage.entries")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map(([label, scope]) => (
+                <TableRow key={label}>
+                  <TableHead scope="row">{label}</TableHead>
+                  <TableCell className="text-right">{formatNumber(scope.records)}</TableCell>
+                  <TableCell className="text-right">{formatStoredSize(scope.recordBytes)}</TableCell>
+                  <TableCell className="text-right">{formatNumber(scope.boards)}</TableCell>
+                  <TableCell className="text-right">{formatNumber(scope.entries)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {confirming ? (
+            <Alert variant="destructive">
+              <AlertDescription className="space-y-3">
+                <p>{t("activities.storage.wipeConfirm")}</p>
+                <span className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(false)}>
+                    {t("activities.cancel")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger-solid"
+                    disabled={pending}
+                    onClick={() =>
+                      void attempt(async () => {
+                        setUsage(await activityApi.wipeStorage(entry.install));
+                        setConfirming(false);
+                      })
+                    }
+                  >
+                    {pending ? <Spinner /> : null}
+                    {t("activities.storage.wipe")}
+                  </Button>
+                </span>
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Button type="button" size="sm" variant="danger" onClick={() => setConfirming(true)}>
+              {t("activities.storage.wipe")}
+            </Button>
+          )}
+          <Failure message={failure} />
+        </>
+      )}
+    </section>
+  );
+}
+
 /** What is installed, in full: the table has room for a summary only. */
 export function DetailsStep({ entry, onClose }: { entry: InstalledActivity; onClose: () => void }) {
   return (
     <>
       <ReleaseHeader release={entry} />
       <ReleaseFacts release={entry} previous={null} history={entry} />
+      <StoredData entry={entry} />
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onClose} autoFocus>
           {t("common.close")}
@@ -382,6 +497,10 @@ export function UninstallStep({
   onCancel: () => void;
 }) {
   const { pending, failure, attempt } = useAttempt();
+  const { usage } = useStorageUsage(entry.install);
+  const records = usage ? usage.instance.records + usage.channel.records : 0;
+  const bytes = usage ? usage.instance.recordBytes + usage.channel.recordBytes : 0;
+  const entries = usage ? usage.instance.entries + usage.channel.entries : 0;
 
   return (
     <>
@@ -389,6 +508,15 @@ export function UninstallStep({
         <DialogTitle>{t("activities.uninstall.title", { name: entry.manifest.name })}</DialogTitle>
         <DialogDescription>{t("activities.confirmRemove")}</DialogDescription>
       </DialogHeader>
+      {usage && storesAnything(usage) ? (
+        <p className="text-sm">
+          {t("activities.uninstall.storage", {
+            records: formatNumber(records),
+            size: formatStoredSize(bytes),
+            entries: formatNumber(entries),
+          })}
+        </p>
+      ) : null}
       <Failure message={failure} />
       <DialogFooter>
         <Button type="button" variant="secondary" onClick={onCancel} autoFocus>

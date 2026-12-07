@@ -359,10 +359,46 @@ describe("ActivitiesPage", () => {
     expect(api.mock.calls.filter(([called]) => called.endsWith("/check"))).toHaveLength(1);
   });
 
+  it("shows what an activity keeps for everyone, and deletes all of it only once confirmed", async () => {
+    const shared = release({ id: "board", name: "Board", version: "1.0.0", permissions: ["storage.shared"] });
+    const scope = (records: number, recordBytes: number, boards: number, entries: number) => ({ records, recordBytes, boards, entries });
+    let usage = { instance: scope(12, 3 * 1024, 1, 40), channel: { ...scope(5, 512, 0, 0), channels: 3 } };
+    api.mockImplementation(async (path) => {
+      if (path === base) return { activities: [installed(shared, "board-install")], hosting: true, checkHours: 12 };
+      if (path === base + "/board-install/storage") return structuredClone(usage);
+      if (path === base + "/board-install/storage/wipe") {
+        usage = { instance: scope(0, 0, 0, 0), channel: { ...scope(0, 0, 0, 0), channels: 0 } };
+        return structuredClone(usage);
+      }
+      throw new Error("Unexpected activity request " + path);
+    });
+    const user = userEvent.setup();
+    render(<ActivitiesPage />);
+    await screen.findByRole("row", { name: /Board/ });
+
+    await user.click(screen.getByRole("button", { name: "Akcje dla aktywności Board" }));
+    await user.click(screen.getByRole("menuitem", { name: "Szczegóły" }));
+    const dialog = screen.getByRole("dialog", { name: "Board" });
+    const instance = await within(dialog).findByRole("row", { name: /Cała instancja/ });
+    expect(within(instance).getByText("12")).toBeTruthy();
+    expect(within(instance).getByText("40")).toBeTruthy();
+    expect(within(dialog).getByRole("row", { name: /Kanały: 3/ })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Usuń dane" }));
+    expect(sent("/board-install/storage/wipe")).toHaveLength(0);
+    await user.click(within(within(dialog).getByRole("alert")).getByRole("button", { name: "Usuń dane" }));
+    expect(await within(dialog).findByText("Aktywność nie zapisała jeszcze wspólnych danych.")).toBeTruthy();
+    expect(sent("/board-install/storage/wipe")).toHaveLength(1);
+  });
+
   it("uninstalls from the row's menu only after the dialog confirms it", async () => {
     const library = [installed(release({ id: "cards", name: "Cards", version: "2.0.0" }), "cards-install")];
+    const nothing = { records: 0, recordBytes: 0, boards: 0, entries: 0 };
     api.mockImplementation(async (path, options = {}) => {
       if (path === base) return { activities: structuredClone(library), hosting: true, checkHours: 12 };
+      if (path === base + "/cards-install/storage") {
+        return { instance: { ...nothing, records: 2, recordBytes: 2048 }, channel: { ...nothing, entries: 4, channels: 1 } };
+      }
       if (path === base + "/cards-install/manage") {
         expect(options.body).toEqual({ action: "uninstall" });
         library.length = 0;
@@ -378,6 +414,8 @@ describe("ActivitiesPage", () => {
     await user.click(screen.getByRole("menuitem", { name: "Odinstaluj" }));
     const dialog = screen.getByRole("dialog", { name: "Odinstalować aktywność Cards?" });
     expect(sent("/cards-install/manage")).toHaveLength(0);
+    // The owner learns what else goes before confirming.
+    expect(await within(dialog).findByText(/Rekordy: 2 \(2\skB\), wpisy w tablicach wyników: 4\./)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Odinstaluj" }));
     expect(await screen.findByText(/Nie zainstalowano jeszcze/)).toBeTruthy();
