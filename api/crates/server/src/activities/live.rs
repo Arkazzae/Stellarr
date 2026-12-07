@@ -272,14 +272,21 @@ async fn announce(state: &AppState, changed: Vec<Change>) {
     }
 }
 
-fn participant(user: &User) -> Value {
-    let avatar = user
-        .avatar_url
-        .as_deref()
+/// Somebody as an activity sees them, with the portrait the frame loads
+/// through `/_stellarr/avatars/` (`serve_avatar`), which serves any account's
+/// current one: a board names people who are not in the room.
+pub(super) fn person(id: Id, name: &str, avatar_url: Option<&str>) -> Value {
+    let avatar = avatar_url
         .and_then(|url| url.strip_prefix("/assets/"))
         .and_then(Id::parse)
-        .map(|asset| format!("/_stellarr/avatars/{}/{asset}", user.id));
-    json!({ "id": user.id, "name": user.display_name, "username": user.username, "avatar": avatar })
+        .map(|asset| format!("/_stellarr/avatars/{id}/{asset}"));
+    json!({ "id": id, "name": name, "avatar": avatar })
+}
+
+fn participant(user: &User) -> Value {
+    let mut value = person(user.id, &user.display_name, user.avatar_url.as_deref());
+    value["username"] = json!(user.username);
+    value
 }
 
 impl Sessions {
@@ -1103,6 +1110,13 @@ pub(super) async fn hub_room(
     Ok(json!({"value": reply["value"].take()}))
 }
 
+/// What a room call reaches beyond the session: an account's progress, or
+/// the activity's shared storage.
+enum Kept {
+    Progress(super::progress::ProgressKey),
+    Shared(super::shared_store::Store),
+}
+
 pub(super) async fn room(
     State(state): State<AppState>,
     caller: Caller,
@@ -1121,18 +1135,29 @@ pub(super) async fn room(
             .ok_or_else(ApiError::forbidden)?;
         person = participant(&user);
     }
-    let (mut output, progress) = in_session(&state, channel, caller, &input, &origin, |live| {
+    let (mut output, kept) = in_session(&state, channel, caller, &input, &origin, |live| {
         let output = run_action(&state, channel, live, caller, &person, &input.action, None)?;
-        let progress = matches!(
-            input.action["op"].as_str(),
-            Some("loadProgress" | "saveProgress")
-        )
-        .then(|| super::progress::ProgressKey {
-            user: caller.user,
-            source: live.installed.source.clone(),
-            activity: live.installed.manifest.id.clone(),
-        });
-        Ok((output, progress))
+        let source = live.installed.source.clone();
+        let activity = live.installed.manifest.id.clone();
+        let kept = match input.action["op"].as_str() {
+            Some("loadProgress" | "saveProgress") => {
+                Some(Kept::Progress(super::progress::ProgressKey {
+                    user: caller.user,
+                    source,
+                    activity,
+                }))
+            }
+            Some("storage") => Some(Kept::Shared(super::shared_store::Store {
+                source,
+                activity,
+                channel: match channel {
+                    Scope::Voice(room) => Some(room),
+                    Scope::Personal(_) => None,
+                },
+            })),
+            _ => None,
+        };
+        Ok((output, kept))
     })
     .await?;
     if let Some(error) = output.get("error") {
@@ -1140,6 +1165,14 @@ pub(super) async fn room(
             .as_u64()
             .and_then(|s| StatusCode::from_u16(s as u16).ok())
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let message = error.as_str().unwrap_or("Activity rejected the operation.");
+        // A refusal of shared storage names its reason, which the frame reads as `error.code`.
+        if let Some(code) = output["code"].as_str() {
+            return Err(Problem::new(status)
+                .title(message)
+                .with("code", code)
+                .into());
+        }
         return Ok(Response::builder()
             .status(status)
             .header(header::CONTENT_TYPE, "text/plain")
@@ -1152,14 +1185,19 @@ pub(super) async fn room(
             .unwrap());
     }
     let mut value = output["value"].take();
-    if let Some(key) = progress {
-        value = key.run(&state, input.action).await?;
-    } else if input.action["op"] == "open" {
-        value["place"] = channel.place();
-        value["launchMode"] = json!(channel.mode());
-        value["standalone"] = json!(false);
-        value["roomHub"] = json!(state.realtime().is_some());
-        value["progress"] = json!(true);
+    match kept {
+        Some(Kept::Progress(key)) => value = key.run(&state, input.action).await?,
+        // The verdict of the room's authority, never the frame's request, says what to do.
+        Some(Kept::Shared(store)) => value = super::shared_store::run(&state, store, value).await?,
+        None if input.action["op"] == "open" => {
+            value["place"] = channel.place();
+            value["launchMode"] = json!(channel.mode());
+            value["standalone"] = json!(false);
+            value["roomHub"] = json!(state.realtime().is_some());
+            value["progress"] = json!(true);
+            value["storage"] = json!(true);
+        }
+        None => {}
     }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/json")

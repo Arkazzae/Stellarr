@@ -44,7 +44,11 @@ impl Authority {
                         });
                         return JSON.stringify({ value, ...pushed });
                     }
-                    catch(e) { return JSON.stringify({ status: e.status || 500, error: String(e.message) }); }
+                    catch(e) {
+                        const refusal = { status: e.status || 500, error: String(e.message) };
+                        if (typeof e.code === "string") refusal.code = e.code;
+                        return JSON.stringify(refusal);
+                    }
                 };
                 globalThis.updateProfile = person => room.updateProfile(JSON.parse(person));
                 globalThis.revoke = id => room.revoke(id);

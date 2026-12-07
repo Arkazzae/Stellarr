@@ -6,6 +6,7 @@ mod live;
 pub(crate) mod hub;
 mod progress;
 mod releases;
+mod shared_store;
 pub(crate) mod updates;
 
 use axum::extract::{Request, State};
@@ -62,11 +63,13 @@ fn default_launch_modes() -> Vec<LaunchMode> {
     vec![LaunchMode::Voice]
 }
 /// What a manifest may ask for; `sdk/dev/files.js` accepts the same. The last
-/// three change the frame itself (`frame.rs`) once the owner installs the release.
-const PERMISSIONS: [&str; 6] = [
+/// three change the frame itself (`frame.rs`) once the owner installs the
+/// release; `storage.shared` opens shared storage (`shared_store.rs`).
+const PERMISSIONS: [&str; 7] = [
     "media.microphoneLevel",
     "media.cameraTile",
     "media.gifs",
+    "storage.shared",
     "input.pointerLock",
     "clipboard.write",
     "display.wakeLock",
@@ -445,6 +448,51 @@ async fn manage(
     }
     Ok(Json(json!({"ok":true})))
 }
+/// The source and activity id an installation's shared storage is kept under.
+fn stored_as(db: &rusqlite::Connection, id: Id) -> ApiResult<(String, String)> {
+    db.query_row(
+        "SELECT Source, Activity FROM ActivityInstalls WHERE Id=?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(ApiError::not_found)
+}
+/// What an installation keeps in shared storage, for each scope. Uninstall
+/// deletes all of it, which Cockpit says before it asks.
+async fn storage(
+    State(state): State<AppState>,
+    _: InstanceOwner,
+    Path(id): Path<Id>,
+) -> ApiResult<Json<Value>> {
+    let usage = state
+        .database()
+        .read(move |db| -> ApiResult<Value> {
+            let (source, activity) = stored_as(db, id)?;
+            Ok(shared_store::usage(db, &source, &activity)?)
+        })
+        .await?;
+    Ok(Json(usage))
+}
+/// Deletes everything an installation keeps in shared storage, in both
+/// scopes, and answers with what is left: nothing.
+async fn wipe_storage(
+    State(state): State<AppState>,
+    Path(id): Path<Id>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    bind_then_gate::<Value>(&state, request, true).await?;
+    let _gate = state.activities().changes.write().await;
+    let usage = state
+        .database()
+        .write(move |tx| -> ApiResult<Value> {
+            let (source, activity) = stored_as(tx, id)?;
+            shared_store::wipe(tx, &source, &activity)?;
+            Ok(shared_store::usage(tx, &source, &activity)?)
+        })
+        .await?;
+    Ok(Json(usage))
+}
 /// Looks for a newer release of one installation now, as the worker in
 /// `updates` does by itself, and answers with what it found. GitHub's request
 /// limit is a 429, so that Cockpit stops asking about the others.
@@ -498,6 +546,11 @@ pub fn routes() -> Endpoints {
         .json_body()
         .authorized()
         .post("/api/cockpit/activities/{id}/check", check)
+        .json_body()
+        .authorized()
+        .get("/api/cockpit/activities/{id}/storage", storage)
+        .authorized()
+        .post("/api/cockpit/activities/{id}/storage/wipe", wipe_storage)
         .json_body()
         .authorized()
         .post("/api/activities/{channel}/list", live::available)
