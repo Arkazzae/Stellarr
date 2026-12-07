@@ -81,10 +81,10 @@ export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | 
 /** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
 export type ActivityCapability =
   | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress" | "storage"
-  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | ActivityPermission;
-/** Why a call on `session.storage` was refused. */
+  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | "storage.files" | ActivityPermission;
+/** Why a call on `session.storage` was refused; `aborted` only ends a transfer of a file whose `signal` aborted. */
 export type StorageErrorCode =
-  | "permission" | "readOnly" | "conflict" | "notFound" | "tooLarge" | "quota" | "rateLimited" | "unavailable" | "failed";
+  | "permission" | "readOnly" | "conflict" | "notFound" | "tooLarge" | "quota" | "rateLimited" | "unavailable" | "aborted" | "failed";
 export interface StorageError extends Error {
   name: "StorageError";
   code: StorageErrorCode;
@@ -144,11 +144,49 @@ export interface StoredBoard {
   get(person?: string | null, options?: { order?: "desc" | "asc" }): Promise<BoardEntry | null>;
   remove(options?: { for?: string }): Promise<void>;
 }
+/** A file in shared storage. `author` is the account that sent it, null once that account is gone. */
+export interface StoredFile {
+  /** Given by the server. */
+  id: string;
+  name: string;
+  /** A plain media type such as `image/png`, kept as the sender said; the bytes are never checked against it. */
+  type: string;
+  size: number;
+  author: string | null;
+  /** Milliseconds since 1970, by the server's clock. */
+  createdAt: number;
+}
+export interface FileTransferOptions {
+  signal?: AbortSignal;
+  onProgress?(progress: { loaded: number; total: number }): void;
+}
+/**
+ * Files everybody who runs the activity shares, up to 16 MiB each. The page
+ * around the frame sends and fetches the bytes; with `"storage.files"` in
+ * `capabilities` this host does, elsewhere every call is refused with
+ * `unavailable`. A frame has 4 transfers under way at a time and 32 waiting;
+ * more are refused with `rateLimited`.
+ */
+export interface StoredFiles {
+  /** Keeps a file; `name` defaults to the File's own and `type` to the Blob's, without parameters. */
+  put(blob: Blob, options?: FileTransferOptions & { name?: string; type?: string }): Promise<StoredFile>;
+  /** The file's bytes, typed as it was kept. */
+  get(id: string, options?: FileTransferOptions): Promise<Blob>;
+  /** A `blob:` address made in this frame; `release()` frees it, and closing the session frees them all. */
+  url(id: string, options?: FileTransferOptions): Promise<{ url: string; type: string; size: number; release(): void }>;
+  /** What the server keeps about a file; null when there is none. */
+  info(id: string): Promise<StoredFile | null>;
+  /** A page in id order: up to `limit` (1–100, default 50) files. Pass `next` as `after` for the next page; null at the end. */
+  list(options?: { after?: string | null; limit?: number }): Promise<{ items: StoredFile[]; next: string | null }>;
+  /** Deletes a file: its author may, or under host authority the host. One that is already gone is not an error. */
+  delete(id: string): Promise<void>;
+}
 /** One scope of shared storage. */
 export interface StorageScope {
   records: StoredRecords;
   /** A named board: 1–64 characters of `a-z`, `0-9`, `.`, `_` and `-`. */
   board(name: string): StoredBoard;
+  files: StoredFiles;
 }
 /**
  * Data every launch of the activity on this instance shares, from any server,

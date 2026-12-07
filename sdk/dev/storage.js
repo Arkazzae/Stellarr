@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { fail, storageLimits as limits } from "./room.js";
 
 // SQLite orders text by its UTF-8 bytes, which is code point order; a plain
@@ -12,21 +13,35 @@ const ranking = order => (a, b) => {
   return a.updatedAt - b.updatedAt || byBytes(a.person, b.person);
 };
 
+/** Bytes of files kept in memory, for tests and a store nobody writes to disk. */
+export function memoryBlobs() {
+  const kept = new Map();
+  return {
+    write(id, bytes) { kept.set(id, Buffer.from(bytes)); },
+    read(id) { return kept.get(id) ?? null; },
+    remove(id) { kept.delete(id); },
+  };
+}
+
 /**
  * The shared storage of one activity as `stellarr dev` keeps it, with the
- * server's rules and limits (api/crates/server/src/activities/shared_store.rs).
- * Each call comes as the room's verdict (`storage` in room.js): the room has
- * already checked the permission, the seat or host, the arguments and the
- * rate. `""` is the instance scope; any other scope is a channel's id.
+ * server's rules and limits (api/crates/server/src/activities/shared_store.rs
+ * and shared_files.rs). Each call comes as the room's verdict (`storage` in
+ * room.js): the room has already checked the permission, the seat or host,
+ * the arguments and the rate. `""` is the instance scope; any other scope is
+ * a channel's id.
  *
  * `data` is what `snapshot()` returned before, and `changed` hears each
- * change so the caller can write it to disk.
+ * change so the caller can write it to disk. `blobs` keeps the bytes of files
+ * by id; a file's description lives in `data` with the rest.
  */
-export function createSharedStore({ data, changed = () => {}, person = id => ({ id, name: id, avatar: null }), clock = Date.now } = {}) {
+export function createSharedStore({ data, changed = () => {}, person = id => ({ id, name: id, avatar: null }), clock = Date.now,
+  blobs = memoryBlobs() } = {}) {
   let sequence = Number.isSafeInteger(data?.sequence) ? data.sequence : 0;
   const records = new Map((data?.records ?? []).map(([scope, rows]) => [scope, new Map(rows)]));
   const boards = new Map((data?.boards ?? []).map(([scope, named]) =>
     [scope, new Map(named.map(([name, rows]) => [name, new Map(rows)]))]));
+  const files = new Map((data?.files ?? []).map(([scope, rows]) => [scope, new Map(rows)]));
 
   const total = (fn) => [...records.values()].reduce((sum, rows) => sum + fn(rows), 0);
   const recordCount = () => total(rows => rows.size);
@@ -34,6 +49,47 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
   const boardCount = () => [...boards.values()].reduce((sum, named) => sum + named.size, 0);
   const shown = (key, row) => ({ key, revision: row.revision, value: parse(row.value), author: row.author, updatedAt: row.updatedAt });
   const entry = (who, row) => ({ person: person(who), score: row.score, data: parse(row.data), updatedAt: row.updatedAt });
+
+  const allFiles = () => [...files.values()].flatMap(rows => [...rows.values()]);
+  const fileShown = (id, row) => ({ id, name: row.name, type: row.type, size: row.size, author: row.author, createdAt: row.createdAt });
+
+  function putFile({ name, type, actor }, scope, bytes) {
+    const size = bytes.length;
+    const all = allFiles();
+    if (all.length >= limits.files) quota("This activity already keeps 10000 files.");
+    if (all.reduce((sum, row) => sum + row.size, 0) + size > limits.activityFileBytes) quota("This activity's files would pass 512 MiB.");
+    if (all.filter(row => row.author === actor).reduce((sum, row) => sum + row.size, 0) + size > limits.accountFileBytes)
+      quota("Your files in this activity would pass 64 MiB.");
+    const rows = files.get(scope) ?? new Map();
+    if (scope && [...rows.values()].reduce((sum, row) => sum + row.size, 0) + size > limits.channelFileBytes)
+      quota("This channel's files of this activity would pass 128 MiB.");
+    const id = randomUUID();
+    blobs.write(id, bytes);
+    const row = { name, type, size, author: actor, createdAt: clock() };
+    rows.set(id, row);
+    files.set(scope, rows);
+    changed();
+    return fileShown(id, row);
+  }
+
+  function deleteFile({ file, actor, host }, scope) {
+    const rows = files.get(scope);
+    const row = rows?.get(file);
+    // Gone already, perhaps by this very call before its answer was lost.
+    if (!row) return {};
+    if (row.author !== actor && !host) fail(403, "Only its author, or the host, deletes a file.", "readOnly");
+    rows.delete(file);
+    if (!rows.size) files.delete(scope);
+    blobs.remove(file);
+    changed();
+    return {};
+  }
+
+  function listFiles({ after, limit }, scope) {
+    const ids = [...(files.get(scope)?.keys() ?? [])].filter(id => after === undefined || id > after).sort();
+    const items = ids.slice(0, limit).map(id => fileShown(id, files.get(scope).get(id)));
+    return { items, next: ids.length > limit ? items[items.length - 1].id : null };
+  }
 
   function scopeOf(verdict, channel) {
     if (verdict.scope === "instance") return "";
@@ -152,13 +208,32 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
           const index = all.findIndex(row => row.person === verdict.person);
           return { entry: index < 0 ? null : { rank: index + 1, ...entry(verdict.person, all[index]) } };
         }
+        case "fileInfo": {
+          const row = files.get(scope)?.get(verdict.file);
+          return { file: row ? fileShown(verdict.file, row) : null };
+        }
+        case "fileList": return listFiles(verdict, scope);
+        case "fileDelete": return deleteFile(verdict, scope);
         default: fail(400, "Unknown storage call.");
       }
+    },
+    /** Keeps a file's bytes on the room's verdict on `filePut`, and describes it. */
+    putFile(verdict, channel, bytes) {
+      if (verdict.call !== "filePut" || bytes.length !== verdict.bytes) fail(400, "Unexpected file.");
+      return putFile(verdict, scopeOf(verdict, channel), bytes);
+    },
+    /** A file's bytes and media type on the room's verdict on `fileGet`. */
+    readFile(verdict, channel) {
+      if (verdict.call !== "fileGet") fail(400, "Unknown storage call.");
+      const row = files.get(scopeOf(verdict, channel))?.get(verdict.file);
+      const bytes = row && blobs.read(verdict.file);
+      if (!bytes) fail(404, "No such file.", "notFound");
+      return { bytes, type: row.type };
     },
     /** What the activity keeps, for each scope, as Cockpit shows it. */
     usage() {
       const count = scopes => {
-        const kept = { records: 0, recordBytes: 0, boards: 0, entries: 0 };
+        const kept = { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0 };
         for (const [scope, rows] of records) if (scopes(scope)) {
           kept.records += rows.size;
           for (const row of rows.values()) kept.recordBytes += row.bytes;
@@ -167,21 +242,28 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
           kept.boards += named.size;
           for (const rows of named.values()) kept.entries += rows.size;
         }
+        for (const [scope, rows] of files) if (scopes(scope)) {
+          kept.files += rows.size;
+          for (const row of rows.values()) kept.fileBytes += row.size;
+        }
         return kept;
       };
-      const channels = new Set([...records.keys(), ...boards.keys()].filter(Boolean));
+      const channels = new Set([...records.keys(), ...boards.keys(), ...files.keys()].filter(Boolean));
       return { instance: count(scope => !scope), channel: { ...count(scope => !!scope), channels: channels.size } };
     },
-    /** Deletes everything. Revisions keep counting, so none is ever given twice. */
+    /** Deletes everything, files included. Revisions keep counting, so none is ever given twice. */
     wipe() {
       records.clear();
       boards.clear();
+      for (const rows of files.values()) for (const id of rows.keys()) blobs.remove(id);
+      files.clear();
       changed();
     },
     /** Plain JSON for `data`. */
     snapshot() {
       return { sequence, records: [...records].map(([scope, rows]) => [scope, [...rows]]),
-        boards: [...boards].map(([scope, named]) => [scope, [...named].map(([name, rows]) => [name, [...rows]])]) };
+        boards: [...boards].map(([scope, named]) => [scope, [...named].map(([name, rows]) => [name, [...rows]])]),
+        files: [...files].map(([scope, rows]) => [scope, [...rows]]) };
     },
   };
 }

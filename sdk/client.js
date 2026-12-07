@@ -138,6 +138,30 @@ function personOf(person, what) {
   if (person !== undefined && (typeof person !== "string" || !person)) throw new TypeError(`Expected ${what} as a participant id.`);
   return person;
 }
+// The server names each file, and keeps a plain media type as metadata.
+const fileId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const mediaType = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/;
+const fileBytes = 16 * 1024 * 1024;
+function fileIdOf(id, what = "file id") {
+  if (typeof id !== "string") throw new TypeError(`Expected a ${what}.`);
+  if (!fileId.test(id)) throw storageError("notFound", "No such file.");
+  return id;
+}
+/** The name and media type a file is kept under: given, or the File's own. */
+function fileMeta(blob, name, type) {
+  if (!(blob instanceof Blob)) throw new TypeError("Expected a Blob or a File.");
+  if (blob.size > fileBytes) throw storageError("tooLarge", "The file is larger than 16 MiB.");
+  const named = name ?? (typeof blob.name === "string" && blob.name ? blob.name : "file");
+  if (typeof named !== "string" || !named || unsafeKey.test(named))
+    throw new TypeError("Expected a file name: a nonempty string without control characters.");
+  if (byteLength(named) > 256) throw storageError("tooLarge", "The file name is longer than 256 bytes.");
+  if (type !== undefined) {
+    if (typeof type !== "string" || !mediaType.test(type)) throw new TypeError("Expected a media type such as image/png, without parameters.");
+    return { name: named, type };
+  }
+  const own = blob.type.split(";")[0].trim().toLowerCase();
+  return { name: named, type: mediaType.test(own) ? own : "application/octet-stream" };
+}
 
 /** Join the activity running in the surrounding Stellarr page or local development room. */
 export async function connect({ initialState = {} } = {}) {
@@ -492,11 +516,48 @@ export async function connect({ initialState = {} } = {}) {
       },
     };
   }
-  const scoped = scope => ({ records: records(scope), board: name => board(scope, name) });
+  // A file's bytes travel between the parent page and the instance, and reach
+  // this frame over the media port; its other calls go through the room.
+  const filesHost = opened.storageFiles === true;
+  function fileGate() {
+    if (!storageGranted) throw storageError("permission", "This activity did not ask for shared storage (storage.shared).");
+    if (!filesHost) throw storageError("unavailable", "This host keeps no shared files.");
+  }
+  function files(scope) {
+    return {
+      async put(blob, { name, type, signal, onProgress } = {}) {
+        fileGate();
+        return media.fileTransfers.put(scope, blob, fileMeta(blob, name, type), { signal, onProgress });
+      },
+      async get(id, { signal, onProgress } = {}) {
+        fileGate();
+        return media.fileTransfers.get(scope, fileIdOf(id), { signal, onProgress });
+      },
+      async url(id, { signal, onProgress } = {}) {
+        fileGate();
+        return media.fileTransfers.url(scope, fileIdOf(id), { signal, onProgress });
+      },
+      async info(id) {
+        fileGate();
+        return (await store(scope, "fileInfo", { file: fileIdOf(id) })).file ?? null;
+      },
+      async list({ after, limit } = {}) {
+        fileGate();
+        return store(scope, "fileList", { after: after === undefined || after === null ? undefined : fileIdOf(after, "cursor"),
+          limit: pageSize(limit, 1, 100, "a page size") });
+      },
+      async delete(id) {
+        fileGate();
+        await store(scope, "fileDelete", { file: fileIdOf(id) });
+      },
+    };
+  }
+  const scoped = scope => ({ records: records(scope), board: name => board(scope, name), files: files(scope) });
 
   const session = {
     context, limits, capabilities: ["context", "state", "theme", "participants", "messages", "clock", "seats",
       ...(opened.progress ? ["progress"] : []), ...(storageGranted && storageHost ? ["storage"] : []),
+      ...(storageGranted && storageHost && filesHost ? ["storage.files"] : []),
       ...(hosted ? ["host", "commands", "assignments"] : []),
       ...(shellHost ? ["shell.dock"] : []), ...(opened.assets === true ? ["assets"] : []), ...permissions],
     locale: locale.api, device: device.api,
@@ -542,8 +603,10 @@ export async function connect({ initialState = {} } = {}) {
   };
   try {
     media = createMedia({ context, permissions, volume: opened.volume, embedHosts: opened.embedHosts, hostedEmbeds: opened.hostedEmbeds,
-      assets: opened.assets === true });
-    session.media = media;
+      assets: opened.assets === true, files: storageGranted && storageHost && filesHost });
+    // The transfers of shared files are `session.storage`'s, not the activity's to call.
+    const { fileTransfers: _transfers, ...exposed } = media;
+    session.media = exposed;
     // The release's own files, kept on the device by a host that says so in
     // `capabilities` ("assets"), and fetched from the package anywhere else.
     session.assets = media.assets;

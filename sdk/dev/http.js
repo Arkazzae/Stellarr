@@ -11,6 +11,18 @@ export async function readJson(req, limit = 384 * 1024) {
   }
   try { return JSON.parse(Buffer.concat(chunks)); } catch { fail(400, "Invalid JSON."); }
 }
+/** A body of exactly `length` bytes, as its Content-Length said. */
+export async function readBytes(req, length) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > length) fail(400, "The body is longer than it said.");
+    chunks.push(chunk);
+  }
+  if (size !== length) fail(400, "The body is shorter than it said.");
+  return Buffer.concat(chunks);
+}
 export function json(res, data) {
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(data));

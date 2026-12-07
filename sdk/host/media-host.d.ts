@@ -1,5 +1,7 @@
 import type { HostAssets } from "./assets.js";
+import type { HostFiles } from "./shared-files.js";
 export type { HostAssets } from "./assets.js";
+export type { HostFiles } from "./shared-files.js";
 export type HostDeviceKind = "cameraTile" | "microphoneLevel";
 export interface HostMediaControls {
   stopCamera(): void;
@@ -55,6 +57,12 @@ export function bindMediaHost(options: {
    * every path against the release's index and the frame's limits first.
    */
   assets?: HostAssets;
+  /**
+   * Sends and fetches the bytes of `session.storage.files` (`httpFiles`); the
+   * page also says `storageFiles: true` in its `open` reply. The host holds
+   * each frame to `fileTransferLimits` first.
+   */
+  files?: HostFiles;
   /** Where camera images are drawn, over the frame; a positioned ancestor of it. The page's body without it. */
   overlay?: HTMLElement;
   /**

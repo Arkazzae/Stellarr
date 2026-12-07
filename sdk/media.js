@@ -45,6 +45,9 @@ const gifError = (code, message) => Object.assign(new Error(message), { code });
 // Every rejection of `session.assets` carries one of these as `error.code`.
 export const assetCodes = ["notFound", "unavailable", "ended", "rateLimited", "aborted", "integrity", "failed"];
 export const assetError = (code, message) => Object.assign(new Error(message), { name: "AssetError", code });
+// Every rejection of a transfer of `session.storage` files carries one of these as `error.code`.
+export const fileCodes = ["permission", "readOnly", "notFound", "tooLarge", "quota", "rateLimited", "unavailable", "aborted", "failed"];
+export const fileError = (code, message) => Object.assign(new Error(message), { name: "StorageError", code });
 const encoder = new TextEncoder();
 // Names a server never publishes or that would mean something else in a URL:
 // `%` (an escape that could spell `..`), `?`, `#`, `:`, `\`, control
@@ -128,7 +131,8 @@ function assetPaths(paths) {
   return unique;
 }
 
-export function createMedia({ context, permissions = [], volume: initialVolume = 1, embedHosts = [], hostedEmbeds = false, assets: hostedAssets = false }) {
+export function createMedia({ context, permissions = [], volume: initialVolume = 1, embedHosts = [], hostedEmbeds = false, assets: hostedAssets = false,
+  files: hostedFiles = false }) {
   const channel = new MessageChannel();
   const port = channel.port1;
   const pending = new Map();
@@ -140,7 +144,9 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
   const images = new Set();
   const assetUrls = new Set();
   const progress = new Map();
-  const assetReplies = new WeakSet();
+  // Requests whose rejection names a code, which a closing session ends with `unavailable`.
+  const codedReplies = new WeakSet();
+  const fileUrls = new Set();
   let closed = false;
   let sequence = 0;
   const post = data => { if (!closed) port.postMessage(data); };
@@ -162,6 +168,11 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
       const listener = progress.get(data.id);
       const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
       try { listener?.({ loaded: count(data.loaded), total: count(data.total), files: { done: count(data.done), total: count(data.files) } }); }
+      catch (error) { globalThis.reportError?.(error); }
+    } else if (data.op === "fileProgress") {
+      const listener = progress.get(data.id);
+      const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+      try { listener?.({ loaded: count(data.loaded), total: count(data.total) }); }
       catch (error) { globalThis.reportError?.(error); }
     } else if (data.op === "reply") {
       pending.get(data.id)?.(data.error, data);
@@ -309,7 +320,7 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
         if (typeof error === "string") reject(assetError(assetCodes.includes(data?.code) ? data.code : "failed", error));
         else resolve(data.value);
       };
-      assetReplies.add(finish);
+      codedReplies.add(finish);
       signal?.addEventListener("abort", abort, { once: true });
       pending.set(id, finish);
       if (typeof onProgress === "function") progress.set(id, onProgress);
@@ -346,6 +357,50 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
       return hostedAssets ? askAssets({ op: "assetStatus", paths: unique }) : uncached(unique ?? []);
     },
   };
+  // Shared files: the parent sends and fetches their bytes with the
+  // account's session and hands them over as Blobs, so this frame never names
+  // an address of the instance. Only the transfers pass here; the rest of
+  // `session.storage.files` goes through the room.
+  function askFiles(message, { signal, onProgress } = {}) {
+    if (closed || window.parent === window || !hostedFiles) return Promise.reject(fileError("unavailable", "This host keeps no shared files."));
+    if (signal?.aborted) return Promise.reject(fileError("aborted", "The transfer was aborted."));
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const abort = () => { post({ op: "cancel", id }); finish("The transfer was aborted.", { code: "aborted" }); };
+      const finish = (error, data) => {
+        pending.delete(id);
+        progress.delete(id);
+        signal?.removeEventListener("abort", abort);
+        if (typeof error === "string") reject(fileError(fileCodes.includes(data?.code) ? data.code : "failed", error));
+        else resolve(data.value);
+      };
+      codedReplies.add(finish);
+      signal?.addEventListener("abort", abort, { once: true });
+      pending.set(id, finish);
+      if (typeof onProgress === "function") progress.set(id, onProgress);
+      post({ ...message, id });
+    });
+  }
+  async function getFile(scope, file, options) {
+    const value = await askFiles({ op: "fileGet", scope, file }, options);
+    if (!(value?.blob instanceof Blob)) throw fileError("failed", "The file did not load.");
+    return value.blob;
+  }
+  const fileTransfers = {
+    async put(scope, blob, { name, type }, options) {
+      const value = await askFiles({ op: "filePut", scope, blob, name, type }, options);
+      if (typeof value?.file?.id !== "string") throw fileError("failed", "The file was not kept.");
+      return value.file;
+    },
+    get: getFile,
+    async url(scope, file, options) {
+      const blob = await getFile(scope, file, options);
+      if (closed) throw fileError("unavailable", "The Stellarr session closed.");
+      const url = URL.createObjectURL(blob);
+      fileUrls.add(url);
+      return { url, type: blob.type, size: blob.size, release() { if (fileUrls.delete(url)) URL.revokeObjectURL(url); } };
+    },
+  };
   return {
     volume: { get: () => volume, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } },
     embed: { mount: mountEmbed },
@@ -353,17 +408,20 @@ export function createMedia({ context, permissions = [], volume: initialVolume =
     cameraTile: { open: () => open("cameraTile"), mount },
     gifs,
     assets,
+    fileTransfers,
     dispose() {
       if (closed) return;
       for (const embed of embeds.values()) embed.destroy();
       for (const remove of mounts) remove();
       for (const device of devices.values()) device.handle.stop();
       for (const finish of pending.values())
-        finish("Session closed.", assetReplies.has(finish) ? { code: "unavailable" } : undefined);
+        finish("Session closed.", codedReplies.has(finish) ? { code: "unavailable" } : undefined);
       for (const url of images) URL.revokeObjectURL(url);
       images.clear();
       for (const url of assetUrls) URL.revokeObjectURL(url);
       assetUrls.clear();
+      for (const url of fileUrls) URL.revokeObjectURL(url);
+      fileUrls.clear();
       post({ op: "dispose" });
       closed = true;
       port.close();
