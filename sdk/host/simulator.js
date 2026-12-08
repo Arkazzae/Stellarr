@@ -41,7 +41,8 @@ export const accents = ["#6f65d1", "#3b8fd9", "#2fae74", "#d9534f"];
  * after the "since" markers of CONTRACT.md. A host older than a flag leaves
  * it out, and the frame offers less.
  */
-export const hostFlags = { assets: "0.6.0", storage: "0.6.1", storageFiles: "0.6.1", storageMine: "0.6.2", storageWatch: "0.6.2" };
+export const hostFlags = { assets: "0.6.0", storage: "0.6.1", storageFiles: "0.6.1", storageMine: "0.6.2", storageWatch: "0.6.2",
+  devIssues: "0.6.3" };
 /** The hosts the simulator can stand in for, newest first. */
 export const hostVersions = ["0.6.3", "0.6.2", "0.6.1", "0.6.0"];
 
@@ -157,6 +158,115 @@ export function createRoomWatch(now = Date.now) {
       const person = room.participants.find(item => item.id === id);
       return room.authority === "host" && room.me !== null && room.host === room.me.id && id !== room.me.id &&
         Boolean(person?.connected) && room.seats.includes(id) && typeof room.epoch === "number";
+    },
+  };
+}
+
+/**
+ * An error the frame reported (`op: "devIssue"`), as the page keeps it: the
+ * fields client.js sends, held to its limits again, or null for anything else.
+ */
+export function devIssueOf(input) {
+  if (!input || (input.kind !== "error" && input.kind !== "rejection") || typeof input.message !== "string") return null;
+  const text = (value, length) => typeof value === "string" && value ? value.slice(0, length) : undefined;
+  const whole = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return { kind: input.kind, message: input.message.slice(0, 512) || "Error", source: text(input.source, 512), line: whole(input.line),
+    column: whole(input.column), stack: text(input.stack, 2048) };
+}
+
+/** Where an error was thrown, as the Issues panel names it: the file in the release, its line and column. */
+export function thrownWhere({ kind, source, line, column }) {
+  const what = kind === "rejection" ? "Unhandled rejection" : "Uncaught error";
+  if (!source) return what;
+  let file = source;
+  try {
+    const url = new URL(source);
+    file = url.pathname.replace(/^\/_activity\/[^/]+\//, "").replace(/^\//, "") || url.href;
+  } catch { /* Kept as it came. */ }
+  return what + " in " + file + (line ? ":" + line + (column ? ":" + column : "") : "");
+}
+
+/** How long the dock shows by itself, lingers, and how often an activity may ask for it, as on the web. */
+export const dockTimes = { peek: 2500, linger: 400, peekGap: 10000 };
+
+/**
+ * The dock over a full-screen page, as the web client keeps it (ActivityHost):
+ * the activity hears `{ fullscreen, visible, held, height }`. A frame that
+ * holds the bottom edge (`hold`) takes the dock down unless it is in use;
+ * `peek` shows it for a moment, at most once in `peekGap`; a frame that
+ * connects again starts without its hold (`reset`). On a touch screen the
+ * dock stays up unless held. `inUse()` says whether the pointer or focus is
+ * on it, which keeps it up. `onChange` hears each new state.
+ */
+export function createDock({ touch = () => false, inUse = () => false, onChange, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let fullscreen = false, shown = false, height = 0, timer, lastPeek = -Infinity, told = "";
+  const holding = new Set();
+  const state = () => {
+    const held = fullscreen && holding.size > 0;
+    const visible = fullscreen && (shown || (touch() && !held));
+    return { fullscreen, visible, held, height: visible ? height : 0 };
+  };
+  // The frames heard this in `open`.
+  told = JSON.stringify(state());
+  function changed() {
+    const next = state();
+    const key = JSON.stringify(next);
+    if (key === told) return;
+    told = key;
+    onChange?.(next);
+  }
+  const stopTimer = () => {
+    clearTimer(timer);
+    timer = undefined;
+  };
+  function drop() {
+    stopTimer();
+    if (inUse()) return;
+    shown = false;
+    changed();
+  }
+  function show(forMs) {
+    stopTimer();
+    shown = true;
+    if (forMs !== undefined) timer = setTimer(drop, forMs);
+    changed();
+  }
+  return {
+    get state() { return state(); },
+    show,
+    drop,
+    dropSoon() {
+      stopTimer();
+      timer = setTimer(drop, dockTimes.linger);
+    },
+    /** The page entered or left full screen; on the way in the dock shows for a moment, unless held. */
+    setFullscreen(entered) {
+      fullscreen = entered;
+      stopTimer();
+      if (entered && !holding.size) return show(dockTimes.peek);
+      shown = false;
+      changed();
+    },
+    /** Pixels the visible dock takes from the bottom of the page. */
+    setHeight(pixels) {
+      height = Math.max(0, Math.round(pixels));
+      changed();
+    },
+    /** What the frame of `who` asked: `hold`, `release`, `peek` or `reset`. */
+    request(who, asked) {
+      if (asked === "hold") {
+        holding.add(who);
+        if (fullscreen) drop();
+        changed();
+      } else if (asked === "release" || asked === "reset") {
+        holding.delete(who);
+        changed();
+      } else if (asked === "peek") {
+        const time = now();
+        if (!fullscreen || time - lastPeek < dockTimes.peekGap) return;
+        lastPeek = time;
+        show(dockTimes.peek);
+      }
     },
   };
 }

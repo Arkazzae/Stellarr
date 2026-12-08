@@ -1,6 +1,6 @@
 // The simulator's tools: a pill in a corner over the activity, which opens a
 // menu of panels. The menu is drawn once at startup and stays hidden until the
-// pill is pressed, so the media host finds its controls from the start.
+// pill is pressed.
 import { accents, hostVersions, jsonBytes, keepSetting, readSetting, themeFor } from "./simulator.js";
 
 /** Where the pill sits. The bottom centre stays free for the dock. */
@@ -38,6 +38,12 @@ const icons = {
   power: "M8 2v5.5 M4.6 4.2a5 5 0 1 0 6.8 0",
   eye: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
   folder: "M1.8 4.2c0-.4.3-.7.7-.7h3.3l1.5 1.5h6.2c.4 0 .7.3.7.7v6.6c0 .4-.3.7-.7.7H2.5c-.4 0-.7-.3-.7-.7z",
+  split: "M2.5 3.5h11c.3 0 .5.2.5.5v8c0 .3-.2.5-.5.5h-11c-.3 0-.5-.2-.5-.5V4c0-.3.2-.5.5-.5z M8 3.5v9",
+  file: "M4 1.8h5l3 3V14H4z M9 1.8v3h3",
+  micOff: "M10.5 7.5v-3a2.5 2.5 0 0 0-4.6-1.4 M5.5 6v1.5a2.5 2.5 0 0 0 3.8 2.1 M3.5 7.5a4.5 4.5 0 0 0 7.4 3.4 M8 12v2 M2.5 2.5l11 11",
+  expand: "M2.5 6V2.5H6 M10 2.5h3.5V6 M13.5 10v3.5H10 M6 13.5H2.5V10",
+  collapse: "M6 2.5V6H2.5 M13.5 6H10V2.5 M10 13.5V10h3.5 M2.5 10H6v3.5",
+  caretUp: "M4 10l4-4 4 4",
 };
 const svgNs = "http://www.w3.org/2000/svg";
 
@@ -145,9 +151,10 @@ export const networkLabel = ({ delay, offline }) => offline ? "Offline" : delay 
  * `storage` keeps the pill's corner. `page` is the simulator page: its
  * settings, network, issues and players, and what it does when asked.
  *
- * Returns the Game audio slider and the element for the media host's device
- * controls, `gifMode()` for the offline GIFs, `devices()`, which tells the
- * tools what runs, and `refresh()`, which draws what changed.
+ * Returns the Game audio slider, `gifMode()` for the offline GIFs,
+ * `devices()`, which tells the tools what runs, `drawDock()` and
+ * `dockInUse()` for the dock in full screen, and `refresh()`, which draws
+ * what changed.
  */
 export function mountDevTools({ config, storage, page }) {
   const declared = permission => config.permissions.includes(permission);
@@ -169,14 +176,19 @@ export function mountDevTools({ config, storage, page }) {
   // The root list.
   const mode = el("span", { class: "st-mode" });
   const who = el("p", { class: "st-note", hidden: true });
+  // With players beside the first, the one the tools act on, over every panel.
+  const chooser = el("div", { class: "st-seg st-small-seg st-grow", role: "group", "aria-labelledby": "st-acting" });
+  const chooserBar = el("div", { class: "st-chooser", hidden: true }, el("span", { class: "st-cap", id: "st-acting" }, "Acting as"), chooser);
+  let chooserDrawn = "";
+  const screen = el("button", { type: "button", class: "st-icon-btn st-end", onclick: () => page.toggleFullscreen() });
   const rows = el("div", { class: "st-rows" });
   const root = el("section", { class: "st-panel" },
-    el("div", { class: "st-head" }, el("div", { class: "st-name" }, mark(), el("strong", {}, config.name), mode), who),
+    el("div", { class: "st-head" }, el("div", { class: "st-name" }, mark(), el("strong", {}, config.name), mode, screen), who),
     rows,
     el("div", { class: "st-foot" },
       action("reload", "Reload activity", { class: "st-act st-big", onclick: () => page.reload() }),
       el("a", { class: "st-act st-big", href: "/", target: "_blank", rel: "noopener" }, icon("addPerson"), el("span", {}, "New player"))));
-  menu.append(root);
+  menu.append(chooserBar, root);
 
   const panels = new Map();
   let shown = "root";
@@ -254,22 +266,29 @@ export function mountDevTools({ config, storage, page }) {
         : el("p", { class: "st-note st-pad" }, "stellarr validate has no warnings."));
   }
 
-  // Issues: what the room refused.
+  // Issues: what the room refused, what the activity threw, and what changed in the folder.
   const issueList = el("div");
+  let issuesDrawn = "";
   const issuesValue = panel("issues", "Issues", "alert", {
     draw: () => {
+      // Drawn again only when the list changed, so an open stack stays open.
+      const signature = JSON.stringify(page.issues.map(item => [item.message, item.where, item.count, item.time]));
+      if (signature === issuesDrawn) return;
+      issuesDrawn = signature;
       issueList.replaceChildren(...(page.issues.length ? page.issues.map(item => el("div", { class: "st-issue" }, icon("alert", "st-i st-red-text"),
         el("div", { class: "st-grow" },
           el("div", { class: "st-issue-head" }, el("span", { class: "st-issue-title" }, item.message || "Refused"),
             item.count > 1 && el("span", { class: "st-count" }, "×" + item.count), el("span", { class: "st-quiet st-small" }, clock(item.time))),
-          el("p", { class: "st-note" }, item.where))))
+          el("p", { class: "st-note" }, item.where),
+          item.stack && el("details", { class: "st-trace" }, el("summary", {}, "Stack"), el("pre", { class: "st-pre" }, item.stack)))))
         : [el("p", { class: "st-empty" }, "Nothing so far.")]));
     },
     extra: action("clear", "Clear", { class: "st-act st-small-act st-end", onclick: () => page.clearIssues() }),
-  }, issueList);
+  }, issueList, el("p", { class: "st-note st-foot-note" }, "Errors thrown in the activity show here when its frame runs @stellarr/sdk 0.6.3 or newer."));
 
   // Players: who is in the room, as the frame last read it.
   const playerList = el("div");
+  const besideThis = action("split", "Beside this one", { class: "st-act st-grow", onclick: () => void page.beside() });
   let playersDrawn = "";
   const playersValue = panel("players", "Players", "players", {
     draw: () => {
@@ -277,18 +296,26 @@ export function mountDevTools({ config, storage, page }) {
       if (!view) return;
       const now = Date.now();
       const away = id => view.away.has(id) ? Math.round((now - view.away.get(id)) / 1000) : null;
+      // This page's other players, by their id in the room.
+      const beside = new Map(page.players().filter(item => item !== player() && item.me).map(item => [item.me.id, item]));
       const signature = JSON.stringify([view.participants, view.host, view.seats, view.me?.id, view.authority, view.epoch,
-        view.participants.map(person => away(person.id))]);
+        view.participants.map(person => away(person.id)), [...beside.keys()]]);
+      besideThis.disabled = !page.canAdd();
+      besideThis.title = page.canAdd() ? "Another player in a frame beside this one, on this page" : "This page has as many players as it can show";
       if (signature === playersDrawn) return;
       playersDrawn = signature;
       playerList.replaceChildren(...view.participants.map(person => {
         const you = person.id === view.me?.id;
+        const here = beside.get(person.id);
         const seat = view.seats.indexOf(person.id);
         const gone = away(person.id);
-        const role = [person.id === view.host && "host", seat >= 0 ? "seat " + (seat + 1) : "watching", you && "this tab",
+        const role = [person.id === view.host && "host", seat >= 0 ? "seat " + (seat + 1) : "watching", you && "this tab", here && "beside on this page",
           !person.connected && "away" + (gone === null ? "" : " for " + gone + " s")].filter(Boolean).join(", ");
         const name = person.name ?? person.id.slice(0, 4);
         const actions = [player()?.canHandOver(person.id) && action("crown", "Make host", { class: "st-act st-small-act", onclick: () => page.transfer(person.id) }),
+          here && action("players", "Use", { class: "st-act st-small-act", title: "Use the tools as " + name, onclick: () => page.select(here) }),
+          here && here !== page.players()[0] && action("clear", "Close", { class: "st-act st-small-act", title: "Close " + name + "'s frame, as closing a tab does",
+            onclick: () => page.close(here) }),
           !you && action("removePerson", "Remove", { class: "st-act st-small-act", title: "Let " + name + " go from the room, as removing someone from the channel does",
             onclick: () => page.remove(person.id) })].filter(Boolean);
         return el("div", { class: "st-person" },
@@ -298,7 +325,7 @@ export function mountDevTools({ config, storage, page }) {
       }));
     },
   }, playerList, el("div", { class: "st-actions st-pad" },
-    el("a", { class: "st-act st-grow", href: "/", target: "_blank", rel: "noopener" }, icon("tab"), el("span", {}, "New tab"))));
+    el("a", { class: "st-act st-grow", href: "/", target: "_blank", rel: "noopener" }, icon("tab"), el("span", {}, "New tab")), besideThis));
 
   // Room: what the room holds, from the answers the page relays.
   const revision = el("div", { class: "st-stat" }), hostName = el("div", { class: "st-stat" }), seated = el("div", { class: "st-stat" });
@@ -388,15 +415,44 @@ export function mountDevTools({ config, storage, page }) {
   volume.addEventListener("input", heard);
   heard();
 
-  // Devices: what stellarr.json asks for, and nothing else.
-  const controls = el("div", { class: "st-controls" });
+  // Devices: what stellarr.json asks for, and nothing else. A file stands in
+  // for each device, for every player of the page, until it is forgotten.
   let gifMode = "on";
   const mic = declared("media.microphoneLevel"), camera = declared("media.cameraTile"), gifs = declared("media.gifs");
+  const deviceRows = [];
+  /** A device's row: what stands in for it, a file to choose, and `more` beside that. */
+  function deviceRow(kind, title, line, real, accept, ...more) {
+    const input = el("input", { type: "file", accept, hidden: true, "aria-label": title + " file" });
+    const choose = action("file", "Choose a file", { class: "st-act", title: "Without a file the activity gets " + real + ".", onclick: () => input.click() });
+    const chosen = el("span", { class: "st-chosen" });
+    const forget = el("button", { type: "button", class: "st-icon-btn", "aria-label": "Forget the file", title: "Forget the file",
+      onclick: () => page.setFixture(kind, undefined) }, icon("clear"));
+    const using = el("p", { class: "st-note st-using" }, chosen, forget);
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file) page.setFixture(kind, file);
+      input.value = "";
+    });
+    deviceRows.push(() => {
+      const file = page.fixture(kind);
+      chosen.textContent = file ? "Using " + file.name : "No file, so the activity gets " + real + ".";
+      forget.hidden = !file;
+      choose.say(file ? "Choose another" : "Choose a file");
+    });
+    return el("div", { class: "st-section" }, el("div", {}, title), el("p", { class: "st-note" }, line),
+      el("div", { class: "st-actions" }, choose, ...more), using, input);
+  }
+  const mute = action("micOff", "Mute", { class: "st-act", "aria-pressed": "false", onclick: () => page.setMuted(!page.muted) });
+  deviceRows.push(() => {
+    mute.setAttribute("aria-pressed", String(page.muted));
+    mute.title = page.muted ? "The activity hears silence. Press to unmute." : "The activity hears silence while this is on.";
+  });
   if (mic || camera || gifs) {
     const gifModes = gifs && segmented("GIFs", [["on", "On"], ["declined", "Off for you", "Off for this player"],
       ["unavailable", "Off on instance", "Off on the instance"]], () => gifMode, next => { gifMode = next; gifModes.sync(); }, "st-small-seg");
-    const value = panel("devices", "Devices", "devices", {},
-      (mic || camera) && el("div", { class: "st-section" }, controls),
+    const value = panel("devices", "Devices", "devices", { draw: () => { for (const sync of deviceRows) sync(); } },
+      mic && deviceRow("microphoneLevel", "Microphone level", "A sound file stands in for your voice.", "your microphone", "audio/*", mute),
+      camera && deviceRow("cameraTile", "Camera tile", "A video file stands in for your camera.", "your camera", "video/*"),
       gifs && el("div", { class: "st-section" }, gifModes.node),
       el("p", { class: "st-note st-foot-note" }, "Each part is here because stellarr.json asks for it."));
     const parts = [mic && "mic", camera && "camera", gifs && "GIFs"].filter(Boolean).join(", ");
@@ -420,12 +476,20 @@ export function mountDevTools({ config, storage, page }) {
     if (deleted !== null) confirmed(deleteSave, deleted ? "Save deleted" : "Could not delete");
     void loadSave();
   });
+  let saveFor;
   async function loadSave() {
+    saveFor = player();
     try { save = await page.save(); }
     catch (error) { save = { error: error.message }; }
     drawSave();
   }
   function drawSave() {
+    // Another player chosen in the header has a save of its own.
+    if (saveFor !== player()) {
+      void loadSave();
+      if (sharedStorage && browsedFor !== player()) void loadStorage();
+      return;
+    }
     const name = player()?.me?.name;
     saveNote.textContent = "session.progress of " + (name ?? "this player") + ", kept on this computer.";
     if (!save) return;
@@ -447,7 +511,9 @@ export function mountDevTools({ config, storage, page }) {
   const scopeLines = { instance: el("span"), channel: el("span"), mine: el("span") };
   const channelLine = el("div", { class: "st-line" }, el("span", { class: "st-quiet" }, "This channel"), scopeLines.channel);
   let browsed = null;
+  let browsedFor;
   async function loadStorage() {
+    browsedFor = player();
     try { browsed = await page.browse(); }
     catch (error) { browsed = { error: error.message }; }
     drawStorage();
@@ -498,7 +564,8 @@ export function mountDevTools({ config, storage, page }) {
   const scopes = segmented("Scope", [["instance", "Everyone"], ["channel", "This channel"], ["mine", "Yours"]], () => scope,
     next => { scope = next; scopes.sync(); drawBrowse(); });
   const browseList = el("div");
-  if (sharedStorage) panel("browse", "Shared storage", "folder", { parent: "data", open: () => void loadStorage() },
+  if (sharedStorage) panel("browse", "Shared storage", "folder", { parent: "data", open: () => void loadStorage(),
+    draw: () => { if (browsedFor !== player()) void loadStorage(); } },
     el("div", { class: "st-section" }, scopes.node), browseList);
   function drawBrowse() {
     if (shown !== "browse") return;
@@ -653,6 +720,17 @@ export function mountDevTools({ config, storage, page }) {
     if (document.activeElement instanceof HTMLIFrameElement) close(false);
   }));
 
+  /** One button for each player of the page, when it has more than one. */
+  function drawChooser() {
+    const players = page.players();
+    const signature = JSON.stringify(players.map(item => [page.nameOf(item), item === player()]));
+    if (signature === chooserDrawn) return;
+    chooserDrawn = signature;
+    chooserBar.hidden = players.length < 2;
+    chooser.replaceChildren(...players.map(item => el("button", { type: "button", "aria-pressed": String(item === player()),
+      title: "Use the tools as " + page.nameOf(item), onclick: () => page.select(item) }, shortName(page.nameOf(item)))));
+  }
+
   /** Brings the pill, the root list and the open panel up to date. */
   function draw() {
     const count = page.issues.reduce((sum, item) => sum + item.count, 0);
@@ -672,6 +750,11 @@ export function mountDevTools({ config, storage, page }) {
       who.textContent = "You are " + me.name + ": " + role.filter(Boolean).join(", ");
     }
     who.hidden = !me?.name;
+    drawChooser();
+    const full = page.fullscreen;
+    screen.replaceChildren(icon(full ? "collapse" : "expand"));
+    screen.setAttribute("aria-label", full ? "Exit full screen" : "Full screen");
+    screen.title = full ? "Exit full screen" : "Full screen, with the dock the web client shows there";
     issuesValue.textContent = count ? String(count) : "None";
     issuesValue.classList.toggle("st-red-text", count > 0);
     if (view?.open) {
@@ -694,21 +777,55 @@ export function mountDevTools({ config, storage, page }) {
     requestAnimationFrame(() => { queued = false; draw(); });
   }
 
-  document.body.append(shield, tools);
+  // The dock in full screen, as the web client draws it: it comes up when the
+  // pointer reaches the bottom edge and for a moment on the way in, and drops
+  // when the pointer leaves it. An activity that holds the edge leaves a handle.
+  const dock = page.dock;
+  let overDock = false;
+  const wake = el("div", { class: "st-wake", "aria-hidden": "true", hidden: true,
+    onpointerenter: () => dock.show(), onpointermove: () => dock.show(), onpointerleave: () => dock.dropSoon() });
+  const grip = el("button", { type: "button", class: "st-grip", "aria-label": "Show the dock", title: "Show the dock", hidden: true,
+    onclick: () => dock.show() }, icon("caretUp"));
+  const dockBar = el("div", { class: "st-dock", role: "group", "aria-label": "Activity dock", hidden: true,
+    onpointerenter: () => { overDock = true; dock.show(); },
+    onpointerleave: () => { overDock = false; dock.dropSoon(); },
+    onfocusin: () => dock.show(),
+    onfocusout: event => { if (!dockBar.contains(event.relatedTarget)) dock.dropSoon(); } },
+  el("button", { type: "button", class: "st-dock-btn", "aria-label": "Reload activity", title: "Reload activity", onclick: () => page.reload() }, icon("reload")),
+  el("span", { class: "st-dock-sep", "aria-hidden": "true" }),
+  el("button", { type: "button", class: "st-dock-btn", "aria-label": "Exit full screen", title: "Exit full screen", onclick: () => page.toggleFullscreen() },
+    icon("collapse")));
+  // The frame hears how much of the page's bottom the dock takes when it shows.
+  new ResizeObserver(() => { if (dockBar.offsetHeight) dock.setHeight(dockBar.offsetHeight + 14); }).observe(dockBar);
+  // A click in the frame takes the focus from the page, and lets the dock drop.
+  window.addEventListener("blur", () => { if (page.fullscreen) dock.dropSoon(); });
+
+  document.body.append(shield, wake, grip, dockBar, tools);
   draw();
 
   return {
     volume,
-    controls,
     gifMode: () => gifMode,
     refresh,
-    /** The devices the activity runs, each with its stop. */
+    /** The devices the activity runs, each with its stop, and whose they are when the page has more than one player. */
     devices(running) {
-      live.replaceChildren(...running.map(({ kind, stop }) => {
+      live.replaceChildren(...running.map(({ kind, who, stop }) => {
         const [text, label] = kind === "cameraTile" ? ["Camera on", "Stop camera"] : ["Mic on", "Stop microphone"];
-        return el("span", { class: "st-device" }, el("span", {}, text),
-          el("button", { type: "button", "aria-label": label, title: label, onclick: stop }, icon("clear")));
+        const whose = who ? " for " + who : "";
+        return el("span", { class: "st-device" }, el("span", {}, text + (who ? " · " + shortName(who) : "")),
+          el("button", { type: "button", "aria-label": label + whose, title: label + whose, onclick: stop }, icon("clear")));
       }));
     },
+    /** Draws the dock as `state` says. */
+    drawDock(state) {
+      wake.hidden = !state.fullscreen || state.held;
+      grip.hidden = !(state.held && !state.visible);
+      dockBar.hidden = !state.fullscreen;
+      if (state.visible) document.documentElement.dataset.dock = "shown";
+      else delete document.documentElement.dataset.dock;
+      if (!state.fullscreen) overDock = false;
+    },
+    /** Whether the player is on the dock: the pointer over it, or the focus in it. */
+    dockInUse: () => overDock || dockBar.contains(document.activeElement),
   };
 }

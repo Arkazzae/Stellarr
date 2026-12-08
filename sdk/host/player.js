@@ -1,7 +1,7 @@
 import { frameAttributes } from "./frame.js";
 import { bindMediaHost } from "./media-host.js";
 import { httpFiles } from "./shared-files.js";
-import { createRoomWatch } from "./simulator.js";
+import { createRoomWatch, devIssueOf } from "./simulator.js";
 
 /** Where a page keeps its players' tokens: the first under the name it always had. */
 const tokenKey = index => "stellarr.preview.player" + (index ? "." + index : "");
@@ -35,10 +35,14 @@ export function playerToken({ storage, index = 0, resume = false, uuid = () => c
  * `device`, `language` and `theme` say what the frame hears in `open` and
  * `read`; `features` takes out of `open` what an older host did not send.
  * `network` says how the page's link to the room behaves: `{ delay, offline,
- * loss }`. `onAnswer` hears each call the frame made and how it ended.
+ * loss }`. `onAnswer` hears each call the frame made and how it ended, and
+ * `onIssue` each error the frame reported. `fixtures` are the files that
+ * stand in for devices (see `bindMediaHost`). `shell` is the page's dock:
+ * `dock()` says its state, and `request(player, asked)` hears what the frame
+ * asks of it.
  */
-export function createPlayer({ config, token, frame, volume, controls, gifs, assets, device, language, theme, features, network,
-  onAnswer, onDevices, onChange, window: page = globalThis.window, fetch: fetching = globalThis.fetch, bind = bindMediaHost,
+export function createPlayer({ config, token, frame, volume, controls, fixtures = true, gifs, assets, device, language, theme, features, network,
+  shell, onAnswer, onIssue, onDevices, onChange, window: page = globalThis.window, fetch: fetching = globalThis.fetch, bind = bindMediaHost,
   uuid = () => crypto.randomUUID(), random = Math.random, now = Date.now }) {
   const look = { id: frame.id, className: frame.className, title: frame.title };
   let node = frame;
@@ -93,6 +97,8 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     const id = launch.id = uuid();
     const port = launch.port = event.ports[0];
     port.onmessage = ({ data }) => answer(launch, id, port, data);
+    // A frame that connects again starts without the hold its last page had.
+    shell?.request(player, "reset");
     onChange?.(player);
   }
 
@@ -101,6 +107,20 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
   async function answer(launch, id, port, data) {
     if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
     const { input } = data;
+    // The page answers these itself, before the network and the room: an
+    // error report is never delayed or lost, and the dock is the page's.
+    if (input.op === "devIssue") {
+      port.postMessage({ id: data.id, value: {} });
+      const issue = devIssueOf(input);
+      if (issue) onIssue?.(player, issue);
+      return;
+    }
+    if (input.op === "shell") {
+      if (!shell || !["hold", "release", "peek"].includes(input.dock))
+        return port.postMessage({ id: data.id, error: "Unknown session operation.", status: 400 });
+      shell.request(player, input.dock);
+      return port.postMessage({ id: data.id, value: {} });
+    }
     try {
       const { delay = 0, offline = false, loss = false } = network?.() ?? {};
       if (delay > 0) await pause(delay);
@@ -117,7 +137,8 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
         if (shown) result.theme = shown;
       }
       if (input.op === "open") {
-        Object.assign(result, { standalone: true, volume: Number(volume.value) / 100, hostedEmbeds: Boolean(launch.nonce) });
+        Object.assign(result, { standalone: true, volume: Number(volume.value) / 100, hostedEmbeds: Boolean(launch.nonce), devIssues: true });
+        if (shell) result.shell = { dock: shell.dock() };
         if (launch.store) result.assets = true;
         if (files && result.storage === true) result.storageFiles = true;
         if (launch.nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== page.location?.origin);
@@ -161,7 +182,7 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     launch.store = store;
     launch.media = bind({ frame: element, origin: config.origin, nonce: launch.nonce, embedHosts: config.embedHosts, title: config.name,
       permissions: config.permissions, controls, volume, language, tile: action => call("tile", action),
-      fixtures: true, gifs, assets: store, files, onDevices });
+      fixtures, gifs, assets: store, files, onDevices });
     element.src = config.frame + (launch.nonce ? "#stellarr=" + launch.nonce : "");
   }
 
@@ -174,6 +195,7 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     finally {
       // A disposed media host reports nothing more, so its devices end here.
       if (launch.media) onDevices?.([]);
+      shell?.request(player, "reset");
       onChange?.(player);
     }
   }
@@ -196,6 +218,8 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     get room() { return watch.room; },
     rates: () => watch.rates(),
     canHandOver: id => watch.canHandOver(id),
+    /** Whether the player has a launch: until its first, there is nothing to reload. */
+    get launched() { return Boolean(current); },
     /** Whether the frame shows the activity, or a note that it does not run on this device. */
     get shown() { return Boolean(current) && !current.unavailable; },
     /** Whether a launch now would show the activity; when it differs from `shown`, reload. */
@@ -227,8 +251,10 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
       node = next;
       await start(next);
     },
-    /** Ends a device the activity has open. */
-    stop(kind) { current?.media?.stop(kind); },
+    /** Ends a device the activity has open; `reason` is `device-changed` when its file changed. */
+    stop(kind, reason) { current?.media?.stop(kind, reason); },
+    /** Tells the frame the dock's state, as the web client does when it changes. */
+    tellDock(dock) { current?.port?.postMessage({ shell: { dock } }); },
     dispose() {
       teardown();
       page.removeEventListener("message", connect);

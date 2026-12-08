@@ -253,3 +253,55 @@ test("the frame hears the page's theme and an older host's flags, and the page h
   assert.equal(player.room.host, "b2");
   assert.equal(player.canHandOver("b2"), false, "no longer the host");
 });
+
+test("the page answers an error report and the dock itself, before the network and the room", async t => {
+  const issues = [], asked = [];
+  let dock = { fullscreen: false, visible: false, held: false, height: 0 };
+  const network = { delay: 0, offline: true, loss: false };
+  const { player, first, calls, connect, ask } = page(t, opaque, { options: {
+    network: () => network,
+    shell: { dock: () => dock, request: (who, request) => asked.push([who, request]) },
+    onIssue: (who, issue) => issues.push([who, issue]) } });
+  await player.launch();
+  const [nonce] = /[0-9a-f-]{36}$/.exec(first.src);
+  const port = connect(first, { type: "stellarr:dev-connect:v1", nonce });
+  assert.deepEqual(asked.at(-1), [player, "reset"], "a frame that connects starts without a hold");
+  network.offline = false;
+  const opened = await ask(port, 1, { op: "open" });
+  assert.equal(opened.value.devIssues, true);
+  assert.deepEqual(opened.value.shell, { dock });
+  network.offline = true;
+  const before = calls.length;
+
+  const reported = await ask(port, 2, { op: "devIssue", kind: "error", message: "TypeError: boom", source: "app.js", line: 3, column: 9,
+    stack: "at go" });
+  assert.deepEqual(reported, { id: 2, value: {} });
+  assert.deepEqual(issues, [[player, { kind: "error", message: "TypeError: boom", source: "app.js", line: 3, column: 9, stack: "at go" }]]);
+  assert.deepEqual(await ask(port, 3, { op: "devIssue", kind: "nonsense" }), { id: 3, value: {} }, "never refused");
+  assert.equal(issues.length, 1, "but not listed");
+
+  assert.deepEqual(await ask(port, 4, { op: "shell", dock: "hold" }), { id: 4, value: {} });
+  assert.deepEqual(asked.at(-1), [player, "hold"]);
+  const wrong = await ask(port, 5, { op: "shell", dock: "open" });
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.error, "Unknown session operation.");
+  assert.equal(calls.length, before, "the room heard none of it");
+
+  const told = new Promise(resolve => { port.onmessage = ({ data }) => resolve(data); });
+  dock = { fullscreen: true, visible: true, held: false, height: 58 };
+  player.tellDock(dock);
+  assert.deepEqual(await told, { shell: { dock } });
+
+  player.dispose();
+  assert.deepEqual(asked.at(-1), [player, "reset"], "a frame that goes lets go of the edge");
+});
+
+test("a page without a dock refuses shell requests, as a host without one does", async t => {
+  const { player, first, connect, ask } = page(t, opaque);
+  await player.launch();
+  const [nonce] = /[0-9a-f-]{36}$/.exec(first.src);
+  const port = connect(first, { type: "stellarr:dev-connect:v1", nonce });
+  const opened = await ask(port, 1, { op: "open" });
+  assert.equal(opened.value.shell, undefined);
+  assert.equal((await ask(port, 2, { op: "shell", dock: "peek" })).status, 400);
+});

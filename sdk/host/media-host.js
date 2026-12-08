@@ -43,8 +43,11 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
   const toolbar = document.createElement("span");
   toolbar.className = "activity-device-controls";
   controls?.append(toolbar);
+  // `fixtures: true` draws a file input and a Mute for each device here; a
+  // page that draws its own passes `{ file, muted }` instead.
+  const hosted = typeof fixtures === "object" && fixtures !== null;
   for (const kind of kinds) {
-    if (!fixtures || !permissions.includes("media." + kind)) continue;
+    if (fixtures !== true || !permissions.includes("media." + kind)) continue;
     const label = document.createElement("label");
     const file = document.createElement("input");
     file.type = "file";
@@ -89,7 +92,8 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
       active.set(kind, device);
       reportDevices();
       try {
-        await capture(kind, { file: deviceFiles.get(kind), muted: () => simMuted || muted(), send: data => requester.postMessage(data), tile, cloneLocalCamera, camera: kind === "cameraTile" ? cameraTransport() : undefined, ended: end, signal: controller.signal });
+        await capture(kind, { file: hosted ? fixtures.file(kind) : deviceFiles.get(kind), muted: () => (hosted ? fixtures.muted() : simMuted) || muted(),
+          send: data => requester.postMessage(data), tile, cloneLocalCamera, camera: kind === "cameraTile" ? cameraTransport() : undefined, ended: end, signal: controller.signal });
         if (controller.signal.aborted) throw new Error("Device stopped.");
         device.ready = true;
         reply(id);
@@ -374,9 +378,9 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
       if (prompt?.kind === "cameraTile") prompt.cancel();
       stop("cameraTile", "camera-off");
     },
-    stop(kind) {
+    stop(kind, reason) {
       if (prompt?.kind === kind) prompt.cancel();
-      stop(kind, "stopped");
+      stop(kind, reason === "device-changed" ? reason : "stopped");
     },
     setVolume(value) {
       if (!Number.isFinite(value)) return;
