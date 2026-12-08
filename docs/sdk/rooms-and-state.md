@@ -282,14 +282,15 @@ async function grantReward(skin: string, xpGain: number) {
 { "permissions": ["storage.shared"] }
 ```
 
-It comes in two scopes with the same calls:
+It comes in three scopes with the same calls, but for boards, which `mine` does not keep:
 
 | Scope | Shared by | Use it for |
 | --- | --- | --- |
 | `session.storage` | Every launch on the instance | Leaderboards, libraries of levels or templates, anything one channel should not own |
 | `session.storage.channel` | Sessions in this voice channel or call; `null` in a solo launch | Per-room artefacts: the board a group draws on, a saved game they come back to |
+| `session.storage.mine` *(since `0.6.2`)* | The player alone, in every launch | Drafts, private notes, a player's own pages |
 
-Deleting a channel, its server or a direct conversation deletes that channel's data. A player reaches a channel's data only from a session in that channel; the frame never names the channel.
+Deleting a channel, its server or a direct conversation deletes that channel's data. A player reaches a channel's data only from a session in that channel; the frame never names the channel. Nobody but the player reads `mine`, lists its files or downloads them, and the player writes it whatever their seat and whoever hosts; Cockpit shows the owner how much players keep of their own, never what.
 
 ### Records
 
@@ -333,7 +334,7 @@ Equal scores rank by who got there first. Names and avatars are each person's cu
 
 ### Files
 
-`files` keeps files of up to `16 MiB` each, in the same two scopes, for what does not fit a record: a drawing's exported image, a saved level, a replay:
+`files` keeps files of up to `16 MiB` each, in the same scopes, for what does not fit a record: a drawing's exported image, a saved level, a replay:
 
 ```ts
 const kept = await session.storage.channel?.files.put(blob, {
@@ -354,7 +355,23 @@ await session.storage.files.delete(id);
 
 The Stellarr page around the frame sends and fetches the bytes with the player's session and hands them over as `Blob`s, so the frame never knows an address of the instance. `type` is the Blob's own media type without parameters (`application/octet-stream` when it has none), and it is only a label: the server never serves a file as that type, so a file cannot become a page of the instance. Each frame has `4` transfers under way and `32` waiting; more are refused with `rateLimited`. An upload also counts against the instance's own limits: `60` uploads a minute per player, counted apart from chat attachments and emoji (`rateLimited`), and the storage the instance allows each account and itself, which chat uses too (`quota`). A transfer whose `signal` aborts is refused with `aborted`.
 
-Files count against `64 MiB` per player and `128 MiB` per channel for each activity, and `512 MiB` and `10,000` files for the activity in both scopes. They are in the instance's backups, like chat attachments.
+Files count against `64 MiB` per player and `128 MiB` per channel for each activity, and `512 MiB` and `10,000` files for the activity in every scope; a player's own files count against their `64 MiB`. They are in the instance's backups, like chat attachments.
+
+### Hearing of other writes
+
+*Since `0.6.2`.* `records.watch` tells this frame of the records other frames change, in this room or in any other launch of the activity:
+
+```ts
+const stop = session.storage.records.watch((change) => {
+  if (change.missed) return reloadPages();       // first, and after a gap: read again what you show
+  if (change.deleted) dropPage(change.key);
+  else refreshPage(change.key, change.revision); // read the record for its value
+}, { prefix: "pages/" });
+
+stop(); // stops listening
+```
+
+A notice names the key, its new revision (or the revision a deleted record had), `deleted`, `author` and `updatedAt`, never the value. A key has one notice however often it changed meanwhile, and this frame's own writes are never told back. In `mine`, only the player's own frames hear. The room keeps up to `64` notices for a frame and hands them over with its next read, which the room socket wakes it to make, so they arrive within moments; a frame that was away, or had more waiting, hears `{ missed: true }`. Where `capabilities` lacks `"storage.watch"`, `watch` throws `unavailable`.
 
 ### Who may write
 
@@ -367,11 +384,11 @@ Every call needs the frame's live session. Refusals carry `error.code`: `permiss
 ### What it is not
 
 - **Not tamper-proof.** Scores and records are what players' browsers send, so a player can forge their own entry. Rank under host authority when that matters, and treat a board as friendly competition.
-- **Not live.** Nobody is told of another player's write. After a write, tell the room with `session.send("saved", { key })` and let each client read again.
+- **Not live state.** A notice from `records.watch` says that a record changed, not how, and two players writing one record still overwrite each other: keep a document in records small enough to merge, and use `session.state` and `send()` for what everyone sees as it happens. On a host without `"storage.watch"`, tell the room with `session.send("saved", { key })` and let each client read again.
 - **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image, its bytes as a file, or a GIPHY URL. GIPHY's terms forbid keeping its media.
 - **Not a file host.** A file goes with the activity, its channel and the player who sent it. Cockpit lists every file with who sent it and where, and the owner deletes any of them.
 
-When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries and files go with it, and its records stay with `author: null`.
+When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries, files and own records go with it, and its other records stay with `author: null`.
 
 > [!NOTE]
-> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. Files need `"storage.files"` too, which a host that does not carry their bytes leaves out. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port, files beside it; **Clear shared data** in the preview page empties it.
+> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. Files need `"storage.files"` too, which a host that does not carry their bytes leaves out, and `mine` and `watch` need `"storage.mine"` and `"storage.watch"`, which hosts older than `0.6.2` leave out. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port, files beside it; **Clear shared data** in the preview page empties it.

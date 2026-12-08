@@ -210,6 +210,97 @@ test("a channel keeps 16 boards and the activity 64, counted across scopes", () 
   as("bob", "channel", "room-1")({ call: "boardSave", board: "b0", score: 1 });
 });
 
+test("an account's own scope is its own to write, whatever its seat and whoever hosts, and keeps no boards", () => {
+  const { players: { carol } } = room({ seats: 2 }, ["alice", "bob", "carol"]);
+  const own = input => carol({ ...input, scope: "mine" });
+  // Carol only watches the table, and still writes her own records and files.
+  assert.deepEqual(own({ call: "recordSet", key: "k", value: 1 }),
+    { scope: "mine", call: "recordSet", actor: "carol", host: false, key: "k", value: "1", bytes: 1 });
+  assert.equal(own({ call: "filePut", name: "a.txt", type: "text/plain", bytes: 1 }).actor, "carol");
+  for (const call of ["boardSave", "boardTop", "boardGet", "boardRemove"])
+    assert.throws(() => own({ call, board: "best", score: 1 }), { status: 400 });
+  const { players: { alice, bob } } = room({ authority: "host" });
+  // Under host authority Bob writes his own data, and the host is nobody's host there.
+  assert.equal(bob({ call: "recordDelete", key: "k", scope: "mine" }).host, false);
+  assert.equal(alice({ call: "fileDelete", file: randomUUID(), scope: "mine" }).host, false);
+  assert.throws(() => bob({ call: "recordSet", key: "k", value: 1 }), { status: 403, code: "readOnly" });
+});
+
+test("an account's own records are kept apart for each account, 2000 each, counted with the activity", () => {
+  let time = 0;
+  const shared = createSharedStore({ clock: () => ++time });
+  const as = (actor, scope = "mine") => input => shared.run({ scope, actor, host: false, ...input }, "room-1");
+  const set = (actor, key, value, scope) => as(actor, scope)({ call: "recordSet", key, value: JSON.stringify(value), bytes: 8 });
+  assert.deepEqual(set("alice", "doc", "hers"), { revision: 1 });
+  assert.equal(as("bob")({ call: "recordGet", key: "doc" }).record, null);
+  assert.equal(as("alice", "instance")({ call: "recordGet", key: "doc" }).record, null);
+  assert.equal(as("alice")({ call: "recordGet", key: "doc" }).record.value, "hers");
+  assert.deepEqual(as("bob")({ call: "recordList" }), { items: [], next: null });
+  for (let i = 1; i < 2000; i++) set("alice", "k" + i, i);
+  assert.throws(() => set("alice", "more", 1), { status: 507, code: "quota" });
+  // Writing a record she has is no new record; Bob has his own 2000.
+  assert.equal(set("alice", "doc", "again").revision > 1, true);
+  assert.equal(set("bob", "doc", "his").revision > 1, true);
+  const used = shared.usage();
+  assert.deepEqual([used.mine.records, used.mine.accounts, used.channel.channels, used.instance.records], [2001, 2, 0, 0]);
+  assert.throws(() => as("alice")({ call: "boardTop", board: "best", order: "desc", limit: 10, offset: 0 }), { status: 400 });
+  // The activity's 10000 count every scope together.
+  for (let i = 0; i < 7999; i++) set("p" + Math.floor(i / 2000), "k" + i, i);
+  assert.throws(() => set("zoe", "one", 1), { code: "quota" });
+});
+
+test("the room keeps notices of changed records for the frames that watch, one per key, and says when some were missed", () => {
+  let time = 1000;
+  const run = createRoom({ permissions: ["storage.shared"], clock: () => time });
+  const frames = {};
+  const as = who => input => JSON.parse(JSON.stringify(run({ id: who, name: who }, { ...input, frame: frames[who] })));
+  for (const who of ["alice", "bob", "carol"]) {
+    frames[who] = randomUUID();
+    as(who)({ op: "open", initialState: {} });
+  }
+  const read = who => {
+    const { stored, storedMissed } = as(who)({ op: "read", after: 0 });
+    return { stored, storedMissed };
+  };
+  for (const scopes of [["server"], "instance", ["instance", "instance"], ["a", "b", "c", "d"]])
+    assert.throws(() => as("bob")({ op: "watch", scopes }), { status: 400 });
+  assert.deepEqual(as("bob")({ op: "watch", scopes: ["instance", "mine"] }), { watching: ["instance", "mine"] });
+  as("carol")({ op: "watch", scopes: ["channel"] });
+  const notice = (key, revision, extra = {}) => ({ scope: "instance", key, revision, deleted: false, author: "alice", updatedAt: time, ...extra });
+  // Alice wrote it: her frame knows, Bob watches the instance, Carol does not.
+  assert.deepEqual(run.stored(notice("doc", 1), { skip: "alice" }), ["bob"]);
+  assert.deepEqual(run.stored(notice("doc", 2)), ["bob"]);
+  run.stored(notice("other", 3));
+  assert.deepEqual(read("bob").stored.map(item => [item.key, item.revision]), [["doc", 2], ["other", 3]]);
+  assert.deepEqual(read("bob"), { stored: undefined, storedMissed: undefined });
+  assert.deepEqual(read("carol"), { stored: undefined, storedMissed: undefined });
+  // An account's own scope reaches that account alone.
+  assert.deepEqual(run.stored(notice("note", 4, { scope: "mine", author: "carol" }), { owner: "carol" }), []);
+  assert.deepEqual(run.stored(notice("note", 5, { scope: "mine", author: "bob" }), { owner: "bob" }), ["bob"]);
+  assert.deepEqual(read("bob").stored, [notice("note", 5, { scope: "mine", author: "bob" })]);
+  // More than a frame holds: it hears that it missed some, and reads again.
+  for (let i = 0; i <= storageLimits.notices; i++) run.stored(notice("k" + i, 10 + i));
+  assert.deepEqual(read("bob"), { stored: undefined, storedMissed: true });
+  run.stored(notice("doc", 99, { deleted: true }));
+  assert.deepEqual(read("bob").stored, [notice("doc", 99, { deleted: true })]);
+  // A frame that is away misses what happens meanwhile.
+  time += 6000;
+  as("alice")({ op: "read", after: 0 });
+  run.stored(notice("doc", 100));
+  assert.deepEqual(read("bob"), { stored: undefined, storedMissed: true });
+  // An empty list stops the notices; a new frame watches nothing until it asks.
+  as("bob")({ op: "watch", scopes: [] });
+  assert.deepEqual(run.stored(notice("doc", 101)), []);
+  as("bob")({ op: "watch", scopes: ["instance"] });
+  frames.bob = randomUUID();
+  as("bob")({ op: "open", initialState: {} });
+  assert.deepEqual(run.stored(notice("doc", 102)), []);
+  const ungranted = createRoom({});
+  const frame = randomUUID();
+  ungranted({ id: "a", name: "a" }, { op: "open", frame, initialState: {} });
+  assert.throws(() => ungranted({ id: "a", name: "a" }, { op: "watch", frame, scopes: ["instance"] }), { status: 403, code: "permission" });
+});
+
 // The clients below stand in for frames; a window stays until every session closed.
 const previousWindow = globalThis.window;
 after(() => {
@@ -218,20 +309,27 @@ after(() => {
 });
 
 /** One embedded client on a room and store, as a host page wires them. */
-async function client(t, { permissions = ["storage.shared"], storage = true, launchMode = "voice", place = { id: "room-1" } } = {}) {
-  const run = createRoom({ permissions, seats: 1 });
+async function client(t, { permissions = ["storage.shared"], storage = true, launchMode = "voice", place = { id: "room-1" },
+  storageMine = true, storageWatch = true, seats = 1 } = {}) {
+  const run = createRoom({ permissions, seats });
   const shared = createSharedStore();
   const sessions = [];
   t.after(() => Promise.allSettled(sessions.map(session => session.close())));
-  return async (id, { lose } = {}) => {
+  return async (id, { lose, refuse } = {}) => {
     const page = globalThis.window = new EventTarget();
     page.parent = { postMessage(kind, _, [port]) {
       if (kind !== "stellarr:dev-connect:v1") return;
       port.onmessage = ({ data: { id: serial, input } }) => {
+        const refusal = refuse?.(input);
+        if (refusal) return port.postMessage({ id: serial, error: refusal.message, status: refusal.status, code: refusal.code });
         try {
           let value = run({ id, name: id }, input);
-          if (input.op === "open") Object.assign(value, { launchMode, place, storage });
-          if (input.op === "storage") value = shared.run(value, place?.id ?? null);
+          if (input.op === "open") Object.assign(value, { launchMode, place, storage, storageMine, storageWatch });
+          if (input.op === "storage") {
+            const verdict = value;
+            value = shared.run(verdict, place?.id ?? null, change => run.stored({ scope: verdict.scope, ...change },
+              { owner: verdict.scope === "mine" ? id : undefined, skip: id }));
+          }
           if (lose?.(input)) throw new Error("Lost answer");
           port.postMessage({ id: serial, value });
         } catch (error) {
@@ -299,6 +397,94 @@ test("solo launches have no channel scope, and the permission and the host decid
   await assert.rejects(older.storage.board("b").top(), { code: "unavailable" });
 });
 
+/** Waits until `check` holds, as frames poll the room every 200 ms. */
+async function until(check, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("Timed out");
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+test("records.watch hears what others change under a prefix, first that it may have missed some, and never its own writes", async t => {
+  const join = await client(t, { seats: 3 });
+  const alice = await join("alice");
+  const bob = await join("bob");
+  assert.ok(bob.capabilities.includes("storage.watch") && bob.capabilities.includes("storage.mine"));
+  const heard = [];
+  const stop = bob.storage.records.watch(change => heard.push(change), { prefix: "pages/" });
+  const own = [];
+  alice.storage.records.watch(change => own.push(change));
+  await until(() => heard.length === 1 && own.length === 1);
+  assert.deepEqual(heard, [{ missed: true }]);
+  await alice.storage.records.set("pages/one", { title: "One" });
+  await alice.storage.records.set("other", 1);
+  const revision = await alice.storage.records.set("pages/one", { title: "One, again" });
+  await until(() => heard.length === 2);
+  assert.deepEqual(heard[1], { key: "pages/one", revision, deleted: false, author: "alice", updatedAt: heard[1].updatedAt });
+  await bob.storage.records.set("pages/two", 2);
+  await alice.storage.records.delete("pages/one");
+  await until(() => heard.length === 3 && own.length === 2);
+  assert.deepEqual([heard[2].key, heard[2].deleted, heard[2].revision], ["pages/one", true, revision]);
+  // Alice hears Bob's write, and nothing of her own.
+  assert.deepEqual(own.slice(1).map(change => change.key), ["pages/two"]);
+  // Another channel's data and Bob's own scope are not Alice's to hear.
+  const elsewhere = [];
+  alice.storage.channel.records.watch(change => elsewhere.push(change));
+  await until(() => elsewhere.length === 1);
+  await bob.storage.mine.records.set("pages/secret", 1);
+  await bob.storage.channel.records.set("pages/here", 1);
+  await until(() => elsewhere.length === 2);
+  assert.equal(elsewhere[1].key, "pages/here");
+  stop();
+  await alice.storage.records.set("pages/three", 3);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(heard.length, 3);
+  assert.throws(() => bob.storage.records.watch("no"), TypeError);
+  assert.throws(() => bob.storage.records.watch(() => {}, { prefix: "a\nb" }), TypeError);
+});
+
+test("a watch refused for too many storage calls is asked again, and its listener still goes live", async t => {
+  let asked = 0;
+  const join = await client(t);
+  const busy = { status: 429, code: "rateLimited", message: "Too many storage calls." };
+  const alice = await join("alice", { refuse: input => (input.op === "watch" && asked++ === 0 ? busy : undefined) });
+  const heard = [];
+  alice.storage.records.watch(change => heard.push(change));
+  await until(() => heard.length === 1, 4000);
+  assert.deepEqual(heard, [{ missed: true }]);
+  assert.equal(asked, 2);
+});
+
+test("storage.mine keeps each account's records apart, for a spectator too, and a host without it refuses", async t => {
+  const join = await client(t);
+  const alice = await join("alice");
+  const bob = await join("bob");
+  // Bob has no seat and still keeps his own.
+  assert.equal(await bob.storage.mine.records.set("note", "his"), 1);
+  await alice.storage.mine.records.set("note", "hers");
+  assert.equal((await bob.storage.mine.records.get("note")).value, "his");
+  assert.equal((await alice.storage.mine.records.get("note")).value, "hers");
+  assert.equal(await alice.storage.records.get("note"), null);
+  assert.deepEqual((await bob.storage.mine.records.list()).items.map(item => item.value), ["his"]);
+  assert.equal("board" in bob.storage.mine, false);
+  const mineHeard = [];
+  alice.storage.mine.records.watch(change => mineHeard.push(change));
+  await until(() => mineHeard.length === 1);
+  await bob.storage.mine.records.set("note", "his, again");
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.deepEqual(mineHeard, [{ missed: true }]);
+  const older = await (await client(t, { storageMine: false, storageWatch: false }))("alice");
+  assert.ok(older.capabilities.includes("storage") && !older.capabilities.includes("storage.mine") && !older.capabilities.includes("storage.watch"));
+  await assert.rejects(older.storage.mine.records.get("k"), { name: "StorageError", code: "unavailable" });
+  await assert.rejects(older.storage.mine.files.list(), { code: "unavailable" });
+  assert.throws(() => older.storage.records.watch(() => {}), { name: "StorageError", code: "unavailable" });
+  assert.equal(await older.storage.records.set("k", 1), 1);
+  const ungranted = await (await client(t, { permissions: [] }))("alice");
+  assert.throws(() => ungranted.storage.mine.records.watch(() => {}), { code: "permission" });
+  await assert.rejects(ungranted.storage.mine.records.get("k"), { code: "permission" });
+});
+
 test("stellarr dev keeps shared storage on disk per port, names the voice room's channel and clears on request", async t => {
   const folder = await mkdtemp(join(tmpdir(), "activity-storage-"));
   const storageDir = await mkdtemp(join(tmpdir(), "activity-storage-data-"));
@@ -337,6 +523,42 @@ test("stellarr dev keeps shared storage on disk per port, names the voice room's
   assert.equal((await cleared.json()).channel.records, 0);
   const gone = await call(voice, token, { op: "storage", frame, scope: "channel", call: "recordGet", key: "k" });
   assert.deepEqual(await gone.json(), { record: null });
+});
+
+test("stellarr dev tells a watching player of another's writes, and keeps each player's own scope to them", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "activity-watch-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "activity-watch-data-"));
+  t.after(() => Promise.all([rm(folder, { recursive: true, force: true }), rm(storageDir, { recursive: true, force: true })]));
+  await writeFile(join(folder, "index.html"), "<title>Watch</title>");
+  await writeFile(join(folder, "stellarr.json"), JSON.stringify({ protocol: 1, id: "notes", name: "Notes", description: "Watch test.",
+    version: "1.0.0", launchModes: ["voice", "personal"], permissions: ["storage.shared"] }));
+  const local = await startLocal(folder, 0, { mode: "voice", storageDir });
+  t.after(() => new Promise(resolve => local.server.close(resolve)));
+  const player = async () => {
+    const token = randomUUID(), frame = randomUUID();
+    const call = async action => {
+      const response = await fetch(local.origin + "/_stellarr/dev/room", { method: "POST",
+        headers: { Origin: local.origin, "Content-Type": "application/json" }, body: JSON.stringify({ token, action: { frame, ...action } }) });
+      return { status: response.status, code: response.headers.get("X-Stellarr-Code"), body: await response.json().catch(() => null) };
+    };
+    const opened = (await call({ op: "open", initialState: {} })).body;
+    return { call, opened };
+  };
+  const alice = await player();
+  const bob = await player();
+  assert.equal(alice.opened.storageMine, true);
+  assert.equal(alice.opened.storageWatch, true);
+  assert.deepEqual((await bob.call({ op: "watch", scopes: ["instance", "channel", "mine"] })).body, { watching: ["instance", "channel", "mine"] });
+  await alice.call({ op: "storage", scope: "instance", call: "recordSet", key: "doc", value: 1 });
+  await alice.call({ op: "storage", scope: "mine", call: "recordSet", key: "secret", value: "hers" });
+  const read = (await bob.call({ op: "read", after: 0 })).body;
+  assert.deepEqual(read.stored.map(item => [item.scope, item.key, item.author === alice.opened.me.id]), [["instance", "doc", true]]);
+  // Bob reads his own scope, where Alice's record is not.
+  assert.deepEqual((await bob.call({ op: "storage", scope: "mine", call: "recordGet", key: "secret" })).body, { record: null });
+  assert.deepEqual((await bob.call({ op: "storage", scope: "mine", call: "recordList" })).body, { items: [], next: null });
+  assert.equal((await alice.call({ op: "storage", scope: "mine", call: "recordGet", key: "secret" })).body.record.value, "hers");
+  const cleared = await fetch(local.origin + "/_stellarr/dev/storage/clear", { method: "POST", headers: { Origin: local.origin } });
+  assert.deepEqual((await cleared.json()).mine, { records: 0, recordBytes: 0, boards: 0, entries: 0, files: 0, fileBytes: 0, accounts: 0 });
 });
 
 async function readdirOne(folder) {

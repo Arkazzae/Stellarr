@@ -81,7 +81,8 @@ export type ActivityPermission = "media.microphoneLevel" | "media.cameraTile" | 
 /** A name in `capabilities`: an SDK feature this host offers, or an `ActivityPermission` the frame was granted. */
 export type ActivityCapability =
   | "context" | "state" | "theme" | "participants" | "messages" | "clock" | "seats" | "progress" | "storage"
-  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | "storage.files" | ActivityPermission;
+  | "host" | "commands" | "assignments" | "shell.dock" | "assets" | "storage.files" | "storage.mine" | "storage.watch"
+  | ActivityPermission;
 /** Why a call on `session.storage` was refused; `aborted` only ends a transfer of a file whose `signal` aborted. */
 export type StorageErrorCode =
   | "permission" | "readOnly" | "conflict" | "notFound" | "tooLarge" | "quota" | "rateLimited" | "unavailable" | "aborted" | "failed";
@@ -99,6 +100,17 @@ export interface StoredRecord<T extends JsonValue = JsonValue> {
   /** Milliseconds since 1970, by the server's clock. */
   updatedAt: number;
 }
+/**
+ * What `records.watch` hears: a record that changed, or `{ missed: true }`
+ * when changes may have gone unheard, so that what the frame shows should be
+ * read again. That comes first, once the room watches the scope for the
+ * listener, and again after the frame was away or more changes waited than
+ * it could hold. A deleted record names the revision it had. There is never a
+ * value: read the record when you need it.
+ */
+export type RecordChange =
+  | { missed?: undefined; key: string; revision: number; deleted: boolean; author: string | null; updatedAt: number }
+  | { missed: true };
 export interface StoredRecords {
   get<T extends JsonValue = JsonValue>(key: string): Promise<StoredRecord<T> | null>;
   /**
@@ -113,6 +125,14 @@ export interface StoredRecords {
   delete(key: string, options?: { expected?: number }): Promise<void>;
   /** A page in key order (UTF-8 bytes): up to `limit` (1–100, default 50) records, fewer once it holds about 1 MiB of values. Pass `next` as `after` for the next page; null at the end. */
   list(options?: { prefix?: string; after?: string | null; limit?: number }): Promise<{ items: (StoredRecord & { bytes: number })[]; next: string | null }>;
+  /**
+   * Hears of records of this scope, under `prefix`, that anybody changes from
+   * another frame, wherever they run the activity; this frame's own writes
+   * are not told back. Notices are hints that arrive within moments, one per
+   * key however often it changed. Needs `"storage.watch"` in `capabilities`;
+   * elsewhere it throws a `StorageError` with `unavailable`.
+   */
+  watch(listener: (change: RecordChange) => void, options?: { prefix?: string }): Unsubscribe;
 }
 /** Somebody on a board, as their profile is now. */
 export interface BoardPerson {
@@ -193,6 +213,16 @@ export interface StorageScope {
   files: StoredFiles;
 }
 /**
+ * Records and files of one account alone, from any server, call or solo
+ * window: nobody else reads or writes them, the instance's owner sees only
+ * how much there is, and they go with the account. Needs `"storage.mine"` in
+ * `capabilities`; elsewhere every call is refused with `unavailable`.
+ */
+export interface OwnStorage {
+  records: StoredRecords;
+  files: StoredFiles;
+}
+/**
  * Data every launch of the activity on this instance shares, from any server,
  * call or solo window, kept until the owner uninstalls it or deletes its data.
  * Needs the `storage.shared` permission; without it every call is refused
@@ -201,6 +231,8 @@ export interface StorageScope {
 export interface SharedStorage extends StorageScope {
   /** The same, for this voice channel or call alone; null in a solo launch. */
   channel: StorageScope | null;
+  /** This account's own, whatever its seat and whoever hosts. */
+  mine: OwnStorage;
 }
 export interface DevSession<S extends ActivityState> {
   context: ActivityContext;

@@ -102,12 +102,15 @@ export interface StoredFilePage {
 }
 
 /**
- * What an installation keeps in shared storage: on the instance, and on
- * channels, with how many channels hold any. Uninstall deletes all of it.
+ * What an installation keeps in shared storage: on the instance, on
+ * channels, with how many channels hold any, and in people's own scopes,
+ * with how many people keep any. Uninstall deletes all of it.
  */
 export interface StorageUsage {
   instance: StoredScope;
   channel: StoredScope & { channels: number };
+  /** Only its owner sees what a person keeps: Cockpit counts it and lists none. */
+  mine: StoredScope & { accounts: number };
 }
 
 export interface ActivityLibrary {
@@ -168,7 +171,12 @@ export const activityApi = {
 
 /** Whether an installation keeps anything in shared storage. */
 export function storesAnything(usage: StorageUsage): boolean {
-  return [usage.instance, usage.channel].some((scope) => scope.records > 0 || scope.entries > 0 || scope.files > 0);
+  return storedScopes(usage).some((scope) => scope.records > 0 || scope.entries > 0 || scope.files > 0);
+}
+
+/** Every scope of an installation's usage. */
+export function storedScopes(usage: StorageUsage): StoredScope[] {
+  return [usage.instance, usage.channel, usage.mine];
 }
 
 /** Where a file is kept, in words: the instance, a channel and its server, a direct call, or a channel that is gone. */

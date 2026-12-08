@@ -1,11 +1,13 @@
 {
-  "note": "Limits of session.storage. sdk/dev/room.js (storageLimits) and api/crates/server/src/activities/shared_store.rs are both held to these numbers. Totals per activity count the instance scope and every channel together.",
+  "note": "Limits of session.storage. sdk/dev/room.js (storageLimits) and api/crates/server/src/activities/shared_store.rs are both held to these numbers. Totals per activity count the instance scope, every channel and every account's own scope together.",
   "limits": {
     "keyBytes": 256,
     "valueBytes": 65536,
     "records": 10000,
     "recordBytes": 33554432,
     "channelRecords": 2000,
+    "accountRecords": 2000,
+    "notices": 64,
     "listLimit": 100,
     "listDefault": 50,
     "pageBytes": 1048576,

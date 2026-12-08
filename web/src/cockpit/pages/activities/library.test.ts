@@ -31,7 +31,8 @@ describe("permissionLabel", () => {
     ["display.wakeLock", "Utrzymywanie włączonego ekranu, gdy aktywność jest widoczna", "Ekran włączony"],
     [
       "storage.shared",
-      "Wspólne dane: zapisuje dane i pliki widoczne dla wszystkich na tej instancji albo na kanale, na którym działa",
+      "Wspólne dane: zapisuje dane i pliki widoczne dla wszystkich na tej instancji albo na kanale, na którym działa, " +
+        "oraz własne dane każdej osoby, widoczne tylko dla niej",
       "Wspólne dane",
     ],
   ])("names %s for the owner's review and for the table", (name, sentence, short) => {
