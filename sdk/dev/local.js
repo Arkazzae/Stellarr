@@ -13,7 +13,7 @@ import { createTileRelay } from "./tiles.js";
 import { embedDocument } from "../host/frame.js";
 
 const parentFiles = new Map([
-  ["/", "local.html"], ["/_stellarr/host/local.js", "local.js"],
+  ["/", "local.html"], ["/_stellarr/host/local.js", "local.js"], ["/_stellarr/host/player.js", "player.js"],
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
   ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
   ["/_stellarr/host/assets.js", "assets.js"], ["/_stellarr/host/asset-store.js", "asset-store.js"],

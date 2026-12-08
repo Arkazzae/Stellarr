@@ -1,9 +1,7 @@
 import { detectDevice } from "/_stellarr/sdk/v1.js";
-import { frameAttributes } from "./frame.js";
 import { createGifFixtures } from "./gif-fixtures.js";
-import { bindMediaHost } from "./media-host.js";
 import { openAssetRelease, retainAssets, wipeAssetStore } from "./assets.js";
-import { httpFiles } from "./shared-files.js";
+import { createPlayer, playerToken } from "./player.js";
 
 const config = await (await fetch("/_stellarr/config")).json();
 const frame = document.querySelector("#activity");
@@ -11,61 +9,6 @@ const slider = document.querySelector("#volume");
 document.title = config.name + " · Stellarr";
 document.querySelector("#name").textContent = config.name;
 frame.title = config.name;
-// The frame the web client makes: on a default instance an opaque origin with a
-// handshake nonce for each launch, or a dedicated origin.
-const nonce = config.opaque ? crypto.randomUUID() : undefined;
-const { sandbox, allow } = frameAttributes({ opaque: config.opaque, permissions: config.permissions });
-frame.setAttribute("sandbox", sandbox);
-frame.setAttribute("allow", allow);
-frame.referrerPolicy = "no-referrer";
-const key = "stellarr.preview.player";
-const resume = performance.getEntriesByType("navigation")[0]?.type === "reload";
-const token = resume && sessionStorage.getItem(key) || crypto.randomUUID();
-sessionStorage.setItem(key, token);
-async function call(route, action, keepalive = false) {
-  const response = await fetch("/_stellarr/dev/" + route, { method: "POST", keepalive,
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action }) });
-  if (!response.ok) {
-    const code = response.headers.get("X-Stellarr-Code");
-    throw Object.assign(new Error(await response.text()), { status: response.status, ...(code ? { code } : {}) });
-  }
-  return response.json();
-}
-let connected, frameId;
-function disconnect() {
-  if (frameId) void call("room", { op: "disconnect", frame: frameId }, true).catch(() => {});
-  frameId = undefined;
-  connected?.close();
-}
-window.addEventListener("pagehide", disconnect);
-window.addEventListener("message", event => {
-  if (event.source !== frame.contentWindow || event.origin !== config.origin || !event.ports[0]) return;
-  // An opaque frame connects once, with its launch's nonce.
-  if (nonce ? connected || event.data?.type !== "stellarr:dev-connect:v1" || event.data?.nonce !== nonce
-            : event.data !== "stellarr:dev-connect:v1") return;
-  disconnect();
-  const id = frameId = crypto.randomUUID();
-  const port = connected = event.ports[0];
-  port.onmessage = async ({ data }) => {
-    if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
-    try {
-      const result = await call("room", { ...data.input, frame: id });
-      if (data.input.op === "read" || data.input.op === "open") {
-        result.locale = navigator.language;
-        result.device = detectDevice();
-      }
-      if (data.input.op === "open") {
-        Object.assign(result, { standalone: true, volume: Number(slider.value)/100, hostedEmbeds: Boolean(nonce) });
-        if (assets) result.assets = true;
-        if (files && result.storage === true) result.storageFiles = true;
-        if (nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== location.origin);
-      }
-      port.postMessage({ id: data.id, value: result });
-    } catch (error) {
-      port.postMessage({ id: data.id, error: error.message, status: error.status, ...(error.code ? { code: error.code } : {}) });
-    }
-  };
-});
 // The offline GIF set, and what this player's GIPHY settings would say.
 let gifs;
 if (config.permissions.includes("media.gifs")) {
@@ -77,25 +20,8 @@ if (config.permissions.includes("media.gifs")) {
   gifs = createGifFixtures({ mode: () => mode.value });
 }
 // Shared storage lives beside the preview's saves until it is cleared here, as
-// Cockpit's "Delete data" clears it on an instance. This page sends and
-// fetches the bytes of files for the frame, with the player's token and the
-// frame's id, as the web client does with the account's session.
-let files;
+// Cockpit's "Delete data" clears it on an instance.
 if (config.permissions.includes("storage.shared")) {
-  const framed = () => {
-    if (!frameId) throw Object.assign(new Error("The activity is not connected."), { code: "unavailable" });
-    return frameId;
-  };
-  files = httpFiles({
-    put: ({ scope, name, type }) => ({
-      url: "/_stellarr/dev/storage/files?" + new URLSearchParams({ scope, name, type }),
-      headers: { "X-Stellarr-Token": token, "X-Stellarr-Frame": framed() },
-    }),
-    get: ({ scope, file }) => ({
-      url: "/_stellarr/dev/storage/file", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token, action: { call: "fileGet", scope, file, frame: framed() } }),
-    }),
-  });
   const clear = document.createElement("button");
   clear.type = "button";
   clear.textContent = "Clear shared data";
@@ -134,8 +60,15 @@ if (config.opaque) {
   if (index && typeof index.install === "string" && typeof index.digest === "string") {
     const release = { install: index.install, digest: index.digest };
     void retainAssets({ keep: [release], account: "preview" });
-    assets = openAssetRelease({ base: new URL("./", new URL(config.frame, location.href)).href, release, account: "preview",
-      index: async () => index, fetch: assetMode === "slow" ? throttled(4 * 1024 * 1024) : undefined });
+    // Each launch opens the release again. Cold and slow start every launch
+    // without copies; the first finds the store emptied above.
+    let launched = false;
+    assets = async () => {
+      if (launched && assetMode !== "cached") await wipeAssetStore();
+      launched = true;
+      return openAssetRelease({ base: new URL("./", new URL(config.frame, location.href)).href, release, account: "preview",
+        index: async () => index, fetch: assetMode === "slow" ? throttled(4 * 1024 * 1024) : undefined });
+    };
   }
 }
 /** `fetch` whose bodies arrive at about `rate` bytes a second. */
@@ -160,14 +93,14 @@ function throttled(rate) {
     return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
 }
-bindMediaHost({ frame, origin: config.origin, nonce, embedHosts: config.embedHosts, title: config.name, permissions: config.permissions,
-  controls: document.querySelector("#devices"), volume: slider, language: () => navigator.language, tile: action => call("tile", action),
-  fixtures: true, gifs, assets, files });
+const resume = performance.getEntriesByType("navigation")[0]?.type === "reload";
+// The page's players, each in a frame of its own. Today there is one.
+const players = [createPlayer({ config, token: playerToken({ storage: sessionStorage, resume }), frame, volume: slider,
+  controls: document.querySelector("#devices"), gifs, assets, device: detectDevice, language: () => navigator.language })];
 if (config.opaque) {
   console.info("Stellarr preview: the activity runs as on a default instance, in a frame with an opaque origin. " +
     "There localStorage, sessionStorage, IndexedDB, the Cache API, the origin private file system and cookies throw, " +
     "and service and shared workers are refused. Keep saves in session.progress. " +
     "Run stellarr dev --dedicated-origin to preview an instance with STELLARR_ACTIVITY_DOMAIN, where the frame has storage of its own.");
 }
-if (!config.devices || config.devices.includes(detectDevice())) frame.src = config.frame + (nonce ? "#stellarr=" + nonce : "");
-else frame.replaceWith(document.createTextNode("Available on: " + config.devices.join(", ")));
+for (const player of players) await player.launch();
