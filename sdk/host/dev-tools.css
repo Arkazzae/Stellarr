@@ -1,0 +1,107 @@
+/* The simulator page: the activity fills the window, and the tools float in a corner over it. */
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #09090b; color: #f3f4f6;
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif }
+.activity { position: fixed; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: white }
+.unavailable { position: fixed; inset: 0; margin: 0; display: grid; place-items: center; color: #b9bec9; font-size: 15px }
+
+/* The device prompt of the media host. */
+dialog { background: #101113; color: #f3f4f6; border: 1px solid #292e39; box-shadow: 0 10px 30px rgba(0, 0, 0, .45) }
+dialog::backdrop { background: #10151bb5 }
+dialog button { margin: .5rem .6rem 0 0; padding: .45rem 1rem }
+
+.st-tools { position: fixed; z-index: 2147483001; display: flex; gap: 8px; max-width: calc(100vw - 32px) }
+.st-tools[data-corner="bl"] { left: 16px; bottom: 16px; flex-direction: column-reverse; align-items: flex-start }
+.st-tools[data-corner="br"] { right: 16px; bottom: 16px; flex-direction: column-reverse; align-items: flex-end }
+.st-tools[data-corner="tl"] { left: 16px; top: 16px; flex-direction: column; align-items: flex-start }
+.st-tools[data-corner="tr"] { right: 16px; top: 16px; flex-direction: column; align-items: flex-end }
+.st-tools.st-dragging { right: auto; bottom: auto; flex-direction: column; align-items: flex-start }
+.st-bar { display: flex; gap: 8px; align-items: center }
+.st-tools[data-corner$="r"]:not(.st-dragging) .st-bar { flex-direction: row-reverse }
+.st-tools :focus-visible, dialog :focus-visible { outline: 2px solid #8f87e0; outline-offset: 2px }
+:where(.st-tools button, .st-tools a, dialog button) { font: inherit; color: inherit; cursor: pointer }
+
+.st-i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+.st-mark { flex: none }
+
+.st-pill { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 7px; border-radius: 18px;
+  background: #101113; border: 1px solid #33343a; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); color: #f3f4f6;
+  font-weight: 600; white-space: nowrap; touch-action: none; user-select: none }
+.st-pill:hover { border-color: #4a4b52 }
+.st-dragging .st-pill { cursor: grabbing }
+.st-live { display: flex; gap: 8px }
+.st-live:empty { display: none }
+.st-device { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 4px 0 12px; border-radius: 18px;
+  background: #101113; border: 1px solid #33343a; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); color: #aba4ee; font-weight: 600; white-space: nowrap }
+.st-device button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 13px;
+  background: #222327; border: 1px solid #33343a; color: #f3f4f6 }
+.st-device button:hover { background: #2c2d33 }
+
+.st-shield { position: fixed; inset: 0; z-index: 2147483000; cursor: grabbing }
+.st-target { position: absolute; width: 36px; height: 36px; border-radius: 18px; border: 1px dashed #8f87e0 }
+.st-target.st-near { border-style: solid; background: rgba(111, 101, 209, .18) }
+.st-target[data-corner="tl"] { left: 16px; top: 16px }
+.st-target[data-corner="tr"] { right: 16px; top: 16px }
+.st-target[data-corner="bl"] { left: 16px; bottom: 16px }
+.st-target[data-corner="br"] { right: 16px; bottom: 16px }
+
+.st-toast { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 10px;
+  background: #101113; border: 1px solid #33343a; color: #f3f4f6 }
+.st-toast:empty { display: none }
+.st-undo { background: #222327; border: 1px solid #33343a; border-radius: 7px; padding: 5px 12px }
+.st-undo:hover { background: #27272a }
+
+.st-menu { width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 92px); overflow: auto; background: #101113;
+  border: 1px solid #292e39; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45) }
+.st-head { padding: 14px 14px 12px; border-bottom: 1px solid #292e39 }
+.st-name { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.st-name strong { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.st-mode { margin-left: auto; color: #9aa0ad; font-size: 12px; white-space: nowrap }
+.st-head .st-note { margin-top: 6px }
+.st-rows { padding: 6px 0 }
+.st-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 40px; padding: 0 14px; background: transparent; border: 0; text-align: left }
+.st-row:hover { background: #1f2024 }
+.st-row:focus-visible { outline-offset: -2px }
+.st-row > .st-i:first-child { color: #9aa0ad }
+.st-value { margin-left: auto; color: #9aa0ad; white-space: nowrap }
+.st-chevron { width: 14px; height: 14px; color: #5f6572 }
+.st-foot { display: flex; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid #292e39; background: #0c0d0f }
+.st-subhead { display: flex; align-items: center; gap: 4px; padding: 6px 10px 6px 4px; border-bottom: 1px solid #292e39 }
+.st-subhead strong { font-size: 14px; font-weight: 600 }
+.st-back { display: flex; align-items: center; min-height: 32px; padding: 0 8px; border-radius: 6px; background: transparent; border: 0; color: #b9bec9 }
+.st-back:hover { background: #1f2024 }
+.st-section { padding: 12px 14px; border-bottom: 1px solid #222327 }
+.st-section:last-child { border-bottom: 0 }
+.st-section > strong { display: block; font-weight: 600 }
+.st-heading { margin-bottom: 8px }
+.st-cap { display: block; margin: 0 0 6px; color: #9aa0ad; font-size: 12px }
+.st-note { margin: 3px 0 0; color: #9aa0ad; font-size: 12px }
+.st-foot-note { padding: 10px 14px 14px; margin: 0 }
+.st-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px }
+.st-field { display: block }
+.st-field input { width: 100%; margin: 0; accent-color: #6f65d1 }
+
+/* Buttons, the media host's included. */
+.st-act, .st-controls button, .st-controls input[type="file"]::file-selector-button, dialog button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 8px;
+  background: #1c1d21; border: 1px solid #2c2d33; color: #e6e8ec; font: inherit; font-weight: 500; white-space: nowrap; text-decoration: none }
+.st-act .st-i { color: #9aa0ad }
+.st-act:hover, .st-controls button:hover, .st-controls input[type="file"]::file-selector-button:hover, dialog button:hover {
+  background: #26272c; border-color: #3a3b42 }
+.st-act.st-warn, .st-act.st-warn .st-i { color: #ee8f92 }
+.st-big { flex: 1; height: 38px; border-radius: 9px }
+.st-wide { width: 100% }
+
+.st-seg { display: flex; gap: 4px; padding: 3px; border-radius: 8px; background: #18181b }
+.st-seg button { flex: 1; padding: 6px 0; border: 0; border-radius: 6px; background: transparent; color: #b9bec9 }
+.st-seg button[aria-pressed="true"] { background: #33343a; color: #f3f4f6 }
+.st-corners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+.st-corners button { padding: 8px; border-radius: 8px; border: 1px solid #292e39; background: #18181b }
+.st-corners button[aria-pressed="true"] { background: rgba(111, 101, 209, .18); border-color: #6f65d1 }
+
+/* The media host's device controls: a label with a file input for each device, Mute and Stop. */
+.st-controls .activity-device-controls { display: flex; flex-direction: column; align-items: flex-start; gap: 10px }
+.st-controls label { display: flex; flex-direction: column; gap: 6px; color: #e6e8ec }
+.st-controls input[type="file"] { max-width: 100%; color: #9aa0ad; font: inherit }
+.st-controls input[type="file"]::file-selector-button { margin-right: 10px; cursor: pointer }
