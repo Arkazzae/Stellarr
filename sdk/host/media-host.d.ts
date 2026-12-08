@@ -5,11 +5,21 @@ export type { HostFiles } from "./shared-files.js";
 export type HostDeviceKind = "cameraTile" | "microphoneLevel";
 export interface HostMediaControls {
   stopCamera(): void;
-  /** Stops a device the activity has open, or withdraws its pending question. */
-  stop(kind: HostDeviceKind): void;
+  /**
+   * Stops a device the activity has open, or withdraws its pending question.
+   * The activity hears `stopped`, or `device-changed` when the page says so.
+   */
+  stop(kind: HostDeviceKind, reason?: "stopped" | "device-changed"): void;
   /** Game audio for this listener, 0–1, for a page that draws its own control. */
   setVolume(value: number): void;
   dispose(): void;
+}
+/** Files that stand in for the devices, owned by a page that draws its own controls for them. */
+export interface HostFixtures {
+  /** The file that stands in for `kind` when the activity opens it, or none for the browser's own device. */
+  file(kind: HostDeviceKind): File | undefined;
+  /** Whether the stand-in microphone is muted. */
+  muted(): boolean;
 }
 /** Owned by the parent. Tracks and streams never cross the iframe port. */
 export interface ActivityCamera {
@@ -44,7 +54,10 @@ export function bindMediaHost(options: {
   volume?: HTMLInputElement | number;
   /** Every device the activity has open, pending ones included, each time that changes. */
   onDevices?(kinds: HostDeviceKind[]): void;
-  muted?: () => boolean; fixtures?: boolean; language?: string | (() => string);
+  muted?: () => boolean;
+  /** `true` draws a file input and a Mute in `controls`; a page with its own controls passes them instead. */
+  fixtures?: boolean | HostFixtures;
+  language?: string | (() => string);
   camera?: () => ActivityCamera;
   cloneLocalCamera?: () => MediaStreamTrack | undefined;
   /** Image relay for standalone development previews. */

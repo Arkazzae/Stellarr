@@ -277,6 +277,27 @@ export function createSharedStore({ data, changed = () => {}, person = id => ({ 
       files.clear();
       changed();
     },
+    /**
+     * What one scope keeps, for the simulator's tools to show: its counts,
+     * the first `count` records by key, each board with its best entries (the
+     * highest scores first) and the newest files. Values come as kept.
+     */
+    browse(scope, count = 50) {
+      const rows = records.get(scope) ?? new Map();
+      const named = boards.get(scope) ?? new Map();
+      const kept = files.get(scope) ?? new Map();
+      const keys = [...rows.keys()].sort(byBytes);
+      const newest = [...kept].sort(([, a], [, b]) => b.createdAt - a.createdAt);
+      return {
+        records: { count: rows.size, bytes: [...rows.values()].reduce((sum, row) => sum + row.bytes, 0),
+          items: keys.slice(0, count).map(key => ({ ...shown(key, rows.get(key)), author: person(rows.get(key).author), bytes: rows.get(key).bytes })) },
+        boards: { count: named.size, entries: [...named.values()].reduce((sum, entries) => sum + entries.size, 0),
+          items: [...named.keys()].sort(byBytes).slice(0, count).map(board => ({ name: board, entries: named.get(board).size,
+            top: ranked(board, scope, "desc").slice(0, 5).map(row => entry(row.person, row)) })) },
+        files: { count: kept.size, bytes: [...kept.values()].reduce((sum, row) => sum + row.size, 0),
+          items: newest.slice(0, count).map(([id, row]) => ({ ...fileShown(id, row), author: person(row.author) })) },
+      };
+    },
     /** Plain JSON for `data`. */
     snapshot() {
       return { sequence, records: [...records].map(([scope, rows]) => [scope, [...rows]]),

@@ -270,7 +270,7 @@ async function grantReward(skin: string, xpGain: number) {
 ```
 
 > [!NOTE]
-> If your bundled activity might run on an older host build, check `session.capabilities.includes("progress")` before calling `session.progress`. In `stellarr dev`, local test saves live under `~/.stellarr-preview/progress` per project, port, and simulated tab.
+> If your bundled activity might run on an older host build, check `session.capabilities.includes("progress")` before calling `session.progress`. In `stellarr dev`, local test saves live under `~/.stellarr-preview/progress` per project, port, and simulated tab. *Since `0.6.3`*, **Data** in the simulator's tools shows the selected player's save and its size against the limit, and **Delete my save** removes it and loads the activity again.
 
 ---
 
@@ -391,4 +391,4 @@ Every call needs the frame's live session. Refusals carry `error.code`: `permiss
 When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries, files and own records go with it, and its other records stay with `author: null`.
 
 > [!NOTE]
-> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. Files need `"storage.files"` too, which a host that does not carry their bytes leaves out, and `mine` and `watch` need `"storage.mine"` and `"storage.watch"`, which hosts older than `0.6.2` leave out. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port, files beside it; **Clear shared data** in the preview page empties it.
+> Check `session.capabilities.includes("storage")` before relying on it: an older host leaves it out and refuses with `unavailable`. Files need `"storage.files"` too, which a host that does not carry their bytes leaves out, and `mine` and `watch` need `"storage.mine"` and `"storage.watch"`, which hosts older than `0.6.2` leave out. In `stellarr dev`, the voice room has a channel and the solo window has none, and the data lives under `~/.stellarr-preview/storage` per project and port, files beside it. **Data** in the simulator's tools counts what each scope keeps; *since `0.6.3`*, **Browse** there lists the records, boards and files of each scope, read only, and **Clear shared data** empties them all.

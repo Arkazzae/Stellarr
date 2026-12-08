@@ -44,6 +44,70 @@ function embeddedTransport() {
   return send;
 }
 
+// Errors the activity throws, kept from the moment this module loads until a
+// session opens. A host that shows them, as stellarr dev does, says
+// `devIssues: true` in `open`; then they go to it, at most ten a second.
+// Anywhere else nobody listens any more and the kept ones are dropped.
+const issueLimits = { kept: 20, perSecond: 10, message: 512, source: 512, stack: 2048 };
+const keptIssues = [];
+let issueSink = null;
+const clipped = (value, length) => {
+  if (value === undefined || value === null) return undefined;
+  let text;
+  try { text = String(value); } catch { return undefined; }
+  return text.length > length ? text.slice(0, length - 1) + "…" : text;
+};
+const whole = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+function describeThrown(value) {
+  if (value instanceof Error) return { message: (value.name && value.name !== "Error" ? value.name + ": " : "") + value.message, stack: value.stack };
+  let message;
+  try { message = typeof value === "string" ? value : JSON.stringify(value) ?? String(value); }
+  catch { message = Object.prototype.toString.call(value); }
+  return { message };
+}
+function heardIssue(issue) {
+  if (issueSink) issueSink(issue);
+  else if (keptIssues.length < issueLimits.kept) keptIssues.push(issue);
+}
+function onThrown(event) {
+  // Only script errors reach the window: a resource that fails to load does not bubble.
+  if (typeof ErrorEvent === "function" && !(event instanceof ErrorEvent)) return;
+  const thrown = event.error === undefined || event.error === null ? { message: event.message } : describeThrown(event.error);
+  heardIssue({ kind: "error", message: clipped(thrown.message || event.message || "Script error.", issueLimits.message),
+    source: clipped(event.filename || undefined, issueLimits.source), line: whole(event.lineno), column: whole(event.colno),
+    stack: clipped(thrown.stack, issueLimits.stack) });
+}
+function onRejected(event) {
+  const thrown = describeThrown(event.reason);
+  heardIssue({ kind: "rejection", message: clipped(thrown.message || "A promise was rejected.", issueLimits.message),
+    stack: clipped(thrown.stack, issueLimits.stack) });
+}
+const listensForIssues = typeof globalThis.addEventListener === "function";
+if (listensForIssues) {
+  globalThis.addEventListener("error", onThrown);
+  globalThis.addEventListener("unhandledrejection", onRejected);
+}
+/** After `open`: sends what was kept and what comes next through `send`, or stops listening. */
+function reportIssues(shown, send) {
+  if (!shown) {
+    if (listensForIssues) {
+      globalThis.removeEventListener("error", onThrown);
+      globalThis.removeEventListener("unhandledrejection", onRejected);
+    }
+    keptIssues.length = 0;
+    return;
+  }
+  const sent = [];
+  issueSink = issue => {
+    const now = Date.now();
+    while (sent.length && sent[0] <= now - 1000) sent.shift();
+    if (sent.length >= issueLimits.perSecond) return;
+    sent.push(now);
+    send(issue);
+  };
+  for (const issue of keptIssues.splice(0)) issueSink(issue);
+}
+
 function notify(listener, ...values) {
   try { listener(...values); }
   catch (error) { globalThis.reportError?.(error); }
@@ -173,6 +237,8 @@ export async function connect({ initialState = {} } = {}) {
   let opened;
   try { opened = await request({ op: "open", initialState, roomEvents: true }); }
   catch (error) { transport.close?.(); throw error; }
+  // The host's answer to an issue never reaches the activity.
+  reportIssues(opened.devIssues === true, issue => void request({ op: "devIssue", ...issue }).catch(() => {}));
   const launchMode = opened.launchMode === "personal" ? "personal" : "voice";
   const context = { standalone: opened.standalone ?? false, me: opened.me, sessionId: opened.sessionId,
     launchMode, place: launchMode === "personal" ? null : opened.place ?? null,
@@ -239,6 +305,7 @@ export async function connect({ initialState = {} } = {}) {
   function finish() {
     if (closed) return;
     closed = true;
+    issueSink = null;
     clearTimeout(timer);
     for (const notify of settlements) notify();
     window.removeEventListener("pagehide", onHide);

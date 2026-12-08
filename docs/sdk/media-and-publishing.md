@@ -122,11 +122,11 @@ On the default instance hostname, Stellarr draws the embed above the activity an
 
 The local simulator and private development previews use an image relay to simulate camera tiles. Install the activity on a test instance to exercise WebRTC and call coexistence.
 
-In `npx stellarr dev`, declaring `media.microphoneLevel` or `media.cameraTile` adds simulated device controls to the simulator header:
+In `npx stellarr dev`, declaring `media.microphoneLevel` or `media.cameraTile` adds a row for each to **Devices** in the simulator's tools (the menu behind the Stellarr pill, *since `0.6.3`*): **Microphone level** and **Camera tile**, each with **Choose a file**, and **Mute** for the microphone. A chosen file stands in for every player of the page, looped; without one the activity gets your own microphone or camera.
 
-1. Select any local audio (`.wav`, `.mp3`, `.ogg`) or video (`.mp4`, `.webm`) file in Tab 1.
-2. Trigger `.open()` inside your game and click **Allow** in the Stellarr prompt.
-3. Open **New player** in Tab 2 to watch the live camera tile or resulting gameplay, and test **Deny**, **Mute**, and **Stop** transitions deterministically.
+1. Choose any local audio (`.wav`, `.mp3`, `.ogg`) or video (`.mp4`, `.webm`) file in **Devices**.
+2. Trigger `.open()` inside your game and click **Allow** in the Stellarr prompt. While it runs, a chip beside the pill shows it with its **Stop**.
+3. Open **New player** in a second tab, or **Beside this one** in **Players**, to watch the live camera tile or resulting gameplay, and test **Deny**, **Mute**, and **Stop** transitions deterministically. Choosing another file while a device runs ends it, as a device that changed.
 
 ---
 
@@ -187,7 +187,7 @@ Each frame may search `30` times and load `120` GIFs per minute, with `4` loads 
 
 Once the activity has searched or shown a GIF, Stellarr puts GIPHY's mark in the activity bar. GIPHY requires this attribution, so the activity does not need to draw its own. The activity picker tells players before launch that the activity searches GIFs on GIPHY.
 
-In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG images labelled with the query, without a network or a key (`type` is `image/svg+xml` there; GIPHY sends `image/gif` or `image/webp`). Picks load in every **New player** tab. The **GIFs** menu in the header switches the tab between **On**, **Off for this player** (`declined`) and **Off on the instance** (`unavailable`).
+In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG images labelled with the query, without a network or a key (`type` is `image/svg+xml` there; GIPHY sends `image/gif` or `image/webp`). Picks load in every **New player** tab. **GIFs** in **Devices** switches the page between **On**, **Off for this player** (`declined`) and **Off on the instance** (`unavailable`).
 
 ---
 
