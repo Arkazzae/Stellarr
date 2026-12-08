@@ -71,7 +71,9 @@ No bundler is required to try the SDK. Create an empty folder with two files:
 npx @stellarr/sdk dev --dir .
 ```
 
-Open the printed `http://127.0.0.1:4174/` URL and click **New player** in the top bar to join the same room from a second tab. The simulator frames the activity as a default Stellarr instance does, with an opaque origin: `localStorage`, IndexedDB, the Cache API and cookies throw there as they do after installation, so keep saves in `session.progress`. Notice how `session.state.set((cur) => ...)` runs an optimistic transaction—if two tabs click **Buzz!** at the exact same millisecond, only the first wins and the second cancels cleanly by returning `undefined`.
+Open the printed `http://127.0.0.1:4174/` URL. The Stellarr pill in a corner of the page opens the simulator's tools; **New player** there joins the same room from a second tab, and **Players** → **Beside this one** puts up to four players side by side in one tab (*since `0.6.3`*). The simulator frames the activity as a default Stellarr instance does, with an opaque origin: `localStorage`, IndexedDB, the Cache API and cookies throw there as they do after installation, so keep saves in `session.progress`. Notice how `session.state.set((cur) => ...)` runs an optimistic transaction—if two tabs click **Buzz!** at the exact same millisecond, only the first wins and the second cancels cleanly by returning `undefined`.
+
+*Since `0.6.3`*, edits reload the activity's frames as you save (the room keeps its state; a changed `stellarr.json` still needs a restart), and the pill counts issues: calls the room refused, errors the activity threw, and a manifest that changed or no longer validates. Its panels also show the room's state and limits, the save and shared storage, and the manifest and package, and change the theme, language, device size, network and host version the frame meets. The [getting started guide](../docs/sdk/getting-started.md) lists them.
 
 ---
 
@@ -239,7 +241,7 @@ const stop = session.storage.records.watch((change) =>            // others' wri
   change.missed ? reloadAll() : refresh(change.key));
 ```
 
-Seated players write and spectators read; under `authority: "host"` only the host writes. A file is deleted by whoever sent it, or by the host under host authority. Stellarr's page carries a file's bytes to and from the frame, which never knows the instance's address; check `capabilities.includes("storage.files")`. Players' browsers send the scores, so a player can forge their own: keep boards friendly, or rank under host authority. *Since `0.6.2`*, `session.storage.mine` keeps records and files only this player reads, and `records.watch` tells the frame of records others change, without their values (check `"storage.mine"` and `"storage.watch"` in `capabilities`; on older hosts `send()` the room a nudge to read again). Store GIF ids, never GIF images, GIF bytes as files or GIPHY URLs. Refusals carry `error.code` (`conflict`, `readOnly`, `quota`…). Uninstalling the activity deletes everything, and the owner can delete it, or one file, in Cockpit. In `stellarr dev` the voice room has a channel, the solo window has none, and **Clear shared data** empties the store, files included.
+Seated players write and spectators read; under `authority: "host"` only the host writes. A file is deleted by whoever sent it, or by the host under host authority. Stellarr's page carries a file's bytes to and from the frame, which never knows the instance's address; check `capabilities.includes("storage.files")`. Players' browsers send the scores, so a player can forge their own: keep boards friendly, or rank under host authority. *Since `0.6.2`*, `session.storage.mine` keeps records and files only this player reads, and `records.watch` tells the frame of records others change, without their values (check `"storage.mine"` and `"storage.watch"` in `capabilities`; on older hosts `send()` the room a nudge to read again). Store GIF ids, never GIF images, GIF bytes as files or GIPHY URLs. Refusals carry `error.code` (`conflict`, `readOnly`, `quota`…). Uninstalling the activity deletes everything, and the owner can delete it, or one file, in Cockpit. In `stellarr dev` the voice room has a channel, the solo window has none, **Data** in the pill's menu counts and (*since `0.6.3`*) lists what each scope keeps, and **Clear shared data** empties the store, files included.
 
 ### 7. Game audio volume, voice level, and camera tiles
 
@@ -268,7 +270,7 @@ Seated players write and spectators read; under `authority: "host"` only the hos
   image.src = gif.url; // gif.release() when it is no longer shown
   ```
 
-In `stellarr dev`, pick any local audio or video file in the simulator header bar to test consented mic levels, camera tiles, mutes, and denials without physical hardware. `media.gifs` answers there from an offline set of generated images, and the header's **GIFs** menu turns GIFs off for the player or the instance.
+In `stellarr dev`, **Devices** in the pill's menu takes a local audio or video file that stands in for the microphone or the camera, and a **Mute**, to test consented mic levels, camera tiles, mutes, and denials without physical hardware; without a file the activity gets your own device. `media.gifs` answers there from an offline set of generated images, and **GIFs** in the same panel turns GIFs off for the player or the instance.
 
 ---
 
@@ -303,7 +305,7 @@ round.release();
 session.shell.dock.peek(); // show the dock for a moment
 ```
 
-Players keep a small handle, the keyboard and Esc, and can refuse holds. `session.shell.dock.subscribe(({ visible, height }) => ...)` tells you how much of the bottom the dock covers.
+Players keep a small handle, the keyboard and Esc, and can refuse holds. `session.shell.dock.subscribe(({ visible, height }) => ...)` tells you how much of the bottom the dock covers. *Since `0.6.3`*, `stellarr dev` draws the dock too: the full-screen button at the top of the pill's menu puts the page in full screen, where holds, peeks and the handle behave as in Stellarr.
 
 ### 10. Large files that stay on the device (`session.assets`)
 
@@ -320,7 +322,7 @@ music.src = theme.url;                               // fetch(theme.url) works t
 const { files, cachedBytes, totalBytes } = await assets.status();
 ```
 
-Paths are the release's own (`"packs/world.bin"`: no leading `/` or `./`, and no `%`, `?`, `#` or `:` in a name). Keep code and pages on relative URLs (`<script src>`, `import`): `assets` is for data such as meshes, textures, audio, WASM and level packs. Rejections carry `error.code` (`notFound`, `ended` when the session is over, `rateLimited`, `aborted`, `failed`). Stellarr deletes the copies when the player signs out, when the owner disables, uninstalls or updates the activity, and after 30 days unused. In `stellarr dev` the header's **Assets** menu chooses **Cached**, **Cold every launch** or **Slow network (4 MiB/s)** for testing a loading screen, **Forget files** empties the store as signing out does, and an edit to any file counts as an Update. `--dedicated-origin` keeps nothing, as an instance with `STELLARR_ACTIVITY_DOMAIN` does for now.
+Paths are the release's own (`"packs/world.bin"`: no leading `/` or `./`, and no `%`, `?`, `#` or `:` in a name). Keep code and pages on relative URLs (`<script src>`, `import`): `assets` is for data such as meshes, textures, audio, WASM and level packs. Rejections carry `error.code` (`notFound`, `ended` when the session is over, `rateLimited`, `aborted`, `failed`). Stellarr deletes the copies when the player signs out, when the owner disables, uninstalls or updates the activity, and after 30 days unused. In `stellarr dev` **Assets** in the pill's **Data** panel chooses **Cached**, **Cold every launch** or **Slow network (4 MiB/s)** for testing a loading screen, **Forget files** empties the store as signing out does, and an edit to any file counts as an Update. `--dedicated-origin` keeps nothing, as an instance with `STELLARR_ACTIVITY_DOMAIN` does for now.
 
 ## CLI workflow: preview and publish
 
@@ -363,7 +365,7 @@ const bot = await connectBot({
 
 ## Further reading
 
-- [Getting started tutorial](../docs/sdk/getting-started.md) — project setup, local simulator toolbar, and live voice-channel previews.
+- [Getting started tutorial](../docs/sdk/getting-started.md) — project setup, the local simulator and its tools, and live voice-channel previews.
 - [Rooms, state & saves](../docs/sdk/rooms-and-state.md) — deep dive into concurrency, host failover, seats, secret assignments, and saves.
 - [Media, manifest & publishing](../docs/sdk/media-and-publishing.md) — `stellarr.json` schema, CSP `connects`, media permissions, and multi-activity repos.
 - [API & CLI reference](../docs/sdk/api-reference.md) — complete TypeScript types, error status codes, file types and ranges, and runtime limits.

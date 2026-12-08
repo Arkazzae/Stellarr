@@ -195,7 +195,7 @@ Code and pages still load from relative URLs, because blob scripts are blocked (
 
 - **Files:** served from the local folder through the simulator's `/_activity/<key>/` route, which shares the parent page's origin after the simulator-parity work.
 - **Store:** the simulator page's Cache Storage, keyed by path plus a SHA-256 that the dev server computes, so an edit replaces the entry.
-- **Controls:** an **Assets** menu in the header offers **Cached**, **Cold every launch** and **Slow network** (4 MiB/s), so authors can test their progress UI.
+- **Controls:** **Assets** in the **Data** panel of the simulator's tools (the menu behind the Stellarr pill, *since `0.6.3`*) offers **Cached**, **Cold every launch** and **Slow network** (4 MiB/s), so authors can test their progress UI.
 - **Modes:** `--dedicated-origin` behaves the same, because the bridge does not depend on the mode.
 - **Live previews:** `--instance` previews keep their 16 MiB limit.
 
@@ -263,7 +263,7 @@ SDK (`sdk/`):
 1. `media.js`: the `assets` object and its operations on the media port, with the `fetch()` fallback.
 2. `client.js`: `session.assets`, and `"assets"` in `capabilities`.
 3. `host/media-host.js`: path checks, per-frame limits, the adapter call and Blob replies.
-4. `host/local.js`, `dev/local.js`: the simulator adapter, its **Assets** menu and the hashed file index.
+4. `host/local.js`, `dev/local.js`: the simulator adapter, its **Assets** choice and the hashed file index.
 5. `client.d.ts`, `media.d.ts`: `AssetError`, `AssetErrorCode`, `AssetProgress`, `AssetStatus`, `AssetUrl`.
 6. Documentation once this is built: a §3 row and §4 limits in `CONTRACT.md` with §5 question 2 closed, `docs/sdk/api-reference.md`, and the `docs/README.md` table.
 
