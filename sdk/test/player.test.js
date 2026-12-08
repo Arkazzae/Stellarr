@@ -28,7 +28,7 @@ test("a player keeps its token through a reload of the page and nowhere else", (
 });
 
 /** A page with one player, whose frames, room and media host are fakes. */
-function page(t, config, { device = () => "desktop" } = {}) {
+function page(t, config, { device = () => "desktop", respond, options = {} } = {}) {
   const window = new EventTarget();
   window.location = { origin: "https://stellarr.example" };
   const document = {
@@ -45,8 +45,10 @@ function page(t, config, { device = () => "desktop" } = {}) {
   const fetch = async (url, init) => {
     const { token, action } = JSON.parse(init.body);
     calls.push({ url, token, action });
-    const value = action.op === "open" ? { me: { id: "a1", name: "Player a1b2" }, launchMode: "voice", storage: true,
-      embedHosts: ["player.example", "stellarr.example"] } : {};
+    const given = respond?.(action);
+    if (given instanceof Response) return given;
+    const value = given ?? (action.op === "open" ? { me: { id: "a1", name: "Player a1b2" }, launchMode: "voice", storage: true,
+      embedHosts: ["player.example", "stellarr.example"] } : {});
     return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
   };
   let count = 0;
@@ -59,7 +61,7 @@ function page(t, config, { device = () => "desktop" } = {}) {
   const token = "0f8a3c6e-6a43-4d6c-9d4b-3f0b7d5a2e11";
   const player = createPlayer({ config: { name: "Game", permissions: ["storage.shared"], embedHosts: [], ...config }, token, frame: first,
     volume: { value: "40" }, controls: {}, device, language: () => "pl-PL", onDevices: kinds => devices.push(kinds),
-    window, fetch, bind, uuid });
+    window, fetch, bind, uuid, ...options });
   t.after(() => {
     player.dispose();
     for (const port of ports) port.close();
@@ -170,4 +172,84 @@ test("an activity that does not run on this device is not loaded, and a reload a
   assert.equal(shown, note);
   assert.match(frame.src, /#stellarr=[0-9a-f-]{36}$/);
   assert.equal(bound.length, 1);
+});
+
+test("the page's network delays calls, fails them offline without a status, and loses some messages", async t => {
+  const network = { delay: 0, offline: false, loss: false };
+  let chance = 0.5;
+  const { player, first, calls, connect, ask } = page(t, opaque, { options: { network: () => network, random: () => chance } });
+  await player.launch();
+  const [nonce] = /[0-9a-f-]{36}$/.exec(first.src);
+  const port = connect(first, { type: "stellarr:dev-connect:v1", nonce });
+  await ask(port, 1, { op: "open" });
+
+  network.offline = true;
+  const before = calls.length;
+  const failed = await ask(port, 2, { op: "read" });
+  assert.equal(calls.length, before, "nothing reaches the room");
+  assert.equal(failed.status, undefined, "no status, so the activity sees reconnecting");
+  assert.equal(failed.code, undefined);
+  assert.match(failed.error, /offline/);
+  network.offline = false;
+
+  network.delay = 60;
+  const started = Date.now();
+  await ask(port, 3, { op: "read" });
+  assert.ok(Date.now() - started >= 55, "the call waits");
+  network.delay = 0;
+
+  network.loss = true;
+  chance = 0.05;
+  const lost = await ask(port, 4, { op: "send", message: { hi: 1 } });
+  assert.deepEqual(lost.value, { accepted: true }, "the activity is told it went");
+  assert.notEqual(calls.at(-1).action.op, "send", "the room never hears it");
+  chance = 0.5;
+  await ask(port, 5, { op: "send", message: { hi: 2 } });
+  assert.equal(calls.at(-1).action.op, "send");
+  // Only messages are lost.
+  chance = 0.05;
+  await ask(port, 6, { op: "write", patch: {} });
+  assert.equal(calls.at(-1).action.op, "write");
+});
+
+test("the frame hears the page's theme and an older host's flags, and the page hears every answer", async t => {
+  const heard = [];
+  const theme = { mode: "light", colors: { accent: "#2fae74" } };
+  const respond = action => {
+    if (action.op === "open") return { me: { id: "a1", name: "Player a1b2" }, authority: "host", limits: { stateBytes: 1024 },
+      storage: true, storageMine: true, storageWatch: true, version: 1, epoch: 3, host: "a1", seats: ["a1", "b2"],
+      participants: [{ id: "a1", connected: true }, { id: "b2", connected: true }], changes: [{ revision: 0, state: {} }] };
+    if (action.op === "write") return new Response("Only the host can write.", { status: 403, headers: { "X-Stellarr-Code": "not-host" } });
+    if (action.op === "transfer") return { version: 2, epoch: 4, host: "b2", seats: ["a1", "b2"],
+      participants: [{ id: "a1", connected: true }, { id: "b2", connected: true }] };
+  };
+  const { player, first, calls, connect, ask } = page(t, opaque, { respond, options: {
+    theme: () => theme,
+    features: answer => { delete answer.storageMine; delete answer.storageWatch; return answer; },
+    onAnswer: (_, input, outcome) => heard.push([input.op, outcome]) } });
+  await player.launch();
+  const [nonce] = /[0-9a-f-]{36}$/.exec(first.src);
+  const port = connect(first, { type: "stellarr:dev-connect:v1", nonce });
+  const opened = await ask(port, 1, { op: "open" });
+  assert.deepEqual(opened.value.theme, theme);
+  assert.equal(opened.value.storageMine, undefined);
+  assert.equal(opened.value.storageWatch, undefined);
+  assert.equal(opened.value.storage, true);
+  assert.deepEqual((await ask(port, 2, { op: "read" })).value.theme, theme);
+  assert.equal(player.room.host, "a1");
+  assert.equal(player.canHandOver("b2"), true);
+  assert.equal(player.canHandOver("a1"), false, "not to yourself");
+
+  const refused = await ask(port, 3, { op: "write", patch: {} });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.code, "not-host");
+  const [op, outcome] = heard.at(-1);
+  assert.equal(op, "write");
+  assert.equal(outcome.error.status, 403);
+  assert.equal(outcome.error.message, "Only the host can write.");
+
+  await player.transfer("b2");
+  assert.deepEqual(calls.at(-1).action, { op: "transfer", to: "b2", epoch: 3, frame: player.frameId });
+  assert.equal(player.room.host, "b2");
+  assert.equal(player.canHandOver("b2"), false, "no longer the host");
 });

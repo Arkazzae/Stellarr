@@ -1,6 +1,7 @@
 import { frameAttributes } from "./frame.js";
 import { bindMediaHost } from "./media-host.js";
 import { httpFiles } from "./shared-files.js";
+import { createRoomWatch } from "./simulator.js";
 
 /** Where a page keeps its players' tokens: the first under the name it always had. */
 const tokenKey = index => "stellarr.preview.player" + (index ? "." + index : "");
@@ -31,13 +32,19 @@ export function playerToken({ storage, index = 0, resume = false, uuid = () => c
  * `frame` is the element of the first launch. `volume` is the page's Game
  * audio slider and `controls` the element the media host draws its device
  * controls in. `assets` opens the release's files for a launch, or is absent.
- * `device` and `language` say what the frame hears in `open` and `read`.
+ * `device`, `language` and `theme` say what the frame hears in `open` and
+ * `read`; `features` takes out of `open` what an older host did not send.
+ * `network` says how the page's link to the room behaves: `{ delay, offline,
+ * loss }`. `onAnswer` hears each call the frame made and how it ended.
  */
-export function createPlayer({ config, token, frame, volume, controls, gifs, assets, device, language, onDevices, onChange,
-  window: page = globalThis.window, fetch: fetching = globalThis.fetch, bind = bindMediaHost, uuid = () => crypto.randomUUID() }) {
+export function createPlayer({ config, token, frame, volume, controls, gifs, assets, device, language, theme, features, network,
+  onAnswer, onDevices, onChange, window: page = globalThis.window, fetch: fetching = globalThis.fetch, bind = bindMediaHost,
+  uuid = () => crypto.randomUUID(), random = Math.random, now = Date.now }) {
   const look = { id: frame.id, className: frame.className, title: frame.title };
   let node = frame;
   let current;
+  // The room as this player's answers show it.
+  let watch = createRoomWatch(now);
 
   async function call(route, action, keepalive = false) {
     const response = await fetching("/_stellarr/dev/" + route, { method: "POST", keepalive,
@@ -89,38 +96,58 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     onChange?.(player);
   }
 
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
   async function answer(launch, id, port, data) {
     if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
+    const { input } = data;
     try {
-      const result = await call("room", { ...data.input, frame: id });
-      if (data.input.op === "read" || data.input.op === "open") {
+      const { delay = 0, offline = false, loss = false } = network?.() ?? {};
+      if (delay > 0) await pause(delay);
+      // Offline, a call fails as a lost connection does: without a status,
+      // so the activity shows it is reconnecting and keeps trying.
+      if (offline || network?.().offline) throw new Error("The network is offline.");
+      // A lost message is gone without a word, as on a poor connection.
+      if (loss && input.op === "send" && random() < 0.1) return port.postMessage({ id: data.id, value: { accepted: true } });
+      const result = await call("room", { ...input, frame: id });
+      if (input.op === "read" || input.op === "open") {
         result.locale = language();
         result.device = device();
+        const shown = theme?.();
+        if (shown) result.theme = shown;
       }
-      if (data.input.op === "open") {
+      if (input.op === "open") {
         Object.assign(result, { standalone: true, volume: Number(volume.value) / 100, hostedEmbeds: Boolean(launch.nonce) });
         if (launch.store) result.assets = true;
         if (files && result.storage === true) result.storageFiles = true;
         if (launch.nonce && result.embedHosts) result.embedHosts = result.embedHosts.filter(host => "https://" + host !== page.location?.origin);
+        features?.(result);
         player.me = result.me ?? null;
         player.launchMode = result.launchMode ?? null;
-        onChange?.(player);
       }
+      if (current === launch) watch.observe(input, result);
+      onAnswer?.(player, input, { value: result });
       port.postMessage({ id: data.id, value: result });
     } catch (error) {
+      onAnswer?.(player, input, { error });
       port.postMessage({ id: data.id, error: error.message, status: error.status, ...(error.code ? { code: error.code } : {}) });
     }
+    onChange?.(player);
   }
 
   /** Loads the activity in `element`, a frame that has not loaded it yet. */
   async function start(element) {
     const launch = current = { frame: element, nonce: config.opaque ? uuid() : undefined };
-    if (config.devices && !config.devices.includes(device())) {
+    watch = createRoomWatch(now);
+    player.me = null;
+    if (!fits()) {
       const note = element.ownerDocument.createElement("p");
       note.className = "unavailable";
       note.textContent = "Available on: " + config.devices.join(", ");
       element.replaceWith(note);
       node = note;
+      launch.unavailable = true;
+      onChange?.(player);
       return;
     }
     // The frame the web client makes: on a default instance an opaque origin
@@ -151,6 +178,9 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     }
   }
 
+  /** Whether the activity runs on the device the frame is told of. */
+  const fits = () => !config.devices || config.devices.includes(device());
+
   const departed = () => { if (current) leave(current); };
   page.addEventListener("message", connect);
   page.addEventListener("pagehide", departed);
@@ -162,7 +192,28 @@ export function createPlayer({ config, token, frame, volume, controls, gifs, ass
     launchMode: null,
     get frameId() { return current?.id; },
     get connected() { return Boolean(current?.port); },
+    /** The room as this player's frame last heard of it, and its rates. */
+    get room() { return watch.room; },
+    rates: () => watch.rates(),
+    canHandOver: id => watch.canHandOver(id),
+    /** Whether the frame shows the activity, or a note that it does not run on this device. */
+    get shown() { return Boolean(current) && !current.unavailable; },
+    /** Whether a launch now would show the activity; when it differs from `shown`, reload. */
+    fits,
     call,
+    /** Gives the host's role to `to`, as the frame would with `session.host.transfer`. */
+    async transfer(to) {
+      const input = { op: "transfer", to, epoch: watch.room.epoch };
+      try {
+        if (!current?.id) throw Object.assign(new Error("The activity is not connected."), { code: "unavailable" });
+        const result = await call("room", { ...input, frame: current.id });
+        watch.observe(input, result);
+        onAnswer?.(player, input, { value: result });
+      } catch (error) {
+        onAnswer?.(player, input, { error });
+        throw error;
+      } finally { onChange?.(player); }
+    },
     /** Loads the activity in the frame the player was made with. */
     launch: () => start(frame),
     /** Loads the activity again in a new frame, as the same player. */

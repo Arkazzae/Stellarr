@@ -3,8 +3,17 @@
 [hidden] { display: none !important }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #09090b; color: #f3f4f6;
   font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif }
-.activity { position: fixed; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: white }
-.unavailable { position: fixed; inset: 0; margin: 0; display: grid; place-items: center; color: #b9bec9; font-size: 15px }
+/* The stage holds a slot for each player. A slot told of a phone or a tablet
+   holds a frame of that size, shrunk to fit and centred. */
+.stage { position: fixed; inset: 0; display: flex }
+.slot { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden }
+.slot[data-device] { background: #141518 }
+.activity { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: white }
+.unavailable { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 24px; text-align: center;
+  color: #b9bec9; font-size: 15px }
+.slot[data-device] > .activity, .slot[data-device] > .unavailable { inset: auto; left: 50%; top: 50%; width: var(--width); height: var(--height);
+  transform: translate(-50%, -50%) scale(var(--scale, 1)); border-radius: 18px; box-shadow: 0 0 0 1px #2c2f36, 0 18px 50px rgba(0, 0, 0, .5) }
+.slot[data-device] > .unavailable { background: #09090b }
 
 /* The device prompt of the media host. */
 dialog { background: #101113; color: #f3f4f6; border: 1px solid #292e39; box-shadow: 0 10px 30px rgba(0, 0, 0, .45) }
@@ -29,6 +38,12 @@ dialog button { margin: .5rem .6rem 0 0; padding: .45rem 1rem }
   background: #101113; border: 1px solid #33343a; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); color: #f3f4f6;
   font-weight: 600; white-space: nowrap; touch-action: none; user-select: none }
 .st-pill:hover { border-color: #4a4b52 }
+.st-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600 }
+.st-chip.st-red { background: rgba(229, 72, 77, .16); color: #f2a1a4 }
+.st-chip.st-amber { background: rgba(232, 163, 61, .16); color: #f0c07a }
+.st-pill.st-chips { padding-right: 7px }
+.st-red-text { color: #ee8f92 !important }
+.st-amber-text { color: #f0c07a !important }
 .st-dragging .st-pill { cursor: grabbing }
 .st-live { display: flex; gap: 8px }
 .st-live:empty { display: none }
@@ -105,3 +120,48 @@ dialog button { margin: .5rem .6rem 0 0; padding: .45rem 1rem }
 .st-controls label { display: flex; flex-direction: column; gap: 6px; color: #e6e8ec }
 .st-controls input[type="file"] { max-width: 100%; color: #9aa0ad; font: inherit }
 .st-controls input[type="file"]::file-selector-button { margin-right: 10px; cursor: pointer }
+
+/* Panels. */
+.st-grow { flex: 1; min-width: 0 }
+.st-pad { padding: 0 14px 14px }
+.st-stack { display: flex; flex-direction: column; gap: 14px }
+.st-end { margin-left: auto }
+.st-quiet { color: #9aa0ad }
+.st-small { font-size: 12px }
+.st-empty { margin: 0; padding: 16px 14px; color: #9aa0ad }
+.st-small-act { height: 28px; padding: 0 9px; border-radius: 7px; font-size: 12px }
+.st-small-seg button { font-size: 12px }
+
+.st-issue { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #222327 }
+.st-issue > .st-i { margin-top: 1px }
+.st-issue-head { display: flex; align-items: baseline; gap: 8px }
+.st-issue-title { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.st-count { padding: 0 6px; border-radius: 9px; background: #2a2b31; font-size: 11px; font-weight: 600 }
+.st-issue .st-note { overflow-wrap: anywhere }
+
+.st-person { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid #222327 }
+.st-avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 15px;
+  background: #2a2740; color: #c9c4f5; font-size: 11px; font-weight: 700 }
+.st-person + .st-actions { margin-top: 12px }
+
+.st-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 14px; border-bottom: 1px solid #222327 }
+.st-stat { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.st-meters { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #222327 }
+.st-meter-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 12px }
+.st-track { height: 5px; border-radius: 3px; background: #222327; overflow: hidden }
+.st-fill { height: 100%; width: 0; border-radius: 3px; background: #6f65d1 }
+.st-fill[data-level="mid"] { background: #e8a33d }
+.st-fill[data-level="high"] { background: #e5484d }
+.st-pre-box { padding: 12px 14px 0 }
+.st-pre { margin: 0; max-height: 220px; overflow: auto; padding: 10px; border-radius: 8px; background: #0a0a0c; border: 1px solid #222327;
+  color: #d4d7dd; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+
+.st-toggle { display: flex; align-items: center; gap: 12px }
+.st-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border-radius: 10px; background: #2c2d33; border: 0 }
+.st-switch span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 7px; background: #b9bec9; transition: transform .15s }
+.st-switch[aria-pressed="true"] { background: #6f65d1 }
+.st-switch[aria-pressed="true"] span { transform: translateX(16px); background: #fff }
+.st-swatches { display: flex; gap: 8px }
+.st-swatch { width: 26px; height: 26px; padding: 0; border-radius: 13px; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .15) }
+.st-swatch[aria-pressed="true"] { border-color: #f3f4f6 }
+@media (prefers-reduced-motion: reduce) { .st-switch span { transition: none } }

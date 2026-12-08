@@ -14,7 +14,7 @@ import { embedDocument } from "../host/frame.js";
 
 const parentFiles = new Map([
   ["/", "local.html"], ["/_stellarr/host/local.js", "local.js"], ["/_stellarr/host/player.js", "player.js"],
-  ["/_stellarr/host/dev-tools.js", "dev-tools.js"], ["/_stellarr/host/dev-tools.css", "dev-tools.css"],
+  ["/_stellarr/host/dev-tools.js", "dev-tools.js"], ["/_stellarr/host/simulator.js", "simulator.js"], ["/_stellarr/host/dev-tools.css", "dev-tools.css"],
   ["/_stellarr/host/media-host.js", "media-host.js"], ["/_stellarr/host/devices.js", "devices.js"],
   ["/_stellarr/host/gif-fixtures.js", "gif-fixtures.js"], ["/_stellarr/host/frame.js", "frame.js"],
   ["/_stellarr/host/assets.js", "assets.js"], ["/_stellarr/host/asset-store.js", "asset-store.js"],
@@ -174,6 +174,7 @@ export async function startLocal(root, port = 4174, { mode, dedicated = false, c
         return json(res, store.usage());
       }
       if (read && path === "/_stellarr/config") return json(res, { id: manifest.id, name: manifest.name, permissions: manifest.permissions ?? [], devices: manifest.devices,
+        seats: manifest.seats ?? null,
         frame: dedicated ? ownOrigin + "/index.html" : files + "index.html", origin: dedicated ? ownOrigin : "null", opaque: !dedicated,
         embedHosts: (manifest.connects ?? []).map(entry => entry.host) });
       // The bytes of `session.storage.files`, which the page sends and fetches
