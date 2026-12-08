@@ -26,8 +26,22 @@
 repo_url=https://github.com/Arkazzae/Stellarr
 server_downloads=https://stellarr.online/server-downloads
 
+installer_message() {
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*)
+      if [ "${STELLARR_INSTALLER_UI:-}" = terminal ] ||
+        { [ "${STELLARR_INSTALLER_UI:-}" != plain ] && [ -t 2 ] &&
+          [ -n "${TERM:-}" ] && [ "$TERM" != dumb ]; }; then
+        printf '%s %s\n' "$2" "$3" >&2
+        return
+      fi
+      ;;
+  esac
+  printf '[%s] %s\n' "$1" "$3" >&2
+}
+
 fail() {
-  printf '[error] %s\n' "$1" >&2
+  installer_message error '❌' "$1"
   shift
   if [ "$#" -gt 0 ]; then
     printf '\n' >&2
@@ -164,6 +178,7 @@ fetch_installer() {
   esac
   base="$server_downloads/${tag#v}"
   name="stellarr-installer-$target"
+  installer_message info '📦' "Downloading the Stellarr installer for $tag."
   if ! download "$base/$name" "$work/$name" >/dev/null ||
     ! download "$base/stellarr-installer.sha256" "$work/sums" >/dev/null; then
     release_failed "Could not download the Stellarr installer for $target from $tag"
@@ -183,8 +198,8 @@ fetch_installer() {
       fail "Could not verify the installer against the GitHub release workflow for server-$tag." \
         "Nothing was run. Check gh auth status and try again; if it persists, report it at $repo_url/issues"
   else
-    printf '[warn] %s\n' \
-      "The installer matches its published SHA-256 sum. Its GitHub release attestation was not checked: $unverified." >&2
+    installer_message warn '⚠️' \
+      "The installer matches its published SHA-256 sum. Its GitHub release attestation was not checked: $unverified."
   fi
   chmod 700 "$work/$name" || fail "Could not make the verified installer executable"
   installer="$work/$name"

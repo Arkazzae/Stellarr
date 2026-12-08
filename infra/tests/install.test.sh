@@ -411,7 +411,7 @@ new_case() {
   done
   ln -s "$assets"/* "$case_assets/"
   release 1.4.0
-  echo "2026-11-20T18:30:13Z stellarr-api: Setup code: K7QM-2XWP-9HDA. Open https://chat.example.com:8443/setup to create the owner account." >"$state/logs"
+  echo "2026-11-20T18:30:13Z stellarr-api: 🗝️ Setup code: K7QM-2XWP-9HDA. Open https://chat.example.com:8443/setup to create the owner account." >"$state/logs"
   registration '{"setupRequired":true}'
   # Docker's install script, as the stubs have it: it logs and puts docker
   # in place.
@@ -602,6 +602,7 @@ case_install_sh() {
   expect_called "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL"
   expect_called "https://stellarr.online/server-downloads/1.4.0/stellarr-installer-x86_64-unknown-linux-musl"
   expect_called "https://stellarr.online/server-downloads/1.4.0/stellarr-installer.sha256"
+  expect_shown "[info] Downloading the Stellarr installer for v1.4.0."
   expect_line "$home/stellarr/.env" "STELLARR_DOMAIN=chat.example.com"
   expect_shown "Stellarr 1.4.0 is running"
 
@@ -662,10 +663,10 @@ case_install_sh() {
   new_case install-sh-bad-attestation
   through_install_sh
   flag bad-attestation
-  run --yes
+  run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color --yes
   expect_failure
   expect_called "--signer-workflow Arkazzae/Stellarr/.github/workflows/release.yml --source-ref refs/tags/server-v1.4.0"
-  expect_shown "Could not verify the installer"
+  expect_shown "❌ Could not verify the installer"
   expect_not_called docker
   expect_missing "$home/stellarr"
 
@@ -674,8 +675,10 @@ case_install_sh() {
   new_case install-sh-missing-verifier
   through_install_sh
   rm "$bin/gh"
-  run --yes
+  run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color --yes
   expect_success
+  expect_shown "📦 Downloading the Stellarr installer for v1.4.0."
+  expect_shown "⚠️ The installer matches its published SHA-256 sum."
   expect_shown "attestation was not checked: GitHub CLI (gh) is not installed"
   expect_shown "Stellarr 1.4.0 is running"
 
@@ -1878,11 +1881,16 @@ case_terminal_mode() {
   expect_success
   ! grep -q "$(printf '\033')\\[[0-9;]*m" "$case_dir/out" "$case_dir/err" || fail "NO_COLOR still set colours."
   expect_shown "✓"
+  expect_shown "🌀 Waiting for Stellarr to start"
+  expect_shown "🪐 Stellarr is up"
 
   new_case plain-mode
   run LANG=C.UTF-8 TERM=xterm-256color COLORTERM=truecolor --yes
   expect_success
   ! grep -q $'\033' "$case_dir/out" "$case_dir/err" || fail "plain mode printed an escape sequence."
+  expect_shown "[ok] Stellarr is up"
+  expect_not_shown "🌀"
+  expect_not_shown "🪐"
 }
 
 # Plays one case in terminal mode on this terminal, so a change to the ui_

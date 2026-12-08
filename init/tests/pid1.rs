@@ -1140,6 +1140,7 @@ fn critical(dir: &Path) -> Vec<Service> {
 }
 
 fn check_critical(t: &mut Pid1) {
+    let ready_log = "stellarr-init: 🪐 Stellarr is ready.";
     t.wait_until("a few failed starts", secs(5), |s| {
         s.services[0].restarts >= 2 && s.services[1].state == State::Ready
     });
@@ -1147,6 +1148,7 @@ fn check_critical(t: &mut Pid1) {
     assert_eq!(health.code, 1);
     assert!(health.stderr.contains("voice is"), "{}", health.stderr);
     assert!(health.took < secs(1));
+    assert!(t.log_lines(ready_log).is_empty());
     assert!(t.log().contains(&format!(
         "voice: cannot start: {}: No such file",
         path(&t.dir, "voice")
@@ -1158,6 +1160,7 @@ fn check_critical(t: &mut Pid1) {
     assert_eq!((health.code, health.stdout.as_str()), (0, "healthy\n"));
     assert_eq!(t.service("chat").restarts, 0, "chat kept running");
     t.stop(secs(2));
+    assert_eq!(t.log_lines(ready_log).len(), 1);
 }
 
 fn restart_and_reload(dir: &Path) -> Vec<Service> {

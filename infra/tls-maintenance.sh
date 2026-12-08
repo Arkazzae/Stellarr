@@ -132,12 +132,12 @@ generate_self_signed_certificate() {
   mv -f "$new_key" "$private_key" || return 1
   mv -f "$new_chain" "$fullchain" || return 1
   touch "$generated_marker" || return 1
-  echo "Generated a 365-day self-signed TLS certificate for $public_host. Mount a trusted certificate for remote use."
+  echo "🛡️ Generated a 365-day self-signed TLS certificate for $public_host. Mount a trusted certificate for remote use."
 }
 
 prepare_certificate() {
   if [[ "$external_tls" == true && (! -s "$fullchain" || ! -s "$private_key") ]]; then
-    echo "The mounted TLS directory must contain fullchain.pem and privkey.pem." >&2
+    echo "❌ The mounted TLS directory must contain fullchain.pem and privkey.pem." >&2
     return 1
   fi
   mkdir -p "$tls_root" || return 1
@@ -151,7 +151,7 @@ prepare_certificate() {
       generate_self_signed_certificate
       return
     fi
-    echo "TLS certificate is unreadable. Replace $fullchain with a valid certificate." >&2
+    echo "❌ TLS certificate is unreadable. Replace $fullchain with a valid certificate." >&2
     return 1
   fi
 
@@ -169,7 +169,7 @@ prepare_certificate() {
       generate_self_signed_certificate
       return
     fi
-    echo "TLS certificate does not match its private key. Replace the mounted certificate pair." >&2
+    echo "❌ TLS certificate does not match its private key. Replace the mounted certificate pair." >&2
     return 1
   fi
 
@@ -181,7 +181,7 @@ prepare_certificate() {
       touch "$generated_marker"
     fi
   elif expires_within "$foreign_warning_seconds"; then
-    echo "Mounted TLS certificate expires within seven days; replace it before it expires." >&2
+    echo "⚠️ Mounted TLS certificate expires within seven days; replace it before it expires." >&2
   fi
 }
 

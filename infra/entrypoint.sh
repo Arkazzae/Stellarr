@@ -20,7 +20,7 @@ shopt -s inherit_errexit
 source /usr/local/lib/stellarr/settings.sh
 
 fail() {
-  echo "$*" >&2
+  printf '❌ %s\n' "$*" >&2
   exit 1
 }
 
@@ -135,7 +135,7 @@ configure_media() {
   fi
 
   if [[ -z "$media_public_ip" && -z "$media_lan_ip" && -z "$media_advertise" ]]; then
-    echo "STELLARR_PUBLIC_IP is empty, so the media server advertises only this container's own address." \
+    echo "⚠️ STELLARR_PUBLIC_IP is empty, so the media server advertises only this container's own address." \
       "Browsers outside the container network need a reachable media candidate." \
       "Set STELLARR_PUBLIC_IP to the IPv4 address browsers reach this host at, or to 'auto'." >&2
   fi
@@ -179,7 +179,7 @@ prepare_instance_data() {
     run_as_api /usr/local/bin/stellarr --data-root "$data_root" backup apply --yes || restore_status=$?
     case "$restore_status" in
       0) ;;
-      4) echo "The staged backup was not restored, and the instance starts with its previous data; see $restore_dir/last-restore.json." >&2 ;;
+      4) echo "⚠️ The staged backup was not restored, and the instance starts with its previous data; see $restore_dir/last-restore.json." >&2 ;;
       *) fail "Restoring the staged backup failed; see $restore_dir/last-restore.json." ;;
     esac
   fi
@@ -217,7 +217,7 @@ configure_api() {
     export Desktop__CanonicalOrigin="$public_url"
     echo "The public address of this instance is $public_url." >&2
   else
-    echo "STELLARR_DOMAIN is not set, so the instance has no public address: reset links stay off and desktop clients keep the address they connected to." >&2
+    echo "⚠️ STELLARR_DOMAIN is not set, so the instance has no public address: reset links stay off and desktop clients keep the address they connected to." >&2
   fi
 
   # Where the API listens, and the environment it runs in. Both are assigned

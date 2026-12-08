@@ -66,7 +66,6 @@ pub struct Ui {
     g_fail: &'static str,
     g_prompt: &'static str,
     g_bullet: &'static str,
-    frames: &'static [&'static str],
     answered: bool,
     frame: usize,
     wait_next: u64,
@@ -110,7 +109,6 @@ impl Ui {
             g_fail: "x",
             g_prompt: ">",
             g_bullet: "-",
-            frames: &["-", "\\", "|", "/"],
             answered: false,
             frame: 0,
             wait_next: 0,
@@ -138,10 +136,10 @@ impl Ui {
             }
             if utf8 {
                 ui.g_ok = "✓";
-                ui.g_fail = "✗";
+                ui.g_warn = "⚠️";
+                ui.g_fail = "❌";
                 ui.g_prompt = "›";
                 ui.g_bullet = "·";
-                ui.frames = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             }
         }
         ui
@@ -211,6 +209,11 @@ impl Ui {
         self.result(Fd::Out, self.green, self.g_ok, "[ok]", text, more);
     }
 
+    pub fn ready(&mut self, text: &str) {
+        let glyph = if self.utf8 { "🪐" } else { self.g_ok };
+        self.result(Fd::Out, self.green, glyph, "[ok]", text, &[] as &[&str]);
+    }
+
     pub fn warn<S: AsRef<str>>(&mut self, text: &str, more: &[S]) {
         self.result(Fd::Err, self.yellow, self.g_warn, "[warn]", text, more);
     }
@@ -239,9 +242,15 @@ impl Ui {
             if after_answer {
                 out.push('\n');
             }
+            // Emoji occupy two terminal cells, as does the ASCII `ok`.
+            let indent = if matches!(glyph, "🪐" | "⚠️" | "❌" | "ok") {
+                "      "
+            } else {
+                "     "
+            };
             out.push_str(&format!("   {colour}{glyph}{} {text}\n", self.r));
             for line in more {
-                out.push_str(&format!("     {}\n", line.as_ref()));
+                out.push_str(&format!("{indent}{}\n", line.as_ref()));
             }
         } else {
             out.push_str(&format!("{tag} {text}"));
@@ -352,7 +361,7 @@ impl Ui {
     pub fn retry(&mut self, why: &str) {
         self.settle();
         let line = if self.terminal {
-            format!("   {}{}{} {why}\n", self.yellow, self.g_warn, self.r)
+            format!("   {}!{} {why}\n", self.yellow, self.r)
         } else {
             format!("[warn] {why}\n")
         };
@@ -431,8 +440,14 @@ impl Ui {
             if !CURSOR_HIDDEN.swap(true, Ordering::Relaxed) {
                 emit(Fd::Out, "\x1b[?25l");
             }
-            let frame = self.frames[self.frame % self.frames.len()];
-            self.frame += 1;
+            let frame = if self.utf8 {
+                "🌀"
+            } else {
+                let frames = ["-", "\\", "|", "/"];
+                let frame = frames[self.frame % frames.len()];
+                self.frame += 1;
+                frame
+            };
             emit(
                 Fd::Out,
                 &format!(

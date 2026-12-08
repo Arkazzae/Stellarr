@@ -52,13 +52,13 @@ pub fn run(services: Vec<Service>, options: Options) -> i32 {
     // Before any thread starts, so that no thread can take these signals
     // instead of the signalfd.
     if let Err(e) = sys::block_signals(&SIGNALS) {
-        eprintln!("stellarr-init: cannot block signals: {e}");
+        eprintln!("stellarr-init: ❌ cannot block signals: {e}");
         return 1;
     }
     let log = match Log::start() {
         Ok(log) => log,
         Err(e) => {
-            eprintln!("stellarr-init: cannot start the log thread: {e}");
+            eprintln!("stellarr-init: ❌ cannot start the log thread: {e}");
             return 1;
         }
     };
@@ -66,12 +66,12 @@ pub fn run(services: Vec<Service>, options: Options) -> i32 {
         Ok(table) => match supervise(table, &options, &log) {
             Ok(code) => code,
             Err(e) => {
-                log.line(&e);
+                log.line(&format!("❌ {e}"));
                 1
             }
         },
         Err(e) => {
-            log.line(&format!("the service table cannot run: {e}"));
+            log.line(&format!("❌ the service table cannot run: {e}"));
             2
         }
     };
@@ -91,7 +91,7 @@ fn supervise(table: Table, options: &Options, log: &Log) -> Result<i32, String> 
     let mut control = Control::bind(&options.socket)
         .map_err(|e| format!("cannot listen on {}: {e}", options.socket.display()))?;
     log.line(&format!(
-        "supervising {} services; control socket {}",
+        "🌀 supervising {} services; control socket {}",
         table.services().len(),
         options.socket.display()
     ));
@@ -106,9 +106,14 @@ fn supervise(table: Table, options: &Options, log: &Log) -> Result<i32, String> 
     supervisor.tick(Instant::now(), &mut world);
 
     let mut fds: Vec<libc::pollfd> = Vec::new();
+    let mut startup_reported = false;
     loop {
         if let Some(code) = supervisor.exit_code() {
             return Ok(code);
+        }
+        if !startup_reported && supervisor.health().is_ok() {
+            log.line("🪐 Stellarr is ready. All critical services are healthy.");
+            startup_reported = true;
         }
 
         let now = Instant::now();

@@ -2157,10 +2157,9 @@ impl Run {
             {
                 let elapsed = started.elapsed().as_secs().max(checks);
                 if elapsed == 0 {
-                    self.ui.ok("Stellarr is up", NONE);
+                    self.ui.ready("Stellarr is up");
                 } else {
-                    self.ui
-                        .ok(&format!("Stellarr is up after {elapsed} s"), NONE);
+                    self.ui.ready(&format!("Stellarr is up after {elapsed} s"));
                 }
                 return Ok(());
             }
