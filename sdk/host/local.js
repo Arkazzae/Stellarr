@@ -25,11 +25,11 @@ catch { /* The default. */ }
 // What the frame hears of the page around it, kept for each activity.
 const choices = {
   theme: ["dark", "light", "system"], accent: [null, ...accents], locale: [null, "en", "pl", "de"],
-  device: [null, "desktop", "tablet", "phone"], features: hostVersions,
+  device: [null, "desktop", "tablet", "phone"], features: hostVersions, watch: [true, false],
 };
+const defaults = { theme: "system", features: hostVersions[0], watch: true };
 const settings = Object.fromEntries(Object.entries(choices).map(([name, values]) =>
-  [name, readSetting(storage, config.id, name, name === "theme" ? "system" : name === "features" ? hostVersions[0] : null,
-    value => values.includes(value))]));
+  [name, readSetting(storage, config.id, name, defaults[name] ?? null, value => values.includes(value))]));
 // A frame follows its own window's colours until the page tells it a theme,
 // and keeps that theme after; from the first choice here on, it always hears one.
 let themeTold = settings.theme !== "system" || settings.accent !== null;
@@ -42,6 +42,9 @@ const network = { delay: 0, offline: false, loss: false };
 const issues = [];
 const players = [];
 let launched = false;
+// This page, so it knows its own end of a session when it hears of it.
+const pageId = crypto.randomUUID();
+let activity;
 
 const page = {
   player: () => players[0],
@@ -72,6 +75,25 @@ const page = {
   },
   // A refusal lands in Issues through `onAnswer`.
   transfer: id => page.player()?.transfer(id).catch(() => {}),
+  // The manifest and the release, asked once until the folder changes.
+  activity: () => activity ??= page.player().call("activity", {}).catch(error => ({ error: error.message })),
+  save: () => page.player().call("progress", { op: "view" }),
+  async deleteSave() {
+    const player = page.player();
+    if (!confirm("Delete the save of " + (player.me?.name ?? "this player") + "? The activity loads again without it.")) return null;
+    try { await player.call("progress", { op: "delete" }); }
+    catch { return false; }
+    await player.reload();
+    return true;
+  },
+  browse: () => page.player().call("storage/browse", {}),
+  remove: id => page.player()?.call("revoke", { id }).catch(() => {}).finally(() => tools.refresh()),
+  async endSession() {
+    if (!confirm("End the session for everyone in it? The room starts again, empty, and every page loads its frames again.")) return;
+    try { await page.player().call("end", { page: pageId }); }
+    catch { return; }
+    await reloadAll();
+  },
   reload: () => reloadAll(),
   setAssetMode(next) {
     if (next === assetMode) return;
@@ -112,20 +134,20 @@ const gifs = config.permissions.includes("media.gifs") ? createGifFixtures({ mod
 let assets;
 if (config.opaque) {
   if (assetMode !== "cached") await wipeAssetStore();
-  const index = await fetch("/_stellarr/dev/assets").then(response => response.ok ? response.json() : null, () => null);
-  if (index && typeof index.install === "string" && typeof index.digest === "string") {
+  // Each launch opens the release the folder holds then, so an edit is a new
+  // release and the old copies go, as after an Update. Cold and slow start
+  // every launch without copies; the first finds the store emptied above.
+  let opened = false;
+  assets = async () => {
+    const index = await fetch("/_stellarr/dev/assets").then(response => response.ok ? response.json() : null, () => null);
+    if (!index || typeof index.install !== "string" || typeof index.digest !== "string") return undefined;
     const release = { install: index.install, digest: index.digest };
     void retainAssets({ keep: [release], account: "preview" });
-    // Each launch opens the release again. Cold and slow start every launch
-    // without copies; the first finds the store emptied above.
-    let opened = false;
-    assets = async () => {
-      if (opened && assetMode !== "cached") await wipeAssetStore();
-      opened = true;
-      return openAssetRelease({ base: new URL("./", new URL(config.frame, location.href)).href, release, account: "preview",
-        index: async () => index, fetch: assetMode === "slow" ? throttled(4 * 1024 * 1024) : undefined });
-    };
-  }
+    if (opened && assetMode !== "cached") await wipeAssetStore();
+    opened = true;
+    return openAssetRelease({ base: new URL("./", new URL(config.frame, location.href)).href, release, account: "preview",
+      index: async () => index, fetch: assetMode === "slow" ? throttled(4 * 1024 * 1024) : undefined });
+  };
 }
 /** `fetch` whose bodies arrive at about `rate` bytes a second. */
 function throttled(rate) {
@@ -174,6 +196,25 @@ if (config.opaque) {
     "and service and shared workers are refused. Keep saves in session.progress. " +
     "Run stellarr dev --dedicated-origin to preview an instance with STELLARR_ACTIVITY_DOMAIN, where the frame has storage of its own.");
 }
+// What changes while the page is open: the folder's files, its manifest,
+// and a session another page ended.
+const events = new EventSource("/_stellarr/dev/events?" + new URLSearchParams({ token: players[0].token }));
+events.addEventListener("message", ({ data }) => {
+  let event;
+  try { event = JSON.parse(data); } catch { return; }
+  if (event.type === "files") {
+    activity = undefined;
+    if (settings.watch) void reloadAll();
+  } else if (event.type === "manifest") {
+    activity = undefined;
+    addIssue(issues, { kind: "manifest", message: "stellarr.json changed", where: "Restart stellarr dev to use it.", time: Date.now() });
+  } else if (event.type === "invalid") {
+    activity = undefined;
+    addIssue(issues, { kind: "invalid", message: event.message, where: "stellarr validate refuses the folder as it is now.", time: Date.now() });
+  } else if (event.type === "ended" && event.page !== pageId) void reloadAll();
+  tools.refresh();
+});
+
 fit();
 launched = true;
 for (const each of players) await each.launch();

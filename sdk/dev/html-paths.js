@@ -31,11 +31,18 @@ function rootRelativeUrls(html) {
   return urls;
 }
 
-export function warnAboutHtmlPaths(assets) {
+/** What `validate` warns of in the release's HTML: addresses that resolve from the instance root. */
+export function htmlPathWarnings(assets) {
+  const lines = [];
   for (const [file, bytes] of assets) {
     if (!file.toLowerCase().endsWith(".html")) continue;
     for (const url of rootRelativeUrls(bytes.toString("utf8"))) {
-      console.warn(`Warning in ${file}: ${JSON.stringify(url)} resolves from the instance root. Use a package-relative URL. For Vite builds, set base: "./".`);
+      lines.push(`Warning in ${file}: ${JSON.stringify(url)} resolves from the instance root. Use a package-relative URL. For Vite builds, set base: "./".`);
     }
   }
+  return lines;
+}
+
+export function warnAboutHtmlPaths(assets) {
+  for (const line of htmlPathWarnings(assets)) console.warn(line);
 }

@@ -32,6 +32,12 @@ const icons = {
   clear: "M4 4l8 8 M12 4l-8 8",
   forward: "M6 3.5 10.5 8 6 12.5",
   back: "M10 3.5 5.5 8 10 12.5",
+  activity: "M2.5 5 8 2l5.5 3v6L8 14l-5.5-3z M2.5 5 8 8l5.5-3 M8 8v6",
+  removePerson: person + " M10.5 6.5h4",
+  link: "M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.8.8 M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.8-.8",
+  power: "M8 2v5.5 M4.6 4.2a5 5 0 1 0 6.8 0",
+  eye: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  folder: "M1.8 4.2c0-.4.3-.7.7-.7h3.3l1.5 1.5h6.2c.4 0 .7.3.7.7v6.6c0 .4-.3.7-.7.7H2.5c-.4 0-.7-.3-.7-.7z",
 };
 const svgNs = "http://www.w3.org/2000/svg";
 
@@ -118,9 +124,19 @@ function meter(label) {
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
 const viewport = () => ({ width: innerWidth, height: innerHeight });
-const kib = bytes => bytes < 1024 ? bytes + " B" : (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + " KiB";
+const kib = bytes => bytes < 1024 ? bytes + " B" : bytes < 1024 * 1024 ? (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + " KiB"
+  : (bytes / 1024 / 1024).toFixed(1) + " MiB";
 const clock = time => new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const countOf = (n, one, many) => n + " " + (n === 1 ? one : many);
+const shortName = name => (name ?? "").replace(/^Player /, "");
+/** What a scope of shared storage keeps, in a few words. */
+const keeps = ({ records, boards, files }) => [records.count && countOf(records.count, "record", "records"),
+  boards.count && countOf(boards.count, "board", "boards"), files.count && countOf(files.count, "file", "files")].filter(Boolean).join(", ") || "Nothing";
+/** Copies `text` and says so on `button`. */
+async function copy(button, text) {
+  try { await navigator.clipboard.writeText(text); confirmed(button, "Copied"); }
+  catch { confirmed(button, "Could not copy"); }
+}
 /** What the pill says of the network, or nothing when it is as usual. */
 export const networkLabel = ({ delay, offline }) => offline ? "Offline" : delay >= 1000 ? delay / 1000 + " s" : delay ? delay + " ms" : "";
 
@@ -165,19 +181,20 @@ export function mountDevTools({ config, storage, page }) {
   const panels = new Map();
   let shown = "root";
   /**
-   * Adds a panel and its row in the root list; `draw` brings the panel up to
-   * date while it is open, and `extra` stands at the end of its header.
+   * Adds a panel and its row in the root list; `open` runs when it is shown,
+   * `draw` brings it up to date while it is open, and `extra` stands at the
+   * end of its header. A panel with a `parent` is reached from that panel.
    * Returns the row's value.
    */
-  function panel(name, title, iconName, { draw, extra } = {}, ...body) {
-    const back = el("button", { type: "button", class: "st-back", "aria-label": "Back", onclick: () => show("root") }, icon("back"));
+  function panel(name, title, iconName, { draw, open, extra, parent } = {}, ...body) {
+    const back = el("button", { type: "button", class: "st-back", "aria-label": "Back", onclick: () => show(parent ?? "root") }, icon("back"));
     const section = el("section", { class: "st-panel", "aria-label": title, hidden: true },
       el("div", { class: "st-subhead" }, back, el("strong", {}, title), extra), ...body);
     const value = el("span", { class: "st-value" });
     const row = el("button", { type: "button", class: "st-row", onclick: () => show(name) },
       icon(iconName), el("span", {}, title), value, icon("forward", "st-i st-chevron"));
     menu.append(section);
-    panels.set(name, { section, row, back, draw });
+    panels.set(name, { section, row, back, draw, open });
     return value;
   }
   function show(name, focus = true) {
@@ -185,6 +202,7 @@ export function mountDevTools({ config, storage, page }) {
     shown = name;
     root.hidden = name !== "root";
     for (const [key, { section }] of panels) section.hidden = key !== name;
+    panels.get(name)?.open?.();
     panels.get(name)?.draw?.();
     if (!focus) return;
     if (name !== "root") panels.get(name).back.focus();
@@ -192,6 +210,49 @@ export function mountDevTools({ config, storage, page }) {
   }
   const player = () => page.player();
   const room = () => player()?.room;
+
+  // Activity: the manifest as this preview loaded it, and the release.
+  const about = el("div");
+  let aboutShown;
+  const copyManifest = action("copy", "Copy manifest", { class: "st-act st-grow" });
+  const copyAddress = action("link", "Copy address", { class: "st-act st-grow" });
+  const activityValue = panel("activity", "Activity", "activity", {
+    draw: () => void page.activity().then(drawAbout),
+  }, about, el("div", { class: "st-actions st-pad" }, copyManifest, copyAddress));
+  activityValue.textContent = config.id + " " + config.version;
+  copyManifest.addEventListener("click", async () => {
+    const info = await page.activity();
+    if (info.manifest) await copy(copyManifest, JSON.stringify(info.manifest, null, 2));
+  });
+  copyAddress.addEventListener("click", async () => {
+    const info = await page.activity();
+    if (info.frame) await copy(copyAddress, info.frame);
+  });
+  function drawAbout(info) {
+    if (info === aboutShown || shown !== "activity") return;
+    aboutShown = info;
+    if (info.error) return void about.replaceChildren(el("p", { class: "st-empty" }, info.error));
+    const { manifest } = info;
+    const initials = manifest.name.split(/\s+/).map(word => word[0]).join("").slice(0, 2).toUpperCase();
+    const modes = (manifest.launchModes ?? ["voice"]).map(item => item + (item === info.launchMode ? " (this preview)" : ""));
+    const seats = manifest.seats ? (manifest.minPlayers ? manifest.minPlayers + " to " : "up to ") + countOf(manifest.seats, "seat", "seats")
+      : "no seat limit";
+    const list = items => items?.length ? items.join(", ") : "none";
+    const meta = [["Id", manifest.id], ["Version", manifest.version + ", protocol " + manifest.protocol], ["Launch", modes.join(", ")],
+      ["Authority", manifest.authority ?? "shared"], ["Players", seats], ["Devices", manifest.devices ? manifest.devices.join(", ") : "all"],
+      ["Categories", list(manifest.categories)], ["Author", manifest.author?.name ?? "not set"], ["Permissions", list(manifest.permissions)],
+      ["Connects", list(manifest.connects?.map(item => item.host))],
+      ["Package", countOf(info.package.files, "file", "files") + ", " + kib(info.package.bytes) + ", release " + info.package.digest.slice(0, 8)],
+      ["Frame", info.dedicated ? "own origin, " + new URL(info.frame).host : "opaque origin, " + new URL(info.frame).pathname.replace(/^(\/_activity\/.{4}).*\/index\.html$/, "$1…/")]];
+    const notes = [...info.changed ? ["stellarr.json changed since this preview started. Restart stellarr dev to use it."] : [], ...info.warnings];
+    about.replaceChildren(
+      el("div", { class: "st-about" }, el("span", { class: "st-tile", "aria-hidden": "true" }, initials),
+        el("div", { class: "st-grow" }, el("div", { class: "st-title" }, manifest.name), el("p", { class: "st-note" }, manifest.description))),
+      el("dl", { class: "st-meta" }, ...meta.map(([key, value]) => el("div", {}, el("dt", {}, key), el("dd", {}, value)))),
+      notes.length ? el("div", { class: "st-warnings" }, el("div", { class: "st-warnings-head" }, icon("alert"),
+        countOf(notes.length, "warning", "warnings") + " from stellarr validate"), ...notes.map(line => el("p", { class: "st-note" }, line)))
+        : el("p", { class: "st-note st-pad" }, "stellarr validate has no warnings."));
+  }
 
   // Issues: what the room refused.
   const issueList = el("div");
@@ -227,10 +288,13 @@ export function mountDevTools({ config, storage, page }) {
         const role = [person.id === view.host && "host", seat >= 0 ? "seat " + (seat + 1) : "watching", you && "this tab",
           !person.connected && "away" + (gone === null ? "" : " for " + gone + " s")].filter(Boolean).join(", ");
         const name = person.name ?? person.id.slice(0, 4);
+        const actions = [player()?.canHandOver(person.id) && action("crown", "Make host", { class: "st-act st-small-act", onclick: () => page.transfer(person.id) }),
+          !you && action("removePerson", "Remove", { class: "st-act st-small-act", title: "Let " + name + " go from the room, as removing someone from the channel does",
+            onclick: () => page.remove(person.id) })].filter(Boolean);
         return el("div", { class: "st-person" },
           el("span", { class: "st-avatar", "aria-hidden": "true" }, name.replace(/^Player /, "").slice(0, 2).toUpperCase()),
-          el("div", { class: "st-grow" }, el("div", {}, name + (you ? " (you)" : "")), el("p", { class: "st-note" }, role[0].toUpperCase() + role.slice(1))),
-          player()?.canHandOver(person.id) && action("crown", "Make host", { class: "st-act st-small-act", onclick: () => page.transfer(person.id) }));
+          el("div", { class: "st-grow" }, el("div", {}, name + (you ? " (you)" : "")), el("p", { class: "st-note" }, role[0].toUpperCase() + role.slice(1)),
+            actions.length > 0 && el("div", { class: "st-person-acts" }, ...actions)));
       }));
     },
   }, playerList, el("div", { class: "st-actions st-pad" },
@@ -242,10 +306,9 @@ export function mountDevTools({ config, storage, page }) {
   const stateText = el("pre", { class: "st-pre", tabindex: 0, "aria-label": "Room state" });
   let stateShown = -2;
   const copyState = action("copy", "Copy state", { class: "st-act st-grow",
-    onclick: async () => {
-      try { await navigator.clipboard.writeText(JSON.stringify(room()?.state ?? null, null, 2)); confirmed(copyState, "Copied"); }
-      catch { confirmed(copyState, "Could not copy"); }
-    } });
+    onclick: () => copy(copyState, JSON.stringify(room()?.state ?? null, null, 2)) });
+  const endSession = action("power", "End session", { class: "st-act st-warn st-grow",
+    title: "End the session for everyone in it; every page loads its frames again in a new one", onclick: () => page.endSession() });
   const roomValue = panel("room", "Room", "room", {
     draw: () => {
       const view = room();
@@ -273,7 +336,7 @@ export function mountDevTools({ config, storage, page }) {
     el("div", {}, el("p", { class: "st-cap" }, "Seats"), seated)),
   el("div", { class: "st-meters" }, ...Object.values(meters).map(item => item.node)),
   el("div", { class: "st-pre-box" }, stateText),
-  el("div", { class: "st-actions st-pad" }, copyState));
+  el("div", { class: "st-actions st-pad" }, copyState, endSession));
 
   // Network: how the page's link to the room behaves.
   const delays = segmented("Delay on every call", [[0, "None"], [100, "100 ms"], [300, "300 ms"], [1000, "1 s"]],
@@ -340,27 +403,130 @@ export function mountDevTools({ config, storage, page }) {
     value.textContent = parts[0].toUpperCase() + parts.slice(1);
   }
 
-  // Data: shared storage and the release's files kept on this computer.
-  if (declared("storage.shared") || config.opaque) {
-    let clear;
-    if (declared("storage.shared")) {
-      clear = action("trash", "Clear shared data", { class: "st-act st-warn",
-        title: "Delete the records, boards and files session.storage keeps for this preview" });
-      clear.addEventListener("click", async () => {
-        const cleared = await page.clearShared();
-        if (cleared !== null) confirmed(clear, cleared ? "Shared data cleared" : "Could not clear");
-      });
+  // Data: this player's save, shared storage, and the release's files kept on this computer.
+  const saveSize = el("span", { class: "st-quiet" });
+  const saveNote = el("p", { class: "st-note" });
+  const saveText = el("pre", { class: "st-pre", tabindex: 0, "aria-label": "Your save", hidden: true });
+  let save = null;
+  const viewSave = action("eye", "View", { class: "st-act", "aria-expanded": "false" });
+  viewSave.addEventListener("click", () => {
+    saveText.hidden = !saveText.hidden;
+    viewSave.setAttribute("aria-expanded", String(!saveText.hidden));
+    viewSave.say(saveText.hidden ? "View" : "Hide");
+  });
+  const deleteSave = action("trash", "Delete my save", { class: "st-act st-warn" });
+  deleteSave.addEventListener("click", async () => {
+    const deleted = await page.deleteSave();
+    if (deleted !== null) confirmed(deleteSave, deleted ? "Save deleted" : "Could not delete");
+    void loadSave();
+  });
+  async function loadSave() {
+    try { save = await page.save(); }
+    catch (error) { save = { error: error.message }; }
+    drawSave();
+  }
+  function drawSave() {
+    const name = player()?.me?.name;
+    saveNote.textContent = "session.progress of " + (name ?? "this player") + ", kept on this computer.";
+    if (!save) return;
+    if (save.error) {
+      saveSize.textContent = "";
+      saveText.textContent = save.error;
+      return;
     }
-    const assetModes = config.opaque && segmented("Assets", [["cached", "Cached"], ["cold", "Cold", "Cold every launch"],
-      ["slow", "4 MiB/s", "Slow network (4 MiB/s)"]], () => page.assetMode, value => page.setAssetMode(value));
-    const value = panel("data", "Data", "data", {},
-      clear && el("div", { class: "st-section" }, el("strong", {}, "Shared storage"),
-        el("p", { class: "st-note" }, "Records, boards and files that session.storage keeps for this preview, in every scope."),
-        el("div", { class: "st-actions" }, clear)),
-      assetModes && el("div", { class: "st-section" }, assetModes.node,
-        el("div", { class: "st-actions" }, action("trash", "Forget files", { class: "st-act st-warn",
-          title: "Delete the copies this preview keeps, as signing out of Stellarr does", onclick: () => page.forget() }))));
-    value.textContent = [clear && "Storage", config.opaque && "assets"].filter(Boolean).join(", ").replace(/^a/, "A");
+    saveSize.textContent = kib(save.bytes) + " of " + kib(save.limit);
+    saveText.textContent = save.data === null ? "No save yet." : JSON.stringify(save.data, null, 2);
+    viewSave.disabled = deleteSave.disabled = save.data === null;
+    if (save.data === null) {
+      saveText.hidden = true;
+      viewSave.setAttribute("aria-expanded", "false");
+      viewSave.say("View");
+    }
+  }
+  const sharedStorage = declared("storage.shared");
+  const scopeLines = { instance: el("span"), channel: el("span"), mine: el("span") };
+  const channelLine = el("div", { class: "st-line" }, el("span", { class: "st-quiet" }, "This channel"), scopeLines.channel);
+  let browsed = null;
+  async function loadStorage() {
+    try { browsed = await page.browse(); }
+    catch (error) { browsed = { error: error.message }; }
+    drawStorage();
+    drawBrowse();
+  }
+  function drawStorage() {
+    if (!browsed || browsed.error) {
+      for (const line of Object.values(scopeLines)) line.textContent = browsed?.error ? "Not available" : "";
+      return;
+    }
+    scopeLines.instance.textContent = keeps(browsed.instance);
+    channelLine.hidden = !browsed.channel;
+    if (browsed.channel) scopeLines.channel.textContent = keeps(browsed.channel);
+    scopeLines.mine.textContent = keeps(browsed.mine);
+  }
+  let clear;
+  if (sharedStorage) {
+    clear = action("trash", "Clear shared data", { class: "st-act st-warn",
+      title: "Delete the records, boards and files session.storage keeps for this preview" });
+    clear.addEventListener("click", async () => {
+      const cleared = await page.clearShared();
+      if (cleared !== null) confirmed(clear, cleared ? "Shared data cleared" : "Could not clear");
+      void loadStorage();
+    });
+  }
+  const assetModes = config.opaque && segmented("Assets", [["cached", "Cached"], ["cold", "Cold", "Cold every launch"],
+    ["slow", "4 MiB/s", "Slow network (4 MiB/s)"]], () => page.assetMode, value => page.setAssetMode(value));
+  const dataValue = panel("data", "Data", "data", {
+    open: () => {
+      void loadSave();
+      if (sharedStorage) void loadStorage();
+    },
+    draw: drawSave,
+  },
+  el("div", { class: "st-section" }, el("div", { class: "st-line" }, el("strong", {}, "Your save"), saveSize), saveNote,
+    el("div", { class: "st-actions" }, viewSave, deleteSave), el("div", { class: "st-pre-gap" }, saveText)),
+  sharedStorage && el("div", { class: "st-section" }, el("strong", {}, "Shared storage"),
+    el("div", { class: "st-line" }, el("span", { class: "st-quiet" }, "Everyone"), scopeLines.instance), channelLine,
+    el("div", { class: "st-line" }, el("span", { class: "st-quiet" }, "Yours"), scopeLines.mine),
+    el("div", { class: "st-actions" }, action("folder", "Browse", { class: "st-act", onclick: () => show("browse") }), clear)),
+  assetModes && el("div", { class: "st-section" }, assetModes.node,
+    el("div", { class: "st-actions" }, action("trash", "Forget files", { class: "st-act st-warn",
+      title: "Delete the copies this preview keeps, as signing out of Stellarr does", onclick: () => page.forget() }))));
+  dataValue.textContent = ["Save", sharedStorage && "storage", config.opaque && "assets"].filter(Boolean).join(", ");
+
+  // Browse: what each scope of shared storage keeps, read only.
+  let scope = "instance";
+  const scopes = segmented("Scope", [["instance", "Everyone"], ["channel", "This channel"], ["mine", "Yours"]], () => scope,
+    next => { scope = next; scopes.sync(); drawBrowse(); });
+  const browseList = el("div");
+  if (sharedStorage) panel("browse", "Shared storage", "folder", { parent: "data", open: () => void loadStorage() },
+    el("div", { class: "st-section" }, scopes.node), browseList);
+  function drawBrowse() {
+    if (shown !== "browse") return;
+    const channelButton = scopes.node.querySelectorAll("button")[1];
+    channelButton.hidden = !browsed?.channel;
+    if (!browsed?.channel && scope === "channel") scope = "instance";
+    scopes.sync();
+    if (!browsed || browsed.error) return void browseList.replaceChildren(el("p", { class: "st-empty" }, browsed?.error ?? "Loading…"));
+    const kept = browsed[scope];
+    const more = (part, noun) => part.count > part.items.length ? el("p", { class: "st-note st-pad" }, "The first " + part.items.length + " of " + part.count + " " + noun + ".") : null;
+    const preview = value => { const text = JSON.stringify(value); return text.length > 160 ? text.slice(0, 159) + "…" : text; };
+    browseList.replaceChildren(...[
+      el("div", { class: "st-subtitle" }, "Records", el("span", { class: "st-quiet" }, kept.records.count ? countOf(kept.records.count, "record", "records") + ", " + kib(kept.records.bytes) : "None")),
+      ...kept.records.items.map(record => el("div", { class: "st-item" },
+        el("div", { class: "st-line" }, el("code", { class: "st-key" }, record.key), el("span", { class: "st-quiet st-small" }, kib(record.bytes))),
+        el("p", { class: "st-note" }, "Revision " + record.revision + ", by " + record.author.name),
+        el("code", { class: "st-value-text" }, preview(record.value)))),
+      more(kept.records, "records"),
+      el("div", { class: "st-subtitle" }, "Boards", el("span", { class: "st-quiet" }, kept.boards.count ? countOf(kept.boards.count, "board", "boards") : "None")),
+      ...kept.boards.items.map(board => el("div", { class: "st-item" },
+        el("div", { class: "st-line" }, el("code", { class: "st-key" }, board.name), el("span", { class: "st-quiet st-small" }, countOf(board.entries, "entry", "entries"))),
+        ...board.top.map((entry, index) => el("div", { class: "st-line st-small" }, el("span", {}, (index + 1) + ". " + entry.person.name), el("span", {}, String(entry.score)))))),
+      kept.boards.count && el("p", { class: "st-note st-pad" }, "Highest scores first."),
+      el("div", { class: "st-subtitle" }, "Files", el("span", { class: "st-quiet" }, kept.files.count ? countOf(kept.files.count, "file", "files") + ", " + kib(kept.files.bytes) : "None")),
+      ...kept.files.items.map(file => el("div", { class: "st-item" },
+        el("div", { class: "st-line" }, el("span", { class: "st-key" }, file.name), el("span", { class: "st-quiet st-small" }, kib(file.size))),
+        el("p", { class: "st-note" }, file.type + ", by " + file.author.name))),
+      more(kept.files, "files")].filter(Boolean));
   }
 
   // Preferences: where the pill sits, which host the frame meets, and hiding the tools.
@@ -368,16 +534,19 @@ export function mountDevTools({ config, storage, page }) {
     [corner, el("button", { type: "button", "aria-pressed": "false", onclick: () => place(corner) }, name)]));
   const versions = segmented("Host features as of SDK", hostVersions.map(version => [version, version]),
     () => settings.features, value => page.set("features", value));
-  const where = panel("prefs", "Preferences", "prefs", { draw: () => versions.sync() },
+  const watching = toggle("Reload when files change", "stellarr dev watches the folder. The room keeps its state.",
+    () => settings.watch, value => page.set("watch", value));
+  const where = panel("prefs", "Preferences", "prefs", { draw: () => { versions.sync(); watching.sync(); } },
     el("div", { class: "st-section" }, el("p", { class: "st-cap", id: "st-place" }, "Place"),
       el("div", { class: "st-corners", role: "group", "aria-labelledby": "st-place" }, ...places.values()),
       el("p", { class: "st-note" }, "Or drag the pill. It settles in the nearest corner.")),
+    watching.node,
     el("div", { class: "st-section" }, versions.node,
       el("p", { class: "st-note" }, "An older Stellarr lacks storage.mine, records.watch and more. " +
         "The frame sees what that version offered, and loads again when you change it.")),
     el("div", { class: "st-section" }, action("eyeOff", "Hide until reload", { class: "st-act st-wide", onclick: hide })));
   // The root lists the panels in a fixed order; a panel left unbuilt is skipped.
-  for (const name of ["issues", "players", "room", "network", "look", "devices", "data", "prefs"]) {
+  for (const name of ["activity", "issues", "players", "room", "network", "look", "devices", "data", "prefs"]) {
     const row = panels.get(name)?.row;
     if (row) rows.append(row);
   }
