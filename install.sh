@@ -13,6 +13,8 @@
 # installer's GitHub release attestation as well, and runs nothing that fails
 # it. Without the GitHub CLI it says that the attestation went unchecked and
 # carries on; STELLARR_INSTALLER_REQUIRE_ATTESTATION=1 stops there instead.
+# In a terminal one line moves while it works, and then names the installer
+# and how it was checked; a log gets that line alone.
 # STELLARR_INSTALLER_BIN runs an executable already on the host.
 # To run from source, use cargo run --locked --manifest-path init/installer/Cargo.toml.
 # STELLARR_INSTALLER_VERSION takes the installer of another release, such as
@@ -26,21 +28,96 @@
 repo_url=https://github.com/Arkazzae/Stellarr
 server_downloads=https://stellarr.online/server-downloads
 
-installer_message() {
+# Whether messages get glyphs: in a UTF-8 terminal, as the installer decides
+# it, or where STELLARR_INSTALLER_UI=terminal says so.
+terminal_mode() {
   case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
-    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*)
-      if [ "${STELLARR_INSTALLER_UI:-}" = terminal ] ||
-        { [ "${STELLARR_INSTALLER_UI:-}" != plain ] && [ -t 2 ] &&
-          [ -n "${TERM:-}" ] && [ "$TERM" != dumb ]; }; then
-        printf '%s %s\n' "$2" "$3" >&2
-        return
-      fi
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) ;;
+    *) return 1 ;;
+  esac
+  [ "${STELLARR_INSTALLER_UI:-}" = terminal ] ||
+    { [ "${STELLARR_INSTALLER_UI:-}" != plain ] && [ -t 2 ] &&
+      [ -n "${TERM:-}" ] && [ "$TERM" != dumb ]; }
+}
+
+installer_message() {
+  if terminal_mode; then
+    printf '%s %s\n' "$2" "$3" >&2
+  else
+    printf '[%s] %s\n' "$1" "$3" >&2
+  fi
+}
+
+# The colours of the activity line and of the line that ends it, none with
+# NO_COLOR or --no-color. The accent is the brand's violet, as the installer
+# shows it.
+colours() {
+  accent='' dim='' reset=''
+  for arg in "$@"; do
+    [ "$arg" != --no-color ] || return 0
+  done
+  if ! terminal_mode || [ -n "${NO_COLOR:-}" ]; then
+    return 0
+  fi
+  dim=$(printf '\033[2m') reset=$(printf '\033[0m')
+  case "${COLORTERM:-}" in
+    truecolor | 24bit) accent=$(printf '\033[38;2;111;101;209m') ;;
+    *)
+      case "${TERM:-}" in
+        *256color*) accent=$(printf '\033[38;5;62m') ;;
+        *) accent=$(printf '\033[35m') ;;
+      esac
       ;;
   esac
-  printf '[%s] %s\n' "$1" "$3" >&2
+}
+
+# Says what the script does now on a line that a background loop redraws,
+# with a twinkle after the label, until activity_end erases it. Only a
+# terminal gets it; elsewhere it prints nothing, so a log reads the same on
+# every run.
+activity() {
+  activity_end
+  if ! terminal_mode || [ ! -t 2 ]; then
+    return 0
+  fi
+  if [ -z "${tick:-}" ]; then
+    tick=1
+    if sleep 0.01 2>/dev/null; then tick=0.12; fi
+  fi
+  printf '\033[?25l' >&2
+  (
+    frame=0
+    # The loop ends with the script, should the script end without a word.
+    while kill -0 "$$" 2>/dev/null; do
+      case "$frame" in
+        0) twinkle='·' ;;
+        1 | 5) twinkle='⋆' ;;
+        2 | 4) twinkle='✧' ;;
+        *) twinkle='✦' ;;
+      esac
+      printf '\r\033[K📦 %s %s%s%s' "$1" "$accent" "$twinkle" "$reset" >&2
+      frame=$(((frame + 1) % 6))
+      sleep "$tick"
+    done
+  ) &
+  spinner=$!
+  # The traps must never take this loop for the installer.
+  spun=$spinner
+}
+
+# Stops the activity line's loop and erases the line. An asynchronous loop
+# ignores the interrupt, so TERM stops it, on every way out.
+activity_end() {
+  if [ -n "${spinner:-}" ]; then
+    kill "$spinner" 2>/dev/null || :
+    wait "$spinner" 2>/dev/null || :
+    spinner=''
+    printf '\r\033[K\033[?25h' >&2
+  fi
 }
 
 fail() {
+  activity_end
   installer_message error '❌' "$1"
   shift
   if [ "$#" -gt 0 ]; then
@@ -72,12 +149,14 @@ installer_target() {
   target=$cpu-$system
 }
 
-# Fetches $1 over HTTPS to $2 and writes the final URL to stdout.
+# Fetches $1 over HTTPS to $2 and writes the final URL to stdout. curl's
+# complaint is kept for release_failed, as the activity line would draw over
+# it.
 download() {
   if have curl; then
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
       --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 2 \
-      -w '%{url_effective}\n' -o "$2" "$1"
+      -w '%{url_effective}\n' -o "$2" "$1" 2>"$work/download-errors"
   elif have wget; then
     # Follow redirects ourselves so wget cannot switch to an insecure URL.
     url=$1
@@ -124,14 +203,18 @@ sha256() {
 
 # Whether the GitHub CLI here can check a release attestation: installed, new
 # enough for attestation verify --source-ref, and signed in to github.com.
-# Otherwise $unverified says what is missing.
+# Otherwise $unverified says what is missing, and $unverified_short says it
+# in a few words for the terminal.
 can_verify_attestation() {
   if ! have gh; then
     unverified="GitHub CLI (gh) is not installed"
+    unverified_short="no gh"
   elif ! gh attestation verify --help 2>/dev/null | grep -q -e '--source-ref'; then
     unverified="this GitHub CLI (gh) is too old for attestation verify --source-ref"
+    unverified_short="gh too old"
   elif ! gh auth token --hostname github.com >/dev/null 2>&1; then
     unverified="GitHub CLI (gh) is not signed in to github.com"
+    unverified_short="gh not signed in"
   else
     return 0
   fi
@@ -139,9 +222,14 @@ can_verify_attestation() {
 }
 
 release_failed() {
-  fail "$1" "Check that this machine reaches stellarr.online and the GitHub container registry. Use curl or GNU wget for HTTPS downloads." '' \
+  problem=$1
+  set -- "Check that this machine reaches stellarr.online and the GitHub container registry. Use curl or GNU wget for HTTPS downloads." '' \
     "If no release carries the installer yet, run from a Stellarr checkout with Rust's cargo:" \
     "  cargo run --locked --manifest-path init/installer/Cargo.toml -- --dir . --build"
+  if [ -s "$work/download-errors" ]; then
+    set -- "$(awk '{ print "    " $0 }' "$work/download-errors")" '' "$@"
+  fi
+  fail "$problem" "$@"
 }
 
 # Fetches the installer for this machine into $work and checks it against
@@ -151,6 +239,7 @@ fetch_installer() {
   if ! have curl && ! have wget; then
     fail "Neither curl nor wget is installed" "Install curl or GNU wget and run the installer again."
   fi
+  activity 'Getting the installer'
   attested=1
   if ! can_verify_attestation; then
     attested=0
@@ -178,11 +267,11 @@ fetch_installer() {
   esac
   base="$server_downloads/${tag#v}"
   name="stellarr-installer-$target"
-  installer_message info '📦' "Downloading the Stellarr installer for $tag."
   if ! download "$base/$name" "$work/$name" >/dev/null ||
     ! download "$base/stellarr-installer.sha256" "$work/sums" >/dev/null; then
     release_failed "Could not download the Stellarr installer for $target from $tag"
   fi
+  activity 'Verifying the installer'
   expected=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1; exit }' "$work/sums")
   actual=$(sha256 "$work/$name") ||
     fail "Neither sha256sum, shasum nor openssl is installed to check the installer" \
@@ -191,25 +280,43 @@ fetch_installer() {
     fail "The downloaded installer does not match its published SHA-256 sum" \
       "Nothing was run. Try again; if it persists, report it at $repo_url/issues"
   fi
-  if [ "$attested" -eq 1 ]; then
-    gh attestation verify "$work/$name" --repo Arkazzae/Stellarr \
+  # gh's own report matters only when the check fails.
+  if [ "$attested" -eq 1 ] &&
+    ! gh attestation verify "$work/$name" --repo Arkazzae/Stellarr \
       --signer-workflow Arkazzae/Stellarr/.github/workflows/release.yml \
-      --source-ref "refs/tags/server-$tag" ||
-      fail "Could not verify the installer against the GitHub release workflow for server-$tag." \
-        "Nothing was run. Check gh auth status and try again; if it persists, report it at $repo_url/issues"
-  else
-    installer_message warn '⚠️' \
-      "The installer matches its published SHA-256 sum. Its GitHub release attestation was not checked: $unverified."
+      --source-ref "refs/tags/server-$tag" >"$work/attestation" 2>&1; then
+    activity_end
+    installer_message error '❌' "Could not verify the installer against the GitHub release workflow for server-$tag."
+    printf '\n' >&2
+    awk '{ print "    " $0 }' "$work/attestation" >&2
+    printf '\n%s\n' "Nothing was run. Check gh auth status and try again; if it persists, report it at $repo_url/issues" >&2
+    exit 1
   fi
   chmod 700 "$work/$name" || fail "Could not make the verified installer executable"
   installer="$work/$name"
+  activity_end
+  if [ "$attested" -eq 1 ]; then
+    checked="verified against its GitHub release"
+    checked_short=$checked
+  else
+    checked="checksum verified, attestation not checked ($unverified)"
+    checked_short="checksum verified, attestation skipped ($unverified_short)"
+  fi
+  if terminal_mode; then
+    printf '📦 Stellarr installer %s %s· %s%s\n' "${tag#v}" "$dim" "$checked_short" "$reset" >&2
+  else
+    printf '[info] Stellarr installer %s: %s\n' "${tag#v}" "$checked" >&2
+  fi
 }
 
 # The signal traps call this while the shell is waiting for the installer.
+# Until the installer starts, the last process in the background may be the
+# activity line's loop, which is no installer to stop.
 # shellcheck disable=SC2329
 cancel() {
+  activity_end
   pid=${child:-$!}
-  if [ -n "$pid" ]; then
+  if [ -n "$pid" ] && [ "$pid" != "${spun:-}" ]; then
     kill -s "$1" "$pid" 2>/dev/null || :
     wait "$pid" 2>/dev/null || :
   fi
@@ -245,10 +352,12 @@ main() {
 
   work=$(mktemp -d "${TMPDIR:-/tmp}/stellarr-installer.XXXXXX") ||
     fail "Could not make a temporary directory for the installer"
-  child=''
-  trap 'rm -rf -- "$work"' EXIT
+  child='' spinner='' spun=''
+  trap 'activity_end; rm -rf -- "$work"' EXIT
   trap 'cancel INT 130' INT
   trap 'cancel TERM 143' TERM
+  trap 'cancel HUP 129' HUP
+  colours "$@"
   fetch_installer
 
   STELLARR_INSTALLER_CHECKOUT=$checkout "$installer" "$@" </dev/null &
