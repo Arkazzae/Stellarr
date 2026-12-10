@@ -1,0 +1,118 @@
+{"id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling"}
+{"id":"37b49086324b","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"80e914457442","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"96aae9022e0e","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"3fc16f89fbc3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"4f52d83d0d02","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"6e51babd0fd9","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"51c95896f241","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"29e4604d87f7","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"1feaf4e66da3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"e5b08df730dc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"b99630e27c48","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"e803bdf4b7df","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"310ad95328cc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Pulling fs layer","details":"0B"}
+{"id":"44136fa355b3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Already exists","details":"0B","percent":100}
+{"id":"80e914457442","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"aeef1f4178ed","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"1feaf4e66da3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"1.049MB","current":1048576,"total":42166579,"percent":2}
+{"id":"96aae9022e0e","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"3.146MB","current":3145728,"total":42166579,"percent":7}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"7.34MB","current":7340032,"total":42166579,"percent":17}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"10.49MB","current":10485760,"total":42166579,"percent":24}
+{"id":"3cb00f1c837b","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"15.73MB","current":15728640,"total":42166579,"percent":37}
+{"id":"37b49086324b","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"20.97MB","current":20971520,"total":42166579,"percent":49}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"25.17MB","current":25165824,"total":42166579,"percent":59}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"30.41MB","current":30408704,"total":42166579,"percent":72}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"31.46MB","current":31457280,"total":42166579,"percent":74}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"36.7MB","current":36700160,"total":42166579,"percent":87}
+{"id":"6e51babd0fd9","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"1.049MB","current":1048576,"total":4089314,"percent":25}
+{"id":"6e51babd0fd9","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"41.94MB","current":41943040,"total":42166579,"percent":99}
+{"id":"3fc16f89fbc3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"e5b08df730dc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"29e4604d87f7","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"2.097MB","current":2097152,"total":4626135,"percent":45}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"29e4604d87f7","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"434.2kB","current":434176,"total":7553425,"percent":5}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"5.243MB","current":5242880,"total":7553425,"percent":69}
+{"id":"517b871c26ea","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"51c95896f241","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"96aae9022e0e","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"310ad95328cc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"53d1cd6d7b5a","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"4f52d83d0d02","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"3.146MB","current":3145728,"total":15261397,"percent":20}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"6.291MB","current":6291456,"total":15261397,"percent":41}
+{"id":"b99630e27c48","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"10.49MB","current":10485760,"total":15261397,"percent":68}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"10.49MB","current":10485760,"total":15261397,"percent":68}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"4.194MB","current":4194304,"total":63577289,"percent":6}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"8.389MB","current":8388608,"total":63577289,"percent":13}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"10.49MB","current":10485760,"total":63577289,"percent":16}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"13.63MB","current":13631488,"total":63577289,"percent":21}
+{"id":"e803bdf4b7df","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"1feaf4e66da3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"3fc16f89fbc3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"310ad95328cc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"e803bdf4b7df","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"16.78MB","current":16777216,"total":63577289,"percent":26}
+{"id":"37b49086324b","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"e5b08df730dc","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"51c95896f241","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"b99630e27c48","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"19.92MB","current":19922944,"total":63577289,"percent":31}
+{"id":"6e51babd0fd9","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"4541b2b0c9c3","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"20.97MB","current":20971520,"total":63577289,"percent":32}
+{"id":"6e51babd0fd9","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"20.97MB","current":20971520,"total":63577289,"percent":32}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"24.12MB","current":24117248,"total":63577289,"percent":37}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"27.26MB","current":27262976,"total":63577289,"percent":42}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"30.41MB","current":30408704,"total":63577289,"percent":47}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"31.46MB","current":31457280,"total":63577289,"percent":49}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"36.7MB","current":36700160,"total":63577289,"percent":57}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"41.94MB","current":41943040,"total":63577289,"percent":65}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"41.94MB","current":41943040,"total":63577289,"percent":65}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"44.04MB","current":44040192,"total":63577289,"percent":69}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"44.04MB","current":44040192,"total":63577289,"percent":69}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"45.09MB","current":45088768,"total":63577289,"percent":70}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"46.14MB","current":46137344,"total":63577289,"percent":72}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"47.19MB","current":47185920,"total":63577289,"percent":74}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"47.19MB","current":47185920,"total":63577289,"percent":74}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"47.19MB","current":47185920,"total":63577289,"percent":74}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"48.23MB","current":48234496,"total":63577289,"percent":75}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"48.23MB","current":48234496,"total":63577289,"percent":75}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"49.28MB","current":49283072,"total":63577289,"percent":77}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"50.33MB","current":50331648,"total":63577289,"percent":79}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"50.33MB","current":50331648,"total":63577289,"percent":79}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"51.38MB","current":51380224,"total":63577289,"percent":80}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"52.43MB","current":52428800,"total":63577289,"percent":82}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"52.43MB","current":52428800,"total":63577289,"percent":82}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Downloading","details":"58.72MB","current":58720256,"total":63577289,"percent":92}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Download complete","details":"0B","percent":100}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"80e914457442","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"29e4604d87f7","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Working","text":"Extracting","details":"1B","current":1}
+{"id":"090377204597","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"29e4604d87f7","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"4f52d83d0d02","parent_id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pull complete","details":"0B","percent":100}
+{"id":"Image ghcr.io/arkazzae/stellarr:latest","status":"Done","text":"Pulled"}

@@ -248,12 +248,18 @@ case $name in
         compose_project="$PWD"
         compose_name=stellarr
         compose_files=()
+        compose_progress=''
         while [[ $1 == -* ]]; do
           case $1 in
             --project-name) compose_name=$2 ;;
             --project-directory) compose_project=$2 ;;
             --env-file) compose_env=$2 ;;
             -f) compose_files+=("$2") ;;
+            --progress)
+              # Compose before 2.29 knows no JSON progress, and stops at once.
+              [[ ! -e $state/compose-without-json ]] || { echo "unsupported --progress value \"$2\"" >&2; exit 1; }
+              compose_progress=$2
+              ;;
             *) echo "unknown Compose context option: $1" >&2; exit 2 ;;
           esac
           shift 2
@@ -297,11 +303,27 @@ case $name in
             esac
             ;;
           pull)
-            [[ ! -e $state/pull-fails ]] || { echo "Error response from daemon: manifest unknown" >&2; exit 1; }
+            if [[ -e $state/pull-fails ]]; then
+              if [[ $compose_progress == json ]]; then
+                printf '%s\n' '{"id":"Image stellarr","status":"Working","text":"Pulling"}' \
+                  '{"id":"Image stellarr","status":"Error","text":"Error","details":"manifest unknown"}' \
+                  '{"error":true,"message":"Error response from daemon: manifest unknown"}' >&2
+              else
+                echo "Error response from daemon: manifest unknown" >&2
+              fi
+              exit 1
+            fi
             if [[ $* == *registry* ]]; then
               touch "$state/image-remote"
             else
-              touch "$state/image-$(env_version)"
+              if [[ $compose_progress == json ]]; then
+                printf '%s\n' '{"id":"0123456789ab","status":"Working","text":"Pulling fs layer"}' \
+                  '{"id":"0123456789ab","status":"Working","text":"Downloading","current":2000000,"total":3000000}' \
+                  '{"id":"0123456789ab","status":"Done","text":"Pull complete"}' >&2
+              fi
+              # The image holds its ID, which is the release the tag names.
+              tag=$(env_version)
+              if [[ $tag == latest ]]; then read_file release-version latest; else echo "$tag"; fi >"$state/image-$tag"
             fi
             ;;
           build)
@@ -351,7 +373,8 @@ case $name in
         fi
         ;;
       image)
-        [[ -e $state/image-${2##*:} ]]
+        [[ -e $state/image-${2##*:} ]] || exit 1
+        [[ ${3-} != --format ]] || printf 'sha256:%s\n' "$(cat "$state/image-${2##*:}")"
         ;;
       exec)
         case $3 in
@@ -1976,6 +1999,39 @@ case_terminal_mode() {
   expect_shown "✓"
   expect_shown "🌀 Starting Stellarr ✦"
   expect_shown "🪐 Stellarr is up"
+
+  # A terminal follows the pull through Compose's events, and says it
+  # downloaded only what changed the image.
+  new_case pull-progress
+  run "${ui[@]}" --yes
+  expect_success
+  expect_called "--progress json pull --policy always stellarr"
+  expect_shown "Downloaded Stellarr 1.4.0"
+  run "${ui[@]}" --yes
+  expect_success
+  expect_not_shown "Downloaded Stellarr"
+
+  new_case pull-progress-fails
+  flag pull-fails
+  run "${ui[@]}" --yes
+  expect_failure
+  expect_shown "Could not pull ghcr.io/arkazzae/stellarr:latest"
+  expect_shown "    Error response from daemon: manifest unknown"
+  expect_not_shown '{"'
+
+  # A Compose without JSON progress pulls quietly instead.
+  new_case pull-progress-unknown
+  flag compose-without-json
+  run "${ui[@]}" --yes
+  expect_success
+  expect_called "compose pull --quiet --policy always stellarr"
+  expect_shown "Downloaded Stellarr 1.4.0"
+  new_case pull-progress-old-compose
+  echo 2.28.1 >"$state/compose-version"
+  run "${ui[@]}" --yes
+  expect_success
+  expect_not_called "--progress"
+  expect_called "compose pull --quiet --policy always stellarr"
 
   new_case plain-mode
   run LANG=C.UTF-8 TERM=xterm-256color COLORTERM=truecolor --yes
