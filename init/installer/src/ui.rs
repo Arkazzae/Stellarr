@@ -217,21 +217,37 @@ impl Ui {
         }
     }
 
+    /// The name among stars, with an empty line above and below. Without
+    /// UTF-8 the stars are ASCII; a log gets the plain name.
     pub fn banner(&mut self) {
-        let (a, r, b, d) = (self.accent, self.r, self.b, self.d);
+        const SKY: [&str; 3] = [
+            "     ·     ✦          ·          ✧     ·",
+            "  ✧      S T E L L A R R      ·      ✦",
+            "     ·        ✧      ·     ✦        ·",
+        ];
+        const NAME: &str = "S T E L L A R R";
         if !self.terminal {
             emit(Fd::Out, "Stellarr installer\n");
-        } else if !self.utf8 {
-            emit(Fd::Out, &format!("\n  {b}Stellarr installer{r}\n"));
-        } else {
-            emit(
-                Fd::Out,
-                &format!(
-                    "\n  ╭──────────────╮\n  │  {a}▂▂{r}  {a}██{r}  {a}▆▆{r}  │   {b}Stellarr{r}\n  │  {a}██{r}  {a}██{r}  {a}██{r}  │   \
-{d}Self-hosted text and voice chat for small groups{r}\n  │  {a}▀▀{r}  {a}██{r}  {a}▀▀{r}  │\n  ╰─╮ ╭──────────╯\n    ╰─╯\n"
-                ),
-            );
+            return;
         }
+        let (a, r, b, d) = (self.accent, self.r, self.b, self.d);
+        let (dot, star, spark) = if self.utf8 {
+            ("·", "✦", "✧")
+        } else {
+            (".", "*", "+")
+        };
+        let mut out = String::from("\n");
+        for line in SKY {
+            let line = line
+                .replace(NAME, &format!("{b}{NAME}{r}"))
+                .replace('·', &format!("{d}{dot}{r}"))
+                .replace('✦', &format!("{a}{star}{r}"))
+                .replace('✧', &format!("{a}{spark}{r}"));
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
+        emit(Fd::Out, &out);
     }
 
     pub fn section(&mut self, title: &str) {
@@ -249,7 +265,7 @@ impl Ui {
     }
 
     pub fn ready(&mut self, text: &str) {
-        let glyph = if self.utf8 { "🪐" } else { self.g_ok };
+        let glyph = if self.utf8 { "🚀" } else { self.g_ok };
         self.result(Fd::Out, self.green, glyph, "[ok]", text, &[] as &[&str]);
     }
 
@@ -282,7 +298,7 @@ impl Ui {
                 out.push('\n');
             }
             // Emoji occupy two terminal cells, as does the ASCII `ok`.
-            let indent = if matches!(glyph, "🪐" | "⚠️" | "❌" | "ok") {
+            let indent = if matches!(glyph, "🚀" | "⚠️" | "❌" | "ok") {
                 "      "
             } else {
                 "     "

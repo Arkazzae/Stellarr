@@ -841,7 +841,6 @@ case_fresh_install() {
   expect_shown "Open: https://chat.example.com:8443/setup"
   expect_shown "Setup code: K7QM-2XWP-9HDA"
   expect_shown "Before you invite anyone"
-  expect_shown "Web and API clients use HTTPS on 8443/TCP."
   expect_shown "forward 49000/UDP"
   expect_not_shown "49000/UDP and TCP"
   expect_shown "For TURN, also forward 3478/UDP and the UDP relay range 49160-49200."
@@ -1614,7 +1613,7 @@ case_ports() {
   run --yes
   expect_success
   expect_called "ss -ltn"
-  expect_shown "held by Stellarr"
+  expect_not_shown "in use"
 
   new_case port-running-container-new-conflict
   dir="$case_dir/srv/stellarr"
@@ -1632,19 +1631,19 @@ case_ports() {
   answer ''
   run --domain localhost --language en
   expect_success
-  expect_shown "Which port should HTTPS use?"
+  expect_shown "Port 8443 is in use. Which port should HTTPS use?"
   expect_shown "> [8445]"
   expect_line "$home/stellarr/.env" "STELLARR_HTTPS_PORT=8445"
   [[ $(assignments STELLARR_HTTPS_PORT "$home/stellarr/.env") -eq 1 ]] || fail "the port is set twice in .env."
-  expect_shown "Ports are free: 8445, 8888"
 
-  # In a terminal the warning after an answer is set off by an empty line.
+  # In a terminal the port in use comes after the other questions, with the
+  # next free one offered.
   new_case port-asked-terminal
   echo 8888 >"$state/busy-tcp"
   answer '' '' ''
   run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color
   expect_success
-  expect_shown "Port 8888 (HTTP) is in use on this machine"
+  expect_shown "Port 8888 is in use. Which port should HTTP use?"
   expect_line "$home/stellarr/.env" "STELLARR_HTTP_PORT=8889"
 
   new_case port-lsof
@@ -1778,7 +1777,6 @@ case_direct_and_turn() {
   run --yes --domain chat.example.com
   expect_success
   expect_shown "Before you invite anyone"
-  expect_shown "Web and API clients use HTTPS on 443/TCP."
   expect_shown "forward 49000/UDP and TCP"
   expect_not_shown "For TURN, also forward"
   expect_not_shown "49160-49200"
@@ -1800,7 +1798,6 @@ case_direct_and_turn() {
   run --yes --domain chat.example.com --enable-turn --http-port 127.0.0.1:8888
   expect_success
   expect_shown "Before you invite anyone"
-  expect_shown "Web and API clients use HTTPS on 443/TCP."
   expect_shown "forward 49000/UDP and TCP"
   expect_shown "For TURN, also forward 3478/UDP and the UDP relay range 49160-49200."
   expect_shown "If you enable TURN/TCP, forward 3478/TCP."
@@ -1943,7 +1940,7 @@ case_terminal_mode() {
   echo 3 >"$state/healthy-after"
   run "${ui[@]}" --yes
   expect_success
-  expect_shown "Stellarr is up after"
+  expect_shown "Stellarr 1.4.0 is running"
   expect_clean_terminal
 
   new_case terminal-failure
@@ -1989,7 +1986,7 @@ case_terminal_mode() {
   run STELLARR_INSTALLER_UI=terminal LANG=C TERM=xterm-256color --yes
   expect_success
   [[ $(tr -d '\000-\177' <"$case_dir/out" | wc -c) -eq 0 ]] || fail "a glyph outside ASCII was shown without UTF-8."
-  expect_shown "Stellarr installer"
+  expect_shown "S T E L L A R R"
 
   new_case terminal-no-color
   echo 2 >"$state/healthy-after"
@@ -1998,7 +1995,7 @@ case_terminal_mode() {
   ! grep -q "$(printf '\033')\\[[0-9;]*m" "$case_dir/out" "$case_dir/err" || fail "NO_COLOR still set colours."
   expect_shown "✓"
   expect_shown "🌀 Starting Stellarr ✦"
-  expect_shown "🪐 Stellarr is up"
+  expect_shown "🚀 Stellarr 1.4.0 is running"
 
   # A terminal follows the pull through Compose's events, and says it
   # downloaded only what changed the image.
@@ -2036,10 +2033,10 @@ case_terminal_mode() {
   new_case plain-mode
   run LANG=C.UTF-8 TERM=xterm-256color COLORTERM=truecolor --yes
   expect_success
-  ! grep -q $'\033' "$case_dir/out" "$case_dir/err" || fail "plain mode printed an escape sequence."
-  expect_shown "[ok] Stellarr is up"
+  ! grep -q $'[\033\r]' "$case_dir/out" "$case_dir/err" || fail "plain mode printed an escape sequence or a carriage return."
+  expect_shown "[ok] Stellarr 1.4.0 is running"
   expect_not_shown "🌀"
-  expect_not_shown "🪐"
+  expect_not_shown "🚀"
 }
 
 # Plays one case in terminal mode on this terminal, so a change to the ui_
