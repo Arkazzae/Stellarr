@@ -320,9 +320,14 @@ impl Ui {
 
     /// Lines of text; an empty one is an empty line, which plain mode leaves
     /// out. A line that starts with two spaces is a command to type and keeps
-    /// them.
+    /// them. A leading empty line is left out where the erased activity
+    /// line already left one above.
     pub fn text<S: AsRef<str>>(&mut self, fd: Fd, lines: &[S]) {
-        self.settle();
+        let blank_above = self.settle();
+        let lines = match lines.split_first() {
+            Some((first, rest)) if blank_above && first.as_ref().is_empty() => rest,
+            _ => lines,
+        };
         let mut out = String::new();
         for line in lines {
             let line = line.as_ref();
