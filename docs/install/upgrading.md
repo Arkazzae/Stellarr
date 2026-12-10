@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/Arkazzae/Stellarr/main/install.sh |
 
 The installer finds the installation Docker is running. If it picks another directory, add `-s -- --dir /path/to/your/installation` after `bash`.
 
-`install.sh` runs the published installer after checking its SHA-256 sum. With a signed-in GitHub CLI it verifies the GitHub release attestation as well; without one it prints a warning and continues. To run the installer from source instead, use `cargo run --locked --manifest-path init/installer/Cargo.toml -- --dir /path/to/your/installation`.
+`install.sh` runs the published installer after checking its SHA-256 sum. With a signed-in GitHub CLI it verifies the GitHub release attestation as well; without one it continues on the checksum alone and says the attestation was skipped. To run the installer from source instead, use `cargo run --locked --manifest-path init/installer/Cargo.toml -- --dir /path/to/your/installation`.
 
 An installation that follows `latest` keeps `STELLARR_VERSION=latest`. A plain `docker compose pull` and `docker compose up -d` also update it, but leave `docker-compose.yml` as it was, so prefer the installer for releases that change it. Pass `--version 1.2.3` (with `--yes` for unattended scripts) to pin an exact version. Avoid `--force` unless you intentionally want `.env` backed up and regenerated from defaults.
 

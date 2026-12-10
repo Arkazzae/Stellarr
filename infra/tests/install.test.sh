@@ -135,7 +135,14 @@ case $name in
           [[ -e $state/old-gh ]] || echo '      --source-ref string   Expected ref of the source repository'
           exit 0
         fi
-        [[ -s "$3" && ! -e $state/bad-attestation ]]
+        # gh reports on both outcomes; install.sh shows it on a failure only.
+        if [[ -s "$3" && ! -e $state/bad-attestation ]]; then
+          echo "Loaded digest sha256:0000 for file://$3"
+          echo "✓ Verification succeeded!"
+        else
+          echo "✗ Verification failed: no attestation matches the release workflow" >&2
+          exit 1
+        fi
         ;;
       'auth token') [[ ! -e $state/signed-out-gh ]] ;;
       *) false ;;
@@ -643,9 +650,26 @@ case_install_sh() {
   expect_called "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL"
   expect_called "https://stellarr.online/server-downloads/1.4.0/stellarr-installer-x86_64-unknown-linux-musl"
   expect_called "https://stellarr.online/server-downloads/1.4.0/stellarr-installer.sha256"
-  expect_shown "[info] Downloading the Stellarr installer for v1.4.0."
+  expect_shown "[info] Stellarr installer 1.4.0: verified against its GitHub release"
+  expect_not_shown "Verification succeeded"
   expect_line "$home/stellarr/.env" "STELLARR_DOMAIN=chat.example.com"
   expect_shown "Stellarr 1.4.0 is running"
+  ! grep -q $'[\033\r]' "$case_dir/out" "$case_dir/err" || fail "plain mode printed an escape sequence or a carriage return."
+  # Without a real terminal nothing moves, and the screen is the same on every
+  # run.
+  run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color --help
+  expect_success
+  expect_shown "📦 Stellarr installer 1.4.0"
+  expect_shown "· verified against its GitHub release"
+  ! grep -q $'\r' "$case_dir/out" "$case_dir/err" || fail "install.sh drew an activity line without a terminal."
+  # NO_COLOR is a setting and --no-color an option, as run takes them.
+  local no_colour
+  for no_colour in NO_COLOR=1 --no-color; do
+    run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color "$no_colour" --help
+    expect_success
+    expect_shown "📦 Stellarr installer 1.4.0 · verified against its GitHub release"
+    ! grep -q $'\033' "$case_dir/out" "$case_dir/err" || fail "$no_colour still set colours."
+  done
 
   new_case install-sh-macos
   through_install_sh
@@ -708,6 +732,7 @@ case_install_sh() {
   expect_failure
   expect_called "--signer-workflow Arkazzae/Stellarr/.github/workflows/release.yml --source-ref refs/tags/server-v1.4.0"
   expect_shown "❌ Could not verify the installer"
+  expect_shown "    ✗ Verification failed: no attestation matches the release workflow"
   expect_not_called docker
   expect_missing "$home/stellarr"
 
@@ -718,9 +743,8 @@ case_install_sh() {
   rm "$bin/gh"
   run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color --yes
   expect_success
-  expect_shown "📦 Downloading the Stellarr installer for v1.4.0."
-  expect_shown "⚠️ The installer matches its published SHA-256 sum."
-  expect_shown "attestation was not checked: GitHub CLI (gh) is not installed"
+  expect_shown "📦 Stellarr installer 1.4.0"
+  expect_shown "· checksum verified, attestation skipped (no gh)"
   expect_shown "Stellarr 1.4.0 is running"
 
   new_case install-sh-old-verifier
@@ -728,7 +752,7 @@ case_install_sh() {
   flag old-gh
   run --help
   expect_success
-  expect_shown "attestation was not checked: this GitHub CLI (gh) is too old"
+  expect_shown "[info] Stellarr installer 1.4.0: checksum verified, attestation not checked (this GitHub CLI (gh) is too old"
   expect_not_called "--signer-workflow"
 
   new_case install-sh-signed-out-verifier
@@ -736,7 +760,7 @@ case_install_sh() {
   flag signed-out-gh
   run --help
   expect_success
-  expect_shown "attestation was not checked: GitHub CLI (gh) is not signed in"
+  expect_shown "[info] Stellarr installer 1.4.0: checksum verified, attestation not checked (GitHub CLI (gh) is not signed in"
   expect_not_called "--signer-workflow"
 
   new_case install-sh-unverified-bad-sum
@@ -773,6 +797,7 @@ case_install_sh() {
   run --yes
   expect_failure
   expect_shown "Could not download the Stellarr installer for x86_64-unknown-linux-musl"
+  expect_shown "    curl: The requested URL returned error: 404"
   expect_shown "cargo run --locked --manifest-path init/installer/Cargo.toml -- --dir . --build"
   expect_empty_dir "$case_dir/tmp"
 
