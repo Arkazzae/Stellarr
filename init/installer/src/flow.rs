@@ -121,7 +121,6 @@ enum EnvAction {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PortsResult {
     Free,
-    Held,
     Skipped,
     Unknown,
 }
@@ -148,7 +147,10 @@ pub struct Run {
     sudo_forgets: bool,
     compose_plugin: bool,
     docker_version: String,
-    compose_version: String,
+    /// This machine's system and architecture, said with Docker's version.
+    host: String,
+    /// What this machine has too little of, when it has.
+    low_resources: Vec<String>,
     /// Whether Compose reports a pull's progress as JSON, which it does
     /// from 2.29.0 on.
     compose_json: bool,
@@ -175,7 +177,6 @@ pub struct Run {
     relay_range: String,
     port_keys: Vec<Key>,
     set_compose_file: String,
-    updating: bool,
     ports_result: PortsResult,
     listen_tcp: Listeners,
     listen_udp: Listeners,
@@ -296,7 +297,8 @@ impl Run {
             sudo_forgets: false,
             compose_plugin: true,
             docker_version: String::new(),
-            compose_version: String::new(),
+            host: String::new(),
+            low_resources: Vec::new(),
             compose_json: false,
             script_checkout: None,
             container: Container::default(),
@@ -321,7 +323,6 @@ impl Run {
             relay_range: String::new(),
             port_keys: Vec::new(),
             set_compose_file: String::new(),
-            updating: false,
             ports_result: PortsResult::Free,
             listen_tcp: Listeners::default(),
             listen_udp: Listeners::default(),
@@ -348,7 +349,6 @@ impl Run {
         if env("STELLARR_INSTALLER_TEST_PANIC") == "1" {
             panic!("a fault made on purpose by the tests");
         }
-        self.ui.section("Checking this machine");
         self.check_host()?;
         self.check_docker()?;
         let _docker_lock = if self.o.start {
@@ -363,6 +363,7 @@ impl Run {
             None
         };
         self.find_container()?;
+        self.show_host();
         let _directory_lock = self.choose_directory()?;
         self.choose_release()?;
         self.decide_env()?;
@@ -727,33 +728,27 @@ impl Run {
         };
         let free = sys::free_kib(&disk_path);
 
-        let mut low: Vec<String> = Vec::new();
-        let memory_text = memory.map(|kib| format!("{} memory", gib(kib)));
-        let disk_text = free.map(|kib| format!("{} free", gib(kib)));
-        if let (Some(kib), Some(text)) = (memory, &memory_text)
-            && kib < 2_097_152
-        {
-            low.push(text.clone());
+        self.low_resources.clear();
+        if let Some(kib) = memory.filter(|&kib| kib < 2_097_152) {
+            self.low_resources.push(format!("{} memory", gib(kib)));
         }
-        if let (Some(kib), Some(text)) = (free, &disk_text)
-            && kib < 2_097_152
-        {
-            low.push(text.clone());
+        if let Some(kib) = free.filter(|&kib| kib < 2_097_152) {
+            self.low_resources.push(format!("{} free", gib(kib)));
         }
-        let mut summary = format!("{os_name} {raw_arch}");
-        if low.is_empty() {
-            for text in [&memory_text, &disk_text].into_iter().flatten() {
-                summary = format!("{summary}, {text}");
-            }
-        }
-        self.ui.ok(&summary, NONE);
-        if !low.is_empty() {
-            self.ui.warn(
-                &format!("Only {}; Stellarr wants 2 GiB of each", low.join(" and ")),
-                NONE,
-            );
-        }
+        self.host = format!("{os_name} {raw_arch}");
         Ok(())
+    }
+
+    /// This machine and its Docker on one line, once Docker answered, and
+    /// what it has too little of.
+    fn show_host(&mut self) {
+        let host = format!("{}, Docker {}", self.host, self.docker_version);
+        self.ui.ok(&host, NONE);
+        if !self.low_resources.is_empty() {
+            let low = self.low_resources.join(" and ");
+            self.ui
+                .warn(&format!("Only {low}; Stellarr wants 2 GiB of each"), NONE);
+        }
     }
 
     fn check_docker(&mut self) -> Step {
@@ -762,13 +757,7 @@ impl Run {
         }
         self.ui.activity(CHECKING_DOCKER);
         self.docker_reach()?;
-        self.compose_find()?;
-        let line = format!(
-            "Docker {}, Compose {}",
-            self.docker_version, self.compose_version
-        );
-        self.ui.ok(&line, NONE);
-        Ok(())
+        self.compose_find()
     }
 
     fn docker_missing(&mut self) -> Step {
@@ -1053,7 +1042,6 @@ impl Run {
             ));
         }
         self.compose_json = major > 2 || minor >= 29;
-        self.compose_version = version;
         Ok(())
     }
 
@@ -1344,8 +1332,6 @@ impl Run {
             self.target_tag = "dev".into();
             self.target_version = self.target_tag.clone();
             self.target_image = LOCAL_IMAGE.into();
-            self.ui
-                .ok("The image will be built from the checkout", NONE);
             return Ok(());
         }
 
@@ -1858,7 +1844,6 @@ impl Run {
     /// An update asks first in a terminal. Without one it needs --yes, as
     /// nothing may be confirmed on the person's behalf.
     fn confirm_update(&mut self) -> Step {
-        self.updating = false;
         if self.o.build || self.installed_version == self.target_version {
             return Ok(());
         }
@@ -1870,7 +1855,6 @@ impl Run {
         } else {
             return Ok(());
         };
-        self.updating = true;
         if self.o.assume_yes {
             return Ok(());
         }
@@ -2023,16 +2007,12 @@ impl Run {
             for key in busy {
                 let (role, _) = self.port_role(key);
                 let current = self.set(key).to_string();
-                self.ui.warn(
-                    &format!("Port {current} ({role}) is in use on this machine"),
-                    NONE,
-                );
                 let suggestion = self
                     .next_free_port(key)
                     .map(|p| p.to_string())
                     .unwrap_or_default();
-                self.ui
-                    .question(&format!("Which port should {role} use?"), NONE);
+                let title = format!("Port {current} is in use. Which port should {role} use?");
+                self.ui.question(&title, NONE);
                 let port = loop {
                     let answer = self.ui.prompt(&suggestion)?;
                     let port = if answer.is_empty() {
@@ -2127,41 +2107,23 @@ impl Run {
                     && self.port_role(key).1.contains(&protocol)
             }) || (protocol == "udp"
                 && relay.is_some_and(|(first, last)| (first..=last).contains(&port)));
-            if requested {
-                let removed = match protocol {
-                    "tcp" => self.listen_tcp.remove_owned(port, address),
-                    "udp" => self.listen_udp.remove_owned(port, address),
-                    _ => false,
-                };
-                if removed {
-                    self.ports_result = PortsResult::Held;
-                }
+            if !requested {
+                continue;
             }
+            // What Stellarr's own container holds is free for it.
+            match protocol {
+                "tcp" => self.listen_tcp.remove_owned(port, address),
+                "udp" => self.listen_udp.remove_owned(port, address),
+                _ => false,
+            };
         }
         Ok(())
     }
 
+    /// Says when the ports were not checked; free ones go without saying.
     fn show_ports(&mut self) {
-        let mut text = format!(
-            "{}, {}, {}",
-            self.set(Key::HttpsPort),
-            self.set(Key::HttpPort),
-            self.set(Key::MediaPort)
-        );
-        if self.turn_published {
-            text = format!(
-                "{text}, {}, {}, {}",
-                self.set(Key::TurnPort),
-                self.set(Key::TurnsPort),
-                self.relay_range
-            );
-        }
         match self.ports_result {
-            PortsResult::Free => self.ui.ok(&format!("Ports are free: {text}"), NONE),
-            PortsResult::Held => self.ui.ok(
-                "Some of these ports are held by Stellarr's running container",
-                NONE,
-            ),
+            PortsResult::Free => {}
             PortsResult::Skipped => self.ui.warn("Did not check the ports, as asked", NONE),
             PortsResult::Unknown => self.ui.warn(
                 "Could not check the ports: no ss, lsof or netstat that works",
@@ -2414,12 +2376,6 @@ impl Run {
             }
             let health = self.docker(["exec", "stellarr", "stellarr-init", "health"]);
             if state == "running" && self.quiet_until(health, deadline) {
-                let elapsed = started.elapsed().as_secs().max(checks);
-                if elapsed == 0 {
-                    self.ui.ready("Stellarr is up");
-                } else {
-                    self.ui.ready(&format!("Stellarr is up after {elapsed} s"));
-                }
                 return Ok(());
             }
             let remaining = Duration::from_secs(limit).saturating_sub(started.elapsed());
@@ -2538,17 +2494,21 @@ impl Run {
             self.compose_command("up -d")
         };
         let command = format!("  {start}");
-        self.ui.section("Ready to start");
         self.ui.text(
             Fd::Out,
             &[
+                "",
                 "Nothing was started, as asked. To start Stellarr:",
                 &command,
             ],
         );
     }
 
+    /// Where to open Stellarr and what to do first. The start's activity
+    /// line stays up while the instance is asked; the line that it runs
+    /// ends it.
     fn show_summary(&mut self) {
+        self.ui.activity(STARTING);
         let inspect = self.docker([
             "container",
             "inspect",
@@ -2580,7 +2540,7 @@ impl Run {
         } else {
             self.find_setup_code()
         };
-        self.ui.section(&title);
+        self.ui.ready(&title);
         self.ui.text(Fd::Out, &[""]);
         let grep = format!(
             "  {}",
@@ -2662,14 +2622,7 @@ impl Run {
             format!("{media}/UDP")
         };
         let domain = self.set(Key::Domain).to_string();
-        let port = if self.set(Key::PublicPort).is_empty() {
-            self.set(Key::HttpsPort)
-        } else {
-            self.set(Key::PublicPort)
-        };
-        let https = format!("Web and API clients use HTTPS on {port}/TCP.");
         self.ui.section("Before you invite anyone");
-        self.ui.bullet(&https, NONE);
         self.ui.bullet(
             "Browsers warn about the self-signed certificate. For a trusted one:",
             &[format!("{DOCS_URL}/install/reverse-proxy-and-tls")],

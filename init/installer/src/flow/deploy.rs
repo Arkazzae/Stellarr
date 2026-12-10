@@ -20,13 +20,6 @@ use crate::ui::{Fd, Stop};
 impl Run {
     fn prepare_directory(&mut self) -> Step {
         let dir = display(&self.install_dir);
-        if self.env_action == EnvAction::New && !self.owns_container {
-            self.ui.section(&format!("Installing into {dir}"));
-        } else if self.updating {
-            self.ui.section(&format!("Updating {dir}"));
-        } else {
-            self.ui.section(&format!("Using {dir}"));
-        }
         if fs::create_dir_all(&self.install_dir).is_err() {
             return Err(self.die(
                 format!("Could not create {dir}"),
@@ -519,11 +512,6 @@ impl Run {
                 ],
             );
             return Err(Stop(1));
-        }
-        if self.owns_container && self.container.running {
-            self.ui.ok("Brought the container up to date", NONE);
-        } else {
-            self.ui.ok("Started the container", NONE);
         }
         self.wait_until_up()
     }
