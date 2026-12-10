@@ -2,11 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 use super::{
-    ENV_MARKER, EnvAction, EnvState, IMAGE, INSTALLED_TURN, NONE, OTHER_KEYS, Run, Step, display,
+    ENV_MARKER, EnvAction, EnvState, IMAGE, INSTALLED_TURN, NONE, OTHER_KEYS, Run, STARTING, Step,
+    display,
 };
 use crate::cli::{KEYS, Key};
 use crate::envfile;
@@ -187,7 +190,9 @@ impl Run {
             self.pull_image(directory)?;
         }
         if pulls.len() > 1 {
-            let (ok, log) = sys::logged(self.compose_at(directory, &pulls));
+            self.ui.activity("Downloading the other images");
+            let pull = self.compose_at(directory, &pulls);
+            let (ok, log) = self.logged(pull)?;
             if !ok {
                 self.ui.fail(
                     "Could not pull images for additional Compose services",
@@ -204,11 +209,13 @@ impl Run {
                     &[error.to_string()],
                 )
             })?;
+            let build = self.compose_at(directory, &builds);
+            self.sudo_ready(&build)?;
             self.ui.text(
                 Fd::Out,
                 &["Building Compose service images. Docker's output follows."],
             );
-            if !sys::shown(self.compose_at(directory, &builds)) {
+            if !sys::shown(build) {
                 return Err(self.die("Building the image failed", &["Docker's output is above."]));
             }
         }
@@ -219,7 +226,8 @@ impl Run {
     }
 
     fn require_service_image(&mut self, service: &str, image: &str) -> Step {
-        if sys::quiet(self.docker(["image", "inspect", image])) {
+        let inspect = self.docker(["image", "inspect", image]);
+        if self.query_ok(inspect)? {
             Ok(())
         } else {
             Err(self.die(
@@ -274,9 +282,19 @@ impl Run {
     }
 
     fn validate_plan(&mut self, path: &Path) -> Step<serde_json::Value> {
-        let output = sys::capture(self.compose_at(path, &["config", "--format", "json"])).map_err(
-            |error| self.die("Could not run Docker Compose config", &[error.to_string()]),
-        )?;
+        self.ui.activity("Checking the configuration");
+        let config = self.compose_at(path, &["config", "--format", "json"]);
+        self.sudo_ready(&config)?;
+        let deadline = Instant::now() + self.query_limit;
+        let ui = &mut self.ui;
+        let output = sys::capture(config, Some(deadline), &mut || ui.tick());
+        let output = output.map_err(|error| {
+            if error.kind() == ErrorKind::TimedOut {
+                self.unresponsive()
+            } else {
+                self.die("Could not run Docker Compose config", &[error.to_string()])
+            }
+        })?;
         if !output.status.success() {
             let dir = display(&self.install_dir);
             self.ui.fail(
@@ -484,7 +502,9 @@ impl Run {
     // ---- Starting ----
 
     fn activate(&mut self) -> Step {
-        let (ok, log) = sys::logged(self.compose(&["up", "-d", "--no-build", "--pull", "never"]));
+        self.ui.activity(STARTING);
+        let up = self.compose(&["up", "-d", "--no-build", "--pull", "never"]);
+        let (ok, log) = self.logged(up)?;
         if !ok {
             self.ui
                 .fail("Docker Compose could not start the container", NONE);

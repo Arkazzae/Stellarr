@@ -8,6 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::checks::{
@@ -60,6 +61,15 @@ const OTHER_KEYS: &[&str] = &[
     "COMPOSE_PATH_SEPARATOR",
 ];
 const NONE: &[&str] = &[];
+/// How long Docker, Compose or a tool that lists the ports may take to
+/// answer a question. One that takes longer is stuck, not slow.
+const QUERY_LIMIT: Duration = Duration::from_secs(30);
+/// How often the activity line moves while an answer from the network is
+/// awaited.
+const TICK: Duration = Duration::from_millis(40);
+const CHECKING_DOCKER: &str = "Checking Docker";
+const GETTING_FILES: &str = "Getting the release files";
+const STARTING: &str = "Starting Stellarr";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -133,6 +143,8 @@ pub struct Run {
     interactive: bool,
     http: Http,
     docker_sudo: bool,
+    /// Whether sudo asked for its password and then did not remember it.
+    sudo_forgets: bool,
     compose_plugin: bool,
     docker_version: String,
     compose_version: String,
@@ -170,6 +182,8 @@ pub struct Run {
     removed_env: Vec<String>,
     /// Whether the waiting moves on without waiting, for the tests.
     fast_clock: bool,
+    /// QUERY_LIMIT, which the tests shorten to see a stuck Docker.
+    query_limit: Duration,
 }
 
 fn is_stellarr_compose(content: &[u8]) -> bool {
@@ -254,11 +268,19 @@ fn absolute_path(path: &str) -> PathBuf {
 }
 
 impl Run {
-    pub fn new(ui: Ui, o: Options, os: Os) -> Run {
+    pub fn new(mut ui: Ui, o: Options, os: Os) -> Run {
         #[cfg(feature = "test-seams")]
         let fast_clock = env("STELLARR_INSTALLER_TEST_CLOCK") == "fast";
         #[cfg(not(feature = "test-seams"))]
         let fast_clock = false;
+        #[cfg(feature = "test-seams")]
+        let query_limit = env("STELLARR_INSTALLER_TEST_QUERY_MS")
+            .parse()
+            .map_or(QUERY_LIMIT, Duration::from_millis);
+        #[cfg(not(feature = "test-seams"))]
+        let query_limit = QUERY_LIMIT;
+        // A clock that does not move has nothing to animate.
+        ui.animate &= !fast_clock;
         Run {
             ui,
             o,
@@ -267,6 +289,7 @@ impl Run {
             interactive: false,
             http: Http::new(),
             docker_sudo: false,
+            sudo_forgets: false,
             compose_plugin: true,
             docker_version: String::new(),
             compose_version: String::new(),
@@ -302,6 +325,7 @@ impl Run {
             existing_env: Vec::new(),
             removed_env: Vec::new(),
             fast_clock,
+            query_limit,
         }
     }
 
@@ -323,14 +347,17 @@ impl Run {
         self.check_host()?;
         self.check_docker()?;
         let _docker_lock = if self.o.start {
-            let identity = sys::output(self.docker(["info", "--format", "{{.ID}}"]))
+            self.ui.activity(CHECKING_DOCKER);
+            let info = self.docker(["info", "--format", "{{.ID}}"]);
+            let identity = self
+                .query(info)?
                 .filter(|id| !id.trim().is_empty())
                 .ok_or_else(|| self.die("Could not identify the Docker daemon", NONE))?;
             Some(self.acquire_lock("docker", identity.trim().as_bytes())?)
         } else {
             None
         };
-        self.find_container();
+        self.find_container()?;
         let _directory_lock = self.choose_directory()?;
         self.choose_release()?;
         self.decide_env()?;
@@ -413,13 +440,14 @@ impl Run {
         command
     }
 
-    /// sudo, which without a terminal runs with -n: it fails instead of
-    /// asking for a password nobody can type.
+    /// sudo with -n, which fails instead of asking for a password. In a
+    /// terminal the password is asked for before, by sudo_ready, in the
+    /// foreground and with nothing else on the screen; a command that runs
+    /// under the activity line or a time limit is in a process group of its
+    /// own, where it could not ask.
     fn sudo<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(&self, args: I) -> Command {
         let mut command = self.command("sudo");
-        if !self.interactive {
-            command.arg("-n");
-        }
+        command.arg("-n");
         command.args(args);
         command
     }
@@ -493,8 +521,173 @@ impl Run {
         )
     }
 
-    fn container_format(&self, format: &str) -> Option<String> {
-        sys::output(self.docker(["container", "inspect", "--format", format, "stellarr"]))
+    fn container_format(&mut self, format: &str) -> Step<Option<String>> {
+        let inspect = self.docker(["container", "inspect", "--format", format, "stellarr"]);
+        self.query(inspect)
+    }
+
+    // ---- Running them ----
+
+    /// A quick question to Docker: its output when it succeeded. One that
+    /// gets no answer within the limit stops the run, as Docker is then
+    /// stuck, which waiting longer does not mend.
+    fn query(&mut self, command: Command) -> Step<Option<String>> {
+        self.sudo_ready(&command)?;
+        let deadline = Instant::now() + self.query_limit;
+        let ui = &mut self.ui;
+        let answer = sys::output(command, Some(deadline), &mut || ui.tick());
+        answer.map_err(|sys::Late| self.unresponsive())
+    }
+
+    /// As query, for whether the command succeeded.
+    fn query_ok(&mut self, command: Command) -> Step<bool> {
+        self.sudo_ready(&command)?;
+        let deadline = Instant::now() + self.query_limit;
+        let ui = &mut self.ui;
+        let answer = sys::quiet(command, Some(deadline), &mut || ui.tick());
+        answer.map_err(|sys::Late| self.unresponsive())
+    }
+
+    /// As query, where no answer is only no answer: for what the summary
+    /// shows once Stellarr runs, and for the tools that list the ports.
+    fn query_soft(&mut self, command: Command) -> Option<String> {
+        let deadline = Instant::now() + self.query_limit;
+        self.output_until(command, Some(deadline))
+    }
+
+    /// The command's output when it succeeded before `deadline`.
+    fn output_until(&mut self, command: Command, deadline: Option<Instant>) -> Option<String> {
+        if !self.sudo_remembers(&command) {
+            return None;
+        }
+        let ui = &mut self.ui;
+        sys::output(command, deadline, &mut || ui.tick())
+            .ok()
+            .flatten()
+    }
+
+    /// Whether the command succeeded before `deadline`.
+    fn quiet_until(&mut self, command: Command, deadline: Option<Instant>) -> bool {
+        if !self.sudo_remembers(&command) {
+            return false;
+        }
+        let ui = &mut self.ui;
+        sys::quiet(command, deadline, &mut || ui.tick()).unwrap_or(false)
+    }
+
+    /// A command that may take long, such as a pull or the start, with the
+    /// activity line moving and its output and errors in one log.
+    fn logged(&mut self, command: Command) -> Step<(bool, Vec<u8>)> {
+        self.sudo_ready(&command)?;
+        Ok(self.logged_until(command, None))
+    }
+
+    fn logged_until(&mut self, command: Command, deadline: Option<Instant>) -> (bool, Vec<u8>) {
+        if !self.sudo_remembers(&command) {
+            return (false, Vec::new());
+        }
+        let ui = &mut self.ui;
+        sys::logged(command, deadline, &mut |_| ui.tick())
+    }
+
+    /// As sudo_remembers, stopping the run when sudo refuses.
+    fn sudo_ready(&mut self, command: &Command) -> Step {
+        if self.sudo_remembers(command) {
+            Ok(())
+        } else if self.sudo_forgets {
+            Err(self.sudo_forgotten())
+        } else {
+            Err(self.die("sudo refused to run Docker, so the installer stopped", NONE))
+        }
+    }
+
+    /// Before a command through sudo once Docker needs it, in a terminal:
+    /// sudo's password, when sudo no longer remembers it, asked for in the
+    /// foreground with the screen to itself. A question left open for long
+    /// outlasts what sudo remembers. Without a terminal there is nobody to
+    /// ask, and docker_reach asks for itself.
+    fn sudo_remembers(&mut self, command: &Command) -> bool {
+        !self.interactive || !self.docker_sudo || command.get_program() != "sudo" || self.sudo_ask()
+    }
+
+    /// Whether sudo runs commands without a password now, after asking for
+    /// it in the foreground if need be. A sudo that asks before every
+    /// command, as timestamp_timeout=0 makes it, then still runs none.
+    fn sudo_ask(&mut self) -> bool {
+        if self.sudo_validated() {
+            return true;
+        }
+        self.ui.settle();
+        let mut ask = self.command("sudo");
+        ask.arg("-v");
+        if !sys::shown(ask) {
+            return false;
+        }
+        self.sudo_forgets = !self.sudo_validated();
+        !self.sudo_forgets
+    }
+
+    /// Whether sudo remembers a password, so that sudo -n runs commands.
+    fn sudo_validated(&mut self) -> bool {
+        let mut remembered = self.command("sudo");
+        remembered.args(["-n", "-v"]);
+        let deadline = Instant::now() + self.query_limit;
+        sys::quiet(remembered, Some(deadline), &mut || {}).unwrap_or(false)
+    }
+
+    /// The commands run under the activity line or a time limit, where sudo
+    /// cannot ask, so a sudo that remembers no password cannot run them.
+    fn sudo_forgotten(&mut self) -> Stop {
+        self.die(
+            "sudo asks for the password before every command, so the installer stopped",
+            &["It remembers none, as with timestamp_timeout=0. Run the installer as root instead."],
+        )
+    }
+
+    /// The run stops when Docker gives no answer at all, which is not the
+    /// same as a daemon that is not running: starting it again or trying
+    /// sudo would only wait as long again.
+    fn unresponsive(&mut self) -> Stop {
+        let limit = self.query_limit.as_secs().max(1);
+        let gave = format!("It gave no answer in {limit} s.");
+        if self.os == Os::MacOs {
+            self.die(
+                "Docker does not answer",
+                &[format!(
+                    "{gave} Restart Docker Desktop and run the installer again."
+                )],
+            )
+        } else {
+            self.die(
+                "Docker does not answer",
+                &[
+                    format!("{gave} Check it with:"),
+                    "  sudo systemctl status docker".to_string(),
+                ],
+            )
+        }
+    }
+
+    /// An HTTPS request, made on a worker thread while this one keeps the
+    /// activity line moving. The worker only waits on the network: commands
+    /// start from this thread alone, and none starts while the worker lives.
+    fn fetch<T: Send>(&mut self, request: impl FnOnce(&Http) -> T + Send) -> T {
+        let http = &self.http;
+        let ui = &mut self.ui;
+        std::thread::scope(|scope| {
+            let (done, finished) = mpsc::channel();
+            let worker = scope.spawn(move || {
+                let answer = request(http);
+                let _ = done.send(());
+                answer
+            });
+            while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(TICK) {
+                ui.tick();
+            }
+            worker
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
     }
 
     // ---- This machine ----
@@ -562,6 +755,7 @@ impl Run {
         if !sys::have("docker") {
             self.docker_missing()?;
         }
+        self.ui.activity(CHECKING_DOCKER);
         self.docker_reach()?;
         self.compose_find()?;
         let line = format!(
@@ -633,7 +827,8 @@ impl Run {
     /// added to the docker group, which would give them root without a
     /// password; this run uses sudo instead, and the summary says so.
     fn docker_install(&mut self) -> Step {
-        let script = match self.http.get("https://get.docker.com") {
+        self.ui.activity("Downloading Docker's install script");
+        let script = match self.fetch(|http| http.get("https://get.docker.com")) {
             Ok(script) => script,
             Err(error) => {
                 return Err(self.die(
@@ -668,13 +863,18 @@ impl Run {
                 "",
             ],
         );
+        // Docker's script has the screen to itself, so sudo may ask for a
+        // password there.
         let ok = if self.uid == 0 {
             let mut command = self.command("sh");
             command.arg(&path);
             sys::shown(command)
         } else {
-            let mut command = self.sudo(["sh"]);
-            command.arg(&path);
+            let mut command = self.command("sudo");
+            if !self.interactive {
+                command.arg("-n");
+            }
+            command.arg("sh").arg(&path);
             sys::shown(command)
         };
         let _ = fs::remove_file(&path);
@@ -692,27 +892,23 @@ impl Run {
         Ok(())
     }
 
-    fn docker_server_version(&mut self, command: Command) -> bool {
-        match sys::output(command) {
-            Some(version) if !version.trim().is_empty() => {
-                self.docker_version = version.trim().to_string();
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn docker_version_command(&self, through: &[&str]) -> Command {
-        let mut command = if through.is_empty() {
-            self.command("docker")
+    /// Whether Docker's daemon answered with its version. No answer at all
+    /// stops the run: a daemon that hangs is not one that is stopped, and
+    /// neither sudo nor starting it again would help.
+    fn docker_server_version(&mut self, through_sudo: bool) -> Step<bool> {
+        let mut command = if through_sudo {
+            self.sudo(["docker"])
         } else {
-            let mut command = self.command(through[0]);
-            command.args(&through[1..]);
-            command.arg("docker");
-            command
+            self.command("docker")
         };
         command.args(["version", "--format", "{{.Server.Version}}"]);
-        command
+        match self.query(command)? {
+            Some(version) if !version.trim().is_empty() => {
+                self.docker_version = version.trim().to_string();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Finds how this user reaches the Docker daemon: directly, or on Linux
@@ -723,16 +919,14 @@ impl Run {
         let root = self.uid == 0;
         let mut told = false;
         for attempt in 1..=2 {
-            if self.docker_server_version(self.docker_version_command(&[])) {
+            if self.docker_server_version(false)? {
                 self.docker_sudo = false;
                 return Ok(());
             }
             if self.os == Os::Linux && !root && sys::have("sudo") {
                 let mut check = self.command("sudo");
                 check.args(["-n", "true"]);
-                if sys::quiet(check)
-                    && self.docker_server_version(self.docker_version_command(&["sudo", "-n"]))
-                {
+                if self.query_ok(check)? && self.docker_server_version(true)? {
                     self.docker_sudo = true;
                     return Ok(());
                 }
@@ -744,7 +938,12 @@ impl Run {
                         );
                         told = true;
                     }
-                    if self.docker_server_version(self.docker_version_command(&["sudo"])) {
+                    let asked = self.sudo_ask();
+                    if self.sudo_forgets {
+                        return Err(self.sudo_forgotten());
+                    }
+                    self.ui.activity(CHECKING_DOCKER);
+                    if asked && self.docker_server_version(true)? {
                         self.docker_sudo = true;
                         return Ok(());
                     }
@@ -753,12 +952,14 @@ impl Run {
             if attempt == 2 || self.os != Os::Linux || !sys::have("systemctl") {
                 break;
             }
+            // Starting a daemon can take a while, so it has no time limit.
             let started = if root {
                 let mut command = self.command("systemctl");
                 command.args(["start", "docker"]);
-                sys::quiet(command)
+                self.logged(command)?.0
             } else if sys::have("sudo") {
-                sys::quiet(self.sudo(["systemctl", "start", "docker"]))
+                let command = self.sudo(["systemctl", "start", "docker"]);
+                self.logged(command)?.0
             } else {
                 false
             };
@@ -794,17 +995,14 @@ impl Run {
     fn compose_find(&mut self) -> Step {
         let short =
             |out: Option<String>| out.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let mut version = if let Some(version) =
-            short(sys::output(self.docker(["compose", "version", "--short"])))
-        {
+        let plugin = self.docker(["compose", "version", "--short"]);
+        let mut standalone = self.command("docker-compose");
+        standalone.args(["version", "--short"]);
+        let mut version = if let Some(version) = short(self.query(plugin)?) {
             self.compose_plugin = true;
             version
         } else if sys::have("docker-compose")
-            && let Some(version) = short(sys::output({
-                let mut command = self.command("docker-compose");
-                command.args(["version", "--short"]);
-                command
-            }))
+            && let Some(version) = short(self.query(standalone)?)
         {
             self.compose_plugin = false;
             version
@@ -872,12 +1070,13 @@ impl Run {
 
     /// What Docker knows of the container named stellarr. Compose labels it
     /// with its project and the directory it was started from.
-    fn find_container(&mut self) {
+    fn find_container(&mut self) -> Step {
         let format = "{{.State.Running}}\n{{index .Config.Labels \"com.docker.compose.project\"}}\n\
 {{index .Config.Labels \"com.docker.compose.project.working_dir\"}}\n{{index .Config.Labels \"org.opencontainers.image.version\"}}";
         self.container = Container::default();
-        let Some(info) = self.container_format(format) else {
-            return;
+        self.ui.activity(CHECKING_DOCKER);
+        let Some(info) = self.container_format(format)? else {
+            return Ok(());
         };
         let mut lines = info.lines();
         let mut next = || lines.next().unwrap_or_default().to_string();
@@ -890,6 +1089,7 @@ impl Run {
             dir: value(dir),
             version: value(version),
         };
+        Ok(())
     }
 
     /// The installation's directory, in this order: --dir, the checkout this
@@ -1085,12 +1285,15 @@ impl Run {
 
     fn resolve_track(&mut self, track: &str) -> Step<String> {
         let url = format!("{SERVER_DOWNLOADS}/{track}");
-        let body = self.http.get_optional(&url).map_err(|error| {
-            self.die(
-                format!("Could not resolve the Stellarr {track} release"),
-                &[error],
-            )
-        })?;
+        self.ui.activity("Finding the latest release");
+        let body = self
+            .fetch(|http| http.get_optional(&url))
+            .map_err(|error| {
+                self.die(
+                    format!("Could not resolve the Stellarr {track} release"),
+                    &[error],
+                )
+            })?;
         let Some(body) = body else {
             if track == "latest" {
                 return Err(self.die(
@@ -1704,12 +1907,12 @@ impl Run {
 
     /// Lists the ports something listens on, from one listing per protocol.
     /// False when none of ss, lsof and netstat is there to list them, or the
-    /// one there fails.
+    /// one there fails or does not answer.
     fn list_listening(&mut self) -> bool {
-        let run = |run: &Run, program: &str, args: &[&str]| {
+        let run = |run: &mut Run, program: &str, args: &[&str]| {
             let mut command = run.command(program);
             command.args(args);
-            sys::output(command)
+            run.query_soft(command)
         };
         let (tool, tcp, udp) = if sys::have("ss") {
             let (Some(tcp), Some(udp)) = (run(self, "ss", &["-ltn"]), run(self, "ss", &["-lun"]))
@@ -1786,12 +1989,13 @@ impl Run {
             self.ports_result = PortsResult::Skipped;
             return Ok(());
         }
+        self.ui.activity("Checking ports");
         if !self.list_listening() {
             self.ports_result = PortsResult::Unknown;
             return Ok(());
         }
         if self.owns_container && self.container.running {
-            self.remove_owned_listeners();
+            self.remove_owned_listeners()?;
         }
         let busy: Vec<Key> = self
             .port_keys
@@ -1884,14 +2088,14 @@ impl Run {
         Err(self.die("Ports Stellarr needs are in use on this machine", &lines))
     }
 
-    fn remove_owned_listeners(&mut self) {
+    fn remove_owned_listeners(&mut self) -> Step {
         let Some(bindings) = self
-            .container_format("{{json .NetworkSettings.Ports}}")
+            .container_format("{{json .NetworkSettings.Ports}}")?
             .and_then(|json| {
                 serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&json).ok()
             })
         else {
-            return;
+            return Ok(());
         };
         let relay = self.relay_bounds();
         let bindings = bindings
@@ -1928,6 +2132,7 @@ impl Run {
                 }
             }
         }
+        Ok(())
     }
 
     fn show_ports(&mut self) {
@@ -1963,7 +2168,8 @@ impl Run {
 
     fn release_file(&mut self, name: &str) -> Step<Vec<u8>> {
         let url = format!("{RAW_URL}/{}/{name}", self.files_ref);
-        let contents = self.http.get(&url).map_err(|error| {
+        self.ui.activity(GETTING_FILES);
+        let contents = self.fetch(|http| http.get(&url)).map_err(|error| {
             self.die(
                 format!("Could not download {name} {}", self.compose_label),
                 &[url, error],
@@ -2042,16 +2248,19 @@ impl Run {
             self.checkout_file(local)?;
         } else {
             let url = format!("{RAW_URL}/{}/{CHECKOUT_TURN}", self.files_ref);
-            let overlay = match self.http.get_optional(&url).map_err(|error| {
-                self.die(
-                    format!("Could not download {CHECKOUT_TURN} {}", self.compose_label),
-                    &[url, error],
-                )
-            })? {
+            self.ui.activity(GETTING_FILES);
+            let overlay = match self
+                .fetch(|http| http.get_optional(&url))
+                .map_err(|error| {
+                    self.die(
+                        format!("Could not download {CHECKOUT_TURN} {}", self.compose_label),
+                        &[url, error],
+                    )
+                })? {
                 Some(overlay) => overlay,
                 None => {
                     let url = format!("{RAW_URL}/{}/{INSTALLED_TURN}", self.files_ref);
-                    self.http.get(&url).map_err(|error| {
+                    self.fetch(|http| http.get(&url)).map_err(|error| {
                         self.die(
                             format!("Could not download {INSTALLED_TURN} {}", self.compose_label),
                             &[url, error],
@@ -2077,12 +2286,15 @@ impl Run {
         args.extend(["--policy", "always", "stellarr"]);
         let command = self.compose_at(config_dir, &args);
         let (ok, log) = if self.ui.terminal {
+            self.sudo_ready(&command)?;
+            self.ui.settle();
             (sys::shown(command), Vec::new())
         } else {
-            sys::logged(command)
+            self.logged(command)?
         };
         let image = self.target_image.clone();
-        if ok && sys::quiet(self.docker(["image", "inspect", &image])) {
+        let inspect = self.docker(["image", "inspect", &image]);
+        if ok && self.query_ok(inspect)? {
             self.ui.ok(&format!("Pulled {image}"), NONE);
             return Ok(());
         }
@@ -2123,17 +2335,15 @@ impl Run {
             if elapsed >= limit {
                 return Err(self.start_failed(&format!("Stellarr did not start within {limit} s")));
             }
-            let info = sys::output_until(
-                self.docker([
-                    "container",
-                    "inspect",
-                    "--format",
-                    "{{.State.Status}} {{.RestartCount}}",
-                    "stellarr",
-                ]),
-                deadline,
-            )
-            .unwrap_or_default();
+            self.ui.activity(STARTING);
+            let inspect = self.docker([
+                "container",
+                "inspect",
+                "--format",
+                "{{.State.Status}} {{.RestartCount}}",
+                "stellarr",
+            ]);
+            let info = self.output_until(inspect, deadline).unwrap_or_default();
             let mut fields = info.split_whitespace();
             let state = fields.next().unwrap_or_default().to_string();
             let restarts: u64 = fields.last().and_then(|r| r.parse().ok()).unwrap_or(0);
@@ -2149,12 +2359,8 @@ impl Run {
                     "The container restarted {times} times while Stellarr was starting"
                 )));
             }
-            if state == "running"
-                && sys::quiet_until(
-                    self.docker(["exec", "stellarr", "stellarr-init", "health"]),
-                    deadline,
-                )
-            {
+            let health = self.docker(["exec", "stellarr", "stellarr-init", "health"]);
+            if state == "running" && self.quiet_until(health, deadline) {
                 let elapsed = started.elapsed().as_secs().max(checks);
                 if elapsed == 0 {
                     self.ui.ready("Stellarr is up");
@@ -2169,7 +2375,13 @@ impl Run {
             }
             self.ui.wait(elapsed, limit);
             if !self.fast_clock {
-                std::thread::sleep(remaining.min(Duration::from_secs(1)));
+                let next = Instant::now() + remaining.min(Duration::from_secs(1));
+                while let Some(left) = next.checked_duration_since(Instant::now())
+                    && !left.is_zero()
+                {
+                    std::thread::sleep(left.min(TICK));
+                    self.ui.tick();
+                }
             }
             checks += 1;
         }
@@ -2178,10 +2390,8 @@ impl Run {
     fn start_failed(&mut self, problem: &str) -> Stop {
         self.ui.fail(problem, NONE);
         self.ui.section("What its services report");
-        let (ok, status) = sys::logged_until(
-            self.docker(["exec", "stellarr", "stellarr-init", "status"]),
-            Some(Instant::now() + Duration::from_secs(1)),
-        );
+        let status = self.docker(["exec", "stellarr", "stellarr-init", "status"]);
+        let (ok, status) = self.logged_until(status, Some(Instant::now() + Duration::from_secs(1)));
         if ok || !status.is_empty() {
             self.ui.block(Fd::Out, &status);
         } else {
@@ -2189,10 +2399,8 @@ impl Run {
                 .text(Fd::Out, &["Nothing: the container is not running."]);
         }
         self.ui.section("Last lines of the container's log");
-        let (_, logs) = sys::logged_until(
-            self.docker(["logs", "--tail", "40", "stellarr"]),
-            Some(Instant::now() + Duration::from_secs(1)),
-        );
+        let logs = self.docker(["logs", "--tail", "40", "stellarr"]);
+        let (_, logs) = self.logged_until(logs, Some(Instant::now() + Duration::from_secs(1)));
         self.ui.block(Fd::Out, &logs);
         let all = format!("All logs: {}", self.compose_command("logs"));
         self.ui.text(
@@ -2207,14 +2415,13 @@ impl Run {
     }
 
     /// Asks the instance whether it still waits for its owner.
-    fn query_setup(&self) -> Option<bool> {
+    fn query_setup(&mut self) -> Option<bool> {
         let url = format!(
             "https://127.0.0.1:{}/api/auth/registration",
             self.set(Key::HttpsPort)
         );
         let body: String = self
-            .http
-            .loopback(&url)?
+            .fetch(|http| http.loopback(&url))?
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
@@ -2229,9 +2436,16 @@ impl Run {
 
     /// The newest setup code in the container's log since it last started;
     /// each start draws a new one.
-    fn find_setup_code(&self) -> String {
+    fn find_setup_code(&mut self) -> String {
+        let inspect = self.docker([
+            "container",
+            "inspect",
+            "--format",
+            "{{.State.StartedAt}}",
+            "stellarr",
+        ]);
         let started = self
-            .container_format("{{.State.StartedAt}}")
+            .query_soft(inspect)
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
         let mut args = vec!["logs"];
@@ -2239,7 +2453,9 @@ impl Run {
             args.extend(["--since", started.as_str()]);
         }
         args.push("stellarr");
-        let (_, logs) = sys::logged(self.docker(args));
+        let logs = self.docker(args);
+        let deadline = Instant::now() + self.query_limit;
+        let (_, logs) = self.logged_until(logs, Some(deadline));
         let logs = String::from_utf8_lossy(&logs);
         let mut code = String::new();
         for line in logs.lines() {
@@ -2280,8 +2496,15 @@ impl Run {
     }
 
     fn show_summary(&mut self) {
+        let inspect = self.docker([
+            "container",
+            "inspect",
+            "--format",
+            "{{index .Config.Labels \"org.opencontainers.image.version\"}}",
+            "stellarr",
+        ]);
         let version = self
-            .container_format("{{index .Config.Labels \"org.opencontainers.image.version\"}}")
+            .query_soft(inspect)
             .map(|v| v.trim().to_string())
             .unwrap_or_default();
         let title = match version.as_str() {

@@ -13,6 +13,13 @@ use std::time::{Duration, Instant};
 
 use crate::ui::{ASK_FD, CURSOR_HIDDEN, OPEN, TERMINAL};
 
+/// How often a running command is looked at, and the screen moved on.
+const POLL: Duration = Duration::from_millis(25);
+
+/// A command that was still running at its deadline, and was stopped.
+#[derive(Debug)]
+pub struct Late;
+
 /// The full path of `name` on PATH, when it is an executable file there.
 pub fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -33,7 +40,19 @@ pub fn have(name: &str) -> bool {
 // in the foreground group so it can still open the terminal for a password.
 static ACTIVE_CHILD: AtomicI32 = AtomicI32::new(0);
 
-fn run(mut command: Command, deadline: Option<Instant>) -> io::Result<ExitStatus> {
+/// Runs the command to its end, or to `deadline`, when it and its group are
+/// stopped. With `tick` the command is looked at every 25 ms and `tick` runs
+/// between the looks, on this thread: the caller moves its activity line
+/// there. Without a deadline or a tick it is simply waited for.
+///
+/// No other thread may live while this spawns: the signals are blocked on
+/// this thread alone, and a handler running on another one in that window
+/// would leave the child unregistered and running.
+fn run(
+    mut command: Command,
+    deadline: Option<Instant>,
+    mut tick: Option<&mut dyn FnMut()>,
+) -> io::Result<ExitStatus> {
     let interactive_sudo = command.get_program() == "sudo"
         && !command.get_args().any(|arg| arg == "-n")
         && deadline.is_none();
@@ -50,6 +69,7 @@ fn run(mut command: Command, deadline: Option<Instant>) -> io::Result<ExitStatus
         libc::sigemptyset(&mut signals);
         libc::sigaddset(&mut signals, libc::SIGINT);
         libc::sigaddset(&mut signals, libc::SIGTERM);
+        libc::sigaddset(&mut signals, libc::SIGHUP);
         let result = libc::pthread_sigmask(libc::SIG_BLOCK, &signals, &mut previous);
         if result != 0 {
             return Err(io::Error::from_raw_os_error(result));
@@ -70,21 +90,27 @@ fn run(mut command: Command, deadline: Option<Instant>) -> io::Result<ExitStatus
     // SAFETY: restores the signal mask saved above.
     unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) };
     let mut child = spawned?;
-    let result = match deadline {
-        None => child.wait(),
-        Some(deadline) => loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+    let result = if deadline.is_none() && tick.is_none() {
+        child.wait()
+    } else {
+        loop {
+            let remaining = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            if remaining.is_some_and(|r| r.is_zero()) {
                 // SAFETY: the group belongs to the spawned, unreaped child.
                 unsafe { signal_child(-(child.id() as i32), libc::SIGTERM) };
                 let _ = child.wait();
                 break Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"));
             }
             match child.try_wait() {
-                Ok(None) => std::thread::sleep(remaining.min(Duration::from_millis(25))),
+                Ok(None) => {
+                    if let Some(tick) = tick.as_mut() {
+                        tick();
+                    }
+                    std::thread::sleep(remaining.map_or(POLL, |r| r.min(POLL)));
+                }
                 result => break result.map(Option::unwrap),
             }
-        },
+        }
     };
     ACTIVE_CHILD.store(0, Ordering::SeqCst);
     result
@@ -113,14 +139,23 @@ fn read_log(mut file: File) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Captures stdout and stderr separately without blocking on inherited pipes.
-pub fn capture(mut command: Command) -> io::Result<Output> {
+fn late(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+}
+
+/// Captures stdout and stderr separately without blocking on inherited
+/// pipes. A deadline that passes is the error kind TimedOut.
+pub fn capture(
+    mut command: Command,
+    deadline: Option<Instant>,
+    tick: &mut dyn FnMut(),
+) -> io::Result<Output> {
     let stdout = log_file()?;
     let stderr = log_file()?;
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    let status = run(command, None)?;
+    let status = run(command, deadline, Some(tick))?;
     Ok(Output {
         status,
         stdout: read_log(stdout)?,
@@ -129,48 +164,57 @@ pub fn capture(mut command: Command) -> io::Result<Output> {
 }
 
 /// The command's output, when it ran and succeeded; its errors are dropped.
-pub fn output(command: Command) -> Option<String> {
-    output_until(command, None)
-}
-
-pub fn output_until(mut command: Command, deadline: Option<Instant>) -> Option<String> {
-    let stdout = log_file().ok()?;
-    command
-        .stdout(stdout.try_clone().ok()?)
-        .stderr(Stdio::null());
-    let status = run(command, deadline).ok()?;
-    status.success().then(|| {
-        read_log(stdout)
+pub fn output(
+    mut command: Command,
+    deadline: Option<Instant>,
+    tick: &mut dyn FnMut(),
+) -> Result<Option<String>, Late> {
+    let Ok(stdout) = log_file() else {
+        return Ok(None);
+    };
+    let Ok(clone) = stdout.try_clone() else {
+        return Ok(None);
+    };
+    command.stdout(clone).stderr(Stdio::null());
+    match run(command, deadline, Some(tick)) {
+        Err(error) if late(&error) => Err(Late),
+        Ok(status) if status.success() => Ok(read_log(stdout)
             .ok()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    })?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())),
+        _ => Ok(None),
+    }
 }
 
 /// Whether the command ran and succeeded, with all its output dropped.
-pub fn quiet(command: Command) -> bool {
-    quiet_until(command, None)
-}
-
-pub fn quiet_until(mut command: Command, deadline: Option<Instant>) -> bool {
+pub fn quiet(
+    mut command: Command,
+    deadline: Option<Instant>,
+    tick: &mut dyn FnMut(),
+) -> Result<bool, Late> {
     command.stdout(Stdio::null()).stderr(Stdio::null());
-    run(command, deadline).is_ok_and(|status| status.success())
+    match run(command, deadline, Some(tick)) {
+        Err(error) if late(&error) => Err(Late),
+        result => Ok(result.is_ok_and(|status| status.success())),
+    }
 }
 
 /// Whether the command ran and succeeded, with its output on the screen.
+/// The screen is the command's alone meanwhile.
 pub fn shown(command: Command) -> bool {
-    run(command, None).is_ok_and(|status| status.success())
+    run(command, None, None).is_ok_and(|status| status.success())
 }
 
-/// Runs the command with its output and errors interleaved in one log.
-pub fn logged(command: Command) -> (bool, Vec<u8>) {
-    logged_until(command, None)
-}
-
-pub fn logged_until(mut command: Command, deadline: Option<Instant>) -> (bool, Vec<u8>) {
+/// Runs the command with its output and errors interleaved in one log,
+/// which `watch` may read while the command writes it.
+pub fn logged(
+    mut command: Command,
+    deadline: Option<Instant>,
+    watch: &mut dyn FnMut(&File),
+) -> (bool, Vec<u8>) {
     let result = (|| {
         let log = log_file()?;
         command.stdout(log.try_clone()?).stderr(log.try_clone()?);
-        let status = run(command, deadline)?;
+        let status = run(command, deadline, Some(&mut || watch(&log)))?;
         Ok::<_, io::Error>((status.success(), read_log(log)?))
     })();
     result.unwrap_or_else(|error| (false, error.to_string().into_bytes()))
@@ -237,14 +281,15 @@ pub fn free_kib(path: &Path) -> Option<u64> {
 /// The memory of this machine in KiB.
 pub fn memory_kib(macos: bool) -> Option<u64> {
     if macos {
-        let bytes: u64 = output({
-            let mut c = Command::new("sysctl");
-            c.args(["-n", "hw.memsize"]);
-            c
-        })?
-        .trim()
-        .parse()
-        .ok()?;
+        let mut sysctl = Command::new("sysctl");
+        sysctl.args(["-n", "hw.memsize"]);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let bytes: u64 = output(sysctl, Some(deadline), &mut || {})
+            .ok()
+            .flatten()?
+            .trim()
+            .parse()
+            .ok()?;
         return Some(bytes / 1024);
     }
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -324,21 +369,29 @@ extern "C" fn on_signal(signal: libc::c_int) {
         if !temporary.is_null() {
             libc::unlink(temporary);
         }
-        libc::_exit(if signal == libc::SIGINT { 130 } else { 143 });
+        libc::_exit(match signal {
+            libc::SIGINT => 130,
+            libc::SIGHUP => 129,
+            _ => 143,
+        });
     }
 }
 
-/// An interrupt or a TERM ends the run with the screen tidied, "Cancelled."
-/// and the status a shell would give, 130 or 143.
+/// An interrupt, a TERM or a closed terminal ends the run with the screen
+/// tidied, "Cancelled." and the status a shell would give, 130, 143 or 129.
+/// The command running then is in a process group of its own, which the
+/// terminal does not reach, so it is stopped here in each case.
 pub fn handle_signals() {
     // SAFETY: the handler does only async-signal-safe work.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
         libc::sigemptyset(&mut action.sa_mask);
-        libc::sigaddset(&mut action.sa_mask, libc::SIGINT);
-        libc::sigaddset(&mut action.sa_mask, libc::SIGTERM);
-        libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut action.sa_mask, signal);
+        }
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
     }
 }
