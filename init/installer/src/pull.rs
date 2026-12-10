@@ -11,6 +11,13 @@ use serde_json::{Map, Value};
 const PENDING: &[&str] = &["Pulling fs layer", "Waiting"];
 /// Phases of a layer that is in place.
 const IN_PLACE: &[&str] = &["Pull complete", "Already exists"];
+/// Phases of a layer whose download is over.
+const DOWNLOADED: &[&str] = &[
+    "Verifying Checksum",
+    "Download complete",
+    "Extracting",
+    "Pull complete",
+];
 /// Phases only a layer goes through. The image's configuration and its
 /// attestations are downloaded too, some with progress, but are no layers.
 const LAYER_ONLY: &[&str] = &[
@@ -30,10 +37,25 @@ struct Layer {
     layer: bool,
 }
 
+/// What the pull is busy with. Docker unpacks a layer while others still
+/// download, so the phases overlap; the stage only moves on, as a detail
+/// that went back to an earlier kind would read as the pull starting over.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    /// Some layer's download has not begun, so the bytes in all are not
+    /// known yet.
+    #[default]
+    Starting,
+    Downloading,
+    /// Every download is over.
+    Unpacking,
+}
+
 /// How far a pull got, from its events as they come.
 #[derive(Default)]
 pub struct Progress {
     layers: BTreeMap<String, Layer>,
+    stage: Stage,
     /// The start of a line whose end is not written yet.
     rest: Vec<u8>,
     /// Whether any line was an event. A Compose that does not know the
@@ -71,24 +93,54 @@ impl Progress {
             layer.total = total;
         }
         layer.phase = phase.to_string();
+        self.stage = self.stage.max(self.reached());
     }
 
-    /// How far the pull got: megabytes once the size of every layer still
-    /// to download is known, else the layers in place, else nothing. Until
-    /// each download has begun the megabytes in all would still grow.
+    /// The stage the layers' phases show now. A phase not named here, such
+    /// as a retry's, shows none, and the stage stays where it was.
+    fn reached(&self) -> Stage {
+        let phases = || {
+            self.layers
+                .values()
+                .filter(|l| l.layer)
+                .map(|l| l.phase.as_str())
+        };
+        if phases().any(|phase| PENDING.contains(&phase)) {
+            return Stage::Starting;
+        }
+        if phases().any(|phase| phase == "Downloading") {
+            return Stage::Downloading;
+        }
+        let mut fetched = phases()
+            .filter(|&phase| phase != "Already exists")
+            .peekable();
+        if fetched.peek().is_some() && fetched.all(|phase| DOWNLOADED.contains(&phase)) {
+            Stage::Unpacking
+        } else {
+            Stage::Starting
+        }
+    }
+
+    /// How far the pull got: the layers in place until the size of every
+    /// download is known, which until each one has begun would still grow;
+    /// then the megabytes; then the downloaded layers unpacked. A layer
+    /// that already existed is not unpacked.
     pub fn detail(&self) -> String {
         let layers: Vec<&Layer> = self.layers.values().filter(|l| l.layer).collect();
-        let pending = layers.iter().any(|l| PENDING.contains(&l.phase.as_str()));
-        let downloading = layers.iter().any(|l| l.phase == "Downloading");
-        if !pending && downloading {
+        if self.stage == Stage::Unpacking {
+            let fetched = layers.iter().filter(|l| l.phase != "Already exists");
+            let unpacked = fetched.clone().filter(|l| l.phase == "Pull complete");
+            return format!("unpacking {} of {}", unpacked.count(), fetched.count());
+        }
+        if self.stage == Stage::Downloading {
             let total: u64 = layers.iter().map(|l| l.total).sum();
             let done: u64 = layers
                 .iter()
                 .map(|l| {
-                    if l.phase == "Downloading" {
-                        l.current
-                    } else {
+                    if DOWNLOADED.contains(&l.phase.as_str()) {
                         l.total
+                    } else {
+                        l.current
                     }
                 })
                 .sum();
@@ -224,30 +276,100 @@ mod tests {
         shown
     }
 
-    fn megabytes(detail: &str) -> Option<(u64, u64)> {
-        let (done, total) = detail.strip_suffix(" MB")?.split_once(" of ")?;
-        Some((done.parse().ok()?, total.parse().ok()?))
+    /// A detail's kind, in the order the stages come, and its two numbers.
+    fn read(detail: &str) -> (u8, u64, u64) {
+        let (kind, counts) = if let Some(counts) = detail.strip_suffix(" layers") {
+            (0, counts)
+        } else if let Some(counts) = detail.strip_suffix(" MB") {
+            (1, counts)
+        } else if let Some(counts) = detail.strip_prefix("unpacking ") {
+            (2, counts)
+        } else {
+            panic!("unknown detail: {detail:?}");
+        };
+        let (done, all) = counts.split_once(" of ").expect(detail);
+        (
+            kind,
+            done.parse().expect(detail),
+            all.parse().expect(detail),
+        )
     }
 
     #[test]
     fn follows_a_recorded_pull() {
-        assert_eq!(details([RECORDED.as_bytes()]), ["18 of 18 layers"]);
+        assert_eq!(details([RECORDED.as_bytes()]), ["unpacking 17 of 17"]);
         let shown = details(RECORDED.split_inclusive('\n').map(str::as_bytes));
         assert_eq!(shown[..3], ["", "0 of 1 layers", "0 of 2 layers"]);
-        assert_eq!(shown.last().map(String::as_str), Some("18 of 18 layers"));
+        assert_eq!(shown.last().map(String::as_str), Some("unpacking 17 of 17"));
         // A line split across reads counts once it is whole.
         assert_eq!(details(RECORDED.as_bytes().chunks(7)), shown);
 
-        let sizes: Vec<(u64, u64)> = shown.iter().filter_map(|d| megabytes(d)).collect();
-        assert!(sizes.len() > 5, "too few sizes: {shown:?}");
-        // The megabytes in all never change once shown, and the downloaded
-        // ones only grow.
-        assert!(sizes.iter().all(|&(_, total)| total == 137), "{sizes:?}");
-        assert!(
-            sizes.windows(2).all(|pair| pair[0].0 <= pair[1].0),
-            "{sizes:?}"
+        let read: Vec<(u8, u64, u64)> = shown[1..].iter().map(|d| read(d)).collect();
+        let kinds: Vec<u8> = read.iter().map(|&(kind, ..)| kind).collect();
+        // Layers, then megabytes, then unpacking, and never back: the
+        // layers unpacked while a download went on are counted as layers.
+        assert!(kinds.windows(2).all(|pair| pair[0] <= pair[1]), "{shown:?}");
+        assert_eq!(read.iter().rfind(|r| r.0 == 0), Some(&(0, 4, 18)));
+        assert_eq!(read.iter().find(|r| r.0 == 2), Some(&(2, 13, 17)));
+        // Within a kind the total stays, the megabytes in all among them,
+        // and what is done only grows.
+        for kind in 0..=2 {
+            let same: Vec<_> = read.iter().filter(|r| r.0 == kind).collect();
+            assert!(
+                same.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+                "{shown:?}"
+            );
+            assert!(same.iter().all(|r| r.1 <= r.2), "{shown:?}");
+            if kind > 0 {
+                assert!(same.iter().all(|r| r.2 == same[0].2), "{shown:?}");
+            }
+        }
+        assert_eq!(read.iter().find(|r| r.0 == 1).map(|r| r.2), Some(137));
+    }
+
+    /// An update: most layers exist, and those that do are not unpacked.
+    /// Docker's own store reports more phases than Compose 5.5 does, and a
+    /// download that is retried is still a download.
+    #[test]
+    fn unpacks_once_the_bytes_are_in() {
+        let log = concat!(
+            "{\"id\":\"000000000001\",\"text\":\"Pulling fs layer\"}\n",
+            "{\"id\":\"000000000002\",\"text\":\"Pulling fs layer\"}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Pulling fs layer\"}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Pulling fs layer\"}\n",
+            "{\"id\":\"000000000001\",\"text\":\"Already exists\"}\n",
+            "{\"id\":\"000000000002\",\"text\":\"Already exists\"}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Downloading\",\"current\":1000000,\"total\":3000000}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Waiting\"}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Downloading\",\"current\":0,\"total\":2000000}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Verifying Checksum\"}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Download complete\"}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Extracting\",\"current\":1}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Downloading\",\"current\":1000000,\"total\":2000000}\n",
+            "{\"id\":\"000000000003\",\"text\":\"Pull complete\"}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Retrying in 5 seconds\"}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Downloading\",\"current\":1500000,\"total\":2000000}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Verifying Checksum\"}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Extracting\",\"current\":1}\n",
+            "{\"id\":\"000000000004\",\"text\":\"Pull complete\"}\n",
         );
-        assert!(sizes.iter().all(|&(done, total)| done <= total));
+        let shown = details(log.split_inclusive('\n').map(str::as_bytes));
+        assert_eq!(
+            shown,
+            [
+                "0 of 1 layers",
+                "0 of 2 layers",
+                "0 of 3 layers",
+                "0 of 4 layers",
+                "1 of 4 layers",
+                "2 of 4 layers",
+                "1 of 5 MB",
+                "3 of 5 MB",
+                "4 of 5 MB",
+                "unpacking 1 of 2",
+                "unpacking 2 of 2",
+            ]
+        );
     }
 
     #[test]
@@ -273,7 +395,7 @@ mod tests {
             "{\"id\":\"0123456789ab\",\"text\":\"Pull complete\"}\n",
         );
         let shown = details(log.split_inclusive('\n').map(str::as_bytes));
-        assert_eq!(shown, ["0 of 1 layers", "1 of 2 MB", "1 of 1 layers"]);
+        assert_eq!(shown, ["0 of 1 layers", "1 of 2 MB", "unpacking 1 of 1"]);
     }
 
     #[test]
