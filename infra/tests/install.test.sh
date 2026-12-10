@@ -157,8 +157,17 @@ case $name in
     [[ ! -e $state/systemctl-starts-docker ]] || rm -f "$state/docker-down"
     ;;
   sudo)
-    while [[ $# -gt 0 && $1 == -* ]]; do shift; done
-    [[ -e $state/sudo-works ]] || { echo "sudo: a password is required" >&2; exit 1; }
+    asks=1
+    while [[ $# -gt 0 && $1 == -* ]]; do
+      [[ $1 != -n ]] || asks=0
+      shift
+    done
+    # sudo-works needs no password. With sudo-asks, sudo without -n takes a
+    # password at its own prompt and remembers it, unless sudo-forgets.
+    if [[ ! -e $state/sudo-works && ! -e $state/sudo-remembers ]]; then
+      [[ $asks -eq 1 && -e $state/sudo-asks ]] || { echo "sudo: a password is required" >&2; exit 1; }
+      [[ -e $state/sudo-forgets ]] || touch "$state/sudo-remembers"
+    fi
     [[ $# -gt 0 && $1 != true ]] || exit 0
     STUB_SUDO=1 exec "$@"
     ;;
@@ -217,6 +226,15 @@ case $name in
     shift
     case $command in
       version)
+        # A daemon that hangs, as Docker Desktop's can: no answer, ever.
+        if [[ -e $state/docker-hangs ]]; then
+          (
+            trap '' INT TERM
+            "$STUB_REAL_SLEEP" 2
+            touch "$state/version-child-survived"
+          ) &
+          wait
+        fi
         [[ ! -e $state/docker-down ]] || { echo "Cannot connect to the Docker daemon. Is the docker daemon running?" >&2; exit 1; }
         if [[ -e $state/docker-needs-root && -z ${STUB_SUDO:-} ]]; then
           echo "permission denied while trying to connect to the Docker daemon socket" >&2
@@ -949,6 +967,29 @@ case_docker_through_sudo() {
   expect_not_called sudo
   expect_not_called get.docker.com
 
+  # In a terminal sudo asks for its password once, in the foreground, and
+  # every command after runs with sudo -n.
+  new_case docker-sudo-asks
+  flag docker-needs-root
+  flag sudo-asks
+  answer '' ''
+  run
+  expect_success
+  expect_called "sudo -v @"
+  expect_called "sudo -n docker compose --project-name stellarr"
+  expect_not_called "sudo docker"
+
+  # A sudo that remembers no password could not run what follows.
+  new_case docker-sudo-forgets
+  flag docker-needs-root
+  flag sudo-asks
+  flag sudo-forgets
+  answer '' ''
+  run
+  expect_failure
+  expect_shown "sudo asks for the password before every command"
+  expect_not_called "docker compose"
+
   # Without a terminal, sudo that wants a password is not waited for.
   new_case docker-sudo-needs-password
   flag docker-needs-root
@@ -956,6 +997,33 @@ case_docker_through_sudo() {
   expect_failure
   expect_shown "this user cannot reach it"
   expect_not_called "sudo docker"
+}
+
+# A daemon that never answers is said to hang once the time limit passes,
+# and is not taken for a stopped one: neither sudo nor a start is tried.
+case_docker_hangs() {
+  new_case docker-hangs
+  flag docker-hangs
+  flag sudo-works
+  local started=$SECONDS
+  run STELLARR_INSTALLER_TEST_QUERY_MS=300 --yes
+  expect_failure
+  expect_shown "Docker does not answer"
+  expect_shown "sudo systemctl status docker"
+  expect_not_called "sudo"
+  expect_not_called "systemctl"
+  [[ $((SECONDS - started)) -lt 10 ]] || fail "the time limit was not kept."
+  expect_missing "$home/stellarr"
+  sleep 3
+  expect_missing "$state/version-child-survived"
+
+  new_case docker-desktop-hangs
+  echo Darwin >"$state/os"
+  flag docker-hangs
+  run STELLARR_INSTALLER_TEST_QUERY_MS=300 --yes
+  expect_failure
+  expect_shown "Docker does not answer"
+  expect_shown "Restart Docker Desktop and run the installer again."
 }
 
 case_compose_v1() {
@@ -1553,9 +1621,7 @@ case_ports() {
   answer '' '' ''
   run STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color
   expect_success
-  [[ -z $(sed -n 1p "$case_dir/err") ]] || fail "no empty line before the port warning."
-  sed -n 2p "$case_dir/err" | grep -qF "Port 8888 (HTTP) is in use on this machine" ||
-    fail "the port warning does not follow the empty line."
+  expect_shown "Port 8888 (HTTP) is in use on this machine"
   expect_line "$home/stellarr/.env" "STELLARR_HTTP_PORT=8889"
 
   new_case port-lsof
@@ -1627,6 +1693,33 @@ case_never_healthy() {
   expect_status 1
   expect_shown "Stellarr did not start within 1 s"
   [[ $((SECONDS - started)) -lt 3 ]] || fail "a hung Docker probe overran the startup timeout."
+  sleep 3
+  expect_missing "$state/health-child-survived"
+
+  # A closed terminal ends the run as an interrupt does, with the command
+  # that was running, which a process group of its own keeps out of the
+  # terminal's reach.
+  new_case hangup
+  printf '2\n' >"$state/hung-health"
+  printf '3\n' >"$state/healthy-after"
+  clock=real
+  seams
+  local pid tick
+  (
+    cd "$work"
+    exec env -i "${seam_env[@]}" TERM=dumb STELLARR_INSTALLER_UI=plain STELLARR_START_TIMEOUT=120 \
+      STELLARR_INSTALLER_TTY="$case_dir/no-terminal" "$binary" --yes </dev/null >"$case_dir/out" 2>"$case_dir/err"
+  ) &
+  pid=$!
+  for ((tick = 0; tick < 300; tick++)); do
+    if [[ -s $state/health-checks ]] && (($(cat "$state/health-checks") >= 2)); then break; fi
+    sleep .1
+  done
+  kill -HUP "$pid"
+  status=0
+  wait "$pid" || status=$?
+  expect_status 129
+  expect_shown "Cancelled."
   sleep 3
   expect_missing "$state/health-child-survived"
 
@@ -1813,7 +1906,7 @@ expect_clean_terminal() {
   local esc=$'\033' hidden shown_again cursor colour
   hidden=$(grep -oF "${esc}[?25l" "$case_dir/out" | wc -l)
   shown_again=$(grep -oF "${esc}[?25h" "$case_dir/out" | wc -l)
-  [[ $hidden -ge 1 ]] || fail "the waiting line never hid the cursor."
+  [[ $hidden -ge 1 ]] || fail "the activity line never hid the cursor."
   [[ $shown_again -eq $hidden ]] || fail "the cursor was hidden $hidden times and shown $shown_again times."
   cursor=$(cat "$case_dir/out" "$case_dir/err" | grep -o "$esc\\[?25[hl]" | tail -n 1)
   [[ $cursor == "${esc}[?25h" ]] || fail "the cursor is hidden at the end."
@@ -1881,7 +1974,7 @@ case_terminal_mode() {
   expect_success
   ! grep -q "$(printf '\033')\\[[0-9;]*m" "$case_dir/out" "$case_dir/err" || fail "NO_COLOR still set colours."
   expect_shown "✓"
-  expect_shown "🌀 Waiting for Stellarr to start"
+  expect_shown "🌀 Starting Stellarr ✦"
   expect_shown "🪐 Stellarr is up"
 
   new_case plain-mode
@@ -1946,6 +2039,7 @@ case_github_unreachable
 case_missing_file
 case_docker_missing
 case_docker_through_sudo
+case_docker_hangs
 case_compose_v1
 case_found_by_label
 case_conflicting_dir

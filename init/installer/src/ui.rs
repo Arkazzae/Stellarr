@@ -1,5 +1,5 @@
 //! Everything the installer shows goes through `Ui`, so its look changes in
-//! one place. Terminal mode has glyphs, colour and a redrawn waiting line;
+//! one place. Terminal mode has glyphs, colour and a redrawn activity line;
 //! plain mode, for logs and provisioning tools, has none of them.
 
 use std::fs::{File, OpenOptions};
@@ -7,6 +7,7 @@ use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 /// The run stops with this exit status; what to say was said already.
 #[derive(Debug)]
@@ -16,11 +17,41 @@ pub struct Stop(pub i32);
 // signal handler can read it.
 pub static TERMINAL: AtomicBool = AtomicBool::new(false);
 pub static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// 0: nothing open, 1: a prompt waits for its answer, 2: the waiting line.
+/// 0: nothing open, 1: a prompt waits for its answer, 2: the activity line.
 pub static OPEN: AtomicI32 = AtomicI32::new(0);
 pub static ASK_FD: AtomicI32 = AtomicI32::new(1);
 const OPEN_PROMPT: i32 = 1;
-const OPEN_WAIT: i32 = 2;
+const OPEN_LINE: i32 = 2;
+
+/// The twinkle after an activity's label, one frame at a time.
+const TWINKLE: [&str; 6] = ["·", "⋆", "✧", "✦", "✧", "⋆"];
+/// What turns in place of 🌀 where the terminal has no UTF-8.
+const SPINNER: [&str; 4] = ["-", "\\", "|", "/"];
+const FRAME: Duration = Duration::from_millis(120);
+/// From how many seconds on the activity line counts them.
+const COUNT_FROM: u64 = 5;
+
+/// What the installer is doing now, said on one line that is redrawn in
+/// place until something else is shown.
+struct Activity {
+    label: String,
+    /// How far it got, such as how much is downloaded.
+    detail: String,
+    started: Instant,
+    /// Seconds the caller counted itself. The start counts its checks this
+    /// way, which is what the tests' clock, standing still, shows.
+    counted: u64,
+    /// Plain mode's line every 30 seconds starts with this.
+    plain: String,
+    next_plain: u64,
+    /// Whether plain mode was told of the waiting for the start.
+    waiting: bool,
+    /// Whether it follows an answer, set off from it by an empty line, which
+    /// stays when the line is erased: what comes next needs no other.
+    after_answer: bool,
+    /// The line as it was drawn last, so it is drawn only when it changes.
+    drawn: String,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Fd {
@@ -67,8 +98,13 @@ pub struct Ui {
     g_prompt: &'static str,
     g_bullet: &'static str,
     answered: bool,
+    /// Whether the activity line moves on its own. Only a real terminal
+    /// shows that; a captured screen is drawn once per change, so it reads
+    /// the same on every run.
+    pub animate: bool,
     frame: usize,
-    wait_next: u64,
+    frame_at: Instant,
+    activity: Option<Activity>,
     /// Where questions go when the output itself goes to a log.
     ask: Option<File>,
     /// Where answers come from, when the installer may ask.
@@ -110,8 +146,10 @@ impl Ui {
             g_prompt: ">",
             g_bullet: "-",
             answered: false,
+            animate: terminal && io::stdout().is_terminal(),
             frame: 0,
-            wait_next: 0,
+            frame_at: Instant::now(),
+            activity: None,
             ask: None,
             answers: None,
             answers_from_terminal: false,
@@ -197,9 +235,10 @@ impl Ui {
     }
 
     pub fn section(&mut self, title: &str) {
-        self.settle();
+        let blank_above = self.settle();
         if self.terminal {
-            emit(Fd::Out, &format!("\n  {}{title}{}\n", self.b, self.r));
+            let gap = if blank_above { "" } else { "\n" };
+            emit(Fd::Out, &format!("{gap}  {}{title}{}\n", self.b, self.r));
         } else {
             emit(Fd::Out, &format!("==> {title}\n"));
         }
@@ -339,10 +378,11 @@ impl Ui {
     }
 
     pub fn question<S: AsRef<str>>(&mut self, title: &str, lines: &[S]) {
-        self.settle();
+        let blank_above = self.settle();
         let mut out = String::new();
         if self.terminal {
-            out.push_str(&format!("\n  {}{title}{}\n", self.b, self.r));
+            let gap = if blank_above { "" } else { "\n" };
+            out.push_str(&format!("{gap}  {}{title}{}\n", self.b, self.r));
             for line in lines {
                 out.push_str(&format!("  {}{}{}\n", self.d, line.as_ref(), self.r));
             }
@@ -433,54 +473,163 @@ impl Ui {
         }
     }
 
-    /// The line shown while Stellarr starts. A terminal redraws it on every
-    /// check; a log gets it once and then every 30 seconds.
-    pub fn wait(&mut self, elapsed: u64, limit: u64) {
-        if self.terminal {
-            if !CURSOR_HIDDEN.swap(true, Ordering::Relaxed) {
-                emit(Fd::Out, "\x1b[?25l");
-            }
-            let frame = if self.utf8 {
-                "🌀"
-            } else {
-                let frames = ["-", "\\", "|", "/"];
-                let frame = frames[self.frame % frames.len()];
-                self.frame += 1;
-                frame
-            };
-            emit(
-                Fd::Out,
-                &format!(
-                    "\r{}   {}{frame}{} Waiting for Stellarr to start, {elapsed} s",
-                    self.clear, self.accent, self.r
-                ),
-            );
-            OPEN.store(OPEN_WAIT, Ordering::Relaxed);
-        } else if elapsed >= self.wait_next {
-            if self.wait_next == 0 {
-                emit(
-                    Fd::Out,
-                    &format!("Waiting for Stellarr to start, for up to {limit} s\n"),
-                );
-            } else {
-                emit(Fd::Out, &format!("Still waiting, {elapsed} s\n"));
-            }
-            self.wait_next = elapsed + 30;
+    /// Says what the installer does now, on the activity line, until
+    /// anything else is shown; an activity of the same label carries on.
+    /// Plain mode says nothing unless it runs long, as tick tells.
+    pub fn activity(&mut self, label: &str) {
+        if self.activity.as_ref().is_some_and(|a| a.label == label) {
+            return;
         }
+        let after_answer = match &self.activity {
+            Some(activity) => activity.after_answer,
+            None => {
+                // After an answer the line is set off from it, as a result
+                // line would be.
+                let after_answer = self.terminal && self.answered;
+                self.settle();
+                if after_answer {
+                    emit(Fd::Out, "\n");
+                }
+                after_answer
+            }
+        };
+        self.activity = Some(Activity {
+            label: label.to_string(),
+            detail: String::new(),
+            started: Instant::now(),
+            counted: 0,
+            plain: label.to_string(),
+            next_plain: 30,
+            waiting: false,
+            after_answer,
+            drawn: String::new(),
+        });
+        self.draw();
     }
 
-    /// Ends a waiting line or an unanswered prompt before anything else is
-    /// shown.
-    pub fn settle(&mut self) {
-        match OPEN.swap(0, Ordering::Relaxed) {
-            OPEN_WAIT => emit(Fd::Out, &format!("\r{}", self.clear)),
-            OPEN_PROMPT => self.emit_ask("\n"),
-            _ => {}
+    /// Moves the activity on: in a terminal the next frame and the seconds,
+    /// in a log a line every 30 seconds. The caller ticks while it waits for
+    /// a command or an answer from the network.
+    pub fn tick(&mut self) {
+        let Some(activity) = &mut self.activity else {
+            return;
+        };
+        if !self.terminal {
+            let secs = activity.started.elapsed().as_secs().max(activity.counted);
+            if secs >= activity.next_plain {
+                emit(Fd::Out, &format!("{}, {secs} s\n", activity.plain));
+                activity.next_plain = secs + 30;
+            }
+            return;
         }
+        if self.animate && self.frame_at.elapsed() >= FRAME {
+            self.frame += 1;
+            self.frame_at = Instant::now();
+        }
+        self.draw();
+    }
+
+    /// The waiting for Stellarr to start, which the caller counts in
+    /// seconds. A log is told once when it begins, with its limit, and then
+    /// every 30 seconds.
+    pub fn wait(&mut self, secs: u64, limit: u64) {
+        let Some(activity) = &mut self.activity else {
+            return;
+        };
+        activity.counted = activity.counted.max(secs);
+        if !self.terminal && !activity.waiting {
+            emit(
+                Fd::Out,
+                &format!("Waiting for Stellarr to start, for up to {limit} s\n"),
+            );
+            activity.waiting = true;
+            activity.plain = "Still waiting".to_string();
+            activity.next_plain = activity.counted + 30;
+        }
+        self.tick();
+    }
+
+    /// Draws the activity line when it differs from what is on the screen.
+    /// Only a terminal that animates counts the seconds itself; elsewhere
+    /// they are what the caller counted, so the line changes only when the
+    /// caller changes it.
+    fn draw(&mut self) {
+        if !self.terminal {
+            return;
+        }
+        let Some(activity) = &mut self.activity else {
+            return;
+        };
+        let secs = if self.animate {
+            activity.started.elapsed().as_secs().max(activity.counted)
+        } else {
+            activity.counted
+        };
+        let mut after = Vec::new();
+        if !activity.detail.is_empty() {
+            after.push(activity.detail.clone());
+        }
+        if secs >= COUNT_FROM {
+            after.push(format!("{secs} s"));
+        }
+        let (a, r) = (self.accent, self.r);
+        let line = if self.utf8 {
+            let twinkle = if self.animate {
+                TWINKLE[self.frame % TWINKLE.len()]
+            } else {
+                "✦"
+            };
+            let mut line = format!("   🌀 {} {a}{twinkle}{r}", activity.label);
+            if !after.is_empty() {
+                line.push(' ');
+                line.push_str(&after.join(" · "));
+            }
+            line
+        } else {
+            let turn = if self.animate {
+                SPINNER[self.frame % SPINNER.len()]
+            } else {
+                SPINNER[0]
+            };
+            let mut line = format!("   {a}{turn}{r} {}", activity.label);
+            for part in after {
+                line.push_str(", ");
+                line.push_str(&part);
+            }
+            line
+        };
+        if line == activity.drawn {
+            return;
+        }
+        if !CURSOR_HIDDEN.swap(true, Ordering::Relaxed) {
+            emit(Fd::Out, "\x1b[?25l");
+        }
+        emit(Fd::Out, &format!("\r{}{line}", self.clear));
+        activity.drawn = line;
+        OPEN.store(OPEN_LINE, Ordering::Relaxed);
+    }
+
+    /// Ends the activity line or an unanswered prompt before anything else
+    /// is shown. True when an empty line is right above, as one that set
+    /// the activity off from an answer stays when the line is erased.
+    pub fn settle(&mut self) -> bool {
+        let blank_above = match OPEN.swap(0, Ordering::Relaxed) {
+            OPEN_LINE => {
+                emit(Fd::Out, &format!("\r{}", self.clear));
+                self.activity.as_ref().is_some_and(|a| a.after_answer)
+            }
+            OPEN_PROMPT => {
+                self.emit_ask("\n");
+                false
+            }
+            _ => false,
+        };
+        self.activity = None;
         self.answered = false;
         if CURSOR_HIDDEN.swap(false, Ordering::Relaxed) {
             emit(Fd::Out, "\x1b[?25h");
         }
+        blank_above
     }
 }
 
