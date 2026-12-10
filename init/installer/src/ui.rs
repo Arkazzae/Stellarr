@@ -507,6 +507,17 @@ impl Ui {
         self.draw();
     }
 
+    /// Says how far the activity got, such as how much is downloaded; an
+    /// empty detail says nothing.
+    pub fn detail(&mut self, detail: &str) {
+        if let Some(activity) = &mut self.activity
+            && activity.detail != detail
+        {
+            activity.detail = detail.to_string();
+            self.draw();
+        }
+    }
+
     /// Moves the activity on: in a terminal the next frame and the seconds,
     /// in a log a line every 30 seconds. The caller ticks while it waits for
     /// a command or an answer from the network.

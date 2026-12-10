@@ -21,6 +21,7 @@ use crate::envfile;
 use crate::http::Http;
 use crate::install_plan::{self, InstallPlan};
 use crate::ports::{Listeners, Tool};
+use crate::pull;
 use crate::sys;
 use crate::ui::{Fd, Stop, Ui};
 
@@ -148,6 +149,9 @@ pub struct Run {
     compose_plugin: bool,
     docker_version: String,
     compose_version: String,
+    /// Whether Compose reports a pull's progress as JSON, which it does
+    /// from 2.29.0 on.
+    compose_json: bool,
     script_checkout: Option<PathBuf>,
     container: Container,
     install_dir: PathBuf,
@@ -293,6 +297,7 @@ impl Run {
             compose_plugin: true,
             docker_version: String::new(),
             compose_version: String::new(),
+            compose_json: false,
             script_checkout: None,
             container: Container::default(),
             install_dir: PathBuf::new(),
@@ -1047,6 +1052,7 @@ impl Run {
                 ],
             ));
         }
+        self.compose_json = major > 2 || minor >= 29;
         self.compose_version = version;
         Ok(())
     }
@@ -2278,32 +2284,49 @@ impl Run {
 
     // ---- Starting ----
 
+    /// Pulls Stellarr's image. In a terminal the activity line shows how far
+    /// the pull got, from Compose's progress in JSON; the result line shows
+    /// only when the pull changed the image.
     fn pull_image(&mut self, config_dir: &Path) -> Step {
-        let mut args = vec!["pull"];
-        if !self.ui.terminal {
-            args.push("--quiet");
-        }
-        args.extend(["--policy", "always", "stellarr"]);
-        let command = self.compose_at(config_dir, &args);
-        let (ok, log) = if self.ui.terminal {
-            self.sudo_ready(&command)?;
-            self.ui.settle();
-            (sys::shown(command), Vec::new())
-        } else {
-            self.logged(command)?
-        };
         let image = self.target_image.clone();
-        let inspect = self.docker(["image", "inspect", &image]);
-        if ok && self.query_ok(inspect)? {
-            self.ui.ok(&format!("Pulled {image}"), NONE);
+        self.ui
+            .activity(&format!("Downloading Stellarr {}", self.target_version));
+        let before = self.image_id(&image)?;
+        let mut pulled = None;
+        if self.ui.terminal && self.compose_json {
+            let args = [
+                "--progress",
+                "json",
+                "pull",
+                "--policy",
+                "always",
+                "stellarr",
+            ];
+            let command = self.compose_at(config_dir, &args);
+            let (ok, log, events) = self.pull_watched(command)?;
+            // A Compose that does not know the format stops before the pull,
+            // with no event; the quiet pull below stands in.
+            if ok || events {
+                pulled = Some((ok, pull::errors(&log)));
+            }
+        }
+        let (ok, log) = match pulled {
+            Some(pulled) => pulled,
+            None => {
+                let args = ["pull", "--quiet", "--policy", "always", "stellarr"];
+                let command = self.compose_at(config_dir, &args);
+                self.logged(command)?
+            }
+        };
+        if ok && let Some(after) = self.image_id(&image)? {
+            if before.as_ref() != Some(&after) {
+                let downloaded = format!("Downloaded Stellarr {}", self.target_version);
+                self.ui.ok(&downloaded, NONE);
+            }
             return Ok(());
         }
         self.ui.fail(&format!("Could not pull {image}"), NONE);
-        if self.ui.terminal {
-            self.ui.text(Fd::Err, &["", "Docker's message is above."]);
-        } else {
-            self.ui.block(Fd::Err, &log);
-        }
+        self.ui.block(Fd::Err, &log);
         let check = format!(
             "Check that this machine reaches ghcr.io and that {} is a release:",
             self.target_version
@@ -2317,6 +2340,36 @@ impl Run {
             ],
         );
         Err(Stop(1))
+    }
+
+    /// The pull, with Compose's events read as they come and turned into the
+    /// activity line's detail; whether it succeeded, its log, and whether
+    /// any line of it was an event.
+    fn pull_watched(&mut self, command: Command) -> Step<(bool, Vec<u8>, bool)> {
+        self.sudo_ready(&command)?;
+        let mut progress = pull::Progress::default();
+        let mut offset = 0;
+        let ui = &mut self.ui;
+        let (ok, log) = sys::logged(command, None, &mut |log| {
+            progress.feed(&sys::read_new(log, &mut offset));
+            ui.detail(&progress.detail());
+            ui.tick();
+        });
+        // A short pull can end before it is looked at.
+        let read = usize::try_from(offset).unwrap_or(usize::MAX);
+        progress.feed(log.get(read..).unwrap_or_default());
+        self.ui.detail(&progress.detail());
+        Ok((ok, log, progress.events))
+    }
+
+    /// The ID of an image Docker has, which a pull that brings nothing new
+    /// leaves as it was.
+    fn image_id(&mut self, image: &str) -> Step<Option<String>> {
+        let inspect = self.docker(["image", "inspect", image, "--format", "{{.Id}}"]);
+        let id = self.query(inspect)?;
+        Ok(id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty()))
     }
 
     /// Waits until stellarr-init reports every service ready, checking once a

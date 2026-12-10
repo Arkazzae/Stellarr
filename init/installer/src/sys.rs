@@ -4,7 +4,7 @@
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
@@ -218,6 +218,21 @@ pub fn logged(
         Ok::<_, io::Error>((status.success(), read_log(log)?))
     })();
     result.unwrap_or_else(|error| (false, error.to_string().into_bytes()))
+}
+
+/// What a log holds past `offset`, read without moving the position the
+/// command writes at, which it shares; `offset` moves past what was read.
+pub fn read_new(log: &File, offset: &mut u64) -> Vec<u8> {
+    let mut new = Vec::new();
+    let mut buffer = [0u8; 16 * 1024];
+    while let Ok(read) = log.read_at(&mut buffer, *offset) {
+        if read == 0 {
+            break;
+        }
+        new.extend_from_slice(&buffer[..read]);
+        *offset += read as u64;
+    }
+    new
 }
 
 /// A number no other name of this run has had.
