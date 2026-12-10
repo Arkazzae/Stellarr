@@ -1670,6 +1670,7 @@ case_ports() {
   expect_success
   expect_shown "Port 8888 is in use. Which port should HTTP use?"
   expect_line "$home/stellarr/.env" "STELLARR_HTTP_PORT=8889"
+  expect_single_gaps
 
   new_case port-lsof
   rm "$bin/ss"
@@ -1959,6 +1960,18 @@ expect_clean_terminal() {
   [[ $colour == "${esc}[0m" ]] || fail "a colour is left on at the end."
 }
 
+# The lines the output leaves on a terminal: each as its last carriage
+# return left it, without escape sequences.
+screen() {
+  local esc=$'\033' cr=$'\r'
+  LC_ALL=C sed -e "s/.*$cr//" -e "s/$esc\\[[0-9;?]*[A-Za-z]//g" "$case_dir/out"
+}
+
+expect_single_gaps() {
+  screen | awk 'NR > 1 && prev == "" && $0 == "" { found = 1 } { prev = $0 } END { exit found }' ||
+    fail "the screen shows two empty lines in a row."
+}
+
 case_terminal_mode() {
   local ui=(STELLARR_INSTALLER_UI=terminal LANG=C.UTF-8 TERM=xterm-256color)
   new_case terminal-success
@@ -1967,6 +1980,17 @@ case_terminal_mode() {
   expect_success
   expect_shown "Stellarr 1.4.0 is running"
   expect_clean_terminal
+  expect_single_gaps
+
+  # The empty line that sets an activity off from the last answer stays
+  # when the activity ends, and the text after it adds no second one.
+  new_case terminal-no-start
+  answer '' '' ''
+  run "${ui[@]}" --no-start --dir "$case_dir/inst"
+  expect_success
+  expect_shown "Nothing was started, as asked."
+  expect_clean_terminal
+  expect_single_gaps
 
   new_case terminal-failure
   flag never-healthy
