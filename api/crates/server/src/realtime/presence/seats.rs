@@ -507,7 +507,7 @@ impl PresenceTracker {
     ) -> bool {
         let mut state = self.state();
         if state.user_by_connection.get(connection) != Some(&user)
-            || voice.is_some_and(|id| !state.seats.get(connection).is_some_and(|s| s.channel == id))
+            || voice.is_some_and(|id| state.seats.get(connection).is_none_or(|s| s.channel != id))
         {
             return false;
         }
