@@ -82,7 +82,7 @@ Per-file ceilings: images `10 MiB` (`+1 MiB` preview), audio `25 MiB`, general f
 Outgoing mail (password resets, email 2FA codes, email-change confirmations, security alerts, and opt-in activity notifications) uses either SMTP (**Cockpit → Settings**) or Resend (**Cockpit → Integrations**).
 
 > [!NOTE]
-> Secrets stored in Cockpit or via `stellarr secrets set` (`mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `cloudflare.r2.*`) are sealed with AES-256-GCM under `/data/stellarr/keys/master.key` and override `.env`. Clearing a stored secret restores the `.env` fallback.
+> Secrets stored in Cockpit or via `stellarr secrets set` (`mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `gifs.custom.api-key`, `cloudflare.r2.*`) are sealed with AES-256-GCM under `/data/stellarr/keys/master.key` and override `.env`. Clearing a stored secret restores the `.env` fallback. The two GIF keys (`giphy.api-key`, `gifs.custom.api-key`) have no variable: they are set in Cockpit or with `stellarr secrets set` only, and clearing one leaves it unset. See [GIF providers](../admin/gif-providers.md).
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -170,7 +170,6 @@ Production containers run a full `.zip` backup every 24 hours by default. Schedu
 | `STELLARR_TIME_ZONE` | IANA time zone | `UTC` | **Seed** for instance time zone in Cockpit (e.g. `Europe/Warsaw`). |
 | `STELLARR_DESKTOP_MINIMUM_VERSION` | semver | `0.1.0` | **Seed** for minimum allowed desktop client version (`X-Stellarr-Client: desktop-linux`). |
 | `STELLARR_DESKTOP_RECOMMENDED_VERSION` | semver | `0.1.3` | **Seed** for recommended desktop client version in discovery metadata. |
-| `STELLARR_GIPHY_API_KEY` | string | empty | Fallback GIPHY API key when none is saved in **Cockpit → Integrations**. |
 
 ## Container resource limits
 

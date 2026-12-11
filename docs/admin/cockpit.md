@@ -27,14 +27,16 @@ The **Integrations** page holds the instance-wide switch for [incoming webhooks]
 | **Activities** | `/cockpit/activities` | Install static multiplayer activities from GitHub repository/release URLs, review permissions and external hosts, enable/disable/update/uninstall entries, see when each was installed and last updated, and issue dev preview pairing codes ([Activity SDK](../sdk/getting-started.md)). The server checks each installation's repository for a newer stable release every 12 hours (an hour after a failed check) and stops a round at GitHub's request limit; **Check for updates** checks them all at once. |
 | **Bots** | `/cockpit/bots` | Admit [bots](bots.md) from a manifest file after reviewing it, record who runs each, hand the operator the credential (shown once), approve updates with their differences, change the operator, replace the credential, enable, disable and remove entries, see whether each is paired, online and answering, and set how many days a superseded revision keeps working. |
 | **Backups** | `/cockpit/backups` | On-demand `.db` snapshots and full `.zip` archives, SHA-256 verification, archive downloads, and [automated backup schedules](backups.md). |
-| **Integrations** | `/cockpit/integrations` | Resend email API, GIPHY toggle and key validation, Web Push VAPID status, per-provider OIDC invite sign-up toggles, the [incoming webhooks](webhooks.md) switch, and [Cloudflare R2](cloudflare-r2.md) (`s3` or `worker`) with connection tests. |
+| **Integrations** | `/cockpit/integrations` | Resend email API, the [GIF provider](gif-providers.md) (GIPHY or a custom provider) with its key, connection test and switch, Web Push VAPID status, per-provider OIDC invite sign-up toggles, the [incoming webhooks](webhooks.md) switch, and [Cloudflare R2](cloudflare-r2.md) (`s3` or `worker`) with connection tests. |
 | **Settings** | `/cockpit/settings` | Instance name, time zone, file storage quota, retention windows (`backups-days`, `logs-days`, `orphans-days`) and hourly cleanup, SMTP server, [MFA policy](account-security.md#instance-mfa-policy-operators), desktop client version floors, and Cockpit UI locale (`en`, `pl` or `de`). |
 
 ## Sealed secrets and log redaction
 
 ### Secrets
 
-Secrets saved in Cockpit (`mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `cloudflare.r2.access-key`, `cloudflare.r2.secret-key`, and `cloudflare.r2.worker-token`) are encrypted at rest with AES-256-GCM under keys derived from `/data/stellarr/keys/master.key`. Stored secrets override `.env` immediately without a restart and are never sent back to browsers; clearing a secret restores its `.env` fallback.
+Secrets saved in Cockpit (`mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `gifs.custom.api-key`, `cloudflare.r2.access-key`, `cloudflare.r2.secret-key`, and `cloudflare.r2.worker-token`) are encrypted at rest with AES-256-GCM under keys derived from `/data/stellarr/keys/master.key`. Stored secrets override `.env` immediately without a restart and are never sent back to browsers; clearing a secret restores its `.env` fallback.
+
+The two GIF keys, `giphy.api-key` and `gifs.custom.api-key`, have no `.env` fallback: they are set in Cockpit or with [`stellarr secrets set`](cli.md#secrets) only, and clearing one leaves it unset. A GIPHY key is handed to members' browsers, so it is not secret from them; a custom provider's key never leaves the server. See [GIF providers](gif-providers.md).
 
 ### Log ring-buffer filtering
 

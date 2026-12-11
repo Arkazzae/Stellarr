@@ -66,7 +66,7 @@ export interface FrameParts {
   /** Every device the activity has open, pending ones included, each needing a stop in sight. */
   devices: readonly DeviceKind[];
   stopDevice: (kind: DeviceKind) => void;
-  /** GIPHY's mark once the activity has used GIFs from it, drawn by the app since the frame cannot be trusted to; null before. */
+  /** GIPHY's mark once the activity has used GIFs from GIPHY, drawn by the app since the frame cannot be trusted to; null otherwise. */
   attribution: ReactNode;
   players: readonly FramePlayer[];
 }
@@ -162,7 +162,8 @@ export function ActivityFrame({ src, title, permissions, embedHosts, muted = fal
     const { origin, nonce } = target;
     // Local installations serve frame assets below the launch-specific directory.
     const portraitBase = nonce ? target.src : origin + "/";
-    // This page asks GIPHY for the frame, which never reaches it.
+    // This page asks the instance's GIF provider for the frame, which never reaches it.
+    // Only GIPHY's answers owe its mark: `onUse` is not called for a custom provider.
     const gifs = permissions.includes("media.gifs")
       ? createActivityGifs({ locale: () => language.current, onUse: () => setGifsUsedBy(target.src) }) : undefined;
     // The release's files, which this page keeps and hands to the frame.

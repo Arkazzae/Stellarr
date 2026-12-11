@@ -274,7 +274,7 @@ describe("toParts — GIPHY", () => {
       }),
     );
 
-    expect(parts).toEqual([{ kind: "giphy", id: "AbCd1234", pageUrl }]);
+    expect(parts).toEqual([{ kind: "gif", provider: "giphy", id: "AbCd1234", pageUrl }]);
   });
 
   it("still lists the message's attachments after the GIF", () => {
@@ -282,7 +282,7 @@ describe("toParts — GIPHY", () => {
       message({ content: pageUrl, attachments: [attachment({ name: "a.zip" })] }),
     );
 
-    expect(kinds(parts)).toEqual(["giphy", "file"]);
+    expect(kinds(parts)).toEqual(["gif", "file"]);
   });
 
   it("treats a GIPHY link inside a sentence as an ordinary link", () => {
@@ -360,6 +360,6 @@ describe("isJumbo", () => {
     expect(isJumbo([])).toBe(false);
     expect(isJumbo([...text("🎉"), ...text("🎉")])).toBe(false);
     expect(isJumbo([{ kind: "code", lang: "", tokens: [] }])).toBe(false);
-    expect(isJumbo([{ kind: "giphy", id: "x", pageUrl: "https://giphy.com/gifs/x" }])).toBe(false);
+    expect(isJumbo([{ kind: "gif", provider: "giphy", id: "x", pageUrl: "https://giphy.com/gifs/x" }])).toBe(false);
   });
 });

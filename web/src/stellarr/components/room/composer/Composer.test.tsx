@@ -553,7 +553,7 @@ describe("Composer GIF browser", () => {
     };
     // Stellarr's API says GIFs are on; every other request is GIPHY's.
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const body = String(input) === "/api/config/giphy" ? { enabled: true, apiKey: "test-key" } : response;
+      const body = String(input) === "/api/config/gifs" ? { provider: "giphy", giphy: { apiKey: "test-key" } } : response;
       return { ok: true, status: 200, json: async () => body } as Response;
     });
 

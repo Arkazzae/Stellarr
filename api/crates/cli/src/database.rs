@@ -129,6 +129,10 @@ const REQUIRED: &[(&str, &[&str])] = &[
         &["Id", "UserId", "Kind", "Detail", "CreatedAt"],
     ),
     (
+        "GifProviders",
+        &["ServerId", "Kind", "Address", "Manifest", "UpdatedAt"],
+    ),
+    (
         "OperationsSettings",
         &[
             "ServerId",

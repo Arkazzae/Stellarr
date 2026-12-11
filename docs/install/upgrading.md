@@ -5,6 +5,24 @@ Upgrading swaps the stateless container image while keeping all state in the `st
 > [!CAUTION]
 > Never pass `-v` (`docker compose down -v`) when stopping or recreating an instance—it deletes `stellarr_stellarr_data` along with all accounts, messages, files, keys, and secrets.
 
+## Before you upgrade
+
+Read these notes before you start a release that includes them.
+
+### The GIPHY key is no longer read from `.env`
+
+`STELLARR_GIPHY_API_KEY` is no longer read. The GIPHY key now lives only in Stellarr's sealed secrets, like the key of a [custom GIF provider](../admin/gif-providers.md).
+
+- **A key already saved in Cockpit** keeps working. Nothing to do.
+- **A key that was only in `.env`** stops working after the upgrade, and GIFs from GIPHY stop until you enter it once in **Cockpit → Integrations → GIFs**, or with the CLI:
+
+  ```bash
+  printf '%s\n' "$GIPHY_KEY" |
+    docker compose exec -T stellarr stellarr secrets set giphy.api-key --stdin --yes
+  ```
+
+- **The old line in `.env`** is harmless and can be deleted.
+
 ## 1. Back up `/data/stellarr`
 
 Archive the volume while the container is stopped so SQLite (`db/stellarr.db`) and its WAL files are cleanly checkpointed:

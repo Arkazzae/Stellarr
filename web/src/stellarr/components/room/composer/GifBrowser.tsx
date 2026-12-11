@@ -1,15 +1,12 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 
 import { useLayer } from "@stellarr/ui/behavior";
 import { Icon } from "@stellarr/icons";
+import { useGifConfig } from "@/hooks/useGifConfig";
 import type { SupportedLocale } from "@/i18n";
-import {
-  fetchGiphyPage,
-  GIPHY_REFERRER_POLICY,
-  resolveGiphyApiKey,
-  trackGiphyAction,
-  type GiphyGif,
-} from "@/lib/giphy/giphy";
+import type { CustomGifProvider } from "@/lib/gifs/config";
+import { GIPHY_REFERRER_POLICY } from "@/lib/gifs/giphy/giphy";
+import { pickerProvider, type GifProvider, type PickerGif } from "@/lib/gifs/provider";
 import { useLanguage } from "@/state/LanguageProvider";
 
 const PAGE_SIZE = 24;
@@ -34,10 +31,10 @@ export const GIPHY_MARK =
  * Nothing loads while the panel is closed. Every new search bumps `run`, so a
  * response (or a "show more") that belongs to an earlier search is dropped
  * instead of overwriting the current one. A search is made in the interface's
- * language.
+ * language, of the provider in effect.
  */
-function useGifResults(locale: SupportedLocale, query: string, active: boolean) {
-  const [items, setItems] = useState<GiphyGif[]>([]);
+function useGifResults(provider: GifProvider, locale: SupportedLocale, query: string, active: boolean) {
+  const [items, setItems] = useState<PickerGif[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -55,20 +52,12 @@ function useGifResults(locale: SupportedLocale, query: string, active: boolean) 
         // A "show more" still in flight belongs to the search being replaced.
         setLoadingMore(false);
         setFailed(false);
-        resolveGiphyApiKey()
-          .then((key) =>
-            fetchGiphyPage({
-              apiKey: key,
-              locale,
-              query,
-              limit: PAGE_SIZE,
-              signal: controller.signal,
-            }),
-          )
+        provider
+          .search({ locale, query, limit: PAGE_SIZE, signal: controller.signal })
           .then((page) => {
             if (current !== run.current) return;
             setItems(page.items);
-            setTotal(page.totalCount);
+            setTotal(page.total);
           })
           .catch(() => {
             if (controller.signal.aborted || current !== run.current) return;
@@ -85,7 +74,7 @@ function useGifResults(locale: SupportedLocale, query: string, active: boolean) 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [locale, active, query, attempt]);
+  }, [provider, locale, active, query, attempt]);
 
   const loadMore = async () => {
     if (loadingMore || items.length >= total) return;
@@ -93,20 +82,13 @@ function useGifResults(locale: SupportedLocale, query: string, active: boolean) 
     setLoadingMore(true);
     setFailed(false);
     try {
-      const key = await resolveGiphyApiKey();
-      const page = await fetchGiphyPage({
-        apiKey: key,
-        locale,
-        query,
-        offset: items.length,
-        limit: PAGE_SIZE,
-      });
+      const page = await provider.search({ locale, query, offset: items.length, limit: PAGE_SIZE });
       if (current !== run.current) return;
       setItems((shown) => {
         const known = new Set(shown.map((gif) => gif.id));
         return [...shown, ...page.items.filter((gif) => !known.has(gif.id))];
       });
-      setTotal(page.totalCount);
+      setTotal(page.total);
     } catch {
       if (current === run.current) setFailed(true);
     } finally {
@@ -179,11 +161,15 @@ export interface GifBrowserProps {
  */
 export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
   const { t, locale } = useLanguage();
+  const config = useGifConfig();
+  const provider = useMemo(() => pickerProvider(config), [config]);
+  // The provider's own name where the panel names the source; GIPHY's mark otherwise.
+  const custom = config?.provider === "custom" ? config.custom : null;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [sendFailed, setSendFailed] = useState(false);
-  const results = useGifResults(locale, query, open);
+  const results = useGifResults(provider, locale, query, open);
 
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -232,14 +218,14 @@ export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
     },
   });
 
-  const send = async (gif: GiphyGif) => {
+  const send = async (gif: PickerGif) => {
     if (sendingId !== null) return;
     setSendingId(gif.id);
     setSendFailed(false);
-    void trackGiphyAction(gif.analytics.onclick);
+    provider.report(gif, "click");
     try {
       await onSelect(gif.pageUrl);
-      void trackGiphyAction(gif.analytics.onsent);
+      provider.report(gif, "send");
       close();
     } catch {
       setSendFailed(true);
@@ -248,10 +234,10 @@ export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
     }
   };
 
-  const markViewed = (gif: GiphyGif) => {
+  const markViewed = (gif: PickerGif) => {
     if (viewed.current.has(gif.id)) return;
     viewed.current.add(gif.id);
-    void trackGiphyAction(gif.analytics.onload);
+    provider.report(gif, "view");
   };
 
   const { items, loading, loadingMore, failed } = results;
@@ -292,14 +278,14 @@ export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
       >
         <div className="gif-search-row">
           <label className="gif-search">
-            <span className="sr-only">{t("gif.search")}</span>
+            <span className="sr-only">{custom === null ? t("gif.search") : t("gif.searchIn", { name: custom.name })}</span>
             <Icon name="search" size={16} />
             <input
               ref={searchRef}
               type="search"
               value={query}
               maxLength={GIF_QUERY_MAX_LENGTH}
-              placeholder={t("gif.searchPlaceholder")}
+              placeholder={custom === null ? t("gif.searchPlaceholder") : t("gif.searchIn", { name: custom.name })}
               disabled={busy}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -348,7 +334,9 @@ export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
                     type="button"
                     className="gif-tile"
                     key={gif.id}
-                    aria-label={t("gif.send", { alt: gif.alt ?? t("gif.untitled") })}
+                    aria-label={t("gif.send", {
+                      alt: gif.alt ?? (custom === null ? t("gif.untitled") : t("gif.untitledFrom", { name: custom.name })),
+                    })}
                     disabled={busy}
                     onClick={() => void send(gif)}
                   >
@@ -404,15 +392,35 @@ export function GifBrowser({ onSelect, ref }: GifBrowserProps) {
             {t("gif.sendFailed")}
           </p>
         )}
-        <a
-          className="giphy-attribution"
-          href="https://giphy.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src={GIPHY_MARK} alt={t("gif.poweredBy")} width={100} height={21} />
-        </a>
+        {custom === null ? (
+          <a
+            className="giphy-attribution"
+            href="https://giphy.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <img src={GIPHY_MARK} alt={t("gif.poweredBy")} width={100} height={21} />
+          </a>
+        ) : (
+          <CustomAttribution provider={custom} />
+        )}
       </div>
     </>
   );
+}
+
+/**
+ * The credit a custom provider asked for, a link when it gave an address;
+ * its name when it asked for none.
+ */
+function CustomAttribution({ provider }: { provider: CustomGifProvider }) {
+  const { attribution, name } = provider;
+  if (attribution?.url !== undefined) {
+    return (
+      <a className="gif-attribution" href={attribution.url} target="_blank" rel="noopener noreferrer">
+        {attribution.text}
+      </a>
+    );
+  }
+  return <p className="gif-attribution">{attribution?.text ?? name}</p>;
 }

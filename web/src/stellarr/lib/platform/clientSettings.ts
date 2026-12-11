@@ -6,7 +6,7 @@ import {
   type InterfaceLocale,
   type LanguageSettings,
 } from "@/i18n";
-import { GIPHY_DEFAULT_ENABLED } from "@/lib/giphy/giphyChoice";
+import { GIPHY_DEFAULT_ENABLED } from "@/lib/gifs/giphy/giphyChoice";
 import {
   DEFAULT_KEYBINDINGS,
   KEYBIND_STORAGE_VERSION,

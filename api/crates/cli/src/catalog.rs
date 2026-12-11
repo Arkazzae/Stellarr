@@ -2,6 +2,7 @@
 //! operator's panel edits too, and the startup ones that only the environment
 //! can change.
 
+use stellarr_api::gifs::provider::{self, Chosen};
 use stellarr_api::instance::operations::{
     InstanceServer, Loaded, Settings, Update, is_known_requirement,
 };
@@ -60,9 +61,13 @@ pub struct State {
     pub server: InstanceServer,
     pub loaded: Loaded,
     pub secrets: ResolvedSecrets,
+    /// The GIF provider the operator chose, if any.
+    pub gif_provider: Option<Chosen>,
 }
 
-type Read = fn(&Settings, &InstanceServer, &ResolvedSecrets) -> Value;
+/// A setting as it stands: the row (which `config set` has just changed), the
+/// instance server, and the rest of what the effective value depends on.
+type Read = fn(&Settings, &InstanceServer, &State) -> Value;
 type Apply = fn(&mut Update, &str) -> CliOutcome<()>;
 
 /// A setting the panel and the command line both store in the database. The
@@ -103,11 +108,17 @@ pub fn mail_transport(settings: &Settings, secrets: &ResolvedSecrets) -> (Provid
     (transport.provider, transport.ready)
 }
 
-/// Whether the web client offers GIFs: a key is set and the operator has not
-/// turned them off.
-pub fn giphy_enabled(settings: &Settings, secrets: &ResolvedSecrets) -> bool {
-    secrets.get(&stellarr_api::secrets::GIPHY_API_KEY).is_set()
-        && settings.giphy_enabled.unwrap_or(true)
+/// Whether the web client offers GIFs, by the rule the server follows: the
+/// switch is on (never chosen counts as on), and a custom provider is chosen,
+/// or GIPHY is chosen or nothing is and GIPHY's key is set.
+pub fn gifs_enabled(
+    settings: &Settings,
+    chosen: Option<&Chosen>,
+    secrets: &ResolvedSecrets,
+) -> bool {
+    provider::in_effect(settings.giphy_enabled, chosen, secrets)
+        .kind()
+        .is_some()
 }
 
 macro_rules! scalar {
@@ -214,8 +225,8 @@ pub static WRITABLE: &[WriteSetting] = &[
         kind: Kind::Boolean,
         seed: None,
         configured: |s, _, _| s.resend_enabled.map_or(Value::Auto, Value::Bool),
-        effective: |s, _, secrets| {
-            Value::Bool(transport_provider(s, secrets).provider == Provider::Resend)
+        effective: |s, _, state| {
+            Value::Bool(transport_provider(s, &state.secrets).provider == Provider::Resend)
         },
         stored: |s| s.resend_enabled.is_some(),
         apply: |u, v| {
@@ -258,7 +269,11 @@ pub static WRITABLE: &[WriteSetting] = &[
         kind: Kind::Boolean,
         seed: None,
         configured: |s, _, _| s.giphy_enabled.map_or(Value::Auto, Value::Bool),
-        effective: |s, _, secrets| Value::Bool(giphy_enabled(s, secrets)),
+        // The switch of GIFs from whichever provider is chosen; its name is
+        // older than the choice.
+        effective: |s, _, state| {
+            Value::Bool(gifs_enabled(s, state.gif_provider.as_ref(), &state.secrets))
+        },
         stored: |s| s.giphy_enabled.is_some(),
         apply: |u, v| {
             u.giphy_enabled = Some(parse_boolean(v)?);

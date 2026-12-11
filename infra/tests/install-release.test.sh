@@ -52,7 +52,7 @@ case_release_choices() {
   expect_success
   expect_line "$dir/.env" STELLARR_VERSION=latest
   [[ $(assignments STELLARR_TRACK "$dir/.env") -eq 0 ]] || fail "STELLARR_TRACK=latest stayed."
-  expect_line "$dir/.env" STELLARR_GIPHY_API_KEY=abc123
+  expect_line "$dir/.env" STELLARR_RESEND_API_KEY=abc123
 
   # Following latest, a container newer than the latest release is not
   # replaced by it.

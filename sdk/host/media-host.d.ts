@@ -41,6 +41,11 @@ export interface ActivityGifs {
     bytes: ArrayBuffer; type: string; width: number; height: number; alt?: string;
   }>;
 }
+/**
+ * The ids a frame may ask `gifs.load` for: a GIPHY id, or `c.` and a custom
+ * provider's id. Anything else is `notFound` before the provider is called.
+ */
+export const gifId: RegExp;
 /** What one frame may ask of `gifs`, enforced before the provider is called. */
 export const gifLimits: {
   searchesPerMinute: number; loadsPerMinute: number; concurrentLoads: number; queuedLoads: number;

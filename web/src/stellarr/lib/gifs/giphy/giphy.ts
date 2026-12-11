@@ -1,5 +1,6 @@
 import type { MessageKey, SupportedLocale } from "@/i18n";
 
+import { readGifConfig, type GifConfig } from "../config";
 import { giphyCustomerId } from "./customerId";
 
 const API_ROOT = "https://api.giphy.com/v1/gifs";
@@ -93,66 +94,20 @@ function httpsUrl(value: unknown, hosts?: ReadonlySet<string>): URL | undefined 
   }
 }
 
-/** What Stellarr's API says about GIFs: whether the operator offers them, and the key for them. */
-export interface GiphyRuntimeConfig {
-  enabled: boolean;
-  /** Empty when GIFs are off. */
-  apiKey: string;
-}
-
-let pendingConfig: Promise<GiphyRuntimeConfig> | null = null;
-let answeredConfig: GiphyRuntimeConfig | undefined;
-
-async function requestRuntimeConfig(): Promise<GiphyRuntimeConfig> {
-  const response = await fetch("/api/config/giphy", {
-    method: "GET",
-    headers: { Accept: "application/json" },
-  });
-  if (!response.ok) throw new GiphyError("giphy.configUnreadable");
-
-  const payload = (await response.json()) as unknown;
-  if (!isRecord(payload) || payload["enabled"] !== true) return { enabled: false, apiKey: "" };
-  const apiKey = nonEmptyString(payload["apiKey"])?.trim() ?? "";
-  return { enabled: apiKey !== "", apiKey };
-}
-
 /**
- * Asks Stellarr's API once per page load whether GIFs are on. A change in
- * Cockpit therefore reaches a tab when it is reloaded. A failed request is
- * asked again by the next caller rather than remembered.
- */
-export function readGiphyConfig(): Promise<GiphyRuntimeConfig> {
-  if (pendingConfig === null) {
-    const request = requestRuntimeConfig();
-    pendingConfig = request;
-    request.then(
-      (config) => {
-        answeredConfig = config;
-      },
-      () => {
-        if (pendingConfig === request) pendingConfig = null;
-      },
-    );
-  }
-  return pendingConfig;
-}
-
-/**
- * The API's answer once it has come, so that a component mounted later starts
- * from it instead of rendering one frame without it.
- */
-export function answeredGiphyConfig(): GiphyRuntimeConfig | undefined {
-  return answeredConfig;
-}
-
-/**
- * The key for GIPHY requests, which only Stellarr's API hands out: there is
- * none when the operator has turned GIFs off, and none while the API cannot be
- * asked.
+ * The key for GIPHY requests, which only Stellarr's API hands out
+ * (`readGifConfig`, asked once per page load): there is none when the
+ * operator has turned GIFs off or chose another provider, and none while the
+ * API cannot be asked.
  */
 export async function resolveGiphyApiKey(): Promise<string> {
-  const config = await readGiphyConfig();
-  if (!config.enabled) throw new GiphyError("giphy.keyMissing");
+  let config: GifConfig;
+  try {
+    config = await readGifConfig();
+  } catch {
+    throw new GiphyError("giphy.configUnreadable");
+  }
+  if (config.provider !== "giphy") throw new GiphyError("giphy.keyMissing");
   return config.apiKey;
 }
 

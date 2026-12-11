@@ -13,7 +13,7 @@ Create additional servers from the far-left server rail. Inside each server, tex
 
 - **Rich messaging:** Markdown, syntax-highlighted code blocks, inline replies, side threads (`ThreadPanel`), multi-option polls, voice messages, and custom server emojis (`EmojiPane`). Unsent text drafts and pending file attachments are restored automatically when reopening a channel or DM.
 - **Channel sidebars:** Inspect pinned messages, shared media, posted links, and FTS5 full-text search from the channel header.
-- **GIF search:** Optional GIPHY integration (when enabled in Cockpit); users can disable browser GIPHY requests individually in **Settings → Privacy**.
+- **GIF search:** Optional, from the instance's one [GIF provider](gif-providers.md): GIPHY, which members' browsers contact directly (each member can turn it off in **Settings → Privacy**), or a custom provider that only the server contacts.
 - **Offline in-browser translation:** Clicking **Translate** on an English or Polish message (or enabling automatic translation in **Settings → Language**) runs Mozilla's Bergamot WebAssembly translator inside a local Web Worker. Translation models download from your own instance, verify against SHA-256 digests, and cache in IndexedDB with zero external API calls or character limits. See [Localization](../localization.md).
 
 ## Installed web app (PWA)

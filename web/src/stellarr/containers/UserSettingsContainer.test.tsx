@@ -2,10 +2,11 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UserSettingsProps } from "@/components/account/UserSettings";
-import type * as GiphyModule from "@/lib/giphy/giphy";
-import { giphyChoice } from "@/lib/giphy/giphyChoice";
+import type * as ConfigModule from "@/lib/gifs/config";
+import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 import { DEFAULT_SETTINGS, type VoiceSettings } from "@/lib/voice/settings";
 import type { DesktopPort } from "@/ports";
+import { GIPHY_CONFIG, setGifConfig } from "@/test/gifConfig";
 
 import { UserSettingsContainer } from "./UserSettingsContainer";
 
@@ -31,14 +32,11 @@ const world = vi.hoisted(() => ({
   playSystemFx: vi.fn(),
   showTestNotification: vi.fn(),
   android: false,
-  gifsOffered: true,
 }));
 
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
-  ...(await importOriginal<typeof GiphyModule>()),
-  readGiphyConfig: async () =>
-    world.gifsOffered ? { enabled: true, apiKey: "key" } : { enabled: false, apiKey: "" },
-  answeredGiphyConfig: () => undefined,
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
 }));
 
 vi.mock("@/components/account/UserSettings", () => ({
@@ -182,7 +180,7 @@ beforeEach(() => {
   };
   setAccount(50);
   world.ports = { voiceSettings: voiceStore() };
-  world.gifsOffered = true;
+  setGifConfig(GIPHY_CONFIG);
   window.localStorage.clear();
   giphyChoice.set(true);
 });
@@ -245,8 +243,14 @@ describe("UserSettingsContainer", () => {
     expect(dialog().giphy?.enabled).toBe(false);
   });
 
-  it("offers no GIPHY switch while the instance offers no GIFs", async () => {
-    world.gifsOffered = false;
+  it.each([
+    ["offers no GIFs", { provider: null }],
+    ["has a custom provider, which this browser never contacts GIPHY for", {
+      provider: "custom",
+      custom: { name: "My GIFs", link: "https://gifs.example.com/g/{id}" },
+    }],
+  ] as const)("offers no GIPHY switch while the instance %s", async (_, config) => {
+    setGifConfig(config);
     render(<UserSettingsContainer />);
     await act(async () => {
       await Promise.resolve();

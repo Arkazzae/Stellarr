@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import { RailContainer } from "@/containers/RailContainer";
 import { RoomContainer } from "@/containers/RoomContainer";
-import type * as GiphyModule from "@/lib/giphy/giphy";
+import type * as ConfigModule from "@/lib/gifs/config";
 import { DEFAULT_SETTINGS } from "@/lib/voice/settings";
 import { createChatHarness, page } from "@/test/chatHarness";
 import { SELF } from "@/test/fakes";
@@ -53,9 +53,9 @@ vi.mock("@/state/hooks", async (importOriginal) => {
 vi.mock("@/containers/NotificationInboxContainer", () => ({
   NotificationInboxButton: () => null,
 }));
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
-  ...(await importOriginal<typeof GiphyModule>()),
-  readGiphyConfig: vi.fn(async () => ({ enabled: false, apiKey: "" })),
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
 }));
 vi.mock("@/lib/audio/systemFx", () => ({ playSystemFx: vi.fn() }));
 

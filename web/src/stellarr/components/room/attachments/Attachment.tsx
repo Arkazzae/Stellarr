@@ -3,6 +3,7 @@ import type { AttachmentCallbacks, MessagePart } from "@/lib/messages/parts";
 
 import { AudioAttachment } from "./AudioAttachment";
 import { CodeAttachment } from "./CodeAttachment";
+import { CustomGifAttachment } from "./CustomGifAttachment";
 import { DeferredMediaAttachment } from "./DeferredMediaAttachment";
 import { EmbedAttachment } from "./EmbedAttachment";
 import { FileAttachment } from "./FileAttachment";
@@ -50,8 +51,12 @@ export function Attachment({ part, callbacks = {}, priority = false, translation
       return <EmbedAttachment part={part} onOpen={callbacks.onOpenEmbed} />;
     case "video-embed":
       return <VideoEmbedAttachment part={part} />;
-    case "giphy":
-      return <GiphyAttachment part={part} onOpen={callbacks.onOpenImage} />;
+    case "gif":
+      return part.provider === "giphy" ? (
+        <GiphyAttachment part={part} onOpen={callbacks.onOpenImage} />
+      ) : (
+        <CustomGifAttachment part={part} onOpen={callbacks.onOpenImage} />
+      );
     case "code":
       return <CodeAttachment part={part} onCopy={callbacks.onCopyCode} />;
   }

@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GiphyGif, GiphyPage } from "@/lib/giphy/giphy";
-import type * as GiphyModule from "@/lib/giphy/giphy";
+import type { GiphyGif, GiphyPage } from "@/lib/gifs/giphy/giphy";
+import type * as GiphyModule from "@/lib/gifs/giphy/giphy";
 
 import { GifBrowser } from "./GifBrowser";
 
@@ -13,7 +13,7 @@ const giphy = vi.hoisted(() => ({
   trackAction: vi.fn(),
 }));
 
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
+vi.mock("@/lib/gifs/giphy/giphy", async (importOriginal) => ({
   ...(await importOriginal<typeof GiphyModule>()),
   fetchGiphyPage: giphy.fetchPage,
   resolveGiphyApiKey: giphy.resolveApiKey,

@@ -108,9 +108,14 @@ export interface VideoEmbedPart {
   startSeconds?: number;
 }
 
-/** A canonical GIPHY page; the client resolves its current media URL directly. */
-export interface GiphyPart {
-  kind: "giphy";
+/**
+ * A message that is one GIF's page. For GIPHY the client resolves the current
+ * media URL from GIPHY directly; for the instance's custom provider it asks
+ * its own instance for the GIF by id.
+ */
+export interface GifPart {
+  kind: "gif";
+  provider: "giphy" | "custom";
   id: string;
   pageUrl: string;
 }
@@ -135,7 +140,7 @@ export type MessagePart =
   | VideoPart
   | EmbedPart
   | VideoEmbedPart
-  | GiphyPart
+  | GifPart
   | CodePart;
 
 /**

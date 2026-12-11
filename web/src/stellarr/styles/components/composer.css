@@ -367,6 +367,13 @@
     padding:5px 12px 8px;border-top:1px solid var(--line-subtle);
   }
   .giphy-attribution img{display:block;width:100px;height:21px}
+  /* A custom provider's credit is words, not a mark: the same row, set small. */
+  .gif-attribution{
+    display:flex;align-items:center;justify-content:flex-end;min-height:34px;margin:0;
+    padding:5px 12px 8px;border-top:1px solid var(--line-subtle);
+    color:var(--text-faint);font-size:var(--text-11);
+  }
+  a.gif-attribution:hover{color:var(--text);text-decoration:underline}
 
   @media (max-width:479px){
     .gif-panel{right:16px;width:calc(100vw - 32px);height:min(480px,calc(100dvh - 88px))}
@@ -475,7 +482,7 @@
     .gif-search{height:44px}
     .gif-search input{font-size:var(--text-16)}
     .gif-close{width:44px;height:44px}
-    .gif-more,.gif-state button,.giphy-attribution{min-height:44px}
+    .gif-more,.gif-state button,.giphy-attribution,.gif-attribution{min-height:44px}
     .gif-state button{padding-inline:12px;border-radius:var(--radius-sm)}
   }
 
@@ -483,7 +490,7 @@
     .gif-search{min-height:44px}
     .gif-search input{font-size:var(--text-16)}
     .gif-close{min-width:44px;min-height:44px}
-    .gif-more,.gif-state button,.giphy-attribution{min-height:44px}
+    .gif-more,.gif-state button,.giphy-attribution,.gif-attribution{min-height:44px}
   }
 
   @media (prefers-reduced-motion:reduce){

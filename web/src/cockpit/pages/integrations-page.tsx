@@ -1,5 +1,5 @@
-import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, Label, Spinner, Switch } from "@stellarr/ui";
-import { useState } from "react";
+import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, Input, Label, Spinner, Switch } from "@stellarr/ui";
+import { useId, useState, type FormEvent } from "react";
 
 import { ActivityPreviewPairing } from "../components/activity-preview-pairing";
 import { CardTitleRow } from "../components/card-title-row";
@@ -8,6 +8,7 @@ import { PageHeader } from "../components/page-header";
 import { SecretField } from "../components/secret-field";
 import { t } from "../i18n";
 import {
+  CockpitApiError,
   cockpitApi,
   type CockpitIdentityProvider,
   type CockpitIntegrationSwitches,
@@ -92,51 +93,188 @@ function ResendCard({ settings, apiKey, saving, onToggle, onSecretChanged }: Car
 
 type Check = { state: "idle" } | { state: "checking" } | { state: "done"; ok: boolean; message: string };
 
-/** GIPHY powers the GIF search in the web client's message field. */
-function GiphyCard({ settings, apiKey, saving, onToggle, onSecretChanged }: CardProps) {
+/** The sentence a refusal carries for the operator: its title when it has one. */
+function refusal(cause: unknown, fallback: string): string {
+  if (cause instanceof CockpitApiError) return cause.title ?? cause.message;
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+/** A refusal's title and its detail, when the detail adds the reason. */
+function refusalWithReason(cause: unknown, fallback: string): string {
+  if (cause instanceof CockpitApiError && cause.title && cause.title !== cause.message) {
+    return `${cause.title} ${cause.message}`;
+  }
+  return refusal(cause, fallback);
+}
+
+interface GifsCardProps {
+  settings: CockpitSettings;
+  giphyKey: CockpitSecret | null;
+  customKey: CockpitSecret | null;
+  saving: boolean;
+  onToggle: (enabled: boolean) => void;
+  /** Reads the settings and the secrets again: the provider decides which key exists. */
+  onChanged: () => Promise<void>;
+}
+
+/** What the server recognised in the saved address, and what that means for members and the key. */
+function GifProviderSummary({ settings }: { settings: CockpitSettings }) {
+  if (settings.gifProvider === "giphy") {
+    return (
+      <div className="space-y-2 text-sm">
+        <p>{t("integrations.gifs.giphy")}</p>
+        <p className="text-muted-foreground">{t("integrations.gifs.giphyFact")}</p>
+        <p className="text-muted-foreground">{t("integrations.gifs.giphyPrivacy")}</p>
+      </div>
+    );
+  }
+  if (settings.gifProvider === "custom") {
+    return (
+      <div className="space-y-2 text-sm">
+        <p>{t("integrations.gifs.custom", { name: settings.gifProviderName ?? settings.gifProviderAddress })}</p>
+        {settings.gifProviderMediaHosts.length > 0 ? (
+          <p className="text-muted-foreground">
+            {t("integrations.gifs.customHosts", { hosts: settings.gifProviderMediaHosts.join(", ") })}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground">{t("integrations.gifs.customFact")}</p>
+      </div>
+    );
+  }
+  return <p className="text-sm text-muted-foreground">{t("integrations.gifs.none")}</p>;
+}
+
+/**
+ * The instance's one GIF provider: GIPHY, or a custom provider that speaks
+ * Stellarr's protocol. The operator types an address and the server works out
+ * which it is. Everything below the field follows what the server last
+ * recognised, never an unsaved edit: the key belongs to the saved provider.
+ */
+function GifsCard({ settings, giphyKey, customKey, saving, onToggle, onChanged }: GifsCardProps) {
+  const fieldId = useId();
+  const saved = settings.gifProviderAddress;
+  const [address, setAddress] = useState(saved);
+  const [savingAddress, setSavingAddress] = useState(false);
+  const [addressError, setAddressError] = useState<string | null>(null);
   const [check, setCheck] = useState<Check>({ state: "idle" });
+  const [shownSaved, setShownSaved] = useState(saved);
+
+  // A new saved address (this save, or one made elsewhere) replaces the field's text.
+  if (shownSaved !== saved) {
+    setShownSaved(saved);
+    setAddress(saved);
+  }
+
+  const custom = settings.gifProvider === "custom";
+  const giphy = settings.gifProvider === "giphy";
+  // With nothing chosen the server falls back to GIPHY once its key is set, so that is the key offered.
+  const key = custom ? customKey : giphyKey;
+  // GIPHY cannot answer without a key; a custom provider may not need one.
+  const usable = custom || (giphy && settings.gifProviderKeyConfigured);
+  const changed = address.trim() !== saved;
+
+  async function saveAddress(event: FormEvent) {
+    event.preventDefault();
+    if (!changed || savingAddress) return;
+    setSavingAddress(true);
+    setAddressError(null);
+    setCheck({ state: "idle" });
+    try {
+      const answer = await cockpitApi.setGifProvider(address.trim());
+      // The field shows the address as the server keeps it, even when that is what was saved before.
+      setAddress(answer.gifProviderAddress);
+      // Another provider may have taken the previous one's key with it.
+      await onChanged();
+    } catch (cause) {
+      setAddressError(refusal(cause, t("integrations.gifs.providerFailed")));
+    } finally {
+      setSavingAddress(false);
+    }
+  }
 
   async function runCheck() {
     setCheck({ state: "checking" });
     try {
-      await cockpitApi.testGiphy();
-      setCheck({ state: "done", ok: true, message: t("integrations.giphy.connected") });
-    } catch (cause) {
+      const answer = await cockpitApi.testGifs();
       setCheck({
         state: "done",
-        ok: false,
-        message: cause instanceof Error ? cause.message : t("integrations.giphy.checkFailed"),
+        ok: true,
+        message:
+          answer.provider === "custom"
+            ? t("integrations.gifs.connectedCustom", { name: answer.name ?? settings.gifProviderName ?? "" })
+            : t("integrations.gifs.connectedGiphy"),
       });
+      // A custom provider's manifest was read again and may name other hosts now.
+      if (answer.provider === "custom") await onChanged();
+    } catch (cause) {
+      setCheck({ state: "done", ok: false, message: refusalWithReason(cause, t("integrations.gifs.checkFailed")) });
     }
   }
 
   return (
     <Card className="gap-0 py-0">
-      <CardTitleRow icon="smiley" title="GIPHY">
-        <StateBadge active={settings.giphyEnabled} />
+      <CardTitleRow icon="smiley" title={t("integrations.gifs.title")}>
+        <StateBadge active={settings.gifsEnabled} />
       </CardTitleRow>
       <div className="space-y-5 px-5 py-5">
-        <p className="text-sm text-muted-foreground">{t("integrations.giphy.description")}</p>
-        <p className="text-sm text-muted-foreground">{t("integrations.giphy.privacy")}</p>
+        <p className="text-sm text-muted-foreground">{t("integrations.gifs.description")}</p>
+        <form className="space-y-3" onSubmit={(event) => void saveAddress(event)}>
+          <div>
+            <Label htmlFor={fieldId}>{t("integrations.gifs.provider")}</Label>
+            <p id={`${fieldId}-hint`} className="mt-1 text-sm leading-6 text-muted-foreground">
+              {t("integrations.gifs.providerHint")}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Input
+              id={fieldId}
+              type="text"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              value={address}
+              placeholder={t("integrations.gifs.providerPlaceholder")}
+              onChange={(event) => setAddress(event.target.value)}
+              disabled={savingAddress}
+              aria-describedby={addressError ? `${fieldId}-hint ${fieldId}-error` : `${fieldId}-hint`}
+              aria-invalid={Boolean(addressError)}
+              className="min-w-0 flex-1"
+            />
+            <Button type="submit" variant="secondary" disabled={!changed || savingAddress}>
+              {savingAddress ? <Spinner /> : null}
+              {t("integrations.gifs.saveProvider")}
+            </Button>
+          </div>
+          {addressError ? (
+            <p id={`${fieldId}-error`} role="alert" className="text-xs text-danger">
+              {addressError}
+            </p>
+          ) : null}
+        </form>
+        <div aria-live="polite">
+          <GifProviderSummary settings={settings} />
+        </div>
         <SecretField
-          title={t("integrations.giphy.key")}
-          secret={apiKey}
+          key={custom ? "custom" : "giphy"}
+          title={t("integrations.gifs.key")}
+          secret={key}
+          hint={custom ? t("integrations.gifs.keyCustom") : t("integrations.gifs.keyGiphy")}
           onChanged={() => {
             setCheck({ state: "idle" });
-            onSecretChanged();
+            void onChanged();
           }}
         />
         <div className="space-y-2 border-t pt-5">
           <div className="flex items-center justify-between gap-4">
-            <p className="text-sm text-muted-foreground">{t("integrations.giphy.checkDescription")}</p>
+            <p className="text-sm text-muted-foreground">{t("integrations.gifs.checkDescription")}</p>
             <Button
               type="button"
               variant="secondary"
-              disabled={!settings.giphyKeyConfigured || check.state === "checking"}
+              disabled={!usable || check.state === "checking"}
               onClick={() => void runCheck()}
             >
               {check.state === "checking" ? <Spinner /> : null}
-              {t("integrations.giphy.check")}
+              {t("integrations.gifs.check")}
             </Button>
           </div>
           {check.state === "done" ? (
@@ -146,15 +284,17 @@ function GiphyCard({ settings, apiKey, saving, onToggle, onSecretChanged }: Card
           ) : null}
         </div>
         <SwitchRow
-          id="giphy-enabled"
-          label={t("integrations.giphy.toggle")}
+          id="gifs-enabled"
+          label={t("integrations.gifs.toggle")}
           description={
-            settings.giphyKeyConfigured
-              ? t("integrations.giphy.toggleDescription")
-              : t("integrations.giphy.toggleNeedsKey")
+            usable
+              ? t("integrations.gifs.toggleDescription")
+              : giphy
+                ? t("integrations.gifs.toggleNeedsKey")
+                : t("integrations.gifs.toggleNeedsProvider")
           }
-          checked={settings.giphyEnabled}
-          disabled={saving || !settings.giphyKeyConfigured}
+          checked={settings.gifsEnabled}
+          disabled={saving || !usable}
           onCheckedChange={onToggle}
         />
       </div>
@@ -265,8 +405,11 @@ export function IntegrationsPage() {
   const secret = (name: CockpitSecret["name"]) => secrets.data?.find((item) => item.name === name) ?? null;
 
   // A key changes whether an integration can work, so the settings are read again with it.
+  async function readAgain() {
+    await Promise.all([refresh(), secrets.refresh()]);
+  }
   function secretChanged() {
-    void Promise.all([refresh(), secrets.refresh()]);
+    void readAgain();
   }
 
   async function save(change: CockpitIntegrationSwitches, done: string) {
@@ -330,17 +473,15 @@ export function IntegrationsPage() {
               }
               onSecretChanged={secretChanged}
             />
-            <GiphyCard
+            <GifsCard
               settings={data}
-              apiKey={secret("giphy.api-key")}
+              giphyKey={secret("giphy.api-key")}
+              customKey={secret("gifs.custom.api-key")}
               saving={saving}
               onToggle={(enabled) =>
-                void save(
-                  { giphyEnabled: enabled },
-                  enabled ? t("integrations.giphy.on") : t("integrations.giphy.off"),
-                )
+                void save({ gifsEnabled: enabled }, enabled ? t("integrations.gifs.on") : t("integrations.gifs.off"))
               }
-              onSecretChanged={secretChanged}
+              onChanged={readAgain}
             />
             <WebhooksCard
               settings={data}

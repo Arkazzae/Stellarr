@@ -368,7 +368,7 @@ describe("toParts", () => {
           ],
         }),
       ),
-    ).toEqual([{ kind: "giphy", id: "AbCd1234", pageUrl }]);
+    ).toEqual([{ kind: "gif", provider: "giphy", id: "AbCd1234", pageUrl }]);
   });
 
   it("collapses consecutive images into a gallery but keeps a lone one", () => {

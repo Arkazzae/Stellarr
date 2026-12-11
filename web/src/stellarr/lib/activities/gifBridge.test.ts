@@ -120,3 +120,16 @@ it("refuses an image over the size's cap", async () => {
     await expect(media.gifs.load("AbCd1234")).rejects.toMatchObject({ code: "failed" });
   } finally { dispose(); }
 });
+
+it("passes a GIPHY id and a custom provider's c. id to the page, and refuses any other form unasked", async () => {
+  const load = vi.fn<Load>(async () => image());
+  const { media, dispose } = connect({ load });
+  try {
+    for (const id of ["AbCd1234", "c.a1B2_c-3"]) await media.gifs.load(id);
+    expect(load.mock.calls.map(([request]) => request.gif)).toEqual(["AbCd1234", "c.a1B2_c-3"]);
+
+    for (const id of ["a_b", "c.", "c.a.b", "x.abc", "a".repeat(65), `c.${"x".repeat(65)}`])
+      await expect(media.gifs.load(id)).rejects.toMatchObject({ code: "notFound" });
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally { dispose(); }
+});

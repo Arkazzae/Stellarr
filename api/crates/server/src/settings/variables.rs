@@ -152,8 +152,6 @@ pub const VARIABLES: &[Variable] = &[
         "STELLARR_DESKTOP_RECOMMENDED_VERSION",
         Some("Desktop:RecommendedVersion"),
     ),
-    // Other settings.
-    row("STELLARR_GIPHY_API_KEY", Some("Giphy:ApiKey")),
     // The image's own data path, and the address the CLI checks the API at.
     row("STELLARR_DATA_ROOT", Some("DataRoot")),
     row("STELLARR_API_URL", None),
@@ -247,7 +245,6 @@ mod tests {
             "STELLARR_DESKTOP_RECOMMENDED_VERSION",
             "Desktop:RecommendedVersion",
         ),
-        ("STELLARR_GIPHY_API_KEY", "Giphy:ApiKey"),
         ("STELLARR_DATA_ROOT", "DataRoot"),
     ];
 

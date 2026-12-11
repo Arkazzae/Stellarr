@@ -504,7 +504,8 @@ async fn a_secret_goes_in_and_never_comes_out() {
     assert_eq!(set.status, 200);
     let answer = set.json::<Value>();
     assert_eq!((answer["configured"].clone(), answer["source"].clone()), (json!(true), json!("panel")));
-    assert_eq!(answer["variable"], "STELLARR_GIPHY_API_KEY");
+    // GIPHY's key has no environment fallback, so it names no variable.
+    assert_eq!(answer["variable"], "");
     for path in ["/api/cockpit/secrets", "/api/cockpit/settings", "/api/cockpit/logs", "/api/cockpit/logs/export"] {
         let read = scene.owner.client.get(path).await;
         assert!(!read.text().contains(secret), "{path}");
@@ -512,7 +513,12 @@ async fn a_secret_goes_in_and_never_comes_out() {
     assert!(scene.server.log().iter().all(|line| !line.contains(secret)));
     assert!(scene.audit().iter().any(|line| line.contains("giphy.api-key") && !line.contains(secret)));
     assert!(scene.rows("SELECT \"ProtectedValue\" FROM \"InstanceSecrets\"")[0][0] != secret);
-    assert_eq!(scene.owner.client.get("/api/cockpit/settings").await.json::<Value>()["giphyKeyConfigured"], true);
+    let settings = scene.owner.client.get("/api/cockpit/settings").await.json::<Value>();
+    assert_eq!((settings["gifProvider"].clone(), settings["gifProviderKeyConfigured"].clone()), (json!("giphy"), json!(true)));
+    assert!(settings.get("giphyKeyConfigured").is_none() && settings.get("giphyEnabled").is_none());
+    // A secret with an environment fallback names its variable.
+    let resend = scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/secrets/mail.resend-api-key").json(&json!({"value": "re_panel"}))).await;
+    assert_eq!(resend.json::<Value>()["variable"], "STELLARR_RESEND_API_KEY");
 
     for bad in [json!({}), json!({"value": "   "}), json!({"value": "x".repeat(4097)})] {
         let refused = scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/secrets/giphy.api-key").json(&bad)).await;
@@ -632,9 +638,17 @@ async fn the_test_mail_and_the_gif_check_say_what_is_missing() {
     let not_ready = mail("ann@example.test").await;
     assert_eq!(not_ready.status, 409);
     assert!(not_ready.json::<Value>()["detail"].is_string());
-    let giphy = scene.owner.client.send(Request::new(Method::POST, "/api/cockpit/integrations/giphy/test")).await;
+    let gifs = scene.owner.client.send(Request::new(Method::POST, "/api/cockpit/integrations/gifs/test")).await;
+    assert_eq!(gifs.status, 409);
+    assert!(!gifs.json::<Value>()["title"].as_str().unwrap().contains("STELLARR_"));
+    // GIPHY chosen without its key: the sentence says where the key is set, and names no variable.
+    let chosen = scene.owner.client.send(Request::new(Method::PUT, "/api/cockpit/integrations/gifs/provider").json(&json!({"address": "giphy"}))).await;
+    assert_eq!(chosen.status, 200, "{}", chosen.text());
+    let giphy = scene.owner.client.send(Request::new(Method::POST, "/api/cockpit/integrations/gifs/test")).await;
     assert_eq!(giphy.status, 409);
-    assert!(giphy.json::<Value>()["title"].as_str().unwrap().contains("STELLARR_GIPHY_API_KEY"));
+    let title = giphy.json::<Value>()["title"].as_str().unwrap().to_string();
+    assert!(title.contains("Integrations") && !title.contains("STELLARR_"), "{title}");
+    assert_eq!(scene.owner.client.send(Request::new(Method::POST, "/api/cockpit/integrations/giphy/test")).await.status, 404);
     let providers = scene.owner.client.get("/api/cockpit/integrations/identity-providers").await;
     assert_eq!(providers.text(), "[]");
 }
@@ -670,6 +684,7 @@ async fn every_guarded_route_asks_a_stale_session_for_the_second_step_after_its_
         (Method::PUT, "/api/cockpit/desktop-release".to_string(), Some(json!({}))),
         (Method::PUT, "/api/cockpit/integrations/identity-providers/x".to_string(), Some(json!({}))),
         (Method::PUT, "/api/cockpit/secrets/x".to_string(), Some(json!({}))),
+        (Method::PUT, "/api/cockpit/integrations/gifs/provider".to_string(), Some(json!({}))),
         (Method::DELETE, "/api/cockpit/secrets/x".to_string(), None),
         (Method::GET, "/api/cockpit/fresh-second-step".to_string(), None),
     ];
@@ -724,6 +739,13 @@ async fn the_settings_ask_for_the_second_step_only_for_security_and_the_mail_tra
     let wrong = put(json!({"trustedDeviceDays": 0})).await;
     assert_eq!(wrong.status, 400);
     assert_eq!(scene.rows("SELECT \"MailSmtpHost\" FROM \"OperationsSettings\"")[0][0], "");
+    // GIFs go off with no step, under either name of the switch, and come back on only with one, as webhooks do.
+    assert_eq!(put(json!({"giphyEnabled": false})).await.status, 200);
+    assert_eq!(put(json!({"gifsEnabled": false})).await.status, 200);
+    let on = put(json!({"gifsEnabled": true})).await;
+    assert_eq!(on.status, 403);
+    assert_eq!(on.json::<Value>()["code"], "fresh-mfa-required");
+    assert_eq!(scene.rows("SELECT \"GiphyEnabled\" FROM \"OperationsSettings\"")[0][0], "0");
 }
 
 #[tokio::test]

@@ -22,6 +22,7 @@ mod discord_import;
 mod discord_import_proof;
 mod discord_placeholders;
 mod emoji;
+mod gifs;
 mod encryption;
 mod health;
 mod housekeeping;

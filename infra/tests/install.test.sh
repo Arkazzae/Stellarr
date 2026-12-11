@@ -527,7 +527,7 @@ installed() {
   printf '%s\n' "$marker" "STELLARR_DOMAIN=chat.example.com" "STELLARR_PUBLIC_IP=auto" "STELLARR_LANGUAGE=en" \
     "STELLARR_VERSION=$2" "STELLARR_HTTPS_PORT=8443" "STELLARR_HTTP_PORT=8888" \
     "STELLARR_MEDIA_PORT=49000" "STELLARR_TURN_PORT=3478" "STELLARR_TURNS_PORT=5349" "" \
-    "# Kept by hand." "STELLARR_GIPHY_API_KEY=abc123" >"$1/.env"
+    "# Kept by hand." "STELLARR_RESEND_API_KEY=abc123" >"$1/.env"
   chmod 600 "$1/.env"
 }
 
@@ -1465,7 +1465,7 @@ case_env_without_marker() {
   new_case env-adopted
   local dir="$case_dir/inst" backups
   mkdir -p "$dir"
-  printf 'STELLARR_DOMAIN=chat.example.com\nSTELLARR_VERSION=1.4.0\nSTELLARR_GIPHY_API_KEY=abc\n' >"$dir/.env"
+  printf 'STELLARR_DOMAIN=chat.example.com\nSTELLARR_VERSION=1.4.0\nSTELLARR_RESEND_API_KEY=abc\n' >"$dir/.env"
   cp "$dir/.env" "$case_dir/env-before"
   run --yes --dir "$dir"
   expect_success
@@ -1562,7 +1562,7 @@ case_env_odd_values() {
   installed "$dir" 1.4.0
   container "$dir" 1.4.0
   printf '%s\r\n' "$marker" "STELLARR_DOMAIN=\`touch backtick\`.example.com" "STELLARR_PUBLIC_IP=\$(touch substituted)" \
-    'STELLARR_GIPHY_API_KEY="a b ; touch semicolon"' 'STELLARR_VERSION=latest' >"$dir/.env"
+    'STELLARR_RESEND_API_KEY="a b ; touch semicolon"' 'STELLARR_VERSION=latest' >"$dir/.env"
   printf 'STELLARR_LANGUAGE=en' >>"$dir/.env"
   cp "$dir/.env" "$case_dir/env-before"
   run --yes

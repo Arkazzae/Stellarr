@@ -72,7 +72,8 @@ async fn nobody_signed_in_is_refused_and_only_a_get_is_answered() {
     assert_eq!(refused.status, 401);
     assert!(refused.text().is_empty());
     assert_eq!(anonymous.get("/api/config/giphy").await.status, 401);
-    for (method, path) in [(Method::HEAD, "/api/bootstrap"), (Method::POST, "/api/bootstrap"), (Method::POST, "/api/config/giphy")] {
+    assert_eq!(anonymous.get("/api/config/gifs").await.status, 401);
+    for (method, path) in [(Method::HEAD, "/api/bootstrap"), (Method::POST, "/api/bootstrap"), (Method::POST, "/api/config/giphy"), (Method::POST, "/api/config/gifs")] {
         assert_eq!(owner.client.send(Request::new(method.clone(), path)).await.status, 405, "{method} {path}");
     }
 }
@@ -321,6 +322,12 @@ fn giphy_row(server: &Server, enabled: Option<bool>) {
     .unwrap();
 }
 
+/// Stores GIPHY's key as the panel does.
+fn store_giphy_key(server: &Server, key: &str) {
+    let sealer = stellarr_api::seal::Sealer::load_or_create(&server.folder().join("keys")).unwrap();
+    stellarr_api::secrets::set(&server.database(), &sealer, &stellarr_api::secrets::GIPHY_API_KEY, key).unwrap();
+}
+
 #[tokio::test]
 async fn gifs_are_off_without_a_key_and_on_with_one_unless_the_operator_turned_them_off() {
     // No key anywhere.
@@ -328,32 +335,38 @@ async fn gifs_are_off_without_a_key_and_on_with_one_unless_the_operator_turned_t
     let owner = server.found("owner").await;
     let text = owner.client.get("/api/config/giphy").await.text();
     assert_eq!(text, "{\"enabled\":false,\"apiKey\":\"\"}");
+    assert_eq!(owner.client.get("/api/config/gifs").await.text(), "{\"provider\":null}");
 
-    // A key from the environment, an installation that never chose.
-    let server = Server::start_with(&[("Giphy__ApiKey", "  env-key  ")]).await;
-    let owner = server.found("owner").await;
-    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"env-key\"}");
+    // A key stored in the panel and no provider ever chosen: an installation
+    // from before the choice existed keeps GIPHY, untouched.
+    store_giphy_key(&server, "  panel-key  ");
+    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"panel-key\"}");
+    assert_eq!(owner.client.get("/api/config/gifs").await.text(), "{\"provider\":\"giphy\",\"giphy\":{\"apiKey\":\"panel-key\"}}");
     // Chosen on, chosen off: off hands out no key.
     giphy_row(&server, Some(true));
-    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"env-key\"}");
+    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"panel-key\"}");
     giphy_row(&server, Some(false));
     assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":false,\"apiKey\":\"\"}");
+    assert_eq!(owner.client.get("/api/config/gifs").await.text(), "{\"provider\":null}");
     // The key is nowhere else.
     for path in ["/api/bootstrap", "/api/me", "/api/social", "/api/notifications"] {
-        assert!(!owner.client.get(path).await.text().contains("env-key"), "{path}");
+        assert!(!owner.client.get(path).await.text().contains("panel-key"), "{path}");
     }
 }
 
 #[tokio::test]
-async fn a_key_stored_through_the_panel_wins_over_the_environment() {
-    let server = Server::start_with(&[("Giphy__ApiKey", "env-key")]).await;
+async fn a_gif_key_in_the_environment_is_ignored() {
+    // The variable and the key GIPHY's key was once read from.
+    let server = Server::start_with(&[("STELLARR_GIPHY_API_KEY", "env-key"), ("Giphy__ApiKey", "env-key")]).await;
     let owner = server.found("owner").await;
-    let sealer = stellarr_api::seal::Sealer::load_or_create(&server.folder().join("keys")).unwrap();
-    stellarr_api::secrets::set(&server.database(), &sealer, &stellarr_api::secrets::GIPHY_API_KEY, "  panel-key ").unwrap();
 
-    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"panel-key\"}");
-    giphy_row(&server, Some(false));
     assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":false,\"apiKey\":\"\"}");
+    assert_eq!(owner.client.get("/api/config/gifs").await.text(), "{\"provider\":null}");
+    let listed = owner.client.get("/api/cockpit/secrets").await.json::<Value>();
+    let giphy = listed.as_array().unwrap().iter().find(|secret| secret["name"] == "giphy.api-key").unwrap().clone();
+    assert_eq!((giphy["configured"].clone(), giphy["source"].clone(), giphy["variable"].clone()), (Value::Bool(false), "none".into(), "".into()));
+    store_giphy_key(&server, "panel-key");
+    assert_eq!(owner.client.get("/api/config/giphy").await.text(), "{\"enabled\":true,\"apiKey\":\"panel-key\"}");
 }
 
 // ---- cost

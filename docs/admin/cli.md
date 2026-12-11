@@ -65,7 +65,7 @@ stellarr config validate
 | --- | --- | --- |
 | **General** | `instance.name`, `time-zone` | `1–80` chars (renames primary server); valid IANA time zone (e.g. `Europe/Warsaw`) |
 | **Mail & SMTP** | `mail.enabled`, `mail.from-address`, `mail.smtp.host`, `mail.smtp.port`, `mail.smtp.username`, `mail.smtp.security`, `mail.resend.enabled`, `mail.invites.enabled`, `mail.recovery.enabled`, `mail.alerts.enabled` | Booleans; email `≤ 320` chars; host `≤ 255` chars; port `1–65535`; security `starttls` \| `tls` \| `none` |
-| **Integrations** | `giphy.enabled` | Boolean (`(auto)` before explicit save; effective value checks key presence) |
+| **Integrations** | `giphy.enabled` | Boolean: the instance's GIF switch, for whichever [GIF provider](gif-providers.md) is chosen (`(auto)` before explicit save) |
 | **Retention** | `cleanup.enabled`, `retention.backups-days`, `retention.logs-days`, `retention.orphans-days` | Boolean; integers `1–3650` |
 | **MFA policy** | `mfa.requirement`, `mfa.trusted-device-days`, `mfa.challenge-minutes`, `mfa.email-code-minutes`, `mfa.cli-recovery-minutes`, `mfa.email-cooldown-seconds`, `mfa.email-attempts`, `mfa.email-sends-per-hour` | `optional` \| `admins` \| `everyone` \| `cockpit`; days `1–365`; minutes `1–60`; cooldown `0–600`; attempts `1–10`; sends `1–60` |
 
@@ -83,7 +83,7 @@ Calling `config set` on a startup key exits `4` (`read_only_setting`) and prints
 
 ### Secrets
 
-Supported names: `mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `cloudflare.r2.access-key`, `cloudflare.r2.secret-key`, `cloudflare.r2.worker-token`.
+Supported names: `mail.smtp-password`, `mail.resend-api-key`, `giphy.api-key`, `gifs.custom.api-key`, `cloudflare.r2.access-key`, `cloudflare.r2.secret-key`, `cloudflare.r2.worker-token`. The two GIF keys have no `.env` fallback, so clearing one leaves it unset.
 
 ```bash
 stellarr secrets list

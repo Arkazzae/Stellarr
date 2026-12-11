@@ -250,7 +250,7 @@ async fn write_and_record(
                 Ok(secrets::ALL
                     .iter()
                     .filter(|definition| resolved.get(definition).source == Source::Environment)
-                    .map(|definition| definition.variable().to_string())
+                    .filter_map(|definition| definition.variable().map(str::to_string))
                     .collect())
             })
             .await

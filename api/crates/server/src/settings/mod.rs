@@ -553,11 +553,11 @@ impl fmt::Debug for PushSettings {
 pub struct EnvironmentSecrets(Vec<(&'static str, String)>);
 
 impl EnvironmentSecrets {
-    /// The keys, one for each secret the panel can hold.
-    pub const KEYS: [&'static str; 6] = [
+    /// The keys, one for each secret the panel can hold that has an
+    /// environment fallback. The GIF keys have none.
+    pub const KEYS: [&'static str; 5] = [
         "Mail:ResendApiKey",
         "Mail:SmtpPassword",
-        "Giphy:ApiKey",
         "Cloudflare:R2:AccessKey",
         "Cloudflare:R2:SecretKey",
         "Cloudflare:R2:WorkerToken",

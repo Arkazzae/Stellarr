@@ -1,5 +1,5 @@
 //! Checks of the outside services the instance connects to: the mail
-//! transport and the GIF service.
+//! transport and GIPHY (a custom GIF provider is checked in [`super::gifs`]).
 
 use std::time::Duration;
 
@@ -19,7 +19,6 @@ use crate::database::DbError;
 use crate::http::{ApiError, ApiResult, Problem, json_response};
 use crate::mail::Outcome;
 use crate::panel::{self};
-use crate::permissions::membership::InstanceOwner;
 use crate::secrets;
 use crate::state::AppState;
 
@@ -82,7 +81,7 @@ pub(super) async fn test_mail(State(state): State<AppState>, request: Request) -
     };
     if !row.mailing_enabled || from_address.is_empty() || !transport.ready {
         let detail = if transport.provider == Provider::Resend {
-            let variable = secrets::RESEND_API_KEY.variable();
+            let variable = secrets::RESEND_API_KEY.variable().unwrap_or_default();
             messages.get(MessageKey::CockpitMailNotReadyDetail, &[("variable", &variable)])?
         } else {
             messages.get(MessageKey::CockpitMailNotReadySmtpDetail, &[])?
@@ -177,35 +176,16 @@ async fn check_giphy(state: &AppState, key: &str) -> Check {
     }
 }
 
-/// Tries the GIF service's key with one small request, so the operator knows
-/// it works before people see GIFs.
-pub(super) async fn test_giphy(
-    State(state): State<AppState>,
-    InstanceOwner(_): InstanceOwner,
-) -> ApiResult<Response> {
-    let reading = state.clone();
-    let key = state
-        .database()
-        .read(move |db| -> Result<_, DbError> {
-            let resolved = secrets::read(db, &reading.settings().secrets, reading.sealer())?;
-            Ok(resolved.get(&secrets::GIPHY_API_KEY).clone())
-        })
-        .await?;
+/// Tries GIPHY's key with one small request, so the operator knows it
+/// works before people see GIFs. A refusal is a problem whose title and
+/// detail are the whole sentence the panel shows.
+pub(super) async fn test_giphy_key(state: &AppState, key: &str) -> Result<(), ApiError> {
     let messages = *state.messages();
-    if !key.is_set() {
-        let variable = secrets::GIPHY_API_KEY.variable();
-        return Err(Problem::new(StatusCode::CONFLICT)
-            .title(messages.get(MessageKey::CockpitGiphyKeyMissing, &[("variable", &variable)])?)
-            .into());
-    }
-    let sentence = match check_giphy(&state, key.expose()).await {
-        Check::Connected => {
-            return Ok(json_response(StatusCode::OK, &serde_json::json!({ "connected": true })));
-        }
+    let sentence = match check_giphy(state, key).await {
+        Check::Connected => return Ok(()),
         Check::KeyRefused(reason) => messages.get(MessageKey::CockpitGiphyKeyRefused, &[("reason", &reason)])?,
         Check::Unreachable(reason) => messages.get(MessageKey::CockpitGiphyUnreachable, &[("reason", &reason)])?,
     };
-    // The panel shows the detail, so it carries the whole sentence.
     Err(Problem::new(StatusCode::BAD_GATEWAY)
         .title(sentence.clone())
         .detail(sentence)

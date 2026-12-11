@@ -145,10 +145,10 @@ mod tests {
 
     #[test]
     fn a_variable_lands_on_its_key_and_nowhere_else() {
-        let config = Config::layered("Production", &env(&[("STELLARR_GIPHY_API_KEY", "abc")]));
+        let config = Config::layered("Production", &env(&[("STELLARR_RESEND_API_KEY", "abc")]));
 
-        assert_eq!(config.raw("Giphy:ApiKey"), Some("abc"));
-        assert_eq!(config.raw("giphy:apikey"), Some("abc"));
+        assert_eq!(config.raw("Mail:ResendApiKey"), Some("abc"));
+        assert_eq!(config.raw("mail:resendapikey"), Some("abc"));
     }
 
     #[test]

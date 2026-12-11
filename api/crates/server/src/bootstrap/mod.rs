@@ -2,10 +2,11 @@
 //! the ones they belong to, what they see of its channels and sections, its
 //! members, the newest messages of the first text channel, where they have read
 //! up to, who sits in the voice rooms, how to take part in voice and what they
-//! may do. And the one switch a client reads at run time: whether it offers
-//! GIFs, with the key when it does.
+//! may do. And the one switch a client reads at run time: which GIF provider
+//! it offers, if any, with what it needs to use it.
 //!
-//! `GET /api/bootstrap` and `GET /api/config/giphy`. Everything is read in one
+//! `GET /api/bootstrap`, `GET /api/config/gifs` and `GET /api/config/giphy`.
+//! Everything is read in one
 //! snapshot ([`snapshot`]). Page markers are written afterwards in a separate
 //! short transaction, only for visible text channels the person has never opened.
 
@@ -17,7 +18,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-pub use giphy::{Giphy, resolve as resolve_giphy};
+pub use giphy::{Giphy, Gifs, describe as describe_gifs, resolve as resolve_giphy};
 pub use snapshot::{Context, Read, read};
 
 use crate::auth::Caller;
@@ -32,6 +33,8 @@ pub fn routes() -> Endpoints {
         .get("/api/bootstrap", bootstrap)
         .authorized()
         .get("/api/config/giphy", giphy::config)
+        .authorized()
+        .get("/api/config/gifs", giphy::gifs)
         .authorized()
 }
 

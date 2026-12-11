@@ -87,7 +87,7 @@ STELLARR_SMOKE_IMAGE=stellarr:ci STELLARR_SMOKE_LIMITS='--memory 512m --cpus 1' 
 
 | Guard | What it verifies |
 | --- | --- |
-| `infra/tests/setting-names.test.sh` | Exact parity of all 61 `STELLARR_*` variables across `variables.rs`, `infra/*.sh`, `docker-compose.yml`, `.env.example`, and [`docs/install/configuration.md`](../install/configuration.md). |
+| `infra/tests/setting-names.test.sh` | Exact parity of all 67 `STELLARR_*` variables across `variables.rs`, `infra/*.sh`, `docker-compose.yml`, `.env.example`, and [`docs/install/configuration.md`](../install/configuration.md). |
 | `npm run tokens:check -w @stellarr/ui` | Every `--ui-*` token read by `@stellarr/ui` is defined by both apps and documented in [`packages/stellarr-ui/README.md`](../../packages/stellarr-ui/README.md). |
 | `npm run icons:build -w @stellarr/icons -- --check` | Generated `paths.ts` matches `glyphs.ts`. |
 | `web/documents.test.ts` & `artifacts.test.ts` | Route parity with `infra/nginx.conf`, locale parity with `infra/entrypoint.sh`, and WASM/model SHA-256 parity with `artifacts/manifest.json`. |

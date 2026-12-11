@@ -7,8 +7,8 @@ use stellarr_api::values::Timestamp;
 use stellarr_messages::{Language, Messages};
 
 use crate::catalog::{
-    StartupSetting, State, WRITABLE, WriteSetting, find_startup, find_writable, mail_transport,
-    normalize, startup_settings,
+    StartupSetting, State, WRITABLE, WriteSetting, find_startup, find_writable, gifs_enabled,
+    mail_transport, normalize, startup_settings,
 };
 use crate::database::CliDatabase;
 use crate::errors::{CliError, CliOutcome, CliResult, exit};
@@ -27,10 +27,12 @@ fn load_state(runtime: &Runtime, connection: &rusqlite::Connection) -> CliOutcom
     let loaded = operations::load(connection, server.id, server.created_at, &runtime.config)?;
     let sealer = runtime.read_sealer()?;
     let secrets = secrets::read(connection, &environment_secrets(&runtime.config), &sealer)?;
+    let gif_provider = stellarr_api::gifs::provider::load(connection, server.id)?;
     Ok(State {
         server,
         loaded,
         secrets,
+        gif_provider,
     })
 }
 
@@ -82,8 +84,8 @@ impl Item {
 }
 
 fn writable_item(setting: &WriteSetting, state: &State, runtime: &Runtime) -> (Item, String) {
-    let value = (setting.configured)(&state.loaded.settings, &state.server, &state.secrets);
-    let effective = (setting.effective)(&state.loaded.settings, &state.server, &state.secrets);
+    let value = (setting.configured)(&state.loaded.settings, &state.server, state);
+    let effective = (setting.effective)(&state.loaded.settings, &state.server, state);
     let source = source_of(setting, state, runtime);
     let line = format!(
         "{} = {}  [{source}; editable{}]",
@@ -207,7 +209,7 @@ pub fn set(runtime: &mut Runtime, key: &str, raw_value: &str) -> CliOutcome {
 
     let mut database = runtime.open_database(true)?;
     let mut state = load_state(runtime, &database.connection)?;
-    let previous = (definition.configured)(&state.loaded.settings, &state.server, &state.secrets);
+    let previous = (definition.configured)(&state.loaded.settings, &state.server, &state);
     let mut update = operations::snapshot(&state.server.name, &state.loaded.settings);
     (definition.apply)(&mut update, &value)?;
     let problems = operations::validate(&update, &messages())
@@ -242,9 +244,8 @@ pub fn set(runtime: &mut Runtime, key: &str, raw_value: &str) -> CliOutcome {
 
     state.loaded.settings = settings;
     state.server.name = name;
-    let new_value = (definition.configured)(&state.loaded.settings, &state.server, &state.secrets);
-    let new_effective =
-        (definition.effective)(&state.loaded.settings, &state.server, &state.secrets);
+    let new_value = (definition.configured)(&state.loaded.settings, &state.server, &state);
+    let new_effective = (definition.effective)(&state.loaded.settings, &state.server, &state);
     let item = Item {
         key: definition.key.to_string(),
         value: new_value.json(),
@@ -309,9 +310,12 @@ pub fn validate(runtime: &mut Runtime) -> CliOutcome {
     if settings.resend_enabled == Some(true) && !state.secrets.resend_api_key().is_set() {
         warnings.push("Resend is selected but its API key is not set.");
     }
-    if settings.giphy_enabled == Some(true) && !state.secrets.get(&secrets::GIPHY_API_KEY).is_set()
+    if settings.giphy_enabled == Some(true)
+        && !gifs_enabled(settings, state.gif_provider.as_ref(), &state.secrets)
     {
-        warnings.push("GIFs are enabled but the GIPHY API key is not set.");
+        warnings.push(
+            "GIFs are enabled but no provider is usable: choose one in Cockpit, and for GIPHY set its key with 'stellarr secrets set giphy.api-key'.",
+        );
     }
     let valid = problems.is_empty();
     let mut lines: Vec<String> = problems

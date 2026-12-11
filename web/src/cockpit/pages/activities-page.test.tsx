@@ -289,7 +289,7 @@ describe("ActivitiesPage", () => {
     expect(within(dialog).getByText("2.0.0 → 2.1.0")).toBeTruthy();
     const line = (text: RegExp | string) => within(dialog).getByText(text).closest("li")!;
     expect(within(line(/Odczyt głośności mikrofonu/)).getByText("Dodano")).toBeTruthy();
-    expect(within(line(/GIF-ów z GIPHY/)).getByText("Usunięto")).toBeTruthy();
+    expect(within(line(/GIF-ów od dostawcy GIF-ów instancji/)).getByText("Usunięto")).toBeTruthy();
     expect(within(line(/Pokazywanie kamery/)).queryByText("Dodano")).toBeNull();
     expect(within(line(/Przechwytywanie wskaźnika myszy/)).getByText("Dodano")).toBeTruthy();
     expect(within(line("stats.example.org")).getByText("Nowy lub zmieniony")).toBeTruthy();

@@ -13,6 +13,7 @@ import {
 
 import type { ComposerChip } from "@/components/room/composer/ComposerChips";
 import type { TranscriptSectionVM } from "@/components/room/transcript/Transcript";
+import { useCustomGifLink } from "@/hooks/useGifConfig";
 import { translateMessage } from "@/i18n";
 import { ApiError } from "@/lib/api/errors";
 import { buildTranscript, initials } from "@/lib/format/format";
@@ -213,6 +214,8 @@ export function FriendsProvider({ children }: { children: ReactNode }) {
     );
 
   const present = useMemo(() => createTranscriptPresenter(), []);
+  // Known once the instance has answered; messages shown before then are parsed again.
+  const customGifLink = useCustomGifLink();
   const presentation = useMemo<PresentationContext>(() => {
     // Both authors are already `User`s, so no directory lookup is needed.
     const avatars = new Map<string, string>();
@@ -229,8 +232,9 @@ export function FriendsProvider({ children }: { children: ReactNode }) {
       pinnedIds: NO_PINS,
       reactionsOf: () => [],
       extFallback: t("attachment.extFallback"),
+      customGifLink,
     };
-  }, [user, active?.peer, customEmoji, t]);
+  }, [user, active?.peer, customEmoji, t, customGifLink]);
 
   const collapseSealed = useMemo(() => createSealedCollapser(), []);
   const sections = useMemo<TranscriptSectionVM[]>(() => {

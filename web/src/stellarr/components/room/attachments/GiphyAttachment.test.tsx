@@ -2,30 +2,35 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as ConfigModule from "@/lib/gifs/config";
 import {
   fetchGiphyGif,
-  readGiphyConfig,
   resolveGiphyApiKey,
   trackGiphyAction,
   type GiphyGif,
-} from "@/lib/giphy/giphy";
-import type * as GiphyModule from "@/lib/giphy/giphy";
-import { giphyChoice } from "@/lib/giphy/giphyChoice";
+} from "@/lib/gifs/giphy/giphy";
+import type * as GiphyModule from "@/lib/gifs/giphy/giphy";
+import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 
-import type { GiphyPart } from "@/lib/messages/parts";
+import type { GifPart } from "@/lib/messages/parts";
+
+import { GIPHY_CONFIG, setGifConfig } from "@/test/gifConfig";
 
 import { GiphyAttachment } from "./GiphyAttachment";
 
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
+vi.mock("@/lib/gifs/giphy/giphy", async (importOriginal) => ({
   ...(await importOriginal<typeof GiphyModule>()),
-  readGiphyConfig: vi.fn(),
-  answeredGiphyConfig: vi.fn(() => undefined),
   resolveGiphyApiKey: vi.fn(),
   fetchGiphyGif: vi.fn(),
   trackGiphyAction: vi.fn(),
 }));
 
-const part: GiphyPart = { kind: "giphy", id: "abc123", pageUrl: "https://giphy.com/gifs/abc123" };
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
+}));
+
+const part: GifPart = { kind: "gif", provider: "giphy", id: "abc123", pageUrl: "https://giphy.com/gifs/abc123" };
 
 const gif: GiphyGif = {
   id: "abc123",
@@ -43,7 +48,7 @@ beforeEach(() => {
   vi.mocked(fetchGiphyGif).mockReset();
   vi.mocked(trackGiphyAction).mockReset();
   vi.mocked(resolveGiphyApiKey).mockReset().mockResolvedValue("key");
-  vi.mocked(readGiphyConfig).mockReset().mockResolvedValue({ enabled: true, apiKey: "key" });
+  setGifConfig(GIPHY_CONFIG);
   window.localStorage.clear();
   giphyChoice.set(true);
   giphyChoice.accountRead();
@@ -145,7 +150,7 @@ describe("GiphyAttachment with the person's GIPHY switch off", () => {
   it("loads the one GIF it is asked to, and no other", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchGiphyGif).mockResolvedValue(gif);
-    const other: GiphyPart = { kind: "giphy", id: "zzz999", pageUrl: "https://giphy.com/gifs/zzz999" };
+    const other: GifPart = { kind: "gif", provider: "giphy", id: "zzz999", pageUrl: "https://giphy.com/gifs/zzz999" };
     render(
       <>
         <GiphyAttachment part={part} />
@@ -163,7 +168,7 @@ describe("GiphyAttachment with the person's GIPHY switch off", () => {
   });
 
   it("offers no button while the instance offers no GIFs", async () => {
-    vi.mocked(readGiphyConfig).mockResolvedValue({ enabled: false, apiKey: "" });
+    setGifConfig({ provider: null });
     render(<GiphyAttachment part={part} />);
     await act(async () => {
       await Promise.resolve();

@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { giphyIdFromUrl } from "@/lib/giphy/giphy";
+import { answeredGifConfig } from "@/lib/gifs/config";
+import { customGifIdFromUrl } from "@/lib/gifs/custom";
+import { giphyIdFromUrl } from "@/lib/gifs/giphy/giphy";
 import type {
   Attachment,
   ChatPort,
@@ -132,12 +134,20 @@ export function useChatComposer({
       if (channelId === null || user === null) {
         throw new Error("No active chat channel.");
       }
-      if (giphyIdFromUrl(pageUrl) === null) {
+      // The picker only opens once the instance has said which provider it
+      // has, so the answer is at hand.
+      const config = answeredGifConfig();
+      if (config?.provider === "custom") {
+        if (customGifIdFromUrl(config.custom.link, pageUrl) === null) {
+          throw new Error("Not the page of a GIF from this instance's provider.");
+        }
+      } else if (giphyIdFromUrl(pageUrl) === null) {
         throw new Error("Not a canonical GIPHY GIF URL.");
       }
-      // A GIF is independent of the current draft and queued files. The
-      // canonical page is persisted; readers resolve the media straight from
-      // GIPHY, so Stellarr never proxies or caches it.
+      // A GIF is independent of the current draft and queued files. Its page
+      // is persisted: readers resolve a GIPHY GIF's media straight from GIPHY,
+      // so Stellarr never proxies or caches it, and a custom provider's GIF
+      // from their own instance.
       await publish(pageUrl, [], replyTarget);
       settleReply();
     },
