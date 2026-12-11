@@ -496,7 +496,7 @@ impl Fetcher {
             .get(CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .and_then(parse_content_type);
-        if !media_type.is_some_and(|value| value.media_type == "video/mp4") {
+        if media_type.is_none_or(|value| value.media_type != "video/mp4") {
             return Err(Failure::NotAPage);
         }
         if announced_length(&response.headers).is_some_and(|length| length > cap as u64) {
