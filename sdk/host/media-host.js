@@ -8,9 +8,12 @@ const kinds = ["microphoneLevel", "cameraTile"];
 export const gifLimits = { searchesPerMinute: 30, loadsPerMinute: 120, concurrentLoads: 4, queuedLoads: 32,
   bytes: { preview: 4 * 1024 * 1024, full: 8 * 1024 * 1024 }, pageSize: 24, queryLength: 50, maxOffset: 4999 };
 const gifCodes = ["permission", "unavailable", "declined", "rateLimited", "notFound", "failed"];
-// GIPHY sends GIF and WebP; the simulator's offline set is SVG.
+// The providers send GIF and WebP; the simulator's offline set is SVG.
 const gifTypes = ["image/gif", "image/webp", "image/svg+xml"];
 const gifError = (code, message) => Object.assign(new Error(message), { code });
+// A GIPHY id, or `c.` and the id of the instance's custom provider. Which of
+// them the page's provider takes is its own check.
+export const gifId = /^(?:[A-Za-z0-9]{1,64}|c\.[A-Za-z0-9_-]{1,64})$/;
 const pixels = value => Number.isSafeInteger(value) && value > 0 ? value : 1;
 export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, permissions = [], controls, tile, camera, cloneLocalCamera, volume = 1, muted = () => false, fixtures = false, language = "en", overlay, ask, labels = {}, gifs, assets, files, onDevices }) {
   const words = (en, polish) => (typeof language === "function" ? language() : language).startsWith("pl") ? polish : en;
@@ -170,7 +173,7 @@ export function bindMediaHost({ frame, origin, nonce, embedHosts = [], title, pe
         ...(typeof item.alt === "string" ? { alt: item.alt } : {}), width: pixels(item.width), height: pixels(item.height) }));
       return { value: { items, offset: Number(page.offset) || 0, total: Number(page.total) || 0 } };
     }
-    if (typeof data.gif !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(data.gif)) throw gifError("notFound", "Unknown GIF.");
+    if (typeof data.gif !== "string" || !gifId.test(data.gif)) throw gifError("notFound", "Unknown GIF.");
     const size = data.size === "full" ? "full" : "preview";
     gifBudget("gifLoad", gifLimits.loadsPerMinute);
     await gifSlot(signal);

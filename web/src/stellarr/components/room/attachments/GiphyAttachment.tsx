@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 
-import { useGifsEnabled, useGiphyAccess } from "@/hooks/useGifsEnabled";
+import { useGifConfig, useGiphyAccess } from "@/hooks/useGifConfig";
 import {
   fetchGiphyGif,
   GIPHY_REFERRER_POLICY,
   resolveGiphyApiKey,
   trackGiphyAction,
   type GiphyGif,
-} from "@/lib/giphy/giphy";
+} from "@/lib/gifs/giphy/giphy";
 import { useLanguage } from "@/state/LanguageProvider";
 
-import type { GalleryImage, GiphyPart } from "@/lib/messages/parts";
+import type { GalleryImage, GifPart } from "@/lib/messages/parts";
 
 export interface GiphyAttachmentProps {
-  part: GiphyPart;
+  part: GifPart;
   onOpen?(images: GalleryImage[], index: number): void;
 }
 
@@ -36,7 +36,9 @@ const REL = "ugc nofollow noopener noreferrer";
 export function GiphyAttachment({ part, onOpen }: GiphyAttachmentProps) {
   const { t } = useLanguage();
   const access = useGiphyAccess();
-  const offered = useGifsEnabled();
+  // One GIF can be loaded by hand only while GIPHY is the instance's provider:
+  // with another, or none, there is no key to load it with.
+  const offered = useGifConfig()?.provider === "giphy";
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   // The GIF the person loaded by hand while the switch is off.
   const [loadedByHand, setLoadedByHand] = useState<string | null>(null);

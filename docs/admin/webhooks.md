@@ -51,7 +51,7 @@ The URL has the form `https://<your-domain>/api/webhooks/<id>/<secret>`.
 The message shows the webhook's name with a `webhook` label that members cannot put on their own messages. Name and channel always come from the webhook record, whatever the request says.
 
 - **No notifications.** `@name`, `@everyone`, `@here`, `@wszyscy`, and `@obecni` stay plain text. Nobody gets an inbox entry, an email, or a push notification, and the text is not styled as a mention.
-- **No previews.** Stellarr does not fetch link previews for the message. A text that is only a GIPHY page link stays a link and is not turned into a GIF.
+- **No previews.** Stellarr does not fetch link previews for the message. A text that is only a GIPHY page link, or the link of a GIF from the instance's [custom GIF provider](gif-providers.md), stays a link and is not turned into a GIF.
 - **Links.** Emphasis, code, and plain `http(s)` addresses render as in any message. A labelled link such as `[label](https://example.com)` shows as that literal text, so a sender cannot hide the destination behind a label.
 - **No edits.** Nobody can edit the message. A member with `manageMessages` in the channel can delete it like any other message.
 - **Everything else is ordinary.** Members can reply, open a thread, react, and pin it under their own permissions. The message counts as unread, is found by search, and is kept in history. Slow mode does not apply to webhooks. The webhook's name opens a card for the integration, not a profile.

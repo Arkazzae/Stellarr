@@ -14,7 +14,7 @@ Commands:
   config validate                Validate the stored configuration without saving.
   secrets list                   List secret names, state, source and update time.
   secrets set <name> --stdin     Store an encrypted secret from stdin (or a hidden prompt).
-  secrets clear <name>           Remove the stored override and fall back to the environment.
+  secrets clear <name>           Remove the stored value; the environment's stands, if it has one.
   users list                     List accounts (limited, no hashes or tokens).
   users show <id-or-username>    Show one account.
   sessions list [--user <who>]   List active sessions (limited, no cookies or tokens).

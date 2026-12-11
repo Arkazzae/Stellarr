@@ -9,7 +9,8 @@
 
 import { translateForDocument } from "@/i18n/defaultLocale";
 import { formatBytes } from "@/lib/format/format";
-import { giphyIdFromUrl } from "@/lib/giphy/giphy";
+import { customGifIdFromUrl } from "@/lib/gifs/custom";
+import { giphyIdFromUrl } from "@/lib/gifs/giphy/giphy";
 import type { Attachment, Message, MessageEmbed } from "@/ports";
 
 import { stampedGroups } from "./groupMentions";
@@ -18,6 +19,7 @@ import type {
   AudioPart,
   EmbedPart,
   FilePart,
+  GifPart,
   MessagePart,
   TextPart,
   VideoEmbedPart,
@@ -37,7 +39,7 @@ export type {
   FilePart,
   GalleryImage,
   GalleryPart,
-  GiphyPart,
+  GifPart,
   ImagePart,
   MessagePart,
   TextPart,
@@ -213,6 +215,24 @@ export interface ToPartsOptions {
   mentions?: ReadonlyMap<string, MentionTarget>;
   /** What the badge of a file with no extension says. Without one, the page's language decides. */
   extFallback?: string;
+  /**
+   * The page template of the instance's custom GIF provider (`{id}` where the
+   * id goes). Without it, as before the configuration has arrived, a custom
+   * provider's GIF page is an ordinary link.
+   */
+  customGifLink?: string;
+}
+
+/** The GIF a whole message is, or null. GIPHY's pages are known whichever provider is active. */
+function gifOf(content: string, customGifLink: string | undefined): GifPart | null {
+  const giphyId = giphyIdFromUrl(content);
+  // GIPHY's terms prohibit proxying or storing its media. The message keeps
+  // the canonical page link, so every reader resolves the current rendition
+  // from GIPHY directly while an older client still sees a useful link.
+  if (giphyId !== null) return { kind: "gif", provider: "giphy", id: giphyId, pageUrl: content };
+  const customId = customGifIdFromUrl(customGifLink, content);
+  if (customId !== null) return { kind: "gif", provider: "custom", id: customId, pageUrl: content };
+  return null;
 }
 
 /**
@@ -235,14 +255,11 @@ export function toParts(message: Message, options: ToPartsOptions = {}): Message
   const parts: MessagePart[] = [];
 
   // A webhook or a bot wrote it, not a member: what it says never makes a
-  // reader's client contact a third party, so its GIPHY link stays a link.
+  // reader's client fetch a GIF, so its GIF page stays a link.
   const marked = message.integration != null;
-  const giphyId = marked ? null : giphyIdFromUrl(content);
-  if (giphyId !== null) {
-    // GIPHY's terms prohibit proxying or storing its media. The message keeps
-    // the canonical page link, so every reader resolves the current rendition
-    // from GIPHY directly while an older client still sees a useful link.
-    parts.push({ kind: "giphy", id: giphyId, pageUrl: content });
+  const gif = marked ? null : gifOf(content, options.customGifLink);
+  if (gif !== null) {
+    parts.push(gif);
   } else {
     const previews = message.embeds.flatMap((embed) => {
       const part = embedPart(embed);

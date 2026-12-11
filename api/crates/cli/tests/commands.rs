@@ -443,10 +443,29 @@ fn nullable_integrations_keep_preference_source_and_effective_availability_apart
         .unwrap();
     assert_eq!(stored, Some(true));
 
-    let with_key = instance.run_with_environment(
-        &[("STELLARR_GIPHY_API_KEY", "env-giphy")],
+    // GIPHY's key has no environment fallback: a variable of the old name
+    // changes nothing, and the key stored in the database does.
+    let from_environment = instance.run_with_environment(
+        &[
+            ("STELLARR_GIPHY_API_KEY", "env-giphy"),
+            ("Giphy__ApiKey", "env-giphy"),
+        ],
         &["--json", "config", "get", "giphy.enabled"],
     );
+    assert_eq!(from_environment.json()["data"]["effectiveValue"], false);
+    let stored = instance.run_with_stdin(
+        "panel-giphy\n",
+        &[
+            "--json",
+            "secrets",
+            "set",
+            "giphy.api-key",
+            "--stdin",
+            "--yes",
+        ],
+    );
+    assert_eq!(stored.exit, 0, "{}", stored.output);
+    let with_key = instance.run(&["--json", "config", "get", "giphy.enabled"]);
     assert_eq!(with_key.json()["data"]["value"], true);
     assert_eq!(with_key.json()["data"]["effectiveValue"], true);
 
@@ -591,6 +610,48 @@ fn secrets_use_the_existing_master_key_and_never_reach_the_output() {
         })
         .unwrap();
     assert_eq!((rows, audits), (0, 2));
+}
+
+#[test]
+fn both_gif_keys_are_set_and_cleared_here_and_name_no_environment_variable() {
+    let instance = Instance::started();
+    for name in ["giphy.api-key", "gifs.custom.api-key"] {
+        let set = instance.run_with_stdin(
+            "a-key\n",
+            &["--json", "secrets", "set", name, "--stdin", "--yes"],
+        );
+        assert_eq!(set.exit, 0, "{name}: {}", set.output);
+        assert_eq!(set.json()["data"]["source"], "database", "{name}");
+        assert_eq!(set.json()["data"]["variable"], "", "{name}");
+    }
+    let list = instance.run(&["secrets", "list"]);
+    assert_eq!(list.exit, 0, "{}", list.output);
+    for name in ["giphy.api-key", "gifs.custom.api-key"] {
+        let line = list
+            .output
+            .lines()
+            .find(|line| line.starts_with(&format!("{name}:")))
+            .unwrap_or_else(|| panic!("{name} is listed: {}", list.output));
+        assert!(line.contains("no environment fallback"), "{line}");
+    }
+    assert!(!list.output.contains("STELLARR_GIPHY_API_KEY"));
+    for name in ["giphy.api-key", "gifs.custom.api-key"] {
+        let clear = instance.run(&["secrets", "clear", name, "--yes"]);
+        assert_eq!(clear.exit, 0, "{}{}", clear.output, clear.error);
+        assert!(
+            clear.output.contains("has no environment fallback"),
+            "{}",
+            clear.output
+        );
+        assert!(!clear.output.contains("STELLARR_"), "{}", clear.output);
+    }
+    let help = instance.run(&["secrets", "--help"]);
+    assert!(
+        help.output.contains("gifs.custom.api-key"),
+        "{}",
+        help.output
+    );
+    assert!(!help.output.contains("STELLARR_GIPHY_API_KEY"));
 }
 
 #[test]

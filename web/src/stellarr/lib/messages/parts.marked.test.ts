@@ -13,7 +13,7 @@ const nodesOf = (parts: ReturnType<typeof toParts>): InlineNode[] =>
 
 describe("the parts of a message that no member wrote", () => {
   it("keeps a message that is only a GIPHY page link as a link, where a member's becomes a GIF", () => {
-    expect(toParts(message("m1", 1, { content: PAGE }))).toEqual([{ kind: "giphy", id: "AbCd1234", pageUrl: PAGE }]);
+    expect(toParts(message("m1", 1, { content: PAGE }))).toEqual([{ kind: "gif", provider: "giphy", id: "AbCd1234", pageUrl: PAGE }]);
 
     for (const integration of [WEBHOOK, BOT]) {
       const parts = toParts(message("m2", 2, { content: PAGE, integration }));
@@ -23,7 +23,7 @@ describe("the parts of a message that no member wrote", () => {
   });
 
   it("treats a null marker as a member's message", () => {
-    expect(toParts(message("m3", 3, { content: PAGE, integration: null }))[0]?.kind).toBe("giphy");
+    expect(toParts(message("m3", 3, { content: PAGE, integration: null }))[0]?.kind).toBe("gif");
   });
 
   it("styles no @name and no group word, and shows a labelled link as literal text", () => {

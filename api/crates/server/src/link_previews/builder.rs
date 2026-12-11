@@ -34,6 +34,9 @@ struct Stored {
 
 struct Source {
     content: String,
+    /// The link of the custom GIF provider in effect: its GIFs are left to
+    /// the viewer's client, as GIPHY's are.
+    gifs: Option<crate::gifs::protocol::LinkTemplate>,
     author: Id,
     edited_at: Option<Timestamp>,
     cards: Option<String>,
@@ -52,6 +55,7 @@ pub async fn build(
     let source = state
         .database()
         .read(move |db| -> Result<Option<Source>, DbError> {
+            let gifs = crate::gifs::provider::custom_link(db)?;
             Ok(db
                 .query_row(
                     "SELECT m.\"Content\", m.\"AuthorId\", m.\"EditedAt\", p.\"Cards\"
@@ -60,7 +64,7 @@ pub async fn build(
                        AND (NOT ?2 OR ((p.\"AttemptedAt\" IS NULL OR p.\"AttemptedAt\" < ?3)
                          AND NOT EXISTS (SELECT 1 FROM \"MessageEmbeds\" e WHERE e.\"MessageId\" = m.\"Id\")))",
                     params![message, imported, retry_before()],
-                    |row| Ok(Source { content: row.get(0)?, author: row.get(1)?, edited_at: row.get(2)?, cards: row.get(3)? }),
+                    |row| Ok(Source { content: row.get(0)?, gifs: gifs.clone(), author: row.get(1)?, edited_at: row.get(2)?, cards: row.get(3)? }),
                 )
                 .optional()?)
         })
@@ -77,6 +81,15 @@ pub async fn build(
         .and_then(|data| serde_json::from_str(data).ok())
         .unwrap_or_default();
     for (position, link) in links.iter().enumerate() {
+        // A GIF of the custom provider is shown by the viewer's client, which
+        // asks this server for it: it is not a page to read.
+        if source
+            .gifs
+            .as_ref()
+            .is_some_and(|template| template.id_of(link).is_some())
+        {
+            continue;
+        }
         // The history queue is already limited across all imported authors.
         if !imported && !unfurls.try_acquire(source.author) {
             break;

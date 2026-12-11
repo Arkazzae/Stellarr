@@ -28,8 +28,12 @@ const settings = {
   smtpUsername: "",
   smtpPasswordConfigured: false,
   mailReady: true,
-  giphyEnabled: false,
-  giphyKeyConfigured: false,
+  gifsEnabled: false,
+  gifProvider: null,
+  gifProviderAddress: "",
+  gifProviderName: null,
+  gifProviderMediaHosts: [],
+  gifProviderKeyConfigured: false,
   incomingWebhooksEnabled: false,
   inviteMailEnabled: true,
   recoveryMailEnabled: true,
@@ -90,7 +94,7 @@ describe("the incoming webhooks switch and the second step", () => {
 
     expect(await screen.findByText("Webhooki przychodzące są teraz dozwolone.")).toBeTruthy();
     expect(sent[0]).toMatchObject({ incomingWebhooksEnabled: true });
-    expect(sent[0]).not.toHaveProperty("giphyEnabled");
+    expect(sent[0]).not.toHaveProperty("gifsEnabled");
     expect(sent[0]).not.toHaveProperty("resendEnabled");
     expect(screen.queryByText("Potwierdź drugi krok")).toBeNull();
   });

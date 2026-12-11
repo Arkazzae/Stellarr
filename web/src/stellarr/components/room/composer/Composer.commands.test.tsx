@@ -2,13 +2,13 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type * as GiphyModule from "@/lib/giphy/giphy";
+import type * as GiphyModule from "@/lib/gifs/giphy/giphy";
 
 import { Composer, type ComposerProps, type MentionCandidate } from "./Composer";
 
 const giphy = vi.hoisted(() => ({ fetchPage: vi.fn(), resolveApiKey: vi.fn() }));
 
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
+vi.mock("@/lib/gifs/giphy/giphy", async (importOriginal) => ({
   ...(await importOriginal<typeof GiphyModule>()),
   fetchGiphyPage: giphy.fetchPage,
   resolveGiphyApiKey: giphy.resolveApiKey,

@@ -14,11 +14,11 @@ Standalone instance operator SPA served at `/cockpit` on the instance origin and
 | **Activities** | `/cockpit/activities` | Install static multiplayer activities from GitHub releases, review permissions/external hosts, update/toggle/uninstall, install and update dates, the server's update checks (every 12 h, or on demand), and pair dev previews. |
 | **Bots** | `/cockpit/bots` | Admit bots from a `stellarr.bot.json` manifest with the operator recorded for them, review and approve updates, change the operator (which suspends installations and replaces the credential), replace the credential, enable, disable and remove bots, and set the days a superseded revision stays supported. A credential is shown once. |
 | **Backups** | `/cockpit/backups` | Online `.db` snapshots and full `.zip` archives, SHA-256 verification, downloads, and schedules. |
-| **Integrations** | `/cockpit/integrations` | Resend mail, GIPHY key validation, Web Push VAPID status, OIDC invite sign-up toggles, and Cloudflare R2 (`s3` or `worker`). |
+| **Integrations** | `/cockpit/integrations` | Resend mail, the GIF provider (GIPHY or a [custom provider](../../../docs/admin/gif-providers.md)) with its key and connection test, Web Push VAPID status, OIDC invite sign-up toggles, and Cloudflare R2 (`s3` or `worker`). |
 | **Settings** | `/cockpit/settings` | Instance name, time zone, file storage quota, retention windows, SMTP transport, MFA policy, desktop version gates, and UI language. |
 
 > [!NOTE]
-> Secrets stored in Cockpit are sealed with AES-256-GCM under `/data/stellarr/keys/master.key`, override `.env` immediately, and are never returned to browsers.
+> Secrets stored in Cockpit are sealed with AES-256-GCM under `/data/stellarr/keys/master.key`, override `.env` immediately, and are never returned to browsers. The two GIF keys (`giphy.api-key`, `gifs.custom.api-key`) have no `.env` variable; the secrets route sends an empty `variable` for them.
 
 ## Architecture and isolation
 

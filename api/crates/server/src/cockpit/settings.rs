@@ -5,7 +5,8 @@
 //! saves, there is none and the installation's own values stand in for it;
 //! the first save writes it. Everything that reads a setting reads the row
 //! again, so a change counts from the next request on (mail, the second
-//! step's rules, retention and the GIF switch all do).
+//! step's rules, retention and the GIF switch all do). The GIF provider
+//! itself is chosen apart, in [`super::gifs`].
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -86,8 +87,8 @@ struct SettingsDto {
     smtp_password_configured: bool,
     mail_ready: bool,
     push_ready: bool,
-    giphy_enabled: bool,
-    giphy_key_configured: bool,
+    #[serde(flatten)]
+    gifs: super::gifs::GifFields,
     mfa_requirement: &'static str,
     trusted_device_days: i64,
     auth_challenge_minutes: i64,
@@ -141,8 +142,11 @@ fn dto(
         smtp_password_configured: secrets.smtp_password().is_set(),
         mail_ready: transport.ready,
         push_ready: crate::delivery::vapid_keys(&state.settings().push).is_some(),
-        giphy_enabled: crate::bootstrap::resolve_giphy(row.giphy_enabled, secrets).enabled,
-        giphy_key_configured: secrets.get(&secrets::GIPHY_API_KEY).is_set(),
+        gifs: super::gifs::fields(
+            row.giphy_enabled,
+            crate::gifs::provider::load(db, row.server)?.as_ref(),
+            secrets,
+        ),
         mfa_requirement: policy::normalize_requirement(Some(&row.mfa_requirement)),
         trusted_device_days: row.trusted_device_days,
         auth_challenge_minutes: row.auth_challenge_minutes,
@@ -219,7 +223,10 @@ struct Change {
     smtp_security: Option<String>,
     smtp_username: Option<String>,
     resend_enabled: Option<bool>,
-    giphy_enabled: Option<bool>,
+    /// The GIF switch; `giphyEnabled` is its older name. Left out or `null`:
+    /// as it is.
+    #[serde(alias = "giphyEnabled")]
+    gifs_enabled: Option<bool>,
     mfa_requirement: Option<String>,
     #[serde(default)]
     trusted_device_days: Option<i32>,
@@ -294,6 +301,14 @@ impl Change {
         self.incoming_webhooks_enabled == Some(true) && !row.incoming_webhooks_enabled
     }
 
+    /// Whether the request turns GIFs on. With GIFs on, members' browsers
+    /// contact GIPHY or this server contacts the custom provider for them, so
+    /// it takes a fresh second step, as turning webhooks on does; turning
+    /// them off does not. Never chosen counts as on.
+    fn turns_gifs_on(&self, row: &Row) -> bool {
+        self.gifs_enabled == Some(true) && !row.giphy_enabled.unwrap_or(true)
+    }
+
     /// Which way the switch went, when this request moves it.
     fn webhooks_switched(&self, row: &Row) -> Option<bool> {
         self.incoming_webhooks_enabled
@@ -320,7 +335,7 @@ impl Change {
             smtp_security: self.smtp_security.clone(),
             smtp_username: self.smtp_username.clone(),
             resend_enabled: self.resend_enabled,
-            giphy_enabled: self.giphy_enabled,
+            giphy_enabled: self.gifs_enabled,
             mfa_requirement: self.mfa_requirement.clone(),
             trusted_device_days: wide(self.trusted_device_days),
             auth_challenge_minutes: wide(self.auth_challenge_minutes),
@@ -377,7 +392,8 @@ pub(super) async fn update(State(state): State<AppState>, request: Request) -> A
             if (change.changes_account_security()
                 || change.changes_mail(&settings)
                 || change.changes_android_floor(&settings)
-                || change.turns_webhooks_on(&settings))
+                || change.turns_webhooks_on(&settings)
+                || change.turns_gifs_on(&settings))
                 && !fresh::has_fresh_second_step(tx, caller.user, Some(caller.session), Timestamp::now())?
             {
                 return Err(fresh::refusal(&messages)?.into());

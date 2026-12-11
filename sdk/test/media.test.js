@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolveObjectURL } from "node:buffer";
 import test from "node:test";
 import { createGifFixtures } from "../host/gif-fixtures.js";
+import { gifId } from "../host/media-host.js";
 import { createMedia } from "../media.js";
 
 // The frame's half of the media bridge, with a fake parent on the other port.
@@ -84,7 +85,8 @@ test("the simulator's offline GIFs load in another tab and follow its GIFs menu"
   const page = await searching.search({ query: "ż".repeat(50), offset: 0, limit: 24 });
   assert.equal(page.items.length, 24);
   assert.equal(page.total, 48);
-  for (const item of page.items) assert.match(item.id, /^[A-Za-z0-9]{1,64}$/);
+  // The simulator's ids pass the page's check as GIPHY's do.
+  for (const item of page.items) assert.match(item.id, gifId);
 
   // A New player tab has a provider of its own and never saw the search.
   const pick = page.items[3];
@@ -95,10 +97,16 @@ test("the simulator's offline GIFs load in another tab and follow its GIFs menu"
   assert.match(new TextDecoder().decode(image.bytes), new RegExp("^<svg .*" + pick.alt + ".*</svg>$"));
   assert.equal((await searching.load({ gif: pick.id, size: "full", maxBytes: 8 * 1024 * 1024 })).width, pick.width);
 
-  for (const gif of ["fx99q00", "fx1qzz", "AbCd1234"])
+  for (const gif of ["fx99q00", "fx1qzz", "AbCd1234", "c.fx1q00"])
     await assert.rejects(searching.load({ gif, size: "preview", maxBytes: 1024 }), { code: "notFound" });
   mode = "declined";
   await assert.rejects(searching.search({ query: "cat", offset: 0, limit: 12 }), { code: "declined" });
   mode = "unavailable";
   await assert.rejects(searching.load({ gif: pick.id, size: "preview", maxBytes: 1024 }), { code: "unavailable" });
+});
+
+test("the page accepts a GIPHY id and a custom provider's id after c., and nothing else", () => {
+  for (const id of ["AbCd1234", "a".repeat(64), "c.a1B2c3", "c.a_b-c", "c." + "x".repeat(64)]) assert.match(id, gifId);
+  for (const id of ["", "a_b", "a-b", "a".repeat(65), "c.", "c.a.b", "c." + "x".repeat(65), "d.abc", "C.abc", "c.a/b", "c.a b"])
+    assert.doesNotMatch(id, gifId);
 });

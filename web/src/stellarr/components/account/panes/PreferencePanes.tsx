@@ -94,7 +94,7 @@ export function PrivacyPane({
   giphy,
 }: PreferencePaneProps & {
   blocked?: BlockedPeopleProps;
-  /** Absent while the instance offers no GIFs, when the switch would change nothing. */
+  /** Absent unless GIPHY is the instance's GIF provider, when the switch would change nothing. */
   giphy?: GiphyPreferenceProps;
 }) {
   const { t } = useLanguage();

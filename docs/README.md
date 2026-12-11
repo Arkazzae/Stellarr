@@ -14,7 +14,7 @@ Step-by-step installation, networking, TLS, and upgrade guides for operators.
 | [Compose services](https://github.com/Arkazzae/Stellarr/tree/main/deploy/services) | Separate web, API, media, and optional TURN containers |
 | [Quick start](install/quick-start.md) | One-line `install.sh` setup, manual Docker Compose install, `/setup` wizard, and first voice call |
 | [Requirements](install/requirements.md) | Host sizing (from 50 MiB idle RAM), storage quotas, published ports, LAN/NAT rules, and outbound network policy |
-| [Configuration](install/configuration.md) | Precedence rules, all 61 `STELLARR_*` variables, raw `Section__Key` overrides, logging, and `docker run` |
+| [Configuration](install/configuration.md) | Precedence rules, all 67 `STELLARR_*` variables, raw `Section__Key` overrides, logging, and `docker run` |
 | [Reverse proxy and TLS](install/reverse-proxy-and-tls.md) | Custom CA certificates, Caddy and Nginx configs, `STELLARR_TRUSTED_PROXIES`, and direct WebRTC routing |
 | [Unraid](install/unraid.md) | User template installation, port-pair rules, Nginx Proxy Manager bridge setup, and CLI commands |
 | [Upgrading](install/upgrading.md) | Pre-upgrade volume snapshots, release updates, SQLite schema compatibility, and rollbacks |
@@ -29,6 +29,7 @@ Day-to-day server management, security policies, backups, and external integrati
 | [Stellarr Cockpit](admin/cockpit.md) | `/cockpit` operator panel: users, servers, activities, bots, runtime metrics, logs, backups, integrations, and settings |
 | [Operator CLI](admin/cli.md) | `stellarr` commands for health checks, DB settings, sealed secrets, session revocation, MFA recovery, and staged restores |
 | [Incoming webhooks](admin/webhooks.md) | Posting text to a channel with one HTTPS request: the Cockpit switch, creating and rotating URLs, request and response reference, Discord compatibility, rate limits, and keeping URLs secret |
+| [GIF providers](admin/gif-providers.md) | Choosing GIPHY or a custom provider, what each means for privacy and the key, setting one up in Cockpit, how GIFs appear in messages, and the provider protocol v1 for writing your own |
 | [Bots](admin/bots.md) | Slash-command bots: what they can and cannot do, admitting one in Cockpit with its operator and credential, installing it on a server, what members see, updates and how long an old revision keeps working, changing the operator, limits, audit, restores, and troubleshooting |
 | [Account security](admin/account-security.md) | Passkeys, TOTP, email codes, OIDC linking and passwordless sign-ups, instance MFA policies, and recovery flows |
 | [Automatic backups](admin/backups.md) | Scheduled full `.zip` archives, archive structure, staged startup restores, and post-restore token cleanup |

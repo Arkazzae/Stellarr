@@ -10,7 +10,7 @@ import {
   type ComposerCommandHost,
   type ComposerScheduling,
 } from "@/components/room/composer/Composer";
-import { useGifsEnabled, useGiphyAccess } from "@/hooks/useGifsEnabled";
+import { useGifConfig, useGiphyAccess } from "@/hooks/useGifConfig";
 import type { MessageKey, Translator } from "@/i18n";
 import { groupMentionCandidates } from "@/lib/messages/composerMentions";
 import type { GroupMention } from "@/lib/messages/groupMentions";
@@ -47,10 +47,13 @@ interface RoomComposerProps {
  */
 export function RoomComposer({ channelName, threadRootId, commands }: RoomComposerProps) {
   const chat = useChatRoom();
-  // The operator can turn GIFs off in Cockpit, and each person for themselves
-  // in their settings; either way the composer offers no GIF button.
-  const gifsOffered = useGifsEnabled();
+  // The operator can turn GIFs off in Cockpit; either way the composer offers
+  // no GIF button. Each person can turn GIPHY off for themselves in their
+  // settings, which matters only while GIPHY is the provider: a custom one is
+  // reached through this instance, never by the browser.
+  const gifProvider = useGifConfig()?.provider ?? null;
   const giphyAccess = useGiphyAccess();
+  const gifsOffered = gifProvider === "custom" || (gifProvider === "giphy" && giphyAccess === "on");
   const { members, server, canCreateEvents, canMentionEveryone } = useDirectory();
   const { user } = useSession();
   const scope = user && chat.channelId ? draftScope(user.id, server.id, chat.channelId, threadRootId ?? "") : undefined;
@@ -217,7 +220,7 @@ export function RoomComposer({ channelName, threadRootId, commands }: RoomCompos
         {...(groupMentions === undefined ? {} : { groupMentions })}
         commandHost={commandHost}
         {...(scheduling === undefined ? {} : { scheduling })}
-        {...(gifsOffered && giphyAccess === "on" ? { onGif: chat.sendGif } : {})}
+        {...(gifsOffered ? { onGif: chat.sendGif } : {})}
         {...(chat.channelId === null
           ? {}
           : {

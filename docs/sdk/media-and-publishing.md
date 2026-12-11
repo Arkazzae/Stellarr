@@ -1,6 +1,6 @@
 # Media, manifest, and publishing
 
-Activities run inside a sandboxed origin with direct `getUserMedia` and `getDisplayMedia` disabled for privacy. Instead, Stellarr provides a built-in **Game audio** mixer plus two consented media capabilities—microphone voice levels and host-rendered camera tiles—and GIF search through the instance's GIPHY integration, alongside deterministic release packaging for **Cockpit → Activities**.
+Activities run inside a sandboxed origin with direct `getUserMedia` and `getDisplayMedia` disabled for privacy. Instead, Stellarr provides a built-in **Game audio** mixer plus two consented media capabilities—microphone voice levels and host-rendered camera tiles—and GIF search through the instance's GIF provider, alongside deterministic release packaging for **Cockpit → Activities**.
 
 The sandbox does allow ordinary browser downloads. To save a file such as a replay GIF, turn it into a `Blob`, give it an object URL, and click an `<a download>` link. No SDK call or manifest permission is involved:
 
@@ -140,7 +140,16 @@ A party game can let each player search GIFs for a prompt and show everyone's pi
 }
 ```
 
-The activity's frame never contacts GIPHY. The Stellarr page around it searches GIPHY and fetches each GIF itself, under the rules chat follows: the instance's GIPHY switch and key in **Cockpit → Integrations**, and each player's own GIPHY setting under **Settings → Privacy**. The frame receives GIF ids, descriptions, sizes and image bytes, never a GIPHY address, the API key or GIPHY's analytics. Nothing passes through or stays on the Stellarr server. Searches use the player's interface language and GIPHY's `pg-13` rating; an empty query lists trending GIFs.
+The activity's frame never contacts a GIF provider. The Stellarr page around it searches the instance's [GIF provider](../admin/gif-providers.md) and fetches each GIF itself, under the rules chat follows: the GIF switch and the provider chosen in **Cockpit → Integrations**. The provider is GIPHY or a custom one, and the frame is not told which. It receives GIF ids, descriptions, sizes and image bytes, never a provider's address, a key or analytics. Searches use the player's interface language; an empty query lists the provider's trending or popular GIFs.
+
+| | GIPHY | Custom provider |
+| --- | --- | --- |
+| Who fetches | Each player's browser, directly from GIPHY; nothing passes through the Stellarr server | The Stellarr server, which serves the bytes to the page from the instance |
+| Player's own setting | Each player's GIPHY setting under **Settings → Privacy** applies (`declined`) | None; `declined` does not occur |
+| Attribution | GIPHY's mark in the activity bar, and GIPHY's analytics | Neither |
+| Content rating | GIPHY's `pg-13` | The provider's own |
+
+Treat an id as an opaque string of at most 66 characters from `A-Z a-z 0-9 . _ -`. A GIPHY id and a custom provider's id look different (the latter starts with `c.`); after the operator switches provider, an id of the other kind answers `notFound`.
 
 Put GIF **ids** in shared state and let every client load each id itself:
 
@@ -170,7 +179,7 @@ async function showPick(id: string, slot: HTMLElement) {
 }
 ```
 
-`load()` resolves to `{ url, type, width, height, alt?, release() }`. The `url` works in an `<img>` at once. `release()` revokes it, and closing the session revokes the rest. `"preview"` is GIPHY's small rendition, about 200 pixels wide; `"full"` is up to about 480 pixels and larger. Keep the image you loaded while you show it instead of loading the id again.
+`load()` resolves to `{ url, type, width, height, alt?, release() }`. The `url` works in an `<img>` at once. `release()` revokes it, and closing the session revokes the rest. `"preview"` is the provider's small rendition, about 200 pixels wide; `"full"` is up to about 480 pixels and larger. Keep the image you loaded while you show it instead of loading the id again.
 
 Every rejection carries `error.code`, so the game can choose what each player sees:
 
@@ -178,16 +187,16 @@ Every rejection carries `error.code`, so the game can choose what each player se
 | --- | --- | --- |
 | `permission` | The manifest lacks `media.gifs`. | Nothing: fix the manifest. |
 | `unavailable` | The instance offers no GIFs, or the activity runs outside Stellarr. | Hide the GIF parts, for example let the player type a caption. |
-| `declined` | This player turned GIPHY off. Other players' picks stay hidden for them too. | Say that GIFs are off in their privacy settings, and show other picks as placeholders. |
-| `rateLimited` | This frame, or the instance's shared GIPHY key, asked too often. | Wait, then try again. |
-| `notFound` | GIPHY has no such GIF any more. | Skip the pick. |
-| `failed` | GIPHY could not be reached, sent an unusable image, or did not answer in time. | Offer to try again. |
+| `declined` | GIPHY only: this player turned GIPHY off. Other players' picks stay hidden for them too. | Say that GIFs are off in their privacy settings, and show other picks as placeholders. |
+| `rateLimited` | This frame, or the instance's shared GIF provider, was asked too often. | Wait, then try again. |
+| `notFound` | The provider has no such GIF any more, or the id belongs to a provider the instance no longer uses. | Skip the pick. |
+| `failed` | The provider could not be reached, sent an unusable image, or did not answer in time. | Offer to try again. |
 
-Each frame may search `30` times and load `120` GIFs per minute, with `4` loads in flight, because the instance's one GIPHY key also serves chat. Wait for a pause in typing before searching. The [contract](../../sdk/CONTRACT.md#4-packaging-cockpit-lifecycle-and-limits) lists every limit.
+Each frame may search `30` times and load `120` GIFs per minute, with `4` loads in flight, because the instance's one GIF provider also serves chat. Wait for a pause in typing before searching. The [contract](../../sdk/CONTRACT.md#4-packaging-cockpit-lifecycle-and-limits) lists every limit.
 
-Once the activity has searched or shown a GIF, Stellarr puts GIPHY's mark in the activity bar. GIPHY requires this attribution, so the activity does not need to draw its own. The activity picker tells players before launch that the activity searches GIFs on GIPHY.
+When the provider is GIPHY, once the activity has searched or shown a GIF, Stellarr puts GIPHY's mark in the activity bar. GIPHY requires this attribution, so the activity does not need to draw its own. Under a custom provider no mark is shown and no GIPHY analytics are sent.
 
-In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG images labelled with the query, without a network or a key (`type` is `image/svg+xml` there; GIPHY sends `image/gif` or `image/webp`). Picks load in every **New player** tab. **GIFs** in **Devices** switches the page between **On**, **Off for this player** (`declined`) and **Off on the instance** (`unavailable`).
+In `npx stellarr dev`, `media.gifs` answers from an offline set of generated SVG images labelled with the query, without a network or a key (`type` is `image/svg+xml` there; on an instance it is `image/gif` or `image/webp`, whichever the provider). Picks load in every **New player** tab. **GIFs** in **Devices** switches the page between **On**, **Off for this player** (`declined`) and **Off on the instance** (`unavailable`).
 
 ---
 

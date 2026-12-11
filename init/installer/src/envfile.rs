@@ -364,10 +364,10 @@ STELLARR_LANGUAGE=en";
 
     #[test]
     fn comments_out_our_keys() {
-        let example = b"# STELLARR_DOMAIN=\nSTELLARR_DOMAIN=x\nSTELLARR_GIPHY_API_KEY=\r\n";
+        let example = b"# STELLARR_DOMAIN=\nSTELLARR_DOMAIN=x\nSTELLARR_RESEND_API_KEY=\r\n";
         assert_eq!(
             commented(example, &["STELLARR_DOMAIN"]),
-            b"# STELLARR_DOMAIN=\n# STELLARR_DOMAIN=x\nSTELLARR_GIPHY_API_KEY=\r\n"
+            b"# STELLARR_DOMAIN=\n# STELLARR_DOMAIN=x\nSTELLARR_RESEND_API_KEY=\r\n"
         );
     }
 }

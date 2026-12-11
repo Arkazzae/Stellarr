@@ -55,7 +55,7 @@ describe("the runtime API key", () => {
 
   it("lets the server turn GIFs off", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ enabled: false, apiKey: "" }));
+    fetchMock.mockResolvedValue(respond({ provider: null }));
 
     await expect(resolveGiphyApiKey()).rejects.toThrow(failure("giphy.keyMissing"));
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -70,21 +70,21 @@ describe("the runtime API key", () => {
 
   it("hands out no key when the server says GIFs are off, whatever key it sends", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ enabled: false, apiKey: "leftover" }));
+    fetchMock.mockResolvedValue(respond({ provider: null, giphy: { apiKey: "leftover" } }));
 
     await expect(resolveGiphyApiKey()).rejects.toThrow(failure("giphy.keyMissing"));
   });
 
   it("uses the server's key when GIFs are on", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ enabled: true, apiKey: " panel-key " }));
+    fetchMock.mockResolvedValue(respond({ provider: "giphy", giphy: { apiKey: " panel-key " } }));
 
     await expect(resolveGiphyApiKey()).resolves.toBe("panel-key");
   });
 
   it("asks the server once for callers that overlap or come later", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ enabled: true, apiKey: "from-server" }));
+    fetchMock.mockResolvedValue(respond({ provider: "giphy", giphy: { apiKey: "from-server" } }));
 
     const keys = await Promise.all([resolveGiphyApiKey(), resolveGiphyApiKey()]);
     keys.push(await resolveGiphyApiKey());
@@ -96,7 +96,7 @@ describe("the runtime API key", () => {
   it("asks again after a failure instead of remembering it", async () => {
     const resolveGiphyApiKey = await loadResolver();
     fetchMock.mockResolvedValueOnce(respond({}, { ok: false, status: 503 }));
-    fetchMock.mockResolvedValueOnce(respond({ enabled: true, apiKey: "second-try" }));
+    fetchMock.mockResolvedValueOnce(respond({ provider: "giphy", giphy: { apiKey: "second-try" } }));
 
     await expect(resolveGiphyApiKey()).rejects.toThrow(failure("giphy.configUnreadable"));
     await expect(resolveGiphyApiKey()).resolves.toBe("second-try");
@@ -104,26 +104,16 @@ describe("the runtime API key", () => {
 
   it("fails when the server has no key configured", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ enabled: true, apiKey: "   " }));
+    fetchMock.mockResolvedValue(respond({ provider: "giphy", giphy: { apiKey: "   " } }));
 
     await expect(resolveGiphyApiKey()).rejects.toThrow(failure("giphy.keyMissing"));
   });
 
   it("takes an answer that does not say GIFs are on as off, key or not", async () => {
     const resolveGiphyApiKey = await loadResolver();
-    fetchMock.mockResolvedValue(respond({ apiKey: "key-alone" }));
+    fetchMock.mockResolvedValue(respond({ giphy: { apiKey: "key-alone" } }));
 
     await expect(resolveGiphyApiKey()).rejects.toThrow(failure("giphy.keyMissing"));
-  });
-
-  it("keeps the answer at hand once it has come, for components mounted later", async () => {
-    vi.resetModules();
-    const giphy = await import("./giphy");
-    fetchMock.mockResolvedValue(respond({ enabled: true, apiKey: "key" }));
-
-    expect(giphy.answeredGiphyConfig()).toBeUndefined();
-    await giphy.readGiphyConfig();
-    expect(giphy.answeredGiphyConfig()).toEqual({ enabled: true, apiKey: "key" });
   });
 });
 

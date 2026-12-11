@@ -48,7 +48,25 @@ pub enum RateLimitPolicy {
     /// The same for files of activities' shared storage, counted apart, so
     /// that a game that sends many files never holds up chat and the reverse.
     ActivityUploads,
+    /// Searches of a custom GIF provider, which this server makes for the
+    /// member: [`GIF_SEARCHES_PER_MINUTE`] per address.
+    GifSearch,
+    /// A custom provider's GIFs and their pictures, passed on by this server:
+    /// [`GIF_MEDIA_PER_MINUTE`] per address.
+    GifMedia,
 }
+
+/// Searches a minute from one address. A member types a few searches into
+/// the picker in a minute and an activity searches now and then; this leaves
+/// room for several people behind one address, and every search is a request
+/// to the provider, so not for a script.
+pub const GIF_SEARCHES_PER_MINUTE: u32 = 240;
+
+/// GIFs and pictures a minute from one address. A page of the picker is 24
+/// pictures, and an activity may load 120 GIFs a minute in each frame, each a
+/// look-up and a picture: this is that for about seven busy people behind
+/// one address. Browsers keep the pictures for a day.
+pub const GIF_MEDIA_PER_MINUTE: u32 = 1800;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const QUARTER_HOUR: Duration = Duration::from_secs(15 * 60);
@@ -198,6 +216,8 @@ impl RateLimiter {
             RateLimitPolicy::SecurityWrite => (self.limits.security_write, QUARTER_HOUR),
             RateLimitPolicy::InvitePreview => (self.limits.invite_preview, MINUTE),
             RateLimitPolicy::DiscordImport => (20, MINUTE),
+            RateLimitPolicy::GifSearch => (GIF_SEARCHES_PER_MINUTE, MINUTE),
+            RateLimitPolicy::GifMedia => (GIF_MEDIA_PER_MINUTE, MINUTE),
             RateLimitPolicy::PinUnlock => (self.limits.pin_unlock, PIN_UNLOCK_WINDOW),
             RateLimitPolicy::Uploads | RateLimitPolicy::ActivityUploads => return None,
         };

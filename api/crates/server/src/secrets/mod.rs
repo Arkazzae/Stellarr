@@ -40,57 +40,71 @@ pub const MAX_LENGTH: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecretDefinition {
     pub name: &'static str,
-    /// The key the environment's value is read under.
-    pub setting: &'static str,
+    /// The key the environment's value is read under; none for a secret
+    /// that is set in the panel or with the operator's command line only.
+    pub setting: Option<&'static str>,
     pub trim: bool,
 }
 
 impl SecretDefinition {
-    /// The `STELLARR_*` name an operator sets in `.env`.
-    pub fn variable(&self) -> &'static str {
+    /// The `STELLARR_*` name an operator sets in `.env`; none for a secret
+    /// the environment cannot hold.
+    pub fn variable(&self) -> Option<&'static str> {
+        let setting = self.setting?;
         VARIABLES
             .iter()
-            .find(|variable| variable.key == Some(self.setting))
-            .map_or("", |variable| variable.name)
+            .find(|variable| variable.key == Some(setting))
+            .map(|variable| variable.name)
     }
 }
 
 pub const RESEND_API_KEY: SecretDefinition = SecretDefinition {
     name: "mail.resend-api-key",
-    setting: "Mail:ResendApiKey",
+    setting: Some("Mail:ResendApiKey"),
     trim: true,
 };
 pub const SMTP_PASSWORD: SecretDefinition = SecretDefinition {
     name: "mail.smtp-password",
-    setting: "Mail:SmtpPassword",
+    setting: Some("Mail:SmtpPassword"),
     trim: false,
 };
+/// GIPHY's key, handed to browsers while GIPHY is the instance's GIF
+/// provider. Set in the panel or with the command line only.
 pub const GIPHY_API_KEY: SecretDefinition = SecretDefinition {
     name: "giphy.api-key",
-    setting: "Giphy:ApiKey",
+    setting: None,
+    trim: true,
+};
+/// The key of a custom GIF provider, which only this server sends, and only
+/// to the address the operator typed. Set in the panel or with the command
+/// line only.
+pub const GIFS_CUSTOM_API_KEY: SecretDefinition = SecretDefinition {
+    name: "gifs.custom.api-key",
+    setting: None,
     trim: true,
 };
 pub const CLOUDFLARE_R2_ACCESS_KEY: SecretDefinition = SecretDefinition {
     name: "cloudflare.r2.access-key",
-    setting: "Cloudflare:R2:AccessKey",
+    setting: Some("Cloudflare:R2:AccessKey"),
     trim: true,
 };
 pub const CLOUDFLARE_R2_SECRET_KEY: SecretDefinition = SecretDefinition {
     name: "cloudflare.r2.secret-key",
-    setting: "Cloudflare:R2:SecretKey",
+    setting: Some("Cloudflare:R2:SecretKey"),
     trim: true,
 };
 pub const CLOUDFLARE_R2_WORKER_TOKEN: SecretDefinition = SecretDefinition {
     name: "cloudflare.r2.worker-token",
-    setting: "Cloudflare:R2:WorkerToken",
+    setting: Some("Cloudflare:R2:WorkerToken"),
     trim: true,
 };
 
 /// Every secret, in the order the panel lists them.
-pub const ALL: [SecretDefinition; 6] = [
+pub const ALL: [SecretDefinition; 7] = [
     RESEND_API_KEY,
     SMTP_PASSWORD,
     GIPHY_API_KEY,
+    GIFS_CUSTOM_API_KEY,
     CLOUDFLARE_R2_ACCESS_KEY,
     CLOUDFLARE_R2_SECRET_KEY,
     CLOUDFLARE_R2_WORKER_TOKEN,
@@ -163,8 +177,9 @@ pub struct SecretStatus {
     pub configured: bool,
     /// `panel`, `environment` or `none`.
     pub source: &'static str,
-    /// The variable the environment's value is set under.
-    pub variable: &'static str,
+    /// The variable the environment's value is set under; none for a secret
+    /// that has no environment fallback.
+    pub variable: Option<&'static str>,
     /// When the panel's value was stored; none when it is not the panel's.
     pub updated_at: Option<Timestamp>,
 }
@@ -265,28 +280,49 @@ pub fn read(
             panel_updated_at.push((definition.name, updated));
             continue;
         }
-        let from_environment = environment.get(definition.setting);
-        let from_environment = if definition.trim {
-            from_environment.trim()
-        } else {
-            from_environment
-        };
-        values.push((
-            definition.name,
-            if from_environment.is_empty() {
-                MISSING.clone()
-            } else {
-                SecretValue {
-                    value: from_environment.to_string(),
-                    source: Source::Environment,
-                }
-            },
-        ));
+        values.push((definition.name, from_environment(environment, definition)));
     }
     Ok(ResolvedSecrets {
         values,
         panel_updated_at,
     })
+}
+
+/// The environment's value of `definition`; missing for a secret that has no
+/// environment fallback.
+fn from_environment(
+    environment: &EnvironmentSecrets,
+    definition: &SecretDefinition,
+) -> SecretValue {
+    let value = definition
+        .setting
+        .map_or("", |setting| environment.get(setting));
+    let value = if definition.trim { value.trim() } else { value };
+    if value.is_empty() {
+        MISSING.clone()
+    } else {
+        SecretValue {
+            value: value.to_string(),
+            source: Source::Environment,
+        }
+    }
+}
+
+/// The status of `definition` once it has no stored row: what the environment
+/// gives, read without opening the rows of any other secret, so a row sealed
+/// under another master key does not stand in the way.
+pub fn unstored_status(
+    environment: &EnvironmentSecrets,
+    definition: &SecretDefinition,
+) -> SecretStatus {
+    let value = from_environment(environment, definition);
+    SecretStatus {
+        name: definition.name,
+        configured: value.is_set(),
+        source: value.source.name(),
+        variable: definition.variable(),
+        updated_at: None,
+    }
 }
 
 /// The plain value; a row that cannot be opened (a master key that is not the

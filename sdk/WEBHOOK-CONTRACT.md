@@ -34,7 +34,7 @@ A webhook post and a bot reply are both messages that no member wrote. This sect
 | Mentions | The server writes no inbox entries and queues no e-mail or push. The client does not style `@name` as a mention. |
 | Whole-channel mentions | `Messages.GroupMention` is stored as 0, whatever anybody holds. The server stamps that column from what the author holds in the channel (`messages/post.rs`), and both the client's drawing of `@everyone`, `@here`, `@wszyscy` and `@obecni` and its notices follow the stamp, so a marked message calls on nobody. |
 | Link previews | The message is never queued for unfurling and stores no cards. |
-| GIFs | A text that is only a GIPHY page link stays a link. For a member's message the client makes it a GIF from the text alone and every reader fetches it from GIPHY (`lib/messages/parts.ts`); a marked message is exempt, so a sender cannot make readers contact a third party. |
+| GIFs | A text that is only the page link of a GIF, on GIPHY or on the instance's custom GIF provider, stays a link. For a member's message the client makes it a GIF from the text alone (`lib/messages/parts.ts`): every reader fetches a GIPHY GIF from GIPHY, and a custom provider's GIF from their own instance, which asks the provider. A marked message is exempt, so a sender cannot make readers contact a third party, or make the instance ask its provider. |
 | Formatting | The text goes through the ordinary inline renderer (emphasis, code, bare `http(s)` links). A labelled link `[label](url)` renders as its literal text, so a sender cannot hide a destination behind a label. *Alternative:* render the text fully literal. |
 | Length | Measured as ordinary messages are, in UTF-16 units after trimming Unicode white space from both ends. |
 | Slow mode | Does not apply to the author row. Post times are written by the `Messages_PostTime_AfterInsert` trigger for every non-system message, so the trigger has to skip marked messages, which takes a migration that drops and recreates it (section 11). |
@@ -135,7 +135,7 @@ Enabling and disabling webhooks is recorded as the panel's other changes are: `p
 | Read the request log after a post | The secret segment is `***`. |
 | Delete the webhook after it posted | The message stays with its author name and `webhook` label. No text typed as a mention names its author row. |
 | Post `@everyone` and `@wszyscy` | One labelled message with both words as plain text. Nobody gets an inbox entry, e-mail or push. |
-| Post nothing but a GIPHY page link | The message shows the link. No client contacts GIPHY for it. |
+| Post nothing but the page link of a GIF (GIPHY's, or the instance's custom GIF provider's) | The message shows the link. No client contacts GIPHY for it, and the instance does not ask its provider. |
 | Try to register an account named `webhook:<id>` | Refused: a colon is not a name character. |
 
 ## 11. Where this meets the current code
@@ -146,7 +146,7 @@ Enabling and disabling webhooks is recorded as the panel's other changes are: `p
 | --- | --- | --- |
 | Author | `Messages.AuthorId` → `Users`, `RESTRICT` | Author row per section 2, as `discord_import` makes placeholders. |
 | Posting | Since `10208cdc`, `post::post` (`messages/post.rs`) is the entry other senders share. It admits a member with `sendMessages`, stamps group mentions from what the author holds and writes inbox entries; `post::announce` queues previews after the commit. The handler and the scheduled sender reach it through `PostQueue` (`messages/post/batch.rs`), which stores up to four waiting posts in one transaction. Server events call it inside a transaction of their own (`server_events/routes.rs`) | A variant that takes the webhook record instead of a member, stores `GroupMention` 0 and skips mentions, deliveries, previews, slow mode and the read marker. It takes a write of its own and does not join the queue (*Decided*), as server events already do. The checks of section 6 run in that transaction. |
-| Rendering | `web/src/stellarr/lib/messages/inline.ts` linkifies, resolves mentions and renders labelled links from text alone; `lib/messages/parts.ts` makes a GIF of a text that is only a GIPHY page link; the client ignores `origin` | The label, and an option driven by the marker: no mentions, labelled links literal, no GIF. |
+| Rendering | `web/src/stellarr/lib/messages/inline.ts` linkifies, resolves mentions and renders labelled links from text alone; `lib/messages/parts.ts` makes a GIF of a text that is only the page link of a GIF (GIPHY's, or the custom provider's); the client ignores `origin` | The label, and an option driven by the marker: no mentions, labelled links literal, no GIF. |
 | Message actions | Offered by whether the message is the reader's own and by `manageMessages`; the author's name opens an account's profile | A card of the integration for an author row. |
 | Audit | The panel records through `panel::record` into `ServerAuditEntries`; only the CLI writes `OperatorAuditEntries` | A line through `panel::record` for the Cockpit switch. |
 | Reverse-proxy guide | `docs/install/reverse-proxy-and-tls.md` says nothing about logs | Name `/api/webhooks/` as a path whose last segment is a secret. |

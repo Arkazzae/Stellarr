@@ -63,6 +63,7 @@ struct Inner {
     discord_imports: crate::discord_import::Jobs,
     cockpit: crate::cockpit::Kept,
     activities: crate::activities::Sessions,
+    gifs: crate::gifs::Kept,
 }
 
 impl AppState {
@@ -104,6 +105,7 @@ impl AppState {
                 discord_imports: crate::discord_import::Jobs::default(),
                 cockpit: crate::cockpit::Kept::default(),
                 activities: crate::activities::Sessions::default(),
+                gifs: crate::gifs::Kept::default(),
                 metrics: Metrics::default(),
                 mutation_gate: MutationGate::default(),
                 post_queue: Default::default(),
@@ -311,6 +313,11 @@ impl AppState {
     /// What the operator panel keeps for the whole process.
     pub fn cockpit(&self) -> &crate::cockpit::Kept {
         &self.inner.cockpit
+    }
+
+    /// The requests to a custom GIF provider and what is kept of its answers.
+    pub fn gifs(&self) -> &crate::gifs::Kept {
+        &self.inner.gifs
     }
 
     /// The messages whose links wait for their cards.

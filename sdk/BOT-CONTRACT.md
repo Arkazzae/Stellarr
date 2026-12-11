@@ -284,7 +284,7 @@ The SDK is optional: an operator can implement section 5 directly. Porting an ex
 | Reply with another text after the reply commits; reply after a decline | `conflict` both times. One message, or none. |
 | Repeat a request ID with other arguments | 409. The worker sees one `command.invoke`. |
 | Reply `@wszyscy` to a command invoked by a member who holds `mentionEveryone` | Nobody gets an inbox entry, e-mail or push, and the word is plain text. |
-| Reply with nothing but a GIPHY page link | The reply shows the link. No client contacts GIPHY for it. |
+| Reply with nothing but the page link of a GIF (GIPHY's, or the instance's custom GIF provider's) | The reply shows the link. No client contacts GIPHY for it, and the instance does not ask its provider. |
 | Disable the invoker's account while the handler is running | The late reply cannot commit. |
 | Read `actorId` for one member on servers A and B, and again after reinstalling on A | Three different values, none of them the account ID. |
 | Approve an update that removes an option, with server A not accepting | A still sends the option under `manifestVersion` 1.0.0. |
@@ -474,7 +474,7 @@ The implementation followed the decisions above. Where this document was wrong, 
 | Deleting a message | The author, or `manageMessages` (`messages/edit.rs`) | The invoker recorded in the marker as a third case. |
 | Restore | `auth/restore.rs` ends sessions and pending sign-ins | It also clears bot verifiers and deletes interaction rows. |
 | Command list | Twelve built-in commands in three groups, argument kinds `text` and `person`, none sent to the server | The fourth group and the kinds of C.5. |
-| Rendering | Mentions and the GIPHY part come from the text; group mentions from the stamp | Driven by the marker ([webhook 11](WEBHOOK-CONTRACT.md#11-where-this-meets-the-current-code)). |
+| Rendering | Mentions and the GIF part come from the text; group mentions from the stamp | Driven by the marker ([webhook 11](WEBHOOK-CONTRACT.md#11-where-this-meets-the-current-code)). |
 | Package | `@stellarr/sdk` 0.6.0, one export, no dependency; `stellarr validate` for activities | The `./bots` export, `stellarr bot validate` and the parity fixture. |
 | Reverse-proxy guide | Names `/hubs/app` only; its samples forward the whole host, upgrades included | Name `/hubs/bots`, and say that `Authorization` has to reach the instance. |
 

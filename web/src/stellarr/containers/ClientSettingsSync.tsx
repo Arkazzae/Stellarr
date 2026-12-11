@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import { giphyChoice, type GiphyChoice } from "@/lib/giphy/giphyChoice";
+import { giphyChoice, type GiphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 import {
   appearanceFromWire,
   appearanceToWire,

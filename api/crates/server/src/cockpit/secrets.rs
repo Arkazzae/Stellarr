@@ -22,6 +22,7 @@ struct SecretDto {
     name: &'static str,
     configured: bool,
     source: &'static str,
+    /// Empty for a secret that has no environment fallback.
     variable: &'static str,
     updated_at: Option<Timestamp>,
 }
@@ -32,7 +33,7 @@ fn describe(definition: &SecretDefinition, resolved: &ResolvedSecrets) -> Secret
         name: status.name,
         configured: status.configured,
         source: status.source,
-        variable: status.variable,
+        variable: status.variable.unwrap_or(""),
         updated_at: status.updated_at,
     }
 }

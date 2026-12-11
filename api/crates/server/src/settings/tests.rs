@@ -386,7 +386,21 @@ fn mail_starts_from_the_environment_and_the_secrets_keep_their_spaces() {
     assert_eq!(on.mail.from_name, "");
     assert_eq!(on.secrets.get("Mail:SmtpPassword"), " pass with spaces ");
     assert_eq!(on.secrets.get("Mail:ResendApiKey"), " re_key ");
-    assert_eq!(on.secrets.get("Giphy:ApiKey"), "");
+    assert_eq!(on.secrets.get("Cloudflare:R2:WorkerToken"), "");
+}
+
+#[test]
+fn a_gif_key_in_the_environment_is_not_read() {
+    // The variable that once carried GIPHY's key, and the key it landed on:
+    // both GIF keys are set in the panel or with the command line alone.
+    let settings = production(&[
+        ("STELLARR_GIPHY_API_KEY", "env-giphy"),
+        ("Giphy__ApiKey", "env-giphy"),
+    ])
+    .unwrap();
+
+    assert_eq!(settings.secrets.get("Giphy:ApiKey"), "");
+    assert!(!format!("{settings:?}").contains("env-giphy"));
 }
 
 #[test]

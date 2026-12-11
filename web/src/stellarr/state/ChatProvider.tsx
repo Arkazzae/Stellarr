@@ -13,6 +13,7 @@ import type { PinnedMessageVM } from "@/components/room/panels/channelPanelModel
 import type { ComposerChip } from "@/components/room/composer/ComposerChips";
 import type { MessageAction } from "@/components/room/transcript/MessageToolbar";
 import type { TranscriptSectionVM } from "@/components/room/transcript/Transcript";
+import { useCustomGifLink } from "@/hooks/useGifConfig";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { buildThreadTranscript, buildTranscript } from "@/lib/format/format";
 import { findFirstUnreadGroup } from "@/lib/messages/unread";
@@ -353,6 +354,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     () => mentionTargets(members, user?.id),
     [members, user?.id],
   );
+  // Known once the instance has answered; messages shown before then are parsed again.
+  const customGifLink = useCustomGifLink();
   const view = useMemo<PresentationContext>(() => {
     void reactionEpoch; // rebuilt when a reaction changes; read per message
     return {
@@ -364,8 +367,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       pinnedIds,
       reactionsOf: (messageId) => ports.messageActions.getReactions(messageId),
       extFallback: t("attachment.extFallback"),
+      customGifLink,
     };
-  }, [ports, reactionEpoch, user?.id, server, faces, customEmoji, mentions, pinnedIds, t]);
+  }, [ports, reactionEpoch, user?.id, server, faces, customEmoji, mentions, pinnedIds, t, customGifLink]);
 
   const present = useMemo(() => createTranscriptPresenter(), []);
   const sections = useMemo(

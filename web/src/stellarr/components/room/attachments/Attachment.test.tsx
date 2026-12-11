@@ -3,25 +3,33 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { translateMessage, type Translator } from "@/i18n";
-import { fetchGiphyGif } from "@/lib/giphy/giphy";
-import type * as GiphyModule from "@/lib/giphy/giphy";
-import { giphyChoice } from "@/lib/giphy/giphyChoice";
+import { fetchGiphyGif } from "@/lib/gifs/giphy/giphy";
+import type * as ConfigModule from "@/lib/gifs/config";
+import type * as GiphyModule from "@/lib/gifs/giphy/giphy";
+import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 
 import { parseInline, tokenizeCode, type MessagePart } from "@/lib/messages/parts";
+
+import { GIPHY_CONFIG, setGifConfig } from "@/test/gifConfig";
 
 import { Attachment } from "./Attachment";
 
 // A GIF that never resolves keeps the tile in its loading state.
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
+vi.mock("@/lib/gifs/giphy/giphy", async (importOriginal) => ({
   ...(await importOriginal<typeof GiphyModule>()),
-  readGiphyConfig: vi.fn(async () => ({ enabled: true, apiKey: "key" })),
   resolveGiphyApiKey: vi.fn(async () => "key"),
   fetchGiphyGif: vi.fn(() => new Promise(() => undefined)),
   trackGiphyAction: vi.fn(),
 }));
 
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
+  setGifConfig(GIPHY_CONFIG);
   giphyChoice.set(true);
   giphyChoice.accountRead();
 });
@@ -53,7 +61,8 @@ const videoEmbed: MessagePart = {
   thumb: "/assets/thumb",
 };
 const giphy: MessagePart = {
-  kind: "giphy",
+  kind: "gif",
+  provider: "giphy",
   id: "abc123",
   pageUrl: "https://giphy.com/gifs/abc123",
 };

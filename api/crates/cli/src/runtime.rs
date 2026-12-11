@@ -399,11 +399,6 @@ pub fn strip_one_line_ending(value: &str) -> String {
         .to_string()
 }
 
-/// A sealer no sealed value was made with, for a status that needs no key.
-pub fn unmatched_sealer() -> Sealer {
-    Sealer::from_key(unmatched_key())
-}
-
 /// A key no sealed value was made with, for a read that has no key to use.
 fn unmatched_key() -> [u8; 32] {
     use std::hash::{BuildHasher, Hasher};

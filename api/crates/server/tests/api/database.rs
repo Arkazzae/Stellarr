@@ -32,8 +32,8 @@ async fn a_new_data_folder_gets_a_database_with_the_schema_and_the_keys_folder()
     // Includes the findings of the activity update checks and their index, the
     // webhook and bot tables, and the shared storage of activities, its files
     // and their uploads under way, and an account's own scope of it, with
-    // their triggers.
-    assert_eq!(objects, 424);
+    // their triggers, and the table of the chosen GIF provider.
+    assert_eq!(objects, 426);
     // Stored in the file: a connection from outside finds it too.
     assert_eq!(mode, "wal");
     assert_eq!(steps, ["ordinary-permissions", "view-channel"]);

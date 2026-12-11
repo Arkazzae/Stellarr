@@ -11,6 +11,7 @@
 
 pub mod address;
 mod diagnostics;
+mod gifs;
 mod integrations;
 mod overview;
 mod people;
@@ -158,7 +159,10 @@ pub fn routes() -> Endpoints {
         .post("/api/cockpit/mail/test", integrations::test_mail)
         .json_body()
         .authorized()
-        .post("/api/cockpit/integrations/giphy/test", integrations::test_giphy)
+        .put("/api/cockpit/integrations/gifs/provider", gifs::choose)
+        .json_body()
+        .authorized()
+        .post("/api/cockpit/integrations/gifs/test", gifs::test)
         .authorized()
         .get(
             "/api/cockpit/integrations/identity-providers",

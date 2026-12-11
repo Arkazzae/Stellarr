@@ -78,7 +78,7 @@ export interface UserSettingsProps {
   preferences: PreferencePaneProps;
   /** The people this account blocked, listed under privacy. */
   blocked?: BlockedPeopleProps;
-  /** The GIPHY switch, under privacy, while the instance offers GIFs. */
+  /** The GIPHY switch, under privacy, while GIPHY is the instance's GIF provider. */
   giphy?: GiphyPreferenceProps;
   systemNotifications?: SystemNotificationPreferenceProps;
   /** Account e-mail/push choices and this device's push enrollment. */

@@ -21,6 +21,12 @@ export interface PresentationContext {
   reactionsOf: (messageId: string) => Reaction[];
   /** The badge of a file with no extension, in the reader's language. */
   extFallback: string;
+  /**
+   * The page template of the instance's custom GIF provider, once the
+   * instance has said it has one. It arrives after the first messages may
+   * have been shown, and a message that is such a page is parsed again then.
+   */
+  customGifLink?: string;
 }
 
 /**
@@ -50,7 +56,8 @@ export type TranscriptPresenter = (
  * Creates a presenter that keeps the previous view model between calls.
  *
  * Parts are parsed again only when the `Message` object is replaced or one of
- * the parsing inputs (custom emoji, mentions, the file fallback) changes. The
+ * the parsing inputs (custom emoji, mentions, the file fallback, the custom
+ * GIF provider's page template) changes. The
  * fields that can change without a new message — reactions, pins, names,
  * pictures and server identity — are derived on every call, and a body, block
  * or day is reused only when all of its fields still match.
@@ -81,6 +88,7 @@ interface CachedBody {
   emoji: ReadonlyMap<string, string>;
   mentions: ReadonlyMap<string, MentionTarget>;
   extFallback: string;
+  customGifLink: string | undefined;
   parts: PartsVM;
   reactions: Reaction[];
   pinned: boolean;
@@ -147,19 +155,21 @@ function presentBody(
   context: PresentationContext,
   cache: TranscriptCache | undefined,
 ): BodyVM {
-  const { customEmoji, mentions, extFallback, pinnedIds, reactionsOf, selfId } = context;
+  const { customEmoji, mentions, extFallback, customGifLink, pinnedIds, reactionsOf, selfId } = context;
   const previous = cache?.bodies.get(message);
   const sameParsing =
     previous !== undefined &&
     previous.emoji === customEmoji &&
     previous.mentions === mentions &&
-    previous.extFallback === extFallback;
+    previous.extFallback === extFallback &&
+    previous.customGifLink === customGifLink;
   const parts = previous !== undefined && sameParsing
     ? previous.parts
     : toParts(message, {
         emoji: customEmoji,
         mentions,
         extFallback,
+        customGifLink,
       });
   const pinned = pinnedIds.has(message.id);
   const reactions = reactionsOf(message.id);
@@ -198,6 +208,7 @@ function presentBody(
     emoji: customEmoji,
     mentions,
     extFallback,
+    customGifLink,
     parts,
     reactions,
     pinned,

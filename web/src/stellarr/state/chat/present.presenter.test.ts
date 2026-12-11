@@ -305,6 +305,33 @@ describe("createTranscriptPresenter", () => {
     expect(bodiesOf(fallbackChanged)[1]?.parts).toMatchObject([{ kind: "file", ext: "PLIK" }]);
   });
 
+  it("parses a custom provider's GIF page again when the provider's template arrives", () => {
+    const present = createTranscriptPresenter();
+    const page = "https://gifs.example.com/g/a1B2c3";
+    // The same message object throughout: only the configuration changes.
+    const gif = message("m1", 1, { content: page });
+    const other = message("m2", 2, { content: "hello" });
+    const transcript = transcriptOf([gif, other]);
+
+    // The other parsing inputs keep their identity, so only the template can cause a new parse.
+    const unknown = context();
+    const before = present(transcript, unknown);
+    const [beforeGif, beforeOther] = bodiesOf(before);
+    expect(beforeGif?.parts.map((part) => part.kind)).toEqual(["text"]);
+    expect(bodiesOf(present(transcript, { ...unknown }))[0]?.parts).toBe(beforeGif?.parts);
+
+    const view = { ...unknown, customGifLink: "https://gifs.example.com/g/{id}" };
+    const after = present(transcript, view);
+    const [afterGif, afterOther] = bodiesOf(after);
+    expect(afterGif?.parts).toEqual([{ kind: "gif", provider: "custom", id: "a1B2c3", pageUrl: page }]);
+    // Every body was parsed again, but one that says the same is drawn the same.
+    expect(afterOther?.parts).toEqual(beforeOther?.parts);
+
+    // Once known, the same template (even as another string object) keeps the parts.
+    const again = present(transcript, { ...view, customGifLink: ["https://gifs.example.com/g/", "{id}"].join("") });
+    expect(bodiesOf(again)[0]?.parts).toBe(afterGif?.parts);
+  });
+
   it("derives reactions and pins on every call and rebuilds only their body", () => {
     const present = createTranscriptPresenter();
     const first = message("m1", 1);

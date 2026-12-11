@@ -11,6 +11,8 @@ interface SecretFieldProps {
   secret: CockpitSecret | null;
   /** Called with the new state once a value was set or removed. */
   onChanged: (secret: CockpitSecret) => void;
+  /** A line under the field, about what the value is for. */
+  hint?: string;
 }
 
 function SourceBadge({ secret }: { secret: CockpitSecret }) {
@@ -25,7 +27,7 @@ function SourceBadge({ secret }: { secret: CockpitSecret }) {
  * where it comes from. It is not a form of its own, so it can sit inside one:
  * Enter saves the secret instead of submitting the page around it.
  */
-export function SecretField({ title, secret, onChanged }: SecretFieldProps) {
+export function SecretField({ title, secret, onChanged, hint }: SecretFieldProps) {
   const id = useId();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
@@ -53,6 +55,7 @@ export function SecretField({ title, secret, onChanged }: SecretFieldProps) {
     if (value.trim()) void run("save");
   }
 
+  // A secret without a variable can only be set here: there is no `.env` value to name or fall back to.
   const variable = secret ? <code className="rounded bg-background px-1 py-0.5 text-xs">{secret.variable}</code> : null;
 
   return (
@@ -65,16 +68,24 @@ export function SecretField({ title, secret, onChanged }: SecretFieldProps) {
               {secret.source === "panel" ? (
                 <>
                   {t("secret.state.panel", { date: secret.updatedAt ? formatShortDateTime(secret.updatedAt) : "" })}{" "}
-                  {t("secret.state.panelFallback")} {variable}.
+                  {secret.variable ? (
+                    <>
+                      {t("secret.state.panelFallback")} {variable}.
+                    </>
+                  ) : (
+                    t("secret.state.panelOnly")
+                  )}
                 </>
               ) : secret.source === "environment" ? (
                 <>
                   {t("secret.state.environment")} {variable}. {t("secret.state.environmentOverride")}
                 </>
-              ) : (
+              ) : secret.variable ? (
                 <>
                   {t("secret.state.none")} {variable}.
                 </>
+              ) : (
+                t("secret.state.noneOnly")
               )}
             </p>
           ) : null}
@@ -107,6 +118,7 @@ export function SecretField({ title, secret, onChanged }: SecretFieldProps) {
           </Button>
         ) : null}
       </div>
+      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
       {error ? (
         <p role="alert" className="text-xs text-danger">
           {error}

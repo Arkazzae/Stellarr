@@ -5,7 +5,7 @@
 
 use rusqlite::OptionalExtension;
 use stellarr_api::seal::Sealer;
-use stellarr_api::secrets::{self, ResolvedSecrets, SecretDefinition, SecretStatus, Source};
+use stellarr_api::secrets::{self, SecretDefinition, SecretStatus, Source};
 use stellarr_api::settings::{Config, EnvironmentSecrets};
 use stellarr_api::values::Timestamp;
 
@@ -46,7 +46,8 @@ fn item(status: &SecretStatus, updated: bool) -> Json {
             })
             .into(),
         ),
-        ("variable", status.variable.into()),
+        // Empty for a secret that has no environment fallback, as the panel says.
+        ("variable", status.variable.unwrap_or("").into()),
         (
             "updatedAt",
             match (updated, status.updated_at) {
@@ -94,7 +95,7 @@ pub fn list(runtime: &mut Runtime) -> CliOutcome {
         .iter()
         .map(|status| {
             format!(
-                "{}: {} [{}; fallback {}]{}",
+                "{}: {} [{}; {}]{}",
                 status.name,
                 if status.configured {
                     "configured"
@@ -106,7 +107,11 @@ pub fn list(runtime: &mut Runtime) -> CliOutcome {
                     "environment" => Source::Environment,
                     _ => Source::None,
                 }),
-                status.variable,
+                status
+                    .variable
+                    .map_or("no environment fallback".to_string(), |variable| format!(
+                        "fallback {variable}"
+                    )),
                 status
                     .updated_at
                     .map_or(String::new(), |at| format!(" updated {}", round_trip(at)))
@@ -280,13 +285,10 @@ pub fn clear(runtime: &mut Runtime, name: &str) -> CliOutcome {
             |row| row.get(0),
         )
         .optional()?;
-    // Removing a row needs no key: once it is gone nothing is left to open,
-    // so the status that follows is read with a key that opens nothing.
-    let nothing_opens = crate::runtime::unmatched_sealer();
-    let current = |resolved: &ResolvedSecrets| resolved.status(definition);
+    // Removing a row needs no key: once it is gone nothing of this secret is
+    // left to open, and the rows of the others are not read at all.
     if row.is_none() {
-        let resolved = secrets::read(&database.connection, &environment, &nothing_opens)?;
-        let status = current(&resolved);
+        let status = secrets::unstored_status(&environment, definition);
         let environmental = status.source == "environment";
         return Ok(CliResult::new(
             "secrets.clear",
@@ -296,10 +298,17 @@ pub fn clear(runtime: &mut Runtime, name: &str) -> CliOutcome {
                     "No database override exists for {}; nothing changed.",
                     definition.name
                 ),
-                if environmental {
-                    format!("The environment value ({}) still applies.", status.variable)
-                } else {
-                    format!("No value is set in the database or in {}.", status.variable)
+                match (environmental, status.variable) {
+                    (true, Some(variable)) => {
+                        format!("The environment value ({variable}) still applies.")
+                    }
+                    (_, Some(variable)) => {
+                        format!("No value is set in the database or in {variable}.")
+                    }
+                    (_, None) => format!(
+                        "No value is set; {} has no environment fallback.",
+                        definition.name
+                    ),
                 },
             ],
         ));
@@ -318,21 +327,24 @@ pub fn clear(runtime: &mut Runtime, name: &str) -> CliOutcome {
     secrets::clear(&transaction, definition)?;
     CliDatabase::audit(&transaction, "secrets.clear", definition.name)?;
     transaction.commit()?;
-    let resolved = secrets::read(&database.connection, &environment, &nothing_opens)?;
-    let status = current(&resolved);
+    let status = secrets::unstored_status(&environment, definition);
     let environmental = status.source == "environment";
     Ok(CliResult::new(
         "secrets.clear",
         item(&status, false),
         vec![
             format!("Removed the database override for {}.", definition.name),
-            if environmental {
-                format!("The environment value ({}) applies again.", status.variable)
-            } else {
-                format!(
-                    "No value is configured in the environment ({}); integrations that need it stay unavailable.",
-                    status.variable
-                )
+            match (environmental, status.variable) {
+                (true, Some(variable)) => {
+                    format!("The environment value ({variable}) applies again.")
+                }
+                (_, Some(variable)) => format!(
+                    "No value is configured in the environment ({variable}); integrations that need it stay unavailable."
+                ),
+                (_, None) => format!(
+                    "{} has no environment fallback; integrations that need it stay unavailable.",
+                    definition.name
+                ),
             },
             format!("Audit: local-cli secrets.clear {}", definition.name),
         ],

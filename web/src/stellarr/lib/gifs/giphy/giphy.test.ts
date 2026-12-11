@@ -88,11 +88,11 @@ describe("GIPHY runtime configuration", () => {
   it("loads the key from Stellarr's API", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
-      json: async () => ({ enabled: true, apiKey: " runtime-key " }),
+      json: async () => ({ provider: "giphy", giphy: { apiKey: " runtime-key " } }),
     } as Response);
 
     await expect(resolveGiphyApiKey()).resolves.toBe("runtime-key");
-    expect(request).toHaveBeenCalledWith("/api/config/giphy", {
+    expect(request).toHaveBeenCalledWith("/api/config/gifs", {
       method: "GET",
       headers: { Accept: "application/json" },
     });

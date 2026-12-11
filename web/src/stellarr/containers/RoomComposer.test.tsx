@@ -5,11 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/components/primitives/ConfirmDialog";
 import type { ComposerProps, MentionCandidate } from "@/components/room/composer/Composer";
 import type { PollSheetProps } from "@/components/room/poll/PollSheet";
-import { readGiphyConfig } from "@/lib/giphy/giphy";
-import type * as GiphyModule from "@/lib/giphy/giphy";
+import type * as ConfigModule from "@/lib/gifs/config";
 import { eventWindow } from "@/lib/events/eventSheetRequest";
-import { giphyChoice } from "@/lib/giphy/giphyChoice";
+import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 import { botCommand } from "@/test/botCommands";
+import { GIPHY_CONFIG, setGifConfig } from "@/test/gifConfig";
 
 import { RoomComposer } from "./RoomComposer";
 import type { RoomCommands } from "./useRoomCommands";
@@ -30,10 +30,9 @@ vi.mock("@/components/room/poll/PollSheet", () => ({
   },
 }));
 
-vi.mock("@/lib/giphy/giphy", async (importOriginal) => ({
-  ...(await importOriginal<typeof GiphyModule>()),
-  readGiphyConfig: vi.fn(),
-  answeredGiphyConfig: vi.fn(() => undefined),
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
 }));
 
 const sendGif = vi.fn();
@@ -113,7 +112,7 @@ beforeEach(() => {
   room.admin.supported.moderation = true;
   vi.clearAllMocks();
   window.localStorage.clear();
-  vi.mocked(readGiphyConfig).mockResolvedValue({ enabled: true, apiKey: "key" });
+  setGifConfig(GIPHY_CONFIG);
   giphyChoice.set(true);
   giphyChoice.accountRead();
 });
@@ -155,9 +154,27 @@ describe("RoomComposer's GIF button", () => {
   });
 
   it("is not there when the instance offers no GIFs", async () => {
-    vi.mocked(readGiphyConfig).mockResolvedValue({ enabled: false, apiKey: "" });
+    setGifConfig({ provider: null });
 
     expect((await renderComposer()).onGif).toBeUndefined();
+  });
+
+  it("is not there until the instance has said which provider it has", async () => {
+    setGifConfig(undefined);
+
+    expect((await renderComposer()).onGif).toBeUndefined();
+    act(() => setGifConfig(GIPHY_CONFIG));
+    expect(seen.props?.onGif).toBe(sendGif);
+  });
+
+  it("is there with a custom provider whatever the person's GIPHY switch says", async () => {
+    setGifConfig({ provider: "custom", custom: { name: "My GIFs", link: "https://gifs.example.com/g/{id}" } });
+    giphyChoice.set(false);
+
+    expect((await renderComposer()).onGif).toBe(sendGif);
+    // Not even waiting for the account's copy of a switch that does not apply.
+    giphyChoice.awaitAccount();
+    expect((await renderComposer()).onGif).toBe(sendGif);
   });
 });
 

@@ -93,7 +93,8 @@ function hostOf(href: string): string {
  * are returned last to first because the whole list is reversed at the end,
  * and one posting's photographs should still read in the order they were
  * posted in. A GIF is deliberately not media: GIPHY's terms forbid storing or
- * proxying its files, so every tile would be a live request to a third party.
+ * proxying its files, so every tile would be a live request to a third party,
+ * and a custom provider's GIF is treated the same way so both kinds read alike.
  */
 function mediaOf(part: MessagePart, id: string, origin: Origin): MediaItemVM[] {
   switch (part.kind) {
@@ -205,6 +206,8 @@ export function collectPanelItems(
  */
 export function collectIndexedPanelItems(
   messages: readonly Message[],
+  /** As the transcript has it, so a custom provider's GIF is a GIF in both lists. */
+  customGifLink?: string,
 ): ChannelPanelData {
   const groups = [...messages]
     .sort(
@@ -218,7 +221,7 @@ export function collectIndexedPanelItems(
       authorName: message.author.displayName,
       ...(message.author.id === "system" ? { system: true } : {}),
       timestamp: message.createdAt,
-      bodies: [{ id: message.id, parts: toParts(message) }],
+      bodies: [{ id: message.id, parts: toParts(message, customGifLink === undefined ? {} : { customGifLink }) }],
     }));
   return collectPanelItems([{ day: "", groups }]);
 }

@@ -235,8 +235,12 @@ describe("routes", () => {
     smtpUsername: "cockpit",
     smtpPasswordConfigured: false,
     mailReady: true,
-    giphyEnabled: true,
-    giphyKeyConfigured: true,
+    gifsEnabled: true,
+    gifProvider: "giphy",
+    gifProviderAddress: "giphy",
+    gifProviderName: null,
+    gifProviderMediaHosts: [],
+    gifProviderKeyConfigured: true,
     incomingWebhooksEnabled: false,
     botRevisionGraceDays: 30,
     inviteMailEnabled: true,
@@ -385,9 +389,9 @@ describe("routes", () => {
   it("sends an integration switch the operator flipped", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(settings));
 
-    await cockpitApi.updateSettings(settings, { giphyEnabled: false });
+    await cockpitApi.updateSettings(settings, { gifsEnabled: false });
 
-    expect(sentRequest().body).toMatchObject({ giphyEnabled: false });
+    expect(sentRequest().body).toMatchObject({ gifsEnabled: false });
     expect(sentRequest().body).not.toHaveProperty("resendEnabled");
   });
 

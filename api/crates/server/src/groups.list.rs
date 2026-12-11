@@ -14,6 +14,7 @@ groups! {
     emoji,
     direct,
     encryption,
+    gifs,
     bootstrap,
     bots,
     delivery,

@@ -385,7 +385,7 @@ Every call needs the frame's live session. Refusals carry `error.code`: `permiss
 
 - **Not tamper-proof.** Scores and records are what players' browsers send, so a player can forge their own entry. Rank under host authority when that matters, and treat a board as friendly competition.
 - **Not live state.** A notice from `records.watch` says that a record changed, not how, and two players writing one record still overwrite each other: keep a document in records small enough to merge, and use `session.state` and `send()` for what everyone sees as it happens. On a host without `"storage.watch"`, tell the room with `session.send("saved", { key })` and let each client read again.
-- **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image, its bytes as a file, or a GIPHY URL. GIPHY's terms forbid keeping its media.
+- **Not for GIFs.** Store a GIF's id from `session.media.gifs` and `load()` it again; never store its image, its bytes as a file, or a provider's URL. When the instance's provider is GIPHY, GIPHY's terms forbid keeping its media.
 - **Not a file host.** A file goes with the activity, its channel and the player who sent it. Cockpit lists every file with who sent it and where, and the owner deletes any of them.
 
 When the owner uninstalls the activity, everything goes; Cockpit's confirmation says how much. A deleted account's board entries, files and own records go with it, and its other records stay with `author: null`.

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { giphyCustomerId } from "@/lib/giphy/customerId";
-import { createGiphyChoice } from "@/lib/giphy/giphyChoice";
+import { giphyCustomerId } from "@/lib/gifs/giphy/customerId";
+import { createGiphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 
 const fetchMock = vi.fn();
 const KEY = "instance-secret-key";
@@ -42,10 +42,10 @@ interface Giphy {
 }
 
 /** Stellarr's API and GIPHY, as the page would reach them. */
-function serve({ config = { enabled: true, apiKey: KEY }, lookup, media }: Giphy = {}) {
+function serve({ config = { provider: "giphy", giphy: { apiKey: KEY } }, lookup, media }: Giphy = {}) {
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "https://stellarr.test");
-    if (url.pathname === "/api/config/giphy") return json(config);
+    if (url.pathname === "/api/config/gifs") return json(config);
     if (url.hostname === "api.giphy.com") {
       if (/\/(search|trending)$/.test(url.pathname)) {
         return json({ data: [rawGif("AbCd1234")], pagination: { offset: 0, count: 1, total_count: 1 } });
@@ -133,7 +133,7 @@ describe("the person's own GIPHY switch", () => {
 });
 
 it("is refused when the operator has GIFs off, and GIPHY is asked nothing", async () => {
-  serve({ config: { enabled: false, apiKey: "" } });
+  serve({ config: { provider: null } });
   const { gifs } = await setUp();
 
   await expect(gifs.search({ query: "cat", offset: 0, limit: 12 }, signal)).rejects.toMatchObject({ code: "unavailable" });
@@ -216,5 +216,120 @@ describe("loading a GIF's bytes", () => {
 
     await expect(gifs.load({ ...preview, gif: "Gone1234" }, signal)).rejects.toMatchObject({ code: "notFound" });
     await expect(gifs.load({ ...preview, gif: "Busy1234" }, signal)).rejects.toMatchObject({ code: "rateLimited" });
+  });
+});
+
+describe("under the instance's custom provider", () => {
+  const CUSTOM = { provider: "custom", custom: { name: "My GIFs", link: "https://gifs.example.com/g/{id}" } };
+
+  /** Stellarr's API with a custom provider; the bytes come from the instance itself. */
+  function serveCustom({ status = {}, bytes }: { status?: Record<string, number>; bytes?: () => Response } = {}) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "https://stellarr.test");
+      if (url.hostname !== "stellarr.test") return new Response(null, { status: 500 });
+      const refused = status[url.pathname];
+      if (refused !== undefined) return new Response(null, { status: refused });
+      if (url.pathname === "/api/config/gifs") return json(CUSTOM);
+      if (url.pathname === "/api/gifs/search") {
+        return json({ items: [{ id: "a1B2_c-3", alt: "A cat falls.", width: 480, height: 270, hasStill: true }], offset: 0, total: 1 });
+      }
+      const [, , , id, rendition] = url.pathname.split("/");
+      if (rendition === undefined) return json({ id, width: 480, height: 270, hasStill: false });
+      if (bytes !== undefined) return bytes();
+      return new Response(gifBytes(rendition === "full" ? 480 : 200, rendition === "full" ? 270 : 113), {
+        headers: { "content-type": "image/gif" },
+      });
+    });
+  }
+
+  /** The instance's GIF routes the page asked, in order. */
+  function asked(): string[] {
+    return fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "https://stellarr.test"))
+      .filter((url) => url.pathname.startsWith("/api/gifs/"))
+      .map((url) => url.pathname);
+  }
+
+  it("searches through the instance and hands the frame ids that start with c.", async () => {
+    serveCustom();
+    // The person's GIPHY switch has nothing to say about a custom provider.
+    const { gifs, onUse } = await setUp("off");
+
+    const page = await gifs.search({ query: "cat", offset: 0, limit: 12 }, signal);
+
+    expect(page).toEqual({ items: [{ id: "c.a1B2_c-3", alt: "A cat falls.", width: 480, height: 270 }], offset: 0, total: 1 });
+    const search = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "https://stellarr.test"))
+      .find((url) => url.pathname === "/api/gifs/search");
+    expect(Object.fromEntries(search?.searchParams ?? [])).toEqual({ q: "cat", offset: "0", limit: "12", locale: "en" });
+    expect(outside()).toEqual([]);
+    // No GIPHY mark is owed.
+    expect(onUse).not.toHaveBeenCalled();
+  });
+
+  it("loads the bytes from the instance with the session, once for the page, and sends no analytics", async () => {
+    serveCustom();
+    const { gifs, anotherFrame, onUse } = await setUp("off");
+    await gifs.search({ query: "cat", offset: 0, limit: 12 }, signal);
+
+    const image = await gifs.load({ gif: "c.a1B2_c-3", size: "full", maxBytes: 1024 * 1024 }, signal);
+    await anotherFrame().load({ gif: "c.a1B2_c-3", size: "full", maxBytes: 1024 * 1024 }, signal);
+
+    expect(image).toMatchObject({ type: "image/gif", width: 480, height: 270, alt: "A cat falls." });
+    expect(asked()).toEqual(["/api/gifs/search", "/api/gifs/a1B2_c-3/full"]);
+    const [, init] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/gifs/a1B2_c-3/full") as [
+      string,
+      RequestInit,
+    ];
+    expect(init).toMatchObject({ credentials: "same-origin" });
+    expect(outside()).toEqual([]);
+    expect(onUse).not.toHaveBeenCalled();
+  });
+
+  it("looks up a GIF it has not seen before loading it", async () => {
+    serveCustom();
+    const { gifs } = await setUp();
+
+    const image = await gifs.load({ gif: "c.Zz9", size: "preview", maxBytes: 1024 * 1024 }, signal);
+
+    expect(image).toMatchObject({ width: 200, height: 113 });
+    expect(asked()).toEqual(["/api/gifs/Zz9", "/api/gifs/Zz9/preview"]);
+  });
+
+  it("answers notFound for a GIPHY id without asking anybody, and GIPHY for a custom one", async () => {
+    serveCustom();
+    const custom = await setUp();
+    await expect(custom.gifs.load(preview, signal)).rejects.toMatchObject({ code: "notFound" });
+    await expect(custom.gifs.load({ ...preview, gif: "c.a.b" }, signal)).rejects.toMatchObject({ code: "notFound" });
+    expect(asked()).toEqual([]);
+
+    fetchMock.mockReset();
+    serve();
+    const giphy = await setUp();
+    await expect(giphy.gifs.load({ ...preview, gif: "c.a1B2c3" }, signal)).rejects.toMatchObject({ code: "notFound" });
+    expect(outside()).toEqual([]);
+  });
+
+  it("tells the activity what the instance's status means", async () => {
+    const cases: [string, number, string][] = [
+      ["/api/gifs/Gone/preview", 404, "notFound"],
+      ["/api/gifs/Moved", 409, "unavailable"],
+      ["/api/gifs/Busy/preview", 429, "rateLimited"],
+      ["/api/gifs/Down", 502, "failed"],
+    ];
+    serveCustom({ status: Object.fromEntries(cases.map(([path, code]) => [path, code])) });
+    const { gifs } = await setUp();
+
+    for (const [path, , code] of cases) {
+      const id = path.split("/")[3] ?? "";
+      await expect(gifs.load({ ...preview, gif: `c.${id}` }, signal)).rejects.toMatchObject({ code });
+    }
+  });
+
+  it("refuses bytes that are not a GIF, as it does GIPHY's", async () => {
+    serveCustom({ bytes: () => new Response("<html></html>", { headers: { "content-type": "image/gif" } }) });
+    const { gifs } = await setUp();
+
+    await expect(gifs.load({ ...preview, gif: "c.Odd" }, signal)).rejects.toMatchObject({ code: "failed" });
   });
 });

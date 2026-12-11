@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as ConfigModule from "@/lib/gifs/config";
 import type { SendMessage, ThreadSummary } from "@/ports";
 import {
   attachment,
@@ -10,6 +11,7 @@ import {
   file,
   page,
 } from "@/test/chatHarness";
+import { setGifConfig } from "@/test/gifConfig";
 import { at, message } from "@/test/messages";
 
 import { ChatProvider, useChatContext, type ChatValue } from "./ChatProvider";
@@ -247,7 +249,40 @@ describe("attachments", () => {
   });
 });
 
+vi.mock("@/lib/gifs/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof ConfigModule>()),
+  ...(await import("@/test/gifConfig")).gifConfigModule,
+}));
+
 describe("sending a GIF", () => {
+  beforeEach(() => setGifConfig(undefined));
+
+  it("shows a custom provider's GIF already on screen as a GIF once the instance names its provider", async () => {
+    const link = "https://gifs.example.com/g/a1B2c3";
+    h.chat.listMessages.mockResolvedValue(page([message("g1", 1, { author: BOB, content: link })]));
+    const { result } = await mountLoaded();
+    await waitFor(() => expect(ids(result.current)).toEqual(["g1"]));
+    expect(bodies(result.current)[0]?.parts.map((part) => part.kind)).toEqual(["text"]);
+
+    act(() =>
+      setGifConfig({ provider: "custom", custom: { name: "My GIFs", link: "https://gifs.example.com/g/{id}" } }),
+    );
+
+    expect(bodies(result.current)[0]?.parts).toEqual([{ kind: "gif", provider: "custom", id: "a1B2c3", pageUrl: link }]);
+  });
+
+  it("posts a custom provider's page, and only that provider's, while it is the instance's", async () => {
+    setGifConfig({ provider: "custom", custom: { name: "My GIFs", link: "https://gifs.example.com/g/{id}" } });
+    const { result } = await mountLoaded();
+
+    await act(() => result.current.sendGif("https://gifs.example.com/g/a1B2_c-3"));
+    expect(sentRequest()).toMatchObject({ content: "https://gifs.example.com/g/a1B2_c-3", attachmentIds: [] });
+
+    await act(async () => {
+      await expect(result.current.sendGif(GIF)).rejects.toThrow("Not the page of a GIF from this instance's provider.");
+    });
+  });
+
   it("posts the canonical page as its own message and leaves the queue alone", async () => {
     const { result } = await mountLoaded();
     act(() => result.current.attach([file("a.txt")]));

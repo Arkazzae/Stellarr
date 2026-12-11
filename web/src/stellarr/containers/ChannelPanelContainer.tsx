@@ -7,6 +7,7 @@ import {
   type LinkItemVM,
   type MediaItemVM,
 } from "@/components/room/panels/channelPanelModel";
+import { useCustomGifLink } from "@/hooks/useGifConfig";
 import type { AttachmentCallbacks } from "@/lib/messages/parts";
 import type { Message } from "@/ports";
 import { useChatRoom, useChatTranscript, useDirectory, useUi } from "@/state/hooks";
@@ -96,9 +97,10 @@ export function ChannelPanelContainer({
   // Walked out of the loaded transcript, which is long: rebuild it only when
   // the transcript changes, not on every keystroke in the composer.
   const loaded = useMemo(() => collectPanelItems(sections), [sections]);
+  const customGifLink = useCustomGifLink();
   const indexed = useMemo(
-    () => collectIndexedPanelItems(materials.messages),
-    [materials.messages],
+    () => collectIndexedPanelItems(materials.messages, customGifLink),
+    [materials.messages, customGifLink],
   );
   const media = useSettled(
     useMemo(() => mergeMedia(indexed.media, loaded.media), [indexed.media, loaded.media]),

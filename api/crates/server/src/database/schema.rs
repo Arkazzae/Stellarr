@@ -178,6 +178,9 @@ const MIGRATIONS: &[Step] = &[
     // An account's own scope of that storage, kept in its tables: the
     // trigger that deletes its records with the account.
     Step::Sql(include_str!("../activities/own_store.sql")),
+    // The GIF provider the operator chose and what it said of itself when it
+    // was saved; see `gifs::provider`.
+    Step::Sql(include_str!("../gifs/schema.sql")),
 ];
 
 /// Sets the journal mode, which the database file remembers, and gives an

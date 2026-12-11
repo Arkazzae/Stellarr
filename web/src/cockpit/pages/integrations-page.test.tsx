@@ -21,7 +21,8 @@ vi.mock("../lib/api", async (importOriginal) => {
       secrets: vi.fn(),
       setSecret: vi.fn(),
       clearSecret: vi.fn(),
-      testGiphy: vi.fn(),
+      setGifProvider: vi.fn(),
+      testGifs: vi.fn(),
       cloudflareR2: vi.fn(),
       updateCloudflareR2: vi.fn(),
       resetCloudflareR2: vi.fn(),
@@ -36,7 +37,8 @@ const updateMock = vi.mocked(cockpitApi.updateSettings);
 const secretsMock = vi.mocked(cockpitApi.secrets);
 const setSecretMock = vi.mocked(cockpitApi.setSecret);
 const clearSecretMock = vi.mocked(cockpitApi.clearSecret);
-const testGiphyMock = vi.mocked(cockpitApi.testGiphy);
+const setGifProviderMock = vi.mocked(cockpitApi.setGifProvider);
+const testGifsMock = vi.mocked(cockpitApi.testGifs);
 const cloudflareMock = vi.mocked(cockpitApi.cloudflareR2);
 const updateCloudflareMock = vi.mocked(cockpitApi.updateCloudflareR2);
 
@@ -59,8 +61,12 @@ const stored: CockpitSettings = {
   smtpUsername: "",
   smtpPasswordConfigured: false,
   mailReady: true,
-  giphyEnabled: false,
-  giphyKeyConfigured: false,
+  gifsEnabled: false,
+  gifProvider: null,
+  gifProviderAddress: "",
+  gifProviderName: null,
+  gifProviderMediaHosts: [],
+  gifProviderKeyConfigured: false,
   incomingWebhooksEnabled: false,
   botRevisionGraceDays: 30,
   inviteMailEnabled: true,
@@ -89,7 +95,8 @@ beforeEach(() => {
   secretsMock.mockResolvedValue(secrets({ "mail.resend-api-key": "environment" }));
   setSecretMock.mockReset();
   clearSecretMock.mockReset();
-  testGiphyMock.mockReset();
+  setGifProviderMock.mockReset();
+  testGifsMock.mockReset();
   cloudflareMock.mockReset();
   cloudflareMock.mockResolvedValue(cloudflare);
   updateCloudflareMock.mockReset();
@@ -100,7 +107,7 @@ beforeEach(() => {
 });
 
 describe("IntegrationsPage", () => {
-  /** The Resend card, once the page has loaded; the GIPHY card has the same labels. */
+  /** The Resend card, once the page has loaded. */
   const resend = async () => within((await screen.findByText("Resend")).closest(".ui-card") as HTMLElement);
 
   it("shows Resend off, with its key from the environment", async () => {
@@ -199,64 +206,215 @@ describe("IntegrationsPage", () => {
   });
 });
 
-describe("IntegrationsPage GIPHY", () => {
-  const giphyCard = () => screen.getByText("GIPHY").closest(".ui-card") as HTMLElement;
-  const giphySwitch = () => screen.getByRole("switch", { name: "Pokazuj GIF-y w kliencie web" });
+describe("IntegrationsPage GIFs", () => {
+  const gifsCard = async () => within((await screen.findByText("GIF-y")).closest(".ui-card") as HTMLElement);
+  const gifsSwitch = () => screen.getByRole("switch", { name: "Pokazuj GIF-y w kliencie web" });
+  const testButton = () => screen.getByRole("button", { name: "Sprawdź połączenie" }) as HTMLButtonElement;
 
-  it("waits for a key before GIFs can be switched on or checked", async () => {
+  const giphy: Partial<CockpitSettings> = { gifProvider: "giphy", gifProviderAddress: "giphy" };
+  const custom: Partial<CockpitSettings> = {
+    gifProvider: "custom",
+    gifProviderAddress: "https://gifs.example.com",
+    gifProviderName: "Moje GIF-y",
+    gifProviderMediaHosts: ["gifs.example.com", "cdn.example.com"],
+  };
+  /** What the server answers once an address is saved: the six fields of the provider. */
+  const provider = (settings: CockpitSettings) => ({
+    gifsEnabled: settings.gifsEnabled,
+    gifProvider: settings.gifProvider,
+    gifProviderAddress: settings.gifProviderAddress,
+    gifProviderName: settings.gifProviderName,
+    gifProviderMediaHosts: settings.gifProviderMediaHosts,
+    gifProviderKeyConfigured: settings.gifProviderKeyConfigured,
+  });
+
+  it("offers nothing to switch on or test while no provider is chosen", async () => {
     secretsMock.mockResolvedValue(secrets());
     render(<IntegrationsPage />);
-    await screen.findByText("GIPHY");
+    const card = await gifsCard();
 
-    // What turning GIFs on decides for everyone, said before it can be done.
-    const text = giphyCard().textContent ?? "";
-    expect(text).toContain("przeglądarka każdej osoby, która szuka GIF-a albo go widzi, sama łączy się z GIPHY");
+    expect(card.getByText("Nie wybrano dostawcy, więc instancja nie oferuje GIF-ów.")).toBeTruthy();
+    expect((card.getByLabelText("Dostawca") as HTMLInputElement).value).toBe("");
+    expect(gifsSwitch().hasAttribute("disabled")).toBe(true);
+    expect(card.getByText("Najpierw wybierz dostawcę.")).toBeTruthy();
+    expect(testButton().disabled).toBe(true);
+    // The GIF keys have no variable to name; the field says it is set here only.
+    expect(await card.findByText("Ustaw go tutaj; nie ma zmiennej środowiskowej.")).toBeTruthy();
+  });
+
+  it("says that with GIPHY browsers call it and the key is public, and waits for the key", async () => {
+    settingsMock.mockResolvedValue({ ...stored, ...giphy });
+    secretsMock.mockResolvedValue(secrets());
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+
+    const text = card.getByText("Rozpoznano GIPHY.").closest("div")?.textContent ?? "";
+    expect(text).toContain("Przeglądarki członków łączą się bezpośrednio z GIPHY");
+    expect(text).toContain("więc jest publiczny");
     expect(text).toContain("adres IP");
     expect(text).toContain("Każdy może wyłączyć GIPHY u siebie");
-    expect(giphySwitch().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Najpierw ustaw klucz API.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sprawdź połączenie" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(card.getByText("Wymagany dla GIPHY.")).toBeTruthy();
+    expect(gifsSwitch().hasAttribute("disabled")).toBe(true);
+    expect(card.getByText("Najpierw ustaw klucz GIPHY.")).toBeTruthy();
+    expect(testButton().disabled).toBe(true);
+  });
+
+  it("sets the GIPHY key through the GIPHY secret", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, ...giphy });
+    secretsMock.mockResolvedValue(secrets());
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+    await card.findByText("Nie ustawiony");
+
+    setSecretMock.mockResolvedValue(secret("giphy.api-key", "panel"));
+    await user.type(card.getByLabelText("Klucz"), "giphy-key");
+    // The first Save is the Provider field's.
+    await user.click(card.getAllByRole("button", { name: "Zapisz" })[1]!);
+
+    expect(setSecretMock).toHaveBeenCalledExactlyOnceWith("giphy.api-key", "giphy-key");
   });
 
   it("switches GIFs on by saving the settings with them chosen", async () => {
     const user = userEvent.setup();
-    const withKey = { ...stored, giphyKeyConfigured: true };
+    const withKey = { ...stored, ...giphy, gifProviderKeyConfigured: true };
     settingsMock.mockResolvedValue(withKey);
-    updateMock.mockResolvedValue({ ...withKey, giphyEnabled: true });
+    updateMock.mockResolvedValue({ ...withKey, gifsEnabled: true });
     render(<IntegrationsPage />);
-    await screen.findByText("GIPHY");
+    await gifsCard();
 
-    settingsMock.mockResolvedValue({ ...withKey, giphyEnabled: true });
-    await user.click(giphySwitch());
+    settingsMock.mockResolvedValue({ ...withKey, gifsEnabled: true });
+    await user.click(gifsSwitch());
 
-    expect(updateMock).toHaveBeenCalledWith(withKey, { giphyEnabled: true });
+    expect(updateMock).toHaveBeenCalledWith(withKey, { gifsEnabled: true });
     expect(await screen.findByText("Klient web pokazuje teraz GIF-y.")).toBeTruthy();
-    expect(giphySwitch().getAttribute("aria-checked")).toBe("true");
+    expect(gifsSwitch().getAttribute("aria-checked")).toBe("true");
   });
 
   it("says when GIPHY accepts the key", async () => {
     const user = userEvent.setup();
-    settingsMock.mockResolvedValue({ ...stored, giphyKeyConfigured: true });
-    testGiphyMock.mockResolvedValue({ connected: true });
+    settingsMock.mockResolvedValue({ ...stored, ...giphy, gifProviderKeyConfigured: true });
+    testGifsMock.mockResolvedValue({ connected: true, provider: "giphy" });
     render(<IntegrationsPage />);
-    await screen.findByText("GIPHY");
+    const card = await gifsCard();
 
-    await user.click(screen.getByRole("button", { name: "Sprawdź połączenie" }));
+    await user.click(testButton());
 
-    expect(testGiphyMock).toHaveBeenCalledOnce();
-    expect(giphyCard().textContent).toContain("GIPHY przyjęło klucz.");
+    expect(testGifsMock).toHaveBeenCalledOnce();
+    expect(await card.findByText("GIPHY przyjęło klucz.")).toBeTruthy();
   });
 
-  it("says what GIPHY answered when it refuses the key", async () => {
+  it("says why the provider refused, with the reason", async () => {
     const user = userEvent.setup();
-    settingsMock.mockResolvedValue({ ...stored, giphyKeyConfigured: true });
-    testGiphyMock.mockRejectedValue(new CockpitApiError(502, "GIPHY odrzuciło klucz (HTTP 403)."));
+    settingsMock.mockResolvedValue({ ...stored, ...giphy, gifProviderKeyConfigured: true });
+    testGifsMock.mockRejectedValue(
+      new CockpitApiError(502, "HTTP 403", {}, null, "GIPHY odrzuciło klucz."),
+    );
     render(<IntegrationsPage />);
-    await screen.findByText("GIPHY");
+    await gifsCard();
 
-    await user.click(screen.getByRole("button", { name: "Sprawdź połączenie" }));
+    await user.click(testButton());
 
-    expect((await screen.findByRole("alert")).textContent).toBe("GIPHY odrzuciło klucz (HTTP 403).");
+    expect((await screen.findByRole("alert")).textContent).toBe("GIPHY odrzuciło klucz. HTTP 403");
+  });
+
+  it("names a custom provider and its media hosts, says the key stays here, and binds the custom key", async () => {
+    settingsMock.mockResolvedValue({ ...stored, ...custom, gifsEnabled: true });
+    secretsMock.mockResolvedValue(secrets({ "gifs.custom.api-key": "panel" }));
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+
+    expect(card.getByText("Rozpoznano własnego dostawcę: Moje GIF-y.")).toBeTruthy();
+    expect(card.getByText("Media są pobierane z: gifs.example.com, cdn.example.com.")).toBeTruthy();
+    expect(card.getByText(/Łączy się z nim tylko ten serwer, a klucz zostaje na serwerze/)).toBeTruthy();
+    expect(card.getByText(/zapisanie adresu innego dostawcy go usuwa/)).toBeTruthy();
+    expect(await card.findByText("Ustawiony tutaj")).toBeTruthy();
+    expect(card.getByText(/Nie ma zmiennej środowiskowej, więc po usunięciu nie będzie ustawiony/)).toBeTruthy();
+  });
+
+  it("lets a custom provider without a key be switched on and tested", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, ...custom });
+    secretsMock.mockResolvedValue(secrets());
+    testGifsMock.mockResolvedValue({ connected: true, provider: "custom", name: "Moje GIF-y" });
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+
+    expect(gifsSwitch().hasAttribute("disabled")).toBe(false);
+    await user.click(testButton());
+
+    expect(await card.findByText("Dostawca Moje GIF-y odpowiedział na wyszukiwanie.")).toBeTruthy();
+    // The test read the manifest again, so the card reads what was stored.
+    expect(settingsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves another provider's address and shows its key empty again", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, ...custom });
+    secretsMock.mockResolvedValue(secrets({ "gifs.custom.api-key": "panel" }));
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+    await card.findByText("Ustawiony tutaj");
+
+    const next = {
+      ...stored,
+      ...custom,
+      gifProviderAddress: "https://other.example.org/gifs",
+      gifProviderName: "Inne",
+      gifProviderMediaHosts: ["other.example.org"],
+    };
+    setGifProviderMock.mockResolvedValue(provider(next));
+    settingsMock.mockResolvedValue(next);
+    secretsMock.mockResolvedValue(secrets());
+    const field = card.getByLabelText("Dostawca") as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, "  https://other.example.org/gifs ");
+    await user.click(card.getByRole("button", { name: "Zapisz" }));
+
+    expect(setGifProviderMock).toHaveBeenCalledExactlyOnceWith("https://other.example.org/gifs");
+    expect(await card.findByText("Rozpoznano własnego dostawcę: Inne.")).toBeTruthy();
+    expect(await card.findByText("Nie ustawiony")).toBeTruthy();
+    expect(card.queryByRole("button", { name: "Usuń" })).toBeNull();
+    expect(field.value).toBe("https://other.example.org/gifs");
+  });
+
+  it("keeps the key of the saved provider while an address is only typed", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, ...giphy });
+    secretsMock.mockResolvedValue(secrets());
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+    await card.findByText("Nie ustawiony");
+
+    const field = card.getByLabelText("Dostawca");
+    await user.clear(field);
+    await user.type(field, "https://gifs.example.com");
+    setSecretMock.mockResolvedValue(secret("giphy.api-key", "panel"));
+    await user.type(card.getByLabelText("Klucz"), "still-giphy");
+    await user.click(card.getAllByRole("button", { name: "Zapisz" })[1]!);
+
+    expect(setSecretMock).toHaveBeenCalledExactlyOnceWith("giphy.api-key", "still-giphy");
+    expect(card.getByText("Rozpoznano GIPHY.")).toBeTruthy();
+  });
+
+  it("shows the server's sentence beside the field when it refuses an address", async () => {
+    const user = userEvent.setup();
+    settingsMock.mockResolvedValue({ ...stored, ...giphy });
+    setGifProviderMock.mockRejectedValue(
+      new CockpitApiError(502, "connection refused", {}, null, "Pod tym adresem nie ma dostawcy GIF-ów Stellarr."),
+    );
+    render(<IntegrationsPage />);
+    const card = await gifsCard();
+
+    const field = card.getByLabelText("Dostawca") as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, "https://nothing.example.com{Enter}");
+
+    const alert = await card.findByRole("alert");
+    expect(alert.textContent).toBe("Pod tym adresem nie ma dostawcy GIF-ów Stellarr.");
+    expect(field.getAttribute("aria-describedby")).toContain(alert.id);
+    expect(field.value).toBe("https://nothing.example.com");
+    expect(card.getByText("Rozpoznano GIPHY.")).toBeTruthy();
   });
 });
 

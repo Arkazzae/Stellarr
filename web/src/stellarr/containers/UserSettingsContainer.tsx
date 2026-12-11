@@ -2,10 +2,10 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { UserSettings } from "@/components/account/UserSettings";
 import { useBrowserNotifications } from "@/hooks/useBrowserNotifications";
-import { useGifsEnabled, useGiphyEnabled } from "@/hooks/useGifsEnabled";
+import { useGifConfig, useGiphyEnabled } from "@/hooks/useGifConfig";
 import { ApiError } from "@/lib/api/errors";
 import { playSystemFx } from "@/lib/audio/systemFx";
-import { giphyChoice } from "@/lib/giphy/giphyChoice";
+import { giphyChoice } from "@/lib/gifs/giphy/giphyChoice";
 import { androidNotificationsSupported } from "@/lib/notifications/android";
 import {
   browserNotificationsSupported,
@@ -62,7 +62,10 @@ export function UserSettingsContainer() {
   const browserNotifications = useBrowserNotifications();
   const { theme, resolved, update: updateTheme, reset: resetTheme } = useTheme();
   const { autostart, setEnabled: setAutostartEnabled } = useAutostart(ports.desktop);
-  const gifsOffered = useGifsEnabled();
+  // The GIPHY switch is offered while GIPHY is the instance's provider. With a
+  // custom one, or none, this browser never contacts GIPHY (there is no key),
+  // so the switch would change nothing.
+  const giphyOffered = useGifConfig()?.provider === "giphy";
   const giphyEnabled = useGiphyEnabled();
 
   const voiceSettings = useSyncExternalStore(
@@ -185,7 +188,7 @@ export function UserSettingsContainer() {
           })),
           onUnblock: friends.unblock,
         }}
-        giphy={gifsOffered ? { enabled: giphyEnabled, onChange: giphyChoice.set } : undefined}
+        giphy={giphyOffered ? { enabled: giphyEnabled, onChange: giphyChoice.set } : undefined}
         systemNotifications={{
           supported: browserNotifications.supported,
           permission: browserNotifications.permission,

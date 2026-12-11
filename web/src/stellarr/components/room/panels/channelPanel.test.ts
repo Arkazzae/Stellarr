@@ -91,6 +91,22 @@ describe("collectPanelItems", () => {
     });
   });
 
+  it("lists a custom provider's GIF from the index as the transcript does: as neither media nor a link", () => {
+    const gif = {
+      id: "gif",
+      channelId: "c1",
+      author: { id: "u1", displayName: "Ada" },
+      content: "https://gifs.example.com/g/a1B2c3",
+      createdAt: "2026-08-01T10:00:00Z",
+      attachments: [],
+      embeds: [],
+    };
+
+    expect(collectIndexedPanelItems([gif], "https://gifs.example.com/g/{id}")).toEqual({ media: [], links: [] });
+    // Without the template, as before the configuration has come, it is a link.
+    expect(collectIndexedPanelItems([gif]).links).toHaveLength(1);
+  });
+
   it("collects both bare links and unfurled cards", () => {
     const data = collectPanelItems(
       sections(
@@ -220,7 +236,7 @@ describe("collectPanelItems", () => {
           },
           group("g2", "2026-08-13T11:00:00Z", [
             { kind: "code", lang: "ts", tokens: [] },
-            { kind: "giphy", id: "abc", pageUrl: "https://giphy.com/gifs/abc" },
+            { kind: "gif", provider: "giphy", id: "abc", pageUrl: "https://giphy.com/gifs/abc" },
           ]),
         ],
       },

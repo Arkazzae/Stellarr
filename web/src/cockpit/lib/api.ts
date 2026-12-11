@@ -303,6 +303,7 @@ export type CockpitSecretName =
   | "mail.resend-api-key"
   | "mail.smtp-password"
   | "giphy.api-key"
+  | "gifs.custom.api-key"
   | "cloudflare.r2.access-key"
   | "cloudflare.r2.secret-key"
   | "cloudflare.r2.worker-token";
@@ -310,7 +311,10 @@ export type CockpitSecretName =
 /**
  * Whether a secret is set and where from. The value never comes back: the
  * panel can set, replace or remove a secret, not read it. `variable` is the
- * name an operator would set in `.env` instead.
+ * name an operator would set in `.env` instead. It is empty for a secret that
+ * can only be set here or with the operator CLI: both GIF keys
+ * (`giphy.api-key` and `gifs.custom.api-key`), whose source is then only
+ * ever `panel` or `none`.
  */
 export interface CockpitSecret {
   name: CockpitSecretName;
@@ -322,7 +326,38 @@ export interface CockpitSecret {
 }
 
 /** An integration switch the operator flipped; one left out stays as stored. */
-export type CockpitIntegrationSwitches = Partial<Pick<CockpitSettings, "resendEnabled" | "giphyEnabled" | "incomingWebhooksEnabled">>;
+export type CockpitIntegrationSwitches = Partial<Pick<CockpitSettings, "resendEnabled" | "gifsEnabled" | "incomingWebhooksEnabled">>;
+
+/**
+ * The kind of GIF provider: GIPHY, which members' browsers call themselves
+ * with a public key, or a custom provider only this server calls, with a key
+ * that stays on the server.
+ */
+export type CockpitGifProviderType = "giphy" | "custom";
+
+/** The instance's GIF provider as the server recognised it; the settings carry it, and saving an address answers it. */
+export interface CockpitGifProvider {
+  /** GIFs are usable now: switched on, and a provider that can answer. */
+  gifsEnabled: boolean;
+  /** The provider chosen; with nothing chosen, GIPHY when its key is set, else null. */
+  gifProvider: CockpitGifProviderType | null;
+  /** What the Provider field shows: `giphy`, the custom provider's address, or empty. */
+  gifProviderAddress: string;
+  /** A custom provider's name, from its manifest. */
+  gifProviderName: string | null;
+  /** The hosts a custom provider's media is fetched from: its address's host first. Empty for GIPHY. */
+  gifProviderMediaHosts: string[];
+  /** The key of the provider in `gifProvider` is set. */
+  gifProviderKeyConfigured: boolean;
+}
+
+/** What a successful connection test answers. */
+export interface CockpitGifTest {
+  connected: true;
+  provider: CockpitGifProviderType;
+  /** A custom provider's name, read again from its manifest. */
+  name?: string;
+}
 
 /** A sign-in provider configured in the environment, and the owner's switch for it. */
 export interface CockpitIdentityProvider {
@@ -354,7 +389,7 @@ export type CockpitSmtpSecurity = "starttls" | "tls" | "none";
  */
 export type CockpitMfaRequirement = "optional" | "admins" | "everyone" | "cockpit";
 
-export interface CockpitSettings {
+export interface CockpitSettings extends CockpitGifProvider {
   instanceName: string;
   publicUrl: string;
   timeZone: string;
@@ -374,9 +409,6 @@ export interface CockpitSettings {
   smtpPasswordConfigured: boolean;
   /** Whether the chosen transport has what it needs to send. */
   mailReady: boolean;
-  /** Whether the web client offers GIFs: switched on and with a key. */
-  giphyEnabled: boolean;
-  giphyKeyConfigured: boolean;
   /** Whether server owners may make webhooks and whether they deliver. Off on a new instance. */
   incomingWebhooksEnabled: boolean;
   /** How many days a superseded bot revision stays supported, from 1 to 365. */
@@ -420,6 +452,11 @@ export class CockpitApiError extends Error {
     readonly errors: Record<string, string[]> = {},
     /** The problem's `code` when the server names the reason, null otherwise. */
     readonly code: string | null = null,
+    /**
+     * The problem's `title`. The message prefers the `detail`; a refusal whose
+     * sentence for the operator is its title reads it here.
+     */
+    readonly title: string | null = null,
   ) {
     super(message);
     this.name = "CockpitApiError";
@@ -520,6 +557,7 @@ export async function cockpitRequest<T>(
       problem.detail ?? problem.title ?? t("api.status", { status: response.status }),
       problem.errors ?? {},
       typeof problem.code === "string" ? problem.code : null,
+      typeof problem.title === "string" && problem.title ? problem.title : null,
     );
     if (error.code === FRESH_SECOND_STEP_REQUIRED) {
       for (const listener of freshSecondStepListeners) listener();
@@ -625,8 +663,8 @@ export const cockpitApi = {
 
   settings: (signal?: AbortSignal) => request<CockpitSettings>("/api/cockpit/settings", {}, signal),
   // The server owns publicUrl (it comes from the environment), mailProvider,
-  // resendApiKeyConfigured, smtpPasswordConfigured, mailReady, giphyKeyConfigured and updatedAt,
-  // so they are never sent back.
+  // resendApiKeyConfigured, smtpPasswordConfigured, mailReady, the GIF provider
+  // (saved on its own, see setGifProvider) and updatedAt, so they are never sent back.
   // The integration switches go only when the operator flips one. The settings
   // carry their effective state, and sending that back would turn "never
   // chosen" (on as soon as a key exists) into an explicit "off".
@@ -665,9 +703,21 @@ export const cockpitApi = {
       },
       signal,
     ),
-  /** Tries the GIPHY key with one request to GIPHY. */
-  testGiphy: (signal?: AbortSignal) =>
-    request<{ connected: boolean }>("/api/cockpit/integrations/giphy/test", { method: "POST" }, signal),
+  /**
+   * Names the instance's GIF provider: `giphy`, the address of a custom
+   * provider, or empty to choose none. The server recognises the address once,
+   * here, and answers the provider as it now stands. Moving to another custom
+   * provider, or away from custom, clears the custom provider's key.
+   */
+  setGifProvider: (address: string, signal?: AbortSignal) =>
+    request<CockpitGifProvider>(
+      "/api/cockpit/integrations/gifs/provider",
+      { method: "PUT", body: { address } },
+      signal,
+    ),
+  /** Tries the chosen GIF provider with its key: GIPHY once, or a custom provider's manifest and one search. */
+  testGifs: (signal?: AbortSignal) =>
+    request<CockpitGifTest>("/api/cockpit/integrations/gifs/test", { method: "POST" }, signal),
   secrets: (signal?: AbortSignal) => request<CockpitSecret[]>("/api/cockpit/secrets", {}, signal),
   setSecret: (name: CockpitSecretName, value: string, signal?: AbortSignal) =>
     request<CockpitSecret>(`/api/cockpit/secrets/${segment(name)}`, { method: "PUT", body: { value } }, signal),
