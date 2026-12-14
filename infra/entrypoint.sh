@@ -124,6 +124,14 @@ configure_media() {
   # STELLARR_MEDIA_ADVERTISE overrides that list.
   export STELLARR_MEDIA_BIND="0.0.0.0:49000"
   export STELLARR_MEDIA_PUBLIC_IP="$media_public_ip"
+  # With 'auto' the address is the domain's, which a provider may change at
+  # any time; the media server keeps looking the domain up and advertises
+  # where it points now, so a call never goes to an address the host left.
+  if [[ "$public_ip_setting" == auto ]] && ! is_ipv4_address "$public_host"; then
+    export STELLARR_MEDIA_PUBLIC_HOST="$public_host"
+  else
+    unset STELLARR_MEDIA_PUBLIC_HOST
+  fi
   export STELLARR_MEDIA_PUBLIC_PORT="$media_port"
   export STELLARR_MEDIA_LAN_IP="$media_lan_ip"
   export STELLARR_MEDIA_CONTROL_BIND="$1"

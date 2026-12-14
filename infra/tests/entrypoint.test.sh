@@ -79,6 +79,9 @@ cat >"$stubs/getent" <<'EOF'
 #!/bin/bash
 if [[ $1 == ahostsv4 && $2 == chat.example.com ]]; then
   printf '198.51.100.4    STREAM chat.example.com\n198.51.100.4    DGRAM\n'
+elif [[ $1 == ahostsv4 && $2 == 203.0.113.50 ]]; then
+  # As glibc does, an address is its own answer.
+  printf '203.0.113.50    STREAM 203.0.113.50\n203.0.113.50    DGRAM\n'
 else
   exit 2
 fi
@@ -218,7 +221,7 @@ expect_export STELLARR_MEDIA_CONTROL_BIND 127.0.0.1:5200
 expect_export STELLARR_MEDIA_LOG info
 expect_export STELLARR_API_LISTEN 127.0.0.1:5000
 expect_export STELLARR_ENVIRONMENT Production
-expect_absent STELLARR_MEDIA_ADVERTISE Operations__PublicUrl Desktop__CanonicalOrigin
+expect_absent STELLARR_MEDIA_ADVERTISE STELLARR_MEDIA_PUBLIC_HOST Operations__PublicUrl Desktop__CanonicalOrigin
 expect_absent STELLARR_ACTIVITY_DOMAIN STELLARR_ACTIVITY_ORIGIN
 [[ -f /etc/nginx/stellarr-activity-server.conf && ! -s /etc/nginx/stellarr-activity-server.conf ]] ||
   fail "ordinary installations should have an empty activity server include"
@@ -312,13 +315,21 @@ expect_call 'stellarr-tls-maintenance prepare domain=chat.example.com data=/data
 run public-ip "${image_env[@]}" STELLARR_TURN_ENABLED=true STELLARR_PUBLIC_IP=203.0.113.7
 expect_started
 expect_export STELLARR_MEDIA_PUBLIC_IP 203.0.113.7
+expect_absent STELLARR_MEDIA_PUBLIC_HOST
 expect_line /etc/turnserver.conf 'external-ip=203.0.113.7'
 ! grep -qF 'STELLARR_PUBLIC_IP is empty' "$out/stderr" || fail "warned about a public IP that is set"
 
 run public-ip-auto "${image_env[@]}" STELLARR_TURN_ENABLED=true STELLARR_PUBLIC_IP=auto STELLARR_DOMAIN=chat.example.com
 expect_started
 expect_export STELLARR_MEDIA_PUBLIC_IP 198.51.100.4
+expect_export STELLARR_MEDIA_PUBLIC_HOST chat.example.com
 expect_line /etc/turnserver.conf 'external-ip=198.51.100.4'
+
+# A numeric domain is its own address; there is nothing to look up again.
+run public-ip-auto-numeric "${image_env[@]}" STELLARR_PUBLIC_IP=auto STELLARR_DOMAIN=203.0.113.50
+expect_started
+expect_export STELLARR_MEDIA_PUBLIC_IP 203.0.113.50
+expect_absent STELLARR_MEDIA_PUBLIC_HOST
 
 # STELLARR_HTTPS_PORT, the host port of 443, and STELLARR_PUBLIC_PORT, the one
 # browsers use behind a proxy.
@@ -404,7 +415,7 @@ expect_export STELLARR_LANGUAGE en
 expect_export STELLARR_MEDIA_PORT 49000
 expect_export STELLARR_TURN_TCP_ENABLED false
 expect_export STELLARR_MEDIA_PUBLIC_IP 127.0.0.1
-expect_absent STELLARR_MEDIA_ADVERTISE Operations__PublicUrl
+expect_absent STELLARR_MEDIA_ADVERTISE STELLARR_MEDIA_PUBLIC_HOST Operations__PublicUrl
 expect_redirect ''
 
 # The entrypoint goes by the STELLARR_* names alone. A raw key for the same

@@ -74,6 +74,8 @@ struct PeerCounts {
 pub(crate) struct TcpMedia {
     listener: TcpListener,
     candidates: Vec<SocketAddr>,
+    /// The candidate every session has, as `Core::receive_label`.
+    receive_label: SocketAddr,
     peers: HashMap<Endpoint, Peer>,
     per_ip: HashMap<IpAddr, PeerCounts>,
     pending: usize,
@@ -85,11 +87,16 @@ pub(crate) struct TcpMedia {
 }
 
 impl TcpMedia {
-    pub(crate) fn new(listener: TcpListener, candidates: Vec<SocketAddr>) -> Self {
+    pub(crate) fn new(
+        listener: TcpListener,
+        candidates: Vec<SocketAddr>,
+        receive_label: SocketAddr,
+    ) -> Self {
         let (frame_tx, frame_rx) = mpsc::channel(RECEIVE_QUEUE);
         Self {
             listener,
             candidates,
+            receive_label,
             peers: HashMap::new(),
             per_ip: HashMap::new(),
             pending: 0,
@@ -99,6 +106,12 @@ impl TcpMedia {
             frame_tx,
             frame_rx,
         }
+    }
+
+    /// What sockets accepted from now on may be labelled with, as
+    /// `Core::set_candidates`. A socket keeps the label it was given.
+    pub(crate) fn set_candidates(&mut self, candidates: Vec<SocketAddr>) {
+        self.candidates = candidates;
     }
 
     pub(crate) async fn next(&mut self) -> Event {
@@ -165,7 +178,7 @@ impl TcpMedia {
             .iter()
             .copied()
             .find(|&addr| addr == local)
-            .unwrap_or(self.candidates[0]);
+            .unwrap_or(self.receive_label);
         let endpoint = Endpoint {
             protocol: Protocol::Tcp,
             remote,

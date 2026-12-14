@@ -2,9 +2,12 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::time::Duration;
 
 pub const DEFAULT_MEDIA_BIND: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 49000);
 pub const DEFAULT_CONTROL_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5200);
+/// How often the public host is looked up again.
+pub const DEFAULT_PUBLIC_HOST_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError(pub String);
@@ -22,6 +25,12 @@ pub struct Config {
     /// The UDP socket every session shares.
     pub media_bind: SocketAddrV4,
     pub public_ip: Option<Ipv4Addr>,
+    /// A name the public address is looked up under again and again, for a
+    /// host whose address its provider changes. `public_ip` is the address
+    /// it had at start.
+    pub public_host: Option<String>,
+    /// How often `public_host` is looked up.
+    pub public_host_interval: Duration,
     pub public_port: Option<u16>,
     pub lan_ip: Option<Ipv4Addr>,
     /// When set, the candidates exactly as listed, in this order.
@@ -61,6 +70,7 @@ impl Config {
                 .transpose()
         };
         let public_ip = candidate_ip("STELLARR_MEDIA_PUBLIC_IP")?;
+        let public_host = var("STELLARR_MEDIA_PUBLIC_HOST");
         let lan_ip = candidate_ip("STELLARR_MEDIA_LAN_IP")?;
 
         let public_port = match var("STELLARR_MEDIA_PUBLIC_PORT") {
@@ -113,6 +123,8 @@ impl Config {
         let config = Config {
             media_bind,
             public_ip,
+            public_host,
+            public_host_interval: DEFAULT_PUBLIC_HOST_INTERVAL,
             public_port,
             lan_ip,
             advertise,
@@ -145,6 +157,20 @@ impl Config {
                 check_candidate_ip(ip, name)?;
             }
         }
+        if let Some(host) = &self.public_host {
+            if host.parse::<IpAddr>().is_ok()
+                || host.contains(|c: char| c.is_whitespace() || c == ':')
+            {
+                return Err(ConfigError(format!(
+                    "STELLARR_MEDIA_PUBLIC_HOST must be a host name, got {host:?}"
+                )));
+            }
+            if self.public_host_interval.is_zero() {
+                return Err(ConfigError(
+                    "the public host needs an interval to be looked up at".into(),
+                ));
+            }
+        }
         for addr in self.advertise.iter().flatten() {
             check_candidate_ip(*addr.ip(), "STELLARR_MEDIA_ADVERTISE")?;
             if addr.port() == 0 {
@@ -157,6 +183,12 @@ impl Config {
         Ok(())
     }
 
+    /// Whether the public candidate follows `public_host`. A fixed list in
+    /// `STELLARR_MEDIA_ADVERTISE` overrides it, as it overrides the rest.
+    pub fn follows_public_host(&self) -> bool {
+        self.public_host.is_some() && self.advertise.is_none()
+    }
+
     /// The host candidates every session advertises, in order.
     ///
     /// `bound` is the socket as actually bound, which matters when the port
@@ -167,13 +199,24 @@ impl Config {
         bound: SocketAddrV4,
         local_ip: impl FnOnce() -> Option<Ipv4Addr>,
     ) -> Result<Vec<SocketAddr>, ConfigError> {
+        self.candidates_with(self.public_ip, bound, local_ip)
+    }
+
+    /// The candidates with `public_ip` in place of the configured one, for a
+    /// public host that now resolves to another address.
+    pub fn candidates_with(
+        &self,
+        public_ip: Option<Ipv4Addr>,
+        bound: SocketAddrV4,
+        local_ip: impl FnOnce() -> Option<Ipv4Addr>,
+    ) -> Result<Vec<SocketAddr>, ConfigError> {
         if let Some(list) = &self.advertise {
             return Ok(list.iter().map(|a| SocketAddr::V4(*a)).collect());
         }
 
         let mut out = Vec::new();
         let published_port = self.public_port.unwrap_or(bound.port());
-        for ip in [self.public_ip, self.lan_ip].into_iter().flatten() {
+        for ip in [public_ip, self.lan_ip].into_iter().flatten() {
             let candidate = SocketAddr::V4(SocketAddrV4::new(ip, published_port));
             if !out.contains(&candidate) {
                 out.push(candidate);
@@ -194,9 +237,28 @@ impl Config {
 
         Ok(out)
     }
+
+    /// The candidate received packets are labelled with (see
+    /// `Core::handle_datagram`). Every session ever created must have it, so
+    /// it is never the public address when that follows `public_host`: the
+    /// LAN or local address, which the list always ends with, is.
+    pub fn receive_label(&self, candidates: &[SocketAddr]) -> SocketAddr {
+        if self.follows_public_host() {
+            let public = self
+                .public_ip
+                .map(|ip| SocketAddr::V4(SocketAddrV4::new(ip, 0)));
+            if let Some(stable) = candidates
+                .iter()
+                .find(|c| public.is_none_or(|p| c.ip() != p.ip()))
+            {
+                return *stable;
+            }
+        }
+        candidates[0]
+    }
 }
 
-fn check_candidate_ip(ip: Ipv4Addr, what: &str) -> Result<(), ConfigError> {
+pub fn check_candidate_ip(ip: Ipv4Addr, what: &str) -> Result<(), ConfigError> {
     if ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() || ip.is_link_local() {
         return Err(ConfigError(format!(
             "{what} {ip} cannot be advertised as a candidate"
@@ -410,5 +472,70 @@ mod tests {
         ])
         .unwrap_err();
         assert!(err.0.contains("STELLARR_MEDIA_CONTROL_SECRET"));
+    }
+
+    #[test]
+    fn a_public_host_is_followed_unless_a_fixed_list_is_advertised() {
+        let c = config(&[
+            ("STELLARR_MEDIA_PUBLIC_IP", "203.0.113.7"),
+            ("STELLARR_MEDIA_PUBLIC_HOST", " chat.example.com "),
+            ("STELLARR_MEDIA_LAN_IP", "192.168.1.20"),
+        ])
+        .unwrap();
+        assert_eq!(c.public_host.as_deref(), Some("chat.example.com"));
+        assert_eq!(c.public_host_interval, DEFAULT_PUBLIC_HOST_INTERVAL);
+        assert!(c.follows_public_host());
+
+        let fixed = config(&[
+            ("STELLARR_MEDIA_PUBLIC_HOST", "chat.example.com"),
+            ("STELLARR_MEDIA_ADVERTISE", "198.51.100.1:3478"),
+        ])
+        .unwrap();
+        assert!(!fixed.follows_public_host());
+
+        assert_eq!(config(&[]).unwrap().public_host, None);
+        for bad in ["203.0.113.7", "::1", "chat.example.com:443", "two words"] {
+            let err = config(&[("STELLARR_MEDIA_PUBLIC_HOST", bad)]).unwrap_err();
+            assert!(err.0.contains("STELLARR_MEDIA_PUBLIC_HOST"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_receive_label_is_never_an_address_that_follows_the_host() {
+        let local = || Some(Ipv4Addr::new(172, 18, 0, 2));
+        let mut c = config(&[
+            ("STELLARR_MEDIA_PUBLIC_IP", "203.0.113.7"),
+            ("STELLARR_MEDIA_LAN_IP", "192.168.1.20"),
+        ])
+        .unwrap();
+        let list = c.candidates(bound("0.0.0.0:49000"), local).unwrap();
+        // A fixed public address labels, as it always has.
+        assert_eq!(c.receive_label(&list), "203.0.113.7:49000".parse().unwrap());
+
+        c.public_host = Some("chat.example.com".into());
+        assert_eq!(
+            c.receive_label(&list),
+            "192.168.1.20:49000".parse().unwrap()
+        );
+        let moved = c
+            .candidates_with(
+                Some(Ipv4Addr::new(198, 51, 100, 4)),
+                bound("0.0.0.0:49000"),
+                local,
+            )
+            .unwrap();
+        assert_eq!(
+            moved,
+            [
+                "198.51.100.4:49000".parse::<SocketAddr>().unwrap(),
+                "192.168.1.20:49000".parse().unwrap(),
+                "172.18.0.2:49000".parse().unwrap(),
+            ]
+        );
+
+        // Without a LAN address the machine's own one labels.
+        c.lan_ip = None;
+        let list = c.candidates(bound("0.0.0.0:49000"), local).unwrap();
+        assert_eq!(c.receive_label(&list), "172.18.0.2:49000".parse().unwrap());
     }
 }

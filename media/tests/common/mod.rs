@@ -221,11 +221,18 @@ impl Net {
     }
 
     pub fn with_candidates(candidates: &[&str]) -> Net {
+        Net::with_receive_label(candidates, None)
+    }
+
+    /// A media server whose received packets carry `receive_label`, as one
+    /// that follows a public host has.
+    pub fn with_receive_label(candidates: &[&str], receive_label: Option<&str>) -> Net {
         let candidates: Vec<SocketAddr> = candidates.iter().map(|c| addr(c)).collect();
         Net {
             core: Core::new(
                 CoreConfig {
                     candidates: candidates.clone(),
+                    receive_label: receive_label.map(addr),
                 },
                 "epoch-1".into(),
             ),
