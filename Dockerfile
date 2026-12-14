@@ -199,7 +199,7 @@ FROM rust-watch AS api-dev
 
 # Separate Compose services share a numeric identity so existing data volumes
 # retain their ownership. Only the one-shot credentials job runs as root.
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS service-base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS service-base
 RUN groupadd --gid 999 stellarr && useradd --uid 999 --gid 999 --no-create-home --shell /usr/sbin/nologin stellarr \
     && install -d -m 0755 /usr/local/lib/stellarr
 COPY --chmod=0644 infra/settings.sh /usr/local/lib/stellarr/settings.sh
@@ -255,7 +255,7 @@ ENTRYPOINT ["/usr/local/bin/stellarr-entrypoint", "web"]
 # (ca-certificates) for the API's calls to other hosts, and the zone database
 # (tzdata) the server reads time zones from in /usr/share/zoneinfo. The
 # operator's tool calls df and stty, which are coreutils'.
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS final
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS final
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
