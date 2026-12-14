@@ -35,7 +35,7 @@ docker compose up -d
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
 | `STELLARR_DOMAIN` | hostname or IP | empty | Browser-facing hostname or IP. Sets the self-signed TLS SAN, public URL host, and TURN realm (`localhost` when unset). |
-| `STELLARR_PUBLIC_IP` | IPv4 or `auto` | empty | External IPv4 advertised by `stellarr-media` and `coturn`. `auto` resolves `STELLARR_DOMAIN` at startup; unset falls back to a numeric IPv4 `STELLARR_DOMAIN`. |
+| `STELLARR_PUBLIC_IP` | IPv4 or `auto` | empty | External IPv4 advertised by `stellarr-media`. `auto` resolves `STELLARR_DOMAIN` at startup and again every 30 seconds after that; unset falls back to a numeric IPv4 `STELLARR_DOMAIN`. `coturn` is never given it: it relays only to the media server on a local address. |
 | `STELLARR_HTTPS_PORT` | port | `443` | Host TCP port mapped to container `443/tcp`. Used for HTTP→HTTPS redirects and the default public URL. |
 | `STELLARR_HTTP_PORT` | port or `ip:port` | `127.0.0.1:8888` | Host TCP binding for container `80/tcp` (local reverse-proxy upstream). Read by Compose only. |
 | `STELLARR_PUBLIC_PORT` | port | `STELLARR_HTTPS_PORT` | External HTTPS port browsers connect to (`443` behind a [reverse proxy](reverse-proxy-and-tls.md#run-behind-a-reverse-proxy); omitted from URLs when `443`). |

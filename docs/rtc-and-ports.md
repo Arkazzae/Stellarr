@@ -61,7 +61,7 @@ STELLARR_PUBLIC_IP=auto
 STELLARR_MEDIA_PORT=49000
 ```
 
-- `STELLARR_PUBLIC_IP=auto` resolves `STELLARR_DOMAIN`'s IPv4 address at container startup, and `stellarr-media` looks the domain up again every 30 seconds after that. When your provider changes the WAN address and dynamic DNS follows, new calls get the new address without a restart, and calls already running on the LAN carry on. Set an explicit WAN IPv4 if `STELLARR_DOMAIN` sits behind an HTTP CDN. An explicit address is never looked up again. The bundled TURN server still takes the address from container startup. When `STELLARR_PUBLIC_IP` is unset, a numeric IPv4 `STELLARR_DOMAIN` supplies the direct candidate.
+- `STELLARR_PUBLIC_IP=auto` resolves `STELLARR_DOMAIN`'s IPv4 address at container startup, and `stellarr-media` looks the domain up again every 30 seconds after that. When your provider changes the WAN address and dynamic DNS follows, new calls get the new address without a restart, and calls already running on the LAN carry on. Set an explicit WAN IPv4 if `STELLARR_DOMAIN` sits behind an HTTP CDN. An explicit address is never looked up again. The bundled TURN server is never told the public address: it relays only to the media server on a local address, so it has none to keep up to date. When `STELLARR_PUBLIC_IP` is unset, a numeric IPv4 `STELLARR_DOMAIN` supplies the direct candidate.
 - Add `STELLARR_MEDIA_LAN_IP=<host-lan-ipv4>` when local callers cannot hairpin through your router's public IP—`stellarr-media` will advertise both LAN and WAN candidates in SDP.
 - Set `STELLARR_MEDIA_ADVERTISE` (`ip:port,ip:port`) only when overriding the entire derived candidate list.
 
