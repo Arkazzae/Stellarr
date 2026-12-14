@@ -19,8 +19,12 @@ fingerprint
 use-auth-secret
 static-auth-secret=__STATIC_AUTH_SECRET__
 realm=__REALM__
-# external-ip=<STELLARR_PUBLIC_IP>, or a comment while it is empty.
-__EXTERNAL_IP_LINE__
+# No external-ip. The only peer coturn may reach is the media server on a
+# local address (see the peer rules below), and the relayed address a browser
+# is told must be the one that peer sees its packets come from. A public
+# address never is, so Chromium labels the pair peer-reflexive or, with a
+# fixed relay-ip, never connects. Without it there is also no address to go
+# stale when the provider changes the host's.
 
 cert=/run/stellarr-turn/fullchain.pem
 pkey=/run/stellarr-turn/privkey.pem

@@ -177,6 +177,12 @@ expect_no_line() {
   ! grep -qxF -- "$2" "$1" || fail "$1 has the line: $2"
 }
 
+# coturn is never told a public address: its only peer is the local media
+# server, which must see packets come from the relayed address coturn reports.
+expect_no_external_ip() {
+  ! grep -q '^external-ip' /etc/turnserver.conf || fail "/etc/turnserver.conf sets external-ip"
+}
+
 expect_call() {
   grep -qxF -- "$1" "$out/calls" || fail "no call: $1"
 }
@@ -290,7 +296,7 @@ expect_line /etc/turnserver.conf 'no-tls'
 expect_line /etc/turnserver.conf 'no-dtls'
 expect_line /etc/turnserver.conf 'min-port=49160'
 expect_line /etc/turnserver.conf 'max-port=49200'
-expect_line /etc/turnserver.conf '# external-ip is not set; set STELLARR_PUBLIC_IP when the host is behind NAT'
+expect_no_external_ip
 
 run custom-relay-range "${image_env[@]}" STELLARR_TURN_ENABLED=true STELLARR_TURN_RELAY_RANGE=55000-55080
 expect_started
@@ -311,19 +317,19 @@ expect_line /etc/turnserver.conf 'realm=chat.example.com'
 expect_redirect 8443 chat.example.com
 expect_call 'stellarr-tls-maintenance prepare domain=chat.example.com data=/data/stellarr'
 
-# STELLARR_PUBLIC_IP, which coturn and the media server advertise.
+# STELLARR_PUBLIC_IP, which the media server advertises and coturn does not.
 run public-ip "${image_env[@]}" STELLARR_TURN_ENABLED=true STELLARR_PUBLIC_IP=203.0.113.7
 expect_started
 expect_export STELLARR_MEDIA_PUBLIC_IP 203.0.113.7
 expect_absent STELLARR_MEDIA_PUBLIC_HOST
-expect_line /etc/turnserver.conf 'external-ip=203.0.113.7'
+expect_no_external_ip
 ! grep -qF 'STELLARR_PUBLIC_IP is empty' "$out/stderr" || fail "warned about a public IP that is set"
 
 run public-ip-auto "${image_env[@]}" STELLARR_TURN_ENABLED=true STELLARR_PUBLIC_IP=auto STELLARR_DOMAIN=chat.example.com
 expect_started
 expect_export STELLARR_MEDIA_PUBLIC_IP 198.51.100.4
 expect_export STELLARR_MEDIA_PUBLIC_HOST chat.example.com
-expect_line /etc/turnserver.conf 'external-ip=198.51.100.4'
+expect_no_external_ip
 
 # A numeric domain is its own address; there is nothing to look up again.
 run public-ip-auto-numeric "${image_env[@]}" STELLARR_PUBLIC_IP=auto STELLARR_DOMAIN=203.0.113.50

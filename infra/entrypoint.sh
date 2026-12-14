@@ -47,8 +47,8 @@ write_trusted_proxies() {
   done
 }
 
-# Prints the external IPv4 address coturn and the media server should
-# advertise, or nothing. read_settings has checked the setting's form.
+# Prints the external IPv4 address the media server should advertise, or
+# nothing. read_settings has checked the setting's form.
 resolve_public_ip() {
   local resolved
   case "$public_ip_setting" in
@@ -238,19 +238,15 @@ configure_api() {
 }
 
 render_turn() {
-  local turn_config turn_tcp_line turn_tls_line turn_dtls_line external_ip_line ip
+  local turn_config turn_tcp_line turn_tls_line turn_dtls_line ip
   local -a local_addresses turn_peers
   turn_tcp_line="# TURN/TCP client listener enabled"
   turn_tls_line="# TURN/TLS client listener enabled"
   turn_dtls_line="# TURN/DTLS client listener enabled"
-  external_ip_line="# external-ip is not set; set STELLARR_PUBLIC_IP when the host is behind NAT"
   [[ "$turn_tcp_enabled" == "true" ]] || turn_tcp_line="no-tcp"
   if [[ "$turns_enabled" != "true" ]]; then
     turn_tls_line="no-tls"
     turn_dtls_line="no-dtls"
-  fi
-  if [[ -n "$public_ip" ]]; then
-    external_ip_line="external-ip=$public_ip"
   fi
 
   # Media listens on all local IPv4 interfaces. Never extend this list to
@@ -267,7 +263,6 @@ render_turn() {
   turn_config="$(</etc/turnserver.conf.template)"
   turn_config="${turn_config//__REALM__/$public_host}"
   turn_config="${turn_config//__STATIC_AUTH_SECRET__/$1}"
-  turn_config="${turn_config//__EXTERNAL_IP_LINE__/$external_ip_line}"
   turn_config="${turn_config//__TURN_RELAY_MIN__/$turn_relay_min}"
   turn_config="${turn_config//__TURN_RELAY_MAX__/$turn_relay_max}"
   turn_config="${turn_config//__TURN_TCP_LINE__/$turn_tcp_line}"
@@ -349,7 +344,7 @@ case "$component" in
   all|web) trusted_proxy_rules="$(write_trusted_proxies)" ;;
 esac
 case "$component" in
-  all|media|turn) public_ip="$(resolve_public_ip)" ;;
+  all|media) public_ip="$(resolve_public_ip)" ;;
 esac
 
 case "$component" in
