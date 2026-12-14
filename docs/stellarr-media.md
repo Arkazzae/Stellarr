@@ -111,7 +111,7 @@ Authenticated with `Authorization: Bearer <media-control-secret>` on all routes 
 | `POST /v1/activity-sessions` | Opens a camera session in a dedicated activity room. Reopening replaces the same account’s session in that activity. The account’s voice session continues independently. |
 | `POST /v1/sessions/{id}/{offer,answer,candidate,subscriptions}` | `204` (`404 unknown-session`, `409 stale-negotiation`, `422 invalid-*` / `limit-exceeded`, `413 payload-too-large`) |
 | `GET /v1/events?epoch=…&after=…&waitMs=…` | Long-polls up to `256` `signal`/`closed` events (`4,096`-event ring buffer; returns `reset: true` on epoch change or overflow) |
-| `GET /v1/stats` | Per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), `redundancy` (whether the voices it receives come with their RED frames), and `tracks`: each published track's `bitrateBps`, the `redundancyBps` its repeated RED frames add, and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's; of a voice also `lossRuns`, the runs of its frames that never arrived since it began, of one, two, three and four or more (single losses are what Opus's correction and RED repair, longer runs are heard; lost padding and silence skipped by DTX count as none), and `latePackets` |
+| `GET /v1/stats` | `candidates`, what a session created now advertises, then per-room/session `ingress`, `egress`, `dropped` (`datagrams`, `packets` turned away by the sending limits), GoogCC `downlink` (`estimateBps`, `forwardedBps`, `desiredBps`, `paddingBps`, `heldBack`, `holds`, `resumes`), `redundancy` (whether the voices it receives come with their RED frames), and `tracks`: each published track's `bitrateBps`, the `redundancyBps` its repeated RED frames add, and the `lossFraction` and `jitterMs` of its way in from the publisher (`null` before the first receiver report), which tells a sender's broken link from a receiver's; of a voice also `lossRuns`, the runs of its frames that never arrived since it began, of one, two, three and four or more (single losses are what Opus's correction and RED repair, longer runs are heard; lost padding and silence skipped by DTX count as none), and `latePackets` |
 
 ---
 
@@ -204,6 +204,7 @@ A sound's m-line costs about `0.9 KiB` of SDP and a picture's about `3.6 KiB`, s
 | --- | --- | --- |
 | `STELLARR_MEDIA_BIND` | `0.0.0.0:49000` | Shared UDP + passive TCP bind address |
 | `STELLARR_MEDIA_PUBLIC_IP` / `STELLARR_MEDIA_PUBLIC_PORT` | empty / bind port | Advertised public IPv4 candidate |
+| `STELLARR_MEDIA_PUBLIC_HOST` | empty | Host name looked up every 30 s; when it resolves to another IPv4 address, sessions created from then on advertise that one in place of `STELLARR_MEDIA_PUBLIC_IP`. Ignored with `STELLARR_MEDIA_ADVERTISE` |
 | `STELLARR_MEDIA_ADVERTISE` | empty | Explicit `ip:port` candidate override list |
 | `STELLARR_MEDIA_CONTROL_BIND` / `Rtc:MediaControlUrl` | `127.0.0.1:5200` | Loopback HTTP control API |
 | `STELLARR_MEDIA_CONTROL_SECRET` / `Rtc:MediaControlSecret` | empty | Shared bearer token (`/data/stellarr/secrets/media-control-secret`) |

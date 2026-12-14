@@ -27,6 +27,8 @@ fn config(secret: &str) -> Config {
     Config {
         media_bind: "127.0.0.1:0".parse().unwrap(),
         public_ip: None,
+        public_host: None,
+        public_host_interval: Duration::from_secs(30),
         public_port: None,
         lan_ip: None,
         advertise: None,
@@ -1193,6 +1195,69 @@ async fn people_behind_one_address_all_connect_over_tcp() {
         sessions.iter().all(|s| s["state"] == "connected"),
         "{sessions:?}"
     );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_public_candidate_follows_its_host_name() {
+    // Started with an address the host no longer has; the name now
+    // resolves to 127.0.0.1.
+    let mut c = config(SECRET);
+    c.public_ip = Some([203, 0, 113, 9].into());
+    c.public_host = Some("localhost".into());
+    c.public_host_interval = Duration::from_millis(20);
+    let server = server::start(c).await.unwrap();
+    let port = server.media_addr().port();
+    let old = format!("203.0.113.9:{port}");
+    let new = format!("127.0.0.1:{port}");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let stats = get(&server, "/v1/stats").await;
+        let candidates = stats.body["candidates"].clone();
+        if candidates == json!([new]) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the candidates stayed {candidates}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        server.candidates(),
+        [SocketAddr::from(([127, 0, 0, 1], port))]
+    );
+
+    // A session created now is told the new address and never the old one.
+    let session = create(&server, 1).await;
+    let mut rtc = Rtc::builder().set_rtp_mode(true).build(Instant::now());
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    rtc.add_local_candidate(Candidate::host(socket.local_addr().unwrap(), "udp").unwrap());
+    let mut api = rtc.sdp_api();
+    api.add_media(
+        MediaKind::Audio,
+        Direction::SendOnly,
+        Some("mic".into()),
+        None,
+        None,
+    );
+    let (offer, _pending) = api.apply().unwrap();
+    let body = json!({ "sdp": offer.to_sdp_string() });
+    let path = format!("/v1/sessions/{session}/offer");
+    assert_eq!(post(&server, &path, body).await.status, 204);
+    let events = get(
+        &server,
+        &format!("/v1/events?epoch={}&after=0", server.epoch()),
+    )
+    .await;
+    let answer = events.body.to_string();
+    assert!(
+        answer.contains(&format!("127.0.0.1 {port} typ host")),
+        "{answer}"
+    );
+    assert!(!answer.contains(&old.replace(':', " ")), "{answer}");
+
     server.shutdown().await.unwrap();
 }
 

@@ -41,7 +41,14 @@ const CHROMIUM_OFFER: &str = include_str!("../../tests/fixtures/chromium-offer.s
 
 fn new_core() -> Core {
     let candidates = vec![SERVER.parse().unwrap()];
-    Core::with_tcp(CoreConfig { candidates }, "e".into(), true)
+    Core::with_tcp(
+        CoreConfig {
+            candidates,
+            receive_label: None,
+        },
+        "e".into(),
+        true,
+    )
 }
 
 /// A new session, and the connectivity check its browser sends first.

@@ -14,6 +14,7 @@ By default, `stellarr-media` binds its UDP media socket and passive TCP listener
 | --- | --- | --- |
 | `STELLARR_MEDIA_BIND` | `0.0.0.0:49000` | Bind address shared by the UDP socket and TCP listener |
 | `STELLARR_MEDIA_PUBLIC_IP` | empty | Public IPv4 address advertised in ICE host candidates |
+| `STELLARR_MEDIA_PUBLIC_HOST` | empty | Host name looked up every 30 s; the public candidate follows its IPv4 address |
 | `STELLARR_MEDIA_PUBLIC_PORT` | port of `STELLARR_MEDIA_BIND` | Public UDP and TCP port advertised with `STELLARR_MEDIA_PUBLIC_IP` |
 | `STELLARR_MEDIA_ADVERTISE` | empty | Comma-separated `ip:port` list overriding derived host candidates |
 | `STELLARR_MEDIA_CONTROL_BIND` | `127.0.0.1:5200` | HTTP control API bind address |

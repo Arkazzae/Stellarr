@@ -211,6 +211,8 @@ pub struct Track {
 #[derive(Debug, Clone, Serialize)]
 pub struct Stats {
     pub epoch: String,
+    /// What a session created now advertises.
+    pub candidates: Vec<String>,
     pub rooms: Vec<RoomStats>,
 }
 
@@ -396,6 +398,10 @@ pub struct CoreConfig {
     /// The host candidates of every session, in the order they are
     /// advertised. There must be at least one.
     pub candidates: Vec<SocketAddr>,
+    /// The candidate received packets are labelled with, the first one when
+    /// `None`. It stays among the candidates for the life of the core, since
+    /// a session only takes packets labelled with one of its own.
+    pub receive_label: Option<SocketAddr>,
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -406,7 +412,9 @@ pub enum SessionScope {
 
 pub struct Core {
     epoch: String,
+    /// What a session created now advertises.
     candidates: Vec<SocketAddr>,
+    receive_label: SocketAddr,
     tcp: bool,
     crypto: Arc<CryptoProvider>,
     sessions: HashMap<SessionKey, Session>,
@@ -695,11 +703,17 @@ impl Core {
             !config.candidates.is_empty(),
             "the media server needs a candidate to advertise"
         );
+        let receive_label = config.receive_label.unwrap_or(config.candidates[0]);
+        assert!(
+            config.candidates.contains(&receive_label),
+            "the receive label must be an advertised candidate"
+        );
 
         Core {
             log: EventLog::new(epoch.clone()),
             epoch,
             candidates: config.candidates,
+            receive_label,
             tcp,
             crypto: Arc::new(str0m::crypto::from_feature_flags()),
             sessions: HashMap::new(),
@@ -715,6 +729,31 @@ impl Core {
             work: VecDeque::new(),
             next_key: 1,
         }
+    }
+
+    /// What a session created now advertises.
+    pub fn candidates(&self) -> &[SocketAddr] {
+        &self.candidates
+    }
+
+    /// The candidate every received packet is labelled with.
+    pub fn receive_label(&self) -> SocketAddr {
+        self.receive_label
+    }
+
+    /// Replaces what sessions created from now on advertise, when the public
+    /// address has changed. A session keeps the candidates it was created
+    /// with: its browser has them, and packets reach it labelled with the
+    /// one candidate every session has, so a call on the LAN goes on. A
+    /// browser that used the old public address has lost its path anyway
+    /// and comes back with a new session. Refused, and nothing changes, when
+    /// the list is empty or leaves out the receive label.
+    pub fn set_candidates(&mut self, candidates: Vec<SocketAddr>) -> bool {
+        if !candidates.contains(&self.receive_label) {
+            return false;
+        }
+        self.candidates = candidates;
+        true
     }
 
     pub fn epoch(&self) -> &str {
@@ -1361,6 +1400,7 @@ impl Core {
 
         Stats {
             epoch: self.epoch.clone(),
+            candidates: self.candidates.iter().map(ToString::to_string).collect(),
             rooms,
         }
     }
@@ -2057,15 +2097,16 @@ impl Core {
     /// One socket cannot tell which advertised address a datagram was sent
     /// to, and str0m only answers a connectivity check that arrived on one of
     /// its local candidates. Every datagram is therefore handed to str0m as
-    /// if it had arrived on the first advertised candidate. That is never a
-    /// lie that matters: the reply leaves through the same socket whatever
-    /// str0m thinks its source is, and a NAT in front of the socket maps it
-    /// back to the address the browser used.
+    /// if it had arrived on the receive label, a candidate every session has
+    /// and that never changes. That is never a lie that matters: the reply
+    /// leaves through the same socket whatever str0m thinks its source is,
+    /// and a NAT in front of the socket maps it back to the address the
+    /// browser used.
     pub fn handle_datagram(&mut self, now: Instant, source: SocketAddr, buf: &[u8]) {
         let endpoint = Endpoint {
             protocol: Protocol::Udp,
             remote: source,
-            local: self.candidates[0],
+            local: self.receive_label,
         };
         self.handle_packet(now, endpoint, buf, None);
     }
@@ -2901,6 +2942,7 @@ mod tests {
         let now = Instant::now();
         let mut core = Core::new(
             CoreConfig {
+                receive_label: None,
                 candidates: vec!["203.0.113.7:49000".parse().unwrap()],
             },
             "e".into(),

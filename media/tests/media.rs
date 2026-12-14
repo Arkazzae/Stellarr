@@ -764,6 +764,71 @@ fn the_bind_address_differs_from_every_advertised_address() {
 }
 
 #[test]
+fn a_new_public_address_reaches_new_sessions_and_calls_on_the_lan_go_on() {
+    const NEW_PUBLIC: &str = "198.51.100.44:49000";
+    let mut net = Net::with_receive_label(&[PUBLIC, CONTAINER], Some(CONTAINER));
+    let lan = net.join(1);
+    let remote = net.join(2);
+    net.clients[lan].only_candidate = Some(addr(CONTAINER));
+    let mic_lan = net.publish(lan, MediaKind::Audio, "mic-1");
+    net.publish(remote, MediaKind::Audio, "mic-2");
+    net.connect_all();
+    let lan_on_remote = mid_from(&net, remote, 1, "audio");
+
+    // The provider hands the host another address. The core is told what
+    // new sessions advertise; the label it receives on stays.
+    assert!(
+        net.core
+            .set_candidates(vec![addr(NEW_PUBLIC), addr(CONTAINER)])
+    );
+    assert_eq!(net.core.receive_label(), addr(CONTAINER));
+    let stats = serde_json::to_value(net.core.stats(net.now)).unwrap();
+    assert_eq!(
+        stats["candidates"],
+        serde_json::json!([NEW_PUBLIC, CONTAINER])
+    );
+
+    // The session on the LAN was created before; it goes on as it was.
+    for n in 0..5u8 {
+        net.send_audio(lan, mic_lan, &[1, n]);
+        net.step(Duration::from_millis(20));
+    }
+    assert_eq!(payloads(&net, remote, &lan_on_remote).len(), 5);
+
+    // A browser that comes back is told the new address, and only that one.
+    let late = net.join(3);
+    net.clients[late].only_candidate = Some(addr(NEW_PUBLIC));
+    net.publish(late, MediaKind::Audio, "mic-3");
+    net.connect_all();
+    let answer = net.signals_of(late, "answer")[0]["payload"]["sdp"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let candidates: Vec<&str> = answer
+        .lines()
+        .filter(|l| l.starts_with("a=candidate:"))
+        .collect();
+    assert!(
+        candidates[0].contains(" 198.51.100.44 49000 typ host"),
+        "{candidates:?}"
+    );
+    assert!(!answer.contains("203.0.113.7"), "{candidates:?}");
+    assert!(net.client(late).is_connected());
+    assert_eq!(net.client(late).target, Some(addr(NEW_PUBLIC)));
+    let lan_on_late = mid_from(&net, late, 1, "audio");
+    for n in 0..5u8 {
+        net.send_audio(lan, mic_lan, &[2, n]);
+        net.step(Duration::from_millis(20));
+    }
+    assert_eq!(payloads(&net, late, &lan_on_late).len(), 5);
+    assert_eq!(payloads(&net, remote, &lan_on_remote).len(), 10);
+
+    // A list without the label would cut every session off; it is refused.
+    assert!(!net.core.set_candidates(vec![addr(NEW_PUBLIC)]));
+    assert_eq!(net.core.candidates(), [addr(NEW_PUBLIC), addr(CONTAINER)]);
+}
+
+#[test]
 fn a_browser_whose_public_address_changes_keeps_its_session() {
     let mut net = Net::new();
     let a = net.join(1);

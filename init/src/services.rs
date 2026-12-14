@@ -35,6 +35,7 @@ pub fn container() -> Vec<Service> {
 const MEDIA_ENV: &[&str] = &[
     "STELLARR_MEDIA_BIND",
     "STELLARR_MEDIA_PUBLIC_IP",
+    "STELLARR_MEDIA_PUBLIC_HOST",
     "STELLARR_MEDIA_PUBLIC_PORT",
     "STELLARR_MEDIA_LAN_IP",
     "STELLARR_MEDIA_ADVERTISE",
