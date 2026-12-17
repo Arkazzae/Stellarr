@@ -132,10 +132,11 @@ function cameraStreamsOf(
   state: VoiceState,
   userId: string | null,
 ): ReadonlyMap<string, MediaStream> {
-  // A held picture is no picture: its last frame would look frozen. Nor is
-  // one that does not decrypt, of which nothing is played.
+  // A picture held back stays with its tile, which keeps the last frame it
+  // showed (`heldCamerasOf`). One that does not decrypt is no picture, of
+  // which nothing is played.
   const cameras = state.peers.flatMap((peer) =>
-    peer.camera?.stream && !peer.camera.heldBack && !peer.undecryptable?.video
+    peer.camera?.stream && !peer.undecryptable?.video
       ? [[peer.userId, peer.camera.stream] as const]
       : [],
   );
@@ -332,12 +333,13 @@ function deriveShares(input: VoiceViewInput): ScreenShareVM[] {
     const watching = input.watchedKey === source.key;
     // A picture that does not decrypt is no picture: nothing of it is played.
     const sealed = watching && remote.undecryptable?.video === true;
+    // A held picture keeps its stream, so its tile can keep the last frame.
+    const stream = watching && !sealed ? remote.screen.stream : null;
     const held = watching && !sealed && remote.screen.heldBack === true;
     // Right after the opt-in the media server may hold the first frames back
     // while it makes room; that is the picture on its way, not a weak link.
     const heldBack = held && !input.watchFresh;
-    const stream = watching && !sealed && !held ? remote.screen.stream : null;
-    const connecting = watching && !sealed && !heldBack && stream === null;
+    const connecting = watching && !sealed && !heldBack && (stream === null || held);
     return [
       {
         key: source.key,
@@ -348,6 +350,7 @@ function deriveShares(input: VoiceViewInput): ScreenShareVM[] {
         stream,
         watching,
         ...(connecting ? { connecting } : {}),
+        ...(held ? { held } : {}),
         ...(heldBack ? { heldBack } : {}),
         ...(sealed ? { sealed } : {}),
       },

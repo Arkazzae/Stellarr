@@ -89,16 +89,34 @@ describe("ParticipantTiles", () => {
     expect(video.srcObject).toBe(stream);
   });
 
-  it("shows the face and a short line for a camera held back, never a frozen picture", () => {
-    const { container } = render(
-      <ParticipantTiles people={[ada, ilya]} cameraStreams={new Map()} heldCameras={new Set([ilya.id])} />,
+  it("keeps a held camera's last frame, and before its first frame shows the face and why there is no picture", () => {
+    const stream = { id: "camera-ilya" } as MediaStream;
+    const cameraStreams = new Map([[ilya.id, stream]]);
+    const tiles = (held: ReadonlySet<string>) => (
+      <ParticipantTiles people={[ada, ilya]} cameraStreams={cameraStreams} heldCameras={held} />
     );
+    const { container, rerender } = render(tiles(new Set([ilya.id])));
 
     expect(container.querySelector("video")).toBeNull();
     const line = screen.getByRole("status");
     expect(line).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
     expect(line.closest(".tile")).toHaveTextContent("Ilya");
     expect(screen.getAllByText("Obraz wstrzymany: za słabe łącze")).toHaveLength(1);
+
+    rerender(tiles(new Set()));
+    const video = screen.getByLabelText("Kamera: Ilya") as HTMLVideoElement;
+    fireEvent.loadedData(video);
+    rerender(tiles(new Set([ilya.id])));
+
+    expect(screen.getByLabelText("Kamera: Ilya")).toBe(video);
+    expect(video.srcObject).toBe(stream);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Off and on again, the camera has shown nothing on its new element yet.
+    rerender(<ParticipantTiles people={[ada, ilya]} cameraStreams={new Map()} heldCameras={new Set()} />);
+    rerender(tiles(new Set([ilya.id])));
+    expect(screen.queryByLabelText("Kamera: Ilya")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
   });
 
   it("opens a local 0–200 percent mixer strip from a remote person's menu", () => {

@@ -173,14 +173,35 @@ describe("VoiceStage", () => {
     expect(screen.getByText("Bez dźwięku")).toBeTruthy();
   });
 
-  it("says why a watched screen has no picture", () => {
-    const { rerender } = render(stage({ shares: [{ ...ADA_SCREEN, watching: true, connecting: true }] }));
+  it("says why a watched screen has no picture, and keeps the last frame of one held back after it showed there", () => {
+    const stream = { id: "screen-ada" } as MediaStream;
+    const watched = { ...ADA_SCREEN, watching: true };
+    const { container, rerender } = render(stage({ shares: [{ ...watched, connecting: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Łączę z ekranem");
 
-    rerender(stage({ shares: [{ ...ADA_SCREEN, watching: true, heldBack: true }] }));
+    rerender(stage({ shares: [{ ...watched, stream, held: true, connecting: true }] }));
+    expect(screen.getByRole("status")).toHaveTextContent("Łączę z ekranem");
+    expect(container.querySelector("video")).toBeNull();
+
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
 
-    rerender(stage({ shares: [{ ...ADA_SCREEN, watching: true, sealed: true }] }));
+    rerender(stage({ shares: [{ ...watched, stream }] }));
+    const video = container.querySelector("video")!;
+    fireEvent.loadedData(video);
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
+    expect(container.querySelector("video")).toBe(video);
+    expect(container.querySelector(".tile.screen")).toHaveClass("has-video");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Watched again after a break, the same stream plays on a new element
+    // that has no frame yet: held back, it is the note again.
+    rerender(stage({ shares: [{ ...ADA_SCREEN }] }));
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
+
+    rerender(stage({ shares: [{ ...watched, sealed: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Nie można odszyfrować obrazu od Ada");
   });
 

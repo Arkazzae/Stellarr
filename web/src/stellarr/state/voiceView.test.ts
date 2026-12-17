@@ -316,19 +316,19 @@ describe("deriveVoiceView", () => {
       });
     });
 
-    it("calls a picture held back right after the opt-in connecting, and held back later on", () => {
+    it("keeps a held picture's stream for its last frame, calling it connecting right after the opt-in and held back later on", () => {
       const state = stateOf({ ...remoteScreen, heldBack: true });
 
       const fresh = deriveVoiceView(inputFor(state, { watchedKey: KEY, watchFresh: true })).shares[0];
-      expect(fresh).toMatchObject({ stream: null, connecting: true });
+      expect(fresh).toMatchObject({ stream: remoteScreen.stream, held: true, connecting: true });
       expect(fresh).not.toHaveProperty("heldBack");
 
       const later = deriveVoiceView(inputFor(state, { watchedKey: KEY })).shares[0];
-      expect(later).toMatchObject({ stream: null, heldBack: true });
+      expect(later).toMatchObject({ stream: remoteScreen.stream, held: true, heldBack: true });
       expect(later).not.toHaveProperty("connecting");
 
       // A share nobody watches is not asked for, so nothing of it is held back.
-      expect(deriveVoiceView(inputFor(state)).shares[0]).not.toHaveProperty("heldBack");
+      expect(deriveVoiceView(inputFor(state)).shares[0]).not.toHaveProperty("held");
     });
 
     it("plays nothing of a watched picture that does not decrypt", () => {
@@ -424,7 +424,7 @@ describe("deriveVoiceView", () => {
       expect(view.cameraStreams.get("me")).toBe(local);
     });
 
-    it("shows no frozen frame of a held camera and names whose it is", () => {
+    it("keeps a held camera's stream for its last frame and names whose it is", () => {
       const stream = {} as MediaStream;
       const state = stateWith({
         channelId: "voice",
@@ -437,7 +437,7 @@ describe("deriveVoiceView", () => {
 
       const view = deriveVoiceView(inputFor(state));
 
-      expect(view.cameraStreams.has("ada")).toBe(false);
+      expect(view.cameraStreams.get("ada")).toBe(stream);
       expect(view.cameraStreams.get("ilya")).toBe(stream);
       expect([...view.heldCameras]).toEqual(["ada"]);
       expect(deriveVoiceView(inputFor(stateWith({}))).heldCameras.size).toBe(0);

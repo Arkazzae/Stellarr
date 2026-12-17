@@ -1,4 +1,4 @@
-import { render, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -80,6 +80,30 @@ describe("DmCallView", () => {
     expect(within(middle(container)).getByLabelText("Kamera: Ada")).toBeTruthy();
     expect(within(middle(container)).queryByText("00:00")).toBeNull();
     expect(within(corner(container)).getByLabelText("Kamera: Maja")).toBeTruthy();
+  });
+
+  it("keeps their held camera's last frame in the middle, and their face there until a first frame", () => {
+    const camera = { id: "camera-ada" } as MediaStream;
+    const cameraStreams = new Map([[ada.id, camera]]);
+    const { container, rerender, props } = openCall({ cameraStreams });
+    const held = (heldCameras: ReadonlySet<string>) => (
+      <DmCallView {...props} cameraStreams={cameraStreams} heldCameras={heldCameras} />
+    );
+
+    // Filed before the media server holds it, it shows nothing yet: held
+    // back then, the middle is their face, which says why.
+    expect(within(middle(container)).getByLabelText("Kamera: Ada")).toBeTruthy();
+    rerender(held(new Set([ada.id])));
+    expect(middle(container).querySelector("video")).toBeNull();
+    expect(within(middle(container)).getByText("00:00")).toBeTruthy();
+    expect(within(middle(container)).getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
+
+    rerender(held(new Set()));
+    const video = within(middle(container)).getByLabelText("Kamera: Ada");
+    fireEvent.loadedData(video);
+    rerender(held(new Set([ada.id])));
+    expect(within(middle(container)).getByLabelText("Kamera: Ada")).toBe(video);
+    expect(within(middle(container)).queryByRole("status")).toBeNull();
   });
 
   it("gives a shared screen the middle and moves the other person above you", async () => {

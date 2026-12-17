@@ -70,6 +70,7 @@ export interface VoiceValue {
   viewers: ReadonlyMap<string, readonly PersonVM[]>;
   /** True while this user shares a screen. */
   localShare: boolean;
+  /** Camera streams by person id, a held one's included: its tile keeps the last frame. */
   cameraStreams: ReadonlyMap<string, MediaStream>;
   /** People whose camera is held back for this side's downlink. */
   heldCameras: ReadonlySet<string>;

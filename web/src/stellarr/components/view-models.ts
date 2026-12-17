@@ -267,7 +267,12 @@ export interface ScreenShareVM {
   watching: boolean;
   /** Watched a moment ago and the first picture has not come yet. */
   connecting?: boolean;
-  /** Watched, but the picture is held back: the viewer's link has no room for it now. */
+  /**
+   * Watched, and the media server sends none of the picture now. The tile
+   * keeps the last frame it showed; without one it says why there is none.
+   */
+  held?: boolean;
+  /** Held, and not as the first picture on its way: the viewer's link has no room for it now. */
   heldBack?: boolean;
   /** In an encrypted call: the picture reaches this side but does not decrypt. */
   sealed?: boolean;
