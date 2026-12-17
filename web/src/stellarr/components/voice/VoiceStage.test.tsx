@@ -233,6 +233,21 @@ describe("VoiceStage", () => {
     expect(onActivityAside).toHaveBeenLastCalledWith(true);
     // The way back is the activity's tile, not a grid.
     expect(screen.queryByRole("button", { name: "Siatka" })).toBeNull();
+
+    // Another screen from the strip takes the stage in turn, the activity
+    // still aside.
+    const onWatchShare = vi.fn();
+    rerender(stage({ shares: [watched, BO_SCREEN], activity, onActivityAside, onWatchShare }));
+    fireEvent.click(screen.getByRole("button", { name: "Oglądaj: Bo (ekran)" }));
+    expect(onWatchShare).toHaveBeenCalledWith(BO_SCREEN.key);
+    rerender(stage({ shares: [{ ...ADA_SCREEN }, { ...BO_SCREEN, watching: true }], activity, onActivityAside, onWatchShare }));
+    expect(focusedTile(container)).toHaveAttribute("data-key", BO_SCREEN.key);
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Oglądaj: Ada (ekran)" }));
+    expect(onWatchShare).toHaveBeenLastCalledWith(ADA_SCREEN.key);
+    rerender(stage({ shares: [watched, BO_SCREEN], activity, onActivityAside, onWatchShare }));
+    expect(focusedTile(container)).toHaveAttribute("data-key", ADA_SCREEN.key);
+
     fireEvent.click(screen.getByRole("button", { name: "Przestań oglądać" }));
     expect(onActivityAside).toHaveBeenLastCalledWith(false);
     expect(root(container)).toHaveAttribute("data-layout", "strip");

@@ -168,6 +168,14 @@ function sameFaces(a: readonly PersonVM[], b: readonly PersonVM[]): boolean {
   );
 }
 
+/**
+ * How long a screen just chosen counts as on its way. The media server may
+ * hold a picture back right after the opt-in while it makes room: it pads
+ * toward one that has not yet had room, and sends it a second after the
+ * estimate shows the room.
+ */
+const WATCH_FRESH_MS = 10_000;
+
 const VoiceContext = createContext<VoiceValue | null>(null);
 const VoiceLiveContext = createContext<VoiceLive | null>(null);
 const VoiceCallContext = createContext<VoiceCallValue | null>(null);
@@ -190,6 +198,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   // The opt-in names one concrete stream, so a new stream is opt-in by
   // construction and no state needs syncing from the render phase.
   const [watchedShareKey, setWatchedShareKey] = useState<string | null>(null);
+  // The screen chosen last, while it is fresh. A new object on every choice,
+  // so choosing the same screen again starts the time again.
+  const [fresh, setFresh] = useState<{ key: string } | null>(null);
   const [presentation, setPresentation] = useState<PresentedRoom | null>(null);
   // The same, read by `join` without waiting for a render.
   const presented = useRef<PresentedRoom | null>(null);
@@ -335,19 +346,18 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const watchedScreenUserId = watched?.remote?.userId ?? null;
   const watchedScreenStreamId = watched?.remote?.screen?.streamId ?? null;
 
-  // Until the watched screen has shown one picture, a held-back one is the
-  // first on its way, so the tile says it is connecting rather than that the
-  // link is too weak. The media server holds pictures back while it measures
-  // the downlink, which can take a while after the opt-in.
-  const [pictureSeenKey, setPictureSeenKey] = useState<string | null>(null);
-  const watchedPicture =
-    watched?.remote?.screen?.stream != null && watched.remote.screen.heldBack !== true;
-  // Noted while rendering, like `useSettled`: the first picture is a fact
-  // about this render, not something to catch up on after it.
-  if (watched !== null && watchedPicture && pictureSeenKey !== watched.key) {
-    setPictureSeenKey(watched.key);
-  }
-  const watchFresh = watched !== null && pictureSeenKey !== watched.key && !watchedPicture;
+  // For a while after the opt-in, a held-back picture of the watched screen
+  // is the first on its way, so the tile says it is connecting rather than
+  // that the link is too weak. The directory names the stream before the
+  // media server has looked at the room for it, so a picture filed and not
+  // yet held says nothing about the link. Once a frame has shown, a hold
+  // keeps that frame instead.
+  useEffect(() => {
+    if (fresh === null) return;
+    const timer = window.setTimeout(() => setFresh(null), WATCH_FRESH_MS);
+    return () => window.clearTimeout(timer);
+  }, [fresh]);
+  const watchFresh = watched !== null && fresh?.key === watched.key;
 
   useEffect(() => {
     holder.getClient()?.setReceivePreferences({
@@ -483,7 +493,10 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     [holder],
   );
 
-  const watchShare = useCallback((key: string) => setWatchedShareKey(key), []);
+  const watchShare = useCallback((key: string) => {
+    setWatchedShareKey(key);
+    setFresh({ key });
+  }, []);
   const stopWatchingShare = useCallback(() => setWatchedShareKey(null), []);
 
   const playSound = useCallback(

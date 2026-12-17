@@ -74,6 +74,9 @@ function Probe() {
     <div>
       <output aria-label="share-owner">{voice.shares[0]?.ownerId ?? "none"}</output>
       <output aria-label="watching">{String(voice.shares[0]?.watching ?? false)}</output>
+      <output aria-label="picture">
+        {voice.shares[0]?.heldBack ? "held back" : voice.shares[0]?.connecting ? "connecting" : "-"}
+      </output>
       <button type="button" onClick={() => voice.watchShare(voice.shares[0]?.key ?? "")}>
         Watch
       </button>
@@ -128,6 +131,31 @@ describe("VoiceProvider share opt-in", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
     expect(client.setReceivePreferences).toHaveBeenLastCalledWith({ cameras: new Set(), screen: null });
+  });
+
+  it("calls a screen just chosen connecting while the media server holds it, and held back once that lasts", () => {
+    vi.useFakeTimers();
+    try {
+      render(<VoiceProvider><Probe /></VoiceProvider>);
+      const client = harness.client as FakeVoiceClient;
+      const stream = { id: "screen-a" } as MediaStream;
+      const sharing = (heldBack: boolean): VoicePeer => ({
+        ...peer("ada", "screen-a"),
+        screen: { streamId: "screen-a", hasAudio: false, stream, ...(heldBack ? { heldBack } : {}) },
+      });
+      // The directory names the stream before the media server has looked
+      // at the room for it.
+      act(() => client.set({ channelId: "voice", connection: "connected", peers: [sharing(false)] }));
+      fireEvent.click(screen.getByRole("button", { name: "Watch" }));
+
+      act(() => client.set({ peers: [sharing(true)] }));
+      expect(screen.getByLabelText("picture")).toHaveTextContent("connecting");
+
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(screen.getByLabelText("picture")).toHaveTextContent("held back");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not carry watching across a new stream or owner during reconnect", async () => {

@@ -3549,11 +3549,18 @@ describe("screen share", () => {
         expect.objectContaining({ rid: "main", maxBitrate: 2_500_000, maxFramerate: 30 }),
       ],
     });
+    // Chromium takes a sender's priority on its first encoding alone, and
+    // refuses the whole sender over one on a later encoding.
+    const sent = pc.addTransceiver.mock.lastCall![1].sendEncodings!;
+    expect(sent[0]).toMatchObject({ priority: "medium", networkPriority: "medium" });
+    expect(sent[1]).not.toHaveProperty("priority");
+    expect(sent[1]).not.toHaveProperty("networkPriority");
     // A new preset moves the preset; the low layer keeps its own caps.
     const sender = pc.transceivers[1]!.sender;
     await client.applySettings({ ...settings, screenShareQuality: "ultra" });
     const applied = sender.setParameters.mock.calls.at(-1)?.[0] as RTCRtpSendParameters;
     expect(main(applied)).toMatchObject({ maxBitrate: 12_000_000, maxFramerate: 60 });
+    expect(main(applied)).not.toHaveProperty("priority");
     expect(applied.encodings.find((e) => e.rid === "thumb")).toMatchObject({
       maxBitrate: 500_000,
       maxFramerate: 10,
@@ -3597,8 +3604,6 @@ describe("screen share", () => {
       maxBitrate: 5_000_000,
       maxFramerate: 30,
       scalabilityMode: "L1T2",
-      priority: "medium",
-      networkPriority: "medium",
     });
   });
 

@@ -11,6 +11,7 @@ import {
   captureScreen,
   screenEncoding,
   screenLowEncoding,
+  screenMainLayer,
   screenTrackConstraints,
   type ScreenCapture,
   type ScreenRtpEncodingParameters,
@@ -402,7 +403,7 @@ export class LocalScreen {
       // the preset. An encrypted call sends the preset alone.
       const encodings = [
         { rid: "thumb", ...screenLowEncoding(capture.video, quality) },
-        { rid: "main", ...screenEncoding(quality) },
+        { rid: "main", ...screenMainLayer(quality) },
       ];
       link.screenVideoSender = addSender(link, capture.video, capture.stream, encodings);
       if (capture.audio) {
@@ -483,10 +484,14 @@ export class LocalScreen {
     }
     const encodings = sendEncodings(parameters);
     const video = this.capture?.video;
-    for (const encoding of encodings) {
+    for (const [index, encoding] of encodings.entries()) {
       Object.assign(
         encoding,
-        encoding.rid === "thumb" && video ? screenLowEncoding(video, quality) : screenEncoding(quality),
+        encoding.rid === "thumb" && video
+          ? screenLowEncoding(video, quality)
+          : index > 0
+            ? screenMainLayer(quality)
+            : screenEncoding(quality),
       );
     }
 
