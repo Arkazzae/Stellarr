@@ -880,7 +880,7 @@
     cursor: default;
   }
 
-  .dm-call-face .av {
+  .dm-call-face > .av {
     --av-size: 128px;
     --av-face: 40px;
     grid-column: 1 / -1;
@@ -894,12 +894,12 @@
     transition: outline-color var(--dur-base) var(--ease-standard);
   }
 
-  .dm-call-face.speaking .av {
+  .dm-call-face.speaking > .av {
     outline-color: var(--accent);
   }
 
   /* Calling: a ring that waits rather than one that lights up. */
-  .dm-call-face.ringing .av {
+  .dm-call-face.ringing > .av {
     outline-color: var(--line-strong);
   }
 
@@ -1004,7 +1004,7 @@
     cursor: default;
   }
 
-  .dm-call-small .av {
+  .dm-call-small > .av {
     --av-size: 48px;
     --av-face: 16px;
   }
@@ -1050,7 +1050,7 @@
       padding: var(--sp-4);
     }
 
-    .dm-call-face .av {
+    .dm-call-face > .av {
       --av-size: 112px;
       --av-face: 36px;
     }
@@ -1068,7 +1068,7 @@
       padding-right: var(--sp-4);
     }
 
-    .dm-call-small .av {
+    .dm-call-small > .av {
       --av-size: 32px;
       --av-face: 12px;
     }
