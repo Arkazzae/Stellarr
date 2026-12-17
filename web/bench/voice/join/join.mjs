@@ -3,7 +3,7 @@
 // the sender's microphone to what the listener's tab plays.
 //
 //   node bench/voice/join/join.mjs --origin http://localhost:4300 [--out result.json]
-//        [--scenarios at-once,late,raw,together] [--level -30] [--volume 100]
+//        [--scenarios at-once,late,raw,together,rejoin] [--level -30] [--volume 100]
 //        [--seconds 12] [--clean] [--suppression browser|speex|rnnoise|gtcrn|off]
 //        [--speech] [--wav folder] [--muted] [--container name]
 //        [--setting name=value ...] [--output-buffer frames]
@@ -23,6 +23,8 @@
 //   raw       as at-once, with Olga's browser refusing Web Audio for remote
 //             tracks, so that she plays them through a plain <audio>
 //   together  both join at the same moment
+//   rejoin    as at-once, then Greg hangs up and joins again, twice: Olga's
+//             tab has played him before, as a listener's usually has
 //
 // Taps, in each browser:
 //   mic     the microphone track getUserMedia returned
@@ -57,7 +59,8 @@ const { findChromium, launch, sleep } = await import(pathToFileURL(resolve(here,
 const { encodeWav } = await import(pathToFileURL(resolve(here, "..", "wav.ts")).href);
 
 const RATE = 48_000;
-const SCENARIOS = ["at-once", "late", "raw", "together"];
+const SCENARIOS = ["at-once", "late", "raw", "together", "rejoin"];
+const REJOINS = 2;
 
 function parseArgs(argv) {
   const options = {
@@ -335,6 +338,11 @@ async function enterLounge(page) {
   if (!(await app.joinLounge(page))) throw new Error("no voice channel to join");
 }
 
+async function hangUp(page) {
+  await inPage(page, `window.__probe.note("leave")`);
+  if (!(await app.leaveVoice(page))) throw new Error("no call to hang up");
+}
+
 /** One scenario from fresh browsers: both people, both directions. */
 async function scenario(name, files, options) {
   const run = { owner: await open("owner", files.owner, options), guest: await open("guest", files[name === "late" ? "guestLate" : "guest"], options) };
@@ -367,6 +375,12 @@ async function scenario(name, files, options) {
     if (name === "together") await Promise.all([enterLounge(run.owner.page), enterLounge(run.guest.page)]);
     else await enterLounge(run.guest.page);
     await sleep(options.seconds * 1000);
+    for (let n = 0; name === "rejoin" && n < REJOINS; n += 1) {
+      await hangUp(run.guest.page);
+      await sleep(2000);
+      await enterLounge(run.guest.page);
+      await sleep(options.seconds * 1000);
+    }
     const result = {};
     for (const who of ["owner", "guest"]) {
       result[who] = await inPage(run[who].page, "window.__probe.collect()");

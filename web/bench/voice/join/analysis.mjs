@@ -8,8 +8,9 @@
 // step is ambiguous from a tenth off (exactly where a resampler that runs 10 %
 // fast lands), so the first harmonic's step, good to half the fundamental,
 // picks which turn of the fifth's is meant. Away from the true pitch the
-// blocks no longer null the other harmonics, so a large error reads up to a
-// tenth smaller than it is: 10 % fast reads about +150 c, not +165. The level of
+// blocks no longer null the other harmonics, so a large error reads off by up
+// to a tenth: 10 % fast reads about +150 c (not +165), 10 % slow about -202 c
+// (not -182). The level of
 // the first two harmonics against the tenth and fifteenth gives the tilt of
 // the spectrum, the timbre. Blocks well below the sound's usual level are the
 // pauses between syllables (or silence): a pause's centre is a tempo marker,
@@ -288,7 +289,8 @@ export function summarize(raw, voices, { guestVoice = true } = {}) {
   return summary;
 }
 
-const series = (values) => values.slice(0, 40).map((v) => (v === null ? "." : v.toFixed(0))).join(" ");
+const series = (values, length = 40) =>
+  values.slice(0, length).map((v) => (v === null || v === undefined ? "." : v.toFixed(0))).join(" ");
 
 /** A plain-text account of one summary. */
 export function report(summary) {
@@ -306,7 +308,7 @@ export function report(summary) {
           ` tempo max ${tap.maxTempoCentsFirst3s} c`,
       );
       lines.push(`          cents/50ms: ${series(tap.centsFirst3s)}`);
-      lines.push(`          cents/s:    ${series(tap.centsPerSecond)}`);
+      lines.push(`          cents/s:    ${series(tap.centsPerSecond, 120)}`);
       lines.push(`          tilt dB/50ms (low minus high, against steady): ${series(tap.tiltFirst3s)}`);
       lines.push(`          level dB/50ms (against steady): ${series(tap.levelFirst3s)}`);
     }

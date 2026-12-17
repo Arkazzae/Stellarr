@@ -108,6 +108,14 @@ export async function saveVoiceSettings(page, origin, changes) {
 }
 
 /** Clicks the voice channel "lounge". False when the rail has none. */
+/** Hangs up from the voice channel with the dock's button. */
+export const leaveVoice = (page) =>
+  page.eval(`(() => {
+    const button = document.querySelector("button.dock-hang");
+    button?.click();
+    return Boolean(button);
+  })()`);
+
 export const joinLounge = (page) =>
   page.eval(`(() => {
     const button = [...document.querySelectorAll("button.channel-main")]
