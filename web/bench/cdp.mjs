@@ -103,8 +103,11 @@ async function start(executable, flags) {
  *
  * Only the start is tried again: once Chrome has opened its port, whatever it
  * does wrong fails the run.
+ *
+ * Sound is muted unless `audible`: a muted tab still renders its audio, but
+ * into a stand-in for the output device, whose timing is not a real one's.
  */
-export async function launch({ width = 1280, height = 900, headless = true, flags: extraFlags = [] } = {}) {
+export async function launch({ width = 1280, height = 900, headless = true, audible = false, flags: extraFlags = [] } = {}) {
   const executable = findChromium();
   const flags = [
     ...(headless ? ["--headless=new"] : []),
@@ -117,7 +120,7 @@ export async function launch({ width = 1280, height = 900, headless = true, flag
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
     "--disable-dev-shm-usage",
-    "--mute-audio",
+    ...(audible ? [] : ["--mute-audio"]),
     `--window-size=${width},${height}`,
     ...extraFlags,
   ];
