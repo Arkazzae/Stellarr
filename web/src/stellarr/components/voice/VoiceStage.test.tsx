@@ -196,6 +196,33 @@ describe("VoiceStage", () => {
     expect(container.querySelectorAll(".tile.screen")).toHaveLength(0);
   });
 
+  it("gives an activity entered the stage, and takes it back from the screen once that is no longer watched or ends", () => {
+    const onActivityAside = vi.fn();
+    const activity = { key: "lease-1", install: "synctube", name: "SyncTube", icon: null };
+    const watched = { ...ADA_SCREEN, watching: true };
+    const { container, rerender } = render(stage({ shares: [watched], onActivityAside }));
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(root(container)).toHaveAttribute("data-layout", "focus");
+
+    rerender(stage({ shares: [watched], activity, onActivityAside }));
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    // The way back is the activity's tile, not a grid.
+    expect(screen.queryByRole("button", { name: "Siatka" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Przestań oglądać" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    rerender(stage({ shares: [], activity, onActivityAside }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
+  });
+
   it("marks the stage for cinema", () => {
     const { container } = render(stage({ cinema: true }));
     expect(root(container)).toHaveClass("voice-stage", "cinema");
