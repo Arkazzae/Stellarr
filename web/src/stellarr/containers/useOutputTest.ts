@@ -32,7 +32,7 @@ export function useOutputTest(settings: VoiceSettings): OutputTest {
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  /** What the sample is read from, and what actually reaches the speaker. */
+  /** The source and the element used for raw or compatibility playback. */
   const source = useRef<HTMLAudioElement | null>(null);
   const output = useRef<HTMLAudioElement | null>(null);
   const mixer = useRef<RemoteVoiceMixer | null>(null);
@@ -92,7 +92,9 @@ export function useOutputTest(settings: VoiceSettings): OutputTest {
 
     void (async () => {
       try {
-        await applyAudioOutput(heard, settings);
+        const direct = processed && processor.output;
+        if (direct) await direct.apply(settings);
+        else await applyAudioOutput(heard, settings);
         if (token !== run.current) return;
 
         const resumed = processed ? await processor.resume() : true;
@@ -114,7 +116,7 @@ export function useOutputTest(settings: VoiceSettings): OutputTest {
           if (token !== run.current) return;
           await raw.play();
         } else {
-          if (processed) {
+          if (processed && !direct) {
             await heard.play();
             if (token !== run.current) return;
           }
@@ -134,7 +136,9 @@ export function useOutputTest(settings: VoiceSettings): OutputTest {
     mixer.current?.setProfile(settings.playbackProfile, settings.playbackTuning);
     const element = output.current;
     if (element === null) return;
-    applyAudioOutput(element, settings).catch((cause) => {
+    const direct = element !== source.current && mixer.current?.output;
+    const routed = direct ? direct.apply(settings) : applyAudioOutput(element, settings);
+    routed.catch((cause) => {
       stop();
       setError(outputError(t, cause));
     });

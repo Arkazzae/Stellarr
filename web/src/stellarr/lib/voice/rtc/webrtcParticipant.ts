@@ -6,10 +6,10 @@ import { RemoteMedia } from "./webrtcRemoteMedia";
 
 /**
  * What plays one remote audio source, a microphone or a screen share's sound:
- * an audible sink and a muted decoding sink.
+ * a mixer strip or its fallback, and a muted decoding sink.
  */
 export interface RemoteVoice {
-  /** The audible element. Holds the mixer's output, or the raw stream as a fallback. */
+  /** Empty during direct Web Audio playback. Plays the compatibility or raw stream otherwise. */
   audio: HTMLAudioElement;
   /** Muted direct sink that keeps Chromium's WebRTC jitter buffer decoding. */
   decoder: HTMLAudioElement;

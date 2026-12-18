@@ -51,7 +51,7 @@ class Context {
   sampleRate = 48_000;
   gains: Gain[] = [];
   track = { stop: vi.fn() };
-  destination = { ...new Node(), stream: { getTracks: () => [this.track] } };
+  destination = new Node();
   source = new Node();
   audioWorklet = { addModule: Context.addModule };
   createMediaStreamSource = vi.fn(() => this.source);
@@ -63,7 +63,7 @@ class Context {
     this.gains.push(node);
     return node;
   });
-  createMediaStreamDestination = vi.fn(() => this.destination);
+  createMediaStreamDestination = vi.fn(() => ({ ...new Node(), stream: { getTracks: () => [this.track] } }));
   resume = vi.fn(async () => {
     this.state = "running";
   });
@@ -126,6 +126,17 @@ describe("remote voice mixer without Web Audio", () => {
 });
 
 describe("a strip that cannot be built", () => {
+  it("stops a compatibility stream allocated before the failure", () => {
+    stubWebAudio();
+    vi.stubGlobal("HTMLMediaElement", { prototype: { setSinkId: vi.fn() } });
+    Context.failGainAt = 1;
+    const mixer = new RemoteVoiceMixer("studio");
+    expect(mixer.attach("ada", {} as MediaStream, document.createElement("audio"), 100)).toBe(false);
+    expect(contexts[0]!.track.stop).toHaveBeenCalledOnce();
+    expect(contexts[0]!.source.disconnect).toHaveBeenCalled();
+    mixer.dispose();
+  });
+
   it("releases what it made and leaves the participant unattached", async () => {
     stubWebAudio();
     Context.failGainAt = 1;
@@ -135,7 +146,7 @@ describe("a strip that cannot be built", () => {
     expect(mixer.attach("ada", {} as MediaStream, element, 100)).toBe(false);
 
     const context = contexts[0]!;
-    expect(context.track.stop).toHaveBeenCalledOnce();
+    expect(context.createMediaStreamDestination).not.toHaveBeenCalled();
     expect(context.source.disconnect).toHaveBeenCalled();
     expect(element.srcObject).toBeFalsy();
     await expect(mixer.setGate("ada", true)).resolves.toBe(false);
@@ -249,8 +260,8 @@ describe("volume during a rewire", () => {
     stubWebAudio();
     const mixer = new RemoteVoiceMixer("studio");
     const context = attached(mixer);
-    const trim = context.gains[2]!.gain;
-    const boost = context.gains[1]!.gain;
+    const trim = context.gains.at(-1)!.gain;
+    const boost = context.gains.at(-2)!.gain;
 
     const pending = mixer.setGate("ada", true);
     await vi.advanceTimersByTimeAsync(5);

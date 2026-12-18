@@ -1,5 +1,6 @@
 import type { UserId } from "@/lib/api/types";
-import { applyAudioOutput } from "../playback/playback";
+import { MixerOutput } from "../playback/mixerOutput";
+import { routeAudioOutput } from "../playback/playback";
 import { RemoteVoiceMixer } from "../playback/remoteMixer";
 import type { PlaybackProfileId, PlaybackTuning, VoiceSettings } from "../settings";
 import type { SpeechDetector } from "../capture/vad";
@@ -32,9 +33,9 @@ const ROLES: readonly AudioRole[] = ["microphone", "screen"];
  * `person.media`; `route` puts every stream where that says it belongs and can
  * run after any event. None of it depends on the connection the sound came on.
  *
- * Each source gets two elements. The audible one carries the mixer's output, or
- * the raw stream when Web Audio is unavailable. The muted one is attached to
- * the raw stream alone: Chromium and Brave may discard every RTP sample when
+ * The mixer normally plays straight to its context's destination. Each source
+ * keeps an element for compatibility and raw playback, and a muted one for
+ * decoding. Chromium and Brave may discard every RTP sample when
  * Web Audio is the only consumer of a remote track, and a muted direct element
  * keeps the jitter buffer decoding without playing the sound twice.
  */
@@ -59,13 +60,12 @@ export class RemoteAudio {
   createVoice(): RemoteVoice {
     const audio = this.createSink();
     audio.muted = this.deafened;
-    void this.applyOutput(audio).then((chosenDeviceFailed) => {
-      if (chosenDeviceFailed) this.env.forgetOutputDevice();
-    });
-
+    audio.volume = this.env.settings().outputVolume / 100;
     const decoder = this.createSink();
     decoder.muted = true;
-    return { audio, decoder, processed: false, streamId: null };
+    const sinks: RemoteVoice = { audio, decoder, processed: false, streamId: null };
+    this.prepareElement(sinks);
+    return sinks;
   }
 
   /**
@@ -124,6 +124,9 @@ export class RemoteAudio {
   setDeafened(deafened: boolean): void {
     if (this.deafened === deafened) return;
     this.deafened = deafened;
+    const { outputVolume } = this.env.settings();
+    this.mixer.output?.setLevel(outputVolume, deafened);
+    this.screenMixer.output?.setLevel(outputVolume, deafened);
     for (const person of this.env.people.values()) {
       for (const sinks of voicesOf(person)) sinks.audio.muted = deafened;
     }
@@ -164,16 +167,21 @@ export class RemoteAudio {
   }
 
   /** Move every audible sink to the chosen output device and volume. */
-  async refreshOutput(): Promise<void> {
-    const people = [...this.env.people.values()];
-    const sinks = people.flatMap(voicesOf);
-    const failures = await Promise.all(sinks.map((sink) => this.applyOutput(sink.audio)));
-    if (failures.some(Boolean)) this.env.forgetOutputDevice();
-    for (const person of people) {
+  async refreshOutput(refreshDevice = false): Promise<void> {
+    const sinks: Array<HTMLAudioElement | MixerOutput> = [];
+    for (const person of this.env.people.values()) {
       for (const role of ROLES) {
-        if (this.sinksOf(person, role)?.processed === false) this.applyRawVolume(person, role);
+        const voice = this.sinksOf(person, role);
+        if (!voice || (voice.processed && !voice.audio.srcObject)) continue;
+        if (voice.processed) voice.audio.volume = this.env.settings().outputVolume / 100;
+        else this.applyRawVolume(person, role);
+        sinks.push(voice.audio);
       }
     }
+    if (this.mixer.output) sinks.push(this.mixer.output);
+    if (this.screenMixer.output) sinks.push(this.screenMixer.output);
+    const failures = await Promise.all(sinks.map((sink) => this.applyOutput(sink, refreshDevice)));
+    if (failures.some(Boolean)) this.env.forgetOutputDevice();
   }
 
   /** Synchronous by design: callers invoke it from an active user gesture. */
@@ -223,14 +231,25 @@ export class RemoteAudio {
 
     sinks.audio.muted = this.deafened;
     attachStream(sinks.decoder, stream);
-    sinks.processed = this.mixerOf(role).attach(
+    const mixer = this.mixerOf(role);
+    sinks.processed = mixer.attach(
       person.userId,
       stream,
       sinks.audio,
       person.playbackVolume,
       microphone ? { gated: person.gated, suppressed: person.suppressed } : undefined,
     );
-    if (!sinks.processed) this.playRaw(person, role, stream);
+    if (!sinks.processed) {
+      this.playRaw(person, role, stream);
+    } else if (mixer.output) {
+      void this.applyOutput(mixer.output).then((failed) => {
+        if (failed) this.env.forgetOutputDevice();
+      });
+    } else {
+      // Replacing a raw stream restores the element's global level. The
+      // participant's level is already applied in the strip.
+      sinks.audio.volume = this.env.settings().outputVolume / 100;
+    }
     sinks.streamId = stream.id;
     void this.ensurePlayback(person, role, stream);
     if (microphone) void this.env.speech.add(person.userId, stream);
@@ -274,8 +293,13 @@ export class RemoteAudio {
     // below moves it to the raw sink: a play() rejection after that move still
     // gets one more attempt on the raw sink.
     const processed = this.sinksOf(person, role)?.processed ?? false;
-    if (processed && !(await this.mixerOf(role).resume()) && !this.useRaw(person, role, stream)) {
-      return;
+    if (processed) {
+      const mixer = this.mixerOf(role);
+      if (await mixer.resume()) {
+        if (mixer.output) return;
+      } else if (!this.useRaw(person, role, stream)) {
+        return;
+      }
     }
 
     try {
@@ -308,6 +332,8 @@ export class RemoteAudio {
     this.mixerOf(role).remove(person.userId);
     sinks.processed = false;
     sinks.decoder.srcObject = null;
+    // A device switch while the context played directly skipped this element.
+    if ((sinks.audio.sinkId ?? "") !== (this.env.settings().outputDeviceId ?? "")) this.prepareElement(sinks);
     sinks.audio.srcObject = stream;
     this.applyRawVolume(person, role);
   }
@@ -328,28 +354,36 @@ export class RemoteAudio {
     return role === "microphone" ? this.mixer : this.screenMixer;
   }
 
+  private prepareElement(sinks: RemoteVoice): void {
+    void this.applyOutput(sinks.audio).then((failed) => {
+      if (failed && (!sinks.processed || sinks.audio.srcObject)) this.env.forgetOutputDevice();
+    });
+  }
+
   /** Resolves true when the chosen output device failed and the system route took over. */
-  private async applyOutput(sink: HTMLAudioElement): Promise<boolean> {
+  private async applyOutput(sink: HTMLAudioElement | MixerOutput, refreshDevice = false): Promise<boolean> {
     const settings = this.env.settings();
+    const route = (outputDeviceId: string | null) =>
+      sink instanceof MixerOutput
+        ? sink.apply({ outputDeviceId, outputVolume: this.env.settings().outputVolume }, this.deafened, refreshDevice)
+        : routeAudioOutput(sink, outputDeviceId);
     try {
-      await applyAudioOutput(sink, settings);
+      await route(settings.outputDeviceId);
       return false;
     } catch {
+      if (settings.outputDeviceId !== this.env.settings().outputDeviceId) return false;
       // Restore the system route explicitly: swallowing setSinkId's rejection
       // can leave Chromium pinned to the device that just went away.
-      await applyAudioOutput(sink, {
-        outputDeviceId: null,
-        outputVolume: settings.outputVolume,
-      }).catch(() => undefined);
-      return settings.outputDeviceId !== null;
+      await route(null).catch(() => undefined);
+      return settings.outputDeviceId !== null && settings.outputDeviceId === this.env.settings().outputDeviceId;
     }
   }
 
   private playAll(): void {
     for (const person of this.env.people.values()) {
-      for (const { audio, decoder } of voicesOf(person)) {
+      for (const { audio, decoder, processed } of voicesOf(person)) {
         decoder.play().catch(() => undefined);
-        audio.play().catch(() => undefined);
+        if (!processed || audio.srcObject) audio.play().catch(() => undefined);
       }
     }
   }

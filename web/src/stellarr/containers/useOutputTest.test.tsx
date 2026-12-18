@@ -19,6 +19,7 @@ const mixer = vi.hoisted(() => ({
     ) => boolean
   >(() => true),
   dispose: vi.fn(),
+  output: vi.fn<() => { apply: (settings: VoiceSettings) => Promise<void> } | null>(() => null),
   remove: vi.fn(),
   resume: vi.fn(async () => true),
   setProfile: vi.fn(),
@@ -35,6 +36,9 @@ vi.mock("@/lib/voice/capture/micPipeline", () => ({
 
 vi.mock("@/lib/voice/playback/remoteMixer", () => ({
   RemoteVoiceMixer: class {
+    get output() {
+      return mixer.output();
+    }
     attachElement = mixer.attachElement;
     dispose = mixer.dispose;
     remove = mixer.remove;
@@ -49,11 +53,31 @@ vi.mock("@/state/hooks", () => ({
 
 afterEach(() => {
   vi.restoreAllMocks();
+  mixer.output.mockReset();
   for (const spy of Object.values(mixer)) spy.mockClear();
   translate.mockClear();
 });
 
 describe("useOutputTest", () => {
+  it("plays the sample once and routes live changes through the direct mixer output", async () => {
+    const apply = vi.fn(async () => undefined);
+    mixer.output.mockReturnValue({ apply });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const settings = { ...DEFAULT_SETTINGS, outputDeviceId: "headset", outputVolume: 80 };
+    const { result, rerender, unmount } = renderHook(useOutputTest, { initialProps: settings });
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.playing).toBe(true));
+    expect(apply).toHaveBeenCalledWith(settings);
+    expect(play.mock.instances).toEqual([mixer.attachElement.mock.calls[0]?.[1]]);
+
+    const next = { ...settings, outputVolume: 25 };
+    rerender(next);
+    expect(apply).toHaveBeenLastCalledWith(next);
+    expect(play).toHaveBeenCalledOnce();
+    unmount();
+  });
+
   it("loops the voice sample and retunes its live receiver strip", async () => {
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
     const initial: VoiceSettings = { ...DEFAULT_SETTINGS };

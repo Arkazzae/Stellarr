@@ -702,7 +702,7 @@ export class WebRtcVoiceClient implements VoiceClient {
       previous.outputDeviceId !== next.outputDeviceId ||
       previous.outputVolume !== next.outputVolume
     ) {
-      await this.remoteAudio.refreshOutput();
+      await this.remoteAudio.refreshOutput(change.refreshPlayback);
     }
 
     if (previous.opusProfile !== next.opusProfile) {

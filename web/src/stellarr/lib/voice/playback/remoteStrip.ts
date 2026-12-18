@@ -63,18 +63,17 @@ type Chain = {
    * has to be the last thing in the chain.
    */
   trim: GainNode;
-  destination: MediaStreamAudioDestinationNode;
 };
 
 /**
  * Creates and wires the fixed part of a strip:
  * source > highpass > EQ > compressor > makeup > boost > limiter > trim > output.
  *
- * On failure everything built so far, `source` included, is released.
+ * The strip owns the source and the mixer may share the destination.
+ * On failure release just the nodes created here.
  */
-function buildChain(context: AudioContext, source: AudioNode): Chain {
-  const destination = context.createMediaStreamDestination();
-  const created: AudioNode[] = [source, destination];
+function buildChain(context: AudioContext, source: AudioNode, destination: AudioNode): Chain {
+  const created: AudioNode[] = [];
   const make = <T extends AudioNode>(node: T): T => {
     created.push(node);
     return node;
@@ -92,7 +91,6 @@ function buildChain(context: AudioContext, source: AudioNode): Chain {
       boost: make(context.createGain()),
       limiter: make(context.createDynamicsCompressor()),
       trim: make(context.createGain()),
-      destination,
     };
 
     chain.highpass.type = "highpass";
@@ -116,6 +114,9 @@ function buildChain(context: AudioContext, source: AudioNode): Chain {
     chain.limiter.attack.value = 0.002;
     chain.limiter.release.value = 0.08;
 
+    // The master may already be audible. Wait for the participant's saved
+    // volume before letting any of the new stream through.
+    chain.trim.gain.value = 0;
     const path: AudioNode[] = [
       source,
       chain.highpass,
@@ -137,7 +138,6 @@ function buildChain(context: AudioContext, source: AudioNode): Chain {
     return chain;
   } catch (error) {
     for (const node of created) disconnectQuietly(node);
-    for (const track of destination.stream.getTracks()) track.stop();
     throw error;
   }
 }
@@ -151,8 +151,8 @@ function buildChain(context: AudioContext, source: AudioNode): Chain {
  * serialised with `run` so two of them never fade over each other.
  */
 export class RemoteStrip {
-  /** The processed audio, for the hidden `<audio>` element to play. */
-  readonly output: MediaStream;
+  /** Only the compatibility path needs an element to play the processed audio. */
+  readonly output: MediaStream | null;
   private readonly chain: Chain;
   private suppressor: NoiseSuppressorHandle | null = null;
   private gate: AudioWorkletNode | null = null;
@@ -168,9 +168,20 @@ export class RemoteStrip {
     private readonly context: AudioContext,
     readonly source: AudioNode,
     private readonly playbackGain: number,
+    master: GainNode | null,
   ) {
-    this.chain = buildChain(context, source);
-    this.output = this.chain.destination.stream;
+    // The mixer owns the master. Disconnect this strip's trim on release,
+    // leaving the master and every other participant connected.
+    this.output = null;
+    try {
+      const sink = master ?? context.createMediaStreamDestination();
+      if ("stream" in sink) this.output = sink.stream;
+      this.chain = buildChain(context, source, sink);
+    } catch (error) {
+      disconnectQuietly(source);
+      for (const track of this.output?.getTracks() ?? []) track.stop();
+      throw error;
+    }
   }
 
   get gated(): boolean {
@@ -297,7 +308,7 @@ export class RemoteStrip {
     // A MediaStreamAudioDestinationNode owns a real MediaStreamTrack. Merely
     // disconnecting the graph does not end that track in Chromium, so every
     // output-device change would otherwise leak another live audio source.
-    for (const track of this.output.getTracks()) track.stop();
+    for (const track of this.output?.getTracks() ?? []) track.stop();
     for (const node of [this.source, ...Object.values(this.chain)]) {
       disconnectQuietly(node);
     }

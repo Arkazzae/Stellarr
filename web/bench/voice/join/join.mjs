@@ -30,8 +30,8 @@
 //   mic     the microphone track getUserMedia returned
 //   sent    the track given to the RTCRtpSender, when it is not the mic's
 //   track   a remote track as decoded
-//   sink    what the app puts on the hidden audible <audio> (the playback
-//           strip's output, or the raw stream)
+//   sink    only on the fallback paths: the hidden audible <audio>'s input
+//           (the strip's output, or the raw stream)
 //   heard   what the tab plays, captured from the tab itself
 // and the receivers' jitter buffer counters every 100 ms.
 //

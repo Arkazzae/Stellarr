@@ -51,6 +51,7 @@ class FakeAudioContext {
 
   state: AudioContextState = FakeAudioContext.initialState;
   currentTime = 1;
+  destination = new FakeNode();
   filters: FakeFilter[] = [];
   compressors: FakeCompressor[] = [];
   gains: FakeGain[] = [];
@@ -168,7 +169,7 @@ describe("receiver-side voice mixer", () => {
     mixer.dispose();
   });
 
-  it("builds a processed MediaStream strip and retunes it live", () => {
+  it("processes a voice straight to the context output and retunes it live", () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
     const mixer = new RemoteVoiceMixer("studio");
     const element = document.createElement("audio");
@@ -176,23 +177,27 @@ describe("receiver-side voice mixer", () => {
     expect(
       mixer.attach("ada", { id: "raw" } as MediaStream, element, 125),
     ).toBe(true);
-    expect(element.srcObject).toMatchObject({ id: "processed" });
+    expect(element.srcObject).toBeNull();
 
     const context = FakeAudioContext.latest!;
+    const [master, makeup, boost, trim] = context.gains;
+    expect(context.createMediaStreamDestination).not.toHaveBeenCalled();
+    expect(trim?.connect).toHaveBeenCalledWith(master);
+    expect(master?.connect).toHaveBeenCalledWith(context.destination);
     expect(context.filters[0]?.frequency.value).toBe(76);
     expect(context.filters[2]?.gain.value).toBe(-4.5);
     expect(context.compressors[0]?.ratio.value).toBeCloseTo(4.25);
     expect(context.compressors[1]?.threshold.value).toBe(-1);
     expect(context.compressors[1]?.ratio.value).toBe(20);
-    expect(context.gains[0]?.gain.value).toBeCloseTo(1.567);
-    expect(context.gains[1]?.gain.value).toBe(1.25 * VOICE_PLAYBACK_GAIN);
+    expect(makeup?.gain.value).toBeCloseTo(1.567);
+    expect(boost?.gain.value).toBe(1.25 * VOICE_PLAYBACK_GAIN);
 
     mixer.setProfile("broadcast", PLAYBACK_TUNING_PRESETS.broadcast);
     mixer.setVolume("ada", 175);
     expect(context.filters[0]?.frequency.value).toBe(92);
     expect(context.compressors[0]?.ratio.value).toBeCloseTo(5.5);
-    expect(context.gains[0]?.gain.value).toBeCloseTo(1.862);
-    expect(context.gains[1]?.gain.value).toBe(1.75 * VOICE_PLAYBACK_GAIN);
+    expect(makeup?.gain.value).toBeCloseTo(1.862);
+    expect(boost?.gain.value).toBe(1.75 * VOICE_PLAYBACK_GAIN);
 
     mixer.setProfile("custom", {
       warmthDb: -1,
@@ -206,9 +211,9 @@ describe("receiver-side voice mixer", () => {
     expect(context.filters[3]?.gain.value).toBe(3.5);
     expect(context.filters[4]?.gain.value).toBe(2);
     expect(context.compressors[0]?.ratio.value).toBeCloseTo(3);
-    expect(context.gains[0]?.gain.value).toBeCloseTo(1.318);
+    expect(makeup?.gain.value).toBeCloseTo(1.318);
     mixer.dispose();
-    expect(context.outputTrack.stop).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
   });
 
   it("attenuates behind the limiter so turning someone down is audible", () => {
@@ -221,14 +226,15 @@ describe("receiver-side voice mixer", () => {
     );
 
     const context = FakeAudioContext.latest!;
+    const [, , boost, trim] = context.gains;
     // Below unity nothing is added in front of the limiter; the whole cut is
     // taken after it, where it cannot be given back as "less limiting".
-    expect(context.gains[1]?.gain.value).toBe(VOICE_PLAYBACK_GAIN);
-    expect(context.gains[2]?.gain.value).toBeCloseTo(0.6);
+    expect(boost?.gain.value).toBe(VOICE_PLAYBACK_GAIN);
+    expect(trim?.gain.value).toBeCloseTo(0.6);
 
     mixer.setVolume("ada", 150);
-    expect(context.gains[1]?.gain.value).toBeCloseTo(1.5 * VOICE_PLAYBACK_GAIN);
-    expect(context.gains[2]?.gain.value).toBe(1);
+    expect(boost?.gain.value).toBeCloseTo(1.5 * VOICE_PLAYBACK_GAIN);
+    expect(trim?.gain.value).toBe(1);
     mixer.dispose();
   });
 
@@ -240,7 +246,7 @@ describe("receiver-side voice mixer", () => {
     expect(
       mixer.attach("screen:ada", { id: "screen" } as MediaStream, element, 125),
     ).toBe(true);
-    expect(FakeAudioContext.latest?.gains[1]?.gain.value).toBe(1.25);
+    expect(FakeAudioContext.latest?.gains.at(-2)?.gain.value).toBe(1.25);
     mixer.dispose();
   });
 
@@ -295,14 +301,80 @@ describe("receiver-side voice mixer", () => {
 
     const context = FakeAudioContext.latest!;
     expect(context.createMediaElementSource).toHaveBeenCalledWith(source);
-    expect(output.srcObject).toMatchObject({ id: "processed" });
+    expect(output.srcObject).toBeNull();
+    expect(mixer.output?.input).toBe(context.gains[0]);
     expect(context.filters[2]?.gain.value).toBe(-4.5);
     expect(context.compressors[0]?.ratio.value).toBeCloseTo(4.25);
     mixer.dispose();
   });
 
-  it("ends the destination track when a participant strip is removed", () => {
+  it("uses the same speaker for a second voice and for a returning voice", async () => {
+    const setSinkId = vi.fn(async (_id: string) => undefined);
+    class SelectableContext extends FakeAudioContext {
+      setSinkId = setSinkId;
+    }
+    vi.stubGlobal("AudioContext", SelectableContext);
+    const mixer = new RemoteVoiceMixer("studio");
+    const settings = { outputDeviceId: "headset", outputVolume: 60 };
+    const join = async (id: string) => {
+      const element = document.createElement("audio");
+      element.srcObject = { id: "previous raw stream" } as MediaStream;
+      expect(mixer.attach(id, {} as MediaStream, element, 100)).toBe(true);
+      expect(element.srcObject).toBeNull();
+      await mixer.output!.apply(settings);
+    };
+
+    await join("ada");
+    const context = FakeAudioContext.latest!;
+    const master = context.gains[0]!;
+    const first = context.gains.at(-1)!;
+    await join("bob");
+    const second = context.gains.at(-1)!;
+    mixer.remove("bob");
+    expect(second.disconnect).toHaveBeenCalledOnce();
+    expect(master.disconnect).not.toHaveBeenCalled();
+    expect(first.disconnect).not.toHaveBeenCalled();
+    await join("bob");
+
+    for (const trim of [first, second, context.gains.at(-1)!]) {
+      expect(trim.connect).toHaveBeenCalledExactlyOnceWith(master);
+    }
+    expect(master.connect).toHaveBeenCalledExactlyOnceWith(context.destination);
+    expect(master.gain.value).toBe(0.6);
+    expect(setSinkId).toHaveBeenCalledExactlyOnceWith("headset");
+    expect(context.createMediaStreamDestination).not.toHaveBeenCalled();
+    await mixer.output!.apply({ outputDeviceId: null, outputVolume: 35 });
+    expect(setSinkId).toHaveBeenLastCalledWith("");
+    expect(master.gain.value).toBe(0.35);
+    mixer.dispose();
+  });
+
+  it("keeps a pending speaker switch silent and respects deafen during the switch", async () => {
+    let finish!: () => void;
+    const setSinkId = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    class SelectableContext extends FakeAudioContext {
+      setSinkId = setSinkId;
+    }
+    vi.stubGlobal("AudioContext", SelectableContext);
+    const mixer = new RemoteVoiceMixer("studio");
+    mixer.attach("ada", {} as MediaStream, document.createElement("audio"), 100);
+    const output = mixer.output!;
+    const settings = { outputDeviceId: "headset", outputVolume: 80 };
+    const switching = output.apply(settings);
+    await vi.waitFor(() => expect(setSinkId).toHaveBeenCalledOnce());
+    expect(output.input.gain.value).toBe(0);
+    output.setLevel(35, true);
+    finish();
+    await switching;
+    expect(output.input.gain.value).toBe(0);
+    output.setLevel(35, false);
+    expect(output.input.gain.value).toBe(0.35);
+    mixer.dispose();
+  });
+
+  it("keeps the element route when only media elements support speaker selection", () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("HTMLMediaElement", { prototype: { setSinkId: vi.fn() } });
     const mixer = new RemoteVoiceMixer("studio");
     const element = document.createElement("audio");
 
@@ -310,6 +382,8 @@ describe("receiver-side voice mixer", () => {
       true,
     );
     const context = FakeAudioContext.latest!;
+    expect(mixer.output).toBeNull();
+    expect(element.srcObject).toMatchObject({ id: "processed" });
 
     mixer.remove("ada");
 

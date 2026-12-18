@@ -5,13 +5,8 @@
  * A strip is built by `RemoteVoiceMixer` itself, exactly as it builds one for
  * a participant: the mixer's `attachElement` mounts a `RemoteStrip`, applies
  * the profile and the volume immediately, and `setGate` inserts the
- * receiver's gate. Two things an offline context lacks are added to the
- * context object for the length of the build, and nothing else is changed:
- *
- * - `createMediaStreamDestination`, which the strip ends in, becomes a gain
- *   node that feeds the rendered output and carries a stand-in `stream`;
- * - `createMediaElementSource` hands back a buffer source playing the test
- *   signal in place of the `<audio>` element the mixer would play.
+ * receiver's gate. The source plays a buffer in place of an audio element.
+ * The offline context has just one destination, the rendered output.
  *
  * `window.AudioContext` is pointed at that context while the mixer is
  * created, so its own `ensureContext` picks it up.
@@ -21,11 +16,6 @@ import { RemoteVoiceMixer } from "@/lib/voice/playback/remoteMixer";
 import type { PlaybackProfileId, PlaybackTuning } from "@/lib/voice/settings";
 
 export const RATE = 48_000;
-
-function stubStream(): MediaStream {
-  const track = { stop: () => undefined, kind: "audio" };
-  return { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
-}
 
 function offline(signal: Float32Array): { context: OfflineAudioContext; source: AudioBufferSourceNode } {
   const context = new OfflineAudioContext({ numberOfChannels: 1, length: signal.length, sampleRate: RATE });
@@ -52,14 +42,8 @@ export interface StripSpec {
 /** `signal` through one participant's strip, built by the mixer. */
 export async function throughStrip(spec: StripSpec, signal: Float32Array): Promise<Float32Array> {
   const { context, source } = offline(signal);
-  const sink = context.createGain();
-  sink.connect(context.destination);
   Object.assign(context, {
-    createMediaStreamDestination() {
-      const node = context.createGain();
-      node.connect(sink);
-      return Object.assign(node, { stream: stubStream() });
-    },
+    setSinkId: async () => undefined,
     createMediaElementSource() {
       return source;
     },
@@ -75,6 +59,8 @@ export async function throughStrip(spec: StripSpec, signal: Float32Array): Promi
     if (!mixer.attachElement("participant", {} as HTMLMediaElement, output, spec.volume)) {
       throw new Error("the mixer refused the strip");
     }
+    if (!mixer.output || output.srcObject) throw new Error("expected direct Web Audio playback");
+    await mixer.output.apply({ outputDeviceId: null, outputVolume: 100 });
     if (spec.gated && !(await mixer.setGate("participant", true))) {
       throw new Error("the mixer could not gate the strip");
     }

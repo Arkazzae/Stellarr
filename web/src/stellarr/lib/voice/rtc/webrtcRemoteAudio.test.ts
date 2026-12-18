@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { DEFAULT_PARTICIPANT_PREFERENCE } from "../participantPreferences";
+import { MixerOutput } from "../playback/mixerOutput";
 import { RemoteVoiceMixer } from "../playback/remoteMixer";
 import { DEFAULT_SETTINGS, type VoiceSettings } from "../settings";
 import type { SpeechDetector } from "../capture/vad";
@@ -49,6 +50,25 @@ function withWebAudio(resumes = true) {
     setGate: vi.spyOn(RemoteVoiceMixer.prototype, "setGate").mockResolvedValue(true),
     setSuppressor: vi.spyOn(RemoteVoiceMixer.prototype, "setSuppressor").mockResolvedValue(true),
   };
+}
+
+/** Keep the mixer stubs, but route each mix through its own real output. */
+function withDirectAudio(setSinkId: (id: string) => Promise<void> = vi.fn(async () => undefined)) {
+  const mixer = withWebAudio();
+  const outputs = new Map<RemoteVoiceMixer, MixerOutput>();
+  vi.spyOn(RemoteVoiceMixer.prototype, "output", "get").mockImplementation(function (this: RemoteVoiceMixer) {
+    if (!mixer.attach.mock.contexts.includes(this)) return null;
+    if (!outputs.has(this)) {
+      const context = {
+        createGain: () => ({ gain: { value: 1 }, connect: vi.fn() }),
+        destination: {},
+        setSinkId,
+      };
+      outputs.set(this, MixerOutput.create(context as unknown as AudioContext)!);
+    }
+    return outputs.get(this)!;
+  });
+  return { ...mixer, levels: () => [...outputs.values()].map((output) => output.input.gain.value) };
 }
 
 beforeEach(() => {
@@ -146,6 +166,63 @@ describe("RemoteAudio routing without Web Audio", () => {
 });
 
 describe("RemoteAudio routing through the mixer", () => {
+  it("plays only the muted decoder element and controls both mixers when deafened", async () => {
+    const { levels } = withDirectAudio();
+    settings = { ...settings, outputVolume: 60 };
+    const peer = addPeer();
+    const play = vi.spyOn(peer.voice.audio, "play");
+    const decode = vi.spyOn(peer.voice.decoder, "play");
+    audio.receive(peer, fakeStream(), fakeTrack());
+    await audio.resume();
+    expect(levels()).toEqual([0.6]);
+    expect(play).not.toHaveBeenCalled();
+    expect(decode).toHaveBeenCalled();
+    expect(peer.voice.decoder.muted).toBe(true);
+
+    audio.setDeafened(true);
+    const share = fakeStream();
+    peer.media.announce({ screenStreamId: share.id, cameraStreamId: null });
+    audio.setWatchedScreen({ userId: peer.userId, streamId: share.id });
+    audio.receive(peer, share, fakeTrack());
+    expect(levels()).toEqual([0, 0]);
+    settings = { ...settings, outputVolume: 25 };
+    await audio.refreshOutput();
+    expect(levels()).toEqual([0, 0]);
+    audio.setDeafened(false);
+    expect(levels()).toEqual([0.25, 0.25]);
+  });
+
+  it("resets the context's device if a chosen speaker disappears", async () => {
+    const select = vi.fn(async (id: string) => {
+      if (id) throw new DOMException("unplugged", "NotFoundError");
+    });
+    const { levels } = withDirectAudio(select);
+    const peer = addPeer();
+    audio.receive(peer, fakeStream(), fakeTrack());
+    settings = { ...settings, outputDeviceId: "headset", outputVolume: 45 };
+    await audio.refreshOutput();
+
+    expect(select.mock.calls).toEqual([["headset"], [""]]);
+    expect(forgetOutputDevice).toHaveBeenCalledOnce();
+    expect(levels()).toEqual([0.45]);
+  });
+
+  it("changes speakers on the mixer without routing an idle fallback element", async () => {
+    const select = vi.fn(async (_id: string) => undefined);
+    withDirectAudio(select);
+    const peer = addPeer();
+    audio.receive(peer, fakeStream(), fakeTrack());
+    settings = { ...settings, outputDeviceId: "headset" };
+    await audio.refreshOutput();
+    settings = { ...settings, outputVolume: 40 };
+    await audio.refreshOutput();
+    expect(select).toHaveBeenCalledExactlyOnceWith("headset");
+    // A device list change can replace the endpoint under the same id.
+    await audio.refreshOutput(true);
+    expect(select.mock.calls).toEqual([["headset"], ["headset"]]);
+    expect(forgetOutputDevice).not.toHaveBeenCalled();
+  });
+
   it("keeps the raw stream on the decoder sink and off the audible one", () => {
     const mixer = withWebAudio();
     const peer = addPeer();

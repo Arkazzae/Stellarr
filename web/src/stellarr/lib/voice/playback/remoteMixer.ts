@@ -1,6 +1,7 @@
 import type { WorkletSuppressor } from "../audioProfiles";
 import { buildGateNode } from "../capture/gateNode";
 import { attachSuppressor, type NoiseSuppressorHandle } from "../capture/noiseSuppression";
+import { MixerOutput } from "./mixerOutput";
 import { resolvePlaybackProfile } from "./playbackProfile";
 import { RemoteStrip } from "./remoteStrip";
 import {
@@ -92,13 +93,13 @@ function runsAtSuppressorRate(context: AudioContext): boolean {
 /**
  * A receiver-side voice mixer built on Web Audio.
  *
- * Every participant gets a separate strip and a separate MediaStream output.
- * That last detail preserves the existing hidden `<audio>` element, including
- * `setSinkId`, autoplay recovery and deafen behaviour. If Web Audio is absent
- * or refuses a stream, `attach` returns false and the caller plays it raw.
+ * Participants have separate strips feeding one output. An element plays
+ * each strip only on browsers that need it for speaker selection. If Web
+ * Audio refuses a stream, `attach` returns false and the caller plays it raw.
  */
 export class RemoteVoiceMixer {
   private context: AudioContext | null = null;
+  private master: MixerOutput | null = null;
   private readonly strips = new Map<string, RemoteStrip>();
   private profile: PlaybackProfileId;
   private tuning: PlaybackTuning;
@@ -195,6 +196,11 @@ export class RemoteVoiceMixer {
     this.strips.get(participantId)?.setVolume(volume, false);
   }
 
+  /** Present once a strip plays directly through the context. */
+  get output(): MixerOutput | null {
+    return this.master;
+  }
+
   /**
    * Insert or remove the gate on one strip.
    *
@@ -275,8 +281,7 @@ export class RemoteVoiceMixer {
     try {
       await context.resume();
     } catch {
-      // The audio elements still retain their processed streams; the next user
-      // gesture or lifecycle pass can resume the context again.
+      // The next user gesture or lifecycle pass can resume the context again.
     }
     return (context.state as AudioContextState) === "running";
   }
@@ -293,6 +298,7 @@ export class RemoteVoiceMixer {
     this.stopRestTimer();
     for (const strip of this.strips.values()) strip.release();
     this.strips.clear();
+    this.master = null;
     const context = this.context;
     this.context = null;
     if (context && context.state !== "closed") {
@@ -312,7 +318,8 @@ export class RemoteVoiceMixer {
     this.remove(participantId);
     let strip: RemoteStrip | null = null;
     try {
-      strip = new RemoteStrip(context, createSource(context), this.playbackGain);
+      this.master ??= MixerOutput.create(context);
+      strip = new RemoteStrip(context, createSource(context), this.playbackGain, this.master?.input ?? null);
       strip.applyProfile(resolvePlaybackProfile(this.profile, this.tuning), true);
       strip.setVolume(volume, true);
       element.srcObject = strip.output;

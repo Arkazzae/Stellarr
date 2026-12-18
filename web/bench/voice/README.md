@@ -173,8 +173,8 @@ node web/bench/voice/join/join.mjs --origin http://localhost:4300 --scenarios at
   - `mic`: the microphone track;
   - `sent`: the track handed to the sender;
   - `track`: the remote track as decoded;
-  - `sink`: what the app puts on its hidden `<audio>`;
-  - `heard`: the tab's own sound, captured from the tab.
+  - `sink` appears only when a hidden `<audio>` plays a processed or raw stream.
+  - `heard` captures the tab's output. Compare it with `track` to check pitch through the direct Web Audio mixer, where no audible element is involved.
 - The scenarios are:
   - `at-once`: Greg speaks as he joins;
   - `late`: he speaks 5 s after joining;
@@ -187,9 +187,9 @@ node web/bench/voice/join/join.mjs --origin http://localhost:4300 --scenarios at
 
 `web/bench/voice/join/output.mjs` needs no instance. It plays a steady tone in each of the three ways the app can play a voice, starting the tone the moment playback starts, and prints the pitch of the tab's own sound every 250 ms. The three ways are:
 
-- the strip's `MediaStreamAudioDestinationNode` on an `<audio>`;
-- the context's own destination;
-- a remote track on an `<audio>`.
+- `element` sends the tone from a `MediaStreamAudioDestinationNode` to an `<audio>`. The mixer uses this path on browsers where only media elements support speaker selection.
+- `context` uses the context's own destination. The mixer sends all voices to this output so that a new participant does not start a separate playback clock.
+- `raw` plays a remote track on an `<audio>` when Web Audio cannot play it.
 
 Like `--output-buffer` above, it says something only on a machine with a real output device:
 

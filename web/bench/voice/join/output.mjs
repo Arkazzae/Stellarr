@@ -7,8 +7,8 @@
 // Each run plays a steady 1 kHz tone, starting the moment its output starts,
 // and records the tab's own sound:
 //   element  Web Audio into a MediaStreamAudioDestinationNode, played by an
-//            <audio>: the app's playback strip
-//   context  the same tone into the context's own destination
+//            <audio>: the compatibility path
+//   context  the same tone into the context's own destination, as in the mixer
 //   raw      the tone over a peer connection, its remote track on an <audio>:
 //            the app's fallback
 // It prints the pitch of every 250 ms in cents. Runs repeat in one page, as a
