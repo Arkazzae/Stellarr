@@ -19,13 +19,14 @@
 // from `docker logs` of the container (stellarr-voice-call, the name
 // start-container.sh gives, unless --container names another), or takes it
 // from STELLARR_SETUP_CODE.
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { runnerImport } from "vite";
+
+import * as app from "./app.mjs";
 
 const here = import.meta.dirname;
 const voiceRoot = resolve(here, "..");
@@ -58,22 +59,6 @@ function parseArgs(argv) {
   return options;
 }
 
-/**
- * The code the API logged at the container's last start, which the first
- * account founds the instance with. Every start draws a new one, so the last
- * line counts.
- */
-function setupCode(container) {
-  if (process.env.STELLARR_SETUP_CODE) return process.env.STELLARR_SETUP_CODE;
-  const logs = spawnSync("docker", ["logs", container], { encoding: "utf8" });
-  const codes = [...`${logs.stdout ?? ""}${logs.stderr ?? ""}`.matchAll(/Setup code: ([A-Z0-9-]+)\./g)];
-  const code = codes.at(-1)?.[1];
-  if (code === undefined) {
-    throw new Error(`No setup code in the log of ${container}; pass --container, or set STELLARR_SETUP_CODE`);
-  }
-  return code;
-}
-
 /** Speech from the fixtures, then two seconds of a quiet room, as 16-bit WAV. */
 async function microphoneFiles(directory) {
   const config = { configFile: false, logLevel: "error" };
@@ -104,75 +89,15 @@ const HOOK = `(() => {
   });
 })()`;
 
-const PASSWORD = "Voice-Call-Check-1";
 const people = {
   owner: { username: "olga", display: "Olga Owner" },
   guest: { username: "greg", display: "Greg Guest" },
 };
 
-const api = (page, method, path, body) =>
-  page.eval(`(async () => {
-    const headers = { Accept: "application/json", "X-Stellarr-Client": "web", "X-Stellarr-Client-Version": "2.0.0" };
-    const server = sessionStorage.getItem("stellarr.active-server");
-    if (server) headers["X-Stellarr-Server"] = server;
-    const init = { method: ${JSON.stringify(method)}, headers, credentials: "same-origin" };
-    ${body === undefined ? "" : `headers["Content-Type"] = "application/json"; init.body = ${JSON.stringify(JSON.stringify(body))};`}
-    const response = await fetch(${JSON.stringify(path)}, init);
-    return { status: response.status, body: await response.text() };
-  })()`);
-
-async function signIn(origin, who, { inviteCode, container }) {
-  const { page, username, display } = people[who];
-  let response = await api(page, "POST", "/api/auth/login", { username, password: PASSWORD });
-  if (response.status >= 400) {
-    response = await api(page, "POST", "/api/auth/register", {
-      username,
-      displayName: display,
-      email: `${username}@example.test`,
-      password: PASSWORD,
-      ...(inviteCode
-        ? { inviteCode }
-        : {
-            setupCode: setupCode(container),
-            initialServer: { name: "Check", description: "", textChannelName: "general", voiceChannelName: "lounge" },
-          }),
-    });
-  }
-  if (response.status >= 400) throw new Error(`${who}: sign-in failed ${response.status} ${response.body}`);
-  await page.goto(`${origin}/`);
-  await page.waitFor(`!!document.querySelector("textarea[aria-label^=Message]")`, 30_000);
-  await sleep(800);
-}
-
-const voiceSettings = (who) =>
-  people[who].page.eval(`(() => {
-    const key = Object.keys(localStorage).find((k) => k.startsWith("stellarr.voice.settings.user."));
-    return key ? JSON.parse(localStorage.getItem(key)) : "defaults (nothing stored)";
-  })()`);
-
 async function chooseFilter(who, filter, origin) {
   if (!["speex", "rnnoise", "gtcrn"].includes(filter)) throw new Error("Unknown test filter: " + filter);
-  const page = people[who].page;
-  // The account's saved voice settings are applied again on every sign-in.
-  const saved = await api(page, "GET", "/api/me/settings");
-  if (saved.status !== 200) throw new Error(`${who}: reading voice settings returned ${saved.status}`);
-  const response = await api(page, "PUT", "/api/me/settings/voice", {
-    ...JSON.parse(saved.body).voice, version: 1, noiseSuppression: filter,
-  });
-  if (response.status !== 204) throw new Error(`${who}: saving ${filter} returned ${response.status}`);
-  await page.goto(origin + "/");
-  await page.waitFor(`Object.keys(localStorage).some(key => key.startsWith("stellarr.voice.settings.user.") &&
-    JSON.parse(localStorage.getItem(key))?.noiseSuppression === ${JSON.stringify(filter)})`);
-  await page.waitFor('document.querySelector("button.channel-main")');
+  await app.saveVoiceSettings(people[who].page, origin, { noiseSuppression: filter });
 }
-
-const joinLounge = (who) =>
-  people[who].page.eval(`(() => {
-    const button = [...document.querySelectorAll("button.channel-main")]
-      .find((b) => b.querySelector(".name")?.innerText.trim() === "lounge");
-    button?.click();
-    return Boolean(button);
-  })()`);
 
 /**
  * Every 50 ms for WATCH_MS: the RMS of what arrived from the other person in
@@ -274,15 +199,14 @@ try {
   }
 
   // The owner registers with a server of their own and invites the guest.
-  await signIn(options.origin, "owner", { container: options.container });
-  const invite = await api(people.owner.page, "POST", "/api/admin/invites");
-  const code = JSON.parse(invite.body).url?.split("/").pop();
-  await signIn(options.origin, "guest", { inviteCode: code });
+  await app.signIn(people.owner.page, options.origin, people.owner, { container: options.container });
+  const code = await app.inviteCode(people.owner.page);
+  await app.signIn(people.guest.page, options.origin, people.guest, { inviteCode: code });
 
   for (const who of Object.keys(people)) {
     if (process.env.STELLARR_CALL_FILTER) await chooseFilter(who, process.env.STELLARR_CALL_FILTER, options.origin);
-    result[who] = { settings: await voiceSettings(who) };
-    if (!(await joinLounge(who))) throw new Error(`${who}: no voice channel to join`);
+    result[who] = { settings: await app.voiceSettings(people[who].page) };
+    if (!(await app.joinLounge(people[who].page))) throw new Error(`${who}: no voice channel to join`);
     await sleep(3000);
   }
   await sleep(4000);

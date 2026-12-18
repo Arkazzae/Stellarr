@@ -159,6 +159,44 @@ node web/bench/voice/call/call.mjs --origin https://localhost:18743 --out result
 docker rm -f stellarr-voice-call && docker volume rm stellarr-voice-call-data
 ```
 
+## A voice's first seconds after a join (`join/`)
+
+`web/bench/voice/join/join.mjs` puts two headless Chrome instances in a voice channel of a running instance. Olga joins first and Greg joins while she is there. It measures both voices from Greg's click: pitch, timbre, level, tempo and arrival time, at every stage from the sender's microphone to what the listener's tab plays. It also records both receivers' jitter buffer counters every 100 ms:
+
+```sh
+node web/bench/voice/join/join.mjs --origin http://localhost:4300 --out result.json
+node web/bench/voice/join/join.mjs --origin http://localhost:4300 --scenarios at-once --clean --output-buffer 480 --seconds 25
+```
+
+- Each microphone is a WAV file of a quiet room and twenty harmonics in syllables: Greg's at 200 Hz, Olga's at 120 Hz. Pitch is read in cents from the fifth harmonic, and a window off by `50` cents or more counts against the voice. `cents/s` gives the median of each second, for a fault that lasts for seconds.
+- The taps are:
+  - `mic`: the microphone track;
+  - `sent`: the track handed to the sender;
+  - `track`: the remote track as decoded;
+  - `sink`: what the app puts on its hidden `<audio>`;
+  - `heard`: the tab's own sound, captured from the tab.
+- The scenarios are:
+  - `at-once`: Greg speaks as he joins;
+  - `late`: he speaks 5 s after joining;
+  - `raw`: Olga plays remote tracks without Web Audio;
+  - `together`: both join at the same moment;
+  - `rejoin`: as `at-once`, then Greg hangs up and joins again twice, so Olga's tab has played him before, as a real listener's usually has.
+- `--clean` turns off suppression, the gate and automatic gain. `--setting name=value` sets any other voice setting for both people. `--wav <dir>` writes every tap to a WAV file, and `--speech` replaces Greg's voice with the fixture speech for listening.
+- Output timing: Chrome plays into a stand-in for the output device when the machine has none, or with `--muted`. The stand-in keeps perfect time, so a fault that comes from a real device's timing shows only on a machine with one. On such a machine, `--output-buffer 480` gives the device the 10 ms buffer of Windows' shared mode.
+- A new instance is set up with `STELLARR_SETUP_CODE`, or with the code read from `docker logs` of `--container`.
+
+`web/bench/voice/join/output.mjs` needs no instance. It plays a steady tone in each of the three ways the app can play a voice, starting the tone the moment playback starts, and prints the pitch of the tab's own sound every 250 ms. The three ways are:
+
+- the strip's `MediaStreamAudioDestinationNode` on an `<audio>`;
+- the context's own destination;
+- a remote track on an `<audio>`.
+
+Like `--output-buffer` above, it says something only on a machine with a real output device:
+
+```sh
+node web/bench/voice/join/output.mjs --runs 3 --output-buffer 480
+```
+
 ## Harness integration boundaries
 
 The characterization suite touches only public module boundaries, never private fields of processors or nodes:
