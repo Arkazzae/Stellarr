@@ -5,6 +5,8 @@ import { Avatar } from "@/components/primitives/Avatar";
 import type { PersonVM, ScreenShareVM } from "@/components/view-models";
 import { useLanguage } from "@/state/LanguageProvider";
 
+import { useShownStream } from "./useShownStream";
+
 export interface ScreenTileProps {
   share: ScreenShareVM;
   /** Where the tile sits in a layout of its own rather than the stage's. */
@@ -37,7 +39,9 @@ export interface ScreenTileProps {
  *
  * The tile always says why there is no picture when there is none: nobody
  * here watches it yet, the picture is on its way, the link has no room for
- * it, it does not decrypt, your own preview is hidden, or the share ended.
+ * it, it does not decrypt, your own preview is hidden, or the share ended. A
+ * picture the media server holds back once it has shown a frame is no such
+ * case: the last frame stays, with nothing over it, until the picture goes on.
  */
 export function ScreenTile({
   share,
@@ -61,7 +65,11 @@ export function ScreenTile({
   const volumeId = useId();
   const [fullscreen, setFullscreen] = useState(false);
 
-  const stream = ended || (share.local && previewHidden) ? null : share.stream;
+  const given = ended || (share.local && previewHidden) ? null : share.stream;
+  const { shown, onLoadedData } = useShownStream(given);
+  // A held picture keeps its last frame; one that never showed a frame waits
+  // with the note that says why.
+  const stream = given !== null && (share.held !== true || shown === given) ? given : null;
 
   // `srcObject` is a property, never an attribute. Clearing it on the way out
   // drops the element's hold on the tracks, so a stopped share does not leave
@@ -112,9 +120,9 @@ export function ScreenTile({
         text={t("voice.undecryptableVideo", { name: share.ownerName })}
       />
     );
-  } else if (share.heldBack) {
+  } else if (stream === null && share.heldBack) {
     note = <TileNote icon={<Icon name="screencast" size={20} />} text={t("voice.pictureHeldBack")} />;
-  } else if (share.connecting) {
+  } else if (stream === null && share.connecting) {
     note = <TileNote icon={<span className="st-ring" aria-hidden="true" />} text={t("share.connecting")} />;
   } else if (share.local && previewHidden) {
     note = (
@@ -168,6 +176,7 @@ export function ScreenTile({
           playsInline
           muted
           aria-label={t("share.screenLabel", { name: share.ownerName })}
+          onLoadedData={onLoadedData}
         />
       ) : null}
 

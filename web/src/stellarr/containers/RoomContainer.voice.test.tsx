@@ -285,6 +285,58 @@ describe("RoomContainer with an activity on the channel", () => {
     expect(mocks.activities.publishBar.end).toHaveBeenCalledWith(container.querySelector(".vc-side > .vc-activity-end"));
   });
 
+  it("gives a screen the stage from inside, keeps the activity aside, and gives the stage back from its tile", async () => {
+    const user = userEvent.setup();
+    const requestFullscreen = vi.fn();
+    HTMLElement.prototype.requestFullscreen = requestFullscreen;
+    const screenOf = (watching: boolean) => ({
+      key: "remote:u-ada:s1",
+      ownerId: "u-ada",
+      ownerName: "Ada",
+      local: false,
+      hasAudio: false,
+      stream: null,
+      watching,
+    });
+    inCall({ shares: [screenOf(false)] });
+    mocks.activities = {
+      ...mocks.activities,
+      live: new Map([["ch-salon", synctube]]),
+      voice: { place: "ch-salon", install: "synctube", access: "a", src: "", title: "SyncTube", icon: null, permissions: [], embedHosts: [], digest: null },
+    };
+    const { container, rerender } = render(<RoomContainer />, { wrapper: ConfirmProvider });
+    const stage = () => container.querySelector(".voice-stage");
+    expect(stage()).toHaveAttribute("data-layout", "strip");
+
+    await user.click(screen.getByRole("button", { name: "Oglądaj: Ada (ekran)" }));
+    mocks.voice = { ...mocks.voice, shares: [screenOf(true)] };
+    rerender(<RoomContainer />);
+
+    expect(mocks.voice.watchShare).toHaveBeenCalledWith("remote:u-ada:s1");
+    expect(stage()).toHaveAttribute("data-layout", "focus");
+    expect(container.querySelector(".tile.is-focus")).toHaveAttribute("data-key", "remote:u-ada:s1");
+    // The activity runs on out of sight: its place and its controls in the bar go.
+    expect(container.querySelector(".act-slot")).toBeNull();
+    expect(container.querySelector(".call-stage")).not.toHaveAttribute("data-activity");
+    expect(vi.mocked(mocks.activities.publishSlot.voice).mock.lastCall?.[0]).toBeNull();
+    expect(vi.mocked(mocks.activities.publishBar.start).mock.lastCall?.[0]).toBeNull();
+    // Full screen follows the stage: the room, not the activity's panel.
+    await user.click(screen.getByRole("button", { name: t("voiceBar.fullscreen") }));
+    expect(requestFullscreen.mock.contexts[0]).toBe(container.querySelector("main"));
+
+    await user.click(screen.getByRole("button", { name: "Pokaż na scenie: SyncTube" }));
+
+    expect(stage()).toHaveAttribute("data-layout", "strip");
+    expect(container.querySelector(".act-slot")).not.toBeNull();
+    expect(mocks.activities.publishSlot.voice).toHaveBeenLastCalledWith(container.querySelector(".act-slot"));
+    expect(mocks.activities.publishBar.start).toHaveBeenLastCalledWith(container.querySelector(".vc-bar > .vc-activity"));
+    // The screen stays watched, small in the strip, and takes the stage again from there.
+    expect(mocks.voice.stopWatchingShare).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(stage()).toHaveAttribute("data-layout", "focus");
+    expect(container.querySelector(".act-slot")).toBeNull();
+  });
+
   it("opens the picker from the bar while nothing runs", () => {
     inCall();
     render(<RoomContainer />, { wrapper: ConfirmProvider });

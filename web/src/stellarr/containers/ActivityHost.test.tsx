@@ -263,7 +263,7 @@ it("keeps the dock up on a touch screen, tells the activity so, and leaves only 
   }
 });
 
-it("parks the panel with everything in it while no view shows its place, and brings it back over one", () => {
+it("parks the panel with everything in it while no view shows its place, and brings the same frame back over one", () => {
   inside("u-maja");
   const panel = screen.getByRole("region", { name: "SyncTube" });
   expect(panel).toHaveAttribute("data-parked");
@@ -272,15 +272,29 @@ it("parks the panel with everything in it while no view shows its place, and bri
   document.body.replaceChildren();
   const slot = document.body.appendChild(document.createElement("div"));
   slot.getBoundingClientRect = () => DOMRect.fromRect({ x: 40, y: 60, width: 640, height: 360 });
-  render(
+  const at = (target: HTMLElement | null) => (
     <ConfirmProvider>
-      <ActivityPanel slot="voice" session={session} target={slot} />
-    </ConfirmProvider>,
+      <ActivityPanel slot="voice" session={session} target={target} />
+    </ConfirmProvider>
   );
+  const { rerender } = render(at(slot));
   const shown = screen.getByRole("region", { name: "SyncTube" });
+  const frame = shown.querySelector("iframe");
   expect(shown).not.toHaveAttribute("data-parked");
   expect(shown).not.toHaveAttribute("inert");
   expect(shown.style.width).toBe("640px");
+
+  // A screen takes the call's stage: the slot goes, and so do the bar's places.
+  setStubs({ activities: { bars: { start: null, end: null } } });
+  rerender(at(null));
+  expect(shown).toHaveAttribute("data-parked");
+  expect(shown).toHaveAttribute("inert");
+
+  rerender(at(slot));
+  expect(shown).not.toHaveAttribute("data-parked");
+  // The activity was never left nor loaded again.
+  expect(shown.querySelector("iframe")).toBe(frame);
+  expect(stubs.activities.leave).not.toHaveBeenCalled();
 });
 
 it("keeps a parked panel within reach while it is in full screen", () => {

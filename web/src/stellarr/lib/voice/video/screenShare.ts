@@ -251,3 +251,17 @@ export function screenEncoding(
     scalabilityMode,
   };
 }
+
+/**
+ * The preset as the second of a share's two encodings. A sender's priority
+ * rides on its first encoding alone: Chromium takes none on a later one, and
+ * refuses the whole sender over it as "an unimplemented parameter", which
+ * left the share a single encoding the media server could only send whole or
+ * hold back.
+ */
+export function screenMainLayer(
+  quality: ScreenShareQualityId = DEFAULT_SCREEN_SHARE_QUALITY,
+): ScreenRtpEncodingParameters {
+  const { priority: _priority, networkPriority: _networkPriority, ...main } = screenEncoding(quality);
+  return main;
+}

@@ -173,14 +173,35 @@ describe("VoiceStage", () => {
     expect(screen.getByText("Bez dźwięku")).toBeTruthy();
   });
 
-  it("says why a watched screen has no picture", () => {
-    const { rerender } = render(stage({ shares: [{ ...ADA_SCREEN, watching: true, connecting: true }] }));
+  it("says why a watched screen has no picture, and keeps the last frame of one held back after it showed there", () => {
+    const stream = { id: "screen-ada" } as MediaStream;
+    const watched = { ...ADA_SCREEN, watching: true };
+    const { container, rerender } = render(stage({ shares: [{ ...watched, connecting: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Łączę z ekranem");
 
-    rerender(stage({ shares: [{ ...ADA_SCREEN, watching: true, heldBack: true }] }));
+    rerender(stage({ shares: [{ ...watched, stream, held: true, connecting: true }] }));
+    expect(screen.getByRole("status")).toHaveTextContent("Łączę z ekranem");
+    expect(container.querySelector("video")).toBeNull();
+
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
 
-    rerender(stage({ shares: [{ ...ADA_SCREEN, watching: true, sealed: true }] }));
+    rerender(stage({ shares: [{ ...watched, stream }] }));
+    const video = container.querySelector("video")!;
+    fireEvent.loadedData(video);
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
+    expect(container.querySelector("video")).toBe(video);
+    expect(container.querySelector(".tile.screen")).toHaveClass("has-video");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Watched again after a break, the same stream plays on a new element
+    // that has no frame yet: held back, it is the note again.
+    rerender(stage({ shares: [{ ...ADA_SCREEN }] }));
+    rerender(stage({ shares: [{ ...watched, stream, held: true, heldBack: true }] }));
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Obraz wstrzymany: za słabe łącze");
+
+    rerender(stage({ shares: [{ ...watched, sealed: true }] }));
     expect(screen.getByRole("status")).toHaveTextContent("Nie można odszyfrować obrazu od Ada");
   });
 
@@ -194,6 +215,48 @@ describe("VoiceStage", () => {
 
     act(() => vi.advanceTimersByTime(3000));
     expect(container.querySelectorAll(".tile.screen")).toHaveLength(0);
+  });
+
+  it("gives an activity entered the stage, and takes it back from the screen once that is no longer watched or ends", () => {
+    const onActivityAside = vi.fn();
+    const activity = { key: "lease-1", install: "synctube", name: "SyncTube", icon: null };
+    const watched = { ...ADA_SCREEN, watching: true };
+    const { container, rerender } = render(stage({ shares: [watched], onActivityAside }));
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(root(container)).toHaveAttribute("data-layout", "focus");
+
+    rerender(stage({ shares: [watched], activity, onActivityAside }));
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    // The way back is the activity's tile, not a grid.
+    expect(screen.queryByRole("button", { name: "Siatka" })).toBeNull();
+
+    // Another screen from the strip takes the stage in turn, the activity
+    // still aside.
+    const onWatchShare = vi.fn();
+    rerender(stage({ shares: [watched, BO_SCREEN], activity, onActivityAside, onWatchShare }));
+    fireEvent.click(screen.getByRole("button", { name: "Oglądaj: Bo (ekran)" }));
+    expect(onWatchShare).toHaveBeenCalledWith(BO_SCREEN.key);
+    rerender(stage({ shares: [{ ...ADA_SCREEN }, { ...BO_SCREEN, watching: true }], activity, onActivityAside, onWatchShare }));
+    expect(focusedTile(container)).toHaveAttribute("data-key", BO_SCREEN.key);
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Oglądaj: Ada (ekran)" }));
+    expect(onWatchShare).toHaveBeenLastCalledWith(ADA_SCREEN.key);
+    rerender(stage({ shares: [watched, BO_SCREEN], activity, onActivityAside, onWatchShare }));
+    expect(focusedTile(container)).toHaveAttribute("data-key", ADA_SCREEN.key);
+
+    fireEvent.click(screen.getByRole("button", { name: "Przestań oglądać" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
+
+    fireEvent.click(screen.getByRole("button", { name: "Pokaż na scenie: Ada (ekran)" }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(true);
+    rerender(stage({ shares: [], activity, onActivityAside }));
+    expect(onActivityAside).toHaveBeenLastCalledWith(false);
+    expect(root(container)).toHaveAttribute("data-layout", "strip");
   });
 
   it("marks the stage for cinema", () => {

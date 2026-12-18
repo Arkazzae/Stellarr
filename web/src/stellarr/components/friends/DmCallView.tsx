@@ -78,6 +78,13 @@ export function DmCallView({
   const chrome = useChromeIdle();
   const [chosenKey, setChosenKey] = useState<string | null>(null);
   const [previewHidden, setPreviewHidden] = useState(false);
+  // Their camera has the middle while it comes, and keeps it as its last
+  // frame while the media server holds it back. One held back before its
+  // first frame showed leaves the middle to their face, which says why there
+  // is no picture.
+  const [cameraShown, setCameraShown] = useState<MediaStream | null>(null);
+  if (cameraShown !== null && cameraShown !== them.stream) setCameraShown(null);
+  const camera = them.stream != null && (!them.held || cameraShown === them.stream);
 
   // The middle goes to the screen you picked, else the one you watch, else
   // your own, else theirs waiting to be watched. Any other one sits small in
@@ -134,8 +141,8 @@ export function DmCallView({
       <div className="dm-call-stage">
         {share !== null ? (
           screenTile(share, true)
-        ) : them.stream ? (
-          <ParticipantTile {...them} largeCamera className="dm-call-frame" />
+        ) : camera ? (
+          <ParticipantTile {...them} largeCamera className="dm-call-frame" onCameraShown={setCameraShown} />
         ) : (
           <div className="dm-call-who">
             <ParticipantTile {...them} largeCamera className={ringing ? "dm-call-face ringing" : "dm-call-face"} />

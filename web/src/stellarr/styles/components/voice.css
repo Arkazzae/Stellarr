@@ -72,9 +72,11 @@
   /* An edge in the accent and nothing blurred round it: no gradients. */
   .tile.speaking{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
   /* The tile already rings itself when someone speaks, so the face is not
-     ringed a second time — it pops. */
-  .tile .av{transition:transform 200ms var(--ease-standard)}
-  .tile.speaking .av{animation:speakPop 600ms var(--ease-standard)}
+     ringed a second time — it pops. The face is the tile's own child: the
+     faces of who watches a screen sit deeper, in its controls, and keep
+     their own size. */
+  .tile > .av{transition:transform 200ms var(--ease-standard)}
+  .tile.speaking > .av{animation:speakPop 600ms var(--ease-standard)}
   @keyframes speakPop{0%{transform:scale(1)}30%{transform:scale(1.06)}100%{transform:scale(1)}}
   .tile .t-name{
     position:absolute;left:10px;bottom:10px;font-size:var(--text-12);font-weight:550;
@@ -107,7 +109,7 @@
     grid-template-rows:1fr auto auto 1fr;
     align-items:center;gap:0 6px;
   }
-  .voice-stage .tile .av{
+  .voice-stage .tile > .av{
     grid-column:1 / -1;grid-row:2;justify-self:center;
     --av-size:clamp(36px, 34cqh, 104px);
     --av-face:calc(var(--av-size) * 0.34);

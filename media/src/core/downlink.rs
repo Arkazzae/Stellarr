@@ -406,6 +406,10 @@ impl Downlink {
             .iter()
             .map(|w| (w.mid, w.cost + w.redundancy))
             .collect();
+        // A picture the receiver stopped asking for starts afresh when it is
+        // asked for again. The receiver chose it again, which says nothing of
+        // the link, so its holds and returns before are no flaps.
+        self.clocks.retain(|mid, _| self.costs.contains_key(mid));
         // The lower of the two lets a picture come back only on room that
         // has lasted; the smoothed one keeps a picture through a passing dip.
         let estimates = self.estimate().map(|low| {
@@ -913,6 +917,50 @@ mod tests {
         assert_eq!(held(&d), ["cam"]);
         d.allocate(at(t + 4_500), &wanted);
         assert!(d.held.is_empty());
+    }
+
+    #[test]
+    fn a_picture_asked_for_again_comes_as_a_new_one_not_as_a_flap() {
+        let start = Instant::now();
+        let at = |t: u64| ms(start, t);
+        let watch_b = [audio("a", 64), video("scr_b", 2_500)];
+        let watch_a = [audio("a", 64), video("scr_a", 300)];
+        let mut d = measured(1_800);
+
+        // The first screen the receiver watches comes once padding shows
+        // the room for it.
+        d.allocate(at(0), &watch_b);
+        assert_eq!(held(&d), ["scr_b"]);
+        set(&mut d, start, 4_000);
+        d.allocate(at(100), &watch_b);
+        d.allocate(at(1_100), &watch_b);
+        assert!(d.held.is_empty());
+
+        // The receiver switches between two screens, and the estimate
+        // settles on the cheaper one each time. Asked for again, the dearer
+        // one is held until padding shows the room, as when it was new:
+        // the receiver's own switching is no flap of the link, and each
+        // return waits no longer than the one before.
+        let mut waits = Vec::new();
+        let mut t = 1_100;
+        for _ in 0..3 {
+            set(&mut d, start, 800);
+            t += 5_000;
+            d.allocate(at(t), &watch_a);
+            assert!(d.held.is_empty());
+            set(&mut d, start, 1_800);
+            t += 5_000;
+            d.allocate(at(t), &watch_b);
+            assert_eq!(held(&d), ["scr_b"]);
+            set(&mut d, start, 4_000);
+            let from = t;
+            while !d.held.is_empty() {
+                t += 100;
+                d.allocate(at(t), &watch_b);
+            }
+            waits.push(t - from);
+        }
+        assert_eq!(waits, [1_100, 1_100, 1_100]);
     }
 
     #[test]

@@ -410,6 +410,11 @@
   .voice-stage[data-layout="strip"] .tile .t-name{font-size:var(--text-12)}
   /* The activity's mark after the name of someone inside it. */
   .tile .t-name > .t-act{flex:none;display:inline-flex;overflow:visible}
+  /* While a screen has the stage, the activity waits in the strip: its mark
+     where a person's face would be, its name under it. */
+  .voice-stage .tile.act-tile > .act-icon{
+    grid-column:1 / -1;grid-row:2;justify-self:center;margin-bottom:clamp(6px, 5cqh, 14px);
+  }
   .act-ended{
     flex:none;margin:12px 20px 0;padding:8px 12px;border-radius:var(--radius-md);
     background:var(--surface-field);color:var(--text-muted);font-size:var(--text-13);

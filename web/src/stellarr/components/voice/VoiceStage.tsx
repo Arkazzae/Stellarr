@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Icon } from "@stellarr/icons";
+import { ActivityIcon } from "@/components/activities/ActivityIcon";
 import { Avatar } from "@/components/primitives/Avatar";
 import type { PersonVM, ScreenShareVM } from "@/components/view-models";
 import { useLanguage } from "@/state/LanguageProvider";
@@ -27,10 +28,23 @@ export interface VoiceStageProps extends ParticipantTilesProps {
    */
   cinema?: boolean;
   /**
-   * An activity has the stage: the tiles line up in one row under it, and
-   * none of them takes the focus.
+   * The activity you are inside, drawn by the caller above the tiles while
+   * it has the stage; the tiles line up in one row under it. A screen clicked
+   * there takes the stage instead, and the activity, still running, waits as
+   * a tile among the others until it is clicked back.
    */
-  underActivity?: boolean;
+  activity?: StageActivity;
+  /** Whether the activity has stepped aside for a screen, whenever that changes. */
+  onActivityAside?: (aside: boolean) => void;
+}
+
+/** The activity you are inside, as the stage names it. */
+export interface StageActivity {
+  /** Its session: a new one takes the stage, whatever had it before. */
+  key: string;
+  install: string;
+  name: string;
+  icon: string | null;
 }
 
 /** How long an ended share keeps its tile to say so. */
@@ -39,9 +53,11 @@ const STRIP_KEY = "stellarr_stage_strip_hidden";
 
 type StageTile =
   | { kind: "screen"; key: string; share: ScreenShareVM; ended: boolean }
-  | { kind: "person"; key: string; person: PersonVM };
+  | { kind: "person"; key: string; person: PersonVM }
+  | { kind: "activity"; key: string; activity: StageActivity };
 
 const personKey = (id: string) => `person:${id}`;
+const ACTIVITY_KEY = "activity";
 
 function readStripHidden(): boolean {
   try {
@@ -107,6 +123,11 @@ function useEndedShares(shares: readonly ScreenShareVM[]): ScreenShareVM[] {
  * up in a strip under it, which can be hidden. Both layouts are one list of
  * tiles told apart by classes, so a picture is never mounted anew when the
  * layout changes.
+ *
+ * Inside an activity the activity has the stage and the tiles are its strip.
+ * Only a live screen takes the stage from it; the activity then waits as a
+ * tile of the strip, and gets the stage back from that tile, or once the
+ * screen is no longer watched or ends.
  */
 export function VoiceStage({
   shares,
@@ -115,25 +136,45 @@ export function VoiceStage({
   onStopWatchingShare,
   onStopSharing,
   cinema = false,
-  underActivity = false,
+  activity,
+  onActivityAside,
   people,
   ...sources
 }: VoiceStageProps) {
   const { t } = useLanguage();
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  // Entering an activity gives it the stage: a screen or a person given the
+  // stage before does not keep it.
+  const session = activity?.key ?? null;
+  const [stageSession, setStageSession] = useState(session);
+  if (session !== stageSession) {
+    setStageSession(session);
+    if (session !== null) setFocusKey(null);
+  }
   const [stripHidden, setStripHidden] = useState(readStripHidden);
   const [previewHidden, setPreviewHidden] = useState(false);
   const chrome = useChromeIdle();
   const ended = useEndedShares(shares);
 
-  const tiles: StageTile[] = [
+  const others: StageTile[] = [
     ...shares.map((share): StageTile => ({ kind: "screen", key: share.key, share, ended: false })),
     ...ended.map((share): StageTile => ({ kind: "screen", key: share.key, share, ended: true })),
     ...people.map((person): StageTile => ({ kind: "person", key: personKey(person.id), person })),
   ];
-  const focused = underActivity ? null : (tiles.find((tile) => tile.key === focusKey) ?? null);
-  const layout = underActivity ? "strip" : focused === null ? "grid" : "focus";
+  const chosen = others.find((tile) => tile.key === focusKey) ?? null;
+  // Inside an activity only a live screen takes the stage from it.
+  const focused =
+    activity !== undefined && (chosen?.kind !== "screen" || chosen.ended) ? null : chosen;
+  const aside = activity !== undefined && focused !== null;
+  const tiles: StageTile[] =
+    activity !== undefined && aside ? [{ kind: "activity", key: ACTIVITY_KEY, activity }, ...others] : others;
+  const layout = focused !== null ? "focus" : activity !== undefined ? "strip" : "grid";
   const grid = useTileGrid(layout === "grid" ? tiles.length : 1);
+
+  // The caller draws the activity, so it learns when the activity steps aside.
+  useLayoutEffect(() => {
+    onActivityAside?.(aside);
+  }, [aside, onActivityAside]);
 
   const toggleStrip = useCallback(() => {
     setStripHidden((hidden) => {
@@ -189,17 +230,20 @@ export function VoiceStage({
               onStopSharing={tile.share.local ? onStopSharing : undefined}
               onWatch={() => watch(tile.key)}
               onStopWatching={stopWatching}
-              onFocus={underActivity ? undefined : () => focus(tile.key)}
-              onShowGrid={showGrid}
+              onFocus={() => focus(tile.key)}
+              // Inside an activity the way back is the activity's own tile.
+              onShowGrid={activity === undefined ? showGrid : undefined}
             />
-          ) : (
+          ) : tile.kind === "person" ? (
             <ParticipantTile
               key={tile.key}
               {...participantTileProps(tile.person, sources)}
               focused={tile === focused}
               largeCamera={tile === focused || (layout === "grid" && tiles.length <= 2)}
-              onFocus={underActivity ? undefined : () => focus(tile.key)}
+              onFocus={activity === undefined ? () => focus(tile.key) : undefined}
             />
+          ) : (
+            <ActivityTile key={tile.key} activity={tile.activity} onFocus={showGrid} />
           ),
         )}
 
@@ -243,6 +287,29 @@ export function VoiceStage({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The activity you are inside while a screen has the stage: its mark and its
+ * name, and the click that gives it the stage back. The activity itself keeps
+ * running out of sight meanwhile, so nothing of it is drawn here.
+ */
+function ActivityTile({ activity, onFocus }: { activity: StageActivity; onFocus: () => void }) {
+  const { t } = useLanguage();
+  return (
+    <div className="tile act-tile" data-key={ACTIVITY_KEY}>
+      <ActivityIcon install={activity.install} name={activity.name} icon={activity.icon} size={32} />
+      <span className="t-name">
+        <span>{activity.name}</span>
+      </span>
+      <button
+        type="button"
+        className="tile-hit"
+        aria-label={t("stage.focusOf", { name: activity.name })}
+        onClick={onFocus}
+      />
     </div>
   );
 }

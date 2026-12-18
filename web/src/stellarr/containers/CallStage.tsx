@@ -1,8 +1,8 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ActivityMark } from "@/components/voice/ParticipantTiles";
 import { VoiceControlBar, type BarActivity } from "@/components/voice/VoiceControlBar";
-import { VoiceStage } from "@/components/voice/VoiceStage";
+import { VoiceStage, type StageActivity } from "@/components/voice/VoiceStage";
 import { isFull } from "@/lib/activities/api";
 import { TALK_ACTION } from "@/lib/keybinds/keybinds";
 import {
@@ -32,7 +32,10 @@ interface CallStageProps {
 /**
  * The call's own view of the room: who is in it, what is shared, and the
  * controls. An activity you are inside takes the stage, drawn by the app's
- * activity host over the slot here, and the people line up under it.
+ * activity host over the slot here, and the people line up under it. A
+ * screen given the stage from there takes the slot's place: the activity runs
+ * on out of sight, and whatever has the stage has the bar, full screen and
+ * cinema with it.
  */
 export function CallStage({ fullscreenTarget }: CallStageProps) {
   const voice = useVoice();
@@ -61,7 +64,19 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
   const joinedChannelId = voice.channelId;
 
   const live = joinedChannelId === null ? null : (activities.live.get(joinedChannelId) ?? null);
-  const inside = activities.voice !== null && activities.voice.place === joinedChannelId;
+  const session = activities.voice !== null && activities.voice.place === joinedChannelId ? activities.voice : null;
+  const inside = session !== null;
+  const stageActivity = useMemo<StageActivity | undefined>(
+    () =>
+      session === null
+        ? undefined
+        : { key: session.access, install: session.install, name: session.title, icon: session.icon },
+    [session],
+  );
+  // The stage says when the activity steps aside for a screen. Until then,
+  // and for each session anew, the activity has the stage.
+  const [aside, setAside] = useState(false);
+  const onStage = inside && !aside;
   const mark = useMemo<ActivityMark | undefined>(
     () =>
       live === null
@@ -109,7 +124,8 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
       onStopWatchingShare={voice.stopWatchingShare}
       onStopSharing={voice.toggleShare}
       cinema={ui.cinema}
-      underActivity={inside}
+      activity={stageActivity}
+      onActivityAside={setAside}
       activityMark={mark}
     />
   );
@@ -122,8 +138,8 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
           {t("activities.ended", { name: ended.name })}
         </p>
       ) : null}
-      <div className="call-stage" data-activity={inside ? (ui.cinema ? "cinema" : "open") : undefined}>
-        {inside ? <div className="act-slot" ref={voiceSlot} /> : null}
+      <div className="call-stage" data-activity={onStage ? (ui.cinema ? "cinema" : "open") : undefined}>
+        {onStage ? <div className="act-slot" ref={voiceSlot} /> : null}
         {participants}
       </div>
       {import.meta.env.DEV && typeof __ACTIVITY_PREVIEW__ !== "undefined" &&
@@ -146,17 +162,17 @@ export function CallStage({ fullscreenTarget }: CallStageProps) {
         onChangeSettings={(patch) => ports.voiceSettings.update(patch)}
         suppressorDownload={voice.suppressorDownload}
         cameraSupported={voice.cameraSupported}
-        // Inside an activity, full screen is the activity's: the room
-        // around it would leave its panel, which is drawn outside the room.
-        fullscreenTarget={inside ? () => activityPanelOf("voice") : fullscreenTarget}
+        // While an activity has the stage, full screen is the activity's: the
+        // room around it would leave its panel, which is drawn outside the room.
+        fullscreenTarget={onStage ? () => activityPanelOf("voice") : fullscreenTarget}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
         onToggleCamera={voice.toggleCamera}
         onSelectMicrophone={openDeviceSettings}
         onSelectCamera={openDeviceSettings}
         activity={activity}
-        activityStart={inside ? activityBar.start : undefined}
-        activityEnd={inside ? activityBar.end : undefined}
+        activityStart={onStage ? activityBar.start : undefined}
+        activityEnd={onStage ? activityBar.end : undefined}
         onToggleShare={voice.toggleShare}
         onPlaySound={voice.playSound}
         onInvite={canManageServer ? () => ui.openModal("invite") : undefined}

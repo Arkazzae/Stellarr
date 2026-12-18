@@ -10,6 +10,7 @@ import type { SoundboardLive, SoundboardPlay } from "@/ports";
 import { useLanguage } from "@/state/LanguageProvider";
 
 import { CameraTileContext } from "./useCameraTiles";
+import { useShownStream } from "./useShownStream";
 
 export interface ParticipantTileProps {
   person: PersonVM;
@@ -19,8 +20,13 @@ export interface ParticipantTileProps {
   className?: string;
   /** Without a stream the tile shows the person's avatar. */
   stream?: MediaStream | null;
-  /** The camera is on, but held back for the viewer's link: the avatar says so. */
+  /**
+   * The camera is on, but held back for the viewer's link: its last frame
+   * stays, or before its first one the avatar says why there is no picture.
+   */
   held?: boolean;
+  /** Told when the camera's first frame shows on this tile. */
+  onCameraShown?: (stream: MediaStream) => void;
   /** Your own camera: played back muted so the room does not hear itself. */
   local?: boolean;
   /** Receiver-side mixer level. Without it the tile has no mixer strip. */
@@ -80,6 +86,7 @@ export function ParticipantTile({
   className,
   stream: given,
   held = false,
+  onCameraShown,
   local = false,
   volume,
   onVolumeChange,
@@ -102,7 +109,10 @@ export function ParticipantTile({
   const menu = useContextMenu();
   const { t } = useLanguage();
   // A picture that does not decrypt is no picture: nothing of it is played.
-  const stream = person.undecryptable?.video ? null : given;
+  // A held one keeps its last frame, once it has shown one.
+  const camera = person.undecryptable?.video ? null : (given ?? null);
+  const { shown, onLoadedData } = useShownStream(camera, onCameraShown);
+  const stream = camera !== null && (!held || shown === camera) ? camera : null;
 
   // `srcObject` is a property, never an attribute. Clearing it on the way out
   // drops the element's hold on the tracks, so a stopped camera does not leave
@@ -182,6 +192,7 @@ export function ParticipantTile({
           playsInline
           muted={local}
           aria-label={t("voice.cameraOf", { name: person.displayName })}
+          onLoadedData={onLoadedData}
         />
       ) : (
         <Avatar
