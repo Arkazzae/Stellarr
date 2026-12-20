@@ -18,6 +18,8 @@ On macOS with Homebrew Opus, set `OPUS_LIB_DIR` to the installation prefix, for 
 
 ## Sign in or try Demo
 
+Use the language selector at sign-in to switch between Polish, English and German. After sign-in, choose a language in **Appearance** (**Wygląd** or **Darstellung**) to save it to your account immediately. Signing out restores the language you selected at sign-in. This guide uses the Polish button names. Server and channel names, messages and user input retain their original wording.
+
 Enter an instance origin such as `https://chat.example.org` without a path. The app accepts HTTP only for loopback development. Confirm the origin before entering credentials or an invitation. You can sign in or switch to a server with no readable text channel. Choose **Znajomi** to open friends and direct messages or **Serwer** for server settings and discovery. Open the sidebar for available voice channels and account settings. The composer appears only in a readable text channel.
 
 - **Zaloguj się** submits your login or email and password. If challenged, select an available method, enter the authenticator, email or recovery code, then choose **Potwierdź kod**. **Wyślij kod e-mailem** requests an email code when supported.
@@ -40,6 +42,7 @@ Use Tab and Shift+Tab to move between controls and Enter to activate the focused
 - **Poll.** Choose **+ → Utwórz ankietę**. Enter the question and two to ten answers, choose a duration from one hour to one week and set whether several answers are allowed. Select **Opublikuj ankietę**. Use the message menu to vote, withdraw a vote or end your own poll. Choose **Głosy** beside an answer to page through its voters, including after the poll closes.
 - **Attach.** Choose **+ → Wybierz pliki z komputera** or drop a file on the window. Check the channel, add an optional caption and confirm. Press Escape to cancel an active transfer. Once the message request starts, cancellation is unavailable. If confirmation is lost, choose **Ponów tę samą wiadomość** to retry the same submission without uploading the file again. Use **+ Dodaj pliki** to add more files or remove individual entries before sending. A channel post accepts up to ten distinct nonempty regular files, each up to 64 MiB. Files upload one at a time. Cancelling before submission can leave unreferenced uploads on the server. The server validates media types and can enforce a lower limit. Image and avatar previews use same-instance assets with a 4 MiB download cap. Inline thumbnails are still images.
 - **View images.** Click a channel image, a plain DM image, a channel or profile avatar, or the picture button beside a server shortcode in the emoji picker. The gallery loads only authenticated images from this instance. Use Left and Right for the previous and next images, wheel or Up and Down to zoom, drag to pan, Home or the percentage button to fit, and Escape to close. **Zapisz** fetches the original again, checks that its SHA-256 digest matches the displayed file and writes to `Downloads`.
+- **Send a channel GIF.** Choose **GIF** next to emoji to browse trending results or search. Selecting a tile sends the link immediately and keeps your draft. See [channel GIFs](docs/gifs.md) for provider requests, privacy and preview limits.
 - **Play GIF and WebP.** Choose play or press Enter to animate. Playback starts paused, pauses on focus loss and stays off with **Konto → Ogranicz ruch**. The gallery accepts files up to 16 MiB and 24 megapixels, with a tighter 4 megapixel canvas limit for GIF and animated WebP. It scales still images to fit 1920 × 1600 and animations to 768 × 768. Large animations can show only the first frame. Playback uses up to 96 frames, 16 MiB of retained frame pixels and about 15 frames per second.
 - **Download.** Choose **Pobierz** on a file in the message menu. The app saves a uniquely named file under `Downloads` in your home directory, with a 64 MiB limit. It does not open files automatically. Check the source before opening a download.
 - **Bots.** Choose **+ → Polecenia botów**. Select a command, fill in required options and submit. For a pending result, select **Sprawdź wynik**. Arguments are sent to the installed bot via your instance. Only submit information you intend to share with it.
@@ -106,9 +109,9 @@ These focused-window defaults can be customized under **Głos i obraz → Skrót
 
 ## Settings and moderation
 
-Choose the gear beside your account at the bottom of the channel list. **Wygląd** previews six palettes, a six-digit hex accent, high contrast, message size and spacing. Select dark, light or system mode. Choose **Zapisz** to sync these settings to the account or Escape to cancel. The native renderer uses 14, 15 and 16 pixel message masks. Desktop preserves custom palette definitions but displays Midnight when a custom palette is selected. The sidebar button collapses the settings rail. On narrow windows, use the icons along the top.
+Choose the gear beside your account at the bottom of the channel list. **Wygląd** previews six palettes, a six-digit hex accent, high contrast, message size and spacing. Select dark, light or system mode. Choose **Zapisz** to sync these settings to the account or Escape to cancel. The native renderer uses 14, 15 and 16 pixel message masks. Choose **Kopiuj** to create a [custom palette](docs/custom-themes.md) from a preset. Edit individual colors or paste supported CSS variables into **Kolory CSS**. The sidebar button collapses the settings rail. On narrow windows, use the icons along the top.
 
-**Konto** edits the display name, custom status, bio and pronouns and saves account preferences on the server. Use its privacy switches to control direct messages, friend requests and presence across clients. Review blocked users under **Znajomi → Zablokowani**. Saving a setting such as email or push notifications does not establish a delivery service.
+**Konto** edits the display name, custom status, bio and pronouns and saves account preferences on the server. Use its privacy switches to control direct messages, friend requests and presence across clients. Review blocked users under **Znajomi → Zablokowani**. Configure [desktop alerts and startup](docs/notifications.md) for live channel mentions, sounds and incoming calls. Startup applies to this installation. Email and push preferences alone do not enable a delivery service.
 
 Under **Konto**, select or remove a PNG, JPEG, GIF or WebP avatar (up to 4 MiB), banner or private wallpaper (up to 8 MiB each). Public avatars and banners keep the original file, so strip location data before uploading. Desktop converts the first frame of a wallpaper up to 32 megapixels to a JPEG with a maximum side of 2560 pixels before upload. The private wallpaper syncs to your account. In **Wygląd → Tapeta konta**, adjust shade and blur, preview the result, then choose **Zapisz**. Desktop keeps scaled wallpaper layers in memory only. It adds a tint for text legibility and hides the wallpaper in high contrast mode and while sharing the screen through Stellarr.
 
@@ -146,6 +149,7 @@ Ownership transfer grants control to another member. On the instance server this
 
 | Variable | Effect |
 | --- | --- |
+| `STELLARR_LANG` | Selects the sign-in language (`pl`, `en` or `de`). The first supported value in `STELLARR_LANG`, `LC_ALL`, `LC_MESSAGES` and `LANG` wins. |
 | `STELLARR_URL` | Prefills the editable instance origin. |
 | `STELLARR_SERVER_ID` | Selects the initial server ID. If unset, the API chooses the default server. |
 | `STELLARR_FFMPEG` | Absolute path to a trusted FFmpeg executable for video. |
@@ -183,6 +187,8 @@ STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --release --
 
 ## Measuring performance
 
+See [desktop chat performance](docs/engine-performance.md) for workload definitions, the offline GIF fixture and guidance on comparing batch percentiles.
+
 ```sh
 cargo bench --locked --bench engine
 STELLARR_JSON=1 cargo bench --locked --bench engine > target/bench.jsonl
@@ -196,7 +202,7 @@ The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same
 
 - Timeline tests start halfway through 1,000 or 10,000 rows. They measure scroll with visible range lookup, height edits, and appending one message plus prepending 16 or 200. Insertions include allocation.
 - Text wrapping consumes every line at 420 px. Scene preparation generates 1,000 or 10,000 messages in the initial channel, measures wrapped heights and indexes rows. A resize round trip changes the window from 1280 × 720 to 420 × 580 and back. The scene stores message bodies and heights, wrapping visible text again for drawing.
-- The live snapshot case starts with 10,000 synthetic messages already measured. It compares a 10,001-row snapshot against the warm scene and inserts one new message. It includes the linear comparison and height measurement of the new row. It excludes network, cache decoding, initial layout and drawing. The stress size exceeds the interactive worker’s 1,000-message cap.
+- Live cases use 1,000 synthetic client messages. They measure initial load, resize, unchanged snapshots and replacement of the final row. Separate variants include links, preview cards and pending GIF requests. They exclude networking, JSON decoding and GPU uploads.
 - Idle tick samples a settled animation clock. Pointer crossing covers event dispatch between channel targets. Recording builds commands in a reused buffer with cached glyphs.
 - CPU draw cases scroll up 17 px per sample. Full repaint draws the whole window, messages repaint fills the history viewport, and incremental scrolling moves pixels and repaints exposed strips. The harness compares pixels to full repaint after reversals, jumps, clamps and each timing run.
 
@@ -208,7 +214,7 @@ The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same
 
 - [Layout](crates/ui/src/layout.rs), [input](crates/ui/src/input.rs), [animation](crates/ui/src/animation.rs) and [timeline](crates/ui/src/timeline.rs) handle hit testing, focus, transitions and visible rows.
 - [Paint](crates/ui/src/paint.rs) implements clipping, compositing, masks, rounded rectangles and scrolling. The [recorder](crates/ui/src/paint/record.rs) shares geometry with the CPU renderer and caches glyphs in a 1024 × 1024 coverage texture. A separate 504 × 600 RGBA texture holds the mascot scenes and default avatars.
-- [Language](crates/demo/src/language.rs) supports Polish, English and German. Cycle languages at sign-in or choose a language in appearance settings. Account changes save immediately. On logout the original sign-in language returns. Some tools and errors still use Polish. Set `STELLARR_LANG=en`, `de` or `pl` to choose a startup language.
+- [Language](crates/demo/src/language.rs) applies locale changes on the UI thread. The [worker message table](crates/demo/src/language/errors.rs) handles known static client errors and notices. Unmapped messages can still appear in Polish.
 - Shared static labels use `web!("room.tabLinks")`. Run `node tools/bake-labels.mjs` from this directory after changing keys or catalogs and commit the generated Rust file. CI runs `node tools/bake-labels.mjs --check`. Rust builds and the native client use only the generated code. Use `tr!` and `tr_fmt!` for native wording and parameterized labels, keeping user input and identifiers in arguments.
 - [Text](crates/ui/src/text.rs) uses embedded Outfit masks and [system font fallback](crates/ui/src/text/fallback.rs) for additional grapheme clusters. See the [character list](crates/ui/src/text/characters.txt) and [license](crates/ui/src/text/OFL.txt). Run `node tools/bake-font.mjs` to rebuild the masks from the web client’s Outfit files.
 - [Icons and art](crates/ui/src/icons.rs) use the broken stroke variant from `packages/stellarr-icons`, the mark from `website/src/images/logo/small.svg`, and the login illustration, welcome sticker and 20 default avatars from `web/public/`. Run `node tools/bake-art.mjs` to rebuild them. Both generators work with Node 24+ and local Chrome. The compiled application embeds the generated files and needs neither tool at runtime. Friends empty states also embed WebP images from `web/public/mascot` at build time. Run `node tools/bake-emoji.mjs` to refresh the curated DM emoji and search terms from the web table.
