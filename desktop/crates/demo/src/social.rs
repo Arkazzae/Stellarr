@@ -25,6 +25,7 @@ pub(super) struct Panel {
     confirm: Option<Op>,
 }
 enum Security {
+    Disable(Op),
     Renew,
     Replacement(Secret, String),
     Password(String),
@@ -34,6 +35,7 @@ enum Security {
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    Disable,
     Renew,
     Back,
     Call,
@@ -463,6 +465,7 @@ impl ChatScene {
                 return controls;
             }
             let text = match security {
+                Security::Disable(_) => "Zezwól bez E2EE",
                 Security::Renew | Security::Password(_) => unreachable!(),
                 Security::Replacement(..) => "Zapisano kod",
                 Security::Backup(_) => "Zapisano kod",
@@ -510,6 +513,18 @@ impl ChatScene {
                     0,
                 );
             }
+        }
+        if let Some(c) = p.current().filter(|c| !c.plain()) {
+            let text = match &c.encryption {
+                None => "Bez E2EE?",
+                Some(e) if e.state == "requested" => "Odmów",
+                _ => "Wyłącz",
+            };
+            controls.push((
+                Button::Disable,
+                Rect::new(x + 168, 56, width.saturating_sub(254).clamp(34, 78), 28),
+                if width < 330 { "Wył." } else { text },
+            ));
         }
         if p.editable() {
             controls.push((
@@ -654,6 +669,27 @@ impl ChatScene {
                 p.retry = None;
                 return;
             }
+            Button::Disable => {
+                let Some(c) = p.current().filter(|c| !c.plain()) else {
+                    return;
+                };
+                if !p.field.body.is_empty() || p.file.is_some() {
+                    p.notice = "Najpierw wyczyść szkic.";
+                    return;
+                }
+                if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+                    p.notice = "Zakończ połączenie przed zmianą.";
+                    return;
+                }
+                p.security = Some(Security::Disable(Op::Disable(
+                    c.id.clone(),
+                    c.peer.id.clone(),
+                    c.encryption.clone(),
+                )));
+                p.hover = None;
+                p.notice = "";
+                return;
+            }
             Button::Renew => {
                 if self
                     .voice
@@ -681,6 +717,12 @@ impl ChatScene {
                 return;
             }
             Button::Confirm => match &p.security {
+                Some(Security::Disable(op)) => {
+                    let op = op.clone();
+                    p.security = None;
+                    p.verified = None;
+                    op
+                }
                 Some(Security::Replacement(_, ticket)) => {
                     p.security = Some(Security::Password(ticket.clone()));
                     p.notice = "Hasło konta (puste dla kont bez hasła)";
@@ -841,6 +883,11 @@ impl ChatScene {
         } else {
             0
         };
+        let offset = if p.current().is_some_and(|c| !c.plain()) {
+            252
+        } else {
+            offset
+        };
         if p.current().is_some() && p.security.is_none() && w as i32 > offset + 180 {
             s.rounded(Rect::new(x + offset, 67, 8, 8), 4, color);
             label(s, x + offset + 16, 61, end - 86, caption, 14, color);
@@ -857,6 +904,11 @@ impl ChatScene {
         s.with_clip(clip, |s| {
             if let Some(security) = &p.security {
                 let (title, details, value) = match security {
+                    Security::Disable(_) => (
+                        "Kontynuować bez E2EE?",
+                        "Serwer odczyta nowe wiadomości.",
+                        "",
+                    ),
                     Security::Renew => (
                         "Zmień kod odzyskiwania",
                         "Wpisz aktualny kod, aby otworzyć kopię.",
@@ -1197,6 +1249,36 @@ mod tests {
             matches!(scene.take_action(),Some(Action::Social(Op::ReplaceBackup(t,pw))) if t=="ticket" && pw.reveal()=="password")
         );
         assert!(scene.social.field.body.is_empty());
+    }
+    #[test]
+    fn switch_to_plaintext_requires_confirmation_and_discards_no_draft() {
+        let mut scene = chat();
+        scene.resize(320, 300);
+        scene.open_social();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
+        let press = |s: &mut ChatScene, button: Button| {
+            let rect = s
+                .social_buttons()
+                .into_iter()
+                .find(|item| item.0 == button)
+                .unwrap()
+                .1;
+            click(s, rect);
+        };
+        scene.event(Event::Text("draft".into()), 0);
+        press(&mut scene, Button::Disable);
+        assert!(scene.social.security.is_none());
+        assert_eq!(scene.social.field.body, "draft");
+        scene.social.field = Draft::default();
+        press(&mut scene, Button::Disable);
+        assert!(scene.take_action().is_none());
+        assert!(!scene.social.editable());
+        press(&mut scene, Button::Confirm);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::Disable(id,peer,Some(e)))) if id=="dm" && peer=="maja" && e.state=="on")
+        );
     }
     #[test]
     fn encrypted_voice_requires_unlocked_conversation() {

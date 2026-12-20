@@ -401,6 +401,7 @@ pub(crate) struct Vault {
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
     protected: HashSet<String>,
+    confirmed_plain: HashSet<String>,
 }
 impl Vault {
     pub fn lock(&mut self) {
@@ -426,6 +427,15 @@ impl Vault {
             state["currentEpochId"] = data["epoch"]["id"].clone();
             state
         };
+        // An explicit switch to plaintext is echoed to the requesting
+        // client. Any subsequent non-off state revokes that consent.
+        if self.confirmed_plain.contains(id)
+            && encryption["state"] == "off"
+            && encryption["enabledAt"].is_null()
+            && encryption["currentEpochId"].is_null()
+        {
+            return None;
+        }
         if active.is_some() {
             self.lock();
         }
@@ -438,7 +448,13 @@ impl Vault {
     pub fn plain(&self, id: &str) -> bool {
         !self.protected.contains(id)
     }
+    pub fn allow_plain(&mut self, id: &str) {
+        self.lock();
+        self.protected.remove(id);
+        self.confirmed_plain.insert(id.into());
+    }
     pub fn protect(&mut self, id: &str) {
+        self.confirmed_plain.remove(id);
         self.protected.insert(id.into());
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {

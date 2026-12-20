@@ -30,7 +30,7 @@ pub struct Conversation {
     pub unread: u64,
     pub encryption: Option<Encryption>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Encryption {
     pub state: String,
@@ -97,6 +97,7 @@ pub enum Op {
     ReplaceBackup(String, Secret),
     Setup(Secret),
     Enable(String, bool),
+    Disable(String, String, Option<Encryption>),
     Safety(String),
     Rotate(String, String, Secret),
     Unlock(String, String, Secret),
@@ -306,6 +307,54 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Prepared(None));
         }
         Op::Safety(id) => return Ok(View::Safety(vault.safety(&id)?)),
+        Op::Disable(id, peer, expected) => {
+            // Bind the confirmation to this conversation and peer. An
+            // already disabled remote chat needs local consent, no POST.
+            identifier(&id)?;
+            let matches = |c: &&Conversation| c.id == id && c.peer.id == peer;
+            let before = state(api).await?;
+            let current = before.conversations.iter().find(matches).ok_or(INVALID)?;
+            if let Some(expected) = expected {
+                let actual = current.encryption.as_ref().ok_or(INVALID)?;
+                if expected.state != actual.state
+                    || expected.enabled_at != actual.enabled_at
+                    || expected.requested_by_id != actual.requested_by_id
+                {
+                    return Err("Stan E2EE uległ zmianie. Odśwież rozmowę.");
+                }
+                let action = match actual.state.as_str() {
+                    "requested" if actual.requested_by_id.as_deref() == Some(me) => "cancel",
+                    "requested" if actual.requested_by_id.as_deref() == Some(&peer) => "disable",
+                    "on" if actual.enabled_at.is_some() => "disable",
+                    _ => return Err(INVALID),
+                };
+                let result: Encryption =
+                    read(api.session(
+                        client.post(format!("{url}/conversations/{id}/encryption/{action}")),
+                    ))
+                    .await?;
+                if result.state != "off"
+                    || result.enabled_at.is_some()
+                    || result.current_epoch_id.is_some()
+                {
+                    return Err(INVALID);
+                }
+            } else if !current.plain() || vault.plain(&id) {
+                return Err(INVALID);
+            }
+            let after = state(api).await?;
+            if !after
+                .conversations
+                .iter()
+                .find(matches)
+                .is_some_and(Conversation::plain)
+            {
+                return Err(INVALID);
+            }
+            let messages = page(api, &id, None).await?;
+            vault.allow_plain(&id);
+            return Ok(View::Conversation(after, id, messages));
+        }
         Op::Enable(id, confirm) => {
             let action = if confirm { "confirm" } else { "request" };
             checked(api.session(client.post(format!(

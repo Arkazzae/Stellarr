@@ -428,6 +428,43 @@ async fn exercise(encrypted: bool) {
             owner_call(Op::Safety(id.clone())).await,
             View::Safety(_)
         ));
+        let peer = request.user.id.clone();
+        let View::Conversation(mut before, _, _) = submit(Op::Read(id.clone(), None)).await else {
+            panic!()
+        };
+        let encryption = before.conversations.remove(0).encryption;
+        assert!(matches!(
+            submit(Op::Disable(id.clone(), "wrong".into(), encryption.clone())).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            submit(Op::Disable(id.clone(), peer.clone(), encryption)).await,
+            View::Conversation(..)
+        ));
+        assert!(matches!(submit(send(peer.clone())).await, View::Sent(_)));
+        let guest_id = guest["id"].as_str().unwrap().to_string();
+        assert!(matches!(
+            owner_call(send(guest_id.clone())).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            owner_call(Op::Disable(id.clone(), guest_id.clone(), None)).await,
+            View::Conversation(..)
+        ));
+        assert!(matches!(owner_call(send(guest_id)).await, View::Sent(_)));
+        let View::Conversation(mut pending, _, _) = submit(Op::Enable(id.clone(), false)).await
+        else {
+            panic!()
+        };
+        assert!(matches!(
+            submit(Op::Disable(
+                id.clone(),
+                peer,
+                pending.conversations.remove(0).encryption
+            ))
+            .await,
+            View::Conversation(..)
+        ));
     }
     assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
     let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {
