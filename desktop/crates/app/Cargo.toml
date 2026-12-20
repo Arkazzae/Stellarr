@@ -14,6 +14,7 @@ stellarr-client = { path = "../client" }
 bytemuck = "1"
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 open = "5"
+rfd = "0.15"
 
 [features]
 windows-gui = []

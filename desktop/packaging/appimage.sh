@@ -20,7 +20,7 @@ fi
 app="$tmp/AppDir"
 mkdir -p "$app/usr/bin" "$app/usr/share/doc/stellarr" "$out"
 install -m 755 "$binary" "$app/usr/bin/stellarr-desktop"
-cp ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
+cp packaging/OPUS.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
 cp ../web/public/pwa/icon-512.png "$app/stellarr.png"
 ln -s stellarr.png "$app/.DirIcon"
 ln -s usr/bin/stellarr-desktop "$app/AppRun"

@@ -93,10 +93,10 @@ jobs:
           check sdk '^(sdk/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)'
           check web '^(locales/|web/|sdk/(dev/|host/|package\.json$)|artifacts/|packages/|package(-lock)?\.json$|website/src/images/logo/mono\.svg$|infra/(nginx\.conf|entrypoint\.sh)$|Dockerfile$|docker-bake\.hcl$|\.github/workflows/ci\.yml$)'
           check media '^(media/|\.github/workflows/ci\.yml$)'
-          check desktop '^(desktop/|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
+          check desktop '^(desktop/|media/|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
-          check chat_api '^(desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
+          check chat_api '^(media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
           check init '^(init/|\.github/workflows/ci\.yml$)'
           # website/ is the project site, its own npm project outside the root
           # workspaces. It shares the shared Outfit files and serves install.sh.
@@ -134,12 +134,15 @@ jobs:
             api
             desktop
       - run: cargo build --manifest-path ../api/Cargo.toml --locked -p stellarr-api --bin stellarr-api
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev
       - name: Test chat against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api
         run: cargo test --release --locked -p stellarr-client --test real_api -- --ignored --nocapture
 
   desktop:
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     strategy:
@@ -162,6 +165,8 @@ jobs:
           workspaces: desktop
           key: ${{ runner.os == 'Linux' && matrix.os || '' }}
       - run: cargo fmt --all --check
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Exercise rendering and caching without timing gates.
@@ -187,8 +192,8 @@ jobs:
           cargo build --locked --release -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force target/dist
-          Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt target/dist
-          Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
+          Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt target/dist
+          Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           7z x target/dist/Stellarr-Setup-x64.exe -otarget/verify -y
