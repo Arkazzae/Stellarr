@@ -5,7 +5,7 @@ name: CI
 # for review. Each job runs only when files it checks have changed, so a change
 # to the web client does not rebuild the server. A job that does not run counts
 # as passed for branch protection. "Run workflow" on the Actions tab checks
-# everything.
+# everything by default. Select desktop_only to run the desktop and chat API jobs.
 on:
   pull_request:
     branches: [main]
@@ -13,6 +13,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      desktop_only:
+        description: Run only desktop builds and chat API integration tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,11 +50,12 @@ jobs:
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
+          DESKTOP_ONLY: ${{ inputs.desktop_only }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          # A manual run, the first push of a branch, or a base that is no
-          # longer in the history checks everything.
+          # Treat every path as changed for manual runs and missing bases.
+          # The desktop_only option limits manual runs in check() below.
           if [[ $EVENT == workflow_dispatch || -z $BASE || $BASE =~ ^0+$ ]] \
              || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             changed=ALL
@@ -60,7 +66,12 @@ jobs:
           fi
           printf 'Changed files:\n%s\n' "$changed"
           check() {
-            if [[ $changed == ALL ]] || grep -qE "$2" <<<"$changed"; then
+            if [[ $EVENT == workflow_dispatch && $DESKTOP_ONLY == true ]]; then
+              case "$1" in
+                desktop|chat_api) echo "$1=true" >> "$GITHUB_OUTPUT" ;;
+                *) echo "$1=false" >> "$GITHUB_OUTPUT" ;;
+              esac
+            elif [[ $changed == ALL ]] || grep -qE "$2" <<<"$changed"; then
               echo "$1=true" >> "$GITHUB_OUTPUT"
             else
               echo "$1=false" >> "$GITHUB_OUTPUT"
@@ -82,7 +93,7 @@ jobs:
           check sdk '^(sdk/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)'
           check web '^(locales/|web/|sdk/(dev/|host/|package\.json$)|artifacts/|packages/|package(-lock)?\.json$|website/src/images/logo/mono\.svg$|infra/(nginx\.conf|entrypoint\.sh)$|Dockerfile$|docker-bake\.hcl$|\.github/workflows/ci\.yml$)'
           check media '^(media/|\.github/workflows/ci\.yml$)'
-          check desktop '^(desktop/|web/public/fonts/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
+          check desktop '^(desktop/|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
           check chat_api '^(desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
@@ -132,6 +143,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
