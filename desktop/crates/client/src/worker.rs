@@ -750,6 +750,10 @@ impl Chat<'_> {
                             self.out.emit(Event::Chat(id.clone(), ResultView::Posting)).await;
                             Some(Command::Chat(id, Op::Agenda(chat_ops::agenda::Request::Queue(post))))
                         }
+                        Ok(Finished::Memo(clip))=>{
+                            self.out.emit(Event::Chat(id,ResultView::Memo(clip))).await;
+                            continue;
+                        }
                         Ok(Finished::Saved(path)) => {
                             self.out.emit(Event::Chat(id, ResultView::Saved(path))).await;
                             continue;
@@ -899,7 +903,9 @@ impl Chat<'_> {
                     let result = if self.authorized && id == self.channel() {
                         if matches!(
                             op,
-                            Op::Upload(..)
+                            Op::Voice(..)
+                                | Op::Listen(..)
+                                | Op::Upload(..)
                                 | Op::Download(..)
                                 | Op::Agenda(chat_ops::agenda::Request::Upload(..))
                         ) {

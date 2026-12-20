@@ -6,6 +6,7 @@ mod video;
 pub use devices::DeviceKind;
 pub use video::Source;
 mod audio;
+pub use audio::memo;
 mod directory;
 mod peer;
 pub(crate) mod sframe;

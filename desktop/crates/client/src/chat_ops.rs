@@ -7,6 +7,7 @@ pub mod appearance;
 pub mod moderation;
 pub mod security;
 pub mod servers;
+use crate::voice::memo::Clip;
 use crate::{
     INVALID, Message, NETWORK, ResultWire,
     http::{Api, checked, read, valid_id},
@@ -52,6 +53,8 @@ pub enum Op {
         nonce: String,
     },
     Upload(Vec<PathBuf>, String, String),
+    Voice(Clip, String),
+    Listen(String, String),
     CancelTransfer,
     RetryUpload(Box<UploadedPost>),
     Download(String, String),
@@ -81,6 +84,7 @@ pub enum ResultView {
     Threads(Vec<Thread>),
     Emoji(String, Vec<String>),
     Saved(PathBuf),
+    Memo(Clip),
     Posting,
     Cancelled,
     UploadPending(Box<UploadedPost>, &'static str),
@@ -144,6 +148,7 @@ pub(crate) enum Finished {
     Uploaded(Box<UploadedPost>),
     Scheduled(Box<agenda::Prepared>),
     Saved(PathBuf),
+    Memo(Clip),
 }
 pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
@@ -175,6 +180,63 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                     nonce,
                     attachments,
                 })))
+            }))
+        }
+        Op::Voice(clip, nonce) => {
+            if !valid_id(&nonce) {
+                return Err(INVALID);
+            }
+            Ok(Box::pin(async move {
+                let bytes = clip.upload()?;
+                let size = bytes.len() as u64;
+                let part = Part::bytes(bytes)
+                    .file_name("voice.ogg")
+                    .mime_str("audio/ogg")
+                    .map_err(|_| INVALID)?;
+                let form = Form::new()
+                    .part("file", part)
+                    .text("voiceMessage", "true")
+                    .text("durationSeconds", clip.seconds().to_string());
+                let req = api
+                    .client
+                    .post(format!("{}/api/uploads/images", api.origin))
+                    .multipart(form)
+                    .timeout(TRANSFER_TIMEOUT);
+                let file: Attachment = read(api.session(req)).await?;
+                if !valid_id(&file.id)
+                    || file.size != size
+                    || !file.is_voice_message
+                    || file.content_type != "audio/ogg"
+                {
+                    return Err(INVALID);
+                }
+                Ok(Finished::Uploaded(Box::new(UploadedPost {
+                    scope,
+                    content: String::new(),
+                    nonce,
+                    attachments: vec![file.id],
+                })))
+            }))
+        }
+        Op::Listen(message, id) => {
+            if !valid_id(&message) || !valid_id(&id) {
+                return Err(INVALID);
+            }
+            let file = cache
+                .get(&message)
+                .and_then(|m| {
+                    m.attachments
+                        .iter()
+                        .find(|f| f.id == id && f.is_voice_message)
+                })
+                .cloned()
+                .ok_or(INVALID)?;
+            if file.size > 16 * 1024 * 1024 {
+                return Err(FILE_ERROR);
+            }
+            Ok(Box::pin(async move {
+                let bytes = read_asset(&api, &file).await?;
+                Clip::received(bytes).map(Finished::Memo)
             }))
         }
         Op::Download(message, id) => {
@@ -426,7 +488,9 @@ pub(crate) async fn run(
                 .collect();
             json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
         }
-        Op::Upload(..) | Op::Download(..) | Op::CancelTransfer => return Err(INVALID),
+        Op::Voice(..) | Op::Listen(..) | Op::Upload(..) | Op::Download(..) | Op::CancelTransfer => {
+            return Err(INVALID);
+        }
         Op::RetryUpload(post) => {
             return post.submit(api, cache).await;
         }
@@ -538,6 +602,10 @@ pub(crate) async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
 }
 
 pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
+    let bytes = read_asset(api, file).await?;
+    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w Downloads.")
+}
+async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
     if !valid_id(&file.id) || file.size > LIMIT {
         return Err(FILE_ERROR);
     }
@@ -557,7 +625,7 @@ pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> Result
     if bytes.len() as u64 != file.size {
         return Err(INVALID);
     }
-    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w Downloads.")
+    Ok(bytes)
 }
 
 pub(crate) fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Result<PathBuf> {
@@ -616,6 +684,7 @@ mod tests {
     fn downloaded_names_are_confined_unique_and_non_executable() {
         let dir = std::env::temp_dir().join(crate::new_message_id());
         let file = Attachment {
+            is_voice_message: false,
             id: "file".into(),
             name: "../../../evil.sh".into(),
             content_type: "text/html".into(),

@@ -1,0 +1,371 @@
+//! Voice messages have independent local queues and no connection to the SFU.
+//! Only a completed clip can be passed to the upload operation.
+use super::*;
+use crate::voice::Controller;
+use ogg::{
+    PacketReader,
+    PacketWriteEndInfo::{EndPage, EndStream, NormalPacket},
+    PacketWriter,
+};
+use std::{
+    io::Cursor,
+    sync::atomic::AtomicU32,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const INVALID: &str = "Nie można odtworzyć nagrania.";
+const SHORT: &str = "Nagranie jest za krótkie.";
+const LIMIT: u32 = 600 * 50;
+const BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Clip {
+    bytes: Arc<Vec<u8>>,
+    frames: u32,
+}
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clip")
+            .field("frames", &self.frames)
+            .finish_non_exhaustive()
+    }
+}
+impl Clip {
+    pub fn seconds(&self) -> f64 {
+        self.frames as f64 / 50.
+    }
+    pub(crate) fn upload(&self) -> ResultWire<Vec<u8>> {
+        if self.frames == 0 || self.frames > LIMIT || self.bytes.len() > BYTES {
+            return Err(INVALID);
+        }
+        Ok(self.bytes.as_ref().clone())
+    }
+    pub(crate) fn received(bytes: Vec<u8>) -> ResultWire<Self> {
+        if bytes.len() > BYTES || !bytes.starts_with(b"OggS") {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            bytes: Arc::new(bytes),
+            frames: 0,
+        })
+    }
+}
+struct Recorder {
+    codec: opus::Encoder,
+    writer: PacketWriter<'static, Vec<u8>>,
+    frames: u32,
+    skip: u16,
+}
+impl Recorder {
+    fn new() -> ResultWire<Self> {
+        let mut codec = opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
+            .map_err(|_| DEVICE)?;
+        codec
+            .set_bitrate(opus::Bitrate::Bits(48000))
+            .map_err(|_| DEVICE)?;
+        let skip = codec.get_lookahead().map_err(|_| DEVICE)? as u16;
+        let mut head = b"OpusHead\x01\x01".to_vec();
+        head.extend(skip.to_le_bytes());
+        head.extend(48000u32.to_le_bytes());
+        head.extend([0; 3]);
+        let mut writer = PacketWriter::new(Vec::new());
+        writer
+            .write_packet(head, 1, EndPage, 0)
+            .map_err(|_| DEVICE)?;
+        writer
+            .write_packet(
+                b"OpusTags\x08\0\0\0Stellarr\0\0\0\0".to_vec(),
+                1,
+                EndPage,
+                0,
+            )
+            .map_err(|_| DEVICE)?;
+        Ok(Self {
+            codec,
+            writer,
+            frames: 0,
+            skip,
+        })
+    }
+    fn push(&mut self, frame: &[f32; N]) -> ResultWire<()> {
+        if self.frames >= LIMIT || self.writer.inner().len() > BYTES {
+            return Err(DEVICE);
+        }
+        let packet = self
+            .codec
+            .encode_vec_float(frame, 1275)
+            .map_err(|_| DEVICE)?;
+        self.frames += 1;
+        let end = if self.frames.is_multiple_of(50) {
+            EndPage
+        } else {
+            NormalPacket
+        };
+        self.writer
+            .write_packet(packet, 1, end, u64::from(self.frames) * N as u64)
+            .map_err(|_| DEVICE)
+    }
+    fn finish(mut self) -> ResultWire<Clip> {
+        if self.frames < 5 {
+            return Err(SHORT);
+        }
+        let flush = self
+            .codec
+            .encode_vec_float(&[0.; N], 1275)
+            .map_err(|_| DEVICE)?;
+        self.writer
+            .write_packet(
+                flush,
+                1,
+                EndStream,
+                u64::from(self.frames) * N as u64 + u64::from(self.skip),
+            )
+            .map_err(|_| DEVICE)?;
+        Ok(Clip {
+            bytes: Arc::new(self.writer.into_inner()),
+            frames: self.frames,
+        })
+    }
+}
+
+pub struct Recording {
+    cancel: Flag,
+    finish: Flag,
+    frames: Arc<AtomicU32>,
+    job: Option<JoinHandle<ResultWire<Clip>>>,
+}
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+impl Recording {
+    pub fn stop(&self) {
+        self.finish.store(true, Ordering::Release);
+    }
+    pub fn elapsed(&self) -> u32 {
+        self.frames.load(Ordering::Acquire) / 50
+    }
+    pub fn poll(&mut self) -> Option<ResultWire<Clip>> {
+        if !self.job.as_ref()?.is_finished() {
+            return None;
+        }
+        Some(self.job.take()?.join().unwrap_or(Err(DEVICE)))
+    }
+}
+impl Controller {
+    pub fn record(&self) -> ResultWire<Recording> {
+        if self.current.is_some() || self.tx.is_closed() {
+            return Err(DEVICE);
+        }
+        let cancel = Flag::default();
+        let finish = Flag::default();
+        let frames = Arc::new(AtomicU32::new(0));
+        let aborted = cancel.clone();
+        let stop = finish.clone();
+        let count = frames.clone();
+        let routes = self.routes.clone();
+        let job = thread::Builder::new()
+            .name("voice-message".into())
+            .spawn(move || {
+                let samples = queue();
+                let failed = Flag::default();
+                let mut writer = Recorder::new()?;
+                let mut processor = processing::Capture::new(routes.tuning, true);
+                if aborted.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
+                    return Err(SHORT);
+                }
+                let stream = start(
+                    routes.selected[0].as_deref(),
+                    true,
+                    samples.clone(),
+                    failed.clone(),
+                )?;
+                let started = Instant::now();
+                let mut last = Instant::now();
+                while !stop.load(Ordering::Acquire)
+                    && writer.frames < LIMIT
+                    && started.elapsed() < Duration::from_secs(600)
+                {
+                    if aborted.load(Ordering::Acquire)
+                        || failed.load(Ordering::Acquire)
+                        || last.elapsed() > Duration::from_secs(3)
+                    {
+                        return Err(DEVICE);
+                    }
+                    let mut q = samples.lock().unwrap();
+                    if q.len() < N {
+                        drop(q);
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    let mut frame = [0.; N];
+                    for (s, x) in frame.iter_mut().zip(q.drain(..N)) {
+                        *s = x;
+                    }
+                    drop(q);
+                    if !processor.process(&mut frame) {
+                        return Err(DEVICE);
+                    }
+                    writer.push(&frame)?;
+                    last = Instant::now();
+                    count.store(writer.frames, Ordering::Release);
+                }
+                drop(stream);
+                writer.finish()
+            })
+            .map_err(|_| DEVICE)?;
+        Ok(Recording {
+            cancel,
+            finish,
+            frames,
+            job: Some(job),
+        })
+    }
+}
+fn decode(bytes: &[u8], mut feed: impl FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()> {
+    let mut reader = PacketReader::new(Cursor::new(bytes));
+    let mut next = || reader.read_packet().map_err(|_| INVALID)?.ok_or(INVALID);
+    let head = next()?;
+    if head.data.len() != 19
+        || !head.data.starts_with(b"OpusHead\x01")
+        || !matches!(head.data[9], 1 | 2)
+        || head.data[18] != 0
+    {
+        return Err(INVALID);
+    }
+    let start = u16::from_le_bytes([head.data[10], head.data[11]]) as usize;
+    let tags = next()?;
+    if !tags.data.starts_with(b"OpusTags") || tags.stream_serial() != head.stream_serial() {
+        return Err(INVALID);
+    }
+    let mut codec = opus::Decoder::new(48000, opus::Channels::Mono).map_err(|_| DEVICE)?;
+    let mut sample = 0;
+    let mut frame = [0.; 5760];
+    loop {
+        let p = next()?;
+        if p.stream_serial() != head.stream_serial() || p.data.is_empty() || p.data.len() > 8192 {
+            return Err(INVALID);
+        }
+        let n = codec
+            .decode_float(&p.data, &mut frame, false)
+            .map_err(|_| INVALID)?;
+        let end = if p.last_in_stream() {
+            usize::try_from(p.absgp_page()).map_err(|_| INVALID)?
+        } else {
+            sample + n
+        };
+        if end < sample || end > sample + n || end > start + LIMIT as usize * N {
+            return Err(INVALID);
+        }
+        if end > start {
+            feed(&frame[start.saturating_sub(sample)..end - sample])?
+        }
+        sample = end;
+        if p.last_in_stream() {
+            return if sample > start { Ok(()) } else { Err(INVALID) };
+        }
+    }
+}
+pub struct Playback {
+    stop: Flag,
+    job: Option<JoinHandle<ResultWire<()>>>,
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release)
+    }
+}
+impl Playback {
+    pub fn poll(&mut self) -> Option<ResultWire<()>> {
+        if !self.job.as_ref()?.is_finished() {
+            return None;
+        }
+        Some(self.job.take()?.join().unwrap_or(Err(DEVICE)))
+    }
+}
+impl Controller {
+    pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
+        if self.current.is_some() || self.tx.is_closed() {
+            return Err(DEVICE);
+        }
+        let routes = self.routes.clone();
+        let stop = Flag::default();
+        let cancel = stop.clone();
+        let job = thread::Builder::new()
+            .name("voice-playback".into())
+            .spawn(move || {
+                let failed = Flag::default();
+                let samples = queue();
+                let mut stream = None;
+                let wait = |limit| {
+                    let now = Instant::now();
+                    loop {
+                        if failed.load(Ordering::Acquire)
+                            || cancel.load(Ordering::Acquire)
+                            || now.elapsed() > Duration::from_secs(3)
+                        {
+                            return Err(DEVICE);
+                        }
+                        if samples.lock().unwrap().len() <= limit {
+                            return Ok(());
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                };
+                let gain = routes.tuning.output_volume as f32 / 100.;
+                decode(&clip.bytes, |pcm| {
+                    for block in pcm.chunks(N) {
+                        wait(N * 4)?;
+                        if stream.is_none() {
+                            stream = Some(start(
+                                routes.selected[1].as_deref(),
+                                false,
+                                samples.clone(),
+                                failed.clone(),
+                            )?);
+                        }
+                        samples
+                            .lock()
+                            .unwrap()
+                            .extend(block.iter().map(|x| (x * gain).clamp(-1., 1.)));
+                    }
+                    Ok(())
+                })?;
+                wait(0)?;
+                thread::sleep(Duration::from_millis(60));
+                Ok(())
+            })
+            .map_err(|_| DEVICE)?;
+        Ok(Playback {
+            stop,
+            job: Some(job),
+        })
+    }
+}
+#[test]
+fn silent_memo_trims_encoder_delay_and_matches_duration() {
+    let mut r = Recorder::new().unwrap();
+    assert!(Recorder::new().unwrap().finish().is_err());
+    for _ in 0..55 {
+        r.push(&[0.; N]).unwrap();
+    }
+    let clip = r.finish().unwrap();
+    assert_eq!(clip.seconds(), 1.1);
+    let mut count = 0;
+    decode(&clip.upload().unwrap(), |pcm| {
+        assert!(pcm.iter().all(|x| x.abs() < 0.01));
+        count += pcm.len();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(count, N * 55);
+    assert!(
+        Clip::received(clip.upload().unwrap())
+            .unwrap()
+            .upload()
+            .is_err()
+    );
+    assert!(decode(&clip.bytes[..80], |_| Ok(())).is_err());
+}

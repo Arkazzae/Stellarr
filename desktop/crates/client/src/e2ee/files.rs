@@ -154,6 +154,7 @@ impl Vault {
                     return Err(INVALID);
                 }
                 let meta = Attachment {
+                    is_voice_message: false,
                     id: file.id.clone(),
                     name: file.name.clone(),
                     size: file.size,

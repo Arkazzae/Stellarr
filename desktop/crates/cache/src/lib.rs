@@ -39,6 +39,8 @@ pub struct Attachment {
     pub name: String,
     pub size: u64,
     pub content_type: String,
+    #[serde(default)]
+    pub is_voice_message: bool,
     pub preview_url: Option<String>,
 }
 

@@ -1,5 +1,6 @@
-//! CPAL streams run only for an active, negotiated channel. Audio callbacks
+//! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+pub mod memo;
 pub(super) mod probe;
 mod processing;
 mod share;
