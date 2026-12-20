@@ -316,6 +316,35 @@ async fn exercise(encrypted: bool) {
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
     }
     if !encrypted {
+        let photo = server.dir.join("dm.png");
+        image::RgbImage::new(8, 8).save(&photo).unwrap();
+        let send_photo = |peer: String| Op::SendFile {
+            conversation: id.clone(),
+            peer,
+            text: "zdjęcie".into(),
+            key: new_message_id(),
+            path: photo.clone(),
+        };
+        assert!(matches!(
+            submit(send_photo("unexpected".into())).await,
+            View::Error(_)
+        ));
+        let picture = submit(send_photo(request.user.id.clone())).await;
+        let View::Sent(picture) = picture else {
+            panic!("direct attachment failed: {picture:?}")
+        };
+        let file = picture.plain_files().next().unwrap();
+        assert_eq!(file.name, "dm.png");
+        let preview = stellarr_client::social::Message::preview(&file).unwrap();
+        assert!(
+            owner
+                .get(format!("{origin}{preview}"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .is_ok()
+        );
         let View::Prepared(Some(code)) = submit(Op::Prepare).await else {
             panic!("prepare")
         };
@@ -341,6 +370,10 @@ async fn exercise(encrypted: bool) {
         assert!(matches!(
             submit(Op::Enable(id.clone(), false)).await,
             View::Conversation(..)
+        ));
+        assert!(matches!(
+            submit(send_photo(request.user.id.clone())).await,
+            View::Error(_)
         ));
         let signal = Arc::new(Notify::new());
         let notify = signal.clone();

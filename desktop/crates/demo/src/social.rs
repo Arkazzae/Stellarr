@@ -56,6 +56,7 @@ enum Button {
     Renew,
     Back,
     Call,
+    Browse,
     Rotate,
     Confirm,
     Refresh,
@@ -186,12 +187,14 @@ impl Panel {
                     for (name, _) in message.downloads() {
                         rows.push((format!("Pobierz   ·   {name}"), MINT, None))
                     }
-                } else if !message.attachments.is_empty() {
-                    rows.push((
-                        format!("Załączniki · {}", message.attachments.len()),
-                        BODY,
-                        None,
-                    ))
+                } else if message.encrypted.is_none() {
+                    for file in message.plain_files() {
+                        if let Some(path) = Message::preview(&file) {
+                            rows.push((path, SOFT, None));
+                            rows.extend((0..4).map(|_| (String::new(), DIM, None)));
+                        }
+                        rows.push((format!("Pobierz   ·   {}", file.name), MINT, None))
+                    }
                 }
                 rows.push((String::new(), DIM, None));
             }
@@ -552,49 +555,62 @@ impl ChatScene {
         if p.current().is_some_and(Conversation::plain) && !p.history {
             controls.push((
                 Button::History,
-                Rect::new(x + 168, 56, width.saturating_sub(254).clamp(34, 78), 28),
-                if width < 330 { "Hist." } else { "Historia" },
+                Rect::new(x + 168, 56, width.saturating_sub(209).clamp(76, 100), 28),
+                "Historia",
             ));
         }
         if let Some(c) = p.current().filter(|c| !c.plain() && !p.history) {
             let text = match &c.encryption {
                 None => "Bez E2EE?",
                 Some(e) if e.state == "requested" => "Odmów",
-                _ => "Wyłącz",
+                _ => "Wyłącz E2EE",
             };
             controls.push((
                 Button::Disable,
-                Rect::new(x + 168, 56, width.saturating_sub(254).clamp(34, 78), 28),
-                if width < 330 { "Wył." } else { text },
+                Rect::new(x + 168, 56, width.saturating_sub(209).clamp(76, 100), 28),
+                text,
             ));
         }
         if p.editable() {
+            if !p.code() {
+                controls.push((
+                    Button::Browse,
+                    Rect::new(x, bottom + 15, 38, 42),
+                    if p.file.is_some() { "x" } else { "paperclip" },
+                ))
+            }
             controls.push((
                 Button::Input,
-                Rect::new(x, bottom + 15, width.saturating_sub(92), 42),
+                if p.code() {
+                    Rect::new(x, bottom + 15, width.saturating_sub(92), 42)
+                } else {
+                    Rect::new(x + 42, bottom + 15, width.saturating_sub(88), 42)
+                },
                 "",
             ));
             controls.push((
                 Button::Submit,
-                Rect::new(end - 82, bottom + 15, 82, 42),
                 if p.code() {
-                    "Odblokuj"
-                } else if p.conversation.is_some() {
-                    "Wyślij"
+                    Rect::new(end - 82, bottom + 15, 82, 42)
                 } else {
-                    "Zaproś"
+                    Rect::new(end - 42, bottom + 15, 42, 42)
                 },
+                if p.code() { "Odblokuj" } else { "send" },
             ));
         }
         if let Some((id, page)) = &p.conversation {
-            if p.unlocked || p.history {
+            {
                 let lines = p.lines(width);
                 let top = 95 + (bottom - 117).max(1) - 22 * lines.len() as i32 + p.scroll;
-                for ((i, _), (_, op)) in lines
+                for ((i, _), op) in lines
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, color, _))| *color == MINT)
-                    .zip(page.messages.iter().flat_map(Message::downloads))
+                    .zip(page.messages.iter().flat_map(|m| {
+                        m.downloads()
+                            .map(|(_, op)| op)
+                            .chain(m.plain_files().map(|file| Op::SaveFile(Box::new(file))))
+                    }))
                 {
                     let y = top + i as i32 * 22;
                     if y >= 95 && y + 22 <= bottom - 22 {
@@ -609,8 +625,8 @@ impl ChatScene {
             if let Some(cursor) = &page.next_cursor {
                 controls.push((
                     Button::Run(Op::Read(id.clone(), Some(cursor.clone()))),
-                    Rect::new(end - 82, 56, 82, 28),
-                    "Starsze",
+                    Rect::new(end - 36, 56, 36, 28),
+                    "history",
                 ))
             }
         }
@@ -669,7 +685,18 @@ impl ChatScene {
                 p.hover = None;
                 return;
             }
-            Event::Drop(path) if p.unlocked && !p.pending && p.security.is_none() => {
+            Event::Drop(path)
+                if !p.pending
+                    && p.security.is_none()
+                    && p.current().is_some_and(|c| p.can_call(c))
+                    && !p.home.drawer
+                    && !p.home.find
+                    && p.home.profile.is_none() =>
+            {
+                if p.file.is_some() {
+                    p.notice = "Jeden plik na wiadomość · Esc usuwa";
+                    return;
+                }
                 p.notice = "";
                 p.file = Some(path);
                 p.retry = None;
@@ -807,6 +834,16 @@ impl ChatScene {
                 }
                 None => return,
             },
+            Button::Browse if p.current().is_some_and(|c| p.can_call(c)) => {
+                if p.file.is_some() {
+                    p.file = None;
+                    p.retry = None;
+                    p.notice = "";
+                } else {
+                    self.action = Some(Action::Browse)
+                }
+                return;
+            }
             Button::Call => {
                 if let Some(c) = p.current().filter(|c| p.can_call(c))
                     && let Some(v) = &mut self.voice
@@ -897,6 +934,14 @@ impl ChatScene {
                                 text,
                                 key,
                             }
+                        } else if let Some(path) = p.file.clone() {
+                            Op::SendFile {
+                                conversation,
+                                peer,
+                                text,
+                                key,
+                                path,
+                            }
                         } else {
                             Op::Send {
                                 conversation,
@@ -935,7 +980,16 @@ impl ChatScene {
             s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
         }
         let title = p.current().map_or("Znajomi", |c| &c.peer.display_name);
-        label(s, x + 78, 20, end - 81, title, 17, INK);
+        let narrow = p.current().is_some() && p.security.is_none() && w < 470;
+        label(
+            s,
+            x + 78,
+            if narrow { 7 } else { 20 },
+            end - 81,
+            title,
+            if narrow { 15 } else { 17 },
+            INK,
+        );
         let caption = match p.current() {
             Some(c) if c.plain() => "Rozmowa bez E2EE",
             Some(c)
@@ -951,6 +1005,25 @@ impl ChatScene {
             None => "Wiadomości i zaproszenia",
         };
         let color = if p.unlocked { MINT } else { LILAC };
+        if narrow {
+            label(
+                s,
+                x + 78,
+                28,
+                end - 79,
+                if p.history {
+                    "Historia E2EE"
+                } else if p.code() {
+                    "E2EE · blokada"
+                } else if p.current().is_some_and(Conversation::plain) {
+                    "Bez E2EE"
+                } else {
+                    caption
+                },
+                12,
+                color,
+            );
+        }
         let offset = if p.current().is_some_and(|c| p.can_call(c)) {
             168
         } else if p.current().is_some() {
@@ -959,7 +1032,7 @@ impl ChatScene {
             0
         };
         let offset = if p.current().is_some() && !p.history {
-            252
+            274
         } else {
             offset
         };
@@ -1053,6 +1126,16 @@ impl ChatScene {
                 let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (text, color, user)) in lines.iter().enumerate() {
                     let y = top + i as i32 * 22;
+                    if *color == SOFT {
+                        if y + 108 > 95 && y < bottom - 22 {
+                            let rect = Rect::new(x + 48, y + 2, 104, 104);
+                            if !self.draw_image(s, text, rect, false) {
+                                s.rounded(rect, 9, FIELD);
+                                stellarr_ui::icons::draw(s, "image", x + 88, y + 42, 24, DIM)
+                            }
+                        }
+                        continue;
+                    }
                     if y + 38 > 95 && y < bottom - 22 {
                         if let Some(user) = user {
                             view::avatar(self, s, x, y + 2, 36, user, None)
@@ -1073,7 +1156,7 @@ impl ChatScene {
                 }
             }
         });
-        if !p.editable() && p.security.is_none() {
+        if !p.editable() && !p.history && p.security.is_none() {
             label(
                 s,
                 x,
@@ -1105,6 +1188,12 @@ impl ChatScene {
                 file
             } else if p.rotate && p.notice.is_empty() {
                 "Nowy klucz rozmowy · wpisz kod odzyskiwania"
+            } else if p.security.is_none()
+                && p.notice.is_empty()
+                && !p.history
+                && p.current().is_some_and(Conversation::plain)
+            {
+                "Bez E2EE · serwer odczyta treść i pliki"
             } else if p.unlocked && p.notice.is_empty() && p.security.is_none() {
                 "Upuść plik, aby dodać zaszyfrowany załącznik."
             } else if p.code() && p.notice.is_empty() {
@@ -1121,7 +1210,7 @@ impl ChatScene {
             }
             let hovered =
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
-            if matches!(button, Button::Run(Op::Download(..))) {
+            if matches!(button, Button::Run(Op::Download(..) | Op::SaveFile(_))) {
                 if hovered {
                     s.border(r, 4, 1, MINT)
                 }
@@ -1138,6 +1227,17 @@ impl ChatScene {
                     ROOM
                 },
             );
+            if matches!(text, "paperclip" | "x" | "send" | "history" | "Zadzwoń") {
+                stellarr_ui::icons::draw(
+                    s,
+                    if text == "Zadzwoń" { "phone" } else { text },
+                    r.x + (r.width as i32 - 18) / 2,
+                    r.y + (r.height as i32 - 18) / 2,
+                    18,
+                    if text == "send" { ON_BRAND } else { LILAC },
+                );
+                continue;
+            }
             if button == Button::Input {
                 s.border(r, 9, 1, BRAND);
                 let field = &p.field;
@@ -1150,7 +1250,7 @@ impl ChatScene {
                     (field.body.clone(), field.caret)
                 };
                 let offset = width(&value[..at], 15) as i32;
-                let start = x + 9 - (offset + 22 - r.width as i32).max(0);
+                let start = r.x + 9 - (offset + 22 - r.width as i32).max(0);
                 s.with_clip(r, |s| {
                     if field.body.is_empty() {
                         label(
@@ -1607,6 +1707,7 @@ mod tests {
             list.friends.push(Friend { user: u });
         }
         list.conversations.remove(1);
+        list.conversations[0].peer = list.friends[0].user.clone();
         list.requests.push(Request {
             id: "pending".into(),
             direction: "incoming".into(),

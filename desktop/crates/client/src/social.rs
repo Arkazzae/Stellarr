@@ -108,6 +108,14 @@ impl std::fmt::Debug for Secret {
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
     CancelTransfer,
+    SendFile {
+        conversation: String,
+        peer: String,
+        text: String,
+        key: String,
+        path: std::path::PathBuf,
+    },
+    SaveFile(Box<stellarr_cache::Attachment>),
     Download(String, String, Value, String),
     Decline(String),
     Prepare,
@@ -196,25 +204,75 @@ impl Op {
     pub fn is_transfer(&self) -> bool {
         matches!(
             self,
-            Self::Download(..) | Self::Sealed { file: Some(_), .. }
+            Self::Download(..)
+                | Self::SendFile { .. }
+                | Self::SaveFile(_)
+                | Self::Sealed { file: Some(_), .. }
         )
     }
 }
 
-pub(crate) struct Submission {
-    conversation: String,
-    text: String,
-    key: String,
-    sealed: (Value, Vec<String>),
+pub(crate) enum Submission {
+    Plain {
+        conversation: String,
+        peer: String,
+        text: String,
+        key: String,
+        ids: Vec<String>,
+    },
+    Encrypted {
+        conversation: String,
+        text: String,
+        key: String,
+        sealed: (Value, Vec<String>),
+    },
 }
 impl Submission {
     pub async fn send(self, api: &Api, vault: &crate::e2ee::Vault, me: &str) -> ResultWire<View> {
-        let Self {
-            conversation,
-            text,
-            key,
-            sealed: (encrypted, ids),
-        } = self;
+        let (conversation, text, key, encrypted, ids) = match self {
+            Self::Plain {
+                conversation,
+                peer,
+                text,
+                key,
+                ids,
+            } => {
+                // Revalidate immediately before submitting a plaintext body. Never
+                // retry an encrypted or unknown conversation as a plain message.
+                let list = state(api).await?;
+                if !vault.plain(&conversation)
+                    || !list
+                        .conversations
+                        .iter()
+                        .any(|c| c.id == conversation && c.peer.id == peer && c.plain())
+                {
+                    return Err("Zmieniły się zabezpieczenia rozmowy. Odśwież widok.");
+                }
+                let request = api
+                    .client
+                    .post(format!(
+                        "{}/api/social/conversations/{}/messages",
+                        api.origin,
+                        identifier(&conversation)?
+                    ))
+                    .json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}));
+                let message: Message = read(api.session(request)).await?;
+                if message.channel_id != conversation
+                    || message.id != key
+                    || message.author.id != me
+                    || message.encrypted.is_some()
+                {
+                    return Err(INVALID);
+                }
+                return Ok(View::Sent(message));
+            }
+            Self::Encrypted {
+                conversation,
+                text,
+                key,
+                sealed: (encrypted, ids),
+            } => (conversation, text, key, encrypted, ids),
+        };
         let request = api
             .client
             .post(format!(
@@ -245,6 +303,34 @@ pub(crate) fn transfer(
     vault: &crate::e2ee::Vault,
 ) -> ResultWire<Transfer> {
     match op {
+        Op::SaveFile(file) => Ok(Box::pin(vault.guarded(async move {
+            let dir = std::env::home_dir().ok_or(INVALID)?.join("Downloads");
+            crate::chat_ops::download(&api, &file, &dir).await?;
+            Ok(None)
+        }))),
+        Op::SendFile {
+            conversation,
+            peer,
+            text,
+            key,
+            path,
+        } => {
+            if !vault.plain(&conversation) {
+                return Err(INVALID);
+            }
+            Ok(Box::pin(vault.guarded(async move {
+                // Check before transferring any bytes, then again before posting.
+                plain_call(&api, &conversation, &peer).await?;
+                let file = crate::chat_ops::upload(&api, &path).await?;
+                Ok(Some(Submission::Plain {
+                    conversation,
+                    peer,
+                    text,
+                    key,
+                    ids: vec![file.id],
+                }))
+            })))
+        }
         Op::Download(id, author, data, file) => {
             let download = vault.download(api, &id, &author, &data, &file)?;
             Ok(Box::pin(vault.guarded(async move {
@@ -264,7 +350,7 @@ pub(crate) fn transfer(
                 let sealed = sender
                     .seal(&api, &conversation, &peer, &text, Some(file))
                     .await?;
-                Ok(Some(Submission {
+                Ok(Some(Submission::Encrypted {
                     conversation,
                     text,
                     key,
@@ -313,7 +399,9 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         _ => Purpose::Active,
     };
     let request = match op {
-        Op::Download(..) | Op::CancelTransfer => return Err(INVALID),
+        Op::Download(..) | Op::SendFile { .. } | Op::SaveFile(_) | Op::CancelTransfer => {
+            return Err(INVALID);
+        }
         Op::Decline(id) => {
             crate::socket::decline(api, identifier(&id)?).await?;
             return Ok(View::Declined(id));
@@ -426,7 +514,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 .sender()?
                 .seal(api, &conversation, &peer, &text, None)
                 .await?;
-            return Submission {
+            return Submission::Encrypted {
                 conversation,
                 text,
                 key,
@@ -502,32 +590,15 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             text,
             key,
         } => {
-            // Revalidate immediately before submitting a plaintext body. Never
-            // retry an encrypted or unknown conversation as a plain message.
-            let list = state(api).await?;
-            if !vault.plain(&conversation)
-                || !list
-                    .conversations
-                    .iter()
-                    .any(|c| c.id == conversation && c.peer.id == peer && c.plain())
-            {
-                return Err("Zmieniły się zabezpieczenia rozmowy. Odśwież widok.");
+            return Submission::Plain {
+                conversation,
+                peer,
+                text,
+                key,
+                ids: vec![],
             }
-            let request = client
-                .post(format!(
-                    "{url}/conversations/{}/messages",
-                    identifier(&conversation)?
-                ))
-                .json(&json!({"content":text,"clientMessageId":key,"attachmentIds":[]}));
-            let message: Message = read(api.session(request)).await?;
-            if message.channel_id != conversation
-                || message.id != key
-                || message.author.id != me
-                || message.encrypted.is_some()
-            {
-                return Err(INVALID);
-            }
-            return Ok(View::Sent(message));
+            .send(api, vault, me)
+            .await;
         }
     };
     checked(api.session(request)).await?;

@@ -138,7 +138,10 @@ impl Panel {
             .profile
             .as_ref()
             .and_then(|id| self.user(id))
-            .or_else(|| self.current().map(|c| &c.peer))
+            .or_else(|| {
+                self.current()
+                    .map(|c| self.user(&c.peer.id).unwrap_or(&c.peer))
+            })
     }
 }
 fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
@@ -172,8 +175,21 @@ impl ChatScene {
     fn floating(&self) -> bool {
         self.profile_width() == 0 && self.social.home.profile.is_some()
     }
+    fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
+        view::avatar(self, s, x, y, size, &u.id, None);
+        let x = x + size as i32 - 12;
+        let y = y + size as i32 - 12;
+        let color = match u.presence.as_str() {
+            "online" => MINT,
+            "idle" => rgb(255, 195, 86),
+            "dnd" => RED,
+            _ => DIM,
+        };
+        s.rounded(Rect::new(x, y, 14, 14), 7, PANEL);
+        s.rounded(Rect::new(x + 2, y + 2, 10, 10), 5, color);
+    }
     fn person_row(&self, s: &mut Surface, r: Rect, u: &User, detail: &str) {
-        view::avatar(self, s, r.x + 6, r.y + 6, 32, &u.id, Some(online(u)));
+        self.social_avatar(s, r.x + 6, r.y + 6, 32, u);
         let right = r.x + r.width as i32 - 5;
         label(s, r.x + 49, r.y + 3, right, &u.display_name, 14, INK);
         label(s, r.x + 49, r.y + 23, right, detail, 12, DIM);
@@ -465,14 +481,15 @@ impl ChatScene {
                         .ringing
                         .get(id)
                         .is_some_and(|(_, caller)| caller.as_ref() == Some(&c.peer.id));
+                    let user = p.user(&c.peer.id).unwrap_or(&c.peer);
                     self.person_row(
                         s,
                         Rect::new(r.x, r.y, r.width - 40, 44),
-                        &c.peer,
+                        user,
                         if ringing {
                             "Dzwoni…"
                         } else if c.plain() {
-                            status(&c.peer)
+                            status(user)
                         } else {
                             "Rozmowa E2EE"
                         },
@@ -575,7 +592,7 @@ impl ChatScene {
             s.fill(Rect::new(x, 0, (right - x) as u32, h), PANEL);
             if let Some(u) = p.selected() {
                 s.fill(Rect::new(x, 0, (right - x) as u32, 85), SOFT);
-                view::avatar(self, s, x + 20, 38, 78, &u.id, Some(online(u)));
+                self.social_avatar(s, x + 20, 38, 78, u);
                 let x = x + 18;
                 label(s, x, 124, right - 12, &u.display_name, 18, INK);
                 label(s, x, 150, right - 12, &format!("@{}", u.username), 13, DIM);
