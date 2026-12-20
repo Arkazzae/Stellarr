@@ -58,6 +58,24 @@ fn layout(r: Rect, n: usize, focus: bool) -> Vec<Rect> {
         .collect()
 }
 
+fn fit(text: &str, size: u32, space: u32) -> String {
+    if width(text, size) <= space {
+        return text.into();
+    }
+    if space < width("…", size) {
+        return String::new();
+    }
+    let mut result = String::new();
+    for c in text.chars() {
+        result.push(c);
+        if width(&result, size) + width("…", size) > space {
+            result.pop();
+            break;
+        }
+    }
+    result.push('…');
+    result
+}
 impl ChatScene {
     pub fn stage_visibility(&mut self, hidden: bool) {
         let obscured = hidden || !self.stage_panel();
@@ -233,6 +251,7 @@ impl ChatScene {
             18,
             MINT,
         );
+        let title = fit(&title, 16, (right - r.x - 44).max(0) as u32);
         label(s, r.x + 40, r.y + 11, right - 4, &title, 16, INK);
         let tiles = v.visible();
         let mut hint = if v.preview_only() {
@@ -304,7 +323,7 @@ impl ChatScene {
                         .width
                         .saturating_sub(12)
                         .min(b.height.saturating_sub(34))
-                        .min(88);
+                        .min(48);
                     if side >= 16 {
                         crate::view::avatar(
                             self,
@@ -348,7 +367,8 @@ impl ChatScene {
                             BODY
                         },
                     );
-                    label(s, b.x + 28, by + 2, b.x + w as i32, name, 12, INK);
+                    let text = fit(name, 12, w.saturating_sub(28));
+                    label(s, b.x + 28, by + 2, b.x + w as i32, &text, 12, INK);
                 }
                 if speaking || hot {
                     s.border(b, 10, 2, if speaking { MINT } else { LILAC });

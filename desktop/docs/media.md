@@ -78,3 +78,13 @@ cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --noca
 ```
 
 These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
+
+### Chromium loopback check
+
+Install the locked Playwright dependency in `media/smoke` with `npm ci`. Point `STELLARR_SMOKE_BROWSER` at a local Chromium executable, or use Playwright's installed headless Chromium. From `desktop`, run:
+
+```sh
+cargo test --locked -p stellarr-client --lib chromium_stage -- --ignored --nocapture
+```
+
+The test connects an isolated headless page and the native peer through the production SFU core. It verifies two rendered Rust videos in Chromium, two distinct decoded browser canvases in Rust, an empty subscription list, resubscription, and the camera continuing after the browser stops its screen. Signalling uses pipes and browser media travels on loopback. This tests WebRTC interoperability independently of login, the app hub, sound devices and encryption. The separate synthetic SFU and revocation tests cover SFrame and the dedicated socket.

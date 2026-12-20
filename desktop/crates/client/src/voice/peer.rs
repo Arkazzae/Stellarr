@@ -754,3 +754,6 @@ mod tests {
         panic!("incomplete exchange, video peers {received:?}");
     }
 }
+
+#[cfg(test)]
+mod browser;
