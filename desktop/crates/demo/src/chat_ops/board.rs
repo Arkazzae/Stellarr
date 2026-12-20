@@ -1,4 +1,5 @@
 use super::*;
+mod pads;
 use stellarr_client::voice::{
     board::{Board, Edit, Request as R, Sound, View},
     keys::{Bindings, Chord, LABELS},
@@ -9,6 +10,7 @@ use stellarr_client::voice::{
 pub(super) struct State {
     preview: Option<Playback>,
     board: Option<Arc<Board>>,
+    pads: pads::Pads,
     next: Option<u64>,
     pending: Option<usize>,
     draft: Option<Bindings>,
@@ -91,15 +93,6 @@ impl ChatScene {
                         .enumerate()
                         .map(|(i, s)| choice(name(s), Step::Room(b.clone(), i))),
                 );
-                let level = v.board_volume();
-                items.push(request(
-                    format!("Ciszej  ·  {level}%"),
-                    R::Volume(level.saturating_sub(10)),
-                ));
-                items.push(request(
-                    format!("Głośniej  ·  {level}%"),
-                    R::Volume((level + 10).min(100)),
-                ));
                 items.push(request(
                     format!("Słyszę wejścia  ·  {}", yes(v.board_arrivals())),
                     R::Audible(!v.board_arrivals()),
@@ -148,9 +141,7 @@ impl ChatScene {
             }
             View::Volume(level) => {
                 v.board_settings(level, v.board_arrivals());
-                if let Some(board) = t.board.board.take() {
-                    self.board_view(View::Board((*board).clone()))
-                }
+                t.board.pads.saved();
             }
             View::Audible(on) => {
                 v.board_settings(v.board_volume(), on);
@@ -288,6 +279,16 @@ impl ChatScene {
     pub(crate) fn board_tick(&mut self, now: u64) -> bool {
         let t = &mut self.tools;
         t.board.next = None;
+        if t.board.board.is_some() {
+            if let Some(voice) = &self.voice {
+                if voice.board_animating() {
+                    t.board.next = Some(now + 40)
+                } else if voice.board_cooldown() > 0 {
+                    t.board.next = Some(now + 250)
+                }
+            }
+            return false;
+        }
         if let Some(p) = &mut t.board.preview {
             if let Some(done) = p.poll() {
                 t.board.preview = None;
@@ -484,6 +485,28 @@ mod tests {
         assert!(v.deaf && v.muted)
     }
     #[test]
+    fn voice_board_grid_search_navigation_and_touch_volume() {
+        let mut s = scene(320, 300);
+        s.board_view(View::Board(sounds()));
+        s.event(Event::Text("dzw".into()), 0);
+        s.event(Event::Key(Key::Down), 1);
+        s.event(Event::Key(Key::Enter), 2);
+        assert!(s.voice.as_ref().unwrap().board_cooldown() > 0);
+        s.event(Event::Key(Key::Escape), 3);
+        assert!(!s.tools.is_open());
+        s.board_view(View::Board(sounds()));
+        s.event(Event::Tab { reverse: false }, 4);
+        s.event(Event::Key(Key::Left), 5);
+        assert!(matches!(s.take_action(),Some(Action::Chat(_,Op::Board(r))) if *r==R::Volume(95)));
+        s.chat_result(0, ResultView::Board(Box::new(View::Volume(95))));
+        assert_eq!(s.voice.as_ref().unwrap().board_volume(), 95);
+        assert!(s.pad_touch(100, 50));
+        s.event(Event::Down, 6);
+        s.event(Event::Leave, 7);
+        s.event(Event::Up, 8);
+        assert!(s.take_action().is_none());
+    }
+    #[test]
     #[ignore = "writes native previews with static board data"]
     fn voice_board_preview() {
         use std::io::Write;
@@ -492,7 +515,35 @@ mod tests {
             let mut s = scene(w, h);
             for n in ["board", "clip", "bindings", "voice-settings"] {
                 match n {
-                    "board" => s.board_view(View::Board(sounds())),
+                    "board" => {
+                        let mut board = sounds();
+                        for (i, (glyph, name)) in [
+                            ("🌧", "Deszcz"),
+                            ("🚪", "Pukanie"),
+                            ("🐸", "Żaba"),
+                            ("💧", "Kropla"),
+                            ("🍂", "Liście"),
+                            ("💨", "Wiatr"),
+                            ("🌊", "Fale"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let mut sound = board.sounds[0].clone();
+                            sound.id = format!("clip-{}", i + 3);
+                            sound.glyph = glyph.into();
+                            sound.name = name.into();
+                            board.sounds.push(sound);
+                        }
+                        s.board_view(View::Board(board));
+                        use std::time::{Duration, Instant};
+                        s.voice.as_mut().unwrap().update(Update::RoomClip(
+                            1,
+                            "clip-1".into(),
+                            Instant::now() - Duration::from_secs(2),
+                            Duration::from_secs(5),
+                        ));
+                    }
                     "clip" => s.choose(3),
                     "bindings" => s.sound_menu(true),
                     _ => {

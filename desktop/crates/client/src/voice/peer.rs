@@ -420,7 +420,12 @@ pub(super) async fn run(
                 }
                 if active{
                     devices.update(muted,deaf)?;
-                    if !deaf {peer.mixer.room_audio(&devices.playback,&mut link.board);}
+                    if !deaf {
+                        peer.mixer.room_audio(&devices.playback,&mut link.board);
+                        for (id,start,len) in link.board.started.drain(..){
+                            if out.events.capacity()>=8{out.emit(Event::Voice(Update::RoomClip(target.generation,id,start,len))).await;}
+                        }
+                    }
                     if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
                         peer.send(media_ms,Instant::now(),data,false)?;
                     }

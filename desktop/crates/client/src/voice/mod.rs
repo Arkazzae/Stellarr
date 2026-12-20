@@ -51,6 +51,7 @@ pub struct Roster {
 }
 #[derive(Debug)]
 pub enum Update {
+    RoomClip(u64, String, Instant, Duration),
     Account(Box<board::Account>),
     BoardError(u64),
     Devices(u64, devices::Choices),
@@ -85,6 +86,7 @@ pub struct Controller {
     opened_mic: bool,
     board: board::Controls,
     board_next: Option<Instant>,
+    playing: Vec<(String, Instant, Duration)>,
     pub save_notice: &'static str,
     choices: Option<devices::Choices>,
     probe: Option<audio::probe::Probe>,
@@ -118,6 +120,8 @@ pub(super) fn controller(
 ) -> (Controller, Receiver) {
     let (mut ui, rx) = fresh_controller(rooms, members);
     ui.load_voice_settings();
+    // Never start at full volume while account preferences are in flight.
+    ui.board.volume = 0;
     (ui, rx)
 }
 fn fresh_controller(
@@ -131,6 +135,7 @@ fn fresh_controller(
             opened_mic: false,
             board: Default::default(),
             board_next: None,
+            playing: Vec::new(),
             tx,
             rooms,
             members,
@@ -293,6 +298,7 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
+        self.playing.clear();
         self.opened_mic = false;
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
@@ -332,6 +338,7 @@ impl Controller {
     pub fn deafen(&mut self) {
         if self.connected {
             self.deaf = !self.deaf;
+            self.playing.clear();
             self.muted = true;
             self.send();
         }
@@ -375,6 +382,16 @@ impl Controller {
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
         match u {
+            Update::RoomClip(g, id, start, len)
+                if g == self.generation && !self.deaf && self.board.volume > 0 =>
+            {
+                self.playing
+                    .retain(|(sound, s, d)| *sound != id && s.elapsed() < *d);
+                if self.playing.len() == 4 {
+                    self.playing.remove(0);
+                }
+                self.playing.push((id, start, len));
+            }
             Update::Account(account) => {
                 self.talk(false);
                 self.keys = account.keys;

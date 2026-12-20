@@ -43,11 +43,25 @@ impl Controller {
         self.board.arrivals
     }
     pub fn board_settings(&mut self, volume: u8, arrivals: bool) {
+        if volume == 0 {
+            self.playing.clear()
+        }
         self.board.volume = volume.min(100);
         self.board.arrivals = arrivals;
         self.send();
     }
+    pub fn board_progress(&self, id: &str) -> Option<f32> {
+        let (_, start, len) = self.playing.iter().find(|(sound, _, _)| sound == id)?;
+        let fraction = start.elapsed().as_secs_f32() / len.as_secs_f32();
+        (fraction < 1.).then_some(fraction)
+    }
+    pub fn board_animating(&self) -> bool {
+        self.playing
+            .iter()
+            .any(|(_, start, len)| start.elapsed() < *len)
+    }
     pub fn board_stop(&mut self) {
+        self.playing.clear();
         self.board_command(Action::Stop)
     }
     fn board_command(&mut self, action: Action) {
@@ -100,6 +114,7 @@ pub(in crate::voice) fn now_ms() -> i64 {
         .as_millis() as i64
 }
 struct Playing {
+    id: Option<String>,
     pcm: Pcm,
     start: Instant,
     arrival: bool,
@@ -107,6 +122,7 @@ struct Playing {
 }
 #[derive(Default)]
 pub(in crate::voice) struct Stage {
+    pub started: Vec<(String, Instant, Duration)>,
     voices: Vec<Playing>,
     jobs: JoinSet<ResultWire<Playing>>,
     seen: VecDeque<String>,
@@ -146,6 +162,7 @@ impl Stage {
                 Action::Preview(pcm) if !deaf && c.volume > 0 => {
                     self.stop();
                     self.voices.push(Playing {
+                        id: None,
                         pcm: pcm.clone(),
                         start: Instant::now(),
                         arrival: false,
@@ -200,6 +217,7 @@ impl Stage {
         let api = api.clone();
         self.jobs.spawn(async move {
             Ok(Playing {
+                id: (!arrival).then(|| sound.id.clone()),
                 pcm: sound.samples(&api).await?,
                 start,
                 offset: 0,
@@ -222,6 +240,10 @@ impl Stage {
             }
             if v.start > now {
                 return true;
+            }
+            if let Some(id) = v.id.take() {
+                self.started
+                    .push((id, v.start, Duration::from_secs_f64(v.pcm.seconds())))
             }
             let len = audio::N.min(v.pcm.0.len() - v.offset);
             for (o, x) in frame.iter_mut().zip(&v.pcm.0[v.offset..v.offset + len]) {
@@ -267,6 +289,7 @@ fn mixer_bench() {
         let start = Instant::now();
         for _ in 0..voices {
             board.voices.push(Playing {
+                id: None,
                 pcm: pcm.clone(),
                 start,
                 arrival: false,

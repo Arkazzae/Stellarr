@@ -825,6 +825,9 @@ impl ChatScene {
         if self.live.is_none() {
             return false;
         }
+        if !self.tools.busy && self.pads_event(e) {
+            return true;
+        }
         if !self.tools.busy && self.board_drop(e) {
             return true;
         }
@@ -958,6 +961,9 @@ impl ChatScene {
         true
     }
     pub(super) fn draw_tools(&self, s: &mut Surface) {
+        if self.draw_pads(s) {
+            return;
+        }
         let t = &self.tools;
         if !t.is_open() {
             return;
