@@ -472,7 +472,7 @@ impl ChatScene {
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.animate_gallery(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
-        self.board_tick() | self.memo_tick() | self.fade.tick(now_ms) || busy
+        self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms) || busy
     }
 }
 

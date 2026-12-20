@@ -116,7 +116,13 @@ impl ChatScene {
         self.images.gallery.is_some()
     }
     pub fn next_frame(&self) -> Option<u64> {
-        self.images.gallery.as_ref()?.next
+        self.images
+            .gallery
+            .as_ref()
+            .and_then(|g| g.next)
+            .into_iter()
+            .chain(self.board_frame())
+            .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {
         if let Some(g) = self.images.gallery.as_mut()

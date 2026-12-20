@@ -8,6 +8,8 @@ use stellarr_client::voice::{
 #[derive(Default)]
 pub(super) struct State {
     preview: Option<Playback>,
+    board: Option<Arc<Board>>,
+    next: Option<u64>,
     pending: Option<usize>,
     draft: Option<Bindings>,
     cooldown: u64,
@@ -70,7 +72,7 @@ impl ChatScene {
             View::Board(board) => {
                 let b = Arc::new(board);
                 let mut items = vec![
-                    choice("Zatrzymaj dźwięki u mnie", Step::Stop),
+                    choice("Zatrzymaj u mnie", Step::Stop),
                     request("Mój dźwięk wejścia", R::Arrivals),
                 ];
                 if b.can_manage {
@@ -81,7 +83,7 @@ impl ChatScene {
                 } else if !v.connected || v.direct().is_some() {
                     "Dołącz do kanału głosowego, aby grać dla innych."
                 } else {
-                    "Wybierz dźwięk, aby odsłuchać lub zagrać na kanale."
+                    "Odsłuch lub gra dla kanału."
                 };
                 items.extend(
                     b.sounds
@@ -104,6 +106,7 @@ impl ChatScene {
                 ));
                 items.push(request("Odśwież", R::Load));
                 t.show("Tablica dźwięków", hint, items);
+                t.board.board = Some(b);
             }
             View::Library(l) => {
                 let mut items = vec![
@@ -128,11 +131,7 @@ impl ChatScene {
                     }
                 }
                 items.push(request("Wróć do tablicy", R::Load));
-                t.show(
-                    "Mój dźwięk wejścia",
-                    "Do 5 sekund. Usłyszą go uczestnicy także na innych serwerach.",
-                    items,
-                );
+                t.show("Mój dźwięk wejścia", "Do 5 s · na każdym serwerze.", items);
             }
             View::Preview(pcm) => match v.board_preview(pcm) {
                 Ok(local) => {
@@ -145,15 +144,19 @@ impl ChatScene {
                 v.talk(false);
                 v.keys = keys.clone();
                 t.bindings(keys);
-                t.hint = "Skróty zapisano na koncie.".into()
+                t.hint = "Zapisano na koncie.".into()
             }
             View::Volume(level) => {
                 v.board_settings(level, v.board_arrivals());
-                self.sound_menu(false)
+                if let Some(board) = t.board.board.take() {
+                    self.board_view(View::Board((*board).clone()))
+                }
             }
             View::Audible(on) => {
                 v.board_settings(v.board_volume(), on);
-                self.sound_menu(false)
+                if let Some(board) = t.board.board.take() {
+                    self.board_view(View::Board((*board).clone()))
+                }
             }
         }
     }
@@ -165,13 +168,10 @@ impl ChatScene {
                 let s = &b.sounds[i];
                 let mut items = vec![
                     request("Odsłuchaj tylko u mnie", R::Preview(s.id.clone(), false)),
-                    choice("Zatrzymaj dźwięki u mnie", Step::Stop),
+                    choice("Zatrzymaj u mnie", Step::Stop),
                 ];
                 if b.can_play && v.connected && v.direct().is_none() {
-                    items.push(choice(
-                        "Zagraj dla wszystkich na kanale",
-                        Step::Play(b.clone(), i),
-                    ));
+                    items.push(choice("Zagraj na kanale", Step::Play(b.clone(), i)));
                 }
                 if b.can_manage {
                     items.push(choice(
@@ -261,12 +261,15 @@ impl ChatScene {
             Step::Record(i) => {
                 t.board.pending = Some(i);
                 t.error.clear();
-                t.hint = "Naciśnij skrót · Esc anuluje · Backspace usuwa".into();
+                t.hint = "Skrót · Esc wróć · ⌫ usuń".into();
             }
         }
         None
     }
     pub(super) fn board_drop(&mut self, e: &Event) -> bool {
+        if self.tools.board.pending.is_some() && matches!(e, Event::Text(_) | Event::Preedit(_)) {
+            return true;
+        }
         if self.tools.board.drop
             && let Event::Drop(path) = e
         {
@@ -279,8 +282,12 @@ impl ChatScene {
         }
         false
     }
-    pub(crate) fn board_tick(&mut self) -> bool {
+    pub(crate) fn board_frame(&self) -> Option<u64> {
+        self.tools.board.next
+    }
+    pub(crate) fn board_tick(&mut self, now: u64) -> bool {
         let t = &mut self.tools;
+        t.board.next = None;
         if let Some(p) = &mut t.board.preview {
             if let Some(done) = p.poll() {
                 t.board.preview = None;
@@ -299,6 +306,9 @@ impl ChatScene {
             return false;
         }
         let remaining = self.voice.as_ref().map_or(0, |v| v.board_cooldown());
+        if remaining > 0 {
+            t.board.next = Some(now + 250)
+        }
         if t.board.cooldown != remaining {
             t.board.cooldown = remaining;
             t.hint = if remaining == 0 {
@@ -347,11 +357,7 @@ impl Tools {
             .collect::<Vec<_>>();
         items.push(request("Zapisz skróty na koncie", R::Bindings(b.clone())));
         items.push(choice("Przywróć domyślne", Step::Keys(Bindings::default())));
-        self.show(
-            "Skróty głosowe",
-            "Wybierz czynność i naciśnij skrót. Zmiany wymagają zapisu.",
-            items,
-        );
+        self.show("Skróty głosowe", "Wybierz, przypisz i zapisz.", items);
         self.board.draft = Some(b);
     }
     fn sound_form(&mut self, s: Option<Sound>, path: Option<PathBuf>) {
@@ -394,5 +400,118 @@ impl Tools {
                 ..Default::default()
             })
             .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, board::Rules, fixture};
+    fn scene(w: u32, h: u32) -> ChatScene {
+        let mut s =
+            ChatScene::connected(w, h, "Stellarr".into(), "QA".into(), vec!["Ognisko".into()]);
+        let mut v = fixture();
+        v.select(Some(0));
+        v.update(Update::Connected(1));
+        s.voice = Some(v);
+        s
+    }
+    fn sounds() -> Board {
+        Board {
+            can_play: true,
+            can_manage: true,
+            settings: Rules {
+                everyone_can_play: true,
+                rate_limited: true,
+            },
+            sounds: ["Oklaski", "Dzwonek", "Powitanie"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| Sound {
+                    id: format!("clip-{i}"),
+                    name: name.into(),
+                    glyph: ["👏", "🔔", "👋"][i].into(),
+                    url: "/assets/abc".into(),
+                    duration_seconds: 2.,
+                    trim_start_seconds: 0.,
+                    trim_end_seconds: 1.75,
+                })
+                .collect(),
+        }
+    }
+    #[test]
+    fn voice_board_assignment_and_mute_consent() {
+        let mut s = scene(1100, 680);
+        s.event(Event::Key(Key::VoiceCommand(0)), 0);
+        assert!(s.voice.as_ref().unwrap().muted && s.shell.media_open);
+        s.voice.as_mut().unwrap().mute();
+        s.event(Event::Key(Key::VoiceCommand(0)), 0);
+        assert!(s.voice.as_ref().unwrap().muted);
+        s.event(Event::Key(Key::VoiceCommand(0)), 0);
+        assert!(!s.voice.as_ref().unwrap().muted);
+        s.sound_menu(true);
+        s.choose(2);
+        let mut key = Bindings::default().0[0].clone().unwrap();
+        assert!(s.record_key(&key));
+        assert!(!s.tools.error.is_empty());
+        key.code = "KeyG".into();
+        assert!(s.record_key(&key));
+        assert!(s.voice.as_ref().unwrap().keys.0[2].is_none());
+        s.choose(5);
+        assert!(
+            matches!(s.take_action(),Some(Action::Chat(_,Op::Board(r))) if matches!(*r,R::Bindings(_)))
+        );
+    }
+    #[test]
+    fn voice_board_permission_deaf_and_cooldown() {
+        let mut s = scene(320, 480);
+        s.board_view(View::Board(sounds()));
+        s.choose(3);
+        s.choose(2);
+        assert!(s.voice.as_ref().unwrap().board_cooldown() > 0);
+        s.tick(10);
+        assert!(s.board_frame().is_some());
+        s.choose(2);
+        assert!(!s.tools.error.is_empty());
+        let mut b = sounds();
+        b.can_play = false;
+        b.can_manage = false;
+        s.board_view(View::Board(b));
+        s.choose(2);
+        assert_eq!(s.tools.choices.len(), 4);
+        let v = s.voice.as_mut().unwrap();
+        v.deafen();
+        assert!(v.deaf && v.muted)
+    }
+    #[test]
+    #[ignore = "writes native previews with static board data"]
+    fn voice_board_preview() {
+        use std::io::Write;
+        let dir = PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(320, 560), (1100, 680)] {
+            let mut s = scene(w, h);
+            for n in ["board", "clip", "bindings", "voice-settings"] {
+                match n {
+                    "board" => s.board_view(View::Board(sounds())),
+                    "clip" => s.choose(3),
+                    "bindings" => s.sound_menu(true),
+                    _ => {
+                        s.tools = Tools::default();
+                        s.leave_voice();
+                        s.setting_request(4);
+                    }
+                }
+                let mut surface = Surface::new(w, h);
+                s.draw(&mut surface);
+                let mut file = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("{n}-{w}.ppm"))).unwrap(),
+                );
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                for pixel in surface.pixels().as_chunks::<4>().0 {
+                    file.write_all(&pixel[..3]).unwrap()
+                }
+                file.flush().unwrap();
+            }
+        }
     }
 }
