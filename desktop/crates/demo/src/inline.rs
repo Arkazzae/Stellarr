@@ -2,6 +2,8 @@
 //! the same visible text. Plain rows keep the allocation-free wrapping path.
 use super::*;
 use std::ops::Range;
+use std::sync::Arc;
+use stellarr_client::images::emoji::{Catalog, Icon};
 
 #[derive(Default, Clone, Copy)]
 struct Style {
@@ -12,6 +14,7 @@ struct Style {
     spoiler: Option<usize>,
 }
 struct Run {
+    icon: Option<Arc<Icon>>,
     range: Range<usize>,
     style: Style,
     href: Option<String>,
@@ -34,7 +37,8 @@ pub(super) struct Rich {
     revealed: Vec<bool>,
 }
 
-enum Hit {
+#[derive(PartialEq, Debug)]
+pub(crate) enum Hit {
     Spoiler(usize),
     Link(String),
     Copy(String),
@@ -52,10 +56,48 @@ impl Prose {
         let start = self.text.len();
         self.text.push_str(text);
         self.runs.push(Run {
+            icon: None,
             range: start..self.text.len(),
             style,
             href,
         });
+    }
+    // A single neutral baked em dash reserves one indivisible visual cell.
+    // The run, never the character, identifies an image during painting.
+    fn replace_emoji(&mut self, icons: &Catalog) {
+        if icons.is_empty() || !self.text.contains(':') {
+            return;
+        }
+        let mut shown = Prose::default();
+        for run in &self.runs {
+            let text = &self.text[run.range.clone()];
+            let mut start = 0;
+            if !run.style.code && run.href.is_none() {
+                let mut pos = 0;
+                while let Some(i) = text[pos..].find(':') {
+                    let open = pos + i;
+                    pos = open + 1;
+                    let len = text[pos..]
+                        .bytes()
+                        .take(65)
+                        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                        .count();
+                    if !(2..=64).contains(&len) || text.as_bytes().get(pos + len) != Some(&b':') {
+                        continue;
+                    }
+                    let code = &text[pos..pos + len];
+                    pos += len + 1;
+                    if let Some(icon) = icons.get(code) {
+                        shown.push(&text[start..open], run.style, None);
+                        shown.push("—", run.style, None);
+                        shown.runs.last_mut().unwrap().icon = Some(icon.clone());
+                        start = pos;
+                    }
+                }
+            }
+            shown.push(&text[start..], run.style, run.href.clone());
+        }
+        *self = shown;
     }
     fn parse(&mut self, text: &str, style: Style, depth: u8, spoilers: &mut Vec<bool>) {
         if depth == 8 {
@@ -191,8 +233,16 @@ impl Rich {
         content: &str,
         raw: Option<&stellarr_client::Message>,
         provider: Option<&stellarr_client::gifs::Provider>,
+        emoji: &Catalog,
     ) -> Option<Box<Self>> {
-        let parsed = Self::parse(content);
+        let mut parsed = Self::parse_catalog(content, Some(emoji));
+        if let Some(rich) = &mut parsed {
+            for block in &mut rich.blocks {
+                if let Block::Text(p) = block {
+                    p.replace_emoji(emoji);
+                }
+            }
+        }
         let Some(raw) = raw else { return parsed };
         if raw.embeds.is_empty() && (provider.is_none() || parsed.is_none()) {
             return parsed;
@@ -253,6 +303,9 @@ impl Rich {
                     part = part.trim_start_matches([' ', '\t']);
                 }
                 shown.push(part, run.style, run.href);
+                if let Some(icon) = run.icon {
+                    shown.runs.last_mut().unwrap().icon = Some(icon)
+                }
                 gap = false;
             }
             if gap {
@@ -277,6 +330,9 @@ impl Rich {
         self.blocks.push(Block::Text(p))
     }
     pub(super) fn parse(text: &str) -> Option<Box<Self>> {
+        Self::parse_catalog(text, None)
+    }
+    fn parse_catalog(text: &str, emoji: Option<&Catalog>) -> Option<Box<Self>> {
         // A non-short-circuit reduction lets LLVM inspect a vector of bytes
         // at once. Most rows need none of the delimiter or URL work below.
         let markup = text.bytes().fold(0u8, |flags, b| {
@@ -322,7 +378,8 @@ impl Rich {
             }
         }
         rich.prose(&text[start..]);
-        if matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
+        if !emoji.is_some_and(|e| !e.is_empty() && text.contains(':'))
+            && matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
         {
             return None;
         }
@@ -379,7 +436,9 @@ impl Canvas<'_> {
                                 s.rounded(r, 4, PANEL)
                             }
                             let color = if st.code || link { LILAC } else { INK };
-                            if st.italic {
+                            if let Some(icon) = &run.icon {
+                                images::paint_icon(s, icon, r);
+                            } else if st.italic {
                                 for j in 0..4 {
                                     s.with_clip(Rect::new(x - 2, self.y + j * 6, w + 6, 6), |s| {
                                         draw(s, x + 2 - j, self.y, value, size, color)
@@ -388,7 +447,7 @@ impl Canvas<'_> {
                             } else {
                                 draw(s, x, self.y, value, size, color)
                             }
-                            if st.strong {
+                            if st.strong && run.icon.is_none() {
                                 draw(s, x + 1, self.y, value, size, color)
                             }
                             if st.strike {
@@ -493,6 +552,55 @@ impl Canvas<'_> {
 }
 
 impl Row {
+    pub(crate) fn refresh_emoji(
+        &mut self,
+        provider: Option<&stellarr_client::gifs::Provider>,
+        emoji: &Catalog,
+    ) -> bool {
+        if !self.body.contains(':') {
+            return false;
+        }
+        let mut rich = Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), provider, emoji);
+        if let (Some(next), Some(old)) = (&mut rich, &self.rich) {
+            next.revealed.clone_from(&old.revealed);
+        }
+        self.rich = rich;
+        true
+    }
+    pub(crate) fn keep_revealed(&mut self, old: &Row) {
+        if self.body == old.body
+            && let (Some(next), Some(prev)) = (&mut self.rich, &old.rich)
+        {
+            next.revealed.clone_from(&prev.revealed);
+        }
+    }
+    pub(crate) fn toggle_spoiler(&mut self, n: usize) {
+        if let Some(hidden) = self.rich.as_mut().and_then(|r| r.revealed.get_mut(n)) {
+            *hidden = !*hidden
+        }
+    }
+    pub(crate) fn text_hit(
+        &self,
+        x: i32,
+        y: i32,
+        column: u32,
+        style: Type,
+        pointer: (i32, i32),
+    ) -> Option<Hit> {
+        self.rich.as_ref()?;
+        let mut canvas = Canvas {
+            x,
+            y,
+            column,
+            style,
+            surface: None,
+            pointer: Some(pointer),
+            hit: None,
+        };
+        canvas.layout(self);
+        canvas.hit
+    }
+
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
         if self.rich.is_none() {
             return style.leading * stellarr_ui::text::line_count(&self.body, style.size, column);
@@ -540,22 +648,14 @@ impl ChatScene {
             return false;
         }
         let g = &self.geometry;
-        let mut c = Canvas {
-            x: g.viewport.x + g.padding() + 52,
-            y: self.row_y(i) + row.head() as i32 + 2,
-            column: g.column(),
-            style: self.appearance.style,
-            surface: None,
-            pointer: self.pointer,
-            hit: None,
-        };
-        c.layout(row);
-        match c.hit {
-            Some(Hit::Spoiler(index)) => {
-                if let Some(r) = &mut self.rooms[self.active].messages[i].rich {
-                    r.revealed[index] = !r.revealed[index]
-                }
-            }
+        match row.text_hit(
+            g.viewport.x + g.padding() + 52,
+            self.row_y(i) + row.head() as i32 + 2,
+            g.column(),
+            self.appearance.style,
+            self.pointer.unwrap(),
+        ) {
+            Some(Hit::Spoiler(index)) => self.rooms[self.active].messages[i].toggle_spoiler(index),
             Some(Hit::Copy(source)) => self.action = Some(Action::Copy(source)),
             Some(Hit::Link(url)) => self.confirm_link(url),
             None => return false,

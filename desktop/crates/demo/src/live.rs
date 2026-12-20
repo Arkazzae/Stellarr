@@ -50,6 +50,7 @@ impl Row {
         column: u32,
         style: Type,
         provider: Option<&stellarr_client::gifs::Provider>,
+        emoji: &stellarr_client::images::emoji::Catalog,
     ) -> Option<u32> {
         let meta = self.remote.as_mut()?;
         let rich_changed = match (&meta.raw, msg.raw) {
@@ -94,7 +95,8 @@ impl Row {
             return None;
         }
         if self.body != msg.content || previews_changed {
-            self.rich = inline::Rich::channel(msg.content, msg.raw.map(|m| m.as_ref()), provider);
+            self.rich =
+                inline::Rich::channel(msg.content, msg.raw.map(|m| m.as_ref()), provider, emoji);
             self.body = msg.content.into();
         }
         Some(self.height(column, style))
@@ -104,6 +106,7 @@ impl Row {
     pub(super) fn channel(
         m: Message<'_>,
         provider: Option<&stellarr_client::gifs::Provider>,
+        emoji: &stellarr_client::images::emoji::Catalog,
     ) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
         Self {
@@ -119,7 +122,7 @@ impl Row {
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
-            rich: inline::Rich::channel(m.content, m.raw.map(|m| m.as_ref()), provider),
+            rich: inline::Rich::channel(m.content, m.raw.map(|m| m.as_ref()), provider, emoji),
             body: m.content.into(),
             likes: m.likes,
             liked: m.liked,
@@ -383,6 +386,7 @@ impl ChatScene {
         let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[index];
         let provider = self.gifs.active_provider();
+        let emoji = &self.images.emoji;
         let mut rows = rows.into_iter().fuse();
         let mut i = 0;
         let mut first_mismatch = None;
@@ -395,7 +399,7 @@ impl ChatScene {
                 first_mismatch = Some(m);
                 break;
             }
-            if let Some(height) = row.update(m, column, style, provider) {
+            if let Some(height) = row.update(m, column, style, provider, emoji) {
                 room.timeline.set_height(i, height);
             }
             i += 1;
@@ -410,7 +414,7 @@ impl ChatScene {
                     .reserve(incoming + incoming.div_ceil(16).min(256));
             }
             for m in rows {
-                let mut row = Row::channel(m, provider);
+                let mut row = Row::channel(m, provider, emoji);
                 row.group(room.messages.last());
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
@@ -435,10 +439,12 @@ impl ChatScene {
                 let (row, height) = if let Some((id, (mut row, height))) = prior.remove_entry(m.id)
                 {
                     row.remote.as_mut().unwrap().id = id;
-                    let h = row.update(m, column, style, provider).unwrap_or(height);
+                    let h = row
+                        .update(m, column, style, provider, emoji)
+                        .unwrap_or(height);
                     (row, h)
                 } else {
-                    let row = Row::channel(m, provider);
+                    let row = Row::channel(m, provider, emoji);
                     let h = row.height(column, style);
                     (row, h)
                 };

@@ -358,6 +358,7 @@ impl ChatScene {
                                 liked: false,
                             },
                             None,
+                            &self.images.emoji,
                         )
                     })
                     .collect();
@@ -387,6 +388,14 @@ impl ChatScene {
                 .position(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
         {
             r.timeline.scroll_by(r.timeline.row_y(i) - y)
+        }
+    }
+    pub(crate) fn refresh_thread_emoji(&mut self) {
+        if let Some(reader) = &mut self.panel.reader {
+            for row in &mut reader.rows {
+                row.refresh_emoji(None, &self.images.emoji);
+            }
+            self.reflow_thread();
         }
     }
     pub(crate) fn reflow_thread(&mut self) {

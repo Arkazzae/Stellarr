@@ -270,7 +270,12 @@ impl ChatScene {
             if !row.body.contains("https://") || row.body.contains("||") {
                 continue;
             }
-            row.rich = inline::Rich::channel(&row.body, row.wire().map(|m| m.as_ref()), provider);
+            row.rich = inline::Rich::channel(
+                &row.body,
+                row.wire().map(|m| m.as_ref()),
+                provider,
+                &self.images.emoji,
+            );
             room.timeline
                 .set_height(i, row.height(self.geometry.column(), self.appearance.style))
         }

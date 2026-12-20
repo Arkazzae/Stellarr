@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Images {
+    pub(crate) emoji: stellarr_client::images::emoji::Catalog,
     pub(super) wallpaper: Option<stellarr_client::images::Wallpaper>,
     pub(super) reduce: bool,
     pub(super) gallery: Option<gallery::Gallery>,
@@ -92,5 +93,54 @@ impl ChatScene {
         s.with_clip(r, |s| {
             s.bitmap(dest, *w, *h, data, false);
         });
+    }
+}
+
+pub(crate) fn paint_icon(s: &mut Surface, icon: &stellarr_client::images::emoji::Icon, r: Rect) {
+    let scale = (r.width as f32 / icon.width as f32).min(r.height as f32 / icon.height as f32);
+    let w = (icon.width as f32 * scale).round().max(1.) as u32;
+    let h = (icon.height as f32 * scale).round().max(1.) as u32;
+    let dest = Rect::new(
+        r.x + (r.width as i32 - w as i32) / 2,
+        r.y + (r.height as i32 - h as i32) / 2,
+        w,
+        h,
+    );
+    s.bitmap(dest, icon.width, icon.height, &icon.pixels, false);
+}
+pub(crate) fn draw_emoji(
+    s: &mut Surface,
+    icons: &stellarr_client::images::emoji::Catalog,
+    code: &str,
+    r: Rect,
+) -> bool {
+    let Some(icon) = icons.get(code.trim_matches(':')) else {
+        return false;
+    };
+    paint_icon(s, icon, r);
+    true
+}
+impl ChatScene {
+    pub fn emoji_images(&mut self, icons: stellarr_client::images::emoji::Catalog) {
+        if icons.len() == self.images.emoji.len()
+            && icons.iter().all(|(key, value)| {
+                self.images
+                    .emoji
+                    .get(key)
+                    .is_some_and(|old| std::sync::Arc::ptr_eq(old, value))
+            })
+        {
+            return;
+        }
+        self.images.emoji = icons;
+        for room in &mut self.rooms {
+            for (i, row) in room.messages.iter_mut().enumerate() {
+                if row.refresh_emoji(self.gifs.active_provider(), &self.images.emoji) {
+                    room.timeline
+                        .set_height(i, row.height(self.geometry.column(), self.appearance.style));
+                }
+            }
+        }
+        self.refresh_thread_emoji();
     }
 }

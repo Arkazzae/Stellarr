@@ -947,6 +947,11 @@ impl Session {
                     chat.photo_result(&source, result)
                 }
             }
+            Update::EmojiImages(catalog) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.emoji_images(catalog);
+                }
+            }
             Update::Image(url, w, h, rgba) => {
                 if let Some(chat) = &mut self.chat {
                     chat.image(url, w, h, rgba);
