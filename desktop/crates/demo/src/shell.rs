@@ -5,6 +5,7 @@ use Control::*;
 pub(super) enum Control {
     Channel(usize),
     Group(usize),
+    VoiceGroup,
     Server(usize),
     Older,
     Social,
@@ -125,6 +126,7 @@ pub(super) struct Shell {
     pub card: Option<roster::Card>,
     pub unread: Vec<u32>,
     pub collapsed: Vec<usize>,
+    pub voice_folded: bool,
     pub order: Vec<usize>,
     pub rail_y: i32,
     pub server_y: i32,
@@ -362,7 +364,7 @@ impl ChatScene {
             .get(i)
             .map(|p| p.1.as_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("Kanały")
+            .unwrap_or("Tekstowe")
     }
     pub(super) fn server_clip(&self) -> Rect {
         let mut r = self.geometry.servers;
@@ -404,10 +406,22 @@ impl ChatScene {
                 y += 32;
             }
         }
-        if let Some(voice) = &self.voice {
-            y += 16;
+        if let Some(voice) = &self.voice
+            && !voice.rooms.is_empty()
+        {
+            if count > 0 {
+                y += 16;
+            }
+            visit(
+                VoiceGroup,
+                Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 26),
+            );
+            y += 26;
+            if self.shell.voice_folded {
+                return y + 12;
+            }
             for (i, c) in voice.rooms.iter().enumerate() {
-                let height = 32 + 24 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
+                let height = 32 + 32 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
                 visit(
                     Voice(i),
                     Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
@@ -421,7 +435,7 @@ impl ChatScene {
                                 Level(n),
                                 Rect::new(
                                     r.x + r.width as i32 - 60,
-                                    r.y + y + 34 + 24 * n as i32 - self.shell.rail_y,
+                                    r.y + y + 38 + 32 * n as i32 - self.shell.rail_y,
                                     48,
                                     20,
                                 ),
@@ -613,7 +627,7 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                Channel(_) | Group(_) | Level(_) => g.rail.contains(x, y),
+                Channel(_) | Group(_) | VoiceGroup | Level(_) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Person(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
@@ -861,11 +875,15 @@ impl ChatScene {
                 self.dismiss();
                 return;
             }
-            Group(i) => {
-                if self.shell.collapsed.contains(&i) {
-                    self.shell.collapsed.retain(|&id| id != i)
-                } else {
-                    self.shell.collapsed.push(i)
+            Group(_) | VoiceGroup => {
+                if c == VoiceGroup {
+                    self.shell.voice_folded = !self.shell.voice_folded;
+                } else if let Group(i) = c {
+                    if self.shell.collapsed.contains(&i) {
+                        self.shell.collapsed.retain(|&id| id != i)
+                    } else {
+                        self.shell.collapsed.push(i)
+                    }
                 }
                 self.shell.rail_y = self
                     .shell

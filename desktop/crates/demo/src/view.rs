@@ -324,15 +324,16 @@ impl ChatScene {
                         INK,
                     );
                 }),
-                Group(i) => s.with_clip(rail, |s| {
+                Group(_) | VoiceGroup => s.with_clip(rail, |s| {
+                    let (title, folded) = if let Group(i) = c {
+                        (self.group(i), self.shell.collapsed.contains(&i))
+                    } else {
+                        ("Głosowe", self.shell.voice_folded)
+                    };
                     icon(
                         s,
-                        if self.shell.collapsed.contains(&i) {
-                            "caretR"
-                        } else {
-                            "caret"
-                        },
-                        end - 35,
+                        if folded { "caretR" } else { "caret" },
+                        end - 28,
                         r.y + 5,
                         12,
                         DIM,
@@ -342,7 +343,7 @@ impl ChatScene {
                         r.x + 8,
                         r.y + 2,
                         end - 39,
-                        &self.group(i).to_uppercase(),
+                        &title.to_uppercase(),
                         12,
                         DIM,
                     );
@@ -400,15 +401,19 @@ impl ChatScene {
                             if on { ROOM } else { OVER },
                         );
                     }
-                    icon(s, "speaker", r.x + 8, r.y + 8, 16, color);
-                    label(s, r.x + 32, r.y + 7, end - 16, &room.name, 14, color);
-                    if let Some(members) = v.members.get(&room.id) {
+                    icon(s, "speaker", r.x + 9, r.y + 9, 14, color);
+                    let members = v.members.get(&room.id).filter(|m| !m.is_empty());
+                    let right = end - if members.is_some() { 48 } else { 16 };
+                    label(s, r.x + 32, r.y + 7, right, &room.name, 13, color);
+                    if let Some(members) = members {
+                        let count = members.len().to_string();
+                        draw(s, end - 24 - width(&count, 12) as i32, r.y + 8, &count, 12, DIM);
                         for (n, m) in members.iter().enumerate() {
-                            let y = r.y + 34 + 24 * n as i32;
-                            if y + 20 < rail.y || y > rail.y + rail.height as i32 {
+                            let y = r.y + 36 + 32 * n as i32;
+                            if y + 24 < rail.y || y > rail.y + rail.height as i32 {
                                 continue;
                             }
-                            avatar(self, s, r.x + 30, y, 20, &m.user_id, None);
+                            avatar(self, s, r.x + 32, y, 24, &m.user_id, None);
                             let right = end
                                 - if on && m.user_id != self.shell.me_id {
                                     64
@@ -417,15 +422,15 @@ impl ChatScene {
                                 };
                             label(
                                 s,
-                                r.x + 56,
-                                y + 1,
+                                r.x + 64,
+                                y + 3,
                                 right - if m.muted { 20 } else { 4 },
                                 &m.display_name,
                                 13,
                                 BODY,
                             );
                             if m.muted {
-                                icon(s, "micSlash", right - 18, y + 2, 16, DIM);
+                                icon(s, "micSlash", right - 18, y + 5, 14, RED);
                             }
                         }
                     }
