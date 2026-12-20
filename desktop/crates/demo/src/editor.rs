@@ -1,6 +1,6 @@
 use super::*;
 use std::ops::Range;
-use stellarr_ui::text::mono;
+use stellarr_ui::text::{bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Draft {
@@ -73,6 +73,16 @@ impl Draft {
         let mut offset = 0;
         for paragraph in self.body.split('\n') {
             let mut start = 0;
+            if !code && bidi::directional(paragraph) {
+                while start < paragraph.len() {
+                    let end = start
+                        + bidi::fitting_prefix(&paragraph[start..], 15, r.width.saturating_sub(6));
+                    lines.push(offset + start..offset + end);
+                    start = end;
+                }
+                offset += paragraph.len() + 1;
+                continue;
+            }
             let mut pen = 0;
             for (i, cluster) in paragraph.grapheme_indices(true) {
                 let advance = width(cluster, 15);
@@ -96,7 +106,13 @@ impl Draft {
             std::iter::once(0..self.body.len()).collect()
         };
         let current = lines.partition_point(|range| range.start <= self.caret) - 1;
-        let x = width(&self.body[lines[current].start..self.caret], 15) as i32;
+        let text = &self.body[lines[current].clone()];
+        let at = self.caret - lines[current].start;
+        let x = if !code && bidi::directional(text) {
+            bidi::caret_x(text, 15, at)
+        } else {
+            width(&text[..at], 15)
+        } as i32;
         let first = (current + 1).saturating_sub((r.height / 22).max(1) as usize);
         Lines {
             code,
@@ -129,8 +145,26 @@ impl Lines {
             caret_at(text, size, x)
         }
     }
-    fn origin(&self, r: Rect, ime: &str) -> i32 {
-        r.x - (self.x + self.measure(ime, 15) as i32 + 2 - r.width as i32).max(0)
+    // Shape the entire composition so joining letters on either side of
+    // the insertion point stay connected. The draft keeps logical offsets.
+    fn composition(&self, draft: &Draft, ime: &str) -> Option<(String, Range<usize>, i32)> {
+        if self.code || ime.is_empty() {
+            return None;
+        }
+        let range = &self.lines[self.current];
+        let text = &draft.body[range.clone()];
+        if !bidi::directional(text) && !bidi::directional(ime) {
+            return None;
+        }
+        let start = draft.caret - range.start;
+        let end = start + ime.len();
+        let mut composed = text.to_owned();
+        composed.insert_str(start, ime);
+        let x = bidi::caret_x(&composed, 15, end) as i32;
+        Some((composed, start..end, x))
+    }
+    fn origin(r: Rect, caret: i32) -> i32 {
+        r.x - (caret + 2 - r.width as i32).max(0)
     }
     fn y(&self, r: Rect) -> i32 {
         r.y + 22 * (self.current - self.first) as i32
@@ -287,10 +321,10 @@ impl ChatScene {
             self.focus.focused == Some(Control::Input),
             self.focus.focused == Some(Control::Input) && self.room().language().is_some(),
         );
-        Some((
-            l.origin(r, &self.preedit) + l.x + l.measure(&self.preedit, 15) as i32,
-            l.y(r) + 22,
-        ))
+        let caret = l
+            .composition(self.editor(), &self.preedit)
+            .map_or_else(|| l.x + l.measure(&self.preedit, 15) as i32, |(_, _, x)| x);
+        Some((Lines::origin(r, caret) + caret, l.y(r) + 22))
     }
     pub(super) fn point_editor(&mut self, x: i32, y: i32, extend: bool) {
         let r = self.editor_rect();
@@ -307,7 +341,7 @@ impl ChatScene {
             + l.caret(
                 &draft.body[range.clone()],
                 15,
-                (x - l.origin(r, "")).max(0) as u32,
+                (x - Lines::origin(r, l.x)).max(0) as u32,
             );
         self.editor_mut().jump(pos, extend);
     }
@@ -392,6 +426,10 @@ impl ChatScene {
             c == Control::Input,
             control == Some(Control::Input) && self.room().language().is_some(),
         );
+        let composition = l.composition(draft, ime);
+        let caret = composition
+            .as_ref()
+            .map_or_else(|| l.x + l.measure(ime, 15) as i32, |c| c.2);
         let draw = if l.code { mono::draw } else { draw };
         let sel = draft.selection();
         s.with_clip(r, |s| {
@@ -413,21 +451,28 @@ impl ChatScene {
             {
                 let y = r.y + 22 * (i - l.first) as i32;
                 let x = if i == l.current {
-                    l.origin(r, ime)
+                    Lines::origin(r, caret)
                 } else {
                     r.x
                 };
-                let offset = |p: usize| {
-                    l.measure(
-                        &draft.body[range.start..p.clamp(range.start, range.end)],
-                        15,
-                    ) as i32
-                };
+                let line = &draft.body[range.clone()];
+                let directional = !l.code && bidi::directional(line);
                 if focused && !sel.is_empty() {
-                    let a = offset(sel.start);
-                    let b = offset(sel.end);
-                    if b > a {
-                        s.fill(Rect::new(x + a, y, (b - a) as u32, 22), BRAND);
+                    let at = |p: usize| p.clamp(range.start, range.end) - range.start;
+                    let mark = at(sel.start)..at(sel.end);
+                    if directional {
+                        bidi::selection(line, 15, mark, |span| {
+                            s.fill(
+                                Rect::new(x + span.start as i32, y, span.end - span.start, 22),
+                                BRAND,
+                            )
+                        });
+                    } else {
+                        let a = l.measure(&line[..mark.start], 15);
+                        let b = l.measure(&line[..mark.end], 15);
+                        if b > a {
+                            s.fill(Rect::new(x + a as i32, y, b - a, 22), BRAND)
+                        }
                     }
                 }
                 if control == Some(Control::Input)
@@ -438,6 +483,19 @@ impl ChatScene {
                     if focused && i == l.current {
                         s.fill(Rect::new(x + l.x, y, 1, 22), LILAC)
                     }
+                } else if focused && i == l.current && (directional || composition.is_some()) {
+                    if let Some((text, mark, _)) = &composition {
+                        draw(s, x, y + 1, text, 15, INK);
+                        bidi::selection(text, 15, mark.clone(), |span| {
+                            s.fill(
+                                Rect::new(x + span.start as i32, y + 20, span.end - span.start, 1),
+                                LILAC,
+                            )
+                        });
+                    } else {
+                        draw(s, x, y + 1, line, 15, INK);
+                    }
+                    s.fill(Rect::new(x + caret, y, 1, 22), LILAC)
                 } else if focused && i == l.current {
                     let (a, b) = draft.body[range.clone()].split_at(draft.caret - range.start);
                     draw(s, x, y + 1, a, 15, INK);
@@ -608,5 +666,42 @@ impl ChatScene {
             || self.tools.is_open()
             || self.geometry.field.contains(x, y)
             || matches!(self.hit(), Some(Control::More(_) | Control::Preview(..)))
+    }
+}
+
+#[test]
+fn rtl_composer_keeps_logical_copy_and_visual_selection() {
+    let mut scene = ChatScene::connected(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+    let text = "שָׁלוֹם";
+    scene.event(Event::Text(text.into()), 0);
+    let r = scene.geometry.text;
+    assert_eq!(scene.ime_position().unwrap().0, r.x);
+    scene.point_editor(r.x + width(text, 15) as i32, r.y, false);
+    assert_eq!(scene.editor().caret, 0);
+    scene.point_editor(r.x, r.y, true);
+    assert_eq!(scene.editor().selection(), 0..text.len());
+    scene.event(Event::Key(Key::Copy), 0);
+    assert_eq!(scene.take_action(), Some(Action::Copy(text.into())));
+    scene.event(Event::Key(Key::SelectAll), 0);
+    scene.event(Event::Text("مرحبا".into()), 0);
+    scene.preedit = " بالعالم".into();
+    let mut surface = Surface::recorder(800, 600);
+    scene.draw(&mut surface);
+    assert_eq!(scene.editor().body, "مرحبا");
+    assert_eq!(scene.ime_position().unwrap().0, scene.geometry.text.x);
+    let draft = Draft {
+        body: "بِسْمِ الله שלום 👋🏽".into(),
+        ..Draft::default()
+    };
+    let ranges = draft.lines(Rect::new(0, 0, 45, 200), false);
+    assert!(ranges.len() > 1);
+    for range in ranges {
+        assert!(
+            draft
+                .body
+                .grapheme_indices(true)
+                .any(|(i, _)| i == range.start)
+        );
+        assert!(width(&draft.body[range], 15) <= 39);
     }
 }
