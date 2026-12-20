@@ -6,6 +6,7 @@ use Control::*;
 pub(super) enum Control {
     Channel(usize),
     Group(usize),
+    RailSettings(Option<usize>),
     VoiceGroup,
     Server(usize),
     Older,
@@ -475,7 +476,8 @@ impl ChatScene {
         let Some(c) = voice.rooms.get(i) else {
             return 0;
         };
-        let height = 32 + 32 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
+        let count = voice.members.get(&c.id).map_or(0, Vec::len) as u32;
+        let height = 32 + if count > 0 { 6 + 30 * count } else { 0 };
         visit(
             Voice(i),
             Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
@@ -489,7 +491,7 @@ impl ChatScene {
                         Level(n),
                         Rect::new(
                             r.x + r.width as i32 - 60,
-                            r.y + y + 38 + 32 * n as i32 - self.shell.rail_y,
+                            r.y + y + 39 + 30 * n as i32 - self.shell.rail_y,
                             48,
                             20,
                         ),
@@ -588,6 +590,9 @@ impl ChatScene {
                     .any(|key| self.suggestions.allowed(key))
                 {
                     list.push((Manage, Rect::new(end - 46, 10, 32, 32)));
+                    if self.create_in_header() {
+                        list.push((RailSettings(None), Rect::new(end - 80, 10, 32, 32)));
+                    }
                 }
                 list.push((Social, Rect::new(tile, 12, 46, 46)));
                 list.push((Directory, Rect::new(tile, bottom - 62, 46, 46)));
@@ -599,7 +604,16 @@ impl ChatScene {
             }
             self.nav(|c, r| {
                 if r.intersection(g.rail).is_some() {
-                    list.push((c, r))
+                    list.push((c, r));
+                    if let Group(i) = c
+                        && self.shell.navigation.is_some()
+                        && self.suggestions.allowed("manageChannels")
+                    {
+                        let action = Rect::new(r.x + r.width as i32 - 46, r.y, 22, 22);
+                        if action.intersection(g.rail).is_some() {
+                            list.push((RailSettings(Some(i)), action));
+                        }
+                    }
                 }
             });
         }
@@ -693,7 +707,9 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                Channel(_) | Group(_) | VoiceGroup | Level(_) => g.rail.contains(x, y),
+                Channel(_) | Group(_) | VoiceGroup | Level(_) | RailSettings(Some(_)) => {
+                    g.rail.contains(x, y)
+                }
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Person(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
@@ -927,6 +943,7 @@ impl ChatScene {
             Welcome(true) => self.open_admin(),
             Welcome(false) => self.activate(Social),
             Notifications => self.open_notifications(),
+            RailSettings(group) => self.rail_settings(group),
             Directory | Manage => {
                 self.shell.drawer = false;
                 if c == Directory {

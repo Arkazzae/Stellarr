@@ -176,3 +176,31 @@ fn staff_move_checks_identity_at_release_and_self_uses_join() {
     assert_eq!(s.voice.as_ref().unwrap().current, Some(1));
     assert!(s.take_action().is_none());
 }
+
+#[test]
+fn section_tools_use_the_visible_section_and_require_manage_channels() {
+    let mut s = scene();
+    assert!(s.empty_section(2));
+    assert!(
+        !s.controls()
+            .iter()
+            .any(|(c, _)| matches!(c, RailSettings(_)))
+    );
+    s.composer_permissions(vec!["manageChannels".into()]);
+    let r = s
+        .controls()
+        .into_iter()
+        .find(|(row, _)| *row == RailSettings(Some(1)))
+        .unwrap()
+        .1;
+    for event in [Event::Move(r.x + 5, r.y + 5), Event::Down, Event::Up] {
+        s.event(event, 0);
+    }
+    assert!(
+        matches!(s.take_action(),Some(Action::Chat(0,Op::Admin(Request::Access(admin::access::Action::Arrange(section))))) if section.id=="b")
+    );
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    s.activate(RailSettings(None));
+    assert!(s.tools.is_open());
+}

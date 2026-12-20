@@ -60,15 +60,18 @@ impl ChatScene {
 
     fn lift(&self, nav: &Navigation) -> Option<Drag> {
         let start = self.pointer?;
+        if matches!(self.hit(), Some(RailSettings(_) | Level(_))) {
+            return None;
+        }
         let (c, r) = self.rail_at()?;
         let sort = self.suggestions.allowed("manageChannels");
         let source = match c {
             Voice(i) if start.1 >= r.y + 32 => {
-                if matches!(self.hit(), Some(Level(_))) {
+                let v = self.voice.as_ref()?;
+                if start.1 < r.y + 34 {
                     return None;
                 }
-                let v = self.voice.as_ref()?;
-                let n = ((start.1 - r.y) / 32 - 1) as usize;
+                let n = ((start.1 - r.y - 34) / 30) as usize;
                 let person = v.members.get(&v.rooms.get(i)?.id)?.get(n)?;
                 if person.user_id != self.shell.me_id
                     && !self.suggestions.allowed("moderateMembers")

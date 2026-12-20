@@ -130,6 +130,47 @@ impl ChatScene {
         self.refresh();
     }
 
+    pub(crate) fn empty_section(&self, i: usize) -> bool {
+        !self.shell.collapsed.contains(&i)
+            && self
+                .shell
+                .navigation
+                .as_ref()
+                .and_then(|nav| nav.groups.get(i))
+                .is_some_and(|g| g.rows.is_empty() && matches!(g.key, SectionKey::Section(_)))
+    }
+
+    pub(crate) fn section_heading(&self, i: usize) -> bool {
+        self.shell
+            .navigation
+            .as_ref()
+            .and_then(|nav| nav.groups.get(i))
+            .is_some_and(|g| matches!(g.key, SectionKey::Section(_)))
+    }
+
+    pub(crate) fn create_in_header(&self) -> bool {
+        self.suggestions.allowed("manageChannels") && self.section_heading(0)
+    }
+
+    pub(super) fn rail_settings(&mut self, group: Option<usize>) {
+        if !self.suggestions.allowed("manageChannels") {
+            return;
+        }
+        let Some(nav) = &self.shell.navigation else {
+            return;
+        };
+        let key = group.and_then(|i| nav.groups.get(i)).map(|g| &g.key);
+        match key {
+            Some(SectionKey::Section(id)) => {
+                if let Some(section) = nav.layout.sections.iter().find(|s| s.id == *id) {
+                    self.open_rail_section(section.clone());
+                }
+            }
+            Some(SectionKey::Voice) => self.create_rail_room("voice"),
+            Some(SectionKey::Text) | None => self.create_rail_room("text"),
+        }
+    }
+
     pub(super) fn section_rows(
         &self,
         nav: &Navigation,
@@ -146,13 +187,17 @@ impl ChatScene {
         };
         let mut y = 12;
         for (i, g) in nav.groups.iter().enumerate() {
-            if i > 0 {
+            if i > 0 || matches!(g.key, SectionKey::Section(_)) {
                 y += 16;
             }
-            visit(Group(i), row(y, 26));
+            let empty = self.empty_section(i);
+            visit(Group(i), row(y, if empty { 52 } else { 26 }));
             y += 26;
             if self.shell.collapsed.contains(&i) {
                 continue;
+            }
+            if empty {
+                y += 26;
             }
             for &(c, _) in &g.rows {
                 if let Voice(n) = c {

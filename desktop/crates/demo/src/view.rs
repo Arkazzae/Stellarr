@@ -300,7 +300,13 @@ impl ChatScene {
             s,
             x + 10,
             13,
-            end - if self.live.is_some() { 50 } else { 12 },
+            end - if self.create_in_header() {
+                84
+            } else if self.live.is_some() {
+                50
+            } else {
+                12
+            },
             server,
             20,
             INK,
@@ -371,7 +377,43 @@ impl ChatScene {
                         INK,
                     );
                 }),
+                RailSettings(None) => self.button(s, c, r, "plus"),
+                RailSettings(Some(i)) => s.with_clip(rail, |s| {
+                    if self.focus.hovered == Some(c)
+                        || self.focus.hovered == Some(Group(i))
+                        || self.focus.focused == Some(c)
+                    {
+                        if self.focus.hovered == Some(c) {
+                            s.rounded(r, 5, OVER);
+                        }
+                        icon(
+                            s,
+                            if self.section_heading(i) {
+                                "gear"
+                            } else {
+                                "plus"
+                            },
+                            r.x + 4,
+                            r.y + 4,
+                            14,
+                            DIM,
+                        );
+                    }
+                }),
                 Group(_) | VoiceGroup => s.with_clip(rail, |s| {
+                    if let Group(i) = c
+                        && self.empty_section(i)
+                    {
+                        label(
+                            s,
+                            r.x + 8,
+                            r.y + 30,
+                            end - 16,
+                            "Ta sekcja jest jeszcze pusta.",
+                            12,
+                            DIM,
+                        );
+                    }
                     let (title, folded) = if let Group(i) = c {
                         (self.group(i), self.shell.collapsed.contains(&i))
                     } else {
@@ -389,7 +431,11 @@ impl ChatScene {
                         s,
                         r.x + 8,
                         r.y + 2,
-                        end - 39,
+                        end - if self.suggestions.allowed("manageChannels") {
+                            66
+                        } else {
+                            39
+                        },
                         &title.to_uppercase(),
                         12,
                         DIM,
@@ -463,11 +509,14 @@ impl ChatScene {
                             DIM,
                         );
                         for (n, m) in members.iter().enumerate() {
-                            let y = r.y + 36 + 32 * n as i32;
+                            let y = r.y + 37 + 30 * n as i32;
                             if y + 24 < rail.y || y > rail.y + rail.height as i32 {
                                 continue;
                             }
                             avatar(self, s, r.x + 32, y, 24, &m.user_id, None);
+                            if m.muted {
+                                s.mask(Rect::new(r.x + 32, y, 24, 24), &[89; 24 * 24], PANEL);
+                            }
                             let right = end
                                 - if on && m.user_id != self.shell.me_id {
                                     64
@@ -481,7 +530,13 @@ impl ChatScene {
                                 right - if m.muted { 20 } else { 4 },
                                 &m.display_name,
                                 13,
-                                BODY,
+                                if m.muted {
+                                    DIM
+                                } else if m.user_id == self.shell.me_id {
+                                    INK
+                                } else {
+                                    BODY
+                                },
                             );
                             if m.muted {
                                 icon(s, "micSlash", right - 18, y + 5, 14, RED);
