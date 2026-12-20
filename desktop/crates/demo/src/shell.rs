@@ -50,6 +50,9 @@ pub(super) enum Control {
     Close,
     Search,
     History,
+    Notifications,
+    Directory,
+    Manage,
     Query,
     Prev,
     Next,
@@ -359,6 +362,13 @@ impl ChatScene {
             .filter(|s| !s.is_empty())
             .unwrap_or("Kanały")
     }
+    pub(super) fn server_clip(&self) -> Rect {
+        let mut r = self.geometry.servers;
+        if self.live.is_some() {
+            r.height = r.height.saturating_sub(72);
+        }
+        r
+    }
     fn nav(&self, mut visit: impl FnMut(Control, Rect)) -> i32 {
         let r = self.geometry.rail;
         let mut y = 12;
@@ -380,9 +390,9 @@ impl ChatScene {
                 folded = self.shell.collapsed.contains(&i);
                 visit(
                     Group(i),
-                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 22),
+                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 26),
                 );
-                y += 22;
+                y += 26;
             }
             if !folded {
                 visit(
@@ -431,24 +441,26 @@ impl ChatScene {
             if v.x == 0 {
                 list.push((Menu, Rect::new(8, 10, 32, 32)))
             }
-            if self.live.is_some() {
-                list.push((
-                    History,
-                    Rect::new(end - if g.w < 1024 { 144 } else { 90 }, 10, 32, 32),
-                ));
-            }
-            if self.live.as_ref().is_some_and(|l| l.older) {
-                list.push((
-                    Older,
-                    Rect::new(end - if g.w < 1024 { 214 } else { 160 }, 10, 64, 32),
-                ))
-            }
-            list.push((
-                Search,
-                Rect::new(end - if g.w < 1024 { 108 } else { 54 }, 10, 32, 32),
-            ));
+            let mut right = end - 22;
+            let mut tool = |c, width: u32| {
+                right -= width as i32;
+                list.push((c, Rect::new(right, 10, width, 32)));
+                right -= 5;
+            };
             if g.w < 1024 {
-                list.push((Roster, Rect::new(end - 72, 10, 60, 32)));
+                tool(Roster, 32);
+            }
+            if self.live.is_some() {
+                if !self.no_text() {
+                    tool(History, 32);
+                }
+                tool(Notifications, 32);
+            }
+            if !self.no_text() {
+                tool(Search, 32);
+                if self.live.as_ref().is_some_and(|l| l.older) {
+                    tool(Older, 64);
+                }
             }
             if let Some(voice) = &self.voice
                 && voice.current.is_some()
@@ -493,34 +505,19 @@ impl ChatScene {
                     46,
                     46,
                 );
-                if r.intersection(g.servers).is_some() {
+                if r.intersection(self.server_clip()).is_some() {
                     list.push((Server(i), r))
                 }
             }
             if self.live.is_some() {
-                list.push((
-                    Admin,
-                    Rect::new(g.rail.x + g.rail.width as i32 - 46, 10, 32, 32),
-                ));
-                list.push((
-                    Social,
-                    Rect::new((g.servers.width as i32 - 50) / 2, 8, 50, 54),
-                ));
-                list.push((
-                    Logout,
-                    Rect::new(
-                        g.rail.x + g.rail.width as i32 - 50,
-                        g.h as i32
-                            - if self.shell.drawer {
-                                self.voice_inset() as i32
-                            } else {
-                                0
-                            }
-                            - 56,
-                        34,
-                        34,
-                    ),
-                ))
+                let end = g.rail.x + g.rail.width as i32;
+                let bottom = g.rail.y + g.rail.height as i32 + 78;
+                let tile = (g.servers.width as i32 - 46) / 2;
+                list.push((Manage, Rect::new(end - 46, 10, 32, 32)));
+                list.push((Social, Rect::new(tile, 12, 46, 46)));
+                list.push((Directory, Rect::new(tile, bottom - 62, 46, 46)));
+                list.push((Admin, Rect::new(end - 46, bottom - 55, 32, 32)));
+                list.push((Logout, Rect::new(end - 78, bottom - 55, 32, 32)));
             }
             self.nav(|c, r| {
                 if r.intersection(g.rail).is_some() {
@@ -615,7 +612,7 @@ impl ChatScene {
             let ok = match c {
                 Channel(_) | Group(_) | Level(_) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
-                Server(_) => g.servers.contains(x, y),
+                Server(_) => self.server_clip().contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
                 Close if self.overlay() => x < g.roster.x,
                 _ => true,
@@ -645,6 +642,7 @@ impl ChatScene {
             return false;
         };
         let g = &self.geometry;
+        let server_height = self.server_clip().height;
         let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
             let inset = if self.overlay() {
                 self.voice_inset() as i32
@@ -659,7 +657,7 @@ impl ChatScene {
             if x < g.rail.x {
                 (
                     &mut self.shell.server_y,
-                    self.shell.servers.len() as i32 * 56 - g.servers.height as i32,
+                    self.shell.servers.len() as i32 * 56 - server_height as i32,
                 )
             } else {
                 let max = self.nav(|_, _| {}) - g.rail.height as i32;
@@ -827,6 +825,15 @@ impl ChatScene {
             }
             Welcome(true) => self.open_admin(),
             Welcome(false) => self.activate(Social),
+            Notifications => self.open_notifications(),
+            Directory | Manage => {
+                self.shell.drawer = false;
+                if c == Directory {
+                    self.open_directory();
+                } else {
+                    self.open_admin();
+                }
+            }
             Admin => {
                 self.shell.drawer = false;
                 self.open_appearance();

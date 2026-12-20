@@ -249,7 +249,9 @@ impl ChatScene {
         s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
         s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
-        icon(s, "brand", (x - 32) / 2, 19, 32, INK);
+        if self.live.is_none() {
+            icon(s, "brand", (x - 32) / 2, 19, 32, INK);
+        }
         s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
         let (server, me, status) = self
             .live
@@ -259,7 +261,7 @@ impl ChatScene {
             });
         label(
             s,
-            x + 14,
+            x + 10,
             13,
             end - if self.live.is_some() { 50 } else { 12 },
             server,
@@ -271,9 +273,9 @@ impl ChatScene {
         avatar(
             self,
             s,
-            x + 14,
-            h - 57,
-            36,
+            x + 12,
+            h - 55,
+            32,
             if self.shell.me_id.is_empty() {
                 me
             } else {
@@ -281,11 +283,12 @@ impl ChatScene {
             },
             Some(self.live.is_none() || status.contains("Połączono")),
         );
-        label(s, x + 62, h - 58, end - 51, me, 16, INK);
-        label(s, x + 62, h - 37, end - 48, status, 12, DIM);
+        let limit = end - if self.live.is_some() { 80 } else { 12 };
+        label(s, x + 50, h - 56, limit, me, 13, INK);
+        label(s, x + 50, h - 39, limit, status, 12, DIM);
         for &(c, r) in list {
             match c {
-                Server(i) => s.with_clip(g.servers, |s| {
+                Server(i) => s.with_clip(self.server_clip(), |s| {
                     let on = i == self.shell.server;
                     if on {
                         s.rounded(Rect::new(0, r.y + 8, 4, 30), 2, BRAND)
@@ -329,16 +332,16 @@ impl ChatScene {
                         } else {
                             "caret"
                         },
-                        r.x + 6,
-                        r.y + 4,
-                        14,
+                        end - 35,
+                        r.y + 5,
+                        12,
                         DIM,
                     );
                     label(
                         s,
-                        r.x + 25,
+                        r.x + 8,
                         r.y + 2,
-                        end - 12,
+                        end - 39,
                         &self.group(i).to_uppercase(),
                         12,
                         DIM,
@@ -355,7 +358,14 @@ impl ChatScene {
                         self.shell.unread.get(i).copied().unwrap_or(0)
                     };
                     let color = if on || unread > 0 { INK } else { BODY };
-                    icon(s, "hash", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
+                    icon(
+                        s,
+                        "hash",
+                        r.x + 10,
+                        r.y + 10,
+                        12,
+                        if on { INK } else { DIM },
+                    );
                     label(
                         s,
                         r.x + 32,
@@ -455,17 +465,21 @@ impl ChatScene {
                     draw(s, r.x + 16, r.y + 2, &format!("{level}%"), 12, color)
                 }),
                 Admin => self.button(s, c, r, "gear"),
-                Social => {
-                    draw(
+                Manage => self.button(s, c, r, "edit"),
+                Social | Directory => {
+                    let hover = self.focus.hovered == Some(c);
+                    s.rounded(Rect::new(r.x, r.y + 3, 46, 46), 16, ROOM);
+                    s.rounded(r, 16, if hover { OVER } else { PANEL });
+                    icon(
                         s,
+                        if c == Social { "thread" } else { "apps" },
                         r.x + 13,
-                        49,
-                        "DM",
-                        12,
-                        if self.social.unread { MINT } else { LILAC },
+                        r.y + 13,
+                        20,
+                        BODY,
                     );
-                    if self.focus.hovered == Some(c) {
-                        s.border(r, 12, 1, BRAND);
+                    if c == Social && self.social.unread {
+                        s.rounded(Rect::new(r.x + 34, r.y + 3, 10, 10), 5, MINT);
                     }
                 }
                 Logout => self.button(s, c, r, "signout"),
@@ -569,13 +583,14 @@ impl ChatScene {
         } else {
             self.channel(self.active)
         };
-        let right = end - if self.live.is_some() { 36 } else { 0 }
-            + if g.w >= 1024 { 54 } else { 0 }
-            - if self.live.as_ref().is_some_and(|l| l.older) {
-                182
-            } else {
-                112
-            };
+        let right = list
+            .iter()
+            .filter(|(c, r)| {
+                r.x >= v.x && matches!(c, Older | History | Search | Notifications | Roster)
+            })
+            .map(|(_, r)| r.x - 6)
+            .min()
+            .unwrap_or(end - 12);
         icon(
             s,
             if self.no_text() { "server" } else { "hash" },
@@ -780,26 +795,14 @@ impl ChatScene {
                     s.rounded(r, 10, rgb(142, 47, 51));
                     self.button(s, c, r, "phoneX");
                 }
-                History => self.button(s, c, r, "history"),
+                History => self.button(s, c, r, "channelPanel"),
+                Notifications => self.button(s, c, r, "bell"),
                 Search => self.button(s, c, r, "search"),
                 Older => {
                     s.rounded(r, 6, OVER);
                     draw(s, r.x + 10, r.y + 7, "Starsze", 13, BODY)
                 }
-                Roster if r.width == 60 => {
-                    if self.expanded(g.w) || self.focus.hovered == Some(c) {
-                        s.rounded(r, 6, OVER)
-                    }
-                    icon(s, "users", r.x + 9, r.y + 8, 16, BODY);
-                    draw(
-                        s,
-                        r.x + 31,
-                        r.y + 7,
-                        &self.shell.members.len().to_string(),
-                        13,
-                        INK,
-                    );
-                }
+                Roster if g.roster.width == 0 => self.button(s, c, r, "users"),
                 Prev => self.button(s, c, r, "arrowUp"),
                 Next => self.button(s, c, r, "arrowDown"),
                 Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),

@@ -279,6 +279,15 @@ impl ChatScene {
             self.tools.detail(m, &self.shell.me_id)
         }
     }
+    pub(super) fn open_directory(&mut self) {
+        servers::choose(&mut self.tools, servers::Step::Menu)
+    }
+    pub(super) fn open_notifications(&mut self) {
+        let op = Op::Agenda(stellarr_client::chat_ops::agenda::Request::Inbox(None));
+        self.tools
+            .show("Powiadomienia", "", vec![run("Odśwież", op)]);
+        self.choose(0);
+    }
     pub(super) fn open_attach(&mut self) {
         self.tools.show(
             "Przeciągnij plik do okna czatu",
