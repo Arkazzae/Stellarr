@@ -134,6 +134,7 @@ pub enum Event {
     Photo(String, images::PhotoResult),
     Social(social::View),
     Direct(social::Message),
+    EmojiImages(images::emoji::Catalog),
     Image(String, u32, u32, Vec<u8>),
     Browser(String),
     Challenge(Vec<(String, bool)>),

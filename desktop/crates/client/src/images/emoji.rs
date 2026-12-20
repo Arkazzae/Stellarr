@@ -1,0 +1,120 @@
+//! One catalog per authenticated worker. Fetch independently of message
+//! contents, so private drafts and concealed text cannot influence requests.
+use super::*;
+use crate::http::{read, valid_id};
+use std::{collections::HashMap, sync::Arc};
+use tokio::sync::watch;
+
+pub type Catalog = HashMap<String, Arc<Icon>>;
+#[derive(Debug)]
+pub struct Icon {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+#[derive(serde::Deserialize)]
+struct Entry {
+    id: String,
+    shortcode: String,
+    glyph: String,
+}
+impl Entry {
+    fn code(&self, server: &str) -> Option<&str> {
+        let code = self.shortcode.strip_prefix(':')?.strip_suffix(':')?;
+        (valid_id(server)
+            && valid_id(&self.id)
+            && self.glyph == format!("/api/emoji/{}/image?serverId={server}", self.id)
+            && (2..=64).contains(&code.len())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then_some(code)
+    }
+}
+
+async fn load_icon(api: &Api, path: &str) -> Option<Arc<Icon>> {
+    let data = download(api, path, 512 * 1024).await?;
+    tokio::task::spawn_blocking(move || {
+        let mut reader = ImageReader::new(Cursor::new(data))
+            .with_guessed_format()
+            .ok()?;
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(2048);
+        limits.max_image_height = Some(2048);
+        limits.max_alloc = Some(24 * 1024 * 1024);
+        reader.limits(limits);
+        let image = reader.decode().ok()?.thumbnail(48, 48).into_rgba8();
+        Some(Arc::new(Icon {
+            width: image.width(),
+            height: image.height(),
+            pixels: image.into_raw(),
+        }))
+    })
+    .await
+    .ok()?
+}
+
+async fn refresh(api: &Api, cache: &mut Catalog, out: &Output) {
+    let list: Vec<Entry> = read(api.session(api.client.get(format!("{}/api/emoji", api.origin))))
+        .await
+        .unwrap_or_default();
+    let mut entries = HashMap::new();
+    let mut pending = Vec::new();
+    for entry in list.iter().take(256) {
+        let Some(code) = entry.code(&api.server) else {
+            continue;
+        };
+        if let Some(icon) = cache.get(&entry.id) {
+            entries.insert(code.to_owned(), icon.clone());
+        } else {
+            pending.push((entry, code));
+        }
+    }
+    let had_icons = !cache.is_empty();
+    cache.retain(|_, icon| entries.values().any(|other| Arc::ptr_eq(icon, other)));
+    if had_icons {
+        out.emit(Event::EmojiImages(entries.clone())).await;
+    }
+    // One request and decoder at a time. Publish progressively without
+    // triggering a transcript reflow for every single image.
+    for batch in pending.chunks(16) {
+        let before = entries.len();
+        for &(entry, code) in batch {
+            if let Some(icon) = load_icon(api, &entry.glyph).await {
+                cache.insert(entry.id.clone(), icon.clone());
+                entries.insert(code.to_owned(), icon);
+            }
+        }
+        if entries.len() != before {
+            out.emit(Event::EmojiImages(entries.clone())).await;
+        }
+    }
+}
+pub(crate) async fn serve(api: Arc<Api>, mut updates: watch::Receiver<()>, out: &Output) {
+    let mut cache = Catalog::new();
+    loop {
+        tokio::select! {
+            _=refresh(&api,&mut cache,out)=>if updates.changed().await.is_err(){return},
+            changed=updates.changed()=>if changed.is_err(){return},
+        }
+    }
+}
+
+#[test]
+fn only_canonical_server_emoji() {
+    let mut e = Entry {
+        id: "e-1".into(),
+        shortcode: ":cat_1:".into(),
+        glyph: "/api/emoji/e-1/image?serverId=s".into(),
+    };
+    assert_eq!(e.code("s"), Some("cat_1"));
+    assert!(e.code("other").is_none());
+    for path in [
+        "https://other.invalid/img",
+        "/assets/x",
+        "/api/emoji/e-2/image?serverId=s",
+    ] {
+        e.glyph = path.into();
+        assert!(e.code("s").is_none());
+    }
+}

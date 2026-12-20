@@ -1,5 +1,6 @@
 //! Asset requests stay on the selected server. Scope the queue and cache to one login/server.
 mod banner;
+pub mod emoji;
 pub use banner::default_banner;
 pub(crate) mod gallery;
 pub(crate) mod wallpaper;

@@ -162,11 +162,14 @@ pub async fn run(
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
         let gif_api = (*chat.api).clone();
+        let (emoji, emoji_updates) = tokio::sync::watch::channel(());
+        let emoji_api = chat.api.clone();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
-            result=chat.listen(&mut rx)=>result,
+            _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
+            result=chat.listen(&mut rx,emoji)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
@@ -760,6 +763,7 @@ impl Chat<'_> {
     async fn listen(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
+        emoji: tokio::sync::watch::Sender<()>,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
         use crate::social::{self, View};
@@ -821,6 +825,7 @@ impl Chat<'_> {
                 }
                 _ = sleep_until(notify_at.unwrap_or_else(Instant::now)), if notify_at.is_some() => {
                     notify_at = None;
+                    if changes.emoji { emoji.send_replace(()); }
                     self.out.emit(Event::Changed(std::mem::take(&mut changes))).await;
                     continue;
                 }

@@ -25,12 +25,13 @@ impl Server {
         Self { socket, origin }
     }
     fn accept(&self) -> TcpStream {
-        self.accept_foreground(false)
+        self.accept_foreground("")
     }
-    fn accept_foreground(&self, expect_social: bool) -> TcpStream {
+    fn accept_foreground(&self, expected: &str) -> TcpStream {
         // Account preferences and social badges race channel sync. Match
         // complete request lines so unrelated requests still fail the script.
-        const BACKGROUND: [&str; 4] = [
+        const BACKGROUND: [&str; 5] = [
+            "GET /api/emoji",
             "GET /api/config/gifs",
             "GET /api/social",
             "GET /api/me",
@@ -58,10 +59,11 @@ impl Server {
                 }
                 std::thread::yield_now();
             };
-            if expect_social && path == "GET /api/social" {
+            if path == expected {
                 return socket;
             }
             let data = match path {
+                "GET /api/emoji" => json!([]),
                 "GET /api/social" => {
                     json!({"friends":[],"requests":[],"blocked":[],"conversations":[]})
                 }
@@ -853,7 +855,7 @@ fn account_echo_timeout_and_reconnect_revalidation() {
     ))
     .unwrap();
     server.reply(
-        server.accept_foreground(true),
+        server.accept_foreground("GET /api/social"),
         "GET /api/social",
         json!({"friends":[],"requests":[],"blocked":[],"conversations":[]}),
     );
@@ -946,7 +948,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
             ("GET /api/events", json!([])),
             ("GET /api/emoji", json!([{"shortcode":":wave:"}])),
         ] {
-            server.reply(server.accept(), path, value);
+            server.reply(server.accept_foreground(path), path, value);
         }
         // The socket stays live until the last response is consumed.
         let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();

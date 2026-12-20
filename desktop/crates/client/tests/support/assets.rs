@@ -84,6 +84,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             },
         )
         .await;
+    reader.wait(|event,_| matches!(event,Event::EmojiImages(icons) if icons.get("native").is_some_and(|icon|icon.pixels.len()==(icon.width*icon.height*4) as usize))).await;
     assert!(
         reader
             .client
@@ -94,4 +95,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
     );
     reader.wait(|event,_|matches!(event,Event::Photo(_,stellarr_client::images::PhotoResult::Loaded(p,_)) if p.frames[0].width==32)).await;
     reader.operation(op(Action::DeleteEmoji(emoji.take().unwrap())),|v| matches!(v,ResultView::Admin(Panel::Assets(view)) if view.emoji.iter().all(|e|e.shortcode!=":native:"))).await;
+    reader
+        .wait(|event, _| matches!(event,Event::EmojiImages(icons) if !icons.contains_key("native")))
+        .await;
 }
