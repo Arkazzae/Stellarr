@@ -124,6 +124,50 @@ pub fn day_heading(iso: &str, locale: crate::language::Locale) -> Option<String>
     let today = Timestamp::now().to_zoned(system().clone()).date();
     Some(heading(date, today, locale))
 }
+const DE_MONTHS: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+const PL_MONTHS: [&str; 12] = [
+    "stycznia",
+    "lutego",
+    "marca",
+    "kwietnia",
+    "maja",
+    "czerwca",
+    "lipca",
+    "sierpnia",
+    "września",
+    "października",
+    "listopada",
+    "grudnia",
+];
+
+/// Absolute day for member profiles, including the year even for recent dates.
+pub fn profile_date(iso: &str) -> Option<String> {
+    use crate::language::Locale::*;
+    let date = iso
+        .parse::<Timestamp>()
+        .map(|t| t.to_zoned(system().clone()).date())
+        .or_else(|_| iso.parse::<jiff::civil::Date>())
+        .ok()?;
+    let i = date.month() as usize - 1;
+    Some(match crate::language::current() {
+        Pl => format!("{} {} {}", date.day(), PL_MONTHS[i], date.year()),
+        De => format!("{}. {} {}", date.day(), DE_MONTHS[i], date.year()),
+        En => date.strftime("%-d %B %Y").to_string(),
+    })
+}
 fn heading(
     date: jiff::civil::Date,
     today: jiff::civil::Date,
@@ -159,25 +203,11 @@ fn heading(
             "Samstag",
             "Sonntag",
         ];
-        let months = [
-            "Januar",
-            "Februar",
-            "März",
-            "April",
-            "Mai",
-            "Juni",
-            "Juli",
-            "August",
-            "September",
-            "Oktober",
-            "November",
-            "Dezember",
-        ];
         return format!(
             "{}, {}. {}",
             days[date.weekday().to_monday_zero_offset() as usize],
             date.day(),
-            months[date.month() as usize - 1]
+            DE_MONTHS[date.month() as usize - 1]
         );
     }
     let days = [
@@ -189,25 +219,11 @@ fn heading(
         "sobota",
         "niedziela",
     ];
-    let months = [
-        "stycznia",
-        "lutego",
-        "marca",
-        "kwietnia",
-        "maja",
-        "czerwca",
-        "lipca",
-        "sierpnia",
-        "września",
-        "października",
-        "listopada",
-        "grudnia",
-    ];
     format!(
         "{}, {} {}",
         days[date.weekday().to_monday_zero_offset() as usize],
         date.day(),
-        months[date.month() as usize - 1]
+        PL_MONTHS[date.month() as usize - 1]
     )
 }
 

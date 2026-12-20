@@ -33,7 +33,7 @@ impl ChatScene {
             22,
         );
         let face = Rect::new(left, top + 2, 40, 40);
-        if !name.contains(x, y) && !(row.tag().is_some() && face.contains(x, y)) {
+        if !name.contains(x, y) && !face.contains(x, y) {
             return false;
         }
         if let Some(tag) = row.tag() {
@@ -56,7 +56,7 @@ impl ChatScene {
         else {
             return false;
         };
-        self.show_card(index);
+        self.show_profile(index, if face.contains(x, y) { face } else { name });
         true
     }
     pub(super) fn integration_answer(&mut self, card: Card) {

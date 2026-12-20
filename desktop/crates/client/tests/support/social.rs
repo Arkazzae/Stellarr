@@ -129,7 +129,7 @@ async fn exercise(encrypted: bool) {
     assert_eq!(list.friends.len(), 1);
     assert!(list.friends[0].since.is_some());
     assert!(
-        matches!(submit(Op::Profile(request.user.id.clone(),None)).await, View::Profile(user,None,Some((role,date))) if user==request.user.id && !role.is_empty() && !date.is_empty())
+        matches!(submit(Op::Profile(request.user.id.clone(),None)).await, View::Profile(user,None,Some(facts)) if user==request.user.id && !facts.role.is_empty() && !facts.joined_at.is_empty())
     );
     let send = |peer: String| Op::Send {
         conversation: id.clone(),

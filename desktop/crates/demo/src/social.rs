@@ -3,6 +3,7 @@ pub(crate) use composer::EmojiPicker;
 mod emoji;
 mod home;
 mod incoming;
+mod profile;
 use super::*;
 use home::{Home, Tab};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
@@ -26,6 +27,8 @@ pub(super) struct Panel {
     files: Vec<std::path::PathBuf>,
     security: Option<Security>,
     verified: Option<String>,
+    profile: Option<profile::Pending>,
+    profile_send: Option<Op>,
     pending: bool,
     transferring: bool,
     retry: Option<String>,
@@ -350,8 +353,12 @@ impl ChatScene {
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
-        if matches!(view, View::Profile(..)) {
+        if let View::Profile(id, _, facts) = view {
+            self.profile_facts(&id, facts);
             return None;
+        }
+        if matches!(view, View::AccountChanged | View::Changed(..)) {
+            self.clear_profile_input();
         }
         // Shaped runs can contain an entire decrypted line or private draft.
         // Evict before early returns, including stale or background key events.
@@ -382,6 +389,12 @@ impl ChatScene {
         }
         let p = &mut self.social;
         if let View::Sync(mut list) = view {
+            if p.profile
+                .as_ref()
+                .is_some_and(|draft| list.blocked.iter().any(|u| u.id == draft.peer))
+            {
+                p.profile = None;
+            }
             p.unread = list.conversations.iter().any(|c| c.unread > 0)
                 || list.requests.iter().any(|r| r.direction == "incoming");
             if !p.open {
@@ -410,6 +423,7 @@ impl ChatScene {
                     }
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                     self.images.gallery = None;
+                    p.profile = None;
                     p.conversation = None;
                     p.unlocked = false;
                     p.history = false;
@@ -616,6 +630,9 @@ impl ChatScene {
             }
             View::Safety(code) => p.security = Some(Security::Compare(code)),
             View::Error(msg) => {
+                if p.conversation.is_none() {
+                    p.profile = None;
+                }
                 if p.backup_input() {
                     p.security = None;
                 }
@@ -642,6 +659,7 @@ impl ChatScene {
                         .iter()
                         .all(|m| m.encrypted.is_none() || m.decrypted);
                     p.conversation = Some((id.clone(), page));
+                    p.restore_profile(true);
                     if mark {
                         p.read_local(&id);
                         return Some(id);
@@ -649,6 +667,7 @@ impl ChatScene {
                 }
             }
             View::List(list) => {
+                p.profile = None;
                 if p.home.tab == Tab::Add && !p.field.body.is_empty() {
                     p.home.tab = Tab::Pending
                 }
@@ -688,6 +707,7 @@ impl ChatScene {
                     .iter()
                     .any(|c| c.id == id && c.unread > 0 && c.plain());
                 p.conversation = Some((id.clone(), page));
+                p.restore_profile(false);
                 if mark {
                     p.read_local(&id);
                     return Some(id);
@@ -1288,6 +1308,7 @@ impl ChatScene {
                 stellarr_ui::text::clear_cache();
                 self.social = Panel {
                     unread: p.unread,
+                    list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
                     ..Default::default()
                 };
@@ -1389,8 +1410,12 @@ impl ChatScene {
         };
         p.confirm = None;
         p.notice = "";
+        if !matches!(op, Op::Unlock(..)) {
+            p.profile = None;
+        }
         p.pending = true;
-        p.transferring = op.is_transfer();
+        p.transferring =
+            op.is_transfer() && !matches!(&op,Op::Sealed{paths,..} if paths.is_empty());
         p.hover = None;
         self.action = Some(Action::Social(op));
     }
@@ -1894,6 +1919,7 @@ impl ChatScene {
     pub fn follow_alert(&mut self, index: Option<usize>) -> Option<Action> {
         // Don't discard a private draft, unlock prompt or in-flight operation.
         if self.action.is_some()
+            || self.shell.card.is_some()
             || self.tools.is_open()
             || self.appearance.open
             || self.gallery_open()

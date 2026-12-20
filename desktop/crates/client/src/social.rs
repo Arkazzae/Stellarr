@@ -167,8 +167,15 @@ impl std::fmt::Debug for Op {
     }
 }
 #[derive(Debug)]
+pub struct Membership {
+    pub role: String,
+    pub color: String,
+    pub joined_at: String,
+}
+
+#[derive(Debug)]
 pub enum View {
-    Profile(String, Option<String>, Option<(String, String)>),
+    Profile(String, Option<String>, Option<Membership>),
     Emoji(Vec<String>),
     Queued(String),
     Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
@@ -545,7 +552,11 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                     .into_iter()
                     .find(|r| r.id == member.role_id)
                     .ok_or(INVALID)?;
-                Ok((role.name, member.joined_at))
+                Ok(Membership {
+                    role: role.name,
+                    color: role.color,
+                    joined_at: member.joined_at,
+                })
             }
             .await;
             if matches!(facts, Err(crate::SESSION)) {

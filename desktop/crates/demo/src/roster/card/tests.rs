@@ -1,0 +1,228 @@
+use super::*;
+use std::io::Write;
+use stellarr_client::social::{Request, User, View};
+
+fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
+    let mut scene = ChatScene::connected(
+        w,
+        h,
+        "Klub Nocny".into(),
+        "Ada Nowak".into(),
+        ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"]
+            .map(String::from)
+            .to_vec(),
+    );
+    let mut members = [
+        "Ada Nowak",
+        "Emil Polak",
+        "Mira Lis",
+        "Norbert Rak",
+        "Stefan Król",
+        "Zofia Kot",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, name)| Member {
+        id: format!("00000000-0000-4000-8000-{:012}", i + 1),
+        username: ["ada", "emil", "mira", "norbert", "stefan", "zofia"][i].into(),
+        display_name: name.into(),
+        presence: ["online", "idle", "dnd", "online", "offline", "offline"][i].into(),
+        ..Default::default()
+    })
+    .collect::<Vec<_>>();
+    let m = &mut members[1];
+    m.custom_status = Some("W górach".into());
+    m.bio = Some("Lubię fotografię i nocne spacery.".into());
+    m.pronouns = Some("on/jego".into());
+    let user = User {
+        id: m.id.clone(),
+        ..Default::default()
+    };
+    match relation {
+        "blocked" => scene.social.list.blocked.push(user),
+        "incoming" | "outgoing" => scene.social.list.requests.push(Request {
+            id: "i".into(),
+            direction: relation.into(),
+            user,
+        }),
+        _ => {}
+    }
+    scene.me_id(members[0].id.clone());
+    scene.roster_members(&members);
+    scene.status("Połączono");
+    let rows: Vec<_> = [
+        "Kto idzie dziś na nocny spacer?",
+        "Ja! Spotkajmy się o 20:30.",
+        "Do zobaczenia przy bramie!",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, text)| {
+        let mut m = stellarr_client::Message {
+            id: format!("m{i}"),
+            channel_id: "a".into(),
+            content: text.into(),
+            created_at: format!("2026-12-19 18:4{i}"),
+            ..Default::default()
+        };
+        m.author.id = members[i].id.clone();
+        m.author.display_name = members[i].display_name.clone();
+        std::sync::Arc::new(m)
+    })
+    .collect();
+    scene.snapshot(
+        0,
+        rows.iter().enumerate().map(|(i, m)| Message {
+            raw: Some(m),
+            id: &m.id,
+            name: &m.author.display_name,
+            author_id: &m.author.id,
+            own: i == 0,
+            edited: false,
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: &m.content,
+            created_at: &m.created_at,
+        }),
+        false,
+    );
+    let x = scene.geometry.viewport.x + scene.geometry.padding() + 60;
+    let y = scene.row_y(1) + scene.room().messages[1].day_inset() as i32 + 17;
+    scene.pointer = Some((x, y));
+    assert!(scene.author_card(1));
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::Profile(..)))
+    ));
+    scene.social_result(View::Profile(
+        members[1].id.clone(),
+        None,
+        Some(Membership {
+            role: "Fotograf".into(),
+            color: "#93abbc".into(),
+            joined_at: "2026-03-19".into(),
+        }),
+    ));
+    scene
+}
+
+#[test]
+fn profile_actions_and_bounds() {
+    for (w, h) in [(320, 220), (320, 700), (680, 680), (1280, 800)] {
+        for relation in ["incoming", "blocked", "invite", "outgoing"] {
+            let mut scene = fixture(w, h, relation);
+            let l =
+                scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
+            assert_eq!(l.input().is_none(), relation == "blocked");
+            for (r, _, _) in &l.buttons {
+                assert_eq!(r.intersection(l.rect), Some(*r));
+            }
+            let (r, _, _) = l
+                .buttons
+                .iter()
+                .find(|(_, b, _)| matches!(b, Button::Relation(_)))
+                .unwrap();
+            for e in [Event::Move(r.x + 5, r.y + 5), Event::Down, Event::Up] {
+                scene.event(e, 0);
+            }
+            let Some(Action::Social(op)) = scene.take_action() else {
+                panic!()
+            };
+            assert!(matches!(
+                (relation, op),
+                ("incoming", Op::Accept(_))
+                    | ("blocked", Op::Unblock(_))
+                    | ("invite", Op::Invite(_))
+                    | ("outgoing", Op::Dismiss(_))
+            ));
+        }
+    }
+}
+
+#[test]
+#[ignore = "CPU benchmark and optional STELLARR_PROFILE_DIR snapshots"]
+fn profile_capture() {
+    for (w, h) in [(320, 700), (680, 680), (1280, 800)] {
+        for relation in ["incoming", "blocked", "invite"] {
+            let scene = fixture(w, h, relation);
+            if let Some(dir) = std::env::var_os("STELLARR_PROFILE_DIR") {
+                let mut s = Surface::new(w, h);
+                scene.draw(&mut s);
+                let mut f = std::io::BufWriter::new(
+                    std::fs::File::create(
+                        std::path::Path::new(&dir).join(format!("native-{relation}-{w}.ppm")),
+                    )
+                    .unwrap(),
+                );
+                write!(f, "P6\n{w} {h}\n255\n").unwrap();
+                for p in s.pixels().as_chunks::<4>().0 {
+                    f.write_all(&p[..3]).unwrap()
+                }
+            }
+            if relation != "incoming" {
+                continue;
+            }
+            let mut s = Surface::recorder(w, h);
+            let mut times = vec![];
+            for i in 0..110 {
+                s.reset();
+                let start = std::time::Instant::now();
+                scene.paint_card(&mut s);
+                std::hint::black_box(s.commands());
+                if i >= 10 {
+                    times.push(start.elapsed().as_micros())
+                }
+            }
+            times.sort_unstable();
+            println!("profile {w} p50={} p95={} us", times[49], times[94]);
+        }
+    }
+}
+
+#[test]
+fn profile_mouse_rechecks_request_and_avatar_opens_draft() {
+    let mut scene = fixture(1280, 800, "incoming");
+    let l = scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
+    let (b, ..) = l
+        .buttons
+        .iter()
+        .find(|(_, b, _)| matches!(b, Button::Relation(Op::Accept(_))))
+        .unwrap();
+    scene.event(Event::Move(b.x + 5, b.y + 5), 0);
+    scene.event(Event::Down, 0);
+    scene.social.list.requests[0].id = "replacement".into();
+    scene.event(Event::Up, 0);
+    assert!(scene.take_action().is_none());
+    scene.event(Event::Key(Key::Escape), 0);
+    let x = scene.geometry.viewport.x + scene.geometry.padding() + 15;
+    let y = scene.row_y(1) + scene.room().messages[1].day_inset() as i32 + 17;
+    for event in [Event::Move(x, y), Event::Down, Event::Up] {
+        scene.event(event, 0);
+    }
+    assert!(scene.shell.card.is_some());
+    scene.take_action();
+    scene.event(Event::Text("secret".into()), 0);
+    scene.event(Event::Preedit("private".into()), 0);
+    scene.social_result(View::AccountChanged);
+    assert!(scene.shell.card.is_none() && scene.preedit.is_empty());
+    assert!(scene.rooms[0].draft.body.is_empty());
+}
+#[test]
+fn profile_facts_are_scoped_to_the_current_person() {
+    let mut scene = fixture(680, 680, "invite");
+    let old_id = scene.shell.members[1].id.clone();
+    scene.show_card(2);
+    scene.social_result(View::Profile(
+        old_id,
+        Some("/assets/stale".into()),
+        Some(Membership {
+            role: "Old".into(),
+            color: "#ffffff".into(),
+            joined_at: String::new(),
+        }),
+    ));
+    let c = scene.shell.card.as_ref().unwrap();
+    assert_eq!(c.id, scene.shell.members[2].id);
+    assert!(c.facts.is_none());
+}

@@ -2,7 +2,7 @@ use super::*;
 use stellarr_client::social::Op as SocialOp;
 
 impl ChatScene {
-    fn relations(&self, id: &str) -> Vec<(&'static str, SocialOp)> {
+    pub(crate) fn relations(&self, id: &str) -> Vec<(&'static str, SocialOp)> {
         let Some(m) = self.shell.members.iter().find(|m| m.id == id) else {
             return vec![];
         };
@@ -31,15 +31,6 @@ impl ChatScene {
             web!("common.addFriend"),
             SocialOp::Invite(m.username.clone()),
         )]
-    }
-    pub(crate) fn person_icon(&self, id: &str) -> &'static str {
-        match self.relations(id).first().map(|(_, op)| op) {
-            Some(SocialOp::Invite(_)) => "userAdd",
-            Some(SocialOp::Unblock(_)) => "unlock",
-            Some(SocialOp::Accept(_)) => "tick",
-            Some(SocialOp::Dismiss(_)) => "clock",
-            _ => "dots",
-        }
     }
     pub(crate) fn person_actions(&mut self, id: String) {
         let Some(member) = self.shell.members.iter().find(|m| m.id == id) else {

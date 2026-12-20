@@ -59,6 +59,13 @@ impl Draft {
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
     }
+    pub(super) fn point_single(&mut self, r: Rect, x: i32) {
+        let l = self.layout(r, false, false);
+        self.jump(
+            l.caret(&self.body, 15, (x - Lines::origin(r, l.x)).max(0) as u32),
+            false,
+        );
+    }
     pub(super) fn point_draft(&mut self, r: Rect, x: i32, y: i32) {
         let l = self.layout(r, true, false);
         let i =
@@ -312,6 +319,9 @@ impl ChatScene {
         g.viewport.height = g.viewport.height.saturating_sub(dy);
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
+        if self.shell.card.is_some() {
+            return self.profile_ime();
+        }
         if self.gifs.open() {
             return Some(self.gif_ime());
         }

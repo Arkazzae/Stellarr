@@ -957,6 +957,7 @@ impl ChatScene {
                 let unread = p.unread;
                 *p = Panel {
                     unread,
+                    list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
                     ..Default::default()
                 };

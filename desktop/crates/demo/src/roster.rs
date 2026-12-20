@@ -24,13 +24,8 @@ pub(super) fn state(m: &Member) -> &'static str {
     }
 }
 
-pub(super) struct Card {
-    banner: Option<Vec<u8>>,
-    id: String,
-    anchor: i32,
-    active: usize,
-    pressed: Option<usize>,
-}
+mod card;
+pub(super) use card::Card;
 impl ChatScene {
     pub fn roster_members(&mut self, members: &[Member]) {
         members.clone_into(&mut self.shell.members);
@@ -40,7 +35,7 @@ impl ChatScene {
             .as_ref()
             .is_some_and(|card| !members.iter().any(|m| m.id == card.id))
         {
-            self.shell.card = None;
+            self.clear_profile_input();
         }
         self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
     }
@@ -141,12 +136,14 @@ impl ChatScene {
             _ if online(m) => MINT,
             _ => DIM,
         };
-        s.rounded(Rect::new(x - 2, y - 2, 10, 10), 5, PANEL);
-        s.rounded(Rect::new(x, y, 6, 6), 3, color);
+        let d = if size >= 64 { 10 } else { 6 };
+        s.rounded(Rect::new(x - 2, y - 2, d + 4, d + 4), d / 2 + 2, PANEL);
+        s.rounded(Rect::new(x, y, d, d), d / 2, color);
+        let half = (d / 2) as i32;
         match m.presence.as_str() {
-            "idle" => s.rounded(Rect::new(x + 3, y - 1, 4, 4), 2, PANEL),
-            "dnd" => s.fill(Rect::new(x + 1, y + 2, 4, 2), PANEL),
-            _ if !online(m) => s.rounded(Rect::new(x + 1, y + 1, 4, 4), 2, PANEL),
+            "idle" => s.rounded(Rect::new(x + half, y - 1, d - 2, d - 2), d / 2 - 1, PANEL),
+            "dnd" => s.fill(Rect::new(x + 1, y + half - 1, d - 2, 2), PANEL),
+            _ if !online(m) => s.rounded(Rect::new(x + 1, y + 1, d - 2, d - 2), d / 2 - 1, PANEL),
             _ => {}
         }
     }
@@ -229,210 +226,15 @@ impl ChatScene {
             .map(|room| room.name.as_str())
     }
     pub(super) fn show_card(&mut self, i: usize) {
-        let Some(m) = self.shell.members.get(i) else {
-            return;
-        };
-        let mut anchor = 60;
+        let mut anchor = self.geometry.roster;
         self.roster_rows(|j, r| {
             if j == i {
-                anchor = r.y
+                anchor = r
             }
         });
-        self.shell.card = Some(Card {
-            id: m.id.clone(),
-            banner: stellarr_client::images::default_banner(&m.id),
-            anchor,
-            active: 0,
-            pressed: None,
-        });
+        self.show_profile(i, anchor)
     }
 }
-impl ChatScene {
-    fn card_rect(&self, card: &Card) -> Rect {
-        let g = &self.geometry;
-        let w = g.w.saturating_sub(16).min(320);
-        let detail = self
-            .shell
-            .members
-            .iter()
-            .find(|m| m.id == card.id)
-            .is_some_and(|m| {
-                m.pronouns.is_some()
-                    || m.custom_status.is_some()
-                    || m.bio.is_some()
-                    || self.call_name(&m.id).is_some()
-            });
-        let h = g.h.saturating_sub(16).min(if detail { 344 } else { 254 });
-        Rect::new(
-            (g.roster.x - w as i32 + if g.roster.width == 264 { 12 } else { 0 })
-                .clamp(8, (g.w as i32 - w as i32 - 8).max(8)),
-            card.anchor.min(g.h as i32 - h as i32 - 8).max(8),
-            w,
-            h,
-        )
-    }
-    fn card_buttons(&self, card: &Card) -> Vec<(Rect, &'static str)> {
-        let r = self.card_rect(card);
-        let mut out = vec![(Rect::new(r.x + r.width as i32 - 38, r.y + 6, 32, 32), "x")];
-        if self.live.is_some() {
-            out.push((
-                Rect::new(
-                    r.x + 16,
-                    r.y + r.height as i32 - 60,
-                    r.width.saturating_sub(32),
-                    44,
-                ),
-                if card.id == self.shell.me_id {
-                    tr!(
-                        "Mój profil i preferencje",
-                        "My profile and preferences",
-                        "Profil und Einstellungen"
-                    )
-                } else {
-                    web!("common.message")
-                },
-            ));
-        }
-        if self.live.is_some() && card.id != self.shell.me_id {
-            out.push((
-                Rect::new(r.x + r.width as i32 - 78, r.y + 6, 36, 36),
-                self.person_icon(&card.id),
-            ));
-        }
-        out
-    }
-    pub(super) fn card_event(&mut self, event: &Event) -> bool {
-        let Some(card) = self.shell.card.as_ref() else {
-            return false;
-        };
-        let buttons = self.card_buttons(card);
-        let rect = self.card_rect(card);
-        let hit = self
-            .pointer
-            .and_then(|(x, y)| buttons.iter().position(|(r, _)| r.contains(x, y)));
-        let card = self.shell.card.as_mut().unwrap();
-        let clicked = match *event {
-            Event::Move(x, y) => {
-                self.pointer = Some((x, y));
-                if let Some(i) = buttons.iter().position(|(r, _)| r.contains(x, y)) {
-                    card.active = i;
-                }
-                None
-            }
-            Event::Leave => {
-                self.pointer = None;
-                None
-            }
-            Event::Tab { reverse } => {
-                card.active =
-                    (card.active + if reverse { buttons.len() - 1 } else { 1 }) % buttons.len();
-                None
-            }
-            Event::Down if self.pointer.is_some_and(|(x, y)| !rect.contains(x, y)) => Some(0),
-            Event::Down => {
-                card.pressed = hit;
-                None
-            }
-            Event::Up => card.pressed.take().filter(|i| Some(*i) == hit),
-            Event::Key(Key::Enter | Key::Submit) => Some(card.active),
-            Event::Blur | Event::Key(Key::Escape) => Some(0),
-            _ => None,
-        };
-        if let Some(i) = clicked {
-            let id = card.id.clone();
-            self.shell.card = None;
-            self.focus.pressed = None;
-            if i > 0 {
-                if self.overlay() {
-                    self.shell.roster = Some(false);
-                    self.relayout();
-                }
-                if i == 2 {
-                    self.person_actions(id);
-                } else if id == self.shell.me_id {
-                    self.open_account_card();
-                } else {
-                    self.relationship(id.clone(), stellarr_client::social::Op::Open(id));
-                }
-            }
-        }
-        true
-    }
-    pub(super) fn paint_card(&self, s: &mut Surface) {
-        let Some(card) = &self.shell.card else {
-            return;
-        };
-        let Some(m) = self.shell.members.iter().find(|m| m.id == card.id) else {
-            return;
-        };
-        let r = self.card_rect(card);
-        let x = r.x + 16;
-        let end = r.x + r.width as i32 - 16;
-        s.rounded(r, 15, PANEL);
-        s.border(r, 15, 1, LINE);
-        s.with_clip(r, |s| {
-            s.rounded(
-                Rect::new(r.x + 1, r.y + 1, r.width.saturating_sub(2), 65),
-                14,
-                SOFT,
-            );
-            if let Some(bytes) = &card.banner {
-                s.bitmap(Rect::new(r.x, r.y, r.width, 88), 320, 88, bytes, false);
-            }
-            self.member_avatar(s, x, r.y + 56, 64, m);
-            label(s, x, r.y + 136, end, &m.display_name, 20, INK);
-            let mut handle = state(m).to_owned();
-            if !m.username.is_empty() {
-                handle = format!("@{}", m.username);
-            }
-            label(s, x, r.y + 164, end, &handle, 13, BODY);
-            let mut y = r.y + 190;
-            for detail in [
-                m.pronouns.as_deref(),
-                m.custom_status.as_deref(),
-                self.call_name(&m.id),
-                m.bio.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                for line in wrap(detail, 13, r.width.saturating_sub(32)) {
-                    if y + 18 > r.y + r.height as i32 - 64 {
-                        break;
-                    }
-                    label(s, x, y, end, line, 13, BODY);
-                    y += 18;
-                }
-            }
-            for (i, (b, name)) in self.card_buttons(card).into_iter().enumerate() {
-                if i != 1 {
-                    s.rounded(b, 16, Color::rgba(0, 0, 0, 160));
-                    icon(s, name, b.x + 8, b.y + 8, 16, WHITE);
-                } else {
-                    s.rounded(b, 10, FIELD);
-                    s.border(b, 10, 1, LINE);
-                    label(s, b.x + 12, b.y + 12, end - 38, name, 13, BODY);
-                    icon(
-                        s,
-                        if m.id == self.shell.me_id {
-                            "edit"
-                        } else {
-                            "send"
-                        },
-                        end - 30,
-                        b.y + 14,
-                        16,
-                        BODY,
-                    );
-                }
-                if i == card.active {
-                    s.border(b, 8, 1, LILAC);
-                }
-            }
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +258,7 @@ mod tests {
                 scene.event(e, 0);
             }
             assert!(scene.shell.card.is_some());
+            scene.take_action();
             scene.roster_members(&[b.clone(), a.clone()]);
             scene.draw(&mut Surface::new(w, 700));
             scene.event(Event::Tab { reverse: false }, 0);

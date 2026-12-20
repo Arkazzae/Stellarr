@@ -809,6 +809,12 @@ impl Session {
                 {
                     client.command(Command::MarkDirect(id));
                 }
+                if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+                    && let Some(op) = chat.take_profile_send()
+                    && !client.command(Command::Social(op))
+                {
+                    chat.social_result(stellarr_client::social::View::Error(busy()));
+                }
             }
             Update::ServerUpdated(server) => {
                 if let Some(i) = self.servers.iter().position(|id| id == &server.id)
@@ -1048,6 +1054,7 @@ impl Session {
                         chat.invalidate_threads(None, None)
                     }
                     if !self.live {
+                        chat.clear_profile_input();
                         chat.clear_typing()
                     }
                     chat.status(match status {
