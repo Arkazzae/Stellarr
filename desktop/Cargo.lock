@@ -3917,12 +3917,14 @@ dependencies = [
 name = "stellarr-client"
 version = "0.3.0"
 dependencies = [
+ "ashpd",
  "audiopus_sys",
  "aws-lc-rs",
  "cpal",
  "data-encoding",
  "futures-util",
  "image",
+ "libloading",
  "mime_guess",
  "opus",
  "reqwest",
@@ -3937,6 +3939,7 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
