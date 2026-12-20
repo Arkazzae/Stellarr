@@ -5,6 +5,8 @@ use Control::*;
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {
     Channel(usize),
+    ThreadList(usize),
+    ThreadRow(usize, usize),
     Group(usize),
     RailSettings(Option<usize>),
     VoiceGroup,
@@ -278,10 +280,11 @@ impl ChatScene {
         self.shell.unread = u;
     }
     pub fn has_drafts(&self) -> bool {
-        self.rooms.iter().any(|room| {
-            !room.draft.body.is_empty()
-                || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
-        })
+        self.threads.has_drafts()
+            || self.rooms.iter().any(|room| {
+                !room.draft.body.is_empty()
+                    || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
+            })
     }
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
@@ -562,7 +565,7 @@ impl ChatScene {
                 list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
                 list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
             }
-            if self.room().mode.is_some() {
+            if !self.panel.reading() && self.room().mode.is_some() {
                 list.push((Cancel, Rect::new(end - 55, g.field.y - 39, 30, 30)));
                 if matches!(self.room().mode, Some(Mode::Delete(..))) {
                     list.push((Confirm, Rect::new(end - 122, g.field.y - 39, 64, 30)));
@@ -624,7 +627,7 @@ impl ChatScene {
                 }
             });
         }
-        if !self.shell.drawer && !self.overlay() {
+        if !self.panel.reading() && !self.shell.drawer && !self.overlay() {
             list.push((Input, g.field));
             let step = self.button_step(g);
             if self.live.is_some() {
@@ -715,9 +718,13 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                Channel(_) | Group(_) | VoiceGroup | Level(_) | RailSettings(Some(_)) => {
-                    g.rail.contains(x, y)
-                }
+                ThreadList(_)
+                | ThreadRow(..)
+                | Channel(_)
+                | Group(_)
+                | VoiceGroup
+                | Level(_)
+                | RailSettings(Some(_)) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Person(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
@@ -856,7 +863,12 @@ impl ChatScene {
 }
 impl ChatScene {
     pub(super) fn activate(&mut self, c: Control) {
-        if self.panel.open && matches!(c, Channel(_) | Server(_) | Social | Search | Admin) {
+        if self.panel.open
+            && matches!(
+                c,
+                Channel(_) | Server(_) | Social | Search | Admin | Reply(_) | Edit(_) | Delete(_)
+            )
+        {
             self.close_channel_panel()
         }
         let a = self.active;
@@ -1013,6 +1025,8 @@ impl ChatScene {
                     self.shell.drawer = false;
                 }
             }
+            ThreadList(i) => self.toggle_threads(i),
+            ThreadRow(i, n) => self.choose_thread(i, n),
             Channel(i) => {
                 if self.live.is_some() {
                     self.activate_live()

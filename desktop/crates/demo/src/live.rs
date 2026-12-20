@@ -101,7 +101,10 @@ impl Row {
     }
 }
 impl Row {
-    fn channel(m: Message<'_>, provider: Option<&stellarr_client::gifs::Provider>) -> Self {
+    pub(super) fn channel(
+        m: Message<'_>,
+        provider: Option<&stellarr_client::gifs::Provider>,
+    ) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
         Self {
             remote: Some(Box::new(Meta {
@@ -281,6 +284,10 @@ impl ChatScene {
         let Some(content) = l.pending[index].take() else {
             return;
         };
+        if self.finish_thread(index, &content, error) {
+            return;
+        }
+        let l = self.live.as_mut().unwrap();
         let gif = self.gifs.finish(index, error.is_some());
         if let Some(msg) = error {
             l.notice = msg.into();

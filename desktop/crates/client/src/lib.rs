@@ -17,7 +17,7 @@ mod worker;
 
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
-pub use stellarr_cache::Message;
+pub use stellarr_cache::{Message, Quote};
 use tokio::sync::mpsc;
 
 pub struct Credentials {
@@ -133,6 +133,7 @@ pub enum Event {
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),
+    ThreadChanged(String, Option<String>),
     Voice(voice::Update),
     Bootstrap {
         layout: Arc<chat_ops::admin::order::Layout>,

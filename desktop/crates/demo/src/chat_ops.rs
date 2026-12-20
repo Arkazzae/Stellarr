@@ -470,6 +470,7 @@ impl ChatScene {
                 .collect(),
         )
     }
+    #[cfg(test)]
     pub(super) fn panel_reply(&mut self, id: String) {
         self.tools.show(
             web!("room.thread"),
@@ -953,6 +954,11 @@ impl ChatScene {
             Pick::Run(op @ (Op::Pins | Op::Threads)) => {
                 self.tools = Tools::default();
                 self.open_channel_panel(if matches!(op, Op::Pins) { 1 } else { 4 });
+                return;
+            }
+            Pick::Run(Op::Thread(id)) => {
+                self.tools = Tools::default();
+                self.open_thread(self.active, id, false);
                 return;
             }
             Pick::Run(op) => op,

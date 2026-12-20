@@ -838,6 +838,13 @@ impl Session {
                     chat.navigation(layout, &self.ids);
                 }
             }
+            Update::ThreadChanged(channel, removed) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.invalidate_threads(Some(i), removed.as_deref())
+                }
+            }
             Update::Lookup(channel, token, result) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat
@@ -1037,6 +1044,9 @@ impl Session {
                 }
                 self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
+                    if self.live {
+                        chat.invalidate_threads(None, None)
+                    }
                     if !self.live {
                         chat.clear_typing()
                     }
@@ -1055,6 +1065,9 @@ impl Session {
         if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
             && let Some(server) = self.servers.get(chat.active_server())
         {
+            if self.live && !self.switching {
+                chat.sync_threads(client, &self.ids)
+            }
             chat.refresh_open_views(client, &self.me, server, &self.ids);
         }
         true

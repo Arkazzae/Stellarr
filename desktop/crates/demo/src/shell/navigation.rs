@@ -30,6 +30,9 @@ impl Navigation {
     }
 }
 impl ChatScene {
+    pub(crate) fn thread_controls(&self) -> bool {
+        self.shell.navigation.is_some()
+    }
     pub fn active_server(&self) -> usize {
         self.shell.server
     }
@@ -47,6 +50,7 @@ impl ChatScene {
     /// The caller verifies the account and server before handing over the
     /// previous scene. Never reattach a draft by its old list position.
     pub fn restore_drafts(&mut self, old: Self, old_ids: &[String], ids: &[String]) {
+        self.threads.restore(old.threads, old_ids, ids);
         for (mut room, id) in old.rooms.into_iter().zip(old_ids) {
             if let Some(i) = ids.iter().position(|v| v == id)
                 && let Some(new) = self.rooms.get_mut(i)
@@ -128,6 +132,7 @@ impl ChatScene {
             drag: None,
         });
         self.channel_order(order, voice);
+        self.retain_threads();
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
@@ -208,7 +213,20 @@ impl ChatScene {
                     y += self.voice_row(n, y, &mut visit);
                 } else {
                     visit(c, row(y, 32));
-                    y += 32;
+                    if let Channel(i) = c {
+                        let r = row(y, 32);
+                        visit(
+                            ThreadList(i),
+                            Rect::new(r.x + r.width as i32 - 30, r.y, 30, 32),
+                        );
+                        y += 32;
+                        for n in 0..self.threads.count(i) {
+                            visit(ThreadRow(i, n), row(y, 44));
+                            y += 44;
+                        }
+                    } else {
+                        y += 32
+                    }
                 }
             }
         }

@@ -1,0 +1,342 @@
+use super::reader::field;
+use super::*;
+fn scene(w: u32, h: u32) -> ChatScene {
+    let mut c = ChatScene::connected(
+        w,
+        h,
+        "Klub Nocny".into(),
+        "Ada Nowak".into(),
+        ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"]
+            .map(String::from)
+            .to_vec(),
+    );
+    c.channels(vec![(String::new(), "Tekstowe".into()); 4]);
+    c.composer_permissions(
+        [
+            "manageChannels",
+            "moderateMembers",
+            "sendMessages",
+            "attachFiles",
+            "addReactions",
+            "viewChannel",
+            "connect",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    let names = [
+        "Ada Nowak",
+        "Emil Polak",
+        "Mira Lis",
+        "Norbert Rak",
+        "Stefan Król",
+        "Zofia Kot",
+    ];
+    let users = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| stellarr_client::Member {
+            id: format!("00000000-0000-4000-8000-{:012}", i + 1),
+            username: ["ada", "emil", "mira", "norbert", "stefan", "zofia"][i].into(),
+            display_name: name.to_string(),
+            presence: ["online", "idle", "dnd", "online", "offline", "offline"][i].into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    c.me_id(users[0].id.clone());
+    c.roster_members(&users);
+    c.status("Połączono");
+    let mut v = stellarr_client::voice::fixture();
+    v.members.clear();
+    use stellarr_client::chat_ops::admin::{Room, access::Section, order::Layout};
+    let sections = ["Spotkania", "Warsztat", "Archiwum"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Section {
+            id: format!("00000000-0000-4000-a000-{i:012}"),
+            name: name.to_string(),
+        })
+        .collect::<Vec<_>>();
+    let rooms = [
+        "ogólny",
+        "nocne-wypady",
+        "fotografia",
+        "giełda-sprzętu",
+        "Przy ognisku",
+        "Planowanie",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, name)| Room {
+        id: format!("00000000-0000-4000-9000-{i:012}"),
+        name: name.to_string(),
+        section_id: Some(sections[[0, 0, 1, 1, 0, 1][i]].id.clone()),
+        kind: if i < 4 { "text".into() } else { "voice".into() },
+        topic: String::new(),
+        user_limit: 0,
+    })
+    .collect::<Vec<_>>();
+    v.members.insert(
+        rooms[4].id.clone(),
+        users[2..4]
+            .iter()
+            .enumerate()
+            .map(|(i, m)| stellarr_client::voice::Member {
+                user_id: m.id.clone(),
+                display_name: m.display_name.clone(),
+                muted: i == 1,
+            })
+            .collect(),
+    );
+    c.voice = Some(v);
+    let ids = rooms
+        .iter()
+        .take(4)
+        .map(|r| r.id.clone())
+        .collect::<Vec<_>>();
+    c.navigation(std::sync::Arc::new(Layout { rooms, sections }), &ids);
+    c
+}
+fn rows(count: usize) -> Vec<Wire> {
+    (0..count)
+        .map(|i| {
+            let mut m = Wire {
+                id: i.to_string(),
+                content: [
+                    "Kto idzie dziś na nocny spacer?",
+                    "Ja! Spotkajmy się o 20:30.",
+                    "Do zobaczenia przy bramie!",
+                ][i % 3]
+                    .into(),
+                created_at: format!("2026-12-19T17:4{}:00Z", i % 3),
+                ..Default::default()
+            };
+            m.author.display_name = ["Ada Nowak", "Emil Polak", "Mira Lis"][i % 3].into();
+            m.author.id = format!("00000000-0000-4000-8000-{:012}", i % 3 + 1);
+            if i > 0 {
+                m.reply_to = Some(stellarr_client::Quote {
+                    id: "0".into(),
+                    author_name: "Ada Nowak".into(),
+                    preview: "Kto idzie dziś na nocny spacer?".into(),
+                })
+            }
+            m
+        })
+        .collect()
+}
+fn load(c: &mut ChatScene, expanded: bool, count: usize) {
+    c.open_thread(0, "0".into(), expanded);
+    let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
+        panic!()
+    };
+    c.lookup_result(0, token, ResultView::Thread(id, rows(count)))
+}
+#[test]
+fn replies_stay_on_root_and_leave_channel_draft_alone() {
+    let mut c = scene(1440, 900);
+    c.rooms[0].draft.insert("channel");
+    load(&mut c, false, 3);
+    assert_eq!(c.panel_rect().width, THREAD_WIDTH);
+    for text in ["first", "second"] {
+        c.event(Event::Text(text.into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(
+            matches!(c.take_action(),Some(Action::Reply(0,id,content)) if id=="0"&&content==text)
+        );
+        c.finish_send(0, None);
+        assert_eq!(c.room().draft.body, "channel");
+    }
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.panel_rect().width > PANEL_WIDTH);
+    c.event(Event::Text("retry".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    c.close_channel_panel();
+    c.finish_send(0, Some("offline"));
+    load(&mut c, false, 3);
+    assert_eq!(c.threads.drafts[&(0, "0".into())].body, "retry");
+    assert_eq!(c.panel_rect().width, THREAD_WIDTH);
+    c.invalidate_threads(Some(0), Some("0"));
+    assert!(!c.panel.open && c.has_drafts());
+}
+#[test]
+fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
+    let mut c = scene(1440, 900);
+    c.toggle_threads(1);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Lookup(1, _, Some(Op::Threads)))
+    ));
+    assert_eq!(c.active, 0);
+    c.threads.rows.push(Card::message(rows(1).remove(0), ""));
+    c.choose_thread(1, 0);
+    assert!(matches!(c.take_action(), Some(Action::Select(1))));
+    assert_eq!(c.active, 1);
+    assert_eq!(c.read_channel(), None);
+    assert!(c.panel.reader.as_ref().unwrap().dirty);
+    c.event(Event::Text("private".into()), 0);
+    c.shell.order = vec![0];
+    c.retain_threads();
+    c.lookup_result(1, c.threads.revision, ResultView::Threads(vec![]));
+    assert!(c.threads.rail.is_none() && !c.panel.open && !c.has_drafts())
+}
+#[test]
+fn stale_refresh_does_not_restore_deleted_rows_and_anchor_survives_append() {
+    let mut c = scene(320, 700);
+    load(&mut c, true, 70);
+    c.event(Event::Key(Key::PageUp), 0);
+    let offset = |c: &ChatScene| c.panel.reader.as_ref().unwrap().timeline.offset();
+    let before = offset(&c);
+    c.thread_result(ResultView::Thread("0".into(), rows(71)));
+    assert_eq!(offset(&c), before);
+    c.panel.request(0, Some(Op::Thread("0".into())));
+    c.invalidate_threads(Some(0), Some("60"));
+    c.lookup_result(0, c.panel.token, ResultView::Thread("0".into(), rows(71)));
+    assert_eq!(c.panel.reader.as_ref().unwrap().rows.len(), 70)
+}
+#[test]
+#[ignore = "writes synthetic previews and times reader layout"]
+fn preview_threads() {
+    use std::{io::Write, time::Instant};
+    let out = std::path::PathBuf::from(std::env::var_os("THREAD_OUT").unwrap());
+    for (w, h, expanded) in [
+        (320, 700, true),
+        (680, 700, true),
+        (1440, 900, true),
+        (1440, 900, false),
+    ] {
+        let mut c = scene(w, h);
+        let posts = rows(3).into_iter().map(Arc::new).collect::<Vec<_>>();
+        c.snapshot(
+            0,
+            posts.iter().map(|m| Message {
+                raw: Some(m),
+                id: &m.id,
+                name: &m.author.display_name,
+                author_id: &m.author.id,
+                created_at: &m.created_at,
+                own: m.id == "0",
+                edited: false,
+                likes: 0,
+                liked: false,
+                reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
+                content: &m.content,
+            }),
+            false,
+        );
+        load(&mut c, expanded, 3);
+        c.threads
+            .rows
+            .push(Card::summary(posts[1].reply_to.clone().unwrap(), 2));
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        let name = if expanded {
+            w.to_string()
+        } else {
+            "dock".into()
+        };
+        let mut file = std::io::BufWriter::new(
+            std::fs::File::create(out.join(format!("native-{name}.ppm"))).unwrap(),
+        );
+        write!(file, "P6\n{w} {h}\n255\n").unwrap();
+        for p in surface.pixels().as_chunks::<4>().0 {
+            file.write_all(&p[..3]).unwrap()
+        }
+        let mut samples = vec![];
+        for i in 0..55 {
+            let result = ResultView::Thread("0".into(), rows(100));
+            let start = Instant::now();
+            c.thread_result(result);
+            if i >= 5 {
+                samples.push(start.elapsed().as_micros())
+            }
+        }
+        samples.sort();
+        eprintln!(
+            "{name}, 100 rows layout µs: p50 {} p95 {} max {}",
+            samples[24], samples[47], samples[49]
+        );
+    }
+}
+
+fn click(c: &mut ChatScene, x: i32, y: i32) {
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        c.event(e, 0);
+    }
+}
+#[test]
+fn picker_and_formatting_route_only_to_the_reader() {
+    for w in [320, 680, 1440] {
+        let mut c = scene(w, 700);
+        c.rooms[0].draft.insert("channel");
+        load(&mut c, false, 3);
+        let r = c.panel_rect();
+        let f = field(r);
+        c.event(Event::Text("text".into()), 0);
+        c.event(Event::Key(Key::SelectAll), 0);
+        click(&mut c, r.x + 35, f.y + 20);
+        click(&mut c, r.x + 35, f.y - 26);
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**");
+        c.event(Event::Key(Key::End), 0);
+        click(&mut c, r.x + r.width as i32 - 80, f.y + 20);
+        assert!(c.emoji.is_open());
+        c.channel_emoji(&[":wave:".into()]);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**:wave:");
+        assert_eq!(c.room().draft.body, "channel");
+        assert!(c.ime_position().is_some_and(|(x, y)| r.contains(x, y)));
+        click(&mut c, r.x + r.width as i32 - 30, f.y + 20);
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Reply(0, "0".into(), "**text**:wave:".into()))
+        );
+        c.event(Event::Text(" more".into()), 0);
+        c.finish_send(0, None);
+        assert_eq!(
+            c.threads.drafts[&(0, "0".into())].body,
+            "**text**:wave: more"
+        );
+        click(&mut c, r.x + r.width as i32 - 20, r.y + 25);
+        assert!(!c.panel.open);
+    }
+}
+#[test]
+fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
+    let mut c = scene(320, 700);
+    c.open_thread(0, "0".into(), false);
+    let stale = c.panel.token;
+    c.event(Event::Text("draft".into()), 0);
+    c.close_channel_panel();
+    c.invalidate_threads(Some(0), Some("0"));
+    c.rail_result(ResultView::Threads(vec![]));
+    assert_eq!(c.threads.rows.len(), 1);
+    assert!(!c.threads.rows[0].preview.contains("draft"));
+    c.choose_thread(0, 0);
+    c.lookup_result(0, stale, ResultView::Thread("0".into(), rows(3)));
+    assert!(c.panel.busy && c.panel.reader.as_ref().unwrap().rows.is_empty());
+    c.lookup_result(
+        0,
+        c.panel.token,
+        ResultView::Error("Brak dostępu do kanału."),
+    );
+    assert!(c.has_drafts());
+    click(&mut c, 100, 110);
+    assert!(c.has_drafts());
+    click(&mut c, 100, 110);
+    assert!(!c.has_drafts() && !c.panel.open);
+}
+#[test]
+fn reading_obscures_channel_even_at_bottom() {
+    let mut c = scene(1440, 900);
+    c.rooms[0].messages = fixture::messages(42, 1);
+    c.rooms[0].messages.truncate(1);
+    c.rooms[0].timeline = Timeline::new(&[70], 600);
+    assert_eq!(c.read_channel(), Some(0));
+    for expanded in [false, true] {
+        load(&mut c, expanded, 3);
+        assert_eq!(c.read_channel(), None);
+        c.invalidate_threads(None, None);
+        assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.dirty);
+        c.close_channel_panel();
+        assert_eq!(c.read_channel(), Some(0));
+    }
+}

@@ -217,6 +217,19 @@ async fn real_api() {
             .post(&url)
             .json(&json!({"content":text,"clientMessageId":new_message_id()}))
     };
+    // Older than the initial page, including the reply. A detached lookup
+    // must not contaminate the channel snapshot or advance its cursor.
+    let old: Value = post("old root")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let old_id = old["id"].as_str().unwrap();
+    let old_reply:Value=writer.post(&url).json(&json!({"content":"old reply","replyToMessageId":old_id,"clientMessageId":new_message_id()})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     for i in 0..53 {
         post(&format!("seed {i}"))
             .send()
@@ -244,6 +257,45 @@ async fn real_api() {
     assert!(reader.older);
     assert_eq!(reader.count("seed 52"), 1);
     assert_eq!(reader.count("seed 0"), 0);
+    use stellarr_client::chat_ops::{Op, ResultView};
+    for (token, op) in [(31, Op::Threads), (32, Op::Thread(old_id.into()))] {
+        assert!(
+            reader
+                .client
+                .command(Command::Lookup(channel.into(), token, Some(op)))
+        );
+        reader
+            .wait(|event, _| match event {
+                Event::Lookup(id, n, view) => {
+                    assert_eq!((id.as_str(), *n), (channel, token));
+                    match view {
+                        ResultView::Threads(rows) => assert!(
+                            rows.iter()
+                                .any(|t| t.root.id == old_id && t.reply_count == 1)
+                        ),
+                        ResultView::Thread(id, rows) => {
+                            assert_eq!(id, old_id);
+                            assert_eq!(rows.len(), 2);
+                            assert_eq!(rows[1].content, "old reply");
+                        }
+                        _ => panic!("{view:?}"),
+                    }
+                    true
+                }
+                _ => false,
+            })
+            .await;
+    }
+    assert!(reader.older && reader.count("old reply") == 0);
+    let reply_id = old_reply["id"].as_str().unwrap();
+    writer
+        .delete(format!("{origin}/api/messages/{reply_id}"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.wait(|e,_|matches!(e,Event::ThreadChanged(id,Some(removed)) if id==channel&&removed==reply_id)).await;
     assert!(reader.client.command(Command::Older(channel.into())));
     reader.wait(|_, r| r.count("seed 0") == 1).await;
 
@@ -307,7 +359,6 @@ async fn real_api() {
             })
         })
         .await;
-    use stellarr_client::chat_ops::{Op, ResultView};
     reader
         .operation(
             Op::Thread(parent.clone()),

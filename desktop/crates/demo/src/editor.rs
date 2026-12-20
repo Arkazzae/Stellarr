@@ -173,6 +173,9 @@ impl Lines {
 
 impl ChatScene {
     pub(super) fn picker_area(&self) -> Rect {
+        if self.panel.reading() {
+            return self.panel_rect();
+        }
         let v = self.geometry.viewport;
         Rect::new(
             v.x,
@@ -312,17 +315,24 @@ impl ChatScene {
         if self.gifs.open() {
             return Some(self.gif_ime());
         }
-        if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
-            return None;
-        }
-        let r = self.editor_rect();
-        let l = self.editor().layout(
-            r,
-            self.focus.focused == Some(Control::Input),
-            self.focus.focused == Some(Control::Input) && self.room().language().is_some(),
-        );
+        let empty = Draft::default();
+        let (r, draft, multi, code) = if let Some((r, d)) = self.thread_editor() {
+            (r, d.unwrap_or(&empty), true, false)
+        } else {
+            if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
+                return None;
+            }
+            let multi = self.focus.focused == Some(Control::Input);
+            (
+                self.editor_rect(),
+                self.editor(),
+                multi,
+                multi && self.room().language().is_some(),
+            )
+        };
+        let l = draft.layout(r, multi, code);
         let caret = l
-            .composition(self.editor(), &self.preedit)
+            .composition(draft, &self.preedit)
             .map_or_else(|| l.x + l.measure(&self.preedit, 15) as i32, |(_, _, x)| x);
         Some((Lines::origin(r, caret) + caret, l.y(r) + 22))
     }
@@ -346,11 +356,25 @@ impl ChatScene {
         self.editor_mut().jump(pos, extend);
     }
     pub(super) fn edit_key(&mut self, key: Key, extend: bool) {
-        use Key::*;
         let multi = self.focus.focused == Some(Control::Input);
         let r = self.editor_rect();
         let code = multi && self.room().language().is_some();
-        let draft = self.editor_mut();
+        if let Some(data) = self.editor_mut().key_at(r, multi, code, key, extend) {
+            self.action = Some(Action::Copy(data))
+        }
+    }
+}
+impl Draft {
+    pub(crate) fn key_at(
+        &mut self,
+        r: Rect,
+        multi: bool,
+        code: bool,
+        key: Key,
+        extend: bool,
+    ) -> Option<String> {
+        use Key::*;
+        let draft = self;
         let sel = draft.selection();
         match key {
             SelectAll => {
@@ -362,7 +386,7 @@ impl ChatScene {
                 if key == Cut {
                     draft.insert("")
                 }
-                self.action = Some(Action::Copy(data))
+                return Some(data);
             }
             Home | End | Up | Down if multi => {
                 let l = draft.layout(r, true, code);
@@ -399,7 +423,10 @@ impl ChatScene {
             }
             _ => draft.move_key(key, extend),
         }
+        None
     }
+}
+impl ChatScene {
     pub(super) fn paint_edit(
         &self,
         s: &mut Surface,

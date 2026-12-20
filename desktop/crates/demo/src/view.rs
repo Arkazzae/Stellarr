@@ -4,7 +4,7 @@ use stellarr_ui::icons::{self, draw as icon};
 
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
-fn identity(id: &str) -> (Color, Color) {
+pub(super) fn identity(id: &str) -> (Color, Color) {
     const COLORS: [(Color, Color); 12] = [
         (rgb(100, 107, 220), rgb(164, 177, 255)),
         (rgb(149, 89, 199), rgb(210, 161, 255)),
@@ -23,6 +23,30 @@ fn identity(id: &str) -> (Color, Color) {
         (h ^ u32::from(c)).wrapping_mul(0x01000193)
     });
     COLORS[hash as usize % 12]
+}
+pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32) {
+    let left = v.x + pad;
+    let right = v.x + v.width as i32 - pad;
+    if msg.day_inset() > 0
+        && let Some(day) = msg.time.get(..10).and_then(|iso| {
+            stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
+        })
+    {
+        let center = v.x + v.width as i32 / 2;
+        let len = width(&day, 12) as i32;
+        let x1 = center - len / 2;
+        let x2 = x1 + len;
+
+        s.fill(
+            Rect::new(left, y + 19, (x1 - left - 12).max(0) as u32, 1),
+            LINE,
+        );
+        s.fill(
+            Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
+            LINE,
+        );
+        label(s, x1.max(left), y + 11, right, &day, 12, DIM);
+    }
 }
 pub(super) fn avatar(
     scene: &ChatScene,
@@ -118,29 +142,7 @@ impl ChatScene {
                 let msg = &room.messages[i];
                 let active = hovered == Some(i);
                 let inset = msg.day_inset();
-                if inset > 0
-                    && let Some(day) = msg.time.get(..10).and_then(|iso| {
-                        stellarr_client::chat_ops::agenda::clock::day_heading(
-                            iso,
-                            language::current(),
-                        )
-                    })
-                {
-                    let center = v.x + v.width as i32 / 2;
-                    let len = width(&day, 12) as i32;
-                    let x1 = center - len / 2;
-                    let x2 = x1 + len;
-                    let right = g.end() - g.padding();
-                    s.fill(
-                        Rect::new(left, y + 19, (x1 - left - 12).max(0) as u32, 1),
-                        LINE,
-                    );
-                    s.fill(
-                        Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
-                        LINE,
-                    );
-                    label(s, x1.max(left), y + 11, right, &day, 12, DIM);
-                }
+                day_divider(s, msg, v, y, g.padding());
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
                 if self.shell.found == Some(i) {
@@ -159,8 +161,18 @@ impl ChatScene {
                 }
                 let mut top = row_top + 9;
                 if let Some(reply) = &msg.reply {
-                    icon(s, "reply", left + 20, top, 16, DIM);
-                    label(s, x, top, g.end() - 20, reply, 13, DIM);
+                    s.fill(Rect::new(left + 20, top + 11, 1, 9), DIM);
+                    s.fill(Rect::new(left + 21, top + 9, 2, 2), DIM);
+                    s.fill(Rect::new(left + 23, top + 8, 22, 1), DIM);
+                    let end = g.end() - 20;
+                    let mut start = x;
+                    if let Some(q) = msg.wire().and_then(|m| m.reply_to.as_ref()) {
+                        let name = format!("@{}", q.author_name);
+                        let span = width(&name, 13).min(g.column() / 2) as i32;
+                        label(s, x, top, x + span, &name, 13, BODY);
+                        start += span + 6;
+                    }
+                    label(s, start, top, end, &channel_panel::snippet(reply), 13, DIM);
                     top += 22;
                 }
                 if !msg.grouped {
@@ -446,7 +458,24 @@ impl ChatScene {
                         DIM,
                     );
                 }),
+                ThreadList(i) => s.with_clip(rail, |s| {
+                    let open = self.threads.count(i) > 0;
+                    icon(
+                        s,
+                        if open { "caretUp" } else { "thread" },
+                        r.x + 7,
+                        r.y + 9,
+                        14,
+                        if self.focus.hovered == Some(c) || open {
+                            LILAC
+                        } else {
+                            DIM
+                        },
+                    )
+                }),
+                ThreadRow(i, n) => s.with_clip(rail, |s| self.paint_thread_row(s, r, i, n)),
                 Channel(i) => s.with_clip(rail, |s| {
+                    let end = end - if self.thread_controls() { 28 } else { 0 };
                     let on = i == self.active;
                     if on || self.focus.hovered == Some(c) {
                         s.rounded(r, 6, if on { ROOM } else { OVER })
@@ -709,7 +738,9 @@ impl ChatScene {
         }
         self.draw_messages(s);
         self.draw_typing(s);
-        if let Some(mode) = &self.room().mode {
+        if !self.panel.reading()
+            && let Some(mode) = &self.room().mode
+        {
             let y = g.field.y - 42;
             s.rounded(Rect::new(g.field.x, y, g.field.width, 36), 10, PANEL);
             let (text, right) = match mode {
@@ -801,7 +832,7 @@ impl ChatScene {
                     c,
                 );
             }
-        } else {
+        } else if !self.panel.reading() {
             let focused = self.focus.focused == Some(Input);
             s.rounded(g.field, 16, if focused { OVER } else { FIELD });
             s.border(g.field, 16, 1, LINE);

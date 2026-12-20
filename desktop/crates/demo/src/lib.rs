@@ -139,6 +139,7 @@ pub struct ChatScene {
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
     panel: channel_panel::ChannelPanel,
+    threads: channel_panel::Threads,
     typing: typing::Typing,
     emoji: social::EmojiPicker,
     pub voice: Option<stellarr_client::voice::Controller>,
@@ -185,6 +186,7 @@ impl ChatScene {
             appearance: Appearance::initial(),
             suggestions: Default::default(),
             panel: Default::default(),
+            threads: Default::default(),
             typing: Default::default(),
             emoji: Default::default(),
             live: None,
@@ -236,7 +238,11 @@ impl ChatScene {
         }
         next.compact_actions = self.live.is_some() && width < 768;
         self.panel.constrain(&mut next);
-        self.grow_field(&mut next);
+        if self.panel.reading() {
+            next.viewport.height = height.saturating_sub(next.viewport.y as u32);
+        } else {
+            self.grow_field(&mut next);
+        }
         next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
@@ -251,6 +257,7 @@ impl ChatScene {
             }
         }
         self.geometry = next;
+        self.reflow_thread();
 
         self.focus.pressed = None;
         self.refresh();
@@ -331,6 +338,9 @@ impl ChatScene {
         }
         if self.emoji.is_open() {
             if let Some(value) = self.emoji.event(&event, self.picker_area()) {
+                if self.insert_thread_emoji(&value) {
+                    return true;
+                }
                 self.focus.focused = Some(Input);
                 self.editor_mut().insert(&value);
                 self.relayout();

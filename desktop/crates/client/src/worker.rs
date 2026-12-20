@@ -545,6 +545,22 @@ impl Chat<'_> {
         {
             return Ok(());
         }
+        // Detached threads can contain messages older than the channel cache.
+        if self.authorized
+            && matches!(name, "MessageCreated" | "MessageUpdated" | "MessageDeleted")
+            && (name != "MessageCreated" || data["replyTo"].is_object())
+            && let Some(channel) = data["channelId"].as_str()
+            && self.ids.iter().any(|id| id == channel)
+        {
+            let removed = if name == "MessageDeleted" {
+                data["messageId"].as_str().map(str::to_owned)
+            } else {
+                None
+            };
+            self.out
+                .emit(Event::ThreadChanged(channel.into(), removed))
+                .await;
+        }
         match name {
             "TypingChanged" => {
                 if joined
@@ -1074,7 +1090,12 @@ impl Chat<'_> {
                     }
                 }
                 Some(Command::Lookup(id, token, op)) => {
-                    let result = if self.authorized && id == self.channel() && !id.is_empty() {
+                    let result = if self.authorized
+                        && matches!(op, Some(Op::Threads))
+                        && self.ids.contains(&id)
+                    {
+                        chat_ops::catalogue(&self.api, &id).await
+                    } else if self.authorized && id == self.channel() && !id.is_empty() {
                         match op {
                             None => {
                                 let before = self.cache.older_cursor().map(str::to_owned);

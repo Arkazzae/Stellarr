@@ -69,9 +69,11 @@ fn merged_sections_collapse_and_reorder_by_id() {
         [
             Group(0),
             Channel(0),
+            ThreadList(0),
             Voice(0),
             Group(1),
             Channel(1),
+            ThreadList(1),
             Voice(1),
             Group(2)
         ]
@@ -83,7 +85,17 @@ fn merged_sections_collapse_and_reorder_by_id() {
     s.navigation(Arc::new(next), &["one".into(), "two".into()]);
     rows.clear();
     s.nav(|c, _| rows.push(c));
-    assert_eq!(rows, [Group(0), Channel(1), Voice(0), Group(1), Group(2)]);
+    assert_eq!(
+        rows,
+        [
+            Group(0),
+            Channel(1),
+            ThreadList(1),
+            Voice(0),
+            Group(1),
+            Group(2)
+        ]
+    );
     assert_eq!(s.active, 0);
     assert_eq!(s.voice.as_ref().unwrap().rooms[0].name, "Planowanie");
 }

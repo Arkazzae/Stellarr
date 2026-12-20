@@ -1,12 +1,14 @@
 //! Channel index and thread navigation. Detached rows are addressed by their
 //! channel and server IDs. Never splice search hits into the ordered cache.
 use super::*;
+mod threads;
 use std::sync::Arc;
 use stellarr_client::{
     Message as Wire,
     chat_ops::{Op, ResultView},
 };
 use stellarr_ui::icons::draw as icon;
+pub(super) use threads::Threads;
 use view::label;
 
 fn tabs() -> [(&'static str, &'static str); 5] {
@@ -19,6 +21,7 @@ fn tabs() -> [(&'static str, &'static str); 5] {
     ]
 }
 const PANEL_WIDTH: u32 = 320;
+const THREAD_WIDTH: u32 = 480;
 const CARD: i32 = 86;
 
 struct Card {
@@ -93,7 +96,7 @@ fn excerpt(text: &str, query: &str) -> (String, std::ops::Range<usize>) {
     (snippet(text), 0..0)
 }
 
-fn snippet(text: &str) -> String {
+pub(super) fn snippet(text: &str) -> String {
     // Do not leak concealed text in the shorter, non-interactive preview.
     if text.contains("||") {
         return tr!(
@@ -118,7 +121,12 @@ enum Hit {
     Entry(usize),
     Detail(usize),
     More,
-    Reply,
+    Expand,
+    Discard,
+    Format,
+    Emoji,
+    Style(Key),
+    Send,
 }
 
 #[derive(Default)]
@@ -127,11 +135,12 @@ pub(super) struct ChannelPanel {
     focused: bool,
     token: u64,
     busy: bool,
+    catalogue_dirty: bool,
     tab: usize,
     query: Draft,
     searched: String,
     rows: Vec<Card>,
-    root: Option<String>,
+    reader: Option<threads::Reader>,
     next: Option<Op>,
     jump: Option<(String, u8)>,
     error: Option<&'static str>,
@@ -141,13 +150,23 @@ pub(super) struct ChannelPanel {
     pointer: Option<(i32, i32)>,
 }
 impl ChannelPanel {
+    pub(crate) fn reading(&self) -> bool {
+        self.reader.is_some()
+    }
+    fn dock_width(&self) -> u32 {
+        if self.reading() {
+            THREAD_WIDTH
+        } else {
+            PANEL_WIDTH
+        }
+    }
     pub(super) fn constrain(&self, g: &mut Geometry) {
-        if self.open && g.w >= 1280 {
-            g.viewport.width -= PANEL_WIDTH;
-            g.text.width -= PANEL_WIDTH;
-            g.field.width -= PANEL_WIDTH;
-            g.query.width -= PANEL_WIDTH;
-            g.send.x -= PANEL_WIDTH as i32;
+        if self.docked(g.w) {
+            g.viewport.width -= self.dock_width();
+            g.text.width -= self.dock_width();
+            g.field.width -= self.dock_width();
+            g.query.width -= self.dock_width();
+            g.send.x -= self.dock_width() as i32;
         }
     }
     fn request(&mut self, active: usize, op: Option<Op>) -> Action {
@@ -158,13 +177,14 @@ impl ChannelPanel {
         Action::Lookup(active, self.token, op)
     }
     fn load(&mut self, active: usize, tab: usize) -> Action {
+        self.catalogue_dirty = false;
         self.tab = tab;
         self.first = 0;
         self.selected = None;
         self.jump = None;
         self.rows.clear();
         self.next = None;
-        self.root = None;
+        self.reader = None;
         self.searched = if tab == 0 {
             self.query
                 .body
@@ -225,9 +245,7 @@ impl ChannelPanel {
             };
         }
         if y >= r.height as i32 - 46 {
-            return if self.root.is_some() {
-                Some(Hit::Reply)
-            } else if self.next.is_some() {
+            return if self.next.is_some() {
                 Some(Hit::More)
             } else {
                 None
@@ -249,18 +267,24 @@ impl ChatScene {
     pub(super) fn header_end(&self) -> i32 {
         let g = &self.geometry;
         g.end()
-            + if self.panel.open && g.w >= 1280 {
+            + if !self.panel.reading() && self.panel.docked(g.w) {
                 PANEL_WIDTH as i32
             } else {
                 0
             }
     }
-    fn panel_rect(&self) -> Rect {
+    pub(crate) fn panel_rect(&self) -> Rect {
         let g = &self.geometry;
-        let y = TOP + self.voice_inset() as i32;
-        let w = PANEL_WIDTH.min(g.viewport.width);
-        let end = self.header_end();
-        Rect::new(end - w as i32, y, w, g.h.saturating_sub(y as u32))
+        let y = if self.panel.reading() { 0 } else { TOP } + self.voice_inset() as i32;
+        let (x, w) = if self.panel.docked(g.w) {
+            (g.end(), self.panel.dock_width())
+        } else if self.panel.reading() {
+            (g.viewport.x, g.viewport.width)
+        } else {
+            let width = PANEL_WIDTH.min(g.viewport.width);
+            (g.end() - width as i32, width)
+        };
+        Rect::new(x, y, w, g.h.saturating_sub(y as u32))
     }
     pub(super) fn open_channel_panel(&mut self, tab: usize) {
         if self.no_text() || self.live.is_none() {
@@ -276,6 +300,11 @@ impl ChatScene {
         self.relayout();
     }
     pub(super) fn close_channel_panel(&mut self) {
+        if self.panel.reader.is_some() {
+            self.threads.keep_drafts();
+            self.emoji = Default::default();
+            self.preedit.clear()
+        }
         self.panel.clear();
         self.relayout()
     }
@@ -327,12 +356,20 @@ impl ChatScene {
         }
     }
     pub fn lookup_result(&mut self, i: usize, token: u64, result: ResultView) {
+        if self.threads.rail_token(i, token) {
+            self.rail_result(result);
+            return;
+        }
         let p = &mut self.panel;
         if !p.open || !p.busy || i != self.active || token != p.token {
             return;
         }
         p.busy = false;
         p.pressed = None;
+        if p.reader.is_some() {
+            self.thread_result(result);
+            return;
+        }
         match result {
             ResultView::Rows(rows, next) => {
                 let mut ids = p
@@ -348,23 +385,9 @@ impl ChatScene {
                 p.next = next;
             }
             ResultView::Threads(threads) => {
-                p.rows = threads
-                    .into_iter()
-                    .map(|t| Card {
-                        id: t.root.id,
-                        author: format!("{} · {}", t.root.author_name, t.reply_count),
-                        preview: snippet(&t.root.preview),
-                        stamp: String::new(),
-                        highlight: 0..0,
-                        raw: None,
-                    })
-                    .collect()
-            }
-            ResultView::Thread(id, rows) => {
-                p.root = Some(id);
-                p.first = 0;
+                p.rows = self.threads.cards(i, threads);
+                p.first = p.first.min(p.rows.len().saturating_sub(1));
                 p.selected = None;
-                p.rows = rows.into_iter().map(|m| Card::message(m, "")).collect()
             }
             ResultView::Error(message) => p.error = Some(language::worker_message(message)),
             ResultView::Done => {
@@ -395,10 +418,8 @@ impl ChatScene {
                     self.action = Some(p.request(self.active, Some(op)))
                 }
             }
-            Hit::Reply => {
-                if let Some(id) = p.root.clone() {
-                    self.panel_reply(id)
-                }
+            Hit::Discard | Hit::Expand | Hit::Send | Hit::Format | Hit::Emoji | Hit::Style(_) => {
+                unreachable!()
             }
             Hit::Detail(i) => {
                 if let Some(m) = p.rows.get(i).and_then(|r| r.raw.clone()) {
@@ -409,7 +430,7 @@ impl ChatScene {
                 let Some(row) = p.rows.get(i) else { return };
                 let id = row.id.clone();
                 if row.raw.is_none() {
-                    self.action = Some(p.request(self.active, Some(Op::Thread(id))));
+                    self.open_thread(self.active, id, true);
                     return;
                 }
                 self.jump_to(id, 5)
@@ -423,6 +444,9 @@ impl ChatScene {
             return false;
         }
         let r = self.panel_rect();
+        if self.panel.reader.is_some() {
+            return self.thread_event(e, r);
+        }
         let p = &mut self.panel;
         if let Event::Move(x, y) = e {
             p.pointer = Some((*x, *y));
@@ -491,13 +515,12 @@ impl ChatScene {
             Event::Key(Key::Enter) => {
                 action = Some(match p.selected {
                     Some(i) if i < p.rows.len() => Hit::Entry(i),
-                    Some(_) if p.root.is_some() => Hit::Reply,
                     Some(_) => Hit::More,
                     None => Hit::Submit,
                 })
             }
             Event::Key(Key::Up | Key::Down) => {
-                let count = p.rows.len() + usize::from(p.next.is_some() || p.root.is_some());
+                let count = p.rows.len() + usize::from(p.next.is_some());
                 if count > 0 {
                     p.selected = if matches!(e, Event::Key(Key::Up)) {
                         p.selected.and_then(|i| i.checked_sub(1))
@@ -543,6 +566,10 @@ impl ChatScene {
         }
         let p = &self.panel;
         let r = self.panel_rect();
+        if let Some(reader) = &p.reader {
+            self.paint_thread(s, r, reader);
+            return;
+        }
         if self.geometry.w < 1280 {
             let v = self.geometry.viewport;
             s.fill(
@@ -557,19 +584,7 @@ impl ChatScene {
         s.with_clip(r, |s| {
             s.fill(r, PANEL);
             s.fill(Rect::new(x, y, 1, r.height), LINE);
-            label(
-                s,
-                x + 16,
-                y + 11,
-                end - 48,
-                if p.root.is_some() {
-                    web!("room.thread")
-                } else {
-                    tabs()[p.tab].0
-                },
-                16,
-                INK,
-            );
+            label(s, x + 16, y + 11, end - 48, tabs()[p.tab].0, 16, INK);
             icon(
                 s,
                 "x",
@@ -627,11 +642,7 @@ impl ChatScene {
                     x + 20,
                     y + 93,
                     end - 18,
-                    if p.root.is_some() {
-                        tr!("← Wszystkie wątki", "← All threads", "← Alle Threads")
-                    } else {
-                        tr!("Odśwież listę", "Refresh list", "Liste aktualisieren")
-                    },
+                    tr!("Odśwież listę", "Refresh list", "Liste aktualisieren"),
                     14,
                     LILAC,
                 )
@@ -678,12 +689,6 @@ impl ChatScene {
                 web!("common.loading")
             } else if let Some(e) = p.error {
                 e
-            } else if p.root.is_some() {
-                tr!(
-                    "Odpowiedz w wątku",
-                    "Reply in thread",
-                    "Im Thread antworten"
-                )
             } else if p.next.is_some() {
                 tr!("Wczytaj więcej", "Load more", "Mehr laden")
             } else if p.rows.is_empty() {
