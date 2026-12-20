@@ -20,3 +20,44 @@ Each JSON line gives times in ns per operation. The harness warms up for 20 batc
 Build each revision in its own directory and target. Save the commit, Rust version, hardware, flags and executable SHA-256. Use the same probe source, fixtures and viewport for both builds. A release without provider or preview support can still run the plain and URL workloads. Keep feature-specific measurements separate.
 
 Run each binary in a fresh process. Alternate A then B and B then A for an even number of pairs. Keep the order, raw JSON and host load. For each case report the median p50 for each revision and the median of `100 × (B.p50 / A.p50 − 1)` across matched pairs. Negative values mean less wall time. Compare within a machine and inspect the spread before attributing changes to code.
+
+## Apple M5 measurements, 20 December 2026
+
+Rust 1.100.0 on macOS arm64, optimized builds from independent Git archives using the same locked external release libraries. The baseline was 0.3.0 (`707782ea`). First we measured development commit `d55b8c62`. The optimized scene used `d16defdad` with the changes in `3e0ff7db`, `13020382`, `f10c307b` and `d7c73455`. The connected workload also included the timestamp change from `66dabdea`. This isolates the measured edits from concurrent server import and translation work. For the older development build a test adapter set the offline provider without a request handle.
+
+Six pairs per comparison used the 10,000-row fixture. Each percentage compares with 0.3.0 in the same series. Times in the last two columns come from the optimized series only. The reflow round trip here returned to 1280 × 800. The permanent benchmark returns to 1280 × 720.
+
+| CPU case | Initial dev vs 0.3.0 | Optimized vs 0.3.0 | 0.3.0 p50 | Optimized p50 |
+| --- | ---: | ---: | ---: | ---: |
+| Scroll, tick and record, 1280 × 800 | −37.9% | −37.5% | 53.5 µs | 33.3 µs |
+| Full paint, 1280 × 720 | +0.9% | +4.0% | 869 µs | 881 µs |
+| Incremental paint, 1280 × 720 | 0.0% | +4.2% | 148 µs | 148 µs |
+| Full paint, 1920 × 1080 | +9.9% | +3.8% | 1.72 ms | 1.65 ms |
+| Incremental paint, 1920 × 1080 | +4.1% | −4.7% | 434 µs | 426 µs |
+| Demo preparation | +18.1% | −44.9% | 6.82 ms | 4.32 ms |
+| Demo reflow | +4.8% | −27.9% | 7.47 ms | 5.61 ms |
+
+Recording, demo preparation and reflow improved in all six optimized pairs. Paint results varied in both directions. For example, 1080p full paint ranged from −21.6% to +50.1% across pairs. Background work affected scheduling. An independent native smoke test on the shared checkout matched Metal readback to CPU pixels on all eight frames before the clock change.
+
+### Connected workload
+
+Ten pairs per comparison (four followed by six) used the live projection from `d8270a89`. The same optimized binary ran against both baselines. These figures measure the UI after the wire messages have arrived.
+
+| 1,000 messages | 0.3.0 p50 | Optimized p50 | Paired change |
+| --- | ---: | ---: | ---: |
+| Plain initial load | 460 µs | 539 µs | +36.0% |
+| Plain reflow | 312 µs | 141 µs | −57.3% |
+| Plain unchanged | 24.0 µs | 22.3 µs | +1.2% |
+| Plain one edit | 26.9 µs | 30.2 µs | +3.8% |
+| Plain scroll, tick and record | 25.0 µs | 13.4 µs | −42.6% |
+| Links initial load | 456 µs | 677 µs | +63.0% |
+| Links reflow | 320 µs | 153 µs | −49.6% |
+| Links unchanged | 20.8 µs | 25.6 µs | +17.1% |
+| Links one edit | 20.6 µs | 23.7 µs | +21.2% |
+| Links scroll, tick and record | 24.8 µs | 13.8 µs | −40.3% |
+
+The initial load still costs more than in 0.3.0. The newer app converts timestamps to local time and prepares rich text and link metadata. The unchanged and one-edit link cases were slower in nine of ten pairs. Plain snapshots varied in both directions. The idle scene tick rose from about 1 ns to 6 ns per call without a provider. The input and recording measurement includes that cost.
+
+In the same series the offline provider with ordinary links took 22.7 µs for an unchanged snapshot and 23.9 µs for one edit. Adding 100 server previews took 26.3 and 25.1 µs respectively. Matching GIF URLs took 28.4 and 26.8 µs. Differences between those medians are sensitive to host load. Release 0.3.0 lacked these features.
+
+Against `d55b8c62`, initial load improved in every pair for each workload. The median paired reductions were 23.6% for plain messages, 21.9% for links, 21.2% with the provider enabled, 22.2% with previews and 22.3% with matching GIF URLs. This comparison includes all the measured edits. It does not isolate the effect of timestamp formatting. Repeated snapshots varied in both directions. The largest median increase was 9.2% for unchanged cards, with individual changes from −35.7% to +43.1%.
