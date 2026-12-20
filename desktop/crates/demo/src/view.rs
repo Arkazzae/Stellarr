@@ -26,7 +26,7 @@ fn identity(id: &str) -> (Color, Color) {
     });
     COLORS[hash as usize % 12]
 }
-fn avatar(
+pub(super) fn avatar(
     scene: &ChatScene,
     s: &mut Surface,
     x: i32,

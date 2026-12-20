@@ -129,7 +129,7 @@ impl Panel {
             }
         }
     }
-    fn lines(&self, w: u32) -> Vec<(String, Color)> {
+    fn lines(&self, w: u32) -> Vec<(String, Color, Option<&str>)> {
         let mut rows = Vec::new();
         if let Some((_, page)) = &self.conversation {
             for message in &page.messages {
@@ -141,6 +141,7 @@ impl Panel {
                 rows.push((
                     format!("{}  ·  {}", message.author.display_name, time),
                     LILAC,
+                    Some(message.author.id.as_str()),
                 ));
                 let body = if message.encrypted.is_some() && !message.decrypted {
                     "Wiadomość zaszyfrowana"
@@ -150,12 +151,26 @@ impl Panel {
                     &message.content
                 };
                 for paragraph in body.split('\n') {
-                    rows.extend(wrap(paragraph, 15, w).map(|s| (s.to_owned(), INK)));
+                    rows.extend(wrap(paragraph, 15, w.saturating_sub(48)).map(|s| {
+                        (
+                            s.to_owned(),
+                            if message.encrypted.is_some() && !message.decrypted {
+                                DIM
+                            } else {
+                                INK
+                            },
+                            None,
+                        )
+                    }));
                 }
                 if !message.attachments.is_empty() {
-                    rows.push((format!("Załączniki · {}", message.attachments.len()), BODY))
+                    rows.push((
+                        format!("Załączniki · {}", message.attachments.len()),
+                        BODY,
+                        None,
+                    ))
                 }
-                rows.push((String::new(), DIM));
+                rows.push((String::new(), DIM, None));
             }
         }
         rows
@@ -212,10 +227,8 @@ impl ChatScene {
             }
             View::Conversation(list, id, page) => {
                 p.unlocked = false;
-                {
-                    p.field = Draft::default();
-                    p.retry = None;
-                }
+                p.field = Draft::default();
+                p.retry = None;
                 p.list = list;
                 p.scroll = 0;
                 let mark = p
@@ -353,6 +366,9 @@ impl ChatScene {
                 return;
             }
             Event::Text(text) if p.editable() && !p.pending => {
+                if p.code() && p.field.body.len() + text.len() > 128 {
+                    return;
+                }
                 p.field.insert(&text.replace(['\n', '\r'], " "));
                 p.retry = None;
                 p.notice = "";
@@ -452,7 +468,8 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
-        s.clear(PANEL);
+        s.clear(rgb(13, 13, 16));
+        s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
         let title = p.current().map_or("Znajomi", |c| &c.peer.display_name);
         label(s, x + 78, 20, end - 81, title, 17, INK);
         let caption = match p.current() {
@@ -462,7 +479,9 @@ impl ChatScene {
             Some(_) => "E2EE · tylko podgląd",
             None => "Wiadomości i zaproszenia",
         };
-        label(s, x, 61, end - 86, caption, 14, LILAC);
+        let color = if p.unlocked { MINT } else { LILAC };
+        s.rounded(Rect::new(x, 67, 8, 8), 4, color);
+        label(s, x + 16, 61, end - 86, caption, 14, color);
         s.fill(Rect::new(x, 88, w, 1), LINE);
         let visible = (bottom - 117).max(1);
         let clip = Rect::new(x, 95, w, visible as u32);
@@ -470,10 +489,21 @@ impl ChatScene {
             if p.conversation.is_some() {
                 let lines = p.lines(w);
                 let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
-                for (i, (text, color)) in lines.iter().enumerate() {
+                for (i, (text, color, user)) in lines.iter().enumerate() {
                     let y = top + i as i32 * 22;
-                    if y + 22 > 95 && y < bottom - 22 {
-                        label(s, x, y, end, text, 15, *color)
+                    if y + 38 > 95 && y < bottom - 22 {
+                        if let Some(user) = user {
+                            view::avatar(self, s, x, y + 2, 36, user, None)
+                        }
+                        label(
+                            s,
+                            x + 48,
+                            y,
+                            end,
+                            text,
+                            if user.is_some() { 13 } else { 15 },
+                            *color,
+                        )
                     }
                 }
                 if lines.is_empty() {
@@ -584,6 +614,170 @@ impl ChatScene {
                     if p.pending { DIM } else { INK },
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::social::{Encryption, User};
+    fn person(id: &str) -> User {
+        User {
+            id: id.into(),
+            username: id.into(),
+            display_name: if id == "maja" {
+                "Maja Nowak"
+            } else {
+                "Leon Król"
+            }
+            .into(),
+        }
+    }
+    fn state() -> State {
+        State {
+            conversations: vec![Conversation {
+                id: "dm".into(),
+                peer: person("maja"),
+                unread: 2,
+                encryption: Some(Encryption {
+                    state: "on".into(),
+                    enabled_at: Some("2026".into()),
+                    current_epoch_id: Some("epoch".into()),
+                }),
+            }],
+            ..Default::default()
+        }
+    }
+    fn page(decrypted: bool) -> Page {
+        let messages = [
+            "Masz jeszcze zdjęcia z wyprawy w Tatry?",
+            "Tak, właśnie je przeglądam. Których szukasz?",
+            "Tych z poranka nad Czarnym Stawem.",
+            "Znalazłem! Pamiętasz ten różowy świt?",
+            "Jasne. Byliśmy tam zupełnie sami.",
+            "Przyniosę odbitki na spotkanie w sobotę.",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Message {
+            id: i.to_string(),
+            channel_id: "dm".into(),
+            author: person(if i % 2 == 0 { "maja" } else { "leon" }),
+            created_at: format!("2026-12-19T18:0{i}:00Z"),
+            content: if decrypted {
+                text.to_string()
+            } else {
+                String::new()
+            },
+            encrypted: Some(Default::default()),
+            decrypted,
+            system: None,
+            attachments: vec![],
+        })
+        .collect();
+        Page {
+            messages,
+            next_cursor: None,
+        }
+    }
+    fn chat() -> ChatScene {
+        ChatScene::connected(
+            960,
+            640,
+            "Klub".into(),
+            "Leon".into(),
+            vec!["ogólny".into(), "podróże".into()],
+        )
+    }
+    fn click(scene: &mut ChatScene, rect: Rect) {
+        for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
+            scene.event(e, 0);
+        }
+    }
+    #[test]
+    fn private_panel_isolates_channel_draft_recipient_and_recovery_input() {
+        let mut scene = chat();
+        scene.event(Event::Text("Szkic kanału".into()), 0);
+        let control = |scene: &ChatScene, target| {
+            scene
+                .controls()
+                .into_iter()
+                .find(|(c, _)| *c == target)
+                .unwrap()
+                .1
+        };
+        click(&mut scene, control(&chat(), Control::Social));
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::Refresh)));
+        scene.social_result(View::List(state()));
+        let read = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(button, _, _)| matches!(button, Button::Run(Op::Read(..))))
+            .unwrap()
+            .1;
+        click(&mut scene, read);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Read("dm".into(), None)))
+        );
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let pixels = |c: &ChatScene| {
+            let mut s = Surface::new(960, 640);
+            c.draw(&mut s);
+            s.pixels().to_vec()
+        };
+        scene.event(Event::Text("A".repeat(64)), 0);
+        let first = pixels(&scene);
+        scene.social.field = Draft::default();
+        scene.event(Event::Text("B".repeat(64)), 0);
+        assert!(pixels(&scene) == first);
+        scene.event(Event::Key(Key::Enter), 0);
+        let unlock = scene.take_action().unwrap();
+        assert!(!format!("{unlock:?}").contains("BBBB"));
+        assert!(matches!(unlock,Action::Social(Op::Unlock(id,peer,_)) if id=="dm" && peer=="maja"));
+        assert!(scene.social.field.body.is_empty());
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.event(Event::Text("Zgoda".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::Sealed{conversation,peer,text,..})) if conversation=="dm" && peer=="maja" && text=="Zgoda")
+        );
+        scene.social_result(View::List(state()));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.social.open);
+        assert_eq!(scene.room().draft.body, "Szkic kanału");
+        let target = control(&scene, Control::Channel(1));
+        click(&mut scene, target);
+        assert_eq!(scene.take_action(), Some(Action::Select(1)));
+        assert!(scene.room().draft.body.is_empty());
+    }
+    #[test]
+    #[ignore = "writes two synthetic previews to STELLARR_PREVIEW_DIR"]
+    fn preview_dm() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for unlocked in [false, true] {
+            let mut scene = chat();
+            scene.resize(640, 640);
+            scene.open_social();
+            scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+            if unlocked {
+                scene.social_result(View::Unlocked("dm".into(), page(true)));
+            }
+            let mut surface = Surface::new(640, 640);
+            scene.draw(&mut surface);
+            let name = if unlocked {
+                "dm-open.ppm"
+            } else {
+                "dm-locked.ppm"
+            };
+            let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join(name)).unwrap());
+            file.write_all(b"P6\n640 640\n255\n").unwrap();
+            for pixel in surface.pixels().as_chunks::<4>().0 {
+                file.write_all(&pixel[..3]).unwrap()
+            }
+            file.flush().unwrap();
         }
     }
 }
