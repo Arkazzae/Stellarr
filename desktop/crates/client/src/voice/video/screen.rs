@@ -83,6 +83,12 @@ impl Controller {
         }
         self.routes.screen = self.screens[0].clone();
     }
+    pub fn cancel_share(&mut self) {
+        self.screens.clear();
+        if self.source() != Some(Source::Screen) {
+            self.routes.screen = Screen::default();
+        }
+    }
     pub fn share_choices(&self) -> usize {
         self.screens.len()
     }

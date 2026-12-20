@@ -15,6 +15,7 @@ impl ChatScene {
                     return;
                 }
                 if self.shell.share_warning {
+                    v.cancel_share();
                     self.shell.share_warning = false;
                     return;
                 }
@@ -31,13 +32,25 @@ impl ChatScene {
             OutputRoute => v.cycle_device(DeviceKind::Speaker),
             CameraRoute => v.cycle_device(DeviceKind::Camera),
             VideoQuality => v.cycle_quality(),
-            StopVideo => v.capture(None),
-            Share if self.shell.media_open && !self.social.private_fields() => {
+            StopVideo => {
+                self.shell.share_warning = false;
+                v.capture(None);
+            }
+            Share
+                if self.shell.media_open
+                    && v.source().is_none()
+                    && v.can_share_screen()
+                    && !self.social.private_fields() =>
+            {
+                v.prepare_share();
                 self.shell.share_warning = true
             }
+            ShareTarget if self.shell.share_warning && self.shell.media_open => v.cycle_share(),
             ConfirmShare
                 if self.shell.share_warning
                     && self.shell.media_open
+                    && v.share_choices() > 0
+                    && v.source().is_none()
                     && !self.social.private_fields() =>
             {
                 v.capture(Some(Source::Screen));
@@ -93,6 +106,9 @@ impl ChatScene {
         } else if self.shell.share_warning {
             add(Media, "Anuluj", 0, false);
             add(ConfirmShare, "Udostępnij", 0, true);
+            if v.share_choices() > 1 {
+                add(ShareTarget, "Zmień źródło  ›", 1, false);
+            }
         } else {
             add(Media, "Zamknij", 0, false);
             add(Hangup, "Rozłącz", 0, true);
@@ -171,7 +187,7 @@ impl ChatScene {
         let title = if self.shell.devices_open {
             "Urządzenia"
         } else if self.shell.share_warning {
-            "Udostępnić cały pulpit?"
+            v.share_warning()
         } else if let Some(track) = v.watching() {
             v.current
                 .and_then(|i| v.members.get(&v.rooms[i].id))
@@ -204,15 +220,15 @@ impl ChatScene {
                 );
             }
         } else if self.shell.share_warning {
+            label(s, x, r.y + 43, end, &v.share_label(), 14, LILAC);
             for (i, line) in [
-                "Uczestnicy zobaczą wszystkie ekrany,",
-                "w tym prywatne czaty i powiadomienia.",
+                "Uwaga na prywatne czaty i alerty.",
                 "Dźwięk systemu pozostanie wyłączony.",
             ]
             .iter()
             .enumerate()
             {
-                label(s, x, r.y + 56 + i as i32 * 24, end, line, 13, BODY);
+                label(s, x, r.y + 72 + i as i32 * 22, end, line, 13, BODY);
             }
         } else {
             if let Some(pixels) = &v.picture {
@@ -254,7 +270,15 @@ impl ChatScene {
                 );
             }
             if v.source().is_none() && !v.can_share_screen() {
-                label(s, mid + 4, bottom - 118, end, "Ekran wymaga X11", 13, DIM);
+                label(
+                    s,
+                    mid + 4,
+                    bottom - 118,
+                    end,
+                    "Brak obsługi ekranu",
+                    13,
+                    DIM,
+                );
             }
             if let Some(src) = v.source() {
                 label(
@@ -263,7 +287,7 @@ impl ChatScene {
                     bottom - 118,
                     end,
                     if src == Source::Screen {
-                        "● Cały pulpit"
+                        v.share_kind()
                     } else {
                         "● Kamera"
                     },
@@ -328,10 +352,20 @@ mod tests {
         enter(&mut scene, Media);
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
+        assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
+        enter(&mut scene, ShareTarget);
+        assert_eq!(
+            scene.voice.as_ref().unwrap().share_kind(),
+            "Wybór systemowy"
+        );
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         scene.event(Event::Key(Key::Escape), 0);
         assert!(!scene.shell.share_warning);
+        assert_eq!(scene.voice.as_ref().unwrap().share_choices(), 0);
+        scene.media_action(ConfirmShare);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
         enter(&mut scene, Share);
+        assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
         enter(&mut scene, ConfirmShare);
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
         scene.event(Event::Key(Key::Escape), 0);

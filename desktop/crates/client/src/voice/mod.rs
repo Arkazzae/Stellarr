@@ -156,6 +156,7 @@ impl Controller {
         if self.connected {
             self.capture = source.map(|s| (s, Default::default()));
         }
+        self.cancel_share();
         self.send();
     }
     pub fn watch(&mut self, track: Option<Track>) {
