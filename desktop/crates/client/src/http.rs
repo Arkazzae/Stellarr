@@ -115,8 +115,11 @@ impl Api {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| NETWORK)?;
-        let response = if browser {
-            crate::auth::browser(&client, &origin, out).await?
+        let session = |response: &reqwest::Response| {
+            crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
+        };
+        let cookie = if browser {
+            session(&crate::auth::browser(&client, &origin, out).await?)?
         } else {
             let request = client.post(format!("{origin}/api/auth/login")).json(
                 &json!({"username":creds.username,"password":creds.password,"keepSignedIn":false}),
@@ -129,10 +132,9 @@ impl Api {
             if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
                 crate::auth::challenge(&client, &origin, preauth, response, rx, out).await?
             } else {
-                response
+                session(&response)?
             }
         };
-        let cookie = crate::auth::cookie(&response, &origin, "session").ok_or(INVALID)?;
         Ok(Self {
             origin,
             client,

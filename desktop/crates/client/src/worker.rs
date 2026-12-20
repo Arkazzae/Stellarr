@@ -680,6 +680,29 @@ impl Chat<'_> {
                     };
                     self.out.emit(Event::Social(view)).await;
                 }
+                Some(Command::Chat(id, Op::Security(chat_ops::security::Op::Enroll)))
+                    if self.authorized && id == self.channel() =>
+                {
+                    match crate::auth::add_method(&self.api, commands, self.out).await {
+                        Ok(Some(cookie)) => {
+                            let mut api = (*self.api).clone();
+                            api.cookie = cookie;
+                            let data = api.bootstrap().await?;
+                            if data.user.id != self.cache.scope().user_id {
+                                return Err(ACCESS);
+                            }
+                            self.api = Arc::new(api);
+                            return Ok(Some(data));
+                        }
+                        result => {
+                            self.out.emit(Event::EnrollmentCancelled).await;
+                            let message = result.err().unwrap_or("Anulowano konfigurację.");
+                            self.out
+                                .emit(Event::Chat(id, ResultView::Error(message)))
+                                .await;
+                        }
+                    }
+                }
                 Some(Command::Chat(id, op)) => {
                     if matches!(op, Op::CancelTransfer) {
                         if id == self.channel() && transfer.take().is_some() {

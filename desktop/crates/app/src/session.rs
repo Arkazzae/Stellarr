@@ -111,6 +111,22 @@ impl Session {
             let action = login.event(event);
 
             match action {
+                Some(LoginAction::Enroll(action)) => {
+                    if !self
+                        .client
+                        .as_ref()
+                        .is_some_and(|c| c.command(Command::Enroll(action)))
+                    {
+                        login.challenge_message(BUSY)
+                    }
+                }
+                Some(LoginAction::Cancel) if self.chat.is_some() => {
+                    if self.client.as_ref().is_some_and(|c| {
+                        c.command(Command::Enroll(stellarr_client::Enroll::Cancel))
+                    }) {
+                        self.login = None;
+                    }
+                }
                 Some(LoginAction::Cancel) => self.client = None,
                 Some(LoginAction::Verify(index, code)) => {
                     if !self
@@ -403,6 +419,19 @@ impl Session {
             Update::Browser(url) => {
                 if open::that_detached(url).is_err() {
                     self.end("Nie udało się otworzyć przeglądarki.")
+                }
+            }
+            Update::Enrollment(state) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.leave_voice()
+                }
+                self.login
+                    .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
+                    .enrollment(state);
+            }
+            Update::EnrollmentCancelled => {
+                if self.chat.is_some() {
+                    self.login = None;
                 }
             }
             Update::Challenge(methods) => {

@@ -4,6 +4,7 @@ mod admin;
 mod agenda;
 mod form;
 mod moderation;
+mod security;
 use std::{path::PathBuf, sync::Arc};
 use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
@@ -60,6 +61,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Security(stellarr_client::chat_ops::security::Op),
     Agenda(Box<agenda::Step>),
     Member(Box<moderation::Target>),
     Confirm(String, Task),
@@ -290,6 +292,7 @@ impl ChatScene {
                 self.notice("Przerwano transfer pliku.")
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
+            ResultView::Security(view) => security::show(&mut self.tools, view),
             ResultView::Agenda(view) => {
                 let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
                 agenda::show(&mut self.tools, view, self.geometry.w);
@@ -397,6 +400,15 @@ impl ChatScene {
                     return;
                 };
                 op
+            }
+            Pick::Security(task) => {
+                let title = self.tools.choices[i].0.clone();
+                self.tools.show(
+                    title,
+                    "",
+                    vec![security::overview(), run("Potwierdź", Op::Security(task))],
+                );
+                return;
             }
             Pick::Run(op) => op,
             Pick::Copy(value) => {

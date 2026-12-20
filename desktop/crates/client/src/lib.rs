@@ -1,6 +1,7 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
 mod auth;
+pub use auth::{Enroll, Enrollment};
 pub mod chat_ops;
 mod e2ee;
 mod http;
@@ -56,6 +57,7 @@ pub enum Compose {
 }
 
 pub enum Command {
+    Enroll(Enroll),
     Social(social::Op),
     MarkDirect(String),
     Verify(usize, String),
@@ -83,6 +85,8 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Enrollment(Enrollment),
+    EnrollmentCancelled,
     Social(social::View),
     Direct(social::Message),
     Image(String, u32, u32, Vec<u8>),

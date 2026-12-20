@@ -1,7 +1,9 @@
 use super::*;
+use stellarr_client::{Enroll, Enrollment};
 use stellarr_ui::icons;
 
 pub enum LoginAction {
+    Enroll(Enroll),
     Demo,
     Browser(String),
     Cancel,
@@ -121,6 +123,7 @@ pub struct Login {
     focus: Focus<usize>,
     busy: bool,
     browser: bool,
+    enrollment: Option<Enrollment>,
     methods: Vec<(String, bool)>,
     method: usize,
     message: String,
@@ -142,6 +145,7 @@ impl Login {
             },
             busy: false,
             browser: false,
+            enrollment: None,
             methods: vec![],
             method: 0,
             message: String::new(),
@@ -153,6 +157,16 @@ impl Login {
         self.form = Form::new(w, h);
         self.focus.pressed = None;
         self.focus.hovered = None;
+    }
+    pub fn enrollment(&mut self, state: Enrollment) {
+        self.fields[2] = Draft::default();
+        self.shown = false;
+        self.challenge(vec![("Konfiguracja MFA".into(), false)]);
+        self.focus.focused = Some(match state {
+            Enrollment::Enter(_) => 2,
+            _ => SUBMIT,
+        });
+        self.enrollment = Some(state);
     }
     pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
         self.methods = methods;
@@ -170,6 +184,7 @@ impl Login {
     pub fn error(&mut self, msg: &str) {
         self.browser = false;
         self.methods.clear();
+        self.enrollment = None;
         self.fields[2] = Draft::default();
         self.shown = false;
         self.focus = Focus::default();
@@ -183,6 +198,12 @@ impl Login {
         );
     }
     fn enabled(&self, i: usize) -> bool {
+        if matches!(self.enrollment, Some(Enrollment::Save(_))) {
+            return !self.busy && i == SUBMIT;
+        }
+        if let Some(Enrollment::Choose { email }) = self.enrollment {
+            return !self.busy && (matches!(i, SUBMIT | BROWSER) || (email && i == 1));
+        }
         if self.busy {
             return i == BROWSER;
         }
@@ -242,6 +263,11 @@ impl Login {
         if matches!(event, Event::Blur) {
             self.focus = Default::default();
             self.shown = false;
+            return None;
+        }
+        if matches!(self.enrollment, Some(Enrollment::Save(_)))
+            && matches!(event, Event::Key(Key::Escape))
+        {
             return None;
         }
         if (self.busy || !self.methods.is_empty()) && matches!(event, Event::Key(Key::Escape)) {
@@ -318,6 +344,19 @@ impl Login {
             self.error("");
             return Some(LoginAction::Cancel);
         }
+        if let Some(enrollment) = &self.enrollment {
+            let command = match enrollment {
+                Enrollment::Choose { .. } => Some(Enroll::Start {
+                    email: focused == 1,
+                }),
+                Enrollment::Save(_) => Some(Enroll::Acknowledge),
+                _ => None,
+            };
+            if let Some(command) = command {
+                self.busy = true;
+                return Some(LoginAction::Enroll(command));
+            }
+        }
         if !self.methods.is_empty() && focused != TOGGLE {
             self.shown = false;
             self.message.clear();
@@ -393,6 +432,17 @@ impl Login {
         s.clear(rgb(9, 9, 11));
         let first = self.form.rect(0);
         let x = first.x;
+        if let Some(Enrollment::Save(codes)) = &self.enrollment {
+            let r = self.form.rect(SUBMIT);
+            let y = (r.y - 166).max(0);
+            draw(s, x, y, "Zapisz kody zapasowe MFA", 15, INK);
+            for (i, code) in codes.iter().enumerate() {
+                draw(s, x, y + 21 + i as i32 * 14, code.reveal(), 12, LINK);
+            }
+            s.rounded(r, 8, BRAND);
+            draw(s, x + 10, r.y + 8, "Zapisano wszystkie kody", 14, INK);
+            return;
+        }
         if let Some(scene) = self.form.scene {
             icons::login_scene(s, scene);
         }
@@ -435,6 +485,32 @@ impl Login {
             let focus = self.focus.focused == Some(i) && self.enabled(i);
             let hover = self.focus.hovered == Some(i) && self.enabled(i);
             let active = hover && self.focus.pressed == Some(i);
+            if let Some(Enrollment::Choose { email }) = &self.enrollment
+                && !matches!(i, SUBMIT | BROWSER)
+            {
+                if i == 0 {
+                    draw(s, x, r.y, "Włącz weryfikację dwuetapową", 15, INK);
+                }
+                if i == 1 && *email {
+                    s.rounded(r, 8, FIELD);
+                    draw(s, x + 10, r.y + 8, "Wyślij kod e-mailem", 14, LINK);
+                }
+                continue;
+            }
+            if let Some(Enrollment::Enter(secret)) = &self.enrollment
+                && i < 2
+            {
+                if i == 0 {
+                    if let Some(secret) = secret {
+                        draw(s, x, r.y, "Dodaj klucz w aplikacji TOTP", 14, INK);
+                        draw(s, x, r.y + 24, &secret.reveal()[..16], 15, LINK);
+                        draw(s, x, r.y + 45, &secret.reveal()[16..], 15, LINK);
+                    } else {
+                        draw(s, x, r.y, "Sprawdź pocztę i wpisz kod.", 14, INK)
+                    }
+                }
+                continue;
+            }
             if mfa && i < 2 {
                 let (method, email) = &self.methods[self.method];
                 let label = if i == 0 {
@@ -532,6 +608,9 @@ impl Login {
                 FORGOT => "Nie pamiętam hasła",
                 REGISTER => "Załóż konto",
                 BROWSER if self.busy || mfa => "Anuluj",
+                SUBMIT if matches!(self.enrollment, Some(Enrollment::Choose { .. })) => {
+                    "Użyj aplikacji TOTP"
+                }
                 SUBMIT if self.browser => "Potwierdź w przeglądarce…",
                 SUBMIT if mfa && !self.busy => "Potwierdź kod",
                 SUBMIT => {

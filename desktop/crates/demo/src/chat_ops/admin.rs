@@ -60,6 +60,7 @@ impl ChatScene {
             Panel::Menu(menu) => {
                 let mut choices = vec![
                     request("Mój profil i preferencje", Request::Account),
+                    security::overview(),
                     request("Polecenia botów", Request::Commands),
                 ];
                 let allowed = |key: &str| {

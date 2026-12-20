@@ -117,6 +117,8 @@ struct Challenge {
     status: String,
     challenge_id: String,
     methods: Vec<Method>,
+    #[serde(default)]
+    email_code_available: bool,
 }
 
 pub(super) async fn challenge(
@@ -126,10 +128,12 @@ pub(super) async fn challenge(
     response: Response,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
-) -> ResultWire<Response> {
+) -> ResultWire<HeaderValue> {
     let challenge: Challenge = http::decode(response).await?;
     if challenge.status == "mfa_enrollment_required" {
-        return Err("Najpierw skonfiguruj weryfikację dwuetapową w przeglądarce.");
+        return enroll(client, origin, cookie, challenge, rx, out)
+            .await?
+            .ok_or(INVALID);
     }
     if challenge.status != "mfa_required" {
         return Err(INVALID);
@@ -180,7 +184,9 @@ pub(super) async fn challenge(
             .await
             .map_err(|_| NETWORK)?;
         let message = match response.status().as_u16() {
-            200..=299 if endpoint == "verify" => return Ok(response),
+            200..=299 if endpoint == "verify" => {
+                return self::cookie(&response, origin, "session").ok_or(INVALID);
+            }
             200..=299 => "Wysłano kod. Sprawdź pocztę.",
             400 | 401 => "Sprawdź kod lub rozpocznij logowanie ponownie.",
             429 => "Zbyt wiele prób. Poczekaj chwilę.",
@@ -225,5 +231,154 @@ mod tests {
             assert!(start(format!("{path}{suffix}")).address(origin).is_err());
         }
         assert!(start(format!("/login{suffix}x")).address(origin).is_err());
+    }
+}
+
+use crate::social::Secret;
+#[derive(Debug)]
+pub enum Enrollment {
+    Choose { email: bool },
+    Enter(Option<Secret>),
+    Save(Vec<Secret>),
+}
+pub enum Enroll {
+    Start { email: bool },
+    Acknowledge,
+    Cancel,
+}
+
+pub(crate) async fn add_method(
+    api: &http::Api,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Option<HeaderValue>> {
+    let response = api
+        .session(
+            api.client
+                .post(format!("{}/api/me/security/mfa/enroll/start", api.origin)),
+        )
+        .json(&json!({}))
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    if response.status().as_u16() == 403 {
+        return Err("Zaloguj się ponownie, aby potwierdzić tożsamość.");
+    }
+    http::status(response.status().as_u16())?;
+    let preauth = cookie(&response, &api.origin, "preauth").ok_or(INVALID)?;
+    let mut both = HeaderValue::from_str(&format!(
+        "{}; {}",
+        api.cookie.to_str().map_err(|_| INVALID)?,
+        preauth.to_str().map_err(|_| INVALID)?
+    ))
+    .map_err(|_| INVALID)?;
+    both.set_sensitive(true);
+    let challenge: Challenge = http::decode(response).await?;
+    if challenge.status != "mfa_enrollment_required" {
+        return Err(INVALID);
+    }
+    enroll(&api.client, &api.origin, both, challenge, rx, out).await
+}
+
+async fn enroll(
+    client: &Client,
+    origin: &str,
+    credentials: HeaderValue,
+    challenge: Challenge,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Option<HeaderValue>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct StartedMethod {
+        method_id: String,
+        secret: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Answer {
+        recovery_codes: Option<Vec<String>>,
+    }
+    let post = |kind: &str, step: &str| {
+        client
+            .post(format!("{origin}/api/auth/mfa/enroll/{kind}/{step}"))
+            .header(COOKIE, credentials.clone())
+    };
+    out.emit(Event::Enrollment(Enrollment::Choose {
+        email: challenge.email_code_available,
+    }))
+    .await;
+    let email = loop {
+        match timeout(Duration::from_secs(300), rx.recv())
+            .await
+            .map_err(|_| crate::SESSION)?
+        {
+            Some(Command::Enroll(Enroll::Start { email }))
+                if !email || challenge.email_code_available =>
+            {
+                break email;
+            }
+            None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
+            _ => continue,
+        }
+    };
+    let kind = if email { "email" } else { "totp" };
+    let mut body = json!({"challengeId":challenge.challenge_id});
+    let start = http::checked(post(kind, "start").json(&body)).await?;
+    let secret = if email {
+        None
+    } else {
+        let started: StartedMethod = http::decode(start).await?;
+        if started.secret.len() != 32
+            || data_encoding::BASE32_NOPAD
+                .decode(started.secret.as_bytes())
+                .is_err()
+        {
+            return Err(INVALID);
+        }
+        body["methodId"] = json!(started.method_id);
+        Some(Secret::new(started.secret))
+    };
+    out.emit(Event::Enrollment(Enrollment::Enter(secret))).await;
+    loop {
+        let code = match timeout(Duration::from_secs(300), rx.recv())
+            .await
+            .map_err(|_| crate::SESSION)?
+        {
+            Some(Command::Verify(0, code)) => Secret::new(code),
+            None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
+            _ => continue,
+        };
+        body["code"] = json!(code.reveal());
+        let reply = post(kind, "confirm")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| NETWORK)?;
+        if matches!(reply.status().as_u16(), 400 | 401) {
+            out.emit(Event::ChallengeMessage(
+                "Sprawdź kod lub rozpocznij ponownie.",
+            ))
+            .await;
+            continue;
+        }
+        http::status(reply.status().as_u16())?;
+        let session = cookie(&reply, origin, "session").ok_or(INVALID)?;
+        let answer: Answer = http::decode(reply).await?;
+        if let Some(codes) = answer.recovery_codes.filter(|v| !v.is_empty()) {
+            if codes.len() > 10 || codes.iter().any(|c| !c.is_ascii() || c.len() > 32) {
+                return Err(INVALID);
+            }
+            out.emit(Event::Enrollment(Enrollment::Save(
+                codes.into_iter().map(Secret::new).collect(),
+            )))
+            .await;
+            while let Some(command) = rx.recv().await {
+                if matches!(command, Command::Enroll(Enroll::Acknowledge)) {
+                    break;
+                }
+            }
+        }
+        return Ok(Some(session));
     }
 }
