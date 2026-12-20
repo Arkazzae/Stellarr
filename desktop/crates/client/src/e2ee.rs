@@ -425,6 +425,8 @@ pub(crate) enum Purpose {
 }
 #[derive(Default)]
 pub(crate) struct Vault {
+    account: Option<Value>,
+    pub(crate) opened: Option<String>,
     replacement: Option<setup::Pending>,
     device: Option<PrivateKey>,
     active: Option<std::sync::Arc<Epoch>>,
@@ -439,6 +441,59 @@ pub(crate) struct Vault {
     confirmed_plain: HashSet<String>,
 }
 impl Vault {
+    async fn account(api: &Api) -> ResultWire<Value> {
+        let account: Value =
+            http::read(api.session(api.client.get(format!("{}/api/me/encryption", api.origin))))
+                .await?;
+        Self::stamp(account)
+    }
+
+    fn stamp(mut account: Value) -> ResultWire<Value> {
+        if !account.is_object() || account.get("accountKey").is_none() {
+            return Err(INVALID);
+        }
+        // Last-seen timestamps and failed proof counters do not identify
+        // a key or a backup. A backup replacement changes updatedAt.
+        if let Some(device) = account["device"].as_object_mut() {
+            device.remove("lastSeenAt");
+        }
+        if let Some(backup) = account["backup"].as_object_mut() {
+            backup.remove("failedAttempts");
+            backup.remove("remainingAttempts");
+        }
+        Ok(account)
+    }
+
+    pub(crate) async fn sync_account(&mut self, api: &Api) -> ResultWire<bool> {
+        let account = Self::account(api).await?;
+        let same = self.account.as_ref() == Some(&account);
+        self.account = Some(account);
+        Ok(!same)
+    }
+
+    pub(crate) fn tracked(&self) -> bool {
+        self.account.is_some()
+    }
+
+    pub(crate) fn invalidate(&mut self) -> crate::social::View {
+        use crate::social::View;
+        let active = self.active.as_ref().map(|epoch| {
+            let state = serde_json::from_value(epoch.directory["encryption"].clone()).ok();
+            (epoch.conversation.clone(), state)
+        });
+        let changed = active.or_else(|| self.reading.clone().map(|id| (id, None)));
+        self.device = None;
+        self.lock();
+        // Keep pins and the plaintext interlock across outages. A new
+        // identity must still pass explicit safety-code review.
+        if let Some((id, state)) = changed {
+            self.protect(&id);
+            View::Changed(id, state)
+        } else {
+            View::AccountChanged
+        }
+    }
+
     pub fn lock(&mut self) {
         self.calls.send_replace(None);
         self.active = None;
@@ -573,6 +628,13 @@ impl Vault {
         if self.pins.get(peer).is_some_and(|known| known != &pin) {
             return Err("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.");
         }
+        let account = Self::account(api).await?;
+        if account["accountKey"] != keys["self"]["accountKey"]
+            || account["device"]["id"] != keys["currentDeviceKeyId"]
+        {
+            return Err(LOCKED);
+        }
+        self.account = Some(account);
         let private = restore(api, code, &keys["self"]["accountKey"]).await?;
         let previous = self.known_peers.get(peer).map_or(&[][..], Vec::as_slice);
         if purpose == Purpose::Read {
@@ -592,6 +654,9 @@ impl Vault {
         };
         let active = Epoch::load(&private.active, keys, me, peer, id)?;
         self.older = setup::history(api, &private, &active.directory, previous).await?;
+        if directory(api, id).await? != active.directory {
+            return Err(LOCKED);
+        }
         self.remember(peer, pin, &active.directory);
         let active = std::sync::Arc::new(active);
         self.calls

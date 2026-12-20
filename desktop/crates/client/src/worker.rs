@@ -544,6 +544,21 @@ impl Chat<'_> {
                 }
                 return Ok(());
             }
+            "EncryptionAccountChanged" => {
+                // Self echoes carry no IDs. Bound the time an open session
+                // can wait for confirmation before revoking its keys.
+                match tokio::time::timeout(
+                    Duration::from_millis(500),
+                    self.vault.sync_account(&self.api),
+                )
+                .await
+                {
+                    Ok(Ok(false)) => {}
+                    Ok(Err(SESSION)) => return Err(SESSION),
+                    _ => self.out.emit(Event::Social(self.vault.invalidate())).await,
+                }
+                return Ok(());
+            }
             "DirectEncryptionChanged"
             | "DirectEncryptionEpochCreated"
             | "DirectEncryptionKeysChanged" => {
@@ -694,6 +709,44 @@ impl Chat<'_> {
         Ok(false)
     }
 
+    // Hub events aren't replayed. Never reuse consent to send plaintext
+    // when a previously protected conversation was disabled during a gap.
+    async fn resume_direct(&mut self) -> ResultWire<()> {
+        use crate::social::{self, View};
+        if self.vault.tracked()
+            && let Err(SESSION) = self.vault.sync_account(&self.api).await
+        {
+            return Err(SESSION);
+        }
+        let Some(id) = self.vault.opened.clone() else {
+            return Ok(());
+        };
+        let mut list = match social::state(&self.api).await {
+            Ok(list) => list,
+            Err(SESSION) => return Err(SESSION),
+            Err(_) => {
+                self.vault.protect(&id);
+                self.out.emit(Event::Social(View::Changed(id, None))).await;
+                return Ok(());
+            }
+        };
+        if let Some(c) = list.conversations.iter_mut().find(|c| c.id == id)
+            && (!c.plain() || !self.vault.plain(&id))
+        {
+            if c.plain() {
+                c.encryption = None;
+            }
+            self.vault.protect(&id);
+            self.out
+                .emit(Event::Social(View::Changed(id, c.encryption.clone())))
+                .await;
+        }
+        let view = View::Sync(list);
+        view.queue_images(&self.images);
+        self.out.emit(Event::Social(view)).await;
+        Ok(())
+    }
+
     async fn listen(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -715,6 +768,7 @@ impl Chat<'_> {
             mut updates,
         } = socket::start(self.api.clone(), self.channel().into());
         let mut rehydrate = !self.cache.is_empty();
+        let mut disconnected = false;
         let mut joined = false;
         let period = Duration::from_secs(30);
         let mut repair = interval_at(Instant::now() + period, period);
@@ -744,12 +798,22 @@ impl Chat<'_> {
                 update = updates.recv() => {
                     match update.ok_or(NETWORK)? {
                         Update::Joined(channel) if channel == self.channel() => {
+                            if disconnected {
+                                disconnected = false;
+                                self.resume_direct().await?;
+                            }
                             joined = true;
                             social_dirty=true;
                             if rehydrate && !channel.is_empty() { self.rehydrate().await?; }
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            snapshot = None;
+                            social_dirty = false;
+                            if !disconnected && (self.vault.tracked() || self.vault.opened.is_some()) {
+                                self.out.emit(Event::Social(self.vault.invalidate())).await;
+                            }
+                            disconnected = true;
                             if direct.take().is_some() {
                                 self.out.emit(Event::Social(View::Error("Utracono połączenie. Transfer przerwany."))).await;
                             }
@@ -891,6 +955,13 @@ impl Chat<'_> {
                             .emit(Event::Social(View::Error("Transfer przerwany.")))
                             .await;
                     }
+                }
+                Some(Command::Social(_)) if disconnected => {
+                    self.out
+                        .emit(Event::Social(View::Error(
+                            "Poczekaj na ponowne połączenie.",
+                        )))
+                        .await;
                 }
                 Some(Command::Social(op)) if op.is_transfer() => {
                     if direct.is_some() {

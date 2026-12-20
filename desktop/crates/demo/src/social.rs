@@ -354,6 +354,24 @@ impl ChatScene {
             p.pressed = None;
             return None;
         }
+        if matches!(view, View::AccountChanged) {
+            if let Some(c) = p
+                .current()
+                .filter(|c| !c.plain() || p.history || p.unlocked)
+            {
+                let changed = View::Changed(c.id.clone(), c.encryption.clone());
+                return self.social_result(changed);
+            }
+            if p.security.take().is_some() {
+                drop(Secret::new(std::mem::take(&mut p.field).body));
+                p.hover = None;
+                p.pressed = None;
+                p.confirm = None;
+                p.notice = "Zmiana zabezpieczeń konta.";
+            }
+            p.verified = None;
+            return None;
+        }
         if let View::Changed(id, _) = &view
             && let Some(v) = self
                 .voice
@@ -386,7 +404,15 @@ impl ChatScene {
             }
             if p.current().is_some_and(|c| c.id == id) {
                 self.images.gallery = None;
-                p.field = Draft::default();
+                drop(Secret::new(std::mem::take(&mut p.field).body));
+                if matches!(
+                    self.action,
+                    Some(Action::Social(_) | Action::Browse | Action::Photo(_))
+                ) {
+                    self.action = None;
+                    p.pending = false;
+                    p.transferring = false;
+                }
                 p.security = None;
                 p.retry = None;
                 p.file = None;
@@ -414,7 +440,7 @@ impl ChatScene {
         p.transferring = false;
         p.notice = "";
         match view {
-            View::Changed(..) | View::Sync(_) => unreachable!(),
+            View::AccountChanged | View::Changed(..) | View::Sync(_) => unreachable!(),
             View::Schedule(id, rows) => {
                 if p.current()
                     .is_some_and(|c| c.id == id && c.plain() && !p.history)

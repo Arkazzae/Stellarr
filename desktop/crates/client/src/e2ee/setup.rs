@@ -10,11 +10,11 @@ fn random<const N: usize>() -> ResultWire<Zeroizing<[u8; N]>> {
     Ok(out)
 }
 
-pub(crate) async fn prepare(api: &Api) -> ResultWire<Option<Secret>> {
-    let account: Value =
-        http::read(api.session(api.client.get(format!("{}/api/me/encryption", api.origin))))
-            .await?;
-    if account.get("accountKey") != Some(&Value::Null) {
+pub(crate) async fn prepare(vault: &mut Vault, api: &Api) -> ResultWire<Option<Secret>> {
+    let account = Vault::account(api).await?;
+    let initialized = !account["accountKey"].is_null();
+    vault.account = Some(account);
+    if initialized {
         return Ok(None);
     }
     Ok(Some(recovery_code()?))
@@ -73,7 +73,7 @@ fn fresh_identity(archive: Option<(&Value, &[u8])>) -> ResultWire<(String, Zeroi
     }
     Ok((public, body))
 }
-pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
+pub(crate) async fn setup(vault: &mut Vault, api: &Api, code: &str) -> ResultWire<()> {
     let (public, body) = fresh_identity(None)?;
     let backup = seal_backup(code, body.as_bytes()).await?;
     let answer: Value = http::read(
@@ -87,6 +87,7 @@ pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
     if answer["accountKey"]["publicKey"] != public {
         return Err(LOCKED);
     }
+    vault.account = Some(Vault::stamp(answer)?);
     Ok(())
 }
 
@@ -326,9 +327,8 @@ impl Vault {
     ) -> ResultWire<(Secret, String, bool)> {
         self.lock();
         self.replacement = None;
-        let account: Value =
-            http::read(api.session(api.client.get(format!("{}/api/me/encryption", api.origin))))
-                .await?;
+        let account = Self::account(api).await?;
+        self.account = Some(account.clone());
         let own = &account["accountKey"];
         let account_id = field(own, "keyId")?.to_owned();
         let code = recovery_code()?;

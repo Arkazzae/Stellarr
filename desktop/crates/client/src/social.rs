@@ -169,6 +169,7 @@ pub enum View {
     Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
     Sync(State),
     Changed(String, Option<Encryption>),
+    AccountChanged,
     Saved,
     Declined(String),
     Prepared(Option<Secret>),
@@ -420,6 +421,11 @@ pub(crate) async fn run(
     me: &str,
 ) -> ResultWire<View> {
     let mut result = execute(api, op, vault, me).await?;
+    match &result {
+        View::Conversation(_, id, _) => vault.opened = Some(id.clone()),
+        View::List(_) => vault.opened = None,
+        _ => {}
+    }
     match &mut result {
         View::List(list) | View::Conversation(list, ..) => {
             vault.lock();
@@ -467,11 +473,16 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             vault
                 .replace_backup(api, &ticket, password.reveal())
                 .await?;
+            // The write already succeeded. A later account notification
+            // will validate the new metadata, even if this read fails.
+            if let Err(crate::SESSION) = vault.sync_account(api).await {
+                return Err(crate::SESSION);
+            }
             return Ok(View::BackupSaved);
         }
-        Op::Prepare => return Ok(View::Prepared(crate::e2ee::prepare(api).await?)),
+        Op::Prepare => return Ok(View::Prepared(crate::e2ee::prepare(vault, api).await?)),
         Op::Setup(code) => {
-            crate::e2ee::setup(api, &code.0).await?;
+            crate::e2ee::setup(vault, api, &code.0).await?;
             return Ok(View::Prepared(None));
         }
         Op::Safety(id) => return Ok(View::Safety(vault.safety(&id)?)),

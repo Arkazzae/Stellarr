@@ -8,7 +8,9 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
             notify.notified().await;
             while let Some(event) = client.try_recv() {
                 match event {
-                    Event::Social(View::Changed(..) | View::Sync(_)) => continue,
+                    Event::Social(View::Changed(..) | View::Sync(_) | View::AccountChanged) => {
+                        continue;
+                    }
                     Event::Social(view) => return view,
                     Event::Ended(e) => panic!("{e}"),
                     _ => {}
