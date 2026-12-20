@@ -242,20 +242,25 @@ fn preview_threads() {
         for p in surface.pixels().as_chunks::<4>().0 {
             file.write_all(&p[..3]).unwrap()
         }
-        let mut samples = vec![];
-        for i in 0..55 {
-            let result = ResultView::Thread("0".into(), rich_rows(100));
-            let start = Instant::now();
-            c.thread_result(result);
-            if i >= 5 {
-                samples.push(start.elapsed().as_micros())
+        for (kind, fixture) in [
+            ("plain", rows as fn(usize) -> Vec<Wire>),
+            ("rich", rich_rows),
+        ] {
+            let mut samples = vec![];
+            for i in 0..55 {
+                let result = ResultView::Thread("0".into(), fixture(100));
+                let start = Instant::now();
+                c.thread_result(result);
+                if i >= 5 {
+                    samples.push(start.elapsed().as_micros())
+                }
             }
+            samples.sort();
+            eprintln!(
+                "{name}, 100 {kind} rows layout µs: p50 {} p95 {} max {}",
+                samples[24], samples[47], samples[49]
+            );
         }
-        samples.sort();
-        eprintln!(
-            "{name}, 100 rows layout µs: p50 {} p95 {} max {}",
-            samples[24], samples[47], samples[49]
-        );
     }
 }
 

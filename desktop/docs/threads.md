@@ -4,6 +4,16 @@ W menu wiadomości wybierz **Otwórz wątek**. Przy szerokości od 1280 px wąte
 
 Ikona wątku przy nazwie kanału pobiera listę także dla nieaktywnego kanału. Klient utrzymuje jedną rozwiniętą listę. Samo rozwinięcie nie przełącza kanału. Wybór pozycji zmienia kanał i otwiera wątek na szerokość rozmowy. Kolejność zależy od czasu ostatniej odpowiedzi, a przy remisie od rosnącego identyfikatora początku wątku. Wątki pozostają też dostępne w panelu historii kanału.
 
+## Czytanie i akcje
+
+Kliknij awatar lub nazwę osoby z listy członków, aby otworzyć jej profil. Kliknięcie ukrytego tekstu odsłania spoiler. Otwarcie linku nadal wymaga potwierdzenia. Po odświeżeniu czytnik zachowuje stan odsłonięcia, jeśli identyfikator i tekst wiadomości się nie zmieniły. Karty GIF korzystają z ustawień dostawcy i prywatności kanału.
+
+W pustym edytorze naciśnij ↑, aby zaznaczyć ostatni widoczny wpis. Strzałki ↑ i ↓ zmieniają zaznaczenie, Enter otwiera menu wielokropka, a Escape zamyka menu. Kolejne Escape usuwa zaznaczenie. Menu pozwala m.in. skopiować tekst, wybrać reakcję lub przypiąć wiadomość przy odpowiednich uprawnieniach. Zmiana wpisu podczas wyboru może wymagać ponownego otwarcia menu.
+
+- Kliknięcie odpowiedzi oddaje lub cofa głos. Przy pojedynczym wyborze nowy głos zastępuje poprzedni. W ankiecie wielokrotnej pozostałe zaznaczenia pozostają bez zmian. Autor może wybrać **Zakończ** i potwierdzić decyzję. Termin pokazujemy w lokalnej strefie czasowej.
+- Kliknięcie reakcji dodaje ją lub usuwa. Obraz otwiera galerię, nagranie można odtworzyć poza rozmową głosową, a strzałka na karcie pliku pobiera załącznik.
+- Klient pobiera miniatury z serwera Stellarr. Zdarzenia reakcji, ankiet i podglądów nie wymuszają odświeżania katalogu wątków. Podczas pobierania wątku wiele zmian powoduje najwyżej jedno dodatkowe odświeżenie po otrzymaniu wyniku.
+
 ## Wysyłka i prywatność
 
 - Enter wysyła odpowiedź. Po potwierdzeniu następna odpowiedź nadal wskazuje tę samą wiadomość początkową. Formatowanie, emoji, schowek i IME korzystają z osobnego szkicu. Szkic kanałowy pozostaje poza czytnikiem.
@@ -30,13 +40,13 @@ export THREAD_OUT
 cargo test --locked -p stellarr-demo --lib preview_threads -- --ignored --nocapture
 ```
 
-Na macOS w kompilacji debug bez symboli pomiar z cf1f8a1a objął przygotowanie i układ 100 krótkich wiadomości w otwartym wątku, po 5 rozgrzewkach w 50 próbach. Pominięto transport, budowę danych testowych i rysowanie.
+Na macOS w kompilacji debug bez symboli zmierzono przygotowanie i układ 100 wiadomości w otwartym wątku, po 5 rozgrzewkach w 50 próbach. Zestaw tekstowy ma 100 krótkich wpisów. Zestaw mieszany zawiera 34 ankiety, 33 wpisy z dokumentem PDF i dwiema reakcjami oraz 33 linki z podglądem. Pomiar obejmuje odświeżenie czytnika z d7bc0c38. Pominięto transport, budowę danych testowych i rysowanie.
 
-| Okno i widok | p50 µs | p95 µs | maks. µs |
-| --- | ---: | ---: | ---: |
-| 320 × 700 | 274 | 342 | 365 |
-| 680 × 700 | 275 | 325 | 335 |
-| 1440 × 900, rozwinięty | 260 | 300 | 362 |
-| 1440 × 900, obok rozmowy | 268 | 380 | 598 |
+| Okno i widok | Tekst p50 / p95 / maks. (µs) | Mieszane p50 / p95 / maks. (µs) |
+| --- | ---: | ---: |
+| 320 × 700 | 274 / 662 / 725 | 523 / 1325 / 3140 |
+| 680 × 700 | 249 / 328 / 377 | 503 / 699 / 2455 |
+| 1440 × 900, rozwinięty | 251 / 420 / 541 | 503 / 1036 / 1259 |
+| 1440 × 900, obok rozmowy | 250 / 296 / 357 | 488 / 620 / 822 |
 
-Porównano także zrzuty na wspólnych danych z lokalnym wydaniem produkcyjnym WWW, bez prawdziwych kont. Różnice obejmują układ narzędzi edytora, zawijanie, wygląd zaznaczenia i akcje wierszy. Czytnik wyświetla tekst, a w przypadku wpisu bez tekstu pytanie ankiety lub nazwę pierwszego pliku. Pełne karty plików, interaktywne ankiety, reakcje i podglądy pozostają w rozmowie kanałowej. Na Windows i w AppImage sprawdzić klawiaturę, metody wprowadzania, utratę dostępu podczas wysyłki i powrót po rozłączeniu.
+Porównano zrzuty na wspólnych danych z lokalnym wydaniem produkcyjnym WWW, bez prawdziwych kont. Różnice obejmują położenie przewijanej treści, zawijanie, narzędzia edytora i menu akcji. Długie etykiety mogą być ucięte. Czytnik pokazuje datę zakończenia ankiety zamiast odliczania. Nie obsługuje edycji ani usuwania wpisu bezpośrednio w wątku. Na Windows i w AppImage pozostają próby klawiatury, metod wprowadzania, odtwarzania i pobierania plików, utraty dostępu podczas wysyłki i powrotu po rozłączeniu.
