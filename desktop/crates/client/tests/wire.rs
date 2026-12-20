@@ -30,6 +30,9 @@ impl Server {
         socket
     }
     fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {
+        self.respond(stream, path, Some(data))
+    }
+    fn respond(&self, stream: TcpStream, path: &str, data: Option<Value>) -> Value {
         let mut reader = BufReader::new(stream);
         let mut first = String::new();
         reader.read_line(&mut first).unwrap();
@@ -55,6 +58,10 @@ impl Server {
             .unwrap();
         let mut body = vec![0; len];
         reader.read_exact(&mut body).unwrap();
+        let Some(data) = data else {
+            // The server received the POST, but the reply was lost.
+            return serde_json::from_slice(&body).unwrap();
+        };
         let data = data.to_string();
         write!(
             reader.into_inner(),
@@ -62,7 +69,11 @@ impl Server {
             data.len()
         )
         .unwrap();
-        if body.is_empty() {
+        if path == "POST /api/uploads/images" {
+            assert!(headers.contains("multipart/form-data"));
+            assert!(body.windows(7).any(|s| s == b"fixture"));
+            Value::Null
+        } else if body.is_empty() {
             Value::Null
         } else {
             serde_json::from_slice(&body).unwrap()
@@ -391,4 +402,157 @@ fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
         }
         std::fs::remove_file(blocked).unwrap();
     }
+}
+
+#[test]
+fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_upload() {
+    use stellarr_client::chat_ops::{Op, ResultView};
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let nonce = new_message_id();
+    let id = nonce.clone();
+    let handle = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[],"syncCursor":"0","nextCursor":null}),
+        );
+        let _ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=0",
+            json!({"changes":[],"nextCursor":"0","hasMore":false,"resetRequired":false}),
+        );
+        let file = json!({"id":"asset-1","name":"clip.webm","size":7,"contentType":"video/webm"});
+        server.reply(server.accept(), "POST /api/uploads/images", file.clone());
+        let target = "POST /api/channels/general/messages";
+        let original = server.respond(server.accept(), target, None);
+        assert_eq!(
+            original,
+            json!({"content":"opis","clientMessageId":id,"attachmentIds":["asset-1"]})
+        );
+        let mut saved = message(&id);
+        saved["content"] = json!("opis");
+        saved["attachments"] = json!([file]);
+        assert_eq!(server.reply(server.accept(), target, saved), original);
+        server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+    });
+    let dir = std::env::temp_dir().join(new_message_id());
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("clip.webm");
+    std::fs::write(&path, b"fixture").unwrap();
+    let deadline = Instant::now() + LIMIT;
+    let mut retries = 0;
+    let mut acknowledged = false;
+    loop {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        match client.try_recv().unwrap() {
+            Event::Status("Live") => assert!(client.command(Command::Chat(
+                "general".into(),
+                Op::Upload(path.clone(), "opis".into(), nonce.clone())
+            ))),
+            Event::Chat(_, ResultView::Posting) => {}
+            Event::Chat(channel, ResultView::UploadPending(ticket, _)) => {
+                retries += 1;
+                // The original file can disappear while the app awaits a retry.
+                std::fs::remove_dir_all(&dir).unwrap();
+                assert!(client.command(Command::Chat(channel, Op::RetryUpload(ticket))));
+            }
+            Event::Snapshot { messages, .. } if !messages.is_empty() => {
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].id, nonce);
+                assert_eq!(messages[0].attachments[0].id, "asset-1");
+                acknowledged = true;
+            }
+            Event::Chat(_, ResultView::Done) => assert!(client.command(Command::Logout)),
+            Event::Ended("Wylogowano.") => break,
+            Event::Bootstrap { .. } | Event::Status(_) | Event::Snapshot { .. } => {}
+            other => panic!("Unexpected event {other:?}"),
+        }
+    }
+    assert!(acknowledged);
+    assert_eq!(retries, 1);
+    handle.join().unwrap();
+}
+
+#[test]
+fn stalled_transfers_allow_cancellation_and_session_end() {
+    use stellarr_client::chat_ops::{Op, ResultView};
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (ready, started) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        let mut row = message("1");
+        row["attachments"] =
+            json!([{"id":"asset","name":"media.webm","size":7,"contentType":"video/webm"}]);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[row],"syncCursor":"0","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=0",
+            json!({"changes":[],"nextCursor":"0","hasMore":false,"resetRequired":false}),
+        );
+        for (i, expected) in [
+            "GET /assets/asset",
+            "POST /api/uploads/images",
+            "POST /api/uploads/images",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let stream = server.accept();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), format!("{expected} HTTP/1.1"));
+            // Deliberately leave the request unanswered.
+            ready.send(()).unwrap();
+            if i == 2 {
+                ws.send(Message::text(
+                    r#"{"type":"event","name":"SessionEnded","data":{}}"#,
+                ))
+                .unwrap();
+            }
+            let mut discarded = Vec::new();
+            if let Err(e) = reader.read_to_end(&mut discarded) {
+                assert!(matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ));
+            }
+        }
+    });
+    let dir = std::env::temp_dir().join(new_message_id());
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("clip.webm");
+    std::fs::write(&path, b"fixture").unwrap();
+    let next = || {
+        rx.recv_timeout(LIMIT).unwrap();
+        client.try_recv().unwrap()
+    };
+    while !matches!(next(), Event::Status("Live")) {}
+    for i in 0..3 {
+        let op = if i == 0 {
+            Op::Download("1".into(), "asset".into())
+        } else {
+            Op::Upload(path.clone(), String::new(), new_message_id())
+        };
+        assert!(client.command(Command::Chat("general".into(), op)));
+        started.recv_timeout(LIMIT).unwrap();
+        if i == 2 {
+            assert!(matches!(next(), Event::Ended(_)));
+        } else {
+            assert!(client.command(Command::Chat("general".into(), Op::CancelTransfer)));
+            assert!(matches!(next(), Event::Chat(_, ResultView::Cancelled)));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    handle.join().unwrap();
 }

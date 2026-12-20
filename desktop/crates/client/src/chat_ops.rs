@@ -41,6 +41,8 @@ pub enum Op {
         nonce: String,
     },
     Upload(PathBuf, String, String),
+    CancelTransfer,
+    RetryUpload(Box<UploadedPost>),
     Download(String, String),
 }
 
@@ -61,6 +63,9 @@ pub enum ResultView {
     Threads(Vec<Thread>),
     Emoji(String, Vec<String>),
     Saved(PathBuf),
+    Posting,
+    Cancelled,
+    UploadPending(Box<UploadedPost>, &'static str),
     Done,
     Error(&'static str),
 }
@@ -97,7 +102,7 @@ async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> 
     Ok(rows.messages)
 }
 
-pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<ResultView> {
+fn validate_scope(api: &Api, cache: &Cache) -> ResultWire<stellarr_cache::Scope> {
     let scope = cache.scope().clone();
     let channel = &scope.channel_id;
     if scope.server_id != api.server
@@ -107,6 +112,62 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
     {
         return Err(INVALID);
     }
+    Ok(scope)
+}
+
+// Poll the transfer in Chat::listen alongside socket events and commands.
+// Dropping this future closes the HTTP transfer on cancel or session loss.
+// The final POST runs separately and cannot be cancelled as a file transfer.
+pub(crate) enum Finished {
+    Uploaded(Box<UploadedPost>),
+    Saved(PathBuf),
+}
+pub(crate) type Transfer =
+    std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
+pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer> {
+    let scope = validate_scope(api, cache)?;
+    let api = api.clone();
+    match op {
+        Op::Upload(path, content, nonce) => {
+            if !valid_id(&nonce) {
+                return Err(INVALID);
+            }
+            Ok(Box::pin(async move {
+                let file = upload(&api, &path).await?;
+                Ok(Finished::Uploaded(Box::new(UploadedPost {
+                    scope,
+                    content,
+                    nonce,
+                    attachment: file.id,
+                })))
+            }))
+        }
+        Op::Download(message, id) => {
+            if !valid_id(&message) || !valid_id(&id) {
+                return Err(INVALID);
+            }
+            let existing = cache.get(&message).cloned();
+            Ok(Box::pin(async move {
+                let m = match existing {
+                    Some(m) => m,
+                    None => thread(&api, &scope.channel_id, &message)
+                        .await?
+                        .into_iter()
+                        .find(|m| m.id == message)
+                        .ok_or(INVALID)?,
+                };
+                let file = m.attachments.iter().find(|a| a.id == id).ok_or(INVALID)?;
+                let dir = std::env::home_dir().ok_or(FILE_ERROR)?.join("Downloads");
+                download(&api, file, &dir).await.map(Finished::Saved)
+            }))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<ResultView> {
+    let scope = validate_scope(api, cache)?;
+    let channel = &scope.channel_id;
     let base = format!("{}/api/channels/{channel}", api.origin);
     // Detached search results may be much older than the cache. Verify their
     // channel on the server before using a message-only mutation endpoint.
@@ -115,7 +176,6 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
         | Op::Pin(id, _)
         | Op::Vote(id, _)
         | Op::End(id)
-        | Op::Download(id, _)
         | Op::Reply(id, ..)
         | Op::Emoji(id) => {
             if !valid_id(id) {
@@ -285,15 +345,9 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
                 .collect();
             json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
         }
-        Op::Download(_, id) => {
-            let m = target.ok_or(INVALID)?;
-            let file = m.attachments.iter().find(|a| a.id == id).ok_or(INVALID)?;
-            let dir = std::env::home_dir().ok_or(FILE_ERROR)?.join("Downloads");
-            return download(api, file, &dir).await.map(ResultView::Saved);
-        }
-        Op::Upload(path, content, nonce) => {
-            let file = upload(api, &path).await?;
-            json!({"content":content,"clientMessageId":nonce,"attachmentIds":[file.id]})
+        Op::Upload(..) | Op::Download(..) | Op::CancelTransfer => return Err(INVALID),
+        Op::RetryUpload(post) => {
+            return post.submit(api, cache).await;
         }
     };
     let m: Message = read(api.session(api.client.post(api.path(channel)).json(&body))).await?;
@@ -304,9 +358,48 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
     Ok(ResultView::Done)
 }
 
+// Only the pending dialog owns a replay ticket. Cancelling it, signing out or
+// replacing the scene drops the ticket. A retry never reopens the local file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedPost {
+    scope: stellarr_cache::Scope,
+    content: String,
+    nonce: String,
+    attachment: String,
+}
+impl UploadedPost {
+    async fn submit(self: Box<Self>, api: &Api, cache: &mut Cache) -> ResultWire<ResultView> {
+        if cache.scope() != &self.scope {
+            return Err(crate::ACCESS);
+        }
+        let request=api.client.post(api.path(&self.scope.channel_id)).json(&json!({
+            "content":self.content,"clientMessageId":self.nonce,"attachmentIds":[self.attachment]
+        }));
+        let response = read::<Message>(api.session(request)).await;
+        match response {
+            Ok(m)
+                if m.channel_id == self.scope.channel_id
+                    && m.author.id == self.scope.user_id
+                    && m.id == self.nonce
+                    && m.attachments.len() == 1
+                    && m.attachments[0].id == self.attachment =>
+            {
+                cache.upsert(m);
+                Ok(ResultView::Done)
+            }
+            Err(error @ (crate::SESSION | crate::ACCESS)) => Err(error),
+            Err(error) => Ok(ResultView::UploadPending(self, error)),
+            Ok(_) => Ok(ResultView::UploadPending(self, INVALID)),
+        }
+    }
+}
+
+// 64 MiB can take almost nine minutes on a 1 Mbit/s uplink. Keep the
+// ordinary 15-second deadline for metadata requests and the message POST.
+const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const LIMIT: u64 = 64 * 1024 * 1024;
 const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
-async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
+fn upload_part(path: &Path) -> ResultWire<(Part, u64)> {
     let metadata = path.symlink_metadata().map_err(|_| FILE_ERROR)?;
     if !metadata.is_file() || metadata.len() > LIMIT || metadata.len() == 0 {
         return Err(FILE_ERROR);
@@ -332,12 +425,20 @@ async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
                 .essence_str(),
         )
         .map_err(|_| FILE_ERROR)?;
+    Ok((part, metadata.len()))
+}
+async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
+    let path = path.to_owned();
+    let (part, size) = tokio::task::spawn_blocking(move || upload_part(&path))
+        .await
+        .map_err(|_| FILE_ERROR)??;
     let req = api
         .client
         .post(format!("{}/api/uploads/images", api.origin))
-        .multipart(Form::new().part("file", part));
+        .multipart(Form::new().part("file", part))
+        .timeout(TRANSFER_TIMEOUT);
     let file: Attachment = read(api.session(req)).await?;
-    if !valid_id(&file.id) || file.size != metadata.len() {
+    if !valid_id(&file.id) || file.size != size {
         return Err(INVALID);
     }
     Ok(file)
@@ -348,7 +449,10 @@ async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBu
         return Err(FILE_ERROR);
     }
     // Never use a URL supplied by a message. The API client refuses redirects.
-    let req = api.client.get(format!("{}/assets/{}", api.origin, file.id));
+    let req = api
+        .client
+        .get(format!("{}/assets/{}", api.origin, file.id))
+        .timeout(TRANSFER_TIMEOUT);
     let mut res = checked(api.session(req)).await?;
     let mut bytes = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| NETWORK)? {

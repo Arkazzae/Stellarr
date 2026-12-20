@@ -113,6 +113,8 @@ pub(super) struct Tools {
     first: usize,
     down: Option<usize>,
     busy: bool,
+    transferring: bool,
+    cancel_down: bool,
     error: String,
     nonce: String,
     message: Option<Arc<Wire>>,
@@ -270,10 +272,30 @@ impl ChatScene {
         if self.active != i || !self.tools.busy {
             return;
         }
+        self.tools.transferring = false;
+        if matches!(result, ResultView::Posting) {
+            self.tools.title = "Potwierdzanie wiadomości…".into();
+            return;
+        }
         self.tools.busy = false;
         match result {
+            ResultView::Posting => unreachable!(),
+            ResultView::Cancelled => {
+                self.tools = Tools::default();
+                self.notice("Przerwano transfer pliku.")
+            }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Admin(panel) => self.admin_result(panel),
+            ResultView::UploadPending(post, error) => {
+                // The server may have committed the original caption. Until
+                // acknowledged, only allow replay of that exact submission.
+                self.tools.show(
+                    "Brak potwierdzenia wysyłki",
+                    "",
+                    vec![run("Ponów tę samą wiadomość", Op::RetryUpload(post))],
+                );
+                self.tools.error = error.into();
+            }
             ResultView::Error(e) => self.tools.error = e.into(),
             ResultView::Done => {
                 self.tools = Tools::default();
@@ -470,6 +492,7 @@ impl ChatScene {
                 op
             }
         };
+        self.tools.transferring = matches!(op, Op::Upload(..) | Op::Download(..));
         self.tools.busy = true;
         self.tools.error.clear();
         self.action = Some(Action::Chat(self.active, op));
@@ -494,6 +517,10 @@ impl ChatScene {
             top as i32,
             count,
         )
+    }
+    fn transfer_button(&self) -> Rect {
+        let r = self.tools_rect().0;
+        Rect::new(r.x + 16, r.y + 50, r.width.saturating_sub(32), 36)
     }
     pub(super) fn tools_event(&mut self, e: &Event) -> bool {
         if self.live.is_none() {
@@ -523,6 +550,32 @@ impl ChatScene {
             return false;
         }
         if self.tools.busy {
+            if self.tools.transferring {
+                let hit = self
+                    .pointer
+                    .is_some_and(|(x, y)| self.transfer_button().contains(x, y));
+                let cancel = match e {
+                    Event::Key(Key::Escape) => true,
+                    Event::Move(x, y) => {
+                        self.pointer = Some((*x, *y));
+                        false
+                    }
+                    Event::Down => {
+                        self.tools.cancel_down = hit;
+                        false
+                    }
+                    Event::Up => std::mem::take(&mut self.tools.cancel_down) && hit,
+                    Event::Leave | Event::Blur => {
+                        self.pointer = None;
+                        self.tools.cancel_down = false;
+                        false
+                    }
+                    _ => false,
+                };
+                if cancel {
+                    self.action = Some(Action::Chat(self.active, Op::CancelTransfer));
+                }
+            }
             return true;
         }
         let (r, top, count) = self.tools_rect();
@@ -627,6 +680,20 @@ impl ChatScene {
         let x = r.x + 16;
         let w = r.width.saturating_sub(32);
         s.with_clip(Rect::new(x, r.y, w, r.height), |s| {
+            if t.transferring {
+                let button = self.transfer_button();
+                draw(s, x + 8, r.y + 17, "Transfer pliku…", 18, INK);
+                s.rounded(button, 8, BRAND);
+                draw(
+                    s,
+                    button.x + 10,
+                    button.y + 9,
+                    "Anuluj transfer   ·   Esc",
+                    15,
+                    INK,
+                );
+                return;
+            }
             draw(s, x + 8, r.y + 17, &t.title, 18, INK);
             if !t.hint.is_empty() {
                 s.rounded(Rect::new(x, r.y + 54, w, 40), 8, ROOM);
@@ -811,6 +878,39 @@ mod tests {
         scene.chat_result(0, ResultView::Error("error"));
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.take_action(), first);
+    }
+    #[test]
+    fn transfer_cancels_only_before_message_post() {
+        let mut scene = scene();
+        for click in [false, true] {
+            scene.event(Event::Drop("file.png".into()), 0);
+            scene.event(Event::Key(Key::Enter), 0);
+            let _ = scene.take_action();
+            if click {
+                let button = scene.transfer_button();
+                scene.event(Event::Move(button.x + 5, button.y + 5), 0);
+                scene.event(Event::Down, 0);
+                scene.event(Event::Up, 0);
+            } else {
+                scene.event(Event::Key(Key::Escape), 0);
+            }
+            assert_eq!(
+                scene.take_action(),
+                Some(Action::Chat(0, Op::CancelTransfer))
+            );
+            assert!(scene.tools.busy);
+            scene.chat_result(0, ResultView::Cancelled);
+            assert!(!scene.tools.is_open());
+        }
+        scene.event(Event::Drop("file.png".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        let _ = scene.take_action();
+        scene.chat_result(0, ResultView::Posting);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.take_action().is_none());
+        assert!(scene.tools.busy);
+        scene.chat_result(0, ResultView::Done);
+        assert!(!scene.tools.is_open());
     }
     #[test]
     fn create_poll_search_and_render() {

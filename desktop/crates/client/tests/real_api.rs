@@ -205,6 +205,7 @@ impl Reader {
         use stellarr_client::chat_ops::ResultView;
         assert!(self.client.command(Command::Chat(self.channel.clone(), op)));
         self.wait(|event, r| match event {
+            Event::Chat(_, ResultView::Posting) => false,
             Event::Chat(_, ResultView::Error(e)) => panic!("operation failed {e}"),
             Event::Chat(id, view) => {
                 assert_eq!(id, &r.channel);

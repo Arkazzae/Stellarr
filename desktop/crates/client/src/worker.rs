@@ -547,6 +547,8 @@ impl Chat<'_> {
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
+        use crate::chat_ops::{self, Finished, Op, ResultView};
+        let mut transfer: Option<chat_ops::Transfer> = None;
         let (select, mut updates) = socket::start(self.api.clone(), self.channel().into());
         let mut rehydrate = !self.cache.is_empty();
         let mut joined = false;
@@ -557,7 +559,10 @@ impl Chat<'_> {
         loop {
             let save_at = self.save_at;
             let command = tokio::select! {
-                _ = repair.tick() => {
+                // Honor queued revocations and cancellation before promoting a
+                // completed upload to a non-cancellable message submission.
+                biased;
+                _ = repair.tick(), if transfer.is_none() => {
                     self.reconcile(joined).await?;
                     continue;
                 }
@@ -573,6 +578,9 @@ impl Chat<'_> {
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            if transfer.take().is_some(){
+                                self.out.emit(Event::Chat(self.channel().into(), ResultView::Error("Utracono połączenie. Transfer przerwany."))).await;
+                            }
                             rehydrate=true;
                             joined = false;
                             self.out.emit(Event::Status("Reconnecting")).await;
@@ -584,10 +592,31 @@ impl Chat<'_> {
                     continue;
                 }
                 command = commands.recv() => command,
+                result=async {transfer.as_mut().unwrap().await}, if transfer.is_some()=>{
+                    transfer=None;
+                    let id=self.channel().to_owned();
+                    match result {
+                        Ok(Finished::Uploaded(post)) => {
+                            self.out.emit(Event::Chat(id.clone(), ResultView::Posting)).await;
+                            Some(Command::Chat(id, Op::RetryUpload(post)))
+                        }
+                        Ok(Finished::Saved(path)) => {
+                            self.out.emit(Event::Chat(id, ResultView::Saved(path))).await;
+                            continue;
+                        }
+                        Err(SESSION) => return Err(SESSION),
+                        Err(error) => {
+                            let reason = if error == ACCESS {"Brak dostępu do pliku."} else {error};
+                            self.out.emit(Event::Chat(id, ResultView::Error(reason))).await;
+                            continue;
+                        }
+                    }
+                }
             };
             match command {
                 None => return Ok(None),
                 Some(Command::Server(id)) if self.servers.contains(&id) => {
+                    transfer = None;
                     let mut api = (*self.api).clone();
                     api.server = id;
                     match api.bootstrap().await {
@@ -635,9 +664,28 @@ impl Chat<'_> {
                     self.out.emit(Event::Social(view)).await;
                 }
                 Some(Command::Chat(id, op)) => {
-                    use crate::chat_ops::{self, ResultView};
+                    if matches!(op, Op::CancelTransfer) {
+                        if id == self.channel() && transfer.take().is_some() {
+                            self.out.emit(Event::Chat(id, ResultView::Cancelled)).await;
+                        }
+                        continue;
+                    }
                     let result = if self.authorized && id == self.channel() {
-                        chat_ops::run(&self.api, &mut self.cache, op).await
+                        if matches!(op, Op::Upload(..) | Op::Download(..)) {
+                            if transfer.is_some() {
+                                Err("Trwa już transfer pliku.")
+                            } else {
+                                match chat_ops::transfer(&self.api, &self.cache, op) {
+                                    Ok(job) => {
+                                        transfer = Some(job);
+                                        continue;
+                                    }
+                                    Err(e) => Err(e),
+                                }
+                            }
+                        } else {
+                            chat_ops::run(&self.api, &mut self.cache, op).await
+                        }
                     } else {
                         Err(ACCESS)
                     };
@@ -700,6 +748,7 @@ impl Chat<'_> {
                         .await?
                 }
                 Some(Command::Logout) => {
+                    drop(transfer);
                     // The sign-out screen only consumes Ended. Report both
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();
@@ -712,6 +761,7 @@ impl Chat<'_> {
                     });
                 }
                 Some(Command::Select(id)) if self.ids.contains(&id) => {
+                    transfer = None;
                     joined = false;
                     self.out.emit(Event::Status("Syncing")).await;
                     select.send(id.clone()).map_err(|_| NETWORK)?;
