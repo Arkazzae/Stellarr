@@ -182,6 +182,7 @@ impl Tools {
                 items.push(run("Zakończ ankietę", Op::End(id.clone())))
             }
         }
+        agenda::voters(&mut items, &m);
         for f in &m.attachments {
             items.push(run(
                 format!("Pobierz   ·   {}", f.name),
@@ -453,6 +454,17 @@ impl ChatScene {
             Pick::Info => return,
             Pick::Bots(step) => {
                 admin::bots::choose(&mut self.tools, *step, self.geometry.w);
+                return;
+            }
+            Pick::Agenda(step) if matches!(*step, agenda::Step::Channel(_)) => {
+                if let agenda::Step::Channel(index) = *step
+                    && index < self.rooms.len()
+                    && self.live.is_some()
+                {
+                    self.tools = Tools::default();
+                    self.focus.focused = Some(Control::Channel(index));
+                    self.activate_live();
+                }
                 return;
             }
             Pick::Agenda(step) => {

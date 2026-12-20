@@ -8,6 +8,8 @@ pub enum Request {
     Inbox(Option<u64>),
     Read(String),
     ReadAll,
+    DeleteNotice(String),
+    Voters(String, u32, Option<String>),
     Schedule,
     Save(Option<String>, String, String),
     Cancel(String),
@@ -26,7 +28,8 @@ pub enum Request {
 #[derive(Debug)]
 pub enum View {
     Inbox(Inbox),
-    Notification(Notification),
+    Notification(Box<Notification>),
+    Voters(String, u32, Voters),
     Schedule(Vec<Scheduled>),
     Events(Vec<Meeting>),
     Meeting(Box<Meeting>),
@@ -48,6 +51,25 @@ pub struct Notification {
     pub title: String,
     pub body: String,
     pub read_at: Option<String>,
+    pub target: Option<Box<Target>>,
+    #[serde(skip)]
+    pub channel_index: Option<usize>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub channel_id: Option<String>,
+    pub event_id: Option<String>,
+    pub server_name: Option<String>,
+    pub invite_code: Option<String>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Voters {
+    pub voters: Vec<events::Person>,
+    pub next_cursor: Option<String>,
 }
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -166,7 +188,34 @@ pub(super) async fn execute(
             if n.id != id || n.read_at.is_none() {
                 return Err(INVALID);
             }
-            View::Notification(n)
+            View::Notification(Box::new(n))
+        }
+        DeleteNotice(id) => {
+            checked(
+                api.session(
+                    api.client
+                        .delete(url(&format!("notifications/{}", key(&id)?))),
+                ),
+            )
+            .await?;
+            View::Changed("Usunięto powiadomienie", Inbox(None))
+        }
+        Voters(id, answer, cursor) => {
+            let page: self::Voters = read(
+                get(&format!(
+                    "messages/{}/poll/answers/{answer}/voters",
+                    key(&id)?
+                ))
+                .query(&[("limit", "20")])
+                .query(&[("cursor", cursor.as_deref())]),
+            )
+            .await?;
+            if page.voters.iter().any(|u| !valid_id(&u.id))
+                || page.next_cursor.is_some() && page.next_cursor == cursor
+            {
+                return Err(INVALID);
+            }
+            View::Voters(id, answer, page)
         }
         ReadAll => {
             checked(post("notifications/read-all")).await?;

@@ -6,6 +6,9 @@ use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, utc_after};
 #[derive(Clone)]
 pub(super) enum Step {
     Calendar(Box<events::Step>),
+    Channel(usize),
+    Delete(String),
+    Invite(String, String),
     Message(Option<Scheduled>),
     Submit(Option<String>),
 
@@ -23,6 +26,16 @@ pub(super) fn menu() -> [Choice; 3] {
         request("Zaplanowane wiadomości", Request::Schedule),
         request("Wydarzenia", Request::Events),
     ]
+}
+pub(super) fn voters(items: &mut Vec<Choice>, message: &Wire) {
+    if let Some(poll) = &message.poll {
+        for a in &poll.answers {
+            items.push(request(
+                format!("Głosy · {} · {}", a.votes, a.text),
+                Request::Voters(message.id.clone(), a.id, None),
+            ));
+        }
+    }
 }
 fn copy(text: &str, width: u32) -> Vec<Choice> {
     wrap(text, 15, width.saturating_sub(80).clamp(100, 480))
@@ -63,8 +76,50 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
         }
         View::Notification(n) => {
             items.extend(copy(&n.body, width));
+            if let Some(target) = n.target {
+                match target.kind.as_str() {
+                    "event" => {
+                        if let Some(id) = target.event_id {
+                            items.push(request(
+                                "Otwórz wydarzenie",
+                                Request::Calendar(Calendar::Get(id)),
+                            ))
+                        }
+                    }
+                    "channel" => {
+                        if let Some(index) = n.channel_index {
+                            items.push(local("Otwórz kanał", Step::Channel(index)))
+                        }
+                    }
+                    "server-invite" => {
+                        if let (Some(code), Some(name)) = (target.invite_code, target.server_name) {
+                            items.push(local(
+                                format!("Dołącz do {name}…"),
+                                Step::Invite(code, name),
+                            ))
+                        }
+                    }
+                    _ => {}
+                }
+            }
             items.push(inbox);
+            items.push(local("Usuń powiadomienie…", Step::Delete(n.id)));
             n.title
+        }
+        View::Voters(id, answer, page) => {
+            for user in page.voters {
+                items.push((user.display_name, Pick::Info));
+            }
+            if items.is_empty() {
+                items.push(("Brak głosów".into(), Pick::Info));
+            }
+            if let Some(cursor) = page.next_cursor {
+                items.push(request(
+                    "Następne osoby",
+                    Request::Voters(id, answer, Some(cursor)),
+                ))
+            }
+            "Głosujący".into()
         }
         View::Schedule(rows) => {
             items.push(local("+ Zaplanuj wiadomość", Step::Message(None)));
@@ -149,6 +204,28 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
     let mut fields = vec![];
     let mut actions = vec![];
     let title = match step {
+        Step::Channel(_) => return None,
+        Step::Invite(code, name) => {
+            let mut rows = vec![request("Anuluj", Request::Inbox(None))];
+            admin::bots::info(&mut rows, &format!("Dołączyć do serwera „{name}”?"), width);
+            rows.push(run(
+                "Dołącz",
+                Op::Servers(stellarr_client::chat_ops::servers::Request::Invite(code)),
+            ));
+            t.show("Zaproszenie", "", rows);
+            return None;
+        }
+        Step::Delete(id) => {
+            t.show(
+                "Usunąć powiadomienie?",
+                "",
+                vec![
+                    request("Anuluj", Request::Read(id.clone())),
+                    request("Usuń", Request::DeleteNotice(id)),
+                ],
+            );
+            return None;
+        }
         Step::Message(row) => {
             let content = row
                 .as_ref()

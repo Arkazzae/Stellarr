@@ -573,11 +573,21 @@ impl Session {
                     client.command(Command::MarkDirect(id));
                 }
             }
-            Update::Chat(channel, result) => {
+            Update::Chat(channel, mut result) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat
                 {
                     use stellarr_client::chat_ops::{ResultView, admin::Panel};
+                    if let ResultView::Agenda(
+                        stellarr_client::chat_ops::agenda::View::Notification(n),
+                    ) = &mut result
+                    {
+                        n.channel_index = n
+                            .target
+                            .as_ref()
+                            .and_then(|t| t.channel_id.as_ref())
+                            .and_then(|id| self.ids.iter().position(|k| k == id));
+                    }
                     if let ResultView::Servers(stellarr_client::chat_ops::servers::View::Joined(
                         server,
                     )) = &result

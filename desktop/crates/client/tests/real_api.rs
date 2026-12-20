@@ -385,6 +385,7 @@ async fn real_api() {
             .as_ref()
             .is_some_and(|p| p.mine == Some(vec![answer]) && p.voters == 1)
     }));
+    reader.operation(Op::Agenda(stellarr_client::chat_ops::agenda::Request::Voters(poll_id.clone(),answer,None)),|r| matches!(r,ResultView::Agenda(stellarr_client::chat_ops::agenda::View::Voters(_,_,page)) if page.voters.len()==1 && page.voters[0].display_name=="Owner")).await;
     reader
         .operation(Op::End(poll_id), |r| matches!(r, ResultView::Done))
         .await;
