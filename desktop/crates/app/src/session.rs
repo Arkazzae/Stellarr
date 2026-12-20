@@ -80,6 +80,12 @@ impl Session {
             chat.resize(w, h)
         }
     }
+    pub fn next_frame(&self) -> Option<u64> {
+        if self.login.is_some() || self.switching || self.signing_out {
+            return None;
+        }
+        self.chat.as_ref()?.next_frame()
+    }
     pub fn tick(&mut self, now: u64) -> bool {
         self.chat.as_mut().is_some_and(|c| c.tick(now))
     }
@@ -243,6 +249,12 @@ impl Session {
         };
         match action {
             Action::Copy(_) => unreachable!(),
+            Action::Photo(photo) => {
+                let source = photo.source.clone();
+                if !client.command(Command::Photo(photo)) {
+                    chat.photo_result(&source, stellarr_client::images::PhotoResult::Failed);
+                }
+            }
             Action::Social(op) => {
                 if !client.command(Command::Social(op)) {
                     chat.social_result(stellarr_client::social::View::Error(BUSY));
@@ -645,6 +657,11 @@ impl Session {
                         chat.add_server(server.name.clone());
                     }
                     chat.chat_result(i, result)
+                }
+            }
+            Update::Photo(source, result) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.photo_result(&source, result)
                 }
             }
             Update::Image(url, w, h, rgba) => {

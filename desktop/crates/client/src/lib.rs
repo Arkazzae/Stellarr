@@ -5,7 +5,7 @@ pub use auth::{Access, Enroll, Enrollment, Recovery};
 pub mod chat_ops;
 mod e2ee;
 mod http;
-mod images;
+pub mod images;
 pub mod social;
 mod socket;
 pub mod voice;
@@ -60,6 +60,7 @@ pub enum Compose {
 
 pub enum Command {
     Enroll(Enroll),
+    Photo(images::Photo),
     Social(social::Op),
     MarkDirect(String),
     Verify(usize, String),
@@ -90,6 +91,7 @@ pub enum Event {
     Recovery(Recovery),
     Enrollment(Enrollment),
     EnrollmentCancelled,
+    Photo(String, images::PhotoResult),
     Social(social::View),
     Direct(social::Message),
     Image(String, u32, u32, Vec<u8>),

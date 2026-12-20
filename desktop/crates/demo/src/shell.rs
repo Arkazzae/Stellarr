@@ -258,6 +258,7 @@ impl ChatScene {
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
         (!self.no_text()
+            && !self.gallery_open()
             && !self.emoji.is_open()
             && !self.suggesting()
             && !self.social.open
@@ -907,7 +908,7 @@ impl ChatScene {
                 }
             }
             RowAt(i) => {
-                if !self.play_row_memo(i) {
+                if !self.play_row_memo(i) && !self.channel_gallery(i) {
                     self.focus.focused = None;
                 }
             }

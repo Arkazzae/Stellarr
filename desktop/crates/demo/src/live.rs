@@ -80,6 +80,7 @@ impl From<Message<'_>> for Row {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Photo(stellarr_client::images::Photo),
     Browse,
     BrowseImage,
     Social(stellarr_client::social::Op),

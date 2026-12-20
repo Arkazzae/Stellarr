@@ -110,7 +110,9 @@ pub async fn run(
         for (room, n) in initial {
             out.emit(Event::Unread(room, n)).await;
         }
+        let (photos, requests) = mpsc::channel(1);
         let mut chat = Chat {
+            photos,
             marks,
             vault: Default::default(),
             images,
@@ -131,10 +133,12 @@ pub async fn run(
         }
         let voice_api = chat.api.clone();
         let call_keys = chat.vault.calls.subscribe();
+        let gallery_api = chat.api.clone();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
             result=chat.listen(&mut rx)=>result,
+            _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
         if matches!(result, Err(ACCESS | SESSION))
@@ -171,6 +175,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 struct Chat<'a> {
     marks: unread::Marks,
     vault: crate::e2ee::Vault,
+    photos: mpsc::Sender<crate::images::Photo>,
     images: crate::images::Sender,
     api: Arc<Api>,
     cache: Cache,
@@ -788,6 +793,16 @@ impl Chat<'_> {
                         }
                         Err(SESSION) => return Err(SESSION),
                         _ => self.out.emit(Event::SwitchFailed).await,
+                    }
+                }
+                Some(Command::Photo(photo)) => {
+                    if let Err(error) = self.photos.try_send(photo) {
+                        self.out
+                            .emit(Event::Photo(
+                                error.into_inner().source,
+                                crate::images::PhotoResult::Failed,
+                            ))
+                            .await;
                     }
                 }
                 Some(Command::MarkDirect(id)) => {

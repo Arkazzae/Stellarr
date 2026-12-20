@@ -43,6 +43,7 @@ struct State {
     input: input::Input,
     start: Instant,
     drawable: bool,
+    hidden: bool,
     ime_allowed: bool,
     frames: usize,
     times: Vec<[Duration; 4]>,
@@ -68,6 +69,7 @@ impl State {
             input: Default::default(),
             start: Instant::now(),
             drawable: false,
+            hidden: false,
             ime_allowed: false,
             frames: 0,
             times: Vec::new(),
@@ -101,6 +103,12 @@ impl State {
             WindowEvent::ThemeChanged(theme) => {
                 self.scene.scheme(theme == winit::window::Theme::Light);
                 self.window.request_redraw();
+            }
+            WindowEvent::Occluded(hidden) => {
+                self.hidden = hidden;
+                if !hidden {
+                    self.window.request_redraw();
+                }
             }
             WindowEvent::Focused(true) => self.window.request_redraw(),
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
@@ -300,6 +308,23 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.mode == Mode::Interactive {
+            events.set_control_flow(ControlFlow::Wait);
+            if let Some(s) = &self.state
+                && s.drawable
+                && !s.hidden
+                && s.window.has_focus()
+                && let Some(ms) = s.scene.next_frame()
+            {
+                let deadline = s.start + Duration::from_millis(ms);
+                if deadline <= Instant::now() {
+                    s.window.request_redraw()
+                } else {
+                    events.set_control_flow(ControlFlow::WaitUntil(deadline))
+                }
+            }
+            return;
+        }
         if self.mode != Mode::Interactive
             && self
                 .state

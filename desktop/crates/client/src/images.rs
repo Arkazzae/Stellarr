@@ -1,5 +1,7 @@
 //! Asset requests stay on the selected server. Scope the queue and cache to one login/server.
+pub(crate) mod gallery;
 use super::{Event, Output, http::Api};
+pub use gallery::{Frame, Photo, PhotoResult, Picture};
 use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
 use tokio::sync::mpsc;
@@ -25,24 +27,35 @@ pub(super) fn queue(tx: &Sender, url: &str, avatar: bool) {
     }
 }
 async fn load(api: &Api, path: &str, avatar: bool) -> Option<Event> {
-    let request = api.client.get(format!("{}{path}", api.origin));
+    let data = download(api, path, LIMIT).await?;
+    let url = path.to_string();
+    tokio::task::spawn_blocking(move || decode(url, data, avatar))
+        .await
+        .ok()?
+}
+async fn download(api: &Api, path: &str, limit: usize) -> Option<Vec<u8>> {
+    let request =
+        api.client
+            .get(format!("{}{path}", api.origin))
+            .timeout(std::time::Duration::from_secs(if limit > LIMIT {
+                90
+            } else {
+                15
+            }));
     let mut response = api.session(request).send().await.ok()?;
     if !response.status().is_success()
-        || response.content_length().is_some_and(|n| n > LIMIT as u64)
+        || response.content_length().is_some_and(|n| n > limit as u64)
     {
         return None;
     }
     let mut data = Vec::new();
     while let Some(bytes) = response.chunk().await.ok()? {
-        if data.len() + bytes.len() > LIMIT {
+        if data.len() + bytes.len() > limit {
             return None;
         }
         data.extend_from_slice(&bytes);
     }
-    let url = path.to_string();
-    tokio::task::spawn_blocking(move || decode(url, data, avatar))
-        .await
-        .ok()?
+    Some(data)
 }
 fn decode(url: String, data: Vec<u8>, avatar: bool) -> Option<Event> {
     let mut reader = ImageReader::new(Cursor::new(data))

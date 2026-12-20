@@ -232,7 +232,7 @@ impl ChatScene {
         }
     }
     pub fn cursor(&self) -> Cursor {
-        if self.voice_overlay_hit().is_some() {
+        if self.gallery_open() || self.voice_overlay_hit().is_some() {
             return Cursor::Pointer;
         }
         if self.appearance.open {
@@ -262,7 +262,7 @@ impl ChatScene {
         if matches!(event, Event::Blur) {
             self.blur_memo();
         }
-        if self.voice_event(&event) {
+        if self.voice_event(&event) || self.gallery_event(&event, now_ms) {
             return true;
         }
         if self.appearance.open {
@@ -462,6 +462,7 @@ impl ChatScene {
         true
     }
     pub fn tick(&mut self, now_ms: u64) -> bool {
+        self.animate_gallery(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.memo_tick() | self.fade.tick(now_ms) || busy
     }

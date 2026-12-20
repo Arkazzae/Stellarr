@@ -549,6 +549,10 @@ impl ChatScene {
         s.with_palette(self.appearance.colors, |s| self.paint_scene(s))
     }
     fn paint_scene(&self, s: &mut Surface) {
+        if self.paint_gallery(s) {
+            self.paint_voice_overlay(s);
+            return;
+        }
         if self.social.open {
             self.draw_social(s);
             self.paint_voice_overlay(s);
