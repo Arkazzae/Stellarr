@@ -1,9 +1,8 @@
 use super::*;
-use stellarr_client::chat_ops::agenda::{Activity, Meeting, Request, Scheduled, View, utc_after};
+use stellarr_client::chat_ops::agenda::{Meeting, Request, Scheduled, View, utc_after};
 
 #[derive(Clone)]
 pub(super) enum Step {
-    Activity(Activity),
     Event,
     Message(Option<Scheduled>),
     Submit(Option<String>),
@@ -17,12 +16,11 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
 fn request(label: impl Into<String>, req: Request) -> Choice {
     run(label, Op::Agenda(req))
 }
-pub(super) fn menu() -> [Choice; 4] {
+pub(super) fn menu() -> [Choice; 3] {
     [
         request("Powiadomienia", Request::Inbox(None)),
         request("Zaplanowane wiadomości", Request::Schedule),
         request("Wydarzenia", Request::Events),
-        request("Katalog aktywności", Request::Catalogue),
     ]
 }
 fn copy(text: &str, width: u32) -> Vec<Choice> {
@@ -39,24 +37,6 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
     let events = request("Wszystkie wydarzenia", Request::Events);
     let mut items = vec![];
     let title = match view {
-        View::Catalogue(catalogue) => {
-            items.extend(copy(
-                "Tylko podgląd. Uruchamianie aktywności jest dostępne w przeglądarce.",
-                width,
-            ));
-            for a in catalogue.activities {
-                let state = if a.running { " · trwa" } else { "" };
-                items.push(local(
-                    format!("{} · {}{state}", a.name, a.version),
-                    Step::Activity(a),
-                ));
-            }
-            for name in catalogue.voice_only {
-                items.extend(copy(&format!("{name} · tylko na kanale głosowym"), width));
-            }
-            items.push(request("Odśwież", Request::Catalogue));
-            "Katalog aktywności".into()
-        }
         View::Inbox(page) => {
             if page.unread_count > 0 {
                 items.push(request(
@@ -162,12 +142,6 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
     let mut fields = vec![];
     let mut actions = vec![];
     let title = match step {
-        Step::Activity(a) => {
-            let mut rows = copy(a.description.as_deref().unwrap_or("Brak opisu"), width);
-            rows.push(request("Wróć do katalogu", Request::Catalogue));
-            t.show(format!("{} · {}", a.name, a.version), "", rows);
-            return None;
-        }
         Step::Message(row) => {
             let content = row
                 .as_ref()

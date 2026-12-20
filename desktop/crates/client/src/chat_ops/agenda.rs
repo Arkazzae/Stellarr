@@ -4,7 +4,6 @@ use time::{Duration, OffsetDateTime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Catalogue,
     Inbox(Option<u64>),
     Read(String),
     ReadAll,
@@ -24,27 +23,12 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum View {
-    Catalogue(Catalogue),
     Inbox(Inbox),
     Notification(Notification),
     Schedule(Vec<Scheduled>),
     Events(Vec<Meeting>),
     Meeting(Meeting),
     Changed(&'static str, Request),
-}
-/// The native client lists metadata only. No launch, lease or SDK is needed.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Catalogue {
-    pub activities: Vec<Activity>,
-    pub voice_only: Vec<String>,
-}
-#[derive(Debug, Deserialize, Clone)]
-pub struct Activity {
-    pub name: String,
-    pub version: String,
-    pub description: Option<String>,
-    pub running: bool,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,14 +139,6 @@ pub(super) async fn execute(
         e.server_id == scope.server_id && valid_id(&e.id) && valid_id(&e.occurrence_id)
     };
     Ok(match request {
-        Catalogue => {
-            if !api.origin.starts_with("https://") {
-                return Err("Katalog aktywności wymaga HTTPS.");
-            }
-            View::Catalogue(
-                read(post("activities/personal/list").json(&json!({"device":"desktop"}))).await?,
-            )
-        }
         Inbox(before) => {
             let req = get("notifications").query(&[("beforeSequence", before)]);
             View::Inbox(read(req).await?)
@@ -267,11 +243,4 @@ fn utc_minutes_validate_calendar_and_time() {
     ] {
         assert!(utc(bad).is_err())
     }
-}
-
-#[test]
-fn catalogue_ignores_launch_metadata() {
-    let c:Catalogue=serde_json::from_value(json!({"activities":[{"name":"Quiz","running":false,"version":"1.0","install":"id","supported":true}],"voiceOnly":["Cards"]})).unwrap();
-    assert_eq!(c.activities[0].name, "Quiz");
-    assert_eq!(c.voice_only, ["Cards"]);
 }
