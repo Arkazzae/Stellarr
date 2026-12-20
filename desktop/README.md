@@ -16,7 +16,7 @@ On macOS with Homebrew Opus, set `OPUS_LIB_DIR` to the installation prefix, for 
 
 ## Sign in or try Demo
 
-Enter an instance origin such as `https://chat.example.org` without a path. The app accepts HTTP only for loopback development. Confirm the origin before entering credentials or an invitation. Sign-in requires access to a server with at least one visible text channel.
+Enter an instance origin such as `https://chat.example.org` without a path. The app accepts HTTP only for loopback development. Confirm the origin before entering credentials or an invitation. You can sign in or switch to a server with no readable text channel. Choose **Znajomi** to open friends and direct messages or **Serwer** for server settings and discovery. Open the sidebar for available voice channels and account settings. The composer appears only in a readable text channel.
 
 - **Zaloguj się** submits your login or email and password. If challenged, select an available method, enter the authenticator, email or recovery code, then choose **Potwierdź kod**. **Wyślij kod e-mailem** requests an email code when supported.
 - **SSO w przeglądarce** opens the default browser for approval on supported instances. Check the instance and approve only a request you just started. Return to the app to continue.
@@ -49,7 +49,7 @@ Open the channel **+** menu. Dates for schedules and events use **UTC**, in `YYY
 - **Wydarzenia** lets you view events, sign up or withdraw. Select **Uczestnicy i lista oczekujących** for signups and waitlist positions. In the editor, cycle through voice venues, announcement channels and weekly, fortnightly or monthly repeats. Leave the seat limit blank for unlimited attendance. Enter the first date in UTC and set **Strefa IANA** (for example `Europe/Warsaw`) to determine local recurrence across clock changes. An end time is required outside voice rooms.
 
 Creators and managers can edit or cancel an event. Cancelling a series affects future dates. The client checks the occurrence and revision again before submitting. If either changed, reopen the event before retrying. The API does not offer an atomic revision check.
-- **Katalog aktywności** shows names, descriptions and versions. Use the web client to run an activity. The native client does not execute catalogue code.
+- **Aktywności · dla mnie** opens the catalogue. Play compatible quizzes alone or join a shared round from a connected voice channel. See the [native activities guide](docs/activities.md) for supported packages and controls. The desktop client does not execute downloaded scripts.
 
 ## Direct messages and encryption
 
@@ -93,21 +93,23 @@ Use Command on macOS. Repeating mute, deafen or leave never enables the micropho
 
 ## Settings and moderation
 
-Choose the gear beside the server name. **Mój profil i preferencje** edits the display name, custom status, bio and pronouns and saves account preferences on the server. These switches can affect other clients. Saving a setting such as email or push notifications does not establish a delivery service.
+Choose the gear beside the server name. **Wygląd** previews six palettes, a six-digit hex accent, high contrast, message size and spacing. Select dark, light or system mode. Choose **Zapisz** to sync these settings to the account or Escape to cancel. The native renderer uses 14, 15 and 16 pixel message masks. Web-only fields such as custom palette definitions and wallpaper survive edits but are not rendered. The sidebar button collapses the settings rail. On narrow windows, use the icons along the top.
 
-Choose **Bezpieczeństwo i sesje** to review methods, remaining MFA backup codes, trusted devices and sessions. Check the device, network address and time before confirming a revocation. MFA changes require a recent sign-in and reload the chat. Finish pending transfers and sends, send or clear drafts and leave calls first.
+**Konto** edits the display name, custom status, bio and pronouns and saves account preferences on the server. These switches can affect other clients. Saving a setting such as email or push notifications does not establish a delivery service.
+
+Choose **Bezpieczeństwo** to review methods, remaining MFA backup codes, trusted devices and sessions. Check the device, network address and time before confirming a revocation. MFA changes require a recent sign-in and reload the chat. Finish pending transfers and sends, send or clear drafts and leave calls first.
 
 - Choose **Dodaj metodę MFA** to enroll. Choose **Dodaj klucz dostępu** for a passkey.
 - Choose **Zastąp kody zapasowe** and confirm to invalidate the previous set immediately. Save both pages of new codes privately before acknowledging.
 - Choose **Usuń MFA** next to a TOTP, email or passkey method and check the method name and identifier before confirming. Passkey removal here leaves the credential on the authenticator. Removal ends other sessions and revokes trusted devices. Removing the last method invalidates all backup codes. Server policy can require retaining a method.
 
-Choose **Serwery · znajdź lub utwórz** in settings or the channel **+** menu to browse public servers, join by invite code or create a private server. Choose a server from the updated rail to switch.
+Choose **Serwer → Serwery · znajdź lub utwórz** in settings or the channel **+** menu to browse public servers, join by invite code or create a private server. Choose a server from the updated rail to switch.
 
 The server's permissions determine which administration controls appear. You can edit the server name and description, create and edit text or voice channels, manage roles, create and copy invite links, revoke invitations, remove members, ban with an optional reason and lift bans. Check invite destinations before sharing. Role assignment replaces the member's role selection. Confirm the displayed target or choose **Anuluj**. Access can change while a dialog is open, and the server may require fresh authentication.
 
-Deleting a channel reloads the server. Finish sends and clear drafts first. A newly created voice channel may require reloading the server. The settings panel also offers a paged audit trail and permission overrides for channels and sections. Select a channel or section under **Uprawnienia**. Choose a role or open **Uprawnienia osób** and select a member by username. Check the target in the editor title. Cycle each permission through inherit, allow and deny, then choose **Zapisz**. Saving with every permission inherited clears that override. The server checks role hierarchy and can require fresh authentication. Use the web app to run activities.
+Deleting a channel reloads the server. Finish sends and clear drafts first. The sidebar refreshes from the server when you create, rename or reorder channels. The settings panel also offers a paged audit trail and permission overrides for channels and sections. Select a channel or section under **Uprawnienia**. Choose a role or open **Uprawnienia osób** and select a member by username. Check the target in the editor title. Cycle each permission through inherit, allow and deny, then choose **Zapisz**. Saving with every permission inherited clears that override. The server checks role hierarchy and can require fresh authentication.
 
-In settings, choose **+ Nowa sekcja** to create a section. Select an existing section to rename it or move it above or below the named neighbor. If the list changes, reopen settings before trying again. Only empty sections can be deleted. Choose **Usuń pustą sekcję…**, check the section name and confirm. Reload the server to refresh the channel list.
+In settings, choose **+ Nowa sekcja** to create a section. Select an existing section to rename it or move it above or below the named neighbor. If the list changes, reopen settings before trying again. Only empty sections can be deleted. Choose **Usuń pustą sekcję…**, check the section name and confirm. The sidebar updates after section changes.
 
 - **Kolejność i sekcje kanałów** moves a channel within its group or to the end of another section. Review inherited access before confirming a section change.
 - **Uczestnicy rozmów** lists other participants. Confirm the person and room to disconnect someone or move them to another voice channel.
