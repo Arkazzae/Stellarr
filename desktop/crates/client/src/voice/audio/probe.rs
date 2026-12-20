@@ -27,26 +27,36 @@ impl Controller {
     }
     pub fn probe_status(&self) -> String {
         let Some(p) = &self.probe else {
-            return "Test lokalny · bez wysyłania".into();
+            return crate::tr!(
+                "Test lokalny · bez wysyłania",
+                "Local test · no transmission",
+                "Lokaler Test · ohne Übertragung"
+            )
+            .into();
         };
         let value = p.meter.load(Ordering::Acquire);
         if value == 255 {
-            return "Brak dostępu do urządzenia".into();
+            return crate::tr!(
+                "Brak dostępu do urządzenia",
+                "Device access denied",
+                "Gerätezugriff verweigert"
+            )
+            .into();
         }
         if p.input {
             format!(
                 "{} · {}%",
                 if p.job.is_finished() {
-                    "Szczyt"
+                    crate::tr!("Szczyt", "Peak", "Spitze")
                 } else {
-                    "Mikrofon aktywny"
+                    crate::tr!("Mikrofon aktywny", "Mic active", "Mikrofon aktiv")
                 },
                 value
             )
         } else if p.job.is_finished() {
-            "Koniec testu".into()
+            crate::tr!("Koniec testu", "Test finished", "Test beendet").into()
         } else {
-            "Test głośników".into()
+            crate::tr!("Test głośników", "Speaker test", "Lautsprechertest").into()
         }
     }
     pub fn scan_local(&mut self) {

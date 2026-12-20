@@ -3,11 +3,13 @@ macro_rules! web {
     ("account.presence.dndLabel") => { tr!("Nie przeszkadzać", "Do not disturb", "Nicht stören") };
     ("account.presence.idleLabel") => { tr!("Zaraz wracam", "Idle", "Abwesend") };
     ("activities.back") => { tr!("Wróć", "Back", "Zurück") };
+    ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
     ("common.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
     ("common.loading") => { tr!("Wczytywanie…", "Loading…", "Wird geladen…") };
     ("common.message") => { tr!("Wyślij wiadomość", "Send message", "Nachricht senden") };
     ("common.remove") => { tr!("Usuń", "Delete", "Löschen") };
+    ("common.reset") => { tr!("Przywróć", "Reset", "Zurücksetzen") };
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
@@ -25,7 +27,9 @@ macro_rules! web {
     ("dm.answer") => { tr!("Odbierz", "Answer", "Antwort") };
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
     ("dm.decline") => { tr!("Odrzuć", "Decline", "Ablehnen") };
+    ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("e2ee.recovery.label") => { tr!("Kod odzyskiwania", "Recovery code", "Wiederherstellungscode") };
+    ("e2ee.safety.close") => { tr!("Zamknij", "Close", "Schließen") };
     ("e2ee.safety.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };
     ("e2ee.settings.unlock") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("emoji.search") => { tr!("Szukaj emoji", "Search emoji", "Suche Emoji") };
@@ -53,7 +57,20 @@ macro_rules! web {
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
     ("shell.textChannels") => { tr!("Tekstowe", "Text", "Text") };
+    ("shell.unmuteSound") => { tr!("Włącz dźwięk", "Turn sound on", "Ton einschalten") };
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
     ("srv.audit.kind.server") => { tr!("Serwer", "Server", "Server") };
+    ("srv.members.you") => { tr!("Ty", "You", "Sie") };
+    ("srv.profile") => { tr!("Profil", "Profile", "Profil") };
+    ("srv.sounds.title") => { tr!("Dźwięki", "Sounds", "Töne") };
+    ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
+    ("voice.device") => { tr!("Urządzenie", "Device", "Gerät") };
+    ("voice.echoCancellation") => { tr!("Usuwanie echa", "Echo cancellation", "Echounterdrückung") };
+    ("voice.eq.compression") => { tr!("Kompresja", "Compression", "Kompression") };
+    ("voice.inputMode") => { tr!("Tryb mikrofonu", "Input mode", "Eingabemodus") };
     ("voiceBar.cameraDrawerTitle") => { tr!("Kamera", "Camera", "Kamera") };
+    ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
+    ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
+    ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
+    ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };
 }

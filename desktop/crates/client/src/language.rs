@@ -5,6 +5,29 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+// Presentation on the native UI thread only. Protocol workers retain the
+// default locale, and never rely on display strings for wire values.
+thread_local! {
+    static ACTIVE: std::cell::Cell<Locale> = const {std::cell::Cell::new(Locale::Pl)};
+}
+pub fn activate(locale: Locale) -> Locale {
+    ACTIVE.replace(locale)
+}
+pub fn current() -> Locale {
+    ACTIVE.get()
+}
+
+#[macro_export]
+macro_rules! tr {
+    ($pl:literal,$en:literal,$de:literal $(,)?) => {
+        match $crate::language::current() {
+            $crate::language::Locale::Pl => $pl,
+            $crate::language::Locale::En => $en,
+            $crate::language::Locale::De => $de,
+        }
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Locale {
     #[default]

@@ -69,11 +69,15 @@ impl Controller {
             return name;
         }
         match &self.choices {
-            None if self.tx.is_closed() => "Domyślne",
-            None if self.scan.is_none() && !self.connected => "Brak urządzeń",
-            None => "Wyszukiwanie…",
-            Some(choices) if choices.0[kind as usize].is_empty() => "Brak urządzeń",
-            _ => "Domyślne",
+            None if self.tx.is_closed() => crate::tr!("Domyślne", "Default", "Standard"),
+            None if self.scan.is_none() && !self.connected => {
+                crate::tr!("Brak urządzeń", "No devices", "Keine Geräte")
+            }
+            None => crate::tr!("Wyszukiwanie…", "Searching…", "Suche…"),
+            Some(choices) if choices.0[kind as usize].is_empty() => {
+                crate::tr!("Brak urządzeń", "No devices", "Keine Geräte")
+            }
+            _ => crate::tr!("Domyślne", "Default", "Standard"),
         }
     }
     pub fn cycle_device(&mut self, kind: DeviceKind) {
@@ -100,7 +104,7 @@ impl Controller {
     }
     pub fn quality(&self) -> &'static str {
         if self.routes.quality != self.routes.screen_quality || self.routes.quality >= 3 {
-            "Własna jakość"
+            crate::tr!("Własna jakość", "Custom quality", "Eigene Qualität")
         } else {
             ["540p · 12 fps", "720p · 15 fps", "360p · 8 fps"][self.routes.quality as usize]
         }
@@ -137,7 +141,14 @@ fn changing_input_requires_new_consent() {
 impl Controller {
     pub fn parameter(&self, index: u8) -> String {
         let t = self.routes.tuning;
-        let toggle = |v: bool| if v { "Wł." } else { "Wył." }.to_owned();
+        let toggle = |v: bool| {
+            if v {
+                crate::tr!("Wł.", "On", "Ein")
+            } else {
+                crate::tr!("Wył.", "Off", "Aus")
+            }
+            .to_owned()
+        };
         match index {
             0 => format!("{:+} dB", t.input_gain_db),
             1 => format!("{}%", t.output_volume),
@@ -145,7 +156,7 @@ impl Controller {
                 if self.routes.ptt {
                     self.keys.label(4)
                 } else {
-                    "Głos".into()
+                    crate::tr!("Głos", "Voice", "Stimme").into()
                 }
             }
             3 => {
@@ -155,12 +166,26 @@ impl Controller {
                     format!("{} kb/s", audio::RATES[t.opus as usize])
                 }
             }
-            4 => ["Wył.", "6 dB", "12 dB", "18 dB", "21 dB"][t.noise as usize].into(),
+            4 => [
+                crate::tr!("Wył.", "Off", "Aus"),
+                "6 dB",
+                "12 dB",
+                "18 dB",
+                "21 dB",
+            ][t.noise as usize]
+                .into(),
             5 => toggle(t.echo_cancellation),
             6 => toggle(t.auto_gain_control),
             7 => toggle(t.input_gate),
             8 => format!("{}%", t.vad_sensitivity),
-            9 => ["Wył.", "Natural", "Studio", "Broadcast", "Własny"][t.profile as usize].into(),
+            9 => [
+                crate::tr!("Wył.", "Off", "Aus"),
+                "Natural",
+                "Studio",
+                "Broadcast",
+                crate::tr!("Własny", "Custom", "Eigen"),
+            ][t.profile as usize]
+                .into(),
             10 => format!("{}%", t.compression),
             11 => [
                 "540p/12", "720p/15", "360p/8", "480p/24", "720p/30", "1080p/30",

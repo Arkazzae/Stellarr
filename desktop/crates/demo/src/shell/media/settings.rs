@@ -1,36 +1,62 @@
 use super::*;
 use stellarr_ui::icons::draw as icon;
 
-const TABS: [&str; 3] = ["Mikrofon", "Odsłuch", "Jakość i obraz"];
-const HELP: [&str; 3] = [
-    "Ustaw sposób nadawania i oczyszczanie sygnału mikrofonu.",
-    "Korektor i kompresja zmieniają tylko głosy rozmówców.",
-    "Liczby przy rozdzielczości oznaczają liczbę klatek na sekundę.",
-];
+fn tabs() -> [&'static str; 3] {
+    [
+        web!("voiceBar.micDrawerTitle"),
+        tr!("Odsłuch", "Playback", "Wiedergabe"),
+        tr!("Jakość i obraz", "Quality and video", "Qualität und Video"),
+    ]
+}
+fn help() -> [&'static str; 3] {
+    [
+        tr!(
+            "Ustaw sposób nadawania i oczyszczanie sygnału mikrofonu.",
+            "Choose how to transmit and filter microphone audio.",
+            "Übertragung und Mikrofonfilter festlegen."
+        ),
+        tr!(
+            "Korektor i kompresja zmieniają tylko głosy rozmówców.",
+            "EQ and compression only affect incoming voices.",
+            "EQ und Kompression ändern nur eingehende Stimmen."
+        ),
+        tr!(
+            "Liczby przy rozdzielczości oznaczają liczbę klatek na sekundę.",
+            "The number after each resolution shows frames per second.",
+            "Die Zahl nach der Auflösung zeigt Bilder pro Sekunde."
+        ),
+    ]
+}
 const FIELDS: [&[u8]; 3] = [
     &[19, 2, 0, 4, 5, 6, 7, 8],
     &[20, 1, 9, 10, 12, 13, 14, 15],
     &[21, 3, 11, 16],
 ];
-const NAMES: [&str; 17] = [
-    "Wzmocnienie",
-    "Głośność",
-    "Tryb mikrofonu",
-    "Opus",
-    "Odszumianie",
-    "Usuwanie echa",
-    "Auto. poziom",
-    "Bramka mowy",
-    "Czułość",
-    "Profil głosu",
-    "Kompresja",
-    "Kamera",
-    "Ciepło · 160 Hz",
-    "Dół · 360 Hz",
-    "Wyrazistość · 3,1 kHz",
-    "Góra · 8 kHz",
-    "Udostępnianie",
-];
+fn names() -> [&'static str; 17] {
+    [
+        tr!("Wzmocnienie", "Gain", "Verstärkung"),
+        tr!("Głośność", "Volume", "Lautstärke"),
+        web!("voice.inputMode"),
+        "Opus",
+        tr!("Odszumianie", "Denoise", "Entrauschen"),
+        web!("voice.echoCancellation"),
+        tr!("Auto. poziom", "Auto gain", "Auto-Pegel"),
+        tr!("Bramka mowy", "Voice gate", "Sprachfilter"),
+        tr!("Czułość", "Sensitivity", "Empfindlichkeit"),
+        tr!("Profil głosu", "Voice profile", "Stimmprofil"),
+        web!("voice.eq.compression"),
+        web!("voiceBar.cameraDrawerTitle"),
+        tr!("Ciepło · 160 Hz", "Warmth · 160 Hz", "Wärme · 160 Hz"),
+        tr!("Dół · 360 Hz", "Low · 360 Hz", "Tiefen · 360 Hz"),
+        tr!(
+            "Wyrazistość · 3,1 kHz",
+            "Clarity · 3.1 kHz",
+            "Klarheit · 3,1 kHz"
+        ),
+        tr!("Góra · 8 kHz", "High · 8 kHz", "Höhen · 8 kHz"),
+        tr!("Udostępnianie", "Sharing", "Freigabe"),
+    ]
+}
 const DEVICE: [DeviceKind; 3] = [
     DeviceKind::Microphone,
     DeviceKind::Speaker,
@@ -85,16 +111,19 @@ impl Settings {
             Rect::new(self.right() - 34, self.rect.y + 21, 34, 34),
             "×",
         )];
-        for (i, name) in TABS.into_iter().enumerate() {
+        for (i, name) in tabs().into_iter().enumerate() {
             b.push((
                 Tune(30 + i as u8, true),
                 Rect::new(self.rect.x + 12, self.rect.y + 86 + 46 * i as i32, 176, 40),
                 name,
             ));
         }
-        for (i, name) in ["Tablica dźwięków", "Skróty głosowe"]
-            .into_iter()
-            .enumerate()
+        for (i, name) in [
+            tr!("Tablica dźwięków", "Soundboard", "Soundboard"),
+            tr!("Skróty głosowe", "Voice shortcuts", "Sprachtasten"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             b.push((
                 Tune(24 + i as u8, true),
@@ -108,12 +137,12 @@ impl Settings {
                 19..=21 => b.push((
                     Tune(id, true),
                     Rect::new(self.right() - 96, y, 96, 34),
-                    "Zmień  ›",
+                    tr!("Zmień  ›", "Change  ›", "Ändern  ›"),
                 )),
                 5..=7 => b.push((
                     Tune(id, true),
                     Rect::new(self.right() - 96, y, 96, 34),
-                    "Przełącz",
+                    tr!("Przełącz", "Toggle", "Wechseln"),
                 )),
                 _ => {
                     if matches!(id, 0 | 1 | 8 | 10 | 12..=15) {
@@ -133,21 +162,25 @@ impl Settings {
                 Tune(22, self.tab == 0),
                 Rect::new(self.left(), self.row(8), 163, 34),
                 if self.tab == 0 {
-                    "Test mikrofonu · 5 s"
+                    tr!(
+                        "Test mikrofonu · 5 s",
+                        "Test mic · 5 s",
+                        "Mikrofontest · 5 s"
+                    )
                 } else {
-                    "Test głośników"
+                    tr!("Test głośników", "Test speakers", "Tontest")
                 },
             ));
         }
         b.push((
             Tune(18, true),
             Rect::new(self.left(), self.bottom() - 52, 106, 36),
-            "Domyślne",
+            tr!("Domyślne", "Defaults", "Standard"),
         ));
         b.push((
             Tune(17, true),
             Rect::new(self.right() - 144, self.bottom() - 52, 144, 36),
-            "Zapisz lokalnie",
+            tr!("Zapisz lokalnie", "Save locally", "Lokal speichern"),
         ));
         b
     }
@@ -162,15 +195,29 @@ impl Settings {
         s.rounded(Rect::new(r.x, r.y, 200, r.height), 16, PANEL);
         s.fill(Rect::new(r.x + 184, r.y, 16, r.height), PANEL);
         s.border(r, 16, 1, LINE);
-        draw(s, r.x + 22, r.y + 24, "Głos i obraz", 19, INK);
-        draw(s, r.x + 22, r.y + 62, "USTAWIENIA", 12, DIM);
-        draw(s, x, r.y + 18, TABS[self.tab], 23, INK);
-        label(s, x, r.y + 53, right - 40, HELP[self.tab], 14, DIM);
+        draw(
+            s,
+            r.x + 22,
+            r.y + 24,
+            tr!("Głos i obraz", "Voice and video", "Sprache und Video"),
+            19,
+            INK,
+        );
+        draw(
+            s,
+            r.x + 22,
+            r.y + 62,
+            tr!("USTAWIENIA", "SETTINGS", "EINSTELLUNGEN"),
+            12,
+            DIM,
+        );
+        draw(s, x, r.y + 18, tabs()[self.tab], 23, INK);
+        label(s, x, r.y + 53, right - 40, help()[self.tab], 14, DIM);
         s.fill(Rect::new(x, r.y + 80, (right - x) as u32, 1), LINE);
         for (i, &id) in FIELDS[self.tab].iter().enumerate() {
             let y = self.row(i) + 7;
             if id >= 19 {
-                draw(s, x, y, "Urządzenie", 14, BODY);
+                draw(s, x, y, web!("voice.device"), 14, BODY);
                 label(
                     s,
                     x + 125,
@@ -181,20 +228,23 @@ impl Settings {
                     INK,
                 );
             } else {
-                draw(s, x, y, NAMES[id as usize], 14, BODY);
+                draw(s, x, y, names()[id as usize], 14, BODY);
                 let mut value = v.parameter(id);
                 match id {
                     2 => {
                         value = if v.push_to_talk() {
-                            format!("Przytrzymaj {}", v.keys.label(4))
+                            tr_fmt!("Przytrzymaj {}", "Hold {}", "{} halten", v.keys.label(4))
                         } else {
-                            "Otwarty mikrofon".into()
+                            tr!("Otwarty mikrofon", "Open mic", "Offenes Mikrofon").into()
                         }
                     }
                     4 => value = format!("WebRTC · {value}"),
                     5 => value = format!("AEC3 · {value}"),
                     6 => value = format!("AGC2 · {value}"),
-                    7 if v.push_to_talk() => value = "Pomijana przy PTT".into(),
+                    7 if v.push_to_talk() => {
+                        value =
+                            tr!("Pomijana przy PTT", "Bypassed with PTT", "Bei PTT inaktiv").into()
+                    }
                     _ => {}
                 }
                 let end = right - if matches!(id, 5..=7) { 112 } else { 96 };
@@ -217,16 +267,32 @@ impl Settings {
                     s,
                     x,
                     self.row(8) + 8,
-                    "Testy urządzeń są dostępne poza rozmową.",
+                    tr!(
+                        "Testy urządzeń są dostępne poza rozmową.",
+                        "Leave the call to test devices.",
+                        "Zum Gerätetest auflegen."
+                    ),
                     13,
                     DIM,
                 );
             }
         } else {
             for (i, line) in [
-                "Jakość wideo obowiązuje przy następnym uruchomieniu.",
-                "Opus Auto dobiera przepływność w koderze.",
-                "Dźwięk ekranu włączasz osobno przy udostępnianiu.",
+                tr!(
+                    "Jakość wideo obowiązuje przy następnym uruchomieniu.",
+                    "Video quality applies next time video starts.",
+                    "Videoqualität gilt ab dem nächsten Start."
+                ),
+                tr!(
+                    "Opus Auto dobiera przepływność w koderze.",
+                    "Opus Auto lets the encoder choose the bitrate.",
+                    "Bei Opus Auto wählt der Encoder die Bitrate."
+                ),
+                tr!(
+                    "Dźwięk ekranu włączasz osobno przy udostępnianiu.",
+                    "Enable audio separately when sharing a screen.",
+                    "Ton bei der Bildschirmfreigabe separat aktivieren."
+                ),
             ]
             .iter()
             .enumerate()
@@ -235,9 +301,30 @@ impl Settings {
             }
         }
         let bottom = self.bottom();
-        draw(s, r.x + 22, bottom - 89, "Ten komputer", 14, BODY);
-        draw(s, r.x + 22, bottom - 65, "Ustawienia i nazwy", 13, DIM);
-        draw(s, r.x + 22, bottom - 45, "urządzeń", 13, DIM);
+        draw(
+            s,
+            r.x + 22,
+            bottom - 89,
+            tr!("Ten komputer", "This computer", "Dieser Computer"),
+            14,
+            BODY,
+        );
+        draw(
+            s,
+            r.x + 22,
+            bottom - 65,
+            tr!("Ustawienia i nazwy", "Settings and", "Einstellungen und"),
+            13,
+            DIM,
+        );
+        draw(
+            s,
+            r.x + 22,
+            bottom - 45,
+            tr!("urządzeń", "device names", "Gerätenamen"),
+            13,
+            DIM,
+        );
         s.fill(Rect::new(x, bottom - 68, (right - x) as u32, 1), LINE);
         label(
             s,

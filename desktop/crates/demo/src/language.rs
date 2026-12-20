@@ -2,31 +2,18 @@
 //! Sign-in choice stays separate from account state and is restored on logout.
 use super::*;
 use std::cell::Cell;
-pub use stellarr_client::language::Locale;
+use stellarr_client::language::activate;
+pub use stellarr_client::language::{Locale, current};
 
 thread_local! {
     static SIGN_IN: Cell<Locale> = const {Cell::new(Locale::Pl)};
-    static ACTIVE: Cell<Locale> = const {Cell::new(Locale::Pl)};
-}
-pub fn current() -> Locale {
-    ACTIVE.get()
 }
 pub fn sign_in(locale: Locale) {
     SIGN_IN.set(locale);
     reset();
 }
 pub fn reset() {
-    ACTIVE.set(SIGN_IN.get());
-}
-
-macro_rules! tr {
-    ($pl:literal,$en:literal,$de:literal $(,)?) => {
-        match $crate::language::current() {
-            $crate::language::Locale::Pl => $pl,
-            $crate::language::Locale::En => $en,
-            $crate::language::Locale::De => $de,
-        }
-    };
+    activate(SIGN_IN.get());
 }
 
 include!("language/web.rs");
@@ -54,7 +41,7 @@ pub(super) fn connection(value: &str) -> &str {
 
 impl ChatScene {
     fn apply_locale(&mut self, locale: Locale) {
-        if ACTIVE.replace(locale) == locale {
+        if activate(locale) == locale {
             return;
         }
         for room in &mut self.rooms {

@@ -101,9 +101,13 @@ impl Controller {
         self.save_notice = if !self.tx.is_closed()
             && location().is_some_and(|p| store(&p, &self.routes).is_ok())
         {
-            "Zapisano lokalnie"
+            crate::tr!("Zapisano lokalnie", "Saved locally", "Lokal gespeichert")
         } else {
-            "Zapis niedostępny"
+            crate::tr!(
+                "Zapis niedostępny",
+                "Save unavailable",
+                "Speichern nicht möglich"
+            )
         };
     }
     pub fn reset_voice_settings(&mut self) {
@@ -116,7 +120,11 @@ impl Controller {
             input_epoch: epoch,
             ..Default::default()
         };
-        self.save_notice = "Domyślne · zapisz zmiany";
+        self.save_notice = crate::tr!(
+            "Domyślne · zapisz zmiany",
+            "Defaults · save changes",
+            "Standard · Änderungen speichern"
+        );
         self.send();
     }
 }

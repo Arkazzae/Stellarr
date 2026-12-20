@@ -116,53 +116,62 @@ impl ChatScene {
             bar.push((
                 MicToggle,
                 if v.muted {
-                    "Włącz mikrofon"
+                    tr!("Włącz mikrofon", "Unmute mic", "Mikrofon an")
                 } else {
-                    "Wycisz mikrofon"
+                    tr!("Wycisz mikrofon", "Mute mic", "Mikrofon aus")
                 },
             ));
         }
         bar.push((
             SoundToggle,
             if v.deaf {
-                "Włącz dźwięk"
+                web!("shell.unmuteSound")
             } else {
-                "Wyłącz dźwięk"
+                tr!("Wyłącz dźwięk", "Deafen", "Ton aus")
             },
         ));
         if v.camera() {
             if v.preview_only() && v.preview.is_some() {
-                bar.push((PublishCamera, "Nadaj obraz"))
+                bar.push((
+                    PublishCamera,
+                    tr!("Nadaj obraz", "Start video", "Video starten"),
+                ))
             }
-            bar.push((StopCamera, "Wyłącz kamerę"));
+            bar.push((StopCamera, web!("voiceBar.cameraStop")));
         } else {
-            bar.push((Camera, "Podgląd kamery"))
+            bar.push((
+                Camera,
+                tr!("Podgląd kamery", "Camera preview", "Kameravorschau"),
+            ))
         }
         if v.sharing() {
-            bar.push((StopScreen, "Zatrzymaj ekran"))
+            bar.push((StopScreen, web!("voiceBar.stopSharing")))
         } else if v.can_share_screen() && !self.social.private_fields() {
-            bar.push((Share, "Pokaż ekran…"))
+            bar.push((
+                Share,
+                tr!("Pokaż ekran…", "Share screen…", "Bildschirm teilen…"),
+            ))
         }
         if screen {
             bar.push((
                 ListenShare,
                 if v.listening() {
-                    "Wycisz ekran"
+                    tr!("Wycisz ekran", "Mute screen", "Bildschirm stumm")
                 } else {
-                    "Dźwięk ekranu"
+                    tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
                 },
             ))
         }
         if v.direct().is_none() && self.live.is_some() && !self.social.open {
-            bar.push((Tune(24, true), "Dźwięki"));
-            bar.push((Tune(26, true), "Aktywności"))
+            bar.push((Tune(24, true), web!("srv.sounds.title")));
+            bar.push((Tune(26, true), web!("activities.title")))
         }
         if v.source().is_none() {
-            bar.push((Devices, "Urządzenia"))
+            bar.push((Devices, tr!("Urządzenia", "Devices", "Geräte")))
         } else {
-            bar.push((AudioPage, "Ustawienia"))
+            bar.push((AudioPage, tr!("Ustawienia", "Settings", "Einstellungen")))
         }
-        bar.push((Hangup, "Rozłącz"));
+        bar.push((Hangup, tr!("Rozłącz", "Leave", "Auflegen")));
         let size = if r.width > 540 { 44 } else { 32 };
         let gap = if r.width > 540 { 8 } else { 3 };
         let w = (r.width - 16 + gap) / bar.len() as u32 - gap;
@@ -186,25 +195,29 @@ impl ChatScene {
             buttons.push((c, Rect::new(end, r.y + 7, w, 30), title));
             end -= 5;
         };
-        header(Media, "Zamknij", 30);
+        header(Media, web!("e2ee.safety.close"), 30);
         header(
             FullStage,
             if self.shell.stage_full {
-                "Przywróć"
+                web!("common.reset")
             } else {
-                "Pełny ekran"
+                web!("voiceBar.fullscreen")
             },
             30,
         );
         if v.page().1 > 1 {
-            header(StagePage, "Następna strona", 30)
+            header(
+                StagePage,
+                tr!("Następna strona", "Next page", "Nächste Seite"),
+                30,
+            )
         }
         if let Some(t) = v.focused() {
-            header(Grid, "Siatka", 30);
+            header(Grid, web!("stage.grid"), 30);
             if t.user != self.shell.me_id
                 && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
             {
-                header(Level(i), "Głośność", 54);
+                header(Level(i), tr!("Głośność", "Volume", "Lautstärke"), 54);
             }
         }
         let area = Rect::new(r.x + 10, r.y + 44, r.width - 20, r.height - 88 - size);
@@ -236,7 +249,9 @@ impl ChatScene {
             .min()
             .unwrap_or(r.x + r.width as i32);
         let (page, count) = v.page();
-        let name = v.current.map_or("Rozmowa", |i| v.rooms[i].name.as_str());
+        let name = v
+            .current
+            .map_or(web!("dm.toolbar"), |i| v.rooms[i].name.as_str());
         let title = format!(
             "{}{}{}",
             if v.encrypted() { "E2EE · " } else { "" },
@@ -259,16 +274,26 @@ impl ChatScene {
         label(s, r.x + 40, r.y + 11, right - 4, &title, 16, INK);
         let tiles = v.visible();
         let mut hint = if v.preview_only() {
-            "Podgląd kamery · tylko dla Ciebie".to_string()
+            tr!(
+                "Podgląd kamery · tylko dla Ciebie",
+                "Camera preview · only you can see this",
+                "Kameravorschau · nur für dich"
+            )
+            .to_string()
         } else if v.sharing_audio() {
-            "Udostępniasz ekran i dźwięk systemu".to_string()
+            tr!(
+                "Udostępniasz ekran i dźwięk systemu",
+                "Sharing screen and system audio",
+                "Bildschirm und Systemton geteilt"
+            )
+            .to_string()
         } else if v.push_to_talk() {
-            format!("Mów · {}", v.keys.label(4))
+            tr_fmt!("Mów · {}", "Talk · {}", "Sprechen · {}", v.keys.label(4))
         } else {
             if v.save_notice.is_empty() {
-                v.activity
-                    .as_ref()
-                    .map_or_else(String::new, |a| format!("Trwa · {}", a.name))
+                v.activity.as_ref().map_or_else(String::new, |a| {
+                    tr_fmt!("Trwa · {}", "Playing · {}", "Läuft · {}", a.name)
+                })
             } else {
                 v.save_notice.to_string()
             }
@@ -280,9 +305,11 @@ impl ChatScene {
                 let me = tile.user == self.shell.me_id;
                 let member = v.participants().iter().find(|p| p.user_id == tile.user);
                 let name = if me {
-                    "Ty"
+                    web!("srv.members.you")
                 } else {
-                    member.map_or("Uczestnik", |m| m.display_name.as_str())
+                    member.map_or(tr!("Uczestnik", "Participant", "Teilnehmer"), |m| {
+                        m.display_name.as_str()
+                    })
                 };
                 let muted = if me {
                     v.muted
@@ -305,11 +332,11 @@ impl ChatScene {
                     );
                 } else if tile.screen {
                     let text = if me {
-                        "Udostępniasz ekran"
+                        tr!("Udostępniasz ekran", "Sharing screen", "Bildschirm geteilt")
                     } else if v.focused() == Some(tile) {
-                        "Łączenie…"
+                        tr!("Łączenie…", "Connecting…", "Verbinde…")
                     } else {
-                        "Oglądaj ekran"
+                        tr!("Oglądaj ekran", "Watch screen", "Bildschirm ansehen")
                     };
                     if (44..84).contains(&b.height) {
                         icon(s, "monitor", x - 8, b.y + 5, 16, LILAC);

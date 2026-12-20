@@ -4,33 +4,41 @@ mod stage;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
 
-const PAGES: [&str; 6] = [
-    "Poziomy i głos",
-    "Przetwarzanie",
-    "Odsłuch i jakość",
-    "Korektor głosu",
-    "Obraz i zapis",
-    "Urządzenia",
-];
-const PARAMS: [&str; 17] = [
-    "Mikrofon",
-    "Głośność",
-    "Mówienie",
-    "Opus",
-    "Odszumianie",
-    "Echo · AEC3",
-    "Auto · AGC2",
-    "Bramka",
-    "Czułość",
-    "Profil",
-    "Kompresja",
-    "Kamera",
-    "Bas · 160 Hz",
-    "Dół · 360 Hz",
-    "3,1 kHz",
-    "Góra · 8 kHz",
-    "Ekran",
-];
+fn pages() -> [&'static str; 6] {
+    [
+        tr!("Poziomy i głos", "Levels and voice", "Pegel und Stimme"),
+        tr!("Przetwarzanie", "Processing", "Verarbeitung"),
+        tr!(
+            "Odsłuch i jakość",
+            "Playback and quality",
+            "Wiedergabe und Qualität"
+        ),
+        tr!("Korektor głosu", "Voice EQ", "Sprach-EQ"),
+        tr!("Obraz i zapis", "Video and saving", "Video und Speichern"),
+        tr!("Urządzenia", "Devices", "Geräte"),
+    ]
+}
+fn params() -> [&'static str; 17] {
+    [
+        web!("voiceBar.micDrawerTitle"),
+        tr!("Głośność", "Volume", "Lautstärke"),
+        tr!("Mówienie", "Input mode", "Sprechen"),
+        "Opus",
+        tr!("Odszumianie", "Denoise", "Entrauschen"),
+        "Echo · AEC3",
+        "Auto · AGC2",
+        tr!("Bramka", "Gate", "Gate"),
+        tr!("Czułość", "Sensitivity", "Empfindlichkeit"),
+        web!("srv.profile"),
+        web!("voice.eq.compression"),
+        web!("voiceBar.cameraDrawerTitle"),
+        tr!("Bas · 160 Hz", "Bass · 160 Hz", "Bass · 160 Hz"),
+        tr!("Dół · 360 Hz", "Low · 360 Hz", "Tiefen · 360 Hz"),
+        tr!("3,1 kHz", "3.1 kHz", "3,1 kHz"),
+        tr!("Góra · 8 kHz", "High · 8 kHz", "Höhen · 8 kHz"),
+        tr!("Ekran", "Screen", "Bildschirm"),
+    ]
+}
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
         if c == Tune(26, true) && self.stage_panel() {
@@ -199,26 +207,60 @@ impl ChatScene {
             ))
         };
         if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
-            add(Media, "Wróć", 0, false);
-            add(AudioPage, "Następna  ›", 0, true);
+            add(Media, web!("activities.back"), 0, false);
+            add(
+                AudioPage,
+                tr!("Następna  ›", "Next  ›", "Weiter  ›"),
+                0,
+                true,
+            );
             if page == 5 {
-                for (i, name) in ["Mikrofon  ›", "Głośniki  ›", "Kamera  ›"]
-                    .into_iter()
-                    .enumerate()
+                for (i, name) in [
+                    tr!("Mikrofon  ›", "Mic  ›", "Mikrofon  ›"),
+                    tr!("Głośniki  ›", "Speakers  ›", "Lautsprecher  ›"),
+                    tr!("Kamera  ›", "Camera  ›", "Kamera  ›"),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     add(Tune(19 + i as u8, true), name, 4 - i as i32, false);
                 }
                 if v.current.is_none() {
-                    add(Tune(22, true), "Test mikrofonu", 1, false);
-                    add(Tune(22, false), "Test głośników", 1, true);
+                    add(
+                        Tune(22, true),
+                        tr!("Test mikrofonu", "Test mic", "Mikrofontest"),
+                        1,
+                        false,
+                    );
+                    add(
+                        Tune(22, false),
+                        tr!("Test głośników", "Test speakers", "Tontest"),
+                        1,
+                        true,
+                    );
                 }
                 return buttons;
             }
             if page == 4 {
-                add(Tune(24, true), "Dźwięki", 2, false);
-                add(Tune(25, true), "Skróty", 2, true);
-                add(Tune(17, true), "Zapisz lokalnie", 1, true);
-                add(Tune(18, true), "Domyślne", 1, false);
+                add(Tune(24, true), web!("srv.sounds.title"), 2, false);
+                add(
+                    Tune(25, true),
+                    tr!("Skróty", "Shortcuts", "Tasten"),
+                    2,
+                    true,
+                );
+                add(
+                    Tune(17, true),
+                    tr!("Zapisz lokalnie", "Save locally", "Lokal speichern"),
+                    1,
+                    true,
+                );
+                add(
+                    Tune(18, true),
+                    tr!("Domyślne", "Defaults", "Standard"),
+                    1,
+                    false,
+                );
             }
             for row in 0..if page == 4 { 1 } else { 4 } {
                 for up in [false, true] {
@@ -236,29 +278,49 @@ impl ChatScene {
                 }
             }
         } else if self.shell.devices_open {
-            add(Media, "Wróć", 0, false);
-            add(AudioPage, "Dźwięk  ›", 0, true);
+            add(Media, web!("activities.back"), 0, false);
+            add(AudioPage, tr!("Dźwięk  ›", "Audio  ›", "Ton  ›"), 0, true);
             add(VideoQuality, v.quality(), 4, false);
-            add(InputRoute, "Mikrofon  ›", 3, false);
-            add(OutputRoute, "Głośniki  ›", 2, false);
-            add(CameraRoute, "Kamera  ›", 1, false);
+            add(
+                InputRoute,
+                tr!("Mikrofon  ›", "Mic  ›", "Mikrofon  ›"),
+                3,
+                false,
+            );
+            add(
+                OutputRoute,
+                tr!("Głośniki  ›", "Speakers  ›", "Lautsprecher  ›"),
+                2,
+                false,
+            );
+            add(
+                CameraRoute,
+                tr!("Kamera  ›", "Camera  ›", "Kamera  ›"),
+                1,
+                false,
+            );
         } else if self.shell.share_warning {
-            add(Media, "Anuluj", 0, false);
-            add(ConfirmShare, "Udostępnij", 0, true);
+            add(Media, web!("friends.cancel"), 0, false);
+            add(ConfirmShare, tr!("Udostępnij", "Share", "Teilen"), 0, true);
             if v.can_share_audio() {
                 add(
                     ShareAudio,
                     if v.sharing_audio() {
-                        "Usuń dźwięk"
+                        tr!("Usuń dźwięk", "Remove audio", "Ton entfernen")
                     } else {
-                        "Dodaj dźwięk"
+                        tr!("Dodaj dźwięk", "Add audio", "Mit Ton")
                     },
                     1,
                     true,
                 );
             }
             if v.share_choices() > 1 {
-                add(ShareTarget, "Zmień źródło  ›", 1, false);
+                add(
+                    ShareTarget,
+                    tr!("Zmień źródło  ›", "Change source  ›", "Quelle wechseln  ›"),
+                    1,
+                    false,
+                );
             }
         } else {
             return self.stage_buttons(v);
@@ -286,9 +348,9 @@ impl ChatScene {
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         let title = if let Some(p) = self.shell.sound_page {
-            PAGES[(p % 6) as usize]
+            pages()[(p % 6) as usize]
         } else if self.shell.devices_open {
-            "Urządzenia"
+            tr!("Urządzenia", "Devices", "Geräte")
         } else {
             v.share_warning()
         };
@@ -332,14 +394,22 @@ impl ChatScene {
                         x,
                         bottom - 78,
                         end,
-                        "Testy dostępne poza rozmową.",
+                        tr!(
+                            "Testy dostępne poza rozmową.",
+                            "Leave the call to test.",
+                            "Zum Testen auflegen."
+                        ),
                         13,
                         DIM,
                     );
                 }
             } else if page == 4 {
                 let message = if v.save_notice.is_empty() {
-                    "Zapis obejmuje nazwy urządzeń."
+                    tr!(
+                        "Zapis obejmuje nazwy urządzeń.",
+                        "Device names are saved too.",
+                        "Gerätenamen werden gespeichert."
+                    )
                 } else {
                     v.save_notice
                 };
@@ -354,7 +424,7 @@ impl ChatScene {
                 let top = bottom - 198 + row as i32 * 40;
                 let value = v.parameter(id);
                 let vx = end - 42 - width(&value, 13) as i32;
-                label(s, x + 42, top, vx - 3, PARAMS[id as usize], 13, BODY);
+                label(s, x + 42, top, vx - 3, params()[id as usize], 13, BODY);
                 label(s, vx, top, end - 40, &value, 13, LILAC);
             }
         } else if self.shell.devices_open {
@@ -381,14 +451,34 @@ impl ChatScene {
             label(s, x, r.y + 43, end, &v.share_label(), 14, LILAC);
             let warning = if v.sharing_audio() {
                 [
-                    "Uwaga na prywatne czaty i alerty.",
-                    "Słychać domyślne wyjście systemu,",
-                    "także inne aplikacje i tę rozmowę.",
+                    tr!(
+                        "Uwaga na prywatne czaty i alerty.",
+                        "Check private chats and alerts.",
+                        "Achte auf private Chats und Hinweise."
+                    ),
+                    tr!(
+                        "Słychać domyślne wyjście systemu,",
+                        "Shares default system output,",
+                        "Teilt die Standardausgabe,"
+                    ),
+                    tr!(
+                        "także inne aplikacje i tę rozmowę.",
+                        "including other apps and this call.",
+                        "auch andere Apps und diesen Anruf."
+                    ),
                 ]
             } else {
                 [
-                    "Uwaga na prywatne czaty i alerty.",
-                    "Dźwięk systemu pozostanie wyłączony.",
+                    tr!(
+                        "Uwaga na prywatne czaty i alerty.",
+                        "Check private chats and alerts.",
+                        "Achte auf private Chats und Hinweise."
+                    ),
+                    tr!(
+                        "Dźwięk systemu pozostanie wyłączony.",
+                        "System audio stays off.",
+                        "Systemton bleibt aus."
+                    ),
                     "",
                 ]
             };

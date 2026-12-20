@@ -57,10 +57,10 @@ impl Screen {
     }
     fn kind(&self) -> &'static str {
         match self {
-            Self::Desktop => "Cały pulpit",
-            Self::Portal => "Wybór systemowy",
+            Self::Desktop => crate::tr!("Cały pulpit", "Entire desktop", "Gesamter Desktop"),
+            Self::Portal => crate::tr!("Wybór systemowy", "System picker", "Systemauswahl"),
             #[cfg(any(windows, test))]
-            Self::Window { .. } => "Okno",
+            Self::Window { .. } => crate::tr!("Okno", "Window", "Fenster"),
         }
     }
 }
@@ -130,17 +130,36 @@ impl Controller {
     }
     pub fn share_warning(&self) -> &'static str {
         match self.routes.screen {
-            Screen::Desktop => "Udostępnić cały pulpit?",
-            Screen::Portal if self.share_audio => "Wybierz ekran",
-            Screen::Portal => "Wybierz ekran lub okno",
+            Screen::Desktop => crate::tr!(
+                "Udostępnić cały pulpit?",
+                "Share entire desktop?",
+                "Ganzen Desktop teilen?"
+            ),
+            Screen::Portal if self.share_audio => {
+                crate::tr!("Wybierz ekran", "Choose screen", "Bildschirm wählen")
+            }
+            Screen::Portal => crate::tr!(
+                "Wybierz ekran lub okno",
+                "Choose screen or window",
+                "Bildschirm oder Fenster wählen"
+            ),
             #[cfg(any(windows, test))]
-            Screen::Window { .. } => "Udostępnić okno?",
+            Screen::Window { .. } => {
+                crate::tr!("Udostępnić okno?", "Share window?", "Fenster teilen?")
+            }
         }
     }
     pub fn share_label(&self) -> String {
         match &self.routes.screen {
-            Screen::Desktop => "Wszystkie ekrany".into(),
-            Screen::Portal => "Wybór w oknie systemu".into(),
+            Screen::Desktop => {
+                crate::tr!("Wszystkie ekrany", "All screens", "Alle Bildschirme").into()
+            }
+            Screen::Portal => crate::tr!(
+                "Wybór w oknie systemu",
+                "Choose in system dialog",
+                "Im Systemdialog auswählen"
+            )
+            .into(),
             #[cfg(any(windows, test))]
             Screen::Window { hwnd, title, .. } => format!("#{hwnd:x} · {title}"),
         }

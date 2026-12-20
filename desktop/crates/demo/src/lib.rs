@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Chat UI shared by the native window, benchmarks and image exporter.
+use stellarr_client::tr;
 use stellarr_ui::{
     paint::{Color, Rect, Surface},
     text::{draw, width, wrap},
