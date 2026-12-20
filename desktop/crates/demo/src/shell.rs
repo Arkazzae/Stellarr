@@ -18,6 +18,11 @@ pub(super) enum Control {
     Deafen,
     Hangup,
     Media,
+    Devices,
+    InputRoute,
+    OutputRoute,
+    CameraRoute,
+    VideoQuality,
     StopVideo,
     Camera,
     Share,
@@ -84,6 +89,7 @@ impl Row {
 #[derive(Default)]
 pub(super) struct Shell {
     pub media_open: bool,
+    pub devices_open: bool,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
     pub drawer: bool,
@@ -652,7 +658,8 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
-            Media | StopVideo | Camera | Share | ConfirmShare | Watch | MicToggle | SoundToggle => {
+            Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality | StopVideo
+            | Camera | Share | ConfirmShare | Watch | MicToggle | SoundToggle => {
                 self.media_action(c)
             }
             Social => {
@@ -882,6 +889,7 @@ impl ChatScene {
     pub fn leave_voice(&mut self) {
         self.shell.media_open = false;
         self.shell.share_warning = false;
+        self.shell.devices_open = false;
         self.shell.media_focus = None;
         if let Some(v) = &mut self.voice {
             v.select(None);
@@ -899,6 +907,7 @@ impl ChatScene {
             if !v.connected || error.is_some() {
                 self.shell.media_open = false;
                 self.shell.share_warning = false;
+                self.shell.devices_open = false;
                 self.shell.media_focus = None;
                 self.voice_press = None;
             }
@@ -992,6 +1001,8 @@ impl ChatScene {
             }
             Event::Key(Key::VoiceMute) => Mute,
             Event::Key(Key::VoiceLeave) => Hangup,
+            Event::Key(Key::VoiceStopVideo) => StopVideo,
+            Event::Key(Key::VoicePanel) if !self.tools.is_open() => Media,
             Event::Key(Key::VoiceDeafen) => Deafen,
             Event::Blur | Event::Leave => {
                 self.voice_press = None;
@@ -1021,15 +1032,16 @@ impl ChatScene {
             }
             _ => return panel,
         };
-        // These are one-way safety controls. Only the normal voice bar can
-        // reactivate capture, even if a key repeats or a modal closes.
+        // Safety shortcuts are one-way. Only explicitly activated call controls can start capture.
         if let Some(v) = &mut self.voice
             && v.current.is_some()
         {
             match action {
                 Hangup => self.leave_voice(),
-                Media | StopVideo | Camera | Share | ConfirmShare | Watch | MicToggle
-                | SoundToggle => self.media_action(action),
+                Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality
+                | StopVideo | Camera | Share | ConfirmShare | Watch | MicToggle | SoundToggle => {
+                    self.media_action(action)
+                }
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}

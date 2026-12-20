@@ -1,6 +1,6 @@
 use super::*;
 use crate::view::label;
-use stellarr_client::voice::Source;
+use stellarr_client::voice::{DeviceKind, Source};
 
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
@@ -10,6 +10,10 @@ impl ChatScene {
         self.shell.media_focus = None;
         match c {
             Media => {
+                if self.shell.devices_open {
+                    self.shell.devices_open = false;
+                    return;
+                }
                 if self.shell.share_warning {
                     self.shell.share_warning = false;
                     return;
@@ -19,6 +23,14 @@ impl ChatScene {
                     v.watch(None);
                 }
             }
+            Devices if self.shell.media_open && v.source().is_none() => {
+                self.shell.devices_open = true;
+                v.discover();
+            }
+            InputRoute => v.cycle_device(DeviceKind::Microphone),
+            OutputRoute => v.cycle_device(DeviceKind::Speaker),
+            CameraRoute => v.cycle_device(DeviceKind::Camera),
+            VideoQuality => v.cycle_quality(),
             StopVideo => v.capture(None),
             Share if self.shell.media_open => self.shell.share_warning = true,
             ConfirmShare if self.shell.share_warning && self.shell.media_open => {
@@ -34,7 +46,8 @@ impl ChatScene {
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;
-        let watching = self.voice.as_ref().is_some_and(|v| v.watching().is_some());
+        let watching =
+            !self.shell.devices_open && self.voice.as_ref().is_some_and(|v| v.watching().is_some());
         let w = g.w.saturating_sub(20).min(if watching { 984 } else { 484 });
         let h = g.h.saturating_sub(20).min(if self.shell.share_warning {
             224
@@ -65,7 +78,13 @@ impl ChatScene {
                 name,
             ))
         };
-        if self.shell.share_warning {
+        if self.shell.devices_open {
+            add(Media, "Wróć", 0, false);
+            add(Hangup, "Rozłącz", 0, true);
+            add(InputRoute, "Mikrofon  ›", 3, false);
+            add(OutputRoute, "Głośniki  ›", 2, false);
+            add(CameraRoute, "Kamera  ›", 1, false);
+        } else if self.shell.share_warning {
             add(Media, "Anuluj", 0, false);
             add(ConfirmShare, "Udostępnij", 0, true);
         } else {
@@ -94,8 +113,11 @@ impl ChatScene {
                 true,
             );
             if v.source().is_none() {
+                add(Devices, "Urządzenia", 1, false);
                 add(Camera, "Włącz kamerę", 2, false);
-                add(Share, "Pokaż ekran…", 2, true);
+                if v.can_share_screen() {
+                    add(Share, "Pokaż ekran…", 2, true);
+                }
             } else {
                 add(
                     StopVideo,
@@ -107,6 +129,9 @@ impl ChatScene {
                     2,
                     false,
                 );
+            }
+            if v.sources.is_empty() && v.source().is_none() {
+                add(VideoQuality, v.quality(), 1, true);
             }
             if !v.sources.is_empty() {
                 add(
@@ -137,7 +162,9 @@ impl ChatScene {
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        let title = if self.shell.share_warning {
+        let title = if self.shell.devices_open {
+            "Urządzenia"
+        } else if self.shell.share_warning {
             "Udostępnić cały pulpit?"
         } else if let Some(track) = v.watching() {
             v.current
@@ -148,7 +175,27 @@ impl ChatScene {
             "Dźwięk i obraz"
         };
         label(s, x, r.y + 12, end, title, 18, INK);
-        if self.shell.share_warning {
+        if self.shell.devices_open {
+            let mid = r.x + r.width as i32 / 2;
+            for (i, kind) in [
+                DeviceKind::Microphone,
+                DeviceKind::Speaker,
+                DeviceKind::Camera,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                label(
+                    s,
+                    mid + 4,
+                    bottom - 158 + 40 * i as i32,
+                    end,
+                    v.device(kind),
+                    13,
+                    BODY,
+                );
+            }
+        } else if self.shell.share_warning {
             for (i, line) in [
                 "Uczestnicy zobaczą wszystkie ekrany,",
                 "w tym prywatne czaty i powiadomienia.",
@@ -182,12 +229,25 @@ impl ChatScene {
                     "Podgląd kamery"
                 }
             } else if v.sources.is_empty() {
-                "Brak transmisji"
+                "Nikt inny nie udostępnia obrazu"
             } else {
                 "Dostępny obraz"
             };
             let mid = r.x + r.width as i32 / 2;
-            label(s, x, bottom - 78, mid, info, 13, DIM);
+            if v.source().is_some() {
+                label(
+                    s,
+                    x,
+                    bottom - 78,
+                    if v.sources.is_empty() { end } else { mid },
+                    info,
+                    13,
+                    DIM,
+                );
+            }
+            if v.source().is_none() && !v.can_share_screen() {
+                label(s, mid + 4, bottom - 118, end, "Ekran wymaga X11", 13, DIM);
+            }
             if let Some(src) = v.source() {
                 label(
                     s,
@@ -297,6 +357,8 @@ mod tests {
             let mut scene = call(w, h);
             for (name, action) in [
                 ("panel", Media),
+                ("devices", Devices),
+                ("back", Media),
                 ("warning", Share),
                 ("sharing", ConfirmShare),
                 ("status", Media),

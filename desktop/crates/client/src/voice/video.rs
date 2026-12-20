@@ -119,11 +119,18 @@ pub(super) struct Capture {
     last: Instant,
 }
 impl Capture {
-    pub fn start(source: Source, permit: Arc<Permit>) -> ResultWire<Self> {
+    pub fn start(
+        source: Source,
+        permit: Arc<Permit>,
+        routes: &devices::Routes,
+    ) -> ResultWire<Self> {
         let mut cmd = command()?;
+        let selected = routes.selected[2]
+            .clone()
+            .or_else(|| env::var("STELLARR_CAMERA").ok());
         match source {
             Source::Camera if cfg!(windows) => {
-                if let Ok(name) = env::var("STELLARR_CAMERA") {
+                if let Some(name) = selected {
                     cmd.args(["-f", "dshow", "-i", &format!("video={name}")]);
                 } else {
                     cmd.args(["-f", "vfwcap", "-i", "0"]);
@@ -133,7 +140,7 @@ impl Capture {
                 cmd.args(["-f", "gdigrab", "-framerate", "12", "-i", "desktop"]);
             }
             Source::Camera if cfg!(target_os = "linux") => {
-                let device = env::var("STELLARR_CAMERA").unwrap_or_else(|_| "/dev/video0".into());
+                let device = selected.unwrap_or_else(|| "/dev/video0".into());
                 if !device
                     .strip_prefix("/dev/video")
                     .is_some_and(|n| n.parse::<u32>().is_ok())
@@ -150,20 +157,28 @@ impl Capture {
                     "-f",
                     "x11grab",
                     "-framerate",
-                    "12",
+                    "15",
                     "-i",
                     &env::var("DISPLAY").map_err(|_| ERROR)?,
                 ]);
             }
             _ => return Err(ERROR),
         }
-        Self::encode(cmd, permit)
+        Self::encode(cmd, permit, routes.quality)
     }
-    fn encode(mut cmd: Command, permit: Arc<Permit>) -> ResultWire<Self> {
+    fn encode(mut cmd: Command, permit: Arc<Permit>, quality: u8) -> ResultWire<Self> {
+        let (width, height, fps, bitrate) = match quality {
+            1 => (1280, 720, "15", "1600k"),
+            2 => (640, 360, "8", "450k"),
+            _ => (960, 540, "12", "900k"),
+        };
+        let scale = SCALE
+            .replace("960", &width.to_string())
+            .replace("540", &height.to_string());
         cmd.args([
             "-an",
             "-vf",
-            &format!("fps=12,{SCALE}"),
+            &format!("fps={fps},{scale}"),
             "-pix_fmt",
             "yuv420p",
             "-c:v",
@@ -177,9 +192,9 @@ impl Capture {
             "-lag-in-frames",
             "0",
             "-b:v",
-            "900k",
+            bitrate,
             "-g",
-            "12",
+            fps,
             "-flush_packets",
             "1",
             "-f",
@@ -335,7 +350,7 @@ fn synthetic_video_round_trip() {
     let mut cmd = command().unwrap();
     cmd.args(["-f", "lavfi", "-i", "color=red:s=320x240:r=12"]);
     let permit = Arc::new(Permit::default());
-    let enc = Capture::encode(cmd, permit.clone()).unwrap();
+    let enc = Capture::encode(cmd, permit.clone(), 0).unwrap();
     let start = Instant::now();
     let mut decoded = 0;
     let dec = Decoder::start(Codec::Vp8).unwrap();
@@ -365,6 +380,65 @@ fn synthetic_video_round_trip() {
 pub(super) fn keyframe() -> Vec<u8> {
     let mut cmd = command().unwrap();
     cmd.args(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=12"]);
-    let enc = Capture::encode(cmd, Default::default()).unwrap();
+    let enc = Capture::encode(cmd, Default::default(), 0).unwrap();
     enc.frames.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+pub(super) fn cameras() -> Vec<String> {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_dir("/dev")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path().to_str()?.to_owned();
+                path.strip_prefix("/dev/video")?.parse::<u32>().ok()?;
+                Some(path)
+            })
+            .take(64)
+            .collect();
+    }
+    if !cfg!(windows) {
+        return vec![];
+    }
+    let Ok(mut cmd) = command() else {
+        return vec![];
+    };
+    let Ok(mut child) = cmd
+        .args([
+            "-loglevel",
+            "info",
+            "-list_devices",
+            "true",
+            "-f",
+            "dshow",
+            "-i",
+            "dummy",
+        ])
+        .stderr(Stdio::piped())
+        .spawn()
+    else {
+        return vec![];
+    };
+    let stdout = child.stderr.take().unwrap();
+    let reader = thread::Builder::new().spawn(move || {
+        let mut bytes = vec![];
+        let _ = stdout.take(128 * 1024).read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| {
+                let video = line.strip_suffix(" (video)")?;
+                let (_, name) = video.split_once('"')?;
+                Some(name.trim_end_matches('"').to_owned())
+            })
+            .take(64)
+            .collect::<Vec<_>>()
+    });
+    let started = Instant::now();
+    while matches!(child.try_wait(), Ok(None)) && started.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    reader.ok().and_then(|r| r.join().ok()).unwrap_or_default()
 }

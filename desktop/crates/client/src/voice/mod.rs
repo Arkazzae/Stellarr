@@ -1,6 +1,8 @@
 //! Server voice and unencrypted direct calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
+mod devices;
 mod video;
+pub use devices::DeviceKind;
 pub use video::Source;
 mod audio;
 mod directory;
@@ -44,6 +46,7 @@ pub struct Roster {
 }
 #[derive(Debug)]
 pub enum Update {
+    Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
     Picture(u64, Track, Vec<u8>),
     VideoError(u64, u64),
@@ -63,10 +66,12 @@ pub(super) struct Target {
     capture: Option<(Source, Arc<video::Permit>)>,
     watching: Option<Track>,
     video_epoch: u64,
+    routes: devices::Routes,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
+    choices: Option<devices::Choices>,
     pub sources: Vec<Track>,
     pub picture: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
@@ -84,6 +89,7 @@ pub struct Controller {
     capture: Option<(Source, Arc<video::Permit>)>,
     watching: Option<Track>,
     video_epoch: u64,
+    routes: devices::Routes,
 }
 pub(super) fn controller(
     rooms: Vec<Channel>,
@@ -109,6 +115,8 @@ pub(super) fn controller(
             watching: None,
             picture: None,
             video_epoch: 0,
+            routes: Default::default(),
+            choices: None,
         },
         rx,
     )
@@ -237,10 +245,12 @@ impl Controller {
             capture: self.capture.clone(),
             watching: self.watching.clone(),
             video_epoch: self.video_epoch,
+            routes: self.routes.clone(),
         }));
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
         match u {
+            Update::Devices(g, choices) if g == self.generation => self.choices = Some(choices),
             Update::Sources(g, sources) if g == self.generation => {
                 self.sources = sources;
                 if self
@@ -366,10 +376,12 @@ impl Link {
                         }
                         if v["data"]["channelId"] == self.channel {
                             let paired = self.directory.paired();
+                            let ready = self.directory.ready();
                             self.directory.receive(&v)?;
                             if self.direct
                                 && (name == Some("DirectCallDeclined")
                                     || paired && !self.directory.paired()
+                                    || ready && !self.directory.ready()
                                     || self.directory.encrypted())
                             {
                                 return Err(LOST);

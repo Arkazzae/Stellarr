@@ -27,6 +27,8 @@ fn voice_shortcut(key: &WKey, mods: ModifiersState) -> Option<Key> {
         "m" => Some(Key::VoiceMute),
         "d" => Some(Key::VoiceDeafen),
         "l" => Some(Key::VoiceLeave),
+        "x" => Some(Key::VoiceStopVideo),
+        "u" => Some(Key::VoicePanel),
         _ => None,
     }
 }
@@ -235,6 +237,8 @@ fn shortcuts_require_command_and_shift() {
         ("M", Key::VoiceMute),
         ("d", Key::VoiceDeafen),
         ("L", Key::VoiceLeave),
+        ("X", Key::VoiceStopVideo),
+        ("U", Key::VoicePanel),
     ] {
         let k = WKey::Character(letter.into());
         assert_eq!(voice_shortcut(&k, cmd | ModifiersState::SHIFT), Some(key));

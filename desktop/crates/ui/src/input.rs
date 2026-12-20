@@ -20,6 +20,8 @@ pub enum Key {
     VoiceMute,
     VoiceDeafen,
     VoiceLeave,
+    VoiceStopVideo,
+    VoicePanel,
     SelectAll,
     Copy,
     Cut,

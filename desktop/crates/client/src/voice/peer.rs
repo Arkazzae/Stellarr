@@ -173,6 +173,8 @@ pub(super) async fn run(
     let (mut peer, offer) = Peer::new(local, start)?;
     link.signal("offer", offer).await?;
     let mut devices = audio::Devices::default();
+    devices.route(&target.routes);
+    let mut scan: Option<tokio::task::JoinHandle<devices::Choices>> = None;
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut buf = [0; 4096];
@@ -269,8 +271,13 @@ pub(super) async fn run(
             result=settings.changed()=>{
                 result.map_err(|_|LOST)?;
                 let old=current.capture.clone();
+                let requested=current.routes.scan;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
+                devices.route(&current.routes);
+                if requested!=current.routes.scan && scan.is_none(){
+                    scan=Some(tokio::task::spawn_blocking(devices::Choices::scan));
+                }
                 if current.gain!=gain{
                     gain=current.gain.clone();
                     peer.mixer.clear();
@@ -319,6 +326,9 @@ pub(super) async fn run(
             }
             _=sleep_until(deadline.into())=>peer.rtc.handle_input(Input::Timeout(Instant::now())).map_err(|_|LOST)?,
             _=tick.tick()=>{
+                if scan.as_ref().is_some_and(|job|job.is_finished()) && let Ok(list)=scan.take().unwrap().await{
+                    out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
+                }
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
                 if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
@@ -333,7 +343,7 @@ pub(super) async fn run(
                     }
                     if let Some((kind,permit))=current.capture.as_ref(){
                         if capture.is_none(){
-                            capture=video::Capture::start(*kind,permit.clone()).ok();
+                            capture=video::Capture::start(*kind,permit.clone(),&current.routes).ok();
                         }
                         match capture.as_mut().ok_or(video::ERROR).and_then(|c|c.packet()){
                             Ok(Some(packet))=>{

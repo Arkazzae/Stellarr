@@ -21,6 +21,7 @@ fn queue() -> Samples {
 }
 pub(super) struct Devices {
     // Drop capture first on cancellation or loss of the voice seat.
+    routes: [Option<String>; 2],
     microphone: Option<Stream>,
     speaker: Option<Stream>,
     failed: Flag,
@@ -31,6 +32,7 @@ impl Default for Devices {
     fn default() -> Self {
         Self {
             speaker: None,
+            routes: Default::default(),
             microphone: None,
             failed: Flag::default(),
             playback: queue(),
@@ -39,6 +41,18 @@ impl Default for Devices {
     }
 }
 impl Devices {
+    pub fn route(&mut self, routes: &super::devices::Routes) {
+        if self.routes[0] != routes.selected[0] {
+            self.microphone = None;
+            self.capture.lock().unwrap().clear();
+            self.routes[0].clone_from(&routes.selected[0]);
+        }
+        if self.routes[1] != routes.selected[1] {
+            self.speaker = None;
+            self.playback.lock().unwrap().clear();
+            self.routes[1].clone_from(&routes.selected[1]);
+        }
+    }
     pub fn update(&mut self, muted: bool, deaf: bool) -> ResultWire<()> {
         if self.failed.load(Ordering::Relaxed) {
             return Err(DEVICE);
@@ -51,17 +65,37 @@ impl Devices {
             self.speaker = None;
             self.playback.lock().unwrap().clear();
         } else if self.speaker.is_none() {
-            self.speaker = Some(start(false, self.playback.clone(), self.failed.clone())?);
+            self.speaker = Some(start(
+                self.routes[1].as_deref(),
+                false,
+                self.playback.clone(),
+                self.failed.clone(),
+            )?);
         }
         if !deaf && !muted && self.microphone.is_none() {
-            self.microphone = Some(start(true, self.capture.clone(), self.failed.clone())?);
+            self.microphone = Some(start(
+                self.routes[0].as_deref(),
+                true,
+                self.capture.clone(),
+                self.failed.clone(),
+            )?);
         }
         Ok(())
     }
 }
-fn start(input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
+fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
     let host = cpal::default_host();
-    let dev = if input {
+    let dev = if let Some(name) = name {
+        if input {
+            host.input_devices()
+                .map_err(|_| DEVICE)?
+                .find(|d| d.name().is_ok_and(|n| n == name))
+        } else {
+            host.output_devices()
+                .map_err(|_| DEVICE)?
+                .find(|d| d.name().is_ok_and(|n| n == name))
+        }
+    } else if input {
         host.default_input_device()
     } else {
         host.default_output_device()
