@@ -119,10 +119,12 @@ impl ChatScene {
                 let active = hovered == Some(i);
                 let inset = msg.day_inset();
                 if inset > 0
-                    && let Some(day) = msg
-                        .time
-                        .get(..10)
-                        .and_then(stellarr_client::chat_ops::agenda::clock::day_heading)
+                    && let Some(day) = msg.time.get(..10).and_then(|iso| {
+                        stellarr_client::chat_ops::agenda::clock::day_heading(
+                            iso,
+                            language::current(),
+                        )
+                    })
                 {
                     let center = v.x + v.width as i32 / 2;
                     let len = width(&day, 12) as i32;
@@ -813,6 +815,8 @@ impl ChatScene {
                 &self.room().draft,
                 &if self.room().language().is_some() {
                     tr!("Wpisz kod", "Enter code", "Code eingeben").to_owned()
+                } else if g.text.width < 160 {
+                    tr_fmt!("Do #{name}", "To #{name}", "An #{name}")
                 } else {
                     tr_fmt!(
                         "Napisz na #{name}",

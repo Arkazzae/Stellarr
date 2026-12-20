@@ -97,17 +97,66 @@ fn resolve(value: &str, zone: &TimeZone) -> Result<String> {
 
 /// Local calendar label for the channel transcript. Re-evaluate the relative
 /// day on paint so leaving a channel open overnight keeps labels current.
-pub fn day_heading(iso: &str) -> Option<String> {
+pub fn day_heading(iso: &str, locale: crate::language::Locale) -> Option<String> {
     let date = iso.parse().ok()?;
     let today = Timestamp::now().to_zoned(system().clone()).date();
-    Some(heading(date, today))
+    Some(heading(date, today, locale))
 }
-fn heading(date: jiff::civil::Date, today: jiff::civil::Date) -> String {
+fn heading(
+    date: jiff::civil::Date,
+    today: jiff::civil::Date,
+    locale: crate::language::Locale,
+) -> String {
+    use crate::language::Locale::*;
     if date == today {
-        return "Dziś".into();
+        return match locale {
+            Pl => "Dziś",
+            En => "Today",
+            De => "Heute",
+        }
+        .into();
     }
     if today.yesterday().ok() == Some(date) {
-        return "Wczoraj".into();
+        return match locale {
+            Pl => "Wczoraj",
+            En => "Yesterday",
+            De => "Gestern",
+        }
+        .into();
+    }
+    if locale == En {
+        return date.strftime("%A, %-d %B").to_string();
+    }
+    if locale == De {
+        let days = [
+            "Montag",
+            "Dienstag",
+            "Mittwoch",
+            "Donnerstag",
+            "Freitag",
+            "Samstag",
+            "Sonntag",
+        ];
+        let months = [
+            "Januar",
+            "Februar",
+            "März",
+            "April",
+            "Mai",
+            "Juni",
+            "Juli",
+            "August",
+            "September",
+            "Oktober",
+            "November",
+            "Dezember",
+        ];
+        return format!(
+            "{}, {}. {}",
+            days[date.weekday().to_monday_zero_offset() as usize],
+            date.day(),
+            months[date.month() as usize - 1]
+        );
     }
     let days = [
         "poniedziałek",
@@ -144,9 +193,19 @@ fn heading(date: jiff::civil::Date, today: jiff::civil::Date) -> String {
 fn relative_days_follow_calendar_boundaries() {
     use jiff::civil::date;
     let today = date(2026, 1, 1);
-    assert_eq!(heading(today, today), "Dziś");
-    assert_eq!(heading(date(2025, 12, 31), today), "Wczoraj");
-    assert_eq!(heading(date(2025, 12, 30), today), "wtorek, 30 grudnia");
+    use crate::language::Locale::*;
+    assert_eq!(
+        heading(date(2025, 12, 30), today, En),
+        "Tuesday, 30 December"
+    );
+    assert_eq!(
+        heading(date(2025, 12, 30), today, De),
+        "Dienstag, 30. Dezember"
+    );
+    assert_eq!(heading(date(2025, 12, 31), today, De), "Gestern");
+    assert_eq!(heading(today, today, Pl), "Dziś");
+    assert_eq!(heading(date(2025, 12, 31), today, Pl), "Wczoraj");
+    assert_eq!(heading(date(2025, 12, 30), today, Pl), "wtorek, 30 grudnia");
 }
 
 #[cfg(test)]
