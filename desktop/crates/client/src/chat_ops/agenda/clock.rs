@@ -35,10 +35,32 @@ pub fn stamp_in(value: &str, zone: &str) -> String {
                 .unwrap_or_else(|_| value.into())
         })
 }
+// A history page can format thousands of these. Jiff has already resolved
+// the calendar and time zone. Write only the fixed-width local minute here.
+fn local_minute(local: &jiff::Zoned) -> String {
+    let year = local.year();
+    if !(0..=9999).contains(&year) {
+        return local.strftime("%Y-%m-%d %H:%M").to_string();
+    }
+    let mut stamp = *b"0000-00-00 00:00";
+    for (at, value) in [
+        (0, (year / 100) as u8),
+        (2, (year % 100) as u8),
+        (5, local.month() as u8),
+        (8, local.day() as u8),
+        (11, local.hour() as u8),
+        (14, local.minute() as u8),
+    ] {
+        stamp[at] += value / 10;
+        stamp[at + 1] += value % 10;
+    }
+    String::from_utf8(stamp.to_vec()).expect("ASCII minute")
+}
+
 fn display(value: &str, zone: &TimeZone) -> Result<String> {
     let instant = value.parse::<Timestamp>().map_err(|_| INVALID)?;
     let local = instant.to_zoned(zone.clone());
-    let mut stamp = local.strftime("%Y-%m-%d %H:%M").to_string();
+    let mut stamp = local_minute(&local);
     if let AmbiguousOffset::Fold { before, .. } =
         zone.to_ambiguous_timestamp(local.datetime()).offset()
     {
@@ -211,6 +233,36 @@ fn relative_days_follow_calendar_boundaries() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_minutes_match_jiff_across_calendar_boundaries() {
+        for value in [
+            "-000001-01-02T03:04:05Z",
+            "0000-02-29T00:00:00Z",
+            "0024-09-10T09:08:07Z",
+            "2024-02-29T23:59:59.999Z",
+            "2026-03-29T01:00:00Z",
+            "2026-10-25T00:30:00Z",
+            "2026-10-25T01:30:00Z",
+            "9999-12-30T00:00:00Z",
+        ] {
+            for zone in ["UTC", "Europe/Warsaw", "America/New_York", "Asia/Kathmandu"] {
+                let t = value
+                    .parse::<Timestamp>()
+                    .unwrap()
+                    .to_zoned(TimeZone::get(zone).unwrap());
+                assert_eq!(local_minute(&t), t.strftime("%Y-%m-%d %H:%M").to_string());
+            }
+        }
+        for invalid in [
+            "",
+            "not a timestamp",
+            "2025-02-29T12:00:00Z",
+            "10000-01-01T00:00:00Z",
+        ] {
+            assert_eq!(stamp(invalid), invalid);
+        }
+    }
+
     #[test]
     fn warsaw_gap_fold_and_midnight() {
         let z = "Europe/Warsaw";
