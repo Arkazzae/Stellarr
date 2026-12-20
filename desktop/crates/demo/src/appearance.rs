@@ -180,7 +180,11 @@ impl ChatScene {
     }
     pub(super) fn receive_theme(&mut self, theme: Option<Theme>) {
         let Some(theme) = theme else {
-            self.appearance.error = Some("Nie pobrano wyglądu");
+            self.appearance.error = Some(tr!(
+                "Nie pobrano wyglądu",
+                "Could not load appearance",
+                "Darstellung nicht geladen"
+            ));
             return;
         };
         if self.appearance.open && self.appearance.dirty() {
@@ -224,7 +228,11 @@ impl ChatScene {
             }
             Save => {
                 if self.appearance.hex.len() != 6 {
-                    self.appearance.error = Some("Wpisz 6 cyfr szesnastkowych");
+                    self.appearance.error = Some(tr!(
+                        "Wpisz 6 cyfr szesnastkowych",
+                        "Enter six hex digits",
+                        "Sechs Hex-Ziffern eingeben"
+                    ));
                     return;
                 }
                 self.appearance.open = false;

@@ -85,11 +85,17 @@ impl ChatScene {
         }
         if self.live.is_some() {
             for (i, (label, icon)) in [
-                ("Konto", "at"),
-                ("Bezpieczeństwo", "lock"),
-                ("Powiadomienia", "bell"),
-                ("Serwer", "server"),
-                ("Głos i obraz", "mic"),
+                (tr!("Konto", "Account", "Konto"), "at"),
+                (tr!("Bezpieczeństwo", "Security", "Sicherheit"), "lock"),
+                (
+                    tr!("Powiadomienia", "Notifications", "Mitteilungen"),
+                    "bell",
+                ),
+                (tr!("Serwer", "Server", "Server"), "server"),
+                (
+                    tr!("Głos i obraz", "Voice and video", "Sprach- und Videochat"),
+                    "mic",
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -115,11 +121,16 @@ impl ChatScene {
         };
         let body = Rect::new(x, r.y + top as i32, content, h.saturating_sub(top + 64));
         let y = r.y + h as i32 - 51;
-        add(Rect::new(x, y, 108, 36), Reset, "Domyślne", "");
+        add(
+            Rect::new(x, y, 108, 36),
+            Reset,
+            tr!("Domyślne", "Defaults", "Standard"),
+            "",
+        );
         add(
             Rect::new(x + content as i32 - 116, y, 116, 36),
             Save,
-            "Zapisz",
+            tr!("Zapisz", "Save", "Speichern"),
             "",
         );
         let mut titles = vec![];
@@ -153,32 +164,64 @@ impl ChatScene {
             34,
             Language,
         );
-        group("Tryb", &["Ciemny", "Jasny", "System"], 3, 34, |i| {
-            Scheme(i as u8)
-        });
         group(
-            "Paleta",
+            tr!("Tryb", "Mode", "Modus"),
+            &[
+                tr!("Ciemny", "Dark", "Dunkel"),
+                tr!("Jasny", "Light", "Hell"),
+                "System",
+            ],
+            3,
+            34,
+            |i| Scheme(i as u8),
+        );
+        group(
+            tr!("Paleta", "Palette", "Palette"),
             &PRESETS.each_ref().map(|p| p.label),
             if content < 400 { 2 } else { 3 },
             60,
             Preset,
         );
-        group("Akcent i kontrast", &["", "Wysoki kontrast"], 2, 36, |i| {
-            if i == 0 { Hex } else { Contrast }
-        });
         group(
-            "Tekst wiadomości",
-            &["Mały", "Średni", "Duży"],
+            tr!(
+                "Akcent i kontrast",
+                "Accent and contrast",
+                "Akzent und Kontrast"
+            ),
+            &[
+                "",
+                tr!("Wysoki kontrast", "High contrast", "Hoher Kontrast"),
+            ],
+            2,
+            36,
+            |i| {
+                if i == 0 { Hex } else { Contrast }
+            },
+        );
+        group(
+            tr!("Tekst wiadomości", "Message text", "Nachrichtentext"),
+            &[
+                tr!("Mały", "Small", "Klein"),
+                tr!("Średni", "Medium", "Mittel"),
+                tr!("Duży", "Large", "Groß"),
+            ],
             3,
             36,
             |i| Size(i as i8 - 1),
         );
-        group("Odstępy", &["Wygodne", "Zwarte"], 2, 36, |i| {
-            Density(i == 1)
-        });
+        group(
+            tr!("Odstępy", "Spacing", "Abstände"),
+            &[
+                tr!("Wygodne", "Cozy", "Locker"),
+                tr!("Zwarte", "Compact", "Kompakt"),
+            ],
+            2,
+            36,
+            |i| Density(i == 1),
+        );
         if self.images.wallpaper.is_some() {
             group(
-                "Tapeta konta",
+                tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund"),
                 &["−", "+", "−", "+"],
                 if content < 500 { 2 } else { 4 },
                 36,
@@ -230,21 +273,56 @@ impl ChatScene {
                 PANEL,
             );
             if l.rail > 100 {
-                draw(s, r.x + 54, r.y + 20, "Ustawienia", 16, INK);
+                draw(
+                    s,
+                    r.x + 54,
+                    r.y + 20,
+                    tr!("Ustawienia", "Settings", "Einstellungen"),
+                    16,
+                    INK,
+                );
                 if self.live.is_some() {
-                    draw(s, r.x + 22, r.y + 62, "MOJE KONTO", 12, DIM);
+                    draw(
+                        s,
+                        r.x + 22,
+                        r.y + 62,
+                        tr!("MOJE KONTO", "MY ACCOUNT", "MEIN KONTO"),
+                        12,
+                        DIM,
+                    );
                 }
-                draw(s, r.x + 22, r.y + 193, "APLIKACJA", 12, DIM);
+                draw(
+                    s,
+                    r.x + 22,
+                    r.y + 193,
+                    tr!("APLIKACJA", "APP", "APP"),
+                    12,
+                    DIM,
+                );
             }
             let row = Rect::new(r.x + 12, r.y + 220, l.rail - 24, 38);
             s.rounded(row, 8, SOFT);
             icon(s, "palette", row.x + 10, row.y + 10, 18, LILAC);
             if l.rail > 100 {
-                draw(s, row.x + 39, row.y + 9, "Wygląd", 15, LILAC);
+                draw(
+                    s,
+                    row.x + 39,
+                    row.y + 9,
+                    tr!("Wygląd", "Appearance", "Darstellung"),
+                    15,
+                    LILAC,
+                );
             }
         }
         s.border(r, 16, 1, LINE);
-        draw(s, b.x, r.y + 14, "Wygląd", 19, INK);
+        draw(
+            s,
+            b.x,
+            r.y + 14,
+            tr!("Wygląd", "Appearance", "Darstellung"),
+            19,
+            INK,
+        );
         s.fill(Rect::new(b.x, b.y - 1, b.width, 1), LINE);
         s.fill(Rect::new(b.x, b.y + b.height as i32, b.width, 1), LINE);
         s.with_clip(b, |s| {
@@ -255,12 +333,19 @@ impl ChatScene {
             stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
             draw(s, x, y + 10, "Alicja", 15, LILAC);
             draw(s, x + 62, y + 12, "18:45", 12, DIM);
-            draw(s, x, y + 32, "Cześć! Co słychać?", a.style.size, INK);
+            draw(
+                s,
+                x,
+                y + 32,
+                tr!("Cześć! Co słychać?", "Hi! How are you?", "Hi! Wie geht’s?"),
+                a.style.size,
+                INK,
+            );
             draw(
                 s,
                 x,
                 y + 32 + a.style.leading as i32,
-                "Widzimy się jutro?",
+                tr!("Widzimy się jutro?", "See you tomorrow?", "Bis morgen?"),
                 a.style.size,
                 INK,
             );

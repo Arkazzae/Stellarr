@@ -23,11 +23,12 @@ const SUBMIT: usize = 5;
 const BROWSER: usize = 6;
 const REGISTER: usize = 7;
 const PASSKEY: usize = 8;
-const DEMO: usize = 9;
+const LANGUAGE: usize = 9;
+const DEMO: usize = 10;
 const LINK: Color = rgb(198, 194, 240);
 
 struct Form {
-    controls: Layout<usize, 10>,
+    controls: Layout<usize, 11>,
     heading: Option<i32>,
     sticker: bool,
     scene: Option<Rect>,
@@ -58,10 +59,10 @@ impl Form {
         } else if h >= 464 {
             50
         } else {
-            0
+            30
         };
         let (label, step, height, space) = if h < 356 {
-            (19, 58, 34, 8)
+            (19, 51, 30, 6)
         } else if h < 464 {
             (21, 70, 40, 11)
         } else {
@@ -93,11 +94,12 @@ impl Form {
                 Rect::new(right - 115, field(1).y - label, 115, 18),
             ),
             (PASSKEY, Rect::new(right - 122, field(0).y - label, 122, 18)),
+            (LANGUAGE, Rect::new(right - 102, top, 102, 27)),
             (DEMO, Rect::new(right - 76, button.y, 76, button.height)),
         ]);
         Self {
             controls,
-            heading: (head > 0).then_some(top),
+            heading: (head > 30).then_some(top),
             sticker,
             scene,
         }
@@ -136,27 +138,57 @@ enum Route {
 impl Route {
     fn title(&self) -> &'static str {
         match self {
-            Self::Login => "Zaloguj się",
-            Self::Details { .. } | Self::Register { .. } => "Załóż konto",
-            Self::Forgot => "Odzyskaj konto",
-            Self::Reset => "Zmień hasło",
+            Self::Login => tr!("Zaloguj się", "Sign in", "Anmelden"),
+            Self::Details { .. } | Self::Register { .. } => {
+                tr!("Załóż konto", "Create account", "Registrieren")
+            }
+            Self::Forgot => tr!(
+                "Odzyskaj konto",
+                "Recover account",
+                "Konto wiederherstellen"
+            ),
+            Self::Reset => tr!("Zmień hasło", "Change password", "Passwort ändern"),
         }
     }
     fn labels(&self) -> [&'static str; 3] {
         match self {
-            Self::Login => ["Adres instancji", "Login lub e-mail", "Hasło"],
+            Self::Login => [
+                tr!("Adres instancji", "Instance URL", "Instanz-URL"),
+                tr!("Login lub e-mail", "Username or email", "Name oder E-Mail"),
+                tr!("Hasło", "Password", "Passwort"),
+            ],
             Self::Details { founder, .. } => [
-                "E-mail",
-                "Wyświetlana nazwa",
+                tr!("E-mail", "Email", "E-Mail"),
+                tr!("Wyświetlana nazwa", "Display name", "Anzeigename"),
                 if *founder {
-                    "Kod konfiguracji"
+                    tr!("Kod konfiguracji", "Setup code", "Einrichtungscode")
                 } else {
-                    "Kod lub link zaproszenia"
+                    tr!(
+                        "Kod lub link zaproszenia",
+                        "Invite code or link",
+                        "Einladungscode oder Link"
+                    )
                 },
             ],
-            Self::Register { .. } => ["Adres instancji", "Nazwa użytkownika", "Hasło"],
-            Self::Forgot => ["Adres instancji", "E-mail", ""],
-            Self::Reset => ["Adres instancji", "Link lub token z poczty", "Nowe hasło"],
+            Self::Register { .. } => [
+                tr!("Adres instancji", "Instance URL", "Instanz-URL"),
+                tr!("Nazwa użytkownika", "Username", "Benutzername"),
+                tr!("Hasło", "Password", "Passwort"),
+            ],
+            Self::Forgot => [
+                tr!("Adres instancji", "Instance URL", "Instanz-URL"),
+                tr!("E-mail", "Email", "E-Mail"),
+                "",
+            ],
+            Self::Reset => [
+                tr!("Adres instancji", "Instance URL", "Instanz-URL"),
+                tr!(
+                    "Link lub token z poczty",
+                    "Email link or token",
+                    "Link oder Token aus der E-Mail"
+                ),
+                tr!("Nowe hasło", "New password", "Neues Passwort"),
+            ],
         }
     }
 }
@@ -236,15 +268,30 @@ impl Login {
         match result {
             Recovery::Requested => {
                 self.route = Route::Reset;
-                self.message = "Jeśli konto istnieje, sprawdź pocztę.".into()
+                self.message = tr!(
+                    "Jeśli konto istnieje, sprawdź pocztę.",
+                    "If the account exists, check your email.",
+                    "Falls das Konto existiert, prüfe deine E-Mails."
+                )
+                .into()
             }
-            Recovery::Reset => self.message = "Hasło zmienione. Zaloguj się.".into(),
+            Recovery::Reset => {
+                self.message = tr!(
+                    "Hasło zmienione. Zaloguj się.",
+                    "Password changed. Sign in.",
+                    "Passwort geändert. Melde dich an."
+                )
+                .into()
+            }
         }
     }
     pub fn enrollment(&mut self, state: Enrollment) {
         self.fields[2] = Draft::default();
         self.shown = false;
-        self.challenge(vec![("Konfiguracja MFA".into(), false)]);
+        self.challenge(vec![(
+            tr!("Konfiguracja MFA", "Set up MFA", "MFA einrichten").into(),
+            false,
+        )]);
         self.focus.focused = Some(match state {
             Enrollment::Enter(_) => 2,
             _ => SUBMIT,
@@ -294,6 +341,9 @@ impl Login {
         );
     }
     fn enabled(&self, i: usize) -> bool {
+        if i == LANGUAGE {
+            return self.methods.is_empty() && !self.busy;
+        }
         if matches!(self.enrollment, Some(Enrollment::Save(_))) {
             return !self.busy && i == SUBMIT;
         }
@@ -447,7 +497,7 @@ impl Login {
                 let field = self.fields.get_mut(i)?;
                 value.retain(|c| !c.is_control());
                 if field.body.len() + value.len() > 4096 {
-                    self.message = "Za długi tekst".into();
+                    self.message = tr!("Za długi tekst", "Text too long", "Text zu lang").into();
                     return None;
                 }
                 field.body.insert_str(field.caret, &value);
@@ -465,6 +515,16 @@ impl Login {
     fn activate(&mut self) -> Option<LoginAction> {
         let focused = self.focus.focused?;
         if !self.enabled(focused) {
+            return None;
+        }
+        if focused == LANGUAGE {
+            use language::Locale::*;
+            language::sign_in(match language::current() {
+                Pl => En,
+                En => De,
+                De => Pl,
+            });
+            self.message.clear();
             return None;
         }
         if focused == BROWSER && (self.busy || !self.methods.is_empty()) {
@@ -512,7 +572,7 @@ impl Login {
             }
             if focused != 1 && code.trim().is_empty() {
                 self.focus.focused = Some(2);
-                self.message = "Wpisz kod.".into();
+                self.message = tr!("Wpisz kod.", "Enter the code.", "Gib den Code ein.").into();
                 return None;
             }
             self.busy = true;
@@ -550,7 +610,12 @@ impl Login {
                     || display_name.is_empty()
                     || self.fields[2].body.trim().is_empty()
                 {
-                    self.message = "Uzupełnij dane i kod.".into();
+                    self.message = tr!(
+                        "Uzupełnij dane i kod.",
+                        "Enter your details and code.",
+                        "Gib deine Daten und den Code ein."
+                    )
+                    .into();
                     return None;
                 }
                 let code = Secret::new(std::mem::take(&mut self.fields[2]).body);
@@ -567,7 +632,12 @@ impl Login {
         }
         let origin = self.fields[0].body.trim().to_owned();
         if origin.is_empty() {
-            self.message = "Podaj adres instancji.".into();
+            self.message = tr!(
+                "Podaj adres instancji.",
+                "Enter the instance URL.",
+                "Gib die Instanz-URL ein."
+            )
+            .into();
             self.focus.focused = Some(0);
             return None;
         }
@@ -610,7 +680,12 @@ impl Login {
         if matches!(self.route, Route::Forgot) {
             let email = self.fields[1].body.trim().to_string();
             if !email.contains('@') {
-                self.message = "Wpisz adres e-mail.".into();
+                self.message = tr!(
+                    "Wpisz adres e-mail.",
+                    "Enter your email.",
+                    "Gib deine E-Mail-Adresse ein."
+                )
+                .into();
                 return None;
             }
             self.busy = true;
@@ -623,7 +698,12 @@ impl Login {
         }
         let username = self.fields[1].body.trim().to_owned();
         if username.is_empty() || self.fields[2].body.is_empty() {
-            self.message = "Uzupełnij oba pola.".into();
+            self.message = tr!(
+                "Uzupełnij oba pola.",
+                "Fill in both fields.",
+                "Fülle beide Felder aus."
+            )
+            .into();
             self.focus.focused = Some(if username.is_empty() { 1 } else { 2 });
             return None;
         }
@@ -670,7 +750,18 @@ impl Login {
         if let Some(Enrollment::Save(codes)) = &self.enrollment {
             let r = self.form.rect(SUBMIT);
             let y = (r.y - 166).max(0);
-            draw(s, x, y, "Zapisz kody zapasowe MFA", 15, INK);
+            draw(
+                s,
+                x,
+                y,
+                tr!(
+                    "Zapisz kody zapasowe MFA",
+                    "Save your MFA backup codes",
+                    "MFA-Ersatzcodes speichern"
+                ),
+                15,
+                INK,
+            );
             for (i, code) in codes.iter().skip(self.code_page).take(5).enumerate() {
                 let top = y + 20 + i as i32 * 29;
                 draw(s, x, top, &format!("{}.", self.code_page + i + 1), 12, BODY);
@@ -691,9 +782,13 @@ impl Login {
                 x + 10,
                 r.y + 8,
                 if self.code_page + 5 < codes.len() {
-                    "Dalej · kolejne kody"
+                    tr!("Dalej · kolejne kody", "Show more codes", "Weitere Codes")
                 } else {
-                    "Zapisano wszystkie kody"
+                    tr!(
+                        "Zapisano wszystkie kody",
+                        "I saved all codes",
+                        "Alle Codes gespeichert"
+                    )
                 },
                 14,
                 INK,
@@ -718,22 +813,60 @@ impl Login {
                     if self.methods.is_empty() {
                         self.route.title()
                     } else {
-                        "Weryfikacja"
+                        tr!("Weryfikacja", "Verification", "Bestätigung")
                     },
                     if s.width() <= 420 { 25 } else { 28 },
                     INK,
                 );
                 let subtitle = match self.route {
-                    Route::Login if self.methods.is_empty() => "Wróć do rozmów.",
-                    Route::Login => "Potwierdź swoją tożsamość.",
-                    Route::Details { .. } => "Krok 1 z 2 · Dane konta",
-                    Route::Register { .. } => "Krok 2 z 2 · Login i hasło",
-                    _ => "Użyj adresu e-mail powiązanego z kontem.",
+                    Route::Login if self.methods.is_empty() => tr!(
+                        "Wróć do rozmów.",
+                        "Get back to your chats.",
+                        "Zurück zu deinen Chats."
+                    ),
+                    Route::Login => tr!(
+                        "Potwierdź swoją tożsamość.",
+                        "Verify your identity.",
+                        "Bestätige deine Identität."
+                    ),
+                    Route::Details { .. } => tr!(
+                        "Krok 1 z 2 · Dane konta",
+                        "Step 1 of 2 · Account details",
+                        "Schritt 1 von 2 · Kontodaten"
+                    ),
+                    Route::Register { .. } => tr!(
+                        "Krok 2 z 2 · Login i hasło",
+                        "Step 2 of 2 · Sign-in details",
+                        "Schritt 2 von 2 · Anmeldedaten"
+                    ),
+                    _ => tr!(
+                        "Użyj adresu e-mail powiązanego z kontem.",
+                        "Use your account email.",
+                        "Nutze die E-Mail-Adresse deines Kontos."
+                    ),
                 };
                 draw(s, x, y + 40, subtitle, 14, BODY);
             }
         }
         for &(i, r) in &self.form.controls.0 {
+            if i == LANGUAGE {
+                if self.enabled(i) {
+                    s.rounded(r, 8, PANEL);
+                    s.border(
+                        r,
+                        8,
+                        1,
+                        if self.focus.focused == Some(i) || self.focus.hovered == Some(i) {
+                            LINK
+                        } else {
+                            LINE
+                        },
+                    );
+                    draw(s, r.x + 10, r.y + 4, language::current().name(), 13, INK);
+                    icons::draw(s, "language", r.x + 80, r.y + 6, 15, BODY);
+                }
+                continue;
+            }
             let mfa = !self.methods.is_empty();
             if (i == PASSKEY && !self.enabled(i)) || (mfa && i == TOGGLE) {
                 continue;
@@ -743,7 +876,18 @@ impl Login {
                 && !(i == 2 && cfg!(target_os = "linux"))
             {
                 if i == 0 {
-                    draw(s, x, r.y, "Klucz dostępu · sprawdź adres", 15, INK);
+                    draw(
+                        s,
+                        x,
+                        r.y,
+                        tr!(
+                            "Klucz dostępu · sprawdź adres",
+                            "Passkey · Check the URL",
+                            "Passkey · Adresse prüfen"
+                        ),
+                        15,
+                        INK,
+                    );
                     for (n, line) in wrap(origin, 13, r.width)
                         .skip(self.code_page)
                         .take(4)
@@ -780,15 +924,44 @@ impl Login {
                 && !matches!(i, SUBMIT | BROWSER)
             {
                 if i == 0 {
-                    draw(s, x, r.y, "Włącz weryfikację dwuetapową", 15, INK);
+                    draw(
+                        s,
+                        x,
+                        r.y,
+                        tr!(
+                            "Włącz weryfikację dwuetapową",
+                            "Enable two-step login",
+                            "Zwei-Schritt-Anmeldung aktivieren"
+                        ),
+                        15,
+                        INK,
+                    );
                 }
                 if i == 2 && *passkey {
                     s.rounded(r, 8, FIELD);
-                    draw(s, x + 10, r.y + 8, "Dodaj klucz dostępu", 14, LINK);
+                    draw(
+                        s,
+                        x + 10,
+                        r.y + 8,
+                        tr!("Dodaj klucz dostępu", "Add a passkey", "Passkey hinzufügen"),
+                        14,
+                        LINK,
+                    );
                 }
                 if i == 1 && *email {
                     s.rounded(r, 8, FIELD);
-                    draw(s, x + 10, r.y + 8, "Wyślij kod e-mailem", 14, LINK);
+                    draw(
+                        s,
+                        x + 10,
+                        r.y + 8,
+                        tr!(
+                            "Wyślij kod e-mailem",
+                            "Email me a code",
+                            "Code per E-Mail senden"
+                        ),
+                        14,
+                        LINK,
+                    );
                 }
                 continue;
             }
@@ -797,11 +970,33 @@ impl Login {
             {
                 if i == 0 {
                     if let Some(secret) = secret {
-                        draw(s, x, r.y, "Dodaj klucz w aplikacji TOTP", 14, INK);
+                        draw(
+                            s,
+                            x,
+                            r.y,
+                            tr!(
+                                "Dodaj klucz w aplikacji TOTP",
+                                "Add the key to your TOTP app",
+                                "Schlüssel in der TOTP-App eintragen"
+                            ),
+                            14,
+                            INK,
+                        );
                         draw(s, x, r.y + 24, &secret.reveal()[..16], 15, LINK);
                         draw(s, x, r.y + 45, &secret.reveal()[16..], 15, LINK);
                     } else {
-                        draw(s, x, r.y, "Sprawdź pocztę i wpisz kod.", 14, INK)
+                        draw(
+                            s,
+                            x,
+                            r.y,
+                            tr!(
+                                "Sprawdź pocztę i wpisz kod.",
+                                "Check your email and enter the code.",
+                                "Prüfe deine E-Mails und gib den Code ein."
+                            ),
+                            14,
+                            INK,
+                        )
                     }
                 }
                 continue;
@@ -810,12 +1005,16 @@ impl Login {
                 let (method, email) = &self.methods[self.method];
                 let label = if i == 0 {
                     if self.methods.len() > 1 {
-                        "Zmień metodę"
+                        tr!("Zmień metodę", "Change method", "Methode ändern")
                     } else {
-                        "Metoda"
+                        tr!("Metoda", "Method", "Methode")
                     }
                 } else if *email {
-                    "Wyślij kod e-mailem"
+                    tr!(
+                        "Wyślij kod e-mailem",
+                        "Email me a code",
+                        "Code per E-Mail senden"
+                    )
                 } else {
                     continue;
                 };
@@ -841,7 +1040,7 @@ impl Login {
                 let invalid = focus && !self.message.is_empty();
                 let label_y = r.y
                     - match r.height {
-                        34 => 19,
+                        30 => 19,
                         40 => 21,
                         _ => 25,
                     };
@@ -850,9 +1049,13 @@ impl Login {
                     r.x,
                     label_y,
                     if matches!(self.enrollment, Some(Enrollment::Key(_))) {
-                        "PIN klucza (puste dla biometrii)"
+                        tr!(
+                            "PIN klucza (puste dla biometrii)",
+                            "Key PIN (leave blank for biometrics)",
+                            "Schlüssel-PIN (leer für Biometrie)"
+                        )
                     } else if mfa {
-                        "Kod weryfikacyjny"
+                        tr!("Kod weryfikacyjny", "Verification code", "Bestätigungscode")
                     } else {
                         self.route.labels()[i]
                     },
@@ -897,48 +1100,70 @@ impl Login {
             let label = match i {
                 TOGGLE => {
                     if self.shown {
-                        "Ukryj"
+                        tr!("Ukryj", "Hide", "Aus")
                     } else {
-                        "Pokaż"
+                        tr!("Pokaż", "Show", "Zeigen")
                     }
                 }
-                PASSKEY => "Klucz dostępu",
-                SUBMIT if self.more_origin() => "Dalsza część adresu",
+                PASSKEY => tr!("Klucz dostępu", "Passkey", "Passkey"),
+                SUBMIT if self.more_origin() => tr!(
+                    "Dalsza część adresu",
+                    "Show more of the URL",
+                    "Weitere Adresszeilen"
+                ),
                 SUBMIT if matches!(self.enrollment, Some(Enrollment::Key(_))) => {
                     if self.busy {
-                        "Potwierdź na kluczu…"
+                        tr!(
+                            "Potwierdź na kluczu…",
+                            "Confirm on your key…",
+                            "Am Schlüssel bestätigen…"
+                        )
                     } else {
-                        "Użyj klucza"
+                        tr!("Użyj klucza", "Use key", "Schlüssel verwenden")
                     }
                 }
-                FORGOT => "Nie pamiętam hasła",
+                FORGOT => tr!(
+                    "Nie pamiętam hasła",
+                    "Forgot password?",
+                    "Passwort vergessen?"
+                ),
                 REGISTER => match self.route {
-                    Route::Details { founder: true, .. } => "Zaproszenie",
-                    Route::Details { founder: false, .. } => "Pierwsze konto",
-                    Route::Forgot => "Mam link",
-                    _ => "Załóż konto",
+                    Route::Details { founder: true, .. } => {
+                        tr!("Zaproszenie", "Invitation", "Einladung")
+                    }
+                    Route::Details { founder: false, .. } => {
+                        tr!("Pierwsze konto", "First account", "Erstes Konto")
+                    }
+                    Route::Forgot => tr!("Mam link", "I have a link", "Link vorhanden"),
+                    _ => tr!("Załóż konto", "Create account", "Registrieren"),
                 },
-                BROWSER if !matches!(self.route, Route::Login) => "Wróć",
+                BROWSER if !matches!(self.route, Route::Login) => tr!("Wróć", "Back", "Zurück"),
                 SUBMIT if !self.busy && !matches!(self.route, Route::Login) => match self.route {
-                    Route::Details { .. } => "Dalej",
-                    Route::Forgot => "Wyślij link",
+                    Route::Details { .. } => tr!("Dalej", "Next", "Weiter"),
+                    Route::Forgot => tr!("Wyślij link", "Send link", "Link senden"),
                     _ => self.route.title(),
                 },
-                BROWSER if self.busy || mfa => "Anuluj",
+                BROWSER if self.busy || mfa => tr!("Anuluj", "Cancel", "Abbrechen"),
                 SUBMIT if matches!(self.enrollment, Some(Enrollment::Choose { .. })) => {
-                    "Użyj aplikacji TOTP"
+                    tr!("Użyj aplikacji TOTP", "Use a TOTP app", "TOTP-App nutzen")
                 }
-                SUBMIT if self.browser => "Potwierdź w przeglądarce…",
-                SUBMIT if mfa && !self.busy => "Potwierdź kod",
+                SUBMIT if self.browser => tr!(
+                    "Potwierdź w przeglądarce…",
+                    "Confirm in your browser…",
+                    "Im Browser bestätigen…"
+                ),
+                SUBMIT if mfa && !self.busy => {
+                    tr!("Potwierdź kod", "Verify code", "Code bestätigen")
+                }
                 SUBMIT => {
                     if self.busy {
-                        "Logowanie…"
+                        tr!("Logowanie…", "Signing in…", "Anmeldung…")
                     } else {
-                        "Zaloguj się"
+                        tr!("Zaloguj się", "Sign in", "Anmelden")
                     }
                 }
                 DEMO => "Demo",
-                _ => "SSO w przeglądarce",
+                _ => tr!("SSO w przeglądarce", "SSO in browser", "SSO im Browser"),
             };
             let size = match i {
                 TOGGLE | FORGOT | REGISTER | PASSKEY => 13,
@@ -1184,6 +1409,23 @@ mod tests {
             click(&mut login, SUBMIT),
             Some(LoginAction::Enroll(Enroll::UseKey(_)))
         ));
+    }
+    #[test]
+    fn language_picker_keeps_credentials_and_changes_labels_at_minimum_size() {
+        let mut login = Login::new(320, 300, String::new());
+        login.event(Event::Text("https://example.test".into()));
+        for title in ["Sign in", "Anmelden", "Zaloguj się"] {
+            click(&mut login, LANGUAGE);
+            assert_eq!(login.route.title(), title);
+            assert_eq!(login.fields[0].body, "https://example.test");
+            assert!(
+                login
+                    .form
+                    .rect(LANGUAGE)
+                    .intersection(login.form.rect(PASSKEY))
+                    .is_none()
+            );
+        }
     }
     #[test]
     fn keyboard_demo_and_password_visibility() {
