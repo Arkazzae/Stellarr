@@ -17,6 +17,14 @@ pub(super) enum Control {
     Mute,
     Deafen,
     Hangup,
+    Media,
+    StopVideo,
+    Camera,
+    Share,
+    ConfirmShare,
+    Watch,
+    MicToggle,
+    SoundToggle,
     Format,
     Style(Key),
     More(usize),
@@ -75,6 +83,9 @@ impl Row {
 }
 #[derive(Default)]
 pub(super) struct Shell {
+    pub media_open: bool,
+    pub share_warning: bool,
+    pub media_focus: Option<Control>,
     pub drawer: bool,
     pub format: bool,
     pub roster: Option<bool>,
@@ -407,6 +418,10 @@ impl ChatScene {
                 let y = v.y - 38;
                 list.push((Hangup, Rect::new(end - 48, y, 34, 34)));
                 if voice.connected {
+                    list.push((Media, Rect::new(end - 178, y, 50, 34)));
+                    if voice.source().is_some() {
+                        list.push((StopVideo, Rect::new(end - 240, y, 58, 34)));
+                    }
                     list.push((Deafen, Rect::new(end - 86, y, 34, 34)));
                     if !voice.deaf {
                         list.push((Mute, Rect::new(end - 124, y, 34, 34)));
@@ -637,11 +652,17 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
+            Media | StopVideo | Camera | Share | ConfirmShare | Watch | MicToggle | SoundToggle => {
+                self.media_action(c)
+            }
             Social => {
-                if let Some(voice) = &mut self.voice
-                    && !voice.muted
-                {
-                    voice.mute();
+                if let Some(voice) = &mut self.voice {
+                    if !voice.muted {
+                        voice.mute();
+                    }
+                    if voice.source().is_some() {
+                        voice.capture(None);
+                    }
                 }
                 self.open_social()
             }
@@ -859,14 +880,29 @@ impl ChatScene {
 
 impl ChatScene {
     pub fn leave_voice(&mut self) {
+        self.shell.media_open = false;
+        self.shell.share_warning = false;
+        self.shell.media_focus = None;
         if let Some(v) = &mut self.voice {
             v.select(None);
         }
         self.relayout();
     }
     pub fn voice_update(&mut self, update: stellarr_client::voice::Update) {
+        self.incoming_call(&update);
+        let frame = matches!(update, stellarr_client::voice::Update::Picture(..));
         if let Some(v) = &mut self.voice {
-            if let Some(msg) = v.update(update) {
+            let error = v.update(update);
+            if frame {
+                return;
+            }
+            if !v.connected || error.is_some() {
+                self.shell.media_open = false;
+                self.shell.share_warning = false;
+                self.shell.media_focus = None;
+                self.voice_press = None;
+            }
+            if let Some(msg) = error {
                 self.notice(msg);
             }
             self.shell.rail_y = self
@@ -898,23 +934,62 @@ impl ChatScene {
         Some(Rect::new(0, y as i32, g.w, h))
     }
     pub(super) fn voice_safety_buttons(&self, r: Rect) -> impl Iterator<Item = (Control, Rect)> {
-        let live = self.voice.as_ref().is_some_and(|v| v.connected && !v.muted);
-        let x = r.width as i32;
-        [
-            (Hangup, Rect::new(x - 92, r.y + 4, 80, 34)),
-            (Mute, Rect::new(x - 178, r.y + 4, 80, 34)),
-        ]
-        .into_iter()
-        .take(if live { 2 } else { 1 })
+        let mut x = r.width as i32 - 8;
+        let mut buttons = vec![];
+        let mut add = |c, w: u32| {
+            x -= w as i32;
+            buttons.push((c, Rect::new(x, r.y + 4, w, 34)));
+            x -= 4;
+        };
+        add(Hangup, 72);
+        if let Some(v) = self.voice.as_ref().filter(|v| v.connected) {
+            if !v.muted {
+                add(Mute, 64);
+            }
+            if v.source().is_some() {
+                add(StopVideo, 54);
+            }
+            if self.social.open {
+                add(Media, 48);
+            }
+        }
+        buttons.into_iter()
     }
     pub(super) fn voice_overlay_hit(&self) -> Option<Control> {
         let (x, y) = self.pointer?;
+        if self.shell.media_open {
+            return self
+                .media_buttons()
+                .into_iter()
+                .find(|(_, r, _)| r.contains(x, y))
+                .map(|(c, _, _)| c);
+        }
         self.voice_safety_buttons(self.voice_overlay()?)
             .find(|(_, r)| r.contains(x, y))
             .map(|(c, _)| c)
     }
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
+        let panel = self.shell.media_open;
         let action = match event {
+            Event::Key(Key::Escape) if panel => Media,
+            Event::Tab { reverse } if panel => {
+                let mut buttons = self.media_buttons();
+                if *reverse {
+                    buttons.reverse();
+                }
+                let idx = buttons
+                    .iter()
+                    .position(|(c, _, _)| Some(*c) == self.shell.media_focus)
+                    .map_or(0, |i| i + 1);
+                self.shell.media_focus = buttons.get(idx).or_else(|| buttons.first()).map(|b| b.0);
+                return true;
+            }
+            Event::Key(Key::Enter) if panel => {
+                let Some(c) = self.shell.media_focus else {
+                    return true;
+                };
+                c
+            }
             Event::Key(Key::VoiceMute) => Mute,
             Event::Key(Key::VoiceLeave) => Hangup,
             Event::Key(Key::VoiceDeafen) => Deafen,
@@ -924,14 +999,18 @@ impl ChatScene {
                 return false;
             }
             Event::Move(x, y) => {
-                if self.voice_overlay().is_some() {
+                if panel || self.voice_overlay().is_some() {
                     self.pointer = Some((*x, *y));
+                    if panel {
+                        self.shell.media_focus = None;
+                        return true;
+                    }
                 }
                 return false;
             }
             Event::Down => {
                 self.voice_press = self.voice_overlay_hit();
-                return self.voice_press.is_some();
+                return panel || self.voice_press.is_some();
             }
             Event::Up if self.voice_press.is_some() => {
                 let pressed = self.voice_press.take();
@@ -940,7 +1019,7 @@ impl ChatScene {
                 }
                 pressed.unwrap()
             }
-            _ => return false,
+            _ => return panel,
         };
         // These are one-way safety controls. Only the normal voice bar can
         // reactivate capture, even if a key repeats or a modal closes.
@@ -949,6 +1028,8 @@ impl ChatScene {
         {
             match action {
                 Hangup => self.leave_voice(),
+                Media | StopVideo | Camera | Share | ConfirmShare | Watch | MicToggle
+                | SoundToggle => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
@@ -958,3 +1039,4 @@ impl ChatScene {
         true
     }
 }
+mod media;

@@ -562,7 +562,15 @@ impl ChatScene {
             }
         }
         if self.voice_inset() > 0 && self.voice_overlay().is_none() {
-            self.paint_voice_status(s, Rect::new(v.x, v.y - 42, v.width, 42), end - 128);
+            self.paint_voice_status(
+                s,
+                Rect::new(v.x, v.y - 42, v.width, 42),
+                end - if self.voice.as_ref().is_some_and(|v| v.source().is_some()) {
+                    244
+                } else {
+                    182
+                },
+            );
         }
         self.draw_messages(s);
         if let Some(mode) = &self.room().mode {
@@ -659,6 +667,25 @@ impl ChatScene {
                         "headphones"
                     },
                 ),
+                Media | StopVideo => {
+                    let (name, bg) = if c == StopVideo {
+                        ("STOP", rgb(160, 44, 55))
+                    } else {
+                        ("A/V", SOFT)
+                    };
+                    s.rounded(r, 8, bg);
+                    if self.focus.focused == Some(c) || self.focus.hovered == Some(c) {
+                        s.border(r, 8, 1, LILAC);
+                    }
+                    draw(
+                        s,
+                        r.x + (r.width as i32 - width(name, 14) as i32) / 2,
+                        r.y + 8,
+                        name,
+                        14,
+                        INK,
+                    );
+                }
                 Hangup => {
                     s.rounded(r, 10, rgb(142, 47, 51));
                     self.button(s, c, r, "phoneX");
@@ -743,10 +770,19 @@ impl ChatScene {
             18,
             color,
         );
-        label(s, r.x + 36, r.y + 3, right, &v.rooms[i].name, 13, color);
+        let (name, accent) = match v.source() {
+            Some(stellarr_client::voice::Source::Camera) => ("Kamera", RED),
+            Some(stellarr_client::voice::Source::Screen) => ("Ekran", RED),
+            None => (v.rooms[i].name.as_str(), color),
+        };
+        label(s, r.x + 36, r.y + 3, right, name, 13, accent);
         label(s, r.x + 36, r.y + 21, right, status, 12, color);
     }
     fn paint_voice_overlay(&self, s: &mut Surface) {
+        if self.shell.media_open {
+            self.paint_media(s);
+            return;
+        }
         let Some(r) = self.voice_overlay() else {
             return;
         };
@@ -758,7 +794,11 @@ impl ChatScene {
             - 4;
         self.paint_voice_status(s, r, right);
         for (c, b) in self.voice_safety_buttons(r) {
-            let (name, bg) = if c == Mute {
+            let (name, bg) = if c == Media {
+                ("A/V", SOFT)
+            } else if c == StopVideo {
+                ("STOP", rgb(160, 44, 55))
+            } else if c == Mute {
                 ("Wycisz", SOFT)
             } else {
                 ("Rozłącz", rgb(142, 47, 51))

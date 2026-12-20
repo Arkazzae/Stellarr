@@ -1,0 +1,318 @@
+use super::*;
+use crate::view::label;
+use stellarr_client::voice::Source;
+
+impl ChatScene {
+    pub(super) fn media_action(&mut self, c: Control) {
+        let Some(v) = self.voice.as_mut().filter(|v| v.connected) else {
+            return;
+        };
+        self.shell.media_focus = None;
+        match c {
+            Media => {
+                if self.shell.share_warning {
+                    self.shell.share_warning = false;
+                    return;
+                }
+                self.shell.media_open = !self.shell.media_open;
+                if !self.shell.media_open {
+                    v.watch(None);
+                }
+            }
+            StopVideo => v.capture(None),
+            Share if self.shell.media_open => self.shell.share_warning = true,
+            ConfirmShare if self.shell.share_warning && self.shell.media_open => {
+                v.capture(Some(Source::Screen));
+                self.shell.share_warning = false;
+            }
+            Camera if self.shell.media_open => v.capture(Some(Source::Camera)),
+            Watch if self.shell.media_open => v.next_stream(),
+            MicToggle => v.mute(),
+            SoundToggle => v.deafen(),
+            _ => {}
+        }
+    }
+    fn media_rect(&self) -> Rect {
+        let g = &self.geometry;
+        let watching = self.voice.as_ref().is_some_and(|v| v.watching().is_some());
+        let w = g.w.saturating_sub(20).min(if watching { 984 } else { 484 });
+        let h = g.h.saturating_sub(20).min(if self.shell.share_warning {
+            224
+        } else if watching {
+            224 + w * 9 / 16
+        } else {
+            224
+        });
+        Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
+    }
+    pub(super) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
+        let Some(v) = self.voice.as_ref() else {
+            return vec![];
+        };
+        let r = self.media_rect();
+        let bottom = r.y + r.height as i32 - 12;
+        let w = r.width.saturating_sub(32) / 2;
+        let mut buttons = vec![];
+        let mut add = |c, name, row, right| {
+            buttons.push((
+                c,
+                Rect::new(
+                    r.x + 12 + if right { w as i32 + 8 } else { 0 },
+                    bottom - 34 - row * 40,
+                    w,
+                    34,
+                ),
+                name,
+            ))
+        };
+        if self.shell.share_warning {
+            add(Media, "Anuluj", 0, false);
+            add(ConfirmShare, "Udostępnij", 0, true);
+        } else {
+            add(Media, "Zamknij", 0, false);
+            add(Hangup, "Rozłącz", 0, true);
+            if !v.deaf {
+                add(
+                    MicToggle,
+                    if v.muted {
+                        "Włącz mikrofon"
+                    } else {
+                        "Wycisz mikrofon"
+                    },
+                    3,
+                    false,
+                );
+            }
+            add(
+                SoundToggle,
+                if v.deaf {
+                    "Włącz dźwięk"
+                } else {
+                    "Wyłącz dźwięk"
+                },
+                3,
+                true,
+            );
+            if v.source().is_none() {
+                add(Camera, "Włącz kamerę", 2, false);
+                add(Share, "Pokaż ekran…", 2, true);
+            } else {
+                add(
+                    StopVideo,
+                    if v.source() == Some(Source::Screen) {
+                        "Zatrzymaj ekran"
+                    } else {
+                        "Wyłącz kamerę"
+                    },
+                    2,
+                    false,
+                );
+            }
+            if !v.sources.is_empty() {
+                add(
+                    Watch,
+                    if v.watching().is_none() {
+                        "Oglądaj"
+                    } else if v.watching() == v.sources.last() {
+                        "Zakończ podgląd"
+                    } else {
+                        "Następny obraz"
+                    },
+                    1,
+                    true,
+                );
+            }
+        }
+        buttons
+    }
+    pub(crate) fn paint_media(&self, s: &mut Surface) {
+        let Some(v) = self.voice.as_ref() else { return };
+        let r = self.media_rect();
+        let x = r.x + 12;
+        let end = r.x + r.width as i32 - 12;
+        let bottom = r.y + r.height as i32;
+        s.fill(
+            Rect::new(0, 0, self.geometry.w, self.geometry.h),
+            Color::rgba(0, 0, 0, 165),
+        );
+        s.rounded(r, 15, PANEL);
+        s.border(r, 15, 1, LINE);
+        let title = if self.shell.share_warning {
+            "Udostępnić cały pulpit?"
+        } else if let Some(track) = v.watching() {
+            v.current
+                .and_then(|i| v.members.get(&v.rooms[i].id))
+                .and_then(|ms| ms.iter().find(|m| m.user_id == track.user))
+                .map_or("Podgląd", |m| m.display_name.as_str())
+        } else {
+            "Dźwięk i obraz"
+        };
+        label(s, x, r.y + 12, end, title, 18, INK);
+        if self.shell.share_warning {
+            for (i, line) in [
+                "Uczestnicy zobaczą wszystkie ekrany,",
+                "w tym prywatne czaty i powiadomienia.",
+                "Dźwięk systemu pozostanie wyłączony.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                label(s, x, r.y + 56 + i as i32 * 24, end, line, 13, BODY);
+            }
+        } else {
+            if let Some(pixels) = &v.picture {
+                let w = r
+                    .width
+                    .saturating_sub(24)
+                    .min(r.height.saturating_sub(222) * 16 / 9);
+                if w > 0 {
+                    s.bitmap(
+                        Rect::new(r.x + ((r.width - w) / 2) as i32, r.y + 40, w, w * 9 / 16),
+                        960,
+                        540,
+                        pixels,
+                        false,
+                    );
+                }
+            }
+            let info = if let Some(track) = v.watching() {
+                if track.source == Source::Screen {
+                    "Podgląd ekranu"
+                } else {
+                    "Podgląd kamery"
+                }
+            } else if v.sources.is_empty() {
+                "Brak transmisji"
+            } else {
+                "Dostępny obraz"
+            };
+            let mid = r.x + r.width as i32 / 2;
+            label(s, x, bottom - 78, mid, info, 13, DIM);
+            if let Some(src) = v.source() {
+                label(
+                    s,
+                    mid + 4,
+                    bottom - 118,
+                    end,
+                    if src == Source::Screen {
+                        "● Cały pulpit"
+                    } else {
+                        "● Kamera"
+                    },
+                    13,
+                    MINT,
+                );
+            }
+        }
+        for (c, b, name) in self.media_buttons() {
+            let bg = match c {
+                Hangup | StopVideo | ConfirmShare => rgb(151, 46, 54),
+                Watch => BRAND,
+                _ => ROOM,
+            };
+            s.rounded(b, 8, bg);
+            if self.voice_overlay_hit() == Some(c) || self.shell.media_focus == Some(c) {
+                s.border(b, 8, 1, LILAC);
+            }
+            let offset = b.width.saturating_sub(width(name, 13)) / 2;
+            label(
+                s,
+                b.x + offset as i32,
+                b.y + 8,
+                b.x + b.width as i32,
+                name,
+                13,
+                INK,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, fixture};
+    fn call(w: u32, h: u32) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene
+    }
+    fn enter(scene: &mut ChatScene, control: Control) {
+        for _ in 0..50 {
+            scene.event(Event::Tab { reverse: false }, 0);
+            let focused = if scene.shell.media_open {
+                scene.shell.media_focus
+            } else {
+                scene.focus.focused
+            };
+            if focused == Some(control) {
+                scene.event(Event::Key(Key::Enter), 0);
+                return;
+            }
+        }
+        panic!("missing {control:?}");
+    }
+    #[test]
+    fn voice_consent_keyboard_and_stop() {
+        let mut scene = call(320, 300);
+        enter(&mut scene, Media);
+        enter(&mut scene, Share);
+        assert!(scene.shell.share_warning);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.shell.share_warning);
+        enter(&mut scene, Share);
+        enter(&mut scene, ConfirmShare);
+        assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
+        scene.event(Event::Key(Key::Escape), 0);
+        scene.shell.drawer = true;
+        let bar = scene.voice_overlay().unwrap();
+        let stop = scene
+            .voice_safety_buttons(bar)
+            .find(|b| b.0 == StopVideo)
+            .unwrap()
+            .1;
+        assert!(stop.x >= 0);
+        for event in [Event::Move(stop.x + 2, stop.y + 2), Event::Down, Event::Up] {
+            scene.event(event, 0);
+        }
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        scene.shell.drawer = false;
+        enter(&mut scene, Media);
+        enter(&mut scene, Camera);
+        assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Camera));
+        scene.event(Event::Key(Key::VoiceLeave), 0);
+        let voice = scene.voice.as_ref().unwrap();
+        assert!(voice.current.is_none() && voice.source().is_none() && voice.picture.is_none());
+        assert!(!scene.shell.media_open);
+    }
+    #[test]
+    #[ignore = "writes synthetic voice previews to STELLARR_PREVIEW_DIR"]
+    fn voice_preview() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(320, 300), (1100, 680)] {
+            let mut scene = call(w, h);
+            for (name, action) in [
+                ("panel", Media),
+                ("warning", Share),
+                ("sharing", ConfirmShare),
+                ("status", Media),
+            ] {
+                scene.media_action(action);
+                let mut surface = Surface::new(w, h);
+                scene.draw(&mut surface);
+                let mut file = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("{name}-{w}.ppm"))).unwrap(),
+                );
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                for pixel in surface.pixels().as_chunks::<4>().0 {
+                    file.write_all(&pixel[..3]).unwrap()
+                }
+                file.flush().unwrap();
+            }
+        }
+    }
+}
