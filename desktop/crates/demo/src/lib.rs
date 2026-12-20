@@ -115,6 +115,7 @@ struct Room {
 pub struct ChatScene {
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
+    emoji: social::EmojiPicker,
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
     tools: chat_ops::Tools,
@@ -153,6 +154,7 @@ impl ChatScene {
         Self {
             appearance: Appearance::initial(),
             suggestions: Default::default(),
+            emoji: Default::default(),
             live: None,
             voice: None,
             social: Default::default(),
@@ -272,6 +274,14 @@ impl ChatScene {
             if matches!(self.focus.focused, Some(Input | Query)) {
                 self.focus.focused = None;
             }
+        }
+        if self.emoji.is_open() {
+            if let Some(value) = self.emoji.event(&event, self.picker_area()) {
+                self.focus.focused = Some(Input);
+                self.editor_mut().insert(&value);
+                self.relayout();
+            }
+            return true;
         }
         if self.tools_event(&event) {
             return true;

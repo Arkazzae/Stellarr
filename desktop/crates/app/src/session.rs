@@ -580,6 +580,14 @@ impl Session {
                 }
             }
             Update::Social(result) => {
+                if let stellarr_client::social::View::Emoji(values) = &result
+                    && self
+                        .chat
+                        .as_mut()
+                        .is_some_and(|chat| chat.channel_emoji(values))
+                {
+                    return;
+                }
                 if let Some(chat) = &mut self.chat
                     && let Some(id) = chat.social_result(result)
                     && let Some(client) = &self.client

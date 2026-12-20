@@ -108,8 +108,35 @@ impl Lines {
 }
 
 impl ChatScene {
+    pub(super) fn picker_area(&self) -> Rect {
+        let v = self.geometry.viewport;
+        Rect::new(
+            v.x,
+            v.y,
+            v.width,
+            self.geometry.h.saturating_sub(v.y as u32),
+        )
+    }
+    pub fn channel_emoji(&mut self, values: &[String]) -> bool {
+        if self.emoji.is_open() {
+            self.emoji.server(values.to_vec());
+            return true;
+        }
+        false
+    }
+    pub(super) fn composer_buttons(&self) -> impl Iterator<Item = Control> {
+        use Control::*;
+        let record =
+            self.live.is_some() && self.room().draft.body.is_empty() && self.recorder_available();
+        [record.then_some(Record), Some(Emoji), Some(Format)]
+            .into_iter()
+            .flatten()
+    }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
-        g.text.width = g.text.width.saturating_sub(36);
+        g.text.width = g
+            .text
+            .width
+            .saturating_sub(36 * self.composer_buttons().count() as u32);
         if self.live.is_some() {
             g.text.x += 32;
             g.text.width = g.text.width.saturating_sub(32);
@@ -266,5 +293,34 @@ impl ChatScene {
                 }
             }
         });
+    }
+}
+#[test]
+fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
+    for w in [320, 1280] {
+        let mut scene =
+            ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
+        scene.event(Event::Text("A B".into()), 0);
+        scene.event(Event::Key(Key::Left), 0);
+        scene.activate(Control::Emoji);
+        assert!(scene.emoji.is_open());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(stellarr_client::social::Op::Emoji))
+        );
+        scene.channel_emoji(&[":wave:".into()]);
+        scene.draw(&mut Surface::new(w, 620));
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(scene.room().draft.body, "A :wave:B");
+        assert_eq!(scene.take_action(), None);
+        assert!(!scene.emoji.is_open());
+        for (c, b) in scene.controls() {
+            if matches!(
+                c,
+                Control::Emoji | Control::Format | Control::Attach | Control::Send
+            ) {
+                assert!(b.intersection(scene.geometry.text).is_none());
+            }
+        }
     }
 }

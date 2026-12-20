@@ -37,6 +37,9 @@ pub(super) enum Control {
     ListenShare,
     MicToggle,
     SoundToggle,
+    Emoji,
+    Mention,
+    Record,
     Format,
     Style(Key),
     More(usize),
@@ -253,6 +256,7 @@ impl ChatScene {
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
         (!self.no_text()
+            && !self.emoji.is_open()
             && !self.suggesting()
             && !self.social.open
             && !self.shell.media_open
@@ -525,8 +529,14 @@ impl ChatScene {
             if self.live.is_some() {
                 list.push((Attach, Rect::new(g.field.x + 8, g.send.y, 36, 36)));
             }
-            list.push((Format, Rect::new(g.send.x - 36, g.send.y, 32, 36)));
+            for (i, key) in self.composer_buttons().enumerate() {
+                list.push((
+                    key,
+                    Rect::new(g.send.x - 36 * (i as i32 + 1), g.send.y, 32, 36),
+                ));
+            }
             if self.shell.format {
+                list.push((Mention, Rect::new(g.field.x + 146, g.field.y + 6, 32, 30)));
                 for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
                     .into_iter()
                     .enumerate()
@@ -543,7 +553,16 @@ impl ChatScene {
             list.retain(|(c, _)| {
                 !matches!(
                     c,
-                    Input | Send | History | Search | Attach | Format | Style(_)
+                    Input
+                        | Send
+                        | History
+                        | Search
+                        | Attach
+                        | Format
+                        | Style(_)
+                        | Record
+                        | Emoji
+                        | Mention
                 )
             });
             if !self.shell.drawer && !self.overlay() {
@@ -591,7 +610,7 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
-        list.sort_by_key(|(c, _)| !matches!(c, Format | Style(_)));
+        list.sort_by_key(|(c, _)| !matches!(c, Format | Style(_) | Record | Emoji | Mention));
         if reverse {
             list.reverse()
         }
@@ -636,6 +655,7 @@ impl ChatScene {
     }
     pub fn dismissible(&self) -> bool {
         self.suggesting()
+            || self.emoji.is_open()
             || self.shell.format
             || self.appearance.open
             || self.tools.is_open()
@@ -748,6 +768,26 @@ impl ChatScene {
             Roster => {
                 self.shell.roster = Some(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;
+            }
+            Record => {
+                if self.recorder_available() {
+                    self.open_recorder()
+                }
+            }
+            Emoji => {
+                self.focus.focused = Some(Input);
+                self.emoji.open();
+                if self.live.is_some() {
+                    self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
+                }
+            }
+            Mention => {
+                self.focus.focused = Some(Input);
+                let d = self.editor_mut();
+                let start = d.anchor.unwrap_or(d.caret).min(d.caret);
+                let space = start > 0 && !d.body[..start].ends_with(char::is_whitespace);
+                d.insert(if space { " @" } else { "@" });
+                self.complete_at_caret();
             }
             Format => {
                 self.shell.format = !self.shell.format;

@@ -710,6 +710,9 @@ impl ChatScene {
                         if settings { INK } else { ON_BRAND },
                     );
                 }
+                Emoji => self.button(s, c, r, "smiley"),
+                Mention => self.button(s, c, r, "at"),
+                Record => self.button(s, c, r, "mic"),
                 Format => self.button(s, c, r, "textFormat"),
                 Style(k) => self.button(
                     s,
@@ -820,6 +823,7 @@ impl ChatScene {
             self.paint_roster(s)
         }
         self.paint_suggestions(s);
+        self.emoji.draw(s, self.picker_area());
         self.draw_tools(s);
         if self.appearance.open {
             self.draw_appearance(s);
