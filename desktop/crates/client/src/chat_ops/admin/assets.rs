@@ -31,7 +31,7 @@ pub fn shortcode(input: &str) -> ResultWire<String> {
     }
     Ok(s)
 }
-fn image_part(path: &Path, limit: u64) -> ResultWire<Part> {
+fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
     const BAD: &str = "Wybierz poprawny obraz PNG, JPEG, GIF lub WebP.";
     const SIZE: &str = "Pusty lub zbyt duży obraz.";
     let meta = path.symlink_metadata().map_err(|_| BAD)?;
@@ -66,6 +66,28 @@ fn image_part(path: &Path, limit: u64) -> ResultWire<Part> {
         .map_err(|_| BAD)?;
     if w == 0 || h == 0 {
         return Err(BAD);
+    }
+    if wallpaper {
+        if u64::from(w) * u64::from(h) > 32_000_000 {
+            return Err("Tapeta przekracza 32 megapiksele.");
+        }
+        let decoded = image::load_from_memory_with_format(&bytes, format).map_err(|_| BAD)?;
+        let resized = if w.max(h) > 2560 {
+            decoded.thumbnail(2560, 2560)
+        } else {
+            decoded
+        };
+        let mut data = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 90)
+            .encode_image(&resized.to_rgb8())
+            .map_err(|_| BAD)?;
+        if data.len() as u64 > limit {
+            return Err(SIZE);
+        }
+        return Part::bytes(data)
+            .file_name("wallpaper.jpg")
+            .mime_str("image/jpeg")
+            .map_err(|_| BAD);
     }
     Part::bytes(bytes)
         .file_name(format!("upload.{ext}"))
@@ -121,7 +143,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                     (emoji, 512 * 1024, Form::new().text("shortcode", name))
                 }
             };
-            let part = tokio::task::spawn_blocking(move || image_part(&path, limit))
+            let part = tokio::task::spawn_blocking(move || image_part(&path, limit, false))
                 .await
                 .map_err(|_| INVALID)??;
             api.client.post(url).multipart(form.part("file", part))
@@ -129,4 +151,76 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
     };
     checked(api.session(req)).await?;
     load(api, scope).await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Picture {
+    Avatar,
+    Banner,
+    Wallpaper,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pictures {
+    avatar_url: Option<String>,
+    banner_url: Option<String>,
+    wallpaper_url: Option<String>,
+}
+impl Picture {
+    pub fn url(self, a: &Account) -> Option<&str> {
+        match self {
+            Self::Avatar => a.pictures.avatar_url.as_deref(),
+            Self::Banner => a.pictures.banner_url.as_deref(),
+            Self::Wallpaper => a.pictures.wallpaper_url.as_deref(),
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Avatar => "Awatar",
+            Self::Banner => "Baner",
+            Self::Wallpaper => "Tapeta",
+        }
+    }
+    pub fn mib(self) -> u64 {
+        if self == Self::Avatar { 4 } else { 8 }
+    }
+}
+pub(super) async fn picture(
+    api: &Api,
+    scope: &Scope,
+    kind: Picture,
+    expected: Option<String>,
+    path: Option<PathBuf>,
+) -> ResultWire<Account> {
+    let current: Account =
+        read(api.session(api.client.get(format!("{}/api/me", api.origin)))).await?;
+    if current.id != scope.user_id || kind.url(&current) != expected.as_deref() {
+        return Err("Obraz się zmienił. Odśwież profil.");
+    }
+    let name = match kind {
+        Picture::Avatar => "avatar",
+        Picture::Banner => "banner",
+        Picture::Wallpaper => "wallpaper",
+    };
+    let url = format!("{}/api/me/images/{name}", api.origin);
+    let upload = path.is_some();
+    let req = if let Some(path) = path {
+        let part = tokio::task::spawn_blocking(move || {
+            image_part(&path, kind.mib() * 1024 * 1024, kind == Picture::Wallpaper)
+        })
+        .await
+        .map_err(|_| INVALID)??;
+        api.client
+            .post(url)
+            .multipart(Form::new().part("file", part))
+    } else if expected.is_some() {
+        api.client.delete(url)
+    } else {
+        return Err(INVALID);
+    };
+    let account: Account = read(api.session(req)).await?;
+    if kind.url(&account).is_some() != upload {
+        return Err(INVALID);
+    }
+    Ok(account)
 }

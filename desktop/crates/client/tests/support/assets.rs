@@ -9,6 +9,23 @@ use stellarr_client::chat_ops::{
 pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
     let file = server.dir.join("asset.png");
     image::RgbImage::new(32, 32).save(&file).unwrap();
+    use stellarr_client::chat_ops::admin::assets::Picture;
+    for kind in [Picture::Avatar, Picture::Banner, Picture::Wallpaper] {
+        let url = std::cell::RefCell::new(None);
+        reader
+            .operation(
+                Op::Admin(Request::Picture(kind, None, Some(file.clone()))),
+                |v| {
+                    let ResultView::Admin(Panel::Account(account)) = v else {
+                        return false;
+                    };
+                    url.replace(kind.url(account).map(str::to_owned));
+                    kind.url(account).is_some()
+                },
+            )
+            .await;
+        reader.operation(Op::Admin(Request::Picture(kind,url.take(),None)),|v|matches!(v,ResultView::Admin(Panel::Account(account)) if kind.url(account).is_none())).await;
+    }
     let op = |action| Op::Admin(Request::Assets(action));
     let icon = std::cell::RefCell::new(None);
     reader

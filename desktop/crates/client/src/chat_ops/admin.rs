@@ -16,6 +16,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Picture(assets::Picture, Option<String>, Option<PathBuf>),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
@@ -112,6 +113,8 @@ pub struct Room {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
+    #[serde(flatten)]
+    pub pictures: Box<assets::Pictures>,
     pub id: String,
     pub display_name: String,
     pub custom_status: String,
@@ -264,6 +267,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}
             Panel::Menu(m)
         }
+        Picture(kind,expected,path)=>Panel::Account(assets::picture(api,scope,kind,expected,path).await?),
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns}))).await?),
         Preference(key,enabled)=>{

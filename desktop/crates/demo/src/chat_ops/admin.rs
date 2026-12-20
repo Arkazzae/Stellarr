@@ -125,6 +125,7 @@ impl ChatScene {
                     edit("Edytuj profil", Edit::Profile(a.clone())),
                     notices::personal(),
                 ];
+                assets::pictures(&mut choices, &a);
                 for (key, label) in PREFS {
                     if let Some(value) = a.preferences.get(key) {
                         choices.push(request(

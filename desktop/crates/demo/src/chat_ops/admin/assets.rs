@@ -1,9 +1,11 @@
 use super::*;
-use stellarr_client::chat_ops::admin::assets::{self, Action as Change, Image, View};
+use stellarr_client::chat_ops::admin::assets::{self, Action as Change, Image, Picture, View};
 
 #[derive(Clone)]
 pub(crate) enum Step {
     Name,
+    ChoosePicture(Picture, Option<String>),
+    Picture(Picture, Option<String>, Option<PathBuf>),
     Browse(Image),
     Confirm(Change),
 }
@@ -40,6 +42,28 @@ impl ChatScene {
     pub(in crate::chat_ops) fn choose_asset(&mut self, step: Step) {
         let t = &mut self.tools;
         match step {
+            Step::ChoosePicture(..) => self.action = Some(Action::BrowseImage),
+            Step::Picture(kind, expected, path) => {
+                let mut items = vec![request("Anuluj", Request::Account)];
+                let (button, summary) = match &path {
+                    None => (
+                        "Usuń",
+                        format!("{} · Trwale usunąć obraz z konta?", kind.label()),
+                    ),
+                    Some(file) => {
+                        let name = file.file_name().unwrap_or_default().to_string_lossy();
+                        let notice = if kind == Picture::Wallpaper {
+                            "Prywatna tapeta zostanie zapisana jako JPEG, do 2560 px."
+                        } else {
+                            "Publiczny obraz profilu. Plik może zawierać metadane lokalizacji."
+                        };
+                        ("Wyślij", format!("{} · {name}. {notice}", kind.label()))
+                    }
+                };
+                bots::info(&mut items, &summary, self.geometry.w);
+                items.push(request(button, Request::Picture(kind, expected, path)));
+                t.show("Obraz konta", "", items);
+            }
             Step::Name => t.show(
                 "Nowe emoji",
                 "Kod emoji",
@@ -89,6 +113,10 @@ impl ChatScene {
         let Some((_, Pick::Asset(step))) = t.choices.get(t.selected) else {
             return;
         };
+        if let Step::ChoosePicture(kind, expected) = &**step {
+            self.choose_asset(Step::Picture(*kind, expected.clone(), Some(path)));
+            return;
+        }
         let Step::Browse(mut target) = *step.clone() else {
             return;
         };
@@ -121,4 +149,25 @@ fn image_picker_requires_explicit_confirmation() {
     assert!(
         matches!(scene.take_action(),Some(Action::Chat(_,Op::Admin(Request::Assets(Change::Upload(Image::Emoji(name),_))))) if name=="new_code")
     );
+}
+
+pub(super) fn pictures(rows: &mut Vec<Choice>, account: &Account) {
+    for kind in [Picture::Avatar, Picture::Banner, Picture::Wallpaper] {
+        let current = kind.url(account).map(str::to_owned);
+        let label = if current.is_some() {
+            "Zastąp"
+        } else {
+            "Dodaj"
+        };
+        rows.push(local(
+            format!("{} · {label} · {} MiB", kind.label(), kind.mib()),
+            Step::ChoosePicture(kind, current.clone()),
+        ));
+        if current.is_some() {
+            rows.push(local(
+                format!("{} · Usuń…", kind.label()),
+                Step::Picture(kind, current, None),
+            ))
+        }
+    }
 }
