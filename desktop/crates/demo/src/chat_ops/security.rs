@@ -42,7 +42,7 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
     }
     if let Some(message) = view.message {
         let mut rows = vec![overview()];
-        admin::bots::info(&mut rows, message, w);
+        admin::bots::info(&mut rows, language::worker_message(message), w);
         t.show(tr!("Bezpieczeństwo", "Security", "Sicherheit"), "", rows);
         return;
     }

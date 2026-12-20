@@ -1206,7 +1206,7 @@ impl ChatScene {
                 self.voice_press = None;
             }
             if let Some(msg) = error {
-                self.notice(msg);
+                self.notice(language::worker_message(msg));
             }
             self.shell.rail_y = self
                 .shell

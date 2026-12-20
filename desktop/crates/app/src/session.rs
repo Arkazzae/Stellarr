@@ -1,12 +1,20 @@
 use std::env;
+use stellarr_client::tr;
 use stellarr_client::{
     Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id,
 };
+use stellarr_demo::language::worker_message;
 use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction};
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
 
-const BUSY: &str = "Kolejka jest pełna. Spróbuj ponownie.";
+fn busy() -> &'static str {
+    tr!(
+        "Kolejka jest pełna. Spróbuj ponownie.",
+        "Queue full. Try again.",
+        "Warteschlange voll. Erneut versuchen."
+    )
+}
 struct Attempt {
     id: String,
     content: String,
@@ -146,7 +154,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|c| c.command(Command::Enroll(action)))
                     {
-                        login.challenge_message(BUSY)
+                        login.challenge_message(busy())
                     }
                 }
                 Some(LoginAction::Cancel) if self.chat.is_some() => {
@@ -163,7 +171,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|c| c.command(Command::Verify(index, code)))
                     {
-                        login.challenge_message(BUSY);
+                        login.challenge_message(busy());
                     }
                 }
                 Some(LoginAction::SendEmail(index)) => {
@@ -172,7 +180,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|c| c.command(Command::SendEmail(index)))
                     {
-                        login.challenge_message(BUSY);
+                        login.challenge_message(busy());
                     }
                 }
                 Some(LoginAction::Browser(origin)) => {
@@ -194,7 +202,7 @@ impl Session {
                         },
                     ) {
                         Ok(client) => self.client = Some(client),
-                        Err(error) => login.error(error),
+                        Err(error) => login.error(worker_message(error)),
                     }
                 }
                 Some(LoginAction::Connect {
@@ -219,7 +227,7 @@ impl Session {
                         let _ = wake.send_event(());
                     }) {
                         Ok(client) => self.client = Some(client),
-                        Err(error) => login.error(error),
+                        Err(error) => login.error(worker_message(error)),
                     }
                 }
                 Some(LoginAction::Demo) => {
@@ -266,7 +274,11 @@ impl Session {
                 .as_mut()
                 .is_some_and(|c| c.set_text(text).is_ok())
             {
-                chat.notice("Nie udało się skopiować tekstu.");
+                chat.notice(tr!(
+                    "Nie udało się skopiować tekstu.",
+                    "Could not copy text.",
+                    "Text konnte nicht kopiert werden."
+                ));
             }
             return true;
         }
@@ -276,7 +288,7 @@ impl Session {
         match action {
             Action::Language(locale) => {
                 if !client.command(Command::Language(Some(locale))) {
-                    chat.language_result(Some(locale), Err(BUSY));
+                    chat.language_result(Some(locale), Err(busy()));
                 }
             }
             Action::Copy(_) => unreachable!(),
@@ -284,7 +296,11 @@ impl Session {
                 if let Some(target) = stellarr_client::chat_ops::safe_link(&url)
                     && open::that_detached(target).is_err()
                 {
-                    chat.notice("Nie udało się otworzyć przeglądarki.");
+                    chat.notice(tr!(
+                        "Nie udało się otworzyć przeglądarki.",
+                        "Could not open browser.",
+                        "Browser konnte nicht geöffnet werden."
+                    ));
                 }
             }
             Action::Photo(photo) => {
@@ -295,7 +311,7 @@ impl Session {
             }
             Action::Social(op) => {
                 if !client.command(Command::Social(op)) {
-                    chat.social_result(stellarr_client::social::View::Error(BUSY));
+                    chat.social_result(stellarr_client::social::View::Error(busy()));
                 }
             }
             Action::ImportTheme | Action::ExportTheme => {
@@ -317,8 +333,11 @@ impl Session {
             }
             Action::BrowseImage => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Wybierz obraz")
-                    .add_filter("Obraz", &["png", "jpg", "jpeg", "webp", "gif"])
+                    .set_title(tr!("Wybierz obraz", "Choose image", "Bild auswählen"))
+                    .add_filter(
+                        tr!("Obraz", "Image", "Bild"),
+                        &["png", "jpg", "jpeg", "webp", "gif"],
+                    )
                     .pick_file()
                 {
                     chat.image_selected(path);
@@ -326,7 +345,11 @@ impl Session {
             }
             Action::Browse => {
                 if let Some(paths) = rfd::FileDialog::new()
-                    .set_title("Wybierz do 10 załączników")
+                    .set_title(tr!(
+                        "Wybierz do 10 załączników",
+                        "Choose up to 10 attachments",
+                        "Bis zu 10 Anhänge wählen"
+                    ))
                     .pick_files()
                 {
                     for path in paths {
@@ -343,7 +366,7 @@ impl Session {
                     chat.lookup_result(
                         i,
                         token,
-                        stellarr_client::chat_ops::ResultView::Error(BUSY),
+                        stellarr_client::chat_ops::ResultView::Error(busy()),
                     );
                 }
             }
@@ -353,18 +376,27 @@ impl Session {
                 {
                     // Security changes rebuild the scene and may rotate the session.
                     // Never reset a pending draft or show secrets during capture.
-                    let reason =
-                        if chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending) {
-                            Some("Przed zmianą zabezpieczeń zakończ wysyłanie i zapisz szkice.")
-                        } else if chat
-                            .voice
-                            .as_ref()
-                            .is_some_and(|v| v.current.is_some() || v.source().is_some())
-                        {
-                            Some("Przed zmianą zabezpieczeń zakończ połączenie i udostępnianie.")
-                        } else {
-                            None
-                        };
+                    let reason = if chat.has_drafts()
+                        || self.attempts.iter().flatten().any(|a| a.pending)
+                    {
+                        Some(tr!(
+                            "Przed zmianą zabezpieczeń zakończ wysyłanie i zapisz szkice.",
+                            "Finish sending and save drafts before changing security.",
+                            "Vor Sicherheitsänderungen Versand abschließen und Entwürfe speichern."
+                        ))
+                    } else if chat
+                        .voice
+                        .as_ref()
+                        .is_some_and(|v| v.current.is_some() || v.source().is_some())
+                    {
+                        Some(tr!(
+                            "Przed zmianą zabezpieczeń zakończ połączenie i udostępnianie.",
+                            "End calls and sharing before changing security.",
+                            "Vor Sicherheitsänderungen Anruf und Freigabe beenden."
+                        ))
+                    } else {
+                        None
+                    };
                     if let Some(reason) = reason {
                         chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(reason));
                         return true;
@@ -384,9 +416,11 @@ impl Session {
                 {
                     chat.chat_result(
                         i,
-                        stellarr_client::chat_ops::ResultView::Error(
+                        stellarr_client::chat_ops::ResultView::Error(tr!(
                             "Zakończ połączenie i wysyłanie, zapisz szkice.",
-                        ),
+                            "End the call, finish sending and save drafts.",
+                            "Auflegen, Versand abschließen und Entwürfe speichern."
+                        )),
                     );
                     return true;
                 }
@@ -399,9 +433,11 @@ impl Session {
                 {
                     chat.chat_result(
                         i,
-                        stellarr_client::chat_ops::ResultView::Error(
+                        stellarr_client::chat_ops::ResultView::Error(tr!(
                             "Przed usunięciem kanału zakończ wysyłanie i zapisz szkice.",
-                        ),
+                            "Finish sending and save drafts before deleting the channel.",
+                            "Vor dem Löschen des Kanals Versand abschließen und Entwürfe speichern."
+                        )),
                     );
                     return true;
                 }
@@ -409,30 +445,38 @@ impl Session {
                     self.ids.get(i).cloned().unwrap_or_default(),
                     op,
                 )) {
-                    chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(BUSY))
+                    chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()))
                 }
             }
             Action::Server(i) => {
                 if self.attempts.iter().flatten().any(|a| a.pending) {
-                    chat.notice("Poczekaj na zakończenie wysyłania.");
+                    chat.notice(tr!(
+                        "Poczekaj na zakończenie wysyłania.",
+                        "Wait for sending to finish.",
+                        "Warte auf Versandabschluss."
+                    ));
                 } else if chat.has_drafts() {
-                    chat.notice("Przed zmianą serwera wyślij lub usuń szkice wiadomości.");
+                    chat.notice(tr!(
+                        "Przed zmianą serwera wyślij lub usuń szkice wiadomości.",
+                        "Send or discard drafts before switching servers.",
+                        "Vor Serverwechsel Entwürfe senden oder verwerfen."
+                    ));
                 } else if client.command(Command::Server(self.servers[i].clone())) {
                     chat.leave_voice();
                     self.switching = true;
                     chat.status("Łączenie…");
                 } else {
-                    chat.notice(BUSY)
+                    chat.notice(busy())
                 }
             }
             Action::Delete(i, id) => {
                 if !client.command(Command::Delete(self.ids[i].clone(), id)) {
-                    chat.notice(BUSY)
+                    chat.notice(busy())
                 }
             }
             Action::Like(i, id, value) => {
                 if !client.command(Command::Like(self.ids[i].clone(), id, value)) {
-                    chat.notice(BUSY)
+                    chat.notice(busy())
                 }
             }
             Action::Send(i, content) => self.compose(i, content, Compose::Post),
@@ -442,12 +486,16 @@ impl Session {
                 self.live = false;
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     // Never let the displayed room and the worker's subscription diverge.
-                    self.end("Nie można zmienić kanału. Zaloguj się ponownie.");
+                    self.end(tr!(
+                        "Nie można zmienić kanału. Zaloguj się ponownie.",
+                        "Cannot change channel. Sign in again.",
+                        "Kanalwechsel fehlgeschlagen. Erneut anmelden."
+                    ));
                 }
             }
             Action::Older(i) => {
                 if !client.command(Command::Older(self.ids[i].clone())) {
-                    chat.notice(BUSY);
+                    chat.notice(busy());
                 }
             }
             Action::Logout => {
@@ -458,10 +506,10 @@ impl Session {
                     self.attempts.clear();
                     self.ids.clear();
                     let mut login = Self::form(self.w, self.h);
-                    login.error("Wylogowywanie…");
+                    login.error(tr!("Wylogowywanie…", "Signing out…", "Abmeldung…"));
                     self.login = Some(login);
                 } else {
-                    chat.notice(BUSY)
+                    chat.notice(busy())
                 }
             }
         }
@@ -486,7 +534,7 @@ impl Session {
             mode,
         }) {
             self.attempts[i].as_mut().unwrap().pending = false;
-            self.chat.as_mut().unwrap().finish_send(i, Some(BUSY));
+            self.chat.as_mut().unwrap().finish_send(i, Some(busy()));
         }
     }
 
@@ -525,12 +573,12 @@ impl Session {
             Some(Action::Select(i)) => {
                 self.live = false;
                 if !client.command(Command::Select(self.ids[i].clone())) {
-                    self.end(BUSY)
+                    self.end(busy())
                 }
             }
             Some(Action::Social(op)) => {
                 if !client.command(Command::Social(op)) {
-                    chat.notice(BUSY)
+                    chat.notice(busy())
                 }
             }
             _ => {}
@@ -567,7 +615,7 @@ impl Session {
         }
     }
 
-    fn end(&mut self, reason: &str) {
+    fn end(&mut self, reason: &'static str) {
         self.switching = false;
         self.notices = Default::default();
         self.me.clear();
@@ -583,7 +631,7 @@ impl Session {
         self.attempts.clear();
         stellarr_demo::language::reset();
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
-        login.error(reason);
+        login.error(worker_message(reason));
     }
     pub fn receive(&mut self, now: u64) -> bool {
         let theme = self
@@ -611,7 +659,11 @@ impl Session {
             Update::Ended(msg) => self.end(msg),
             Update::Browser(url) => {
                 if open::that_detached(url).is_err() {
-                    self.end("Nie udało się otworzyć przeglądarki.")
+                    self.end(tr!(
+                        "Nie udało się otworzyć przeglądarki.",
+                        "Could not open browser.",
+                        "Browser konnte nicht geöffnet werden."
+                    ))
                 }
             }
             Update::Recovery(result) => {
@@ -645,7 +697,7 @@ impl Session {
             }
             Update::ChallengeMessage(message) => {
                 if let Some(login) = &mut self.login {
-                    login.challenge_message(message)
+                    login.challenge_message(worker_message(message))
                 }
             }
             _ if self.signing_out => {}
@@ -784,7 +836,7 @@ impl Session {
                         chat.lookup_result(
                             i,
                             next,
-                            stellarr_client::chat_ops::ResultView::Error(BUSY),
+                            stellarr_client::chat_ops::ResultView::Error(busy()),
                         );
                     }
                 }
@@ -862,7 +914,11 @@ impl Session {
                 self.switching = false;
                 if let Some(chat) = &mut self.chat {
                     chat.status("Połączono");
-                    chat.notice("Nie można otworzyć serwera lub brak kanałów tekstowych.");
+                    chat.notice(tr!(
+                        "Nie można otworzyć serwera lub brak kanałów tekstowych.",
+                        "Cannot open server or no text channels available.",
+                        "Server nicht verfügbar oder keine Textkanäle."
+                    ));
                 }
             }
             Update::Typing(n) => {
@@ -949,7 +1005,7 @@ impl Session {
             }
             Update::Error(msg) => {
                 if let Some(chat) = &mut self.chat {
-                    chat.notice(msg)
+                    chat.notice(worker_message(msg))
                 }
             }
             Update::Status(status) => {
@@ -974,7 +1030,7 @@ impl Session {
                 }
             }
             Update::Sent(id) => self.finish(id, None),
-            Update::SendFailed(id, error) => self.finish(id, Some(error)),
+            Update::SendFailed(id, error) => self.finish(id, Some(worker_message(error))),
         }
         if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
             && let Some(server) = self.servers.get(chat.active_server())

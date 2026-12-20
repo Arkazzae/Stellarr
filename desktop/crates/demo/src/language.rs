@@ -1,6 +1,8 @@
 //! One native session per UI thread. Only literal labels opt in to translation.
 //! Sign-in choice stays separate from account state and is restored on logout.
 use super::*;
+mod errors;
+pub use errors::worker_message;
 use std::cell::Cell;
 use stellarr_client::language::activate;
 pub use stellarr_client::language::{Locale, current};
@@ -199,4 +201,19 @@ fn cardinal_forms() {
     sign_in(Locale::En);
     assert_eq!(count(2), "2 votes");
     sign_in(Locale::Pl);
+}
+
+#[test]
+fn explicit_error_boundary_preserves_identical_names_and_drafts() {
+    let source = "Brak połączenia z serwerem.";
+    let mut scene = ChatScene::connected(320, 600, "s".into(), "m".into(), vec![source.into()]);
+    scene.apply_locale(Locale::De);
+    assert_eq!(worker_message(source), "Keine Verbindung zum Server.");
+    assert_eq!(worker_message("unknown"), "unknown");
+    assert_eq!(scene.composer_hint(), format!("Nachricht an #{source}"));
+    scene.event(Event::Text(source.into()), 0);
+    scene.apply_locale(Locale::En);
+    assert_eq!(scene.room().draft.body, source);
+    assert_eq!(worker_message(source), "Cannot connect to server.");
+    scene.apply_locale(Locale::Pl);
 }

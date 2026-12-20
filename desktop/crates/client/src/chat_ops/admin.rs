@@ -220,8 +220,8 @@ impl BotCommand {
             let arg = match f.kind.as_str() {
                 "integer" => Argument::Number(text.parse().map_err(|_| "Podaj liczbę całkowitą.")?),
                 "boolean" => Argument::Flag(match text {
-                    "tak" | "true" => true,
-                    "nie" | "false" => false,
+                    "tak" | "yes" | "ja" | "true" => true,
+                    "nie" | "no" | "nein" | "false" => false,
                     _ => return Err("Użyj wartości tak lub nie."),
                 }),
                 "string" => Argument::Text(text.into()),
@@ -423,6 +423,15 @@ mod tests {
             panic!()
         };
         assert_eq!(json!(args), json!({"n":42,"ok":true}));
+        for (input, value) in [("ja", true), ("yes", true), ("nein", false), ("no", false)] {
+            let Request::Invoke { args, .. } = cmd
+                .invoke(&["42".into(), input.into()], "x".into())
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(json!(args), json!({"n":42,"ok":value}));
+        }
         let answer = json!({"channelId":"ch","outcome":"answered","interactionId":"a"});
         assert!(interaction(answer.clone(), "ch", Some("a")).is_ok());
         assert!(interaction(answer, "other", Some("a")).is_err());

@@ -366,7 +366,7 @@ impl ChatScene {
                 p.selected = None;
                 p.rows = rows.into_iter().map(|m| Card::message(m, "")).collect()
             }
-            ResultView::Error(message) => p.error = Some(message),
+            ResultView::Error(message) => p.error = Some(language::worker_message(message)),
             ResultView::Done => {
                 if let Some((id, left)) = p.jump.take() {
                     self.jump_to(id, left)

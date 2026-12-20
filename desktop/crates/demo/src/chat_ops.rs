@@ -567,7 +567,7 @@ impl ChatScene {
         if self.tools.rail_move {
             self.tools = Tools::default();
             if let ResultView::Error(e) = result {
-                self.notice(e);
+                self.notice(language::worker_message(e));
             }
             return;
         }
@@ -667,11 +667,11 @@ impl ChatScene {
                         Op::RetryUpload(post),
                     )],
                 );
-                self.tools.error = error.into();
+                self.tools.error = language::worker_message(error).into();
             }
             ResultView::Board(view) => self.board_view(*view),
             ResultView::Memo(clip) => self.receive_memo(clip),
-            ResultView::Error(e) => self.tools.error = e.into(),
+            ResultView::Error(e) => self.tools.error = language::worker_message(e).into(),
             ResultView::Done => {
                 self.tools = Tools::default();
                 self.notice("");
@@ -1042,7 +1042,7 @@ impl ChatScene {
             Pick::Submit(edit) => match self.tools.request(&edit) {
                 Ok(r) => Op::Admin(r),
                 Err(e) => {
-                    self.tools.error = e.into();
+                    self.tools.error = language::worker_message(e).into();
                     return;
                 }
             },

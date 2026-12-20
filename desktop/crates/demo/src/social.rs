@@ -598,7 +598,7 @@ impl ChatScene {
                 if p.backup_input() {
                     p.security = None;
                 }
-                p.notice = msg;
+                p.notice = language::worker_message(msg);
             }
             View::Replacement(code, ticket, legacy) => {
                 p.security = Some(Security::Replacement(code, ticket, legacy))
