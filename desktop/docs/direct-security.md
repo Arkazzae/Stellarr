@@ -8,6 +8,12 @@ A lost hub connection clears current and historical message keys, interrupts dir
 
 On reconnect, desktop reads the account again if it was in use and refreshes the open conversation's protection state. The hub does not replay missed epochs. Unlock again with the current recovery code. A conversation that was protected before disconnect stays blocked for plaintext sending until explicit confirmation.
 
+## Attachments and retries
+
+Desktop sends up to ten files in a direct message. It rejects duplicate selections of the same path. A file with the same name in a different folder is a separate selection. Each encrypted upload uses a fresh random key and nonce. The client checks the key directory before the first upload and after each encrypted file. The recipient validates each selected image against its authenticated message and decrypts it in memory. Preview data skips the shared image cache. The gallery has no asset URL or Save action for these images. Only **Pobierz** writes to Downloads.
+
+The server checks upload IDs when matching a repeated client message ID. If the final HTTP response is lost, desktop retains the last uncertain send's upload IDs and any sealed envelope in memory. A digest binds these to the original message ID, account-scoped conversation, peer, text and ordered file paths. An explicit retry checks the current encryption state and reuses the same submission. A local file edit alone does not replace the uploaded bytes. Remove the attachment and select it again to send a revised file. Check for an earlier successful delivery first.
+
 ## Reproducing the checks
 
 Run from the desktop directory with the local disposable API test setup described in the [README](../README.md#checks-and-snapshots).
