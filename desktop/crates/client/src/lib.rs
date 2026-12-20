@@ -7,6 +7,7 @@ mod e2ee;
 mod http;
 pub mod images;
 pub mod language;
+pub mod live;
 pub mod social;
 mod socket;
 pub mod voice;
@@ -70,6 +71,7 @@ pub enum Compose {
 }
 
 pub enum Command {
+    Refresh(Vec<live::Read>),
     Language(Option<language::Locale>),
     Enroll(Enroll),
     Photo(images::Photo),
@@ -103,6 +105,8 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Changed(live::Changes),
+    Refreshed(Box<(live::Read, ResultWire<live::Page>)>),
     Typing(Typing),
     Language(
         Option<language::Locale>,

@@ -248,7 +248,7 @@ fn interaction(value: Value, channel: &str, requested: Option<&str>) -> ResultWi
     }
     Ok(Panel::Interaction(interaction.into(), state.into()))
 }
-pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> ResultWire<Panel> {
+pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> ResultWire<Panel> {
     use Request::*;
     let url = |suffix: &str| format!("{}/api/{suffix}", api.origin);
     let get = |suffix: &str| api.session(api.client.get(url(suffix)));

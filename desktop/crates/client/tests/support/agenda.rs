@@ -233,6 +233,9 @@ pub(super) async fn notification(
     .unwrap()
     .error_for_status()
     .unwrap();
+    reader
+        .wait(|e, _| matches!(e,Event::Changed(c) if c.inbox))
+        .await;
     let id = std::cell::RefCell::new(None);
     reader
         .operation(Op::Agenda(Inbox(None)), |r| {
@@ -309,4 +312,122 @@ async fn waitlist(reader: &mut Reader, host: &Http, origin: &str) {
         .error_for_status()
         .unwrap();
     reader.operation(op(Action::Get(v.id)),|r|matches!(r,ResultView::Agenda(View::Meeting(e)) if e.mine.as_deref()==Some("signed")&&e.waiting==0)).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API and two desktop sessions"]
+async fn live_agenda() {
+    use stellarr_client::live::{Page, Read as LiveRead, Target};
+    let (server, code) = server();
+    let password = format!("Qa7!{}", new_message_id());
+    http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
+      .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+      .send().await.unwrap().error_for_status().unwrap();
+    let mut writer = Reader::start(&server, &password).await;
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start(
+        Credentials {
+            origin: server.origin.clone(),
+            username: "owner".into(),
+            password,
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let mut viewer = Reader {
+        client,
+        wake,
+        rows: vec![],
+        channel: String::new(),
+        older: false,
+    };
+    let scope = std::cell::RefCell::new(None);
+    viewer
+        .wait(|event, _| {
+            if let Event::Bootstrap { me_id, server, .. } = event {
+                scope.replace(Some((me_id.clone(), server.id.clone())));
+            }
+            matches!(event, Event::Status("Live"))
+        })
+        .await;
+    let (user, server) = scope.into_inner().unwrap();
+    let channel = viewer.channel.clone();
+    let read = |target| LiveRead {
+        user: user.clone(),
+        server: server.clone(),
+        channel: channel.clone(),
+        nonce: new_message_id(),
+        target,
+    };
+    let op = Op::Agenda;
+    writer
+        .operation(op(Save(None, "Other device".into(), utc_after(90))), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
+        })
+        .await;
+    viewer
+        .wait(|e, _| matches!(e,Event::Changed(c) if c.queue))
+        .await;
+    let request = read(Target::Queue);
+    assert!(
+        viewer
+            .client
+            .command(Command::Refresh(vec![request.clone(), request.clone()]))
+    );
+    let item = std::cell::RefCell::new(None);
+    viewer
+        .wait(|e, _| {
+            let Event::Refreshed(pair) = e else {
+                return false;
+            };
+            assert_eq!(pair.0, request);
+            let Ok(Page::Agenda(View::Schedule(rows))) = &pair.1 else {
+                panic!("queue unavailable")
+            };
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].content.as_deref(), Some("Other device"));
+            item.replace(Some(rows[0].id.clone()));
+            true
+        })
+        .await;
+    writer
+        .operation(op(Cancel(item.into_inner().unwrap())), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
+        })
+        .await;
+    viewer
+        .wait(|e, _| matches!(e,Event::Changed(c) if c.queue))
+        .await;
+    assert!(viewer.client.command(Command::Refresh(vec![request])));
+    viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Schedule(rows))) if rows.is_empty()))).await;
+    writer
+        .operation(
+            op(Create {
+                name: "Event from other device".into(),
+                place: "Club".into(),
+                description: String::new(),
+                start: utc_after(120),
+                end: utc_after(180),
+            }),
+            |v| matches!(v, ResultView::Agenda(View::Meeting(_))),
+        )
+        .await;
+    viewer
+        .wait(|e, _| matches!(e,Event::Changed(c) if c.events))
+        .await;
+    assert!(
+        viewer
+            .client
+            .command(Command::Refresh(vec![read(Target::Events)]))
+    );
+    viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Events(rows))) if rows.len()==1 && rows[0].name=="Event from other device"))).await;
+    assert!(
+        viewer
+            .client
+            .command(Command::Refresh(vec![read(Target::Inbox(None))]))
+    );
+    viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Inbox(page))) if page.unread_count==0))).await;
 }

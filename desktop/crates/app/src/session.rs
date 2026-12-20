@@ -626,6 +626,10 @@ impl Session {
                     chat.restore_drafts(old, &old_ids, &self.ids);
                 }
                 chat.unread(self.unread.clone());
+                chat.invalidate(stellarr_client::live::Changes {
+                    inbox: true,
+                    ..Default::default()
+                });
                 self.chat = Some(chat);
                 self.roster(true);
             }
@@ -728,6 +732,20 @@ impl Session {
                         chat.add_server(server.name.clone());
                     }
                     chat.chat_result(i, result)
+                }
+            }
+            Update::Changed(changes) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.invalidate(changes);
+                }
+            }
+            Update::Refreshed(response) => {
+                let (read, result) = *response;
+                if let Some(chat) = &mut self.chat
+                    && self.me == read.user
+                    && self.servers.get(chat.active_server()) == Some(&read.server)
+                {
+                    chat.refreshed(&self.ids, read, result);
                 }
             }
             Update::Wallpaper(wallpaper) => {
@@ -861,6 +879,11 @@ impl Session {
             }
             Update::Sent(id) => self.finish(id, None),
             Update::SendFailed(id, error) => self.finish(id, Some(error)),
+        }
+        if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some(server) = self.servers.get(chat.active_server())
+        {
+            chat.refresh_open_views(client, &self.me, server, &self.ids);
         }
         true
     }

@@ -48,7 +48,7 @@ pub(super) struct Suggestions {
     pressed: Option<usize>,
     start: usize,
     generation: u64,
-    request: Option<(usize, u64)>,
+    pub(super) request: Option<(usize, u64)>,
     bots: Vec<BotCommand>,
 }
 

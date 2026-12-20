@@ -854,7 +854,16 @@ impl ChatScene {
                     self.button(s, c, r, "phoneX");
                 }
                 History => self.button(s, c, r, "channelPanel"),
-                Notifications => self.button(s, c, r, "bell"),
+                Notifications => {
+                    self.button(s, c, r, "bell");
+                    if self.inbox_unread > 0 {
+                        let text = self.inbox_unread.min(99).to_string();
+                        let w = width(&text, 11) + 8;
+                        let x = r.x + r.width as i32 - w as i32;
+                        s.rounded(Rect::new(x, r.y, w, 15), 7, rgb(182, 38, 58));
+                        draw(s, x + 4, r.y + 1, &text, 11, WHITE);
+                    }
+                }
                 Search => self.button(s, c, r, "search"),
                 Older => {
                     s.rounded(r, 6, OVER);

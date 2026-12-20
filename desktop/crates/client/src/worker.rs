@@ -735,6 +735,10 @@ impl Chat<'_> {
         let mut direct: Option<social::Transfer> = None;
         // A read marker also emits SocialChanged. Coalesce bursts without
         // resetting an open room or blocking the socket on a slow snapshot.
+        let mut changes = crate::live::Changes::default();
+        let mut notify_at = None;
+        let mut reads = VecDeque::<crate::live::Read>::new();
+        let mut reading = None;
         let mut social_dirty = true;
         let social_api = self.api.clone();
         let mut snapshot = None;
@@ -761,6 +765,14 @@ impl Chat<'_> {
                     social::state(&social_api).await
                 }));
             }
+            if reading.is_none() && let Some(read) = reads.pop_front() {
+                let api = self.api.clone();
+                let scope = self.cache.scope().clone();
+                reading = Some(Box::pin(async move {
+                    let result = read.fetch(&api, &scope).await;
+                    (read, result)
+                }));
+            }
             let save_at = self.save_at;
             let command = tokio::select! {
                 // Honor queued revocations and cancellation before promoting a
@@ -774,10 +786,17 @@ impl Chat<'_> {
                     self.save().await;
                     continue;
                 }
+                _ = sleep_until(notify_at.unwrap_or_else(Instant::now)), if notify_at.is_some() => {
+                    notify_at = None;
+                    self.out.emit(Event::Changed(std::mem::take(&mut changes))).await;
+                    continue;
+                }
                 update = updates.recv() => {
                     match update.ok_or(NETWORK)? {
                         Update::Joined(channel) if channel == self.channel() => {
                             if disconnected {
+                                changes = crate::live::Changes::all();
+                                notify_at = Some(Instant::now());
                                 disconnected = false;
                                 if let Some(next) = self.resync_navigation().await? { return Ok(Some(next)); }
                                 self.resume_direct().await?;
@@ -788,6 +807,9 @@ impl Chat<'_> {
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            reads.clear();
+                            reading = None;
+                            notify_at = None;
                             snapshot = None;
                             social_dirty = false;
                             if !disconnected && (self.vault.tracked() || self.vault.opened.is_some()) {
@@ -811,6 +833,9 @@ impl Chat<'_> {
                             }
                         }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
+                        Update::Event(name,data) if changes.record(self.cache.scope(),&name,&data)=>{
+                            notify_at.get_or_insert_with(||Instant::now()+Duration::from_millis(120));
+                        }
                         Update::Event(name,data)=>self.event(&name,data,joined).await?,
                         _ => {}
                     }
@@ -821,6 +846,14 @@ impl Chat<'_> {
                     continue;
                 }
                 command = commands.recv() => command,
+                (read,result)=async {reading.as_mut().unwrap().await}, if reading.is_some()=>{
+                    reading=None;
+                    if matches!(result,Err(SESSION)){return Err(SESSION)}
+                    if read.matches(self.cache.scope()) && !reads.contains(&read) {
+                        self.out.emit(Event::Refreshed(Box::new((read,result)))).await;
+                    }
+                    continue;
+                }
                 result=async {snapshot.as_mut().unwrap().await}, if snapshot.is_some()=>{
                     snapshot=None;
                     match result{
@@ -903,6 +936,15 @@ impl Chat<'_> {
                         }
                         Err(SESSION) => return Err(SESSION),
                         _ => self.out.emit(Event::SwitchFailed).await,
+                    }
+                }
+                Some(Command::Refresh(batch)) => {
+                    if !disconnected {
+                        for read in batch {
+                            if reads.len() < 12 && read.matches(self.cache.scope()) && !reads.contains(&read) {
+                                reads.push_back(read);
+                            }
+                        }
                     }
                 }
                 Some(Command::Language(change)) => {

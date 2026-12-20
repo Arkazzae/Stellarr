@@ -200,7 +200,7 @@ pub(crate) fn utc(text: &str) -> ResultWire<String> {
 fn key(value: &str) -> ResultWire<&str> {
     valid_id(value).then_some(value).ok_or(INVALID)
 }
-pub(super) async fn execute(
+pub(crate) async fn execute(
     api: &Api,
     scope: &stellarr_cache::Scope,
     request: Request,
@@ -209,7 +209,11 @@ pub(super) async fn execute(
     let url = |path: &str| format!("{}/api/{path}", api.origin);
     let get = |path: &str| api.session(api.client.get(url(path)));
     let post = |path: &str| api.session(api.client.post(url(path)));
-    let channel = key(&scope.channel_id)?;
+    let channel = if matches!(request, Inbox(_) | Read(_) | ReadAll | DeleteNotice(_)) {
+        ""
+    } else {
+        key(&scope.channel_id)?
+    };
     let here = |m: &Scheduled| {
         m.target.kind == "channel"
             && m.target.conversation_id.is_none()

@@ -352,6 +352,9 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
                 refreshed = true;
             }
             Event::Status("Reconnecting") => lost = true,
+            Event::Changed(c) => assert!(
+                lost && c.queue && c.inbox && c.events && c.emoji && c.commands && c.outcome
+            ),
             Event::Snapshot { messages, .. } => {
                 rows = messages.iter().map(|m| m.content.clone()).collect();
                 if rows == ["0", "2", "edited"] {

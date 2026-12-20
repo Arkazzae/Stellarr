@@ -7,6 +7,7 @@ mod attachments;
 mod board;
 mod form;
 mod integration;
+mod live;
 mod memo;
 mod moderation;
 mod person;
@@ -133,6 +134,8 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    watch: Option<stellarr_client::live::Target>,
+    page: Option<stellarr_client::live::Target>,
     memo: memo::Memo,
     board: board::State,
     game: Option<activities::Game>,
@@ -502,8 +505,21 @@ impl ChatScene {
             }
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
-                let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
+                use stellarr_client::{chat_ops::agenda::View, live::Target};
+                let watch = match &view {
+                    View::Inbox(page) => {
+                        self.inbox_unread = page.unread_count;
+                        self.tools.page.take().or(Some(Target::Inbox(None)))
+                    }
+                    View::Schedule(_) => Some(Target::Queue),
+                    View::Events(_) => Some(Target::Events),
+                    View::Meeting(e) => Some(Target::Meeting(e.id.clone())),
+                    View::People(_) => self.tools.page.take(),
+                    _ => None,
+                };
+                let refresh = matches!(view, View::Changed(..));
                 agenda::show(&mut self.tools, view, self.geometry.w);
+                self.tools.watch = watch;
                 if refresh {
                     self.choose(0);
                 }
@@ -579,16 +595,7 @@ impl ChatScene {
             }
             ResultView::Emoji(id, emoji) => {
                 if let Some(m) = self.tools.message.clone().filter(|m| m.id == id) {
-                    let items = emoji.iter().map(|e| react(&m, e)).collect();
-                    self.tools.show(
-                        if emoji.is_empty() {
-                            "Brak emoji serwera"
-                        } else {
-                            "Emoji serwera"
-                        },
-                        "",
-                        items,
-                    )
+                    self.reactions(m, emoji);
                 }
             }
         }
@@ -877,6 +884,17 @@ impl ChatScene {
                 };
                 op
             }
+        };
+        use stellarr_client::{
+            chat_ops::agenda::{Request, events::Action as Calendar},
+            live::Target,
+        };
+        self.tools.page = match &op {
+            Op::Agenda(Request::Inbox(before)) => Some(Target::Inbox(*before)),
+            Op::Agenda(Request::Calendar(Calendar::People(v, cursor))) => {
+                Some(Target::People(v.clone(), cursor.clone()))
+            }
+            _ => None,
         };
         self.tools.transferring = matches!(
             op,

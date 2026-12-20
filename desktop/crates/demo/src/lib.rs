@@ -130,6 +130,8 @@ struct Room {
 }
 
 pub struct ChatScene {
+    pending_changes: stellarr_client::live::Changes,
+    inbox_unread: u64,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
@@ -173,6 +175,8 @@ impl ChatScene {
             })
             .collect();
         Self {
+            pending_changes: Default::default(),
+            inbox_unread: 0,
             locale_choice: None,
             appearance: Appearance::initial(),
             suggestions: Default::default(),

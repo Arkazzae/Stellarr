@@ -1,0 +1,229 @@
+use super::*;
+use stellarr_client::{
+    chat_ops::{admin::Panel, agenda::View},
+    live::{Changes, Page, Read, Target},
+};
+
+impl ChatScene {
+    pub fn invalidate(&mut self, c: Changes) {
+        let p = &mut self.pending_changes;
+        p.queue |= c.queue;
+        p.commands |= c.commands;
+        p.events |= c.events;
+        p.inbox |= c.inbox;
+        p.outcome |= c.outcome;
+        p.emoji |= c.emoji;
+    }
+
+    // Never reuse a foreground operation: the menu may represent a write, an
+    // editor with unsaved fields or a confirmation. Re-evaluate once it settles.
+    pub fn refresh_open_views(
+        &mut self,
+        client: &stellarr_client::Client,
+        user: &str,
+        server: &str,
+        channels: &[String],
+    ) {
+        let changes = self.pending_changes;
+        if changes == Changes::default() {
+            return;
+        }
+        let busy = self.tools.busy || self.social.refresh_pending();
+        let reads = self.reads(user, server, channels, busy);
+        if reads.is_empty() || client.command(stellarr_client::Command::Refresh(reads)) {
+            if busy {
+                self.pending_changes.inbox = self.tools.busy && changes.inbox;
+            } else {
+                self.pending_changes = Changes::default();
+            }
+        }
+    }
+
+    fn reads(&self, user: &str, server: &str, channels: &[String], busy: bool) -> Vec<Read> {
+        let mut reads = vec![];
+        let mut add = |target: Target, nonce: &str| {
+            if target.affected(self.pending_changes) {
+                reads.push(Read {
+                    target,
+                    nonce: nonce.into(),
+                    user: user.into(),
+                    server: server.into(),
+                    channel: channels.get(self.active).cloned().unwrap_or_default(),
+                });
+            }
+        };
+        if !busy {
+            if let Some(target) = &self.tools.watch {
+                add(target.clone(), &self.tools.nonce);
+            }
+            if let Some((i, token)) = self.suggestions.request
+                && i == self.active
+            {
+                add(Target::Suggestions(token), "");
+            }
+            if let Some((target, nonce)) = self.social.watch() {
+                add(target, nonce);
+            }
+            if self.emoji.is_open() {
+                add(Target::Emoji, "");
+            }
+        }
+        // A badge-only read has no authority to open or replace a menu.
+        if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
+            add(Target::Inbox(None), "");
+        }
+        reads
+    }
+
+    pub fn refreshed(
+        &mut self,
+        channels: &[String],
+        read: Read,
+        result: Result<Page, &'static str>,
+    ) {
+        if let Ok(Page::Agenda(View::Inbox(page))) = &result {
+            self.inbox_unread = page.unread_count;
+        }
+        if channels
+            .get(self.active)
+            .map(String::as_str)
+            .unwrap_or_default()
+            != read.channel
+        {
+            return;
+        }
+        match (&read.target, result) {
+            (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
+                self.receive_commands(*token, list)
+            }
+            (Target::Direct(id), Ok(Page::Direct(rows))) => {
+                self.social.refresh_list(id, &read.nonce, rows)
+            }
+            (Target::Emoji, Ok(Page::Emoji(names))) => {
+                if read.nonce.is_empty() {
+                    self.emoji.refresh(names)
+                } else {
+                    self.social.refresh_emoji(&read.nonce, names)
+                }
+            }
+            (_, result)
+                if !self.tools.busy
+                    && self.tools.nonce == read.nonce
+                    && !read.nonce.is_empty()
+                    && self.tools.watch.as_ref() == Some(&read.target) =>
+            {
+                let first = self.tools.first;
+                match result {
+                    Ok(Page::Agenda(view)) => {
+                        agenda::show(&mut self.tools, view, self.geometry.w);
+                        self.tools.watch = Some(read.target);
+                    }
+                    Ok(Page::Admin(panel)) => self.admin_result(panel),
+                    Ok(Page::Emoji(names)) => {
+                        if let Some(m) = self.tools.message.clone() {
+                            self.reactions(m, names)
+                        }
+                    }
+                    Err(error) => {
+                        self.tools.error = error.into();
+                        return;
+                    }
+                    _ => return,
+                }
+                self.tools.nonce = read.nonce;
+                self.tools.first =
+                    first.min(self.tools.choices.len().saturating_sub(self.tools_rect().2));
+                self.tools.selected = self.tools.first;
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn reactions(&mut self, m: Arc<Wire>, emoji: Vec<String>) {
+        let items = emoji.iter().map(|e| react(&m, e)).collect();
+        self.tools.show(
+            if emoji.is_empty() {
+                "Brak emoji serwera"
+            } else {
+                "Emoji serwera"
+            },
+            "",
+            items,
+        );
+        self.tools.watch = Some(Target::Reactions(m.id.clone()));
+        self.tools.message = Some(m);
+    }
+}
+
+#[test]
+fn refresh_without_replaying_writes_or_replacing_drafts() {
+    use stellarr_client::chat_ops::agenda::Inbox;
+    let mut c = ChatScene::connected(980, 700, "server".into(), "me".into(), vec!["room".into()]);
+    let channels = ["id".to_string()];
+    let page = |n| {
+        View::Inbox(Inbox {
+            items: vec![],
+            unread_count: n,
+            next_before_sequence: None,
+        })
+    };
+    c.invalidate(Changes {
+        inbox: true,
+        events: true,
+        queue: true,
+        outcome: true,
+        ..Default::default()
+    });
+    let badge = c.reads("me", "server", &channels, false).pop().unwrap();
+    c.refreshed(&channels, badge, Ok(Page::Agenda(page(7))));
+    assert!(!c.tools.is_open());
+    assert_eq!(c.inbox_unread, 7);
+    c.open_notifications();
+    c.take_action();
+    assert!(c.reads("me", "server", &channels, true).is_empty());
+    c.chat_result(0, ResultView::Agenda(page(4)));
+    let menu = c.reads("me", "server", &channels, false).pop().unwrap();
+    c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(3))));
+    assert!(c.tools.title.contains('3'));
+    c.choose(0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(
+            _,
+            Op::Agenda(stellarr_client::chat_ops::agenda::Request::ReadAll)
+        ))
+    ));
+    c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(2))));
+    assert!(c.tools.busy);
+    assert!(c.take_action().is_none());
+    c.tools = Default::default();
+    agenda::choose(&mut c.tools, agenda::Step::Message(None), 980);
+    c.tools.edit.body = "draft".into();
+    c.refreshed(&channels, menu, Ok(Page::Agenda(page(0))));
+    assert_eq!(c.tools.edit.body, "draft");
+    assert_eq!(c.inbox_unread, 0);
+    c.admin_result(Panel::Interaction("abc".into(), "pending".into()));
+    let outcome = c
+        .reads("me", "server", &channels, false)
+        .into_iter()
+        .find(|r| r.target == Target::Outcome("abc".into()))
+        .unwrap();
+    c.refreshed(
+        &channels,
+        outcome.clone(),
+        Ok(Page::Admin(Panel::Interaction(
+            "abc".into(),
+            "answered".into(),
+        ))),
+    );
+    assert_eq!(c.tools.title, "Bot odpowiedział");
+    c.refreshed(
+        &channels,
+        outcome,
+        Ok(Page::Admin(Panel::Interaction(
+            "abc".into(),
+            "pending".into(),
+        ))),
+    );
+    assert_eq!(c.tools.title, "Bot odpowiedział");
+    assert!(c.take_action().is_none());
+}

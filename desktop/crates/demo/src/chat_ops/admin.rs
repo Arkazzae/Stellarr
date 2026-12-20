@@ -186,7 +186,8 @@ impl ChatScene {
                     },
                     "",
                     items,
-                )
+                );
+                t.watch = Some(stellarr_client::live::Target::Commands);
             }
             Panel::Interaction(id, state) => {
                 let label = match state.as_str() {
@@ -197,11 +198,14 @@ impl ChatScene {
                     _ => "Błędna odpowiedź bota",
                 };
                 let choices = if state == "pending" {
-                    vec![request("Sprawdź wynik", Request::Status(id))]
+                    vec![request("Sprawdź wynik", Request::Status(id.clone()))]
                 } else {
                     vec![]
                 };
-                t.show(label, "", choices)
+                t.show(label, "", choices);
+                if state == "pending" {
+                    t.watch = Some(stellarr_client::live::Target::Outcome(id));
+                }
             }
             Panel::UpdatedRole(role) => t.show(
                 format!("Zapisano rolę {}", role.name),

@@ -25,6 +25,7 @@ fn fold(s: &str) -> String {
 }
 #[derive(Default)]
 pub(super) struct Composer {
+    nonce: String,
     mode: Mode,
     group: usize,
     emoji: Vec<String>,
@@ -57,12 +58,14 @@ impl Composer {
     pub fn emoji(&mut self, values: Vec<String>) {
         self.group = usize::from(values.is_empty());
         self.emoji = values;
+        self.nonce = stellarr_client::new_message_id();
         self.mode = Mode::Emoji;
         self.scroll = 0;
     }
     pub fn list(&mut self, rows: Vec<Scheduled>) {
         *self = Self {
             mode: Mode::List,
+            nonce: stellarr_client::new_message_id(),
             rows,
             ..Default::default()
         };
@@ -346,7 +349,8 @@ impl ChatScene {
             Button::Back => {
                 if tool.confirm.take().is_none() {
                     if matches!(tool.mode, Mode::Edit(_)) {
-                        tool.mode = Mode::List
+                        tool.mode = Mode::List;
+                        self.pending_changes.queue = true;
                     } else {
                         *tool = Composer::default()
                     }
@@ -717,4 +721,50 @@ fn channel_picker_reuses_dm_search_terms_and_server_shortcodes() {
         picker.event(&Event::Key(Key::Enter), r).as_deref(),
         Some("😀")
     );
+}
+
+use stellarr_client::live::Target;
+impl Panel {
+    pub(crate) fn refresh_pending(&self) -> bool {
+        self.open && self.pending
+    }
+    pub(crate) fn watch(&self) -> Option<(Target, &str)> {
+        if !self.open || self.pending || self.security.is_some() {
+            return None;
+        }
+        let c = self.current()?;
+        let target = match self.extra.mode {
+            Mode::List if c.plain() && !self.history => Target::Direct(c.id.clone()),
+            Mode::Emoji if self.can_call(c) => Target::Emoji,
+            _ => return None,
+        };
+        Some((target, &self.extra.nonce))
+    }
+    pub(crate) fn refresh_list(&mut self, id: &str, nonce: &str, rows: Vec<Scheduled>) {
+        if self.watch() == Some((Target::Direct(id.into()), nonce)) {
+            self.pressed = None;
+            self.extra.rows = rows;
+            self.extra.scroll = self
+                .extra
+                .scroll
+                .min(self.extra.rows.len().saturating_sub(1));
+        }
+    }
+    pub(crate) fn refresh_emoji(&mut self, nonce: &str, names: Vec<String>) {
+        if self.watch() == Some((Target::Emoji, nonce)) {
+            self.pressed = None;
+            self.extra.emoji = names;
+            self.extra.scroll = 0;
+        }
+    }
+}
+impl EmojiPicker {
+    pub(crate) fn refresh(&mut self, names: Vec<String>) {
+        self.server = names;
+        if self.is_open() {
+            self.panel.pressed = None;
+            self.panel.extra.emoji.clone_from(&self.server);
+            self.panel.extra.scroll = 0;
+        }
+    }
 }
