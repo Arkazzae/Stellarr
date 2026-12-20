@@ -228,6 +228,16 @@ impl ChatScene {
         }
         self.relayout();
     }
+    // Metadata does not change the catalogue. Many events during a request
+    // require at most one follow-up read of the viewer-specific thread.
+    pub fn thread_metadata(&mut self, channel: usize, id: &str) {
+        if let Some(t) = &mut self.panel.reader
+            && t.target.0 == channel
+            && (self.panel.busy || t.rows.iter().any(|r| r.wire().is_some_and(|m| m.id == id)))
+        {
+            t.dirty = true
+        }
+    }
     pub fn invalidate_threads(&mut self, channel: Option<usize>, removed: Option<&str>) {
         let t = &mut self.threads;
         if t.rail.is_some() && (channel.is_none() || channel == t.rail) {

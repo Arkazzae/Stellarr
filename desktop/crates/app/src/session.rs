@@ -853,6 +853,13 @@ impl Session {
                     chat.navigation(layout, &self.ids);
                 }
             }
+            Update::ThreadMetadata(channel, message) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.thread_metadata(i, &message)
+                }
+            }
             Update::ThreadChanged(channel, removed) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat

@@ -564,14 +564,20 @@ impl Chat<'_> {
         if self.authorized
             && matches!(
                 name,
-                "MessageCreated"
-                    | "MessageUpdated"
-                    | "MessageDeleted"
-                    | "MessageReactionChanged"
+                "MessageReactionChanged"
                     | "PollUpdated"
                     | "PollVoteChanged"
                     | "MessageEmbedsUpdated"
             )
+            && data["channelId"] == self.channel()
+            && let Some(id) = data["messageId"].as_str()
+        {
+            self.out
+                .emit(Event::ThreadMetadata(self.channel().into(), id.into()))
+                .await;
+        }
+        if self.authorized
+            && matches!(name, "MessageCreated" | "MessageUpdated" | "MessageDeleted")
             && (name != "MessageCreated" || data["replyTo"].is_object())
             && let Some(channel) = data["channelId"].as_str()
             && self.ids.iter().any(|id| id == channel)

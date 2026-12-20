@@ -143,6 +143,7 @@ pub enum Event {
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),
     ThreadChanged(String, Option<String>),
+    ThreadMetadata(String, String),
     Voice(voice::Update),
     Bootstrap {
         layout: Arc<chat_ops::admin::order::Layout>,
