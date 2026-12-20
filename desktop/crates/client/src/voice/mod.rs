@@ -4,8 +4,10 @@ pub mod board;
 mod devices;
 pub mod keys;
 mod preferences;
+mod stage;
 mod video;
 pub use devices::DeviceKind;
+pub use stage::Tile;
 pub use video::Source;
 mod audio;
 pub use audio::memo;
@@ -35,14 +37,14 @@ const MOVED: &str = "Moderator zmienił Twój kanał. Rozłączono głos. Wybier
 const LOST: &str = "Połączenie głosowe zostało zakończone.";
 const CONNECT: &str = "Nie udało się połączyć z kanałem głosowym.";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
     pub user_id: String,
     pub display_name: String,
     pub muted: bool,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Roster {
     pub channel_id: String,
@@ -58,13 +60,16 @@ pub enum Update {
     Sources(u64, Vec<Track>),
     Picture(u64, Track, Vec<u8>),
     Preview(u64, u64, Vec<u8>),
-    VideoError(u64, u64),
+    VideoError(u64, u64, Source),
+    Speakers(u64, Vec<String>),
     Roster(Roster),
     Connected(u64),
     Failed(u64, &'static str),
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {
+    wanted: Vec<Track>,
+    large: bool,
     board: board::Controls,
     generation: u64,
     id: String,
@@ -74,7 +79,9 @@ pub(super) struct Target {
     direct: bool,
     encrypted: bool,
     peer_id: String,
-    capture: Option<(Source, Arc<video::Permit>)>,
+    capture: Option<Arc<video::Permit>>,
+    sharing: Option<Arc<video::Permit>>,
+    share_epoch: u64,
     watching: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
@@ -94,7 +101,7 @@ pub struct Controller {
     screens: Vec<video::Screen>,
     share_audio: bool,
     pub sources: Vec<Track>,
-    pub picture: Option<Vec<u8>>,
+    stage: stage::Stage,
     pub preview: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
@@ -109,7 +116,9 @@ pub struct Controller {
     direct: bool,
     encrypted: bool,
     peer_id: String,
-    capture: Option<(Source, Arc<video::Permit>)>,
+    capture: Option<Arc<video::Permit>>,
+    sharing: Option<Arc<video::Permit>>,
+    share_epoch: u64,
     watching: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
@@ -152,7 +161,9 @@ fn fresh_controller(
             sources: vec![],
             capture: None,
             watching: None,
-            picture: None,
+            stage: Default::default(),
+            sharing: None,
+            share_epoch: 0,
             preview: None,
             video_epoch: 0,
             routes: Default::default(),
@@ -175,39 +186,47 @@ pub struct Track {
 }
 impl Drop for Controller {
     fn drop(&mut self) {
-        if let Some((_, permit)) = self.capture.take() {
+        for permit in [self.capture.take(), self.sharing.take()]
+            .into_iter()
+            .flatten()
+        {
             permit.stop();
         }
     }
 }
 impl Controller {
     pub fn source(&self) -> Option<Source> {
-        self.capture.as_ref().map(|c| c.0)
+        if self.sharing() {
+            Some(Source::Screen)
+        } else {
+            self.capture.as_ref().map(|_| Source::Camera)
+        }
     }
     pub fn watching(&self) -> Option<&Track> {
         self.watching.as_ref()
     }
     pub fn preview_only(&self) -> bool {
-        self.capture
-            .as_ref()
-            .is_some_and(|(_, permit)| permit.local)
+        self.capture.as_ref().is_some_and(|permit| permit.local)
     }
     pub fn monitor(&mut self, open: bool) {
         self.routes.monitor = open;
         if !open {
+            self.stage = Default::default();
+            self.watching = None;
+            self.routes.listen = false;
             self.preview = None;
             if self.preview_only() {
-                self.capture(None);
+                self.stop(Source::Camera);
                 return;
             }
         }
         self.send();
     }
     pub fn preview_camera(&mut self) {
-        if self.connected && self.source().is_none() {
+        if self.connected && !self.camera() {
             self.routes.monitor = true;
             self.video_epoch += 1;
-            self.capture = Some((Source::Camera, Arc::new(video::Permit::preview())));
+            self.capture = Some(Arc::new(video::Permit::preview()));
             self.send();
         }
     }
@@ -216,19 +235,54 @@ impl Controller {
             self.capture(Some(Source::Camera));
         }
     }
-    pub fn capture(&mut self, source: Option<Source>) {
-        self.preview = None;
-        if let Some((_, permit)) = self.capture.take() {
-            permit.stop();
+    pub fn camera(&self) -> bool {
+        self.capture.is_some()
+    }
+    pub fn sharing(&self) -> bool {
+        self.sharing.is_some()
+    }
+    fn revoke(&mut self, kind: Source) {
+        let permit = match kind {
+            Source::Camera => {
+                self.preview = None;
+                self.video_epoch += 1;
+                self.capture.take()
+            }
+            Source::Screen => {
+                self.share_epoch += 1;
+                self.sharing.take()
+            }
+        };
+        if let Some(p) = permit {
+            p.stop()
         }
-        self.video_epoch += 1;
-        if self.connected {
-            let system =
-                self.share_audio && self.can_share_audio() && source == Some(Source::Screen);
-            self.capture = source.map(|s| (s, Arc::new(video::Permit::publish(system))));
+    }
+    pub fn stop(&mut self, kind: Source) {
+        self.revoke(kind);
+        if kind == Source::Screen {
+            self.cancel_share()
+        }
+        self.send_stage();
+    }
+    pub fn capture(&mut self, source: Option<Source>) {
+        match source {
+            Some(Source::Camera) if self.connected => {
+                self.revoke(Source::Camera);
+                self.capture = Some(Arc::new(video::Permit::publish(false)));
+            }
+            Some(Source::Screen) if self.connected && !self.sharing() => {
+                let system = self.share_audio && self.can_share_audio();
+                self.share_epoch += 1;
+                self.sharing = Some(Arc::new(video::Permit::publish(system)));
+            }
+            None => {
+                self.revoke(Source::Screen);
+                self.revoke(Source::Camera);
+            }
+            _ => return,
         }
         self.cancel_share();
-        self.send();
+        self.send_stage();
     }
     pub fn listening(&self) -> bool {
         self.routes.listen
@@ -242,21 +296,6 @@ impl Controller {
             self.routes.listen = !self.routes.listen;
             self.send();
         }
-    }
-    pub fn watch(&mut self, track: Option<Track>) {
-        self.routes.listen = false;
-        self.watching = track.filter(|t| self.sources.contains(t));
-        self.picture = None;
-        self.video_epoch += 1;
-        self.send();
-    }
-    pub fn next_stream(&mut self) {
-        let index = self
-            .watching
-            .as_ref()
-            .and_then(|t| self.sources.iter().position(|s| s == t))
-            .map_or(0, |i| i + 1);
-        self.watch(self.sources.get(index).cloned());
     }
     pub fn direct(&self) -> Option<&str> {
         self.direct.then(|| self.rooms.last().unwrap().id.as_str())
@@ -278,7 +317,10 @@ impl Controller {
     }
     pub fn select(&mut self, room: Option<usize>) {
         self.stop_probe();
-        if let Some((_, permit)) = self.capture.take() {
+        for permit in [self.capture.take(), self.sharing.take()]
+            .into_iter()
+            .flatten()
+        {
             permit.stop();
         }
         self.watching = None;
@@ -289,7 +331,7 @@ impl Controller {
         self.share_audio = false;
         self.screens.clear();
         self.routes.screen = Default::default();
-        self.picture = None;
+        self.stage = Default::default();
         if self.direct {
             let removed = self.rooms.pop().unwrap();
             self.members.remove(&removed.id);
@@ -375,9 +417,16 @@ impl Controller {
             encrypted: self.encrypted,
             peer_id: self.peer_id.clone(),
             capture: self.capture.clone(),
-            watching: self.watching.clone(),
+            sharing: self.sharing.clone(),
+            share_epoch: self.share_epoch,
+            wanted: self.wanted(),
+            large: self.focused().is_none() && self.tiles().len() <= 2,
+            watching: self.watching.clone().filter(|_| !self.stage.hidden),
             video_epoch: self.video_epoch,
-            routes: self.routes.clone(),
+            routes: devices::Routes {
+                monitor: self.routes.monitor && !self.stage.hidden,
+                ..self.routes.clone()
+            },
         }));
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
@@ -408,27 +457,34 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|t| !self.sources.contains(t))
                 {
-                    self.watch(None);
+                    self.stage.focus = None;
+                    self.routes.listen = false;
                 }
+                self.send_stage();
             }
             Update::Preview(g, epoch, p)
                 if g == self.generation
                     && epoch == self.video_epoch
                     && self.routes.monitor
-                    && self.source() == Some(Source::Camera)
+                    && !self.stage.hidden
+                    && self.camera()
                     && p.len() == 960 * 540 * 4 =>
             {
                 self.preview = Some(p)
             }
-            Update::Picture(g, t, p)
-                if g == self.generation && self.watching.as_ref() == Some(&t) =>
+            Update::Picture(g, t, p) if g == self.generation => self.picture(t, p),
+            Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,
+            Update::VideoError(g, epoch, kind)
+                if g == self.generation
+                    && epoch
+                        == if kind == Source::Camera {
+                            self.video_epoch
+                        } else {
+                            self.share_epoch
+                        } =>
             {
-                self.picture = Some(p)
-            }
-            Update::VideoError(g, epoch) if g == self.generation && self.video_epoch == epoch => {
-                self.watch(None);
-                self.capture(None);
-                return Some(video::ERROR);
+                self.stop(kind);
+                self.save_notice = video::ERROR;
             }
             Update::Roster(r)
                 if self.rooms.iter().any(|c| c.id == r.channel_id)
@@ -438,7 +494,13 @@ impl Controller {
                         .is_none_or(|s| *s < r.sequence) =>
             {
                 self.sequences.insert(r.channel_id.clone(), r.sequence);
+                let active = self
+                    .current
+                    .is_some_and(|i| self.rooms[i].id == r.channel_id);
                 self.members.insert(r.channel_id, r.participants);
+                if active {
+                    self.send_stage()
+                }
             }
             Update::Connected(g) if g == self.generation => self.connected = true,
             Update::Failed(g, msg) if g == self.generation => {
@@ -655,10 +717,10 @@ impl Link {
     async fn state(
         &mut self,
         muted: bool,
-        source: Option<Source>,
+        published: [bool; 2],
         watching: Option<&Track>,
     ) -> ResultWire<()> {
-        let mut state = json!({"muted":muted,"cameraStreamId":source.filter(|s|*s==Source::Camera).map(Source::stream),"screenStreamId":source.filter(|s|*s==Source::Screen).map(Source::stream),"encrypted":self.encrypted});
+        let mut state = json!({"muted":muted,"cameraStreamId":published[0].then_some(Source::Camera.stream()),"screenStreamId":published[1].then_some(Source::Screen.stream()),"encrypted":self.encrypted});
         if let Some(track) = watching.filter(|t| t.source == Source::Screen) {
             state["watching"] = json!({"userId":track.user,"streamId":track.stream});
         }
@@ -722,7 +784,7 @@ async fn join(
             .ok_or(INVALID)?
             .to_string();
         link.directory.joined = false;
-        link.state(true, None, None).await?;
+        link.state(true, [false; 2], None).await?;
         Ok((link, crypto))
     })
     .await

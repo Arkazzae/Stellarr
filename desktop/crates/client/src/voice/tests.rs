@@ -327,7 +327,6 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
         .capture
         .as_ref()
         .unwrap()
-        .1
         .clone();
     assert!(permit.local);
     let epoch = ui.video_epoch;
@@ -340,7 +339,6 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
         .capture
         .as_ref()
         .unwrap()
-        .1
         .clone();
     assert!(!Arc::ptr_eq(&permit, &next) && !next.local);
     ui.update(Update::Preview(1, epoch, vec![43; 960 * 540 * 4]));

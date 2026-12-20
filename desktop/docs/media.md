@@ -36,10 +36,11 @@ Select a voice message to download and play it through the chosen output. Playba
 
 Join a voice channel or a direct call, then open **A/V**. Calls start with the microphone muted. Use **Urządzenia** to select a microphone, speaker or camera. Changing microphones mutes the new device. Device discovery runs on demand. A device error may require reconnecting. Use the quality button when idle to cycle through 540p at 12 fps, 720p at 15 fps and 360p at 8 fps.
 
-* **Podgląd kamery** opens the camera locally. Closing the panel stops a private preview. **Nadaj obraz** becomes available after a frame arrives. It starts a fresh encoder and publishes new frames. You can see your camera inset while watching another person.
+* **Podgląd kamery** opens the camera locally. Closing the panel stops a private preview. **Nadaj obraz** becomes available after a frame arrives. It starts a fresh encoder and publishes new frames. The camera and screen can run together. Each has a separate stop button.
 * **Pokaż ekran…** opens a confirmation. Check the source and use **Zmień źródło** to cycle available options. **Udostępnij** confirms the current source. Linux portal sharing then asks the system for a fresh selection. Cancelling never switches to another source.
 * **Dodaj dźwięk** includes the default audio output when sharing a full desktop or monitor. This is off for each new request and resets when changing source. On Linux, requesting sound restricts the portal to monitors. A window share cannot include sound.
-* **Oglądaj** opens one remote stream. **Dźwięk ekranu** enables the selected screen’s audio if available. **Wycisz ekran** disables it. Changing streams or closing the panel drops that subscription.
+* The grid shows up to six tiles per page. Opening the panel requests the visible cameras. Select a person or shared screen to focus it, then use the strip or page arrow to change participants. Select the same tile or the grid button to go back. A green border indicates voice activity. The percentage button cycles the focused participant’s playback level. Select the expand button for full screen. Escape restores the window.
+* **Dźwięk ekranu** enables the focused screen’s audio if available. **Wycisz ekran** disables it. Changing focus or hiding the stage drops that subscription. A local share tile shows status without mirroring your desktop. Tab and Shift+Tab move between controls and tiles. Enter activates them.
 
 **Check for private information before sharing.** Full-desktop capture may show every monitor. System sound can include alerts, other applications and the voices of call participants. Use a separate playback device for the call to avoid echo. Muting the microphone or closing the panel leaves a published stream active. Use **STOP** or Ctrl+Shift+X with the window focused to stop video and system audio. Leaving, losing the seat or losing the encrypted call key also revokes capture.
 
@@ -67,7 +68,7 @@ The default portal producer is `/usr/bin/gst-launch-1.0`. Set `STELLARR_GST_LAUN
 
 ## Limits and checks
 
-One local camera or screen and one remote video are supported at a time. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. There is no TURN or TCP relay fallback. Some static portal sources may time out if the compositor stops delivering frames.
+Up to six remote streams can be visible at a time, including at most one screen. Smaller cameras request the SFU thumbnail layer. The client drops hidden subscriptions on page changes, closing the panel and OS occlusion notifications. A stalled video retries independently. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. There is no TURN or TCP relay fallback. Some static portal sources may time out if the compositor stops delivering frames.
 
 From `desktop/`, run the hardware-free checks with a recent Node.js for web interop, FFmpeg and the Linux GStreamer packages above.
 
@@ -76,4 +77,4 @@ cargo test --locked -p stellarr-client -p stellarr-demo --lib voice
 cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
 ```
 
-These checks use synthetic frames and silent samples, including separate microphone and display-audio tracks over the real SFU core. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
+These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.

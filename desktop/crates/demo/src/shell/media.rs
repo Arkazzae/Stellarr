@@ -1,5 +1,6 @@
 use super::*;
 mod settings;
+mod stage;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
 
@@ -102,12 +103,14 @@ impl ChatScene {
                     return;
                 }
                 self.shell.media_open = !self.shell.media_open;
-                v.monitor(self.shell.media_open);
-                if !self.shell.media_open {
-                    v.watch(None);
+                self.shell.stage_full = false;
+                if self.shell.media_open {
+                    v.open_stage(&self.shell.me_id)
+                } else {
+                    v.monitor(false)
                 }
             }
-            Devices if self.shell.media_open && v.source().is_none() => {
+            Devices if self.shell.media_open && !v.sharing() => {
                 self.shell.devices_open = true;
                 v.discover();
             }
@@ -121,7 +124,7 @@ impl ChatScene {
             }
             Share
                 if self.shell.media_open
-                    && v.source().is_none()
+                    && !v.sharing()
                     && v.can_share_screen()
                     && !self.social.private_fields() =>
             {
@@ -136,7 +139,7 @@ impl ChatScene {
                 if self.shell.share_warning
                     && self.shell.media_open
                     && v.share_choices() > 0
-                    && v.source().is_none()
+                    && !v.sharing()
                     && !self.social.private_fields() =>
             {
                 v.capture(Some(Source::Screen));
@@ -144,7 +147,12 @@ impl ChatScene {
             }
             Camera if self.shell.media_open => v.preview_camera(),
             PublishCamera if self.shell.media_open => v.publish_camera(),
-            Watch if self.shell.media_open => v.next_stream(),
+            Grid => v.focus_tile(None),
+            FullStage => self.shell.stage_full = !self.shell.stage_full,
+            StagePage => v.advance(),
+            Tile(i) => v.focus_tile(Some(i)),
+            StopCamera => v.stop(Source::Camera),
+            StopScreen => v.stop(Source::Screen),
             ListenShare if self.shell.media_open => v.toggle_screen_sound(),
             MicToggle => v.mute(),
             SoundToggle => v.deafen(),
@@ -153,24 +161,14 @@ impl ChatScene {
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;
-        let watching = self.shell.sound_page.is_none()
-            && !self.shell.devices_open
-            && self
-                .voice
-                .as_ref()
-                .is_some_and(|v| v.watching().is_some() || v.source() == Some(Source::Camera));
-        let w = g.w.saturating_sub(20).min(if watching { 984 } else { 484 });
-        let h =
-            g.h.saturating_sub(20)
-                .min(if self.shell.sound_page.is_some() {
-                    264
-                } else if self.shell.share_warning {
-                    224
-                } else if watching {
-                    224 + w * 9 / 16
-                } else {
-                    224
-                });
+        let w = g.w.saturating_sub(20).min(484);
+        let h = g.h.saturating_sub(20).min(
+            if self.shell.sound_page.is_some() || self.shell.devices_open {
+                264
+            } else {
+                224
+            },
+        );
         Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
     }
     pub(super) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
@@ -236,6 +234,7 @@ impl ChatScene {
         } else if self.shell.devices_open {
             add(Media, "Wróć", 0, false);
             add(AudioPage, "Dźwięk  ›", 0, true);
+            add(VideoQuality, v.quality(), 4, false);
             add(InputRoute, "Mikrofon  ›", 3, false);
             add(OutputRoute, "Głośniki  ›", 2, false);
             add(CameraRoute, "Kamera  ›", 1, false);
@@ -258,87 +257,7 @@ impl ChatScene {
                 add(ShareTarget, "Zmień źródło  ›", 1, false);
             }
         } else {
-            add(Media, "Zamknij", 0, false);
-            add(Hangup, "Rozłącz", 0, true);
-            if !v.deaf && !v.push_to_talk() {
-                add(
-                    MicToggle,
-                    if v.muted {
-                        "Włącz mikrofon"
-                    } else {
-                        "Wycisz mikrofon"
-                    },
-                    3,
-                    false,
-                );
-            }
-            add(
-                SoundToggle,
-                if v.deaf {
-                    "Włącz dźwięk"
-                } else {
-                    "Wyłącz dźwięk"
-                },
-                3,
-                true,
-            );
-            let screen = v.watching().is_some_and(|t| t.source == Source::Screen);
-            if screen {
-                add(
-                    ListenShare,
-                    if v.listening() {
-                        "Wycisz ekran"
-                    } else {
-                        "Dźwięk ekranu"
-                    },
-                    1,
-                    false,
-                );
-            }
-            if v.source().is_none() {
-                if !screen {
-                    add(Devices, "Urządzenia", 1, false);
-                }
-                add(Camera, "Podgląd kamery", 2, false);
-                if v.can_share_screen() && !self.social.private_fields() {
-                    add(Share, "Pokaż ekran…", 2, true);
-                }
-            } else {
-                if v.preview_only() && v.preview.is_some() {
-                    add(PublishCamera, "Nadaj obraz", 2, true);
-                }
-                add(
-                    StopVideo,
-                    if v.source() == Some(Source::Screen) {
-                        "Zatrzymaj ekran"
-                    } else {
-                        "Wyłącz kamerę"
-                    },
-                    2,
-                    false,
-                );
-            }
-            if v.sources.is_empty() && v.source().is_none() {
-                if v.direct().is_none() && self.live.is_some() && !self.social.open {
-                    add(Tune(24, true), "Dźwięki", 1, true);
-                } else {
-                    add(VideoQuality, v.quality(), 1, true);
-                }
-            }
-            if !v.sources.is_empty() {
-                add(
-                    Watch,
-                    if v.watching().is_none() {
-                        "Oglądaj"
-                    } else if v.watching() == v.sources.last() {
-                        "Zakończ podgląd"
-                    } else {
-                        "Następny obraz"
-                    },
-                    1,
-                    true,
-                );
-            }
+            return self.stage_buttons(v);
         }
         buttons
     }
@@ -356,25 +275,18 @@ impl ChatScene {
             panel.paint(self, s);
             return;
         }
+        if self.stage_panel() {
+            self.paint_stage(s, v);
+            return;
+        }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         let title = if let Some(p) = self.shell.sound_page {
             PAGES[(p % 6) as usize]
         } else if self.shell.devices_open {
             "Urządzenia"
-        } else if self.shell.share_warning {
-            v.share_warning()
-        } else if v.preview_only() {
-            "Kamera · tylko dla Ciebie"
-        } else if let Some(track) = v.watching() {
-            v.current
-                .and_then(|i| v.members.get(&v.rooms[i].id))
-                .and_then(|ms| ms.iter().find(|m| m.user_id == track.user))
-                .map_or("Podgląd", |m| m.display_name.as_str())
-        } else if v.encrypted() {
-            "Dźwięk i obraz · E2EE"
         } else {
-            "Dźwięk i obraz"
+            v.share_warning()
         };
         if self.shell.sound_page == Some(5) && v.current.is_none() {
             label(s, x, r.y + 13, end - 46, &v.probe_status(), 13, MINT);
@@ -479,99 +391,11 @@ impl ChatScene {
             for (i, line) in warning.iter().enumerate() {
                 label(s, x, r.y + 67 + i as i32 * 21, end, line, 13, BODY);
             }
-        } else {
-            let w = r
-                .width
-                .saturating_sub(24)
-                .min(r.height.saturating_sub(222) * 16 / 9);
-            if w >= 16 {
-                let x = r.x + ((r.width - w) / 2) as i32;
-                let y = r.y + 40;
-                if let Some(pixels) = &v.picture {
-                    s.bitmap(Rect::new(x, y, w, w * 9 / 16), 960, 540, pixels, false);
-                }
-                if let Some(pixels) = &v.preview {
-                    let inset = v.picture.is_some();
-                    let width = if inset { (w / 4).clamp(16, 190) } else { w };
-                    let at = Rect::new(x + (w - width) as i32, y, width, width * 9 / 16);
-                    s.bitmap(at, 960, 540, pixels, false);
-                    if inset {
-                        s.border(at, 0, 1, LILAC);
-                    }
-                }
-            }
-            let info = if let Some(track) = v.watching() {
-                if track.source == Source::Screen {
-                    "Podgląd ekranu"
-                } else {
-                    "Podgląd kamery"
-                }
-            } else if v.sources.is_empty() {
-                "Nikt inny nie udostępnia obrazu"
-            } else {
-                "Dostępny obraz"
-            };
-            let mid = r.x + r.width as i32 / 2;
-            if v.source().is_some() && v.watching().is_none_or(|t| t.source != Source::Screen) {
-                label(
-                    s,
-                    x,
-                    bottom - 78,
-                    if v.sources.is_empty() { end } else { mid },
-                    info,
-                    13,
-                    DIM,
-                );
-            }
-            if v.push_to_talk() && !v.deaf {
-                let talk = format!("Mów · {}", v.keys.label(4));
-                label(
-                    s,
-                    x,
-                    bottom - 158,
-                    mid,
-                    if v.muted { &talk } else { "● Nadajesz" },
-                    13,
-                    MINT,
-                );
-            }
-            if v.source().is_none() && !v.can_share_screen() {
-                label(
-                    s,
-                    mid + 4,
-                    bottom - 118,
-                    end,
-                    "Brak obsługi ekranu",
-                    13,
-                    DIM,
-                );
-            }
-            if let Some(src) = v.source()
-                && !(v.preview_only() && v.preview.is_some())
-            {
-                label(
-                    s,
-                    mid + 4,
-                    bottom - 118,
-                    end,
-                    if src == Source::Screen && v.sharing_audio() {
-                        "● Ekran + dźwięk"
-                    } else if src == Source::Screen {
-                        v.share_kind()
-                    } else if v.preview_only() {
-                        "Uruchamianie…"
-                    } else {
-                        "● Kamera"
-                    },
-                    13,
-                    MINT,
-                );
-            }
         }
         for (c, b, name) in self.media_buttons() {
             let bg = match c {
                 Hangup | StopVideo | ConfirmShare | PublishCamera => rgb(151, 46, 54),
-                Watch => BRAND,
+
                 _ => ROOM,
             };
             s.rounded(b, 8, bg);
@@ -739,7 +563,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().preview.is_none());
         scene.event(Event::Key(Key::VoiceLeave), 0);
         let voice = scene.voice.as_ref().unwrap();
-        assert!(voice.current.is_none() && voice.source().is_none() && voice.picture.is_none());
+        assert!(voice.current.is_none() && voice.source().is_none() && voice.sources.is_empty());
         assert!(!scene.shell.media_open);
     }
     #[test]

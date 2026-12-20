@@ -13,6 +13,8 @@ use tokio::{
 };
 
 struct Peer {
+    wanted: Vec<Track>,
+    large: bool,
     rtc: Rtc,
     crypto: Option<sframe::Session>,
     mic: Mid,
@@ -77,6 +79,8 @@ impl Peer {
                 screen,
                 sources: vec![],
                 watching: None,
+                wanted: vec![],
+                large: false,
                 pending: Some(pending),
                 tracks: HashMap::new(),
                 entries: Vec::new(),
@@ -89,6 +93,7 @@ impl Peer {
         let sources = directory.video(&self.entries);
         let changed = sources != self.sources;
         self.sources = sources;
+        self.wanted.retain(|t| self.sources.contains(t));
         if self
             .watching
             .as_ref()
@@ -108,7 +113,23 @@ impl Peer {
         true
     }
     fn subscriptions(&self) -> Value {
-        json!({"mids":self.tracks.keys().chain(self.watching.iter().map(|t|&t.mid)).collect::<Vec<_>>()})
+        let mut mids: Vec<_> = self.tracks.keys().collect();
+        mids.sort();
+        let mut thumbnails = vec![];
+        for track in &self.wanted {
+            mids.push(&track.mid);
+            if track.source == Source::Camera
+                && !self.large
+                && Some(track) != self.watching.as_ref()
+            {
+                thumbnails.push(&track.mid)
+            }
+        }
+        let mut request = json!({"mids":mids});
+        if !thumbnails.is_empty() {
+            request["thumbnailMids"] = json!(thumbnails);
+        }
+        request
     }
     fn signal(
         &mut self,
@@ -188,6 +209,50 @@ impl Peer {
     }
 }
 
+// A stalled or unsupported camera must not interrupt a different publisher.
+struct Remote {
+    track: Track,
+    decoder: Option<video::Decoder>,
+    retry: Instant,
+    last: Instant,
+}
+impl Remote {
+    fn new(track: Track) -> Self {
+        Self {
+            track,
+            decoder: None,
+            retry: Instant::now(),
+            last: Instant::now(),
+        }
+    }
+    fn push(&mut self, codec: Codec, packet: &[u8]) {
+        if self.decoder.is_none() && Instant::now() >= self.retry {
+            self.decoder = video::Decoder::start(codec).ok();
+            self.retry = Instant::now() + Duration::from_secs(10);
+        }
+        if let Some(d) = &self.decoder {
+            d.push(codec, packet)
+        }
+    }
+    fn read(&mut self, large: bool) -> Option<Vec<u8>> {
+        let d = self.decoder.as_mut()?;
+        match d.picture() {
+            Ok(Some(frame))
+                if self.last.elapsed() >= Duration::from_millis(if large { 66 } else { 150 }) =>
+            {
+                self.last = Instant::now();
+                Some(frame)
+            }
+            Ok(_) => None,
+            Err(_) => {
+                self.decoder = None;
+                self.retry = Instant::now() + Duration::from_secs(2);
+                Some(vec![])
+            }
+        }
+    }
+}
+
 pub(super) async fn run(
     link: &mut Link,
     target: &Target,
@@ -225,14 +290,15 @@ pub(super) async fn run(
     let mut last_message = Instant::now();
     let mut media_ms = 0;
     let mut current = target.clone();
-    let mut capture = None;
-    let mut source = None;
-    let mut decoder: Option<video::Decoder> = None;
-    let mut failed = false;
+    let mut captures: [Option<video::Capture>; 2] = [None, None];
+    let mut published = [false; 2];
+    let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
-    let mut last_picture = Instant::now();
     let mut last_preview = Instant::now();
-    let mut watching_since = Instant::now();
+    let mut active_voices = HashMap::<String, Instant>::new();
+    let mut last_voices = vec![];
+    let mut voice_tick = Instant::now();
+    let mut roster_seq = None;
     loop {
         let deadline = loop {
             match peer.rtc.poll_output().map_err(|_| LOST)? {
@@ -269,7 +335,7 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    peer.mixer.decode(
+                    if peer.mixer.decode(
                         &data.mid,
                         packet,
                         gain.get(user).copied().unwrap_or(100),
@@ -278,17 +344,19 @@ pub(super) async fn run(
                                 && &t.user == user
                                 && t.stream == peer.tracks[&*data.mid].1
                         }),
-                    );
+                    ) {
+                        active_voices.insert(user.clone(), Instant::now());
+                    }
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
-                        && peer.watching.as_ref().is_some_and(|t| t.mid == *data.mid)
-                        && !failed =>
+                        && let Some(remote) =
+                            decoders.iter_mut().find(|r| r.track.mid == *data.mid) =>
                 {
                     let codec = data.params.spec().codec;
                     let plain;
                     let packet = if let Some(session) = &mut peer.crypto {
-                        let user = &peer.watching.as_ref().unwrap().user;
+                        let user = &remote.track.user;
                         let Some(opened) = session.open(&data.mid, user, codec, &data.data) else {
                             continue;
                         };
@@ -297,14 +365,7 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    if decoder.is_none() {
-                        decoder = video::Decoder::start(codec).ok();
-                    }
-                    if let Some(dec) = decoder.as_ref() {
-                        dec.push(codec, packet);
-                    } else {
-                        failed = true;
-                    }
+                    remote.push(codec, packet);
                 }
                 _ => {}
             }
@@ -316,32 +377,24 @@ pub(super) async fn run(
                 sources.clone(),
             )))
             .await;
-            if peer.watching.is_none() {
-                decoder = None;
-            }
         }
-        if failed {
-            capture = None;
-            source = None;
-            decoder = None;
-            peer.watching = None;
-            peer.listen = false;
-            peer.refresh(&link.directory);
-            devices.playback.lock().unwrap().clear();
-            link.state(muted, None, None).await?;
-            link.signal("subscriptions", peer.subscriptions()).await?;
-            out.emit(Event::Voice(Update::VideoError(
-                target.generation,
-                current.video_epoch,
-            )))
-            .await;
-            current.capture = None;
-            failed = false;
+        if active
+            && let Some(roster) = &link.directory.roster
+            && roster_seq != Some(roster.sequence)
+        {
+            roster_seq = Some(roster.sequence);
+            out.emit(Event::Voice(Update::Roster(roster.clone()))).await;
+        }
+        decoders.retain(|r| peer.wanted.contains(&r.track));
+        for track in &peer.wanted {
+            if !decoders.iter().any(|r| r.track == *track) {
+                decoders.push(Remote::new(track.clone()));
+            }
         }
         tokio::select! {
             result=settings.changed()=>{
                 result.map_err(|_|LOST)?;
-                let old=current.capture.clone();
+                let old=[current.capture.clone(),current.sharing.clone()];
                 let requested=current.routes.scan;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
@@ -356,14 +409,17 @@ pub(super) async fn run(
                     devices.playback.lock().unwrap().clear();
                 }
                 let mut changed=muted!=current.muted;
-                if old.as_ref().is_some_and(|(_,p)|current.capture.as_ref().is_none_or(|(_,q)|!Arc::ptr_eq(p,q))){
-                    capture=None;source=None;changed=true;
+                for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
+                    if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
+                        captures[i]=None;published[i]=false;changed=true;
+                    }
                 }
                 let watch=current.watching.clone().filter(|t|peer.sources.contains(t));
-                if watch!=peer.watching || peer.listen!=current.routes.listen {
-                    if peer.watching!=watch{
-                        peer.watching=watch;decoder=None;watching_since=Instant::now();
-                    }
+                let wanted=current.wanted.iter().filter(|t|peer.sources.contains(t)).take(stage::PAGE).cloned().collect::<Vec<_>>();
+                if wanted!=peer.wanted || watch!=peer.watching || peer.listen!=current.routes.listen || peer.large!=current.large {
+                    peer.wanted=wanted;
+                    peer.large=current.large;
+                    peer.watching=watch;
                     peer.listen=current.routes.listen;
                     peer.refresh(&link.directory);
                     devices.playback.lock().unwrap().clear();
@@ -379,7 +435,7 @@ pub(super) async fn run(
                 }
                 if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf)?;}
                 if deaf{peer.mixer.clear()}
-                if changed{link.state(muted,source,peer.watching.as_ref()).await?;}
+                if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
             packet=socket.recv_from(&mut buf)=>{
                 let (n,source)=packet.map_err(|_|LOST)?;
@@ -394,7 +450,7 @@ pub(super) async fn run(
                 if frame["type"]=="error"{out.emit(Event::Voice(Update::BoardError(target.generation))).await;}
                 let data=&frame["data"];
                 if std::mem::take(&mut link.directory.joined) {
-                    link.state(muted,source,peer.watching.as_ref()).await?;
+                    link.state(muted,published,peer.watching.as_ref()).await?;
                 }
                 if matches!(frame["name"].as_str(),Some("VoiceSignal"|"VoiceParticipantChanged")) && peer.refresh(&link.directory){
                     devices.playback.lock().unwrap().clear();
@@ -427,50 +483,66 @@ pub(super) async fn run(
                         }
                     }
                     if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
-                        peer.send(media_ms,Instant::now(),data,false)?;
+                        if peer.mixer.speaking{active_voices.insert(String::new(),Instant::now());}peer.send(media_ms,Instant::now(),data,false)?;
                     }
-                    if let Some((kind,permit))=current.capture.as_ref(){
-                        if capture.is_none(){
-                            capture=video::Capture::start(*kind,permit.clone(),&current.routes).ok();
+                    if voice_tick.elapsed()>=Duration::from_millis(100){
+                        voice_tick=Instant::now();
+                        active_voices.retain(|id,t| !deaf && (!id.is_empty() || !muted) && t.elapsed()<Duration::from_millis(320));
+                        let mut voices=active_voices.keys().cloned().collect::<Vec<_>>();
+                        voices.sort();
+                        if last_voices!=voices && out.events.capacity()>=8{
+                            last_voices=voices.clone();
+                            out.emit(Event::Voice(Update::Speakers(target.generation,voices))).await;
                         }
-                        let monitor=*kind==Source::Camera && current.routes.monitor;
-                        match capture.as_mut().ok_or(video::ERROR).and_then(|c|c.packet(monitor)){
-                            Ok(Some(packet))=>{
-                                if peer.video(*kind,media_ms,Instant::now(),packet).is_err(){failed=true;}
-                                else if source.is_none(){source=Some(*kind);link.state(muted,source,peer.watching.as_ref()).await?;}
+                    }
+                    for (i,kind) in [Source::Camera,Source::Screen].into_iter().enumerate(){
+                        let (slot,epoch)=if i==0{(&mut current.capture,current.video_epoch)}else{(&mut current.sharing,current.share_epoch)};
+                        let Some(permit)=slot.as_ref() else {continue};
+                        if permit.revoked(){continue}
+                        let monitor=i==0 && current.routes.monitor;
+                        let mut failed=false;
+                        if captures[i].is_none(){
+                            captures[i]=video::Capture::start(kind,permit.clone(),&current.routes).ok();
+                        }
+                        match captures[i].as_mut().ok_or(video::ERROR).and_then(|c|c.packet(monitor)){
+                            Ok(Some(packet)) if !permit.revoked()=>{
+                                if peer.video(kind,media_ms,Instant::now(),packet).is_err(){failed=true;}
+                                else if !published[i]{published[i]=true;link.state(muted,published,peer.watching.as_ref()).await?;}
                             }
-                            Ok(None)=>{}
+                            Ok(_)=>{}
                             Err(_)=>failed=true,
                         }
-                        if !failed && source==Some(Source::Screen) && let Some(screen)=capture.as_mut(){
+                        if !failed && i==1 && published[i] && let Some(screen)=captures[i].as_mut(){
                             match screen.sound(){
                                 Ok(Some(packet)) if !permit.revoked()=>peer.send(media_ms,Instant::now(),packet,true)?,
                                 Err(_)=>failed=true,
                                 _=>{}
                             }
                         }
-                        if monitor && let Some(camera)=capture.as_mut(){
+                        if monitor && let Some(camera)=captures[i].as_mut(){
                             match camera.preview(){
                                 Ok(Some(picture)) if last_preview.elapsed()>=Duration::from_millis(100) && out.events.capacity()>=14=>{
                                     last_preview=Instant::now();
-                                    out.emit(Event::Voice(Update::Preview(target.generation,current.video_epoch,picture))).await;
+                                    out.emit(Event::Voice(Update::Preview(target.generation,epoch,picture))).await;
                                 }
                                 Err(_)=>failed=true,
                                 _=>{}
                             }
                         }
+                        if failed{
+                            permit.stop();
+                            *slot=None;
+                            captures[i]=None;
+                            published[i]=false;
+                            link.state(muted,published,peer.watching.as_ref()).await?;
+                            out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind))).await;
+                        }
                     }
-                    if let Some(track)=peer.watching.as_ref() {
-                        if let Some(dec)=decoder.as_mut(){
-                            match dec.picture(){
-                                Ok(Some(picture)) if last_picture.elapsed()>=Duration::from_millis(66) && out.events.capacity()>=14=>{
-                                    last_picture=Instant::now();
-                                    out.emit(Event::Voice(Update::Picture(target.generation,track.clone(),picture))).await;
-                                }
-                                Err(_)=>failed=true,
-                                _=>{}
-                            }
-                        }else if watching_since.elapsed()>Duration::from_secs(12){failed=true;}
+                    for remote in &mut decoders{
+                        let large=peer.large || peer.watching.as_ref()==Some(&remote.track);
+                        if let Some(frame)=remote.read(large) && (frame.is_empty() || out.events.capacity()>=14){
+                            out.emit(Event::Voice(Update::Picture(target.generation,remote.track.clone(),frame))).await;
+                        }
                     }
                     media_ms+=20;
                 }
@@ -501,6 +573,7 @@ mod tests {
         }
     }
     fn exchange(video: Option<(Source, Vec<u8>)>, encrypted: bool) {
+        let end = if encrypted { 4 } else { 5 };
         let mut received = std::collections::HashSet::new();
         let mut sounds = std::collections::HashSet::new();
         let with_sound = matches!(video, Some((Source::Screen, _)));
@@ -514,7 +587,7 @@ mod tests {
         );
         let start = Instant::now();
         let mut peers = Vec::new();
-        for n in 2..4 {
+        for n in 2..end {
             let client = format!("192.0.2.{n}:45000").parse().unwrap();
             let id = core
                 .create_session(
@@ -534,8 +607,8 @@ mod tests {
             peers.push((client, id, peer, false));
         }
         let mut directory = Directory::default();
-        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":format!("00000000-0000-4000-8000-{n:012x}"),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
-        for n in 2..4 {
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..end).map(|n|json!({"userId":format!("00000000-0000-4000-8000-{n:012x}"),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
+        for n in 2..end {
             directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":format!("00000000-0000-4000-8000-{n:012x}"),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera","screenStreamId":"screen"}).to_string()}})).unwrap();
         }
         let mut seq = 0;
@@ -557,17 +630,29 @@ mod tests {
                         && let Some((source, _)) = &video
                     {
                         peer.watching = peer.sources.iter().find(|t| t.source == *source).cloned();
+                        peer.wanted = peer
+                            .sources
+                            .iter()
+                            .filter(|t| {
+                                t.source == Source::Camera || Some(*t) == peer.watching.as_ref()
+                            })
+                            .cloned()
+                            .collect();
                         peer.listen = with_sound;
                         peer.refresh(&directory);
                         data = peer.subscriptions();
                     }
                     match kind {
                         "subscriptions" => core
-                            .set_subscriptions(
+                            .set_camera_subscriptions(
                                 now,
                                 id,
                                 &serde_json::from_value::<Vec<String>>(data["mids"].clone())
                                     .unwrap(),
+                                &serde_json::from_value::<Vec<String>>(
+                                    data["thumbnailMids"].clone(),
+                                )
+                                .unwrap_or_default(),
                             )
                             .unwrap(),
                         "answer" => core
@@ -599,6 +684,9 @@ mod tests {
                         && ms % 100 == 0
                     {
                         peer.video(*source, ms, now, frame.clone()).unwrap();
+                        if with_sound {
+                            peer.video(Source::Camera, ms, now, frame.clone()).unwrap()
+                        }
                     }
                 }
                 loop {
@@ -611,7 +699,12 @@ mod tests {
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
                             let codec = data.params.spec().codec;
                             let user = if codec == Codec::Vp8 {
-                                &peer.watching.as_ref().unwrap().user
+                                &peer
+                                    .wanted
+                                    .iter()
+                                    .find(|t| t.mid == *data.mid)
+                                    .unwrap()
+                                    .user
                             } else {
                                 &peer.tracks[&*data.mid].0
                             };
@@ -625,9 +718,9 @@ mod tests {
                                 data.data.to_vec()
                             };
                             if codec == Codec::Vp8 {
-                                assert_eq!(peer.watching.as_ref().unwrap().mid, *data.mid);
+                                assert!(peer.wanted.iter().any(|t| t.mid == *data.mid));
                                 assert_eq!(&plain[..], &video.as_ref().unwrap().1[..]);
-                                received.insert(*addr);
+                                received.insert((*addr, data.mid));
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
@@ -651,8 +744,9 @@ mod tests {
                 peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
             }
             if peers.iter().all(|p| p.3)
-                && (video.is_none() || received.len() == 2)
-                && (!with_sound || sounds.len() == 2)
+                && (video.is_none()
+                    || received.len() == peers.len() * (peers.len() - 1 + usize::from(with_sound)))
+                && (!with_sound || sounds.len() == peers.len())
             {
                 return;
             }

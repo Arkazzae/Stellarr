@@ -613,6 +613,13 @@ impl ChatScene {
         s.with_palette(self.appearance.colors, |s| self.paint_scene(s))
     }
     fn paint_scene(&self, s: &mut Surface) {
+        // Reserve the transient sprite atlas for live video. A gallery or
+        // attachment behind the call must not displace a visible participant.
+        if self.stage_panel() {
+            s.clear(CANVAS);
+            self.paint_media(s);
+            return;
+        }
         if self.paint_gallery(s) {
             self.paint_voice_overlay(s);
             return;
@@ -939,6 +946,10 @@ impl ChatScene {
         );
         let (name, accent) = match v.source() {
             Some(stellarr_client::voice::Source::Camera) => ("Kamera", RED),
+            Some(stellarr_client::voice::Source::Screen) if v.camera() && v.sharing_audio() => {
+                ("Kamera + ekran + audio", RED)
+            }
+            Some(stellarr_client::voice::Source::Screen) if v.camera() => ("Kamera + ekran", RED),
             Some(stellarr_client::voice::Source::Screen) if v.sharing_audio() => {
                 ("Ekran + audio", RED)
             }

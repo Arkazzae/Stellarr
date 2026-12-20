@@ -44,6 +44,7 @@ struct State {
     start: Instant,
     drawable: bool,
     hidden: bool,
+    stage_full: bool,
     ime_allowed: bool,
     frames: usize,
     times: Vec<[Duration; 4]>,
@@ -70,6 +71,7 @@ impl State {
             start: Instant::now(),
             drawable: false,
             hidden: false,
+            stage_full: false,
             ime_allowed: false,
             frames: 0,
             times: Vec::new(),
@@ -133,6 +135,19 @@ impl State {
             _ => {}
         }
         Ok(())
+    }
+
+    fn sync_stage(&mut self) {
+        let scene = self.scene.shortcut_scene();
+        let full = scene.as_ref().is_some_and(|s| s.stage_fullscreen());
+        if let Some(chat) = scene {
+            chat.stage_visibility(self.hidden || !self.drawable);
+        }
+        if self.stage_full != full {
+            self.stage_full = full;
+            self.window
+                .set_fullscreen(full.then_some(winit::window::Fullscreen::Borderless(None)));
+        }
     }
 
     fn smoke_input(&mut self, now: u64) -> Result<()> {
@@ -314,6 +329,9 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.mode == Mode::Interactive {
+            if let Some(state) = &mut self.state {
+                state.sync_stage();
+            }
             events.set_control_flow(ControlFlow::Wait);
             if let Some(s) = &self.state
                 && s.drawable

@@ -198,12 +198,16 @@ where
     }
     .map_err(|_| DEVICE)
 }
+fn active_voice(samples: &[f32]) -> bool {
+    samples.iter().map(|x| x * x).sum::<f32>() > 0.0001 * samples.len() as f32
+}
 struct TrackAudio {
     decoder: opus::Decoder,
     samples: VecDeque<f32>,
     eq: processing::Playback,
 }
 pub(super) struct Mixer {
+    pub speaking: bool,
     tuning: Tuning,
     capture: processing::Capture,
     epoch: u64,
@@ -213,6 +217,7 @@ pub(super) struct Mixer {
 impl Mixer {
     pub fn new() -> ResultWire<Self> {
         Ok(Self {
+            speaking: false,
             tuning: Tuning::default(),
             capture: processing::Capture::new(Tuning::default(), false),
             epoch: u64::MAX,
@@ -239,7 +244,7 @@ impl Mixer {
         }
         Ok(())
     }
-    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8, screen: bool) {
+    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8, screen: bool) -> bool {
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
             && let Ok(decoder) = opus::Decoder::new(48000, opus::Channels::Mono)
@@ -267,8 +272,10 @@ impl Mixer {
                 let gain = f32::from(level) / 100.;
                 q.extend(pcm[..n].iter().map(|v| v * gain));
                 q.drain(..q.len().saturating_sub(N * 6));
+                return !screen && active_voice(&pcm[..n]);
             }
         }
+        false
     }
     pub fn clear(&mut self) {
         self.peers.clear()
@@ -312,6 +319,7 @@ impl Mixer {
         if !self.capture.process(&mut pcm) {
             return None;
         }
+        self.speaking = active_voice(&pcm);
         self.encoder.encode_vec_float(&pcm, 1275).ok()
     }
 }

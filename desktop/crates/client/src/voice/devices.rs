@@ -93,8 +93,8 @@ impl Controller {
             self.muted = true;
             self.opened_mic = false;
         }
-        if kind == DeviceKind::Camera && self.source() == Some(Source::Camera) {
-            self.capture(None);
+        if kind == DeviceKind::Camera && self.camera() {
+            self.stop(Source::Camera);
         }
         self.send();
     }

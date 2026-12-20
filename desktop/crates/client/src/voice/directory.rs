@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Directory {
     seq: Option<i64>,
+    pub roster: Option<Roster>,
     peer_id: String,
     pub local_id: Option<String>,
     encrypted: bool,
@@ -58,6 +59,7 @@ impl Directory {
                 let roster: Roster = serde_json::from_value(data.clone()).map_err(|_| INVALID)?;
                 if self.seq.is_none_or(|n| n < roster.sequence) {
                     self.seq = Some(roster.sequence);
+                    self.roster = Some(roster.clone());
                     self.joined |= roster
                         .participants
                         .iter()

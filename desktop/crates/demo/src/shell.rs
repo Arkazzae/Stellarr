@@ -36,7 +36,12 @@ pub(super) enum Control {
     ShareTarget,
     ShareAudio,
     ConfirmShare,
-    Watch,
+    Tile(usize),
+    Grid,
+    StagePage,
+    FullStage,
+    StopCamera,
+    StopScreen,
     ListenShare,
     MicToggle,
     SoundToggle,
@@ -118,6 +123,7 @@ pub(super) struct Shell {
     pub coarse: bool,
     navigation: Option<navigation::Navigation>,
     pub media_open: bool,
+    pub stage_full: bool,
     pub sound_page: Option<u8>,
     pub devices_open: bool,
     pub share_warning: bool,
@@ -859,9 +865,8 @@ impl ChatScene {
         match c {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
-                self.media_action(c)
-            }
+            | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | StagePage | StopCamera
+            | StopScreen | ListenShare | MicToggle | SoundToggle => self.media_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -1179,6 +1184,7 @@ impl ChatScene {
             update,
             stellarr_client::voice::Update::Picture(..)
                 | stellarr_client::voice::Update::Preview(..)
+                | stellarr_client::voice::Update::Speakers(..)
         );
         if let Some(v) = &mut self.voice {
             let error = v.update(update);
@@ -1270,11 +1276,9 @@ impl ChatScene {
                             0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
                             0 if free && !self.shell.media_open => self.media_action(Media),
                             1 if !v.deaf || free => v.deafen(),
-                            2 if v.source() == Some(stellarr_client::voice::Source::Camera) => {
-                                self.media_action(StopVideo)
-                            }
+                            2 if v.camera() => self.media_action(StopCamera),
                             2 if free
-                                && v.source().is_none()
+                                && !v.camera()
                                 && self.shell.sound_page.is_none()
                                 && !self.shell.share_warning
                                 && !self.shell.devices_open =>
@@ -1303,6 +1307,9 @@ impl ChatScene {
         }
         let panel = self.shell.media_open;
         let action = match event {
+            Event::Key(Key::Escape) if panel && self.shell.stage_full && self.stage_panel() => {
+                FullStage
+            }
             Event::Key(Key::Escape) if panel => Media,
             Event::Tab { reverse } if panel => {
                 let mut buttons = self.media_buttons();
@@ -1368,10 +1375,12 @@ impl ChatScene {
             && v.current.is_some()
         {
             match action {
+                Level(i) if panel => v.cycle_level(i),
                 Hangup => self.leave_voice(),
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
+                | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | StagePage
+                | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
                     self.media_action(action)
                 }
                 Mute if !v.muted => v.mute(),

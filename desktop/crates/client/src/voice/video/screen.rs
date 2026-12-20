@@ -67,7 +67,7 @@ impl Screen {
 
 impl Controller {
     pub fn prepare_share(&mut self) {
-        if !self.connected || self.source().is_some() {
+        if !self.connected || self.sharing() {
             return;
         }
         self.share_audio = false;
@@ -95,7 +95,7 @@ impl Controller {
         self.screens.len()
     }
     pub fn cycle_share(&mut self) {
-        if self.source().is_some() {
+        if self.sharing() {
             return;
         }
         if let Some(i) = self.screens.iter().position(|v| v == &self.routes.screen) {
@@ -104,7 +104,7 @@ impl Controller {
         }
     }
     pub fn can_share_audio(&self) -> bool {
-        self.source().is_none()
+        !self.sharing()
             && !self.screens.is_empty()
             && (self.routes.screen.desktop() || self.routes.screen.portal())
             && (self.tx.is_closed()
@@ -121,9 +121,9 @@ impl Controller {
     pub fn sharing_audio(&self) -> bool {
         self.share_audio
             || self
-                .capture
+                .sharing
                 .as_ref()
-                .is_some_and(|(_, permit)| permit.system && !permit.revoked())
+                .is_some_and(|permit| permit.system && !permit.revoked())
     }
     pub fn share_kind(&self) -> &'static str {
         self.routes.screen.kind()

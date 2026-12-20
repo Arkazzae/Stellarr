@@ -1,4 +1,4 @@
-//! One opt-in capture and one viewer. Only compressed IVF frames cross
+//! Independent opt-in captures and bounded viewers. Only compressed IVF frames cross
 //! the codec boundary. Signalling, RTP, subscriptions and display stay native.
 use super::*;
 #[cfg(target_os = "linux")]
