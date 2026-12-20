@@ -26,8 +26,9 @@ use stellarr_cache::{Attachment, Cache, Poll, Quote};
 pub fn safe_link(value: &str) -> Option<String> {
     if value.len() > 2048
         || !(value.starts_with("https://") || value.starts_with("http://"))
-        || value
-            .contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '\u{202e}' | '\u{202d}'))
+        || value.contains(|c: char| {
+            c.is_whitespace() || c.is_control() || matches!(c, '\\' | '\u{202e}' | '\u{202d}')
+        })
     {
         return None;
     }
