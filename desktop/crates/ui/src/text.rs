@@ -41,29 +41,52 @@ fn advance(record: &[u8]) -> u64 {
     u16::from_le_bytes([record[0], record[1]]).into()
 }
 
+fn bundled(c: char) -> bool {
+    c.is_ascii()
+        || matches!(
+            c,
+            'Ą' | 'Ć'
+                | 'Ę'
+                | 'Ł'
+                | 'Ń'
+                | 'Ó'
+                | 'Ś'
+                | 'Ź'
+                | 'Ż'
+                | 'ą'
+                | 'ć'
+                | 'ę'
+                | 'ł'
+                | 'ń'
+                | 'ó'
+                | 'ś'
+                | 'ź'
+                | 'ż'
+                | 'ä'
+                | 'ö'
+                | 'ü'
+                | 'Ä'
+                | 'Ö'
+                | 'Ü'
+                | 'ß'
+                | '·'
+                | '…'
+                | '–'
+                | '—'
+                | '„'
+                | '”'
+                | '’'
+                | '“'
+                | '‘'
+                | '•'
+        )
+}
 fn units(value: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut offset = 0;
-    std::iter::from_fn(move || {
-        let start = offset;
-        let rest = &value[start..];
-        let first = rest.chars().next()?;
-        let n = first.len_utf8();
-        let count = if rest.as_bytes().get(n).is_none_or(u8::is_ascii)
-            || rest[n..].starts_with(|c| CHARACTERS[95..].contains(c))
-            || first == '\r'
-            || first == '\n'
-        {
-            n
-        } else {
-            rest.graphemes(true).next()?.len()
-        };
-        offset += count;
-        Some((start, &rest[..count]))
-    })
+    value.grapheme_indices(true)
 }
 fn baked(unit: &str) -> Option<char> {
     let c = unit.chars().next()?;
-    (unit.len() == c.len_utf8() && (c.is_ascii() || CHARACTERS[95..].contains(c))).then_some(c)
+    (unit.len() == c.len_utf8() && bundled(c)).then_some(c)
 }
 fn measure(atlas: &[u8], size: u32, unit: &str) -> u64 {
     if let Some(ch) = baked(unit) {
@@ -77,8 +100,14 @@ fn measure(atlas: &[u8], size: u32, unit: &str) -> u64 {
 pub fn width(value: &str, size: u32) -> u32 {
     let atlas = atlas(size);
     let mut pen = 32_u64;
-    for (_, unit) in units(value) {
-        pen = pen.saturating_add(measure(atlas, size, unit));
+    if value.chars().all(bundled) {
+        for c in value.chars() {
+            pen = pen.saturating_add(advance(glyph(atlas, c)));
+        }
+    } else {
+        for (_, unit) in units(value) {
+            pen = pen.saturating_add(measure(atlas, size, unit));
+        }
     }
     (pen / 64).min(u32::MAX.into()) as u32
 }
@@ -92,33 +121,53 @@ pub fn width(value: &str, size: u32) -> u32 {
 /// boundaries, allowing one character to exceed the limit even at zero width.
 pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str> {
     let atlas = atlas(size);
+    let simple = value.chars().all(bundled);
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
         let line = remaining.take()?.trim_start_matches(' ');
         let mut pen = 32_u64;
         let mut last_space = None;
-        for (i, unit) in units(line) {
-            let ch = unit.chars().next().unwrap();
+        let scan = |i: usize, ch: char, n: u64, pen: &mut u64, last_space: &mut Option<usize>| {
             if ch == '\n' || ch == '\r' {
                 let tail = &line[i + 1..];
-                remaining = Some(if ch == '\r' {
-                    tail.strip_prefix('\n').unwrap_or(tail)
-                } else {
-                    tail
-                });
-                return Some(line[..i].trim_end_matches(' '));
+                return Some((
+                    line[..i].trim_end_matches(' '),
+                    if ch == '\r' {
+                        tail.strip_prefix('\n').unwrap_or(tail)
+                    } else {
+                        tail
+                    },
+                ));
             }
-            pen = pen.saturating_add(measure(atlas, size, unit));
+            *pen = pen.saturating_add(n);
             if ch == ' ' {
                 // Defer the width check until the next non-space character.
                 // Spaces at the end of a paragraph never need a line.
-                last_space = Some(i);
-            } else if i > 0 && pen / 64 > u64::from(max_width) {
+                *last_space = Some(i);
+            } else if i > 0 && *pen / 64 > u64::from(max_width) {
                 // Only the last partial word can be revisited on the next line.
                 let split = last_space.unwrap_or(i);
-                remaining = Some(&line[split..]);
-                return Some(line[..split].trim_end_matches(' '));
+                return Some((line[..split].trim_end_matches(' '), &line[split..]));
             }
+            None
+        };
+        let found = if simple {
+            line.char_indices()
+                .find_map(|(i, c)| scan(i, c, advance(glyph(atlas, c)), &mut pen, &mut last_space))
+        } else {
+            units(line).find_map(|(i, u)| {
+                scan(
+                    i,
+                    u.chars().next().unwrap(),
+                    measure(atlas, size, u),
+                    &mut pen,
+                    &mut last_space,
+                )
+            })
+        };
+        if let Some((head, tail)) = found {
+            remaining = Some(tail);
+            return Some(head);
         }
         Some(line.trim_end_matches(' '))
     })
@@ -129,18 +178,11 @@ pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
     let atlas = atlas(size);
     let mut pen = 32_u64;
-    for (_, unit) in units(value) {
-        let Some(ch) = baked(unit) else {
-            let Ok(left) = i32::try_from(i64::from(x) + (pen / 64) as i64) else {
-                break;
-            };
-            pen += fallback::render(unit, size, Some((surface, left, y, color)));
-            continue;
-        };
+    let draw_glyph = |surface: &mut Surface, pen: u64, ch| {
         let g = glyph(atlas, ch);
         let left = i64::from(x) + (pen / 64) as i64 + i64::from(g[4] as i8);
         if left > i64::from(i32::MAX) {
-            break;
+            return 0;
         }
         let top = y.saturating_add(i32::from(g[5] as i8));
         let offset = usize::from(u16::from_le_bytes([g[2], g[3]]));
@@ -150,7 +192,20 @@ pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color
             let rect = Rect::new(left as i32, top, w, h);
             surface.glyph(rect, &atlas[offset..offset + (w * h) as usize], color);
         }
-        pen += advance(g);
+        advance(g)
+    };
+    if value.chars().all(bundled) {
+        for c in value.chars() {
+            pen += draw_glyph(surface, pen, c);
+        }
+    } else {
+        for (_, unit) in units(value) {
+            if let Some(c) = baked(unit) {
+                pen += draw_glyph(surface, pen, c);
+            } else if let Ok(left) = i32::try_from(i64::from(x) + (pen / 64) as i64) {
+                pen += fallback::render(unit, size, Some((surface, left, y, color)));
+            }
+        }
     }
 }
 
