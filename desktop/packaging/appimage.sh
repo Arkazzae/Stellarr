@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Package the release binary with the upstream Type 2 runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+binary=${1:-target/release/stellarr-desktop}
+out=${2:-target/dist}
+file -L "$binary" | grep -q 'ELF 64-bit.*x86-64' || {
+    echo 'Expected a Linux x86-64 executable' >&2
+    exit 1
+}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ -n ${APPIMAGE_RUNTIME:-} ]]; then
+    cp "$APPIMAGE_RUNTIME" "$tmp/runtime"
+else
+    curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$tmp/runtime"
+fi
+(cd "$tmp" && echo '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime' | shasum -a 256 -c -)
+
+app="$tmp/AppDir"
+mkdir -p "$app/usr/bin" "$app/usr/share/doc/stellarr" "$out"
+install -m 755 "$binary" "$app/usr/bin/stellarr-desktop"
+cp ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
+cp ../web/public/pwa/icon-512.png "$app/stellarr.png"
+ln -s stellarr.png "$app/.DirIcon"
+ln -s usr/bin/stellarr-desktop "$app/AppRun"
+cat > "$app/stellarr.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=Stellarr Desktop
+Exec=stellarr-desktop
+Icon=stellarr
+Categories=Network;Chat;
+Terminal=false
+ENTRY
+
+mksquashfs "$app" "$tmp/root.squashfs" -noappend -all-root -no-xattrs -comp gzip
+image="$out/Stellarr-x86_64.AppImage"
+cat "$tmp/runtime" "$tmp/root.squashfs" > "$image"
+chmod 755 "$image"
