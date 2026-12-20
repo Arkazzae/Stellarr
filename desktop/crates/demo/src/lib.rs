@@ -178,7 +178,7 @@ impl ChatScene {
                 }
             })
             .collect();
-        Self {
+        let mut scene = Self {
             pending_changes: Default::default(),
             inbox_unread: 0,
             locale_choice: None,
@@ -203,7 +203,10 @@ impl ChatScene {
             fade: Fade::default(),
             action: None,
             preedit: String::new(),
-        }
+        };
+        // Account for toolbar space and wrapped placeholders on the first frame.
+        scene.resize(width, height);
+        scene
     }
 
     fn room(&self) -> &Room {

@@ -134,3 +134,32 @@ fn language_changes_existing_rows_without_rewriting_content() {
         assert!(meta.stamp.contains(month));
     }
 }
+
+#[test]
+fn first_frame_reserves_space_for_actions_and_wrapped_hints() {
+    for locale in Locale::ALL {
+        sign_in(locale);
+        for scene in [
+            ChatScene::new(320, 620, 0),
+            ChatScene::connected(
+                320,
+                620,
+                "s".into(),
+                "m".into(),
+                vec!["nocne-wypady".repeat(4)],
+            ),
+        ] {
+            let r = scene.geometry.text;
+            assert!(r.height >= 44);
+            for (control, b) in scene.controls() {
+                if matches!(
+                    control,
+                    Control::Format | Control::Emoji | Control::Send | Control::Attach
+                ) {
+                    assert!(r.intersection(b).is_none());
+                }
+            }
+        }
+    }
+    sign_in(Locale::Pl);
+}
