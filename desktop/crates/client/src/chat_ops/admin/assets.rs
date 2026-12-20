@@ -176,9 +176,9 @@ impl Picture {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Avatar => "Awatar",
-            Self::Banner => "Baner",
-            Self::Wallpaper => "Tapeta",
+            Self::Avatar => crate::tr!("Awatar", "Avatar", "Avatar"),
+            Self::Banner => crate::tr!("Baner", "Banner", "Banner"),
+            Self::Wallpaper => crate::tr!("Tapeta", "Wallpaper", "Hintergrund"),
         }
     }
     pub fn mib(self) -> u64 {

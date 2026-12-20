@@ -22,18 +22,23 @@ fn step(list: &Arc<Catalogue>, index: usize, page: Page) -> Pick {
     }))
 }
 pub(super) fn menu() -> Choice {
-    request("Boty serwera", Request::Bots(Action::List))
+    request(
+        tr!("Boty serwera", "Server bots", "Server-Bots"),
+        Request::Bots(Action::List),
+    )
 }
 pub(super) fn list(t: &mut Tools, list: Arc<Catalogue>) {
     let mut items = vec![];
     for (index, e) in list.bots.iter().enumerate() {
         let status = match &e.installation {
-            None => "Dostępny",
-            Some(_) if !e.app.enabled => "Wyłączony",
-            Some(i) if i.state == "awaiting-operator" => "Nowy operator",
-            Some(i) if i.pending.is_some() => "Aktualizacja",
-            Some(i) if i.channel_ids.is_empty() => "Brak kanałów",
-            Some(_) if e.app.online => "Aktywny",
+            None => tr!("Dostępny", "Available", "Verfügbar"),
+            Some(_) if !e.app.enabled => web!("channel.slowMode.off"),
+            Some(i) if i.state == "awaiting-operator" => web!("srv.bots.operator.new"),
+            Some(i) if i.pending.is_some() => tr!("Aktualizacja", "Update", "Aktualisierung"),
+            Some(i) if i.channel_ids.is_empty() => {
+                tr!("Brak kanałów", "No channels", "Keine Kanäle")
+            }
+            Some(_) if e.app.online => tr!("Aktywny", "Active", "Aktiv"),
             _ => "Offline",
         };
         items.push((
@@ -42,9 +47,13 @@ pub(super) fn list(t: &mut Tools, list: Arc<Catalogue>) {
         ));
     }
     let title = if items.is_empty() {
-        "Brak dostępnych botów"
+        tr!(
+            "Brak dostępnych botów",
+            "No bots available",
+            "Keine Bots verfügbar"
+        )
     } else {
-        "Boty serwera"
+        tr!("Boty serwera", "Server bots", "Server-Bots")
     };
     items.push(menu());
     t.show(format!("{title} · {}", list.name), "", items);
@@ -62,13 +71,21 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
     };
     let app = &e.app;
     let button = |s: &str, p: Page| (s.to_string(), step(&list, index, p));
-    let back = button("Wróć do szczegółów", Page::Details);
+    let back = button(
+        tr!("Wróć do szczegółów", "Back to details", "Zurück zu Details"),
+        Page::Details,
+    );
     let mut rows = vec![];
     match page {
         Page::Details => {
             rows.push(menu());
             let mut line = |s: String| info(&mut rows, &s, w);
-            line(format!("Serwer · {}", list.name));
+            line(tr_fmt!(
+                "Serwer · {}",
+                "Server · {}",
+                "Server · {}",
+                list.name
+            ));
             line(format!(
                 "{} · {} · {}",
                 app.slug,
@@ -78,16 +95,25 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
                 } else if app.enabled {
                     "offline"
                 } else {
-                    "wyłączony"
+                    tr!("wyłączony", "disabled", "deaktiviert")
                 }
             ));
             line(app.description.clone());
-            line(format!("Autor · {} · {}", app.author.name, app.author.url));
-            line(format!(
-                "Operator · {} · {}",
-                app.operator.name, app.operator.url
+            line(tr_fmt!(
+                "Autor · {} · {}",
+                "Author · {} · {}",
+                "Autor · {} · {}",
+                app.author.name,
+                app.author.url
             ));
-            line("commands.respond · Operator otrzyma polecenie i jego argumenty. Bot może odpowiedzieć w wybranym kanale. Nie wpisuj sekretów.".into());
+            line(tr_fmt!(
+                "Operator · {} · {}",
+                "Operator · {} · {}",
+                "Betreiber · {} · {}",
+                app.operator.name,
+                app.operator.url
+            ));
+            line(tr!("commands.respond · Operator otrzyma polecenie i jego argumenty. Bot może odpowiedzieć w wybranym kanale. Nie wpisuj sekretów.", "commands.respond · The operator receives the command and its arguments. The bot can reply in the selected channel. Never enter secrets.", "commands.respond · Der Betreiber erhält den Befehl und seine Argumente. Der Bot kann im gewählten Kanal antworten. Keine Geheimnisse eingeben.").into());
             for cmd in &app.commands {
                 line(format!("/{} · {}", cmd.name, cmd.description));
                 for arg in &cmd.options {
@@ -95,23 +121,39 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
                         "{} · {}{} · {}",
                         arg.name,
                         arg.kind,
-                        if arg.required { " · wymagane" } else { "" },
+                        if arg.required {
+                            tr!(" · wymagane", " · required", " · erforderlich")
+                        } else {
+                            ""
+                        },
                         arg.description
                     ));
                 }
             }
             if let Some(i) = &e.installation {
-                line(format!("Zainstalowano · {}", i.version));
+                line(tr_fmt!(
+                    "Zainstalowano · {}",
+                    "Installed · {}",
+                    "Installiert · {}",
+                    i.version
+                ));
                 if i.operator != app.operator {
-                    line(format!(
+                    line(tr_fmt!(
                         "Poprzedni operator · {} · {}",
-                        i.operator.name, i.operator.url
+                        "Previous operator · {} · {}",
+                        "Vorheriger Betreiber · {} · {}",
+                        i.operator.name,
+                        i.operator.url
                     ));
                 }
                 if let Some(p) = &i.pending {
-                    line(format!(
+                    line(tr_fmt!(
                         "Zmiany w {} · {} · termin {}",
-                        p.version, p.difference.kind, p.expires_at
+                        "Changes to {} · {} · deadline {}",
+                        "Änderungen an {} · {} · Frist {}",
+                        p.version,
+                        p.difference.kind,
+                        p.expires_at
                     ));
                     for c in &p.difference.changes {
                         line(format!(
@@ -123,24 +165,38 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
                     }
                 }
                 rows.push(button(
-                    "Zmień kanały",
+                    tr!("Zmień kanały", "Change channels", "Kanäle ändern"),
                     Page::Channels(i.channel_ids.clone()),
                 ));
                 if i.pending.is_some() {
                     rows.push(button(
-                        "Zatwierdź wersję…",
+                        tr!(
+                            "Zatwierdź wersję…",
+                            "Approve version…",
+                            "Version bestätigen…"
+                        ),
                         Page::Confirm(ChangeSet::AcceptVersion),
                     ));
                 }
                 if i.operator != app.operator {
                     rows.push(button(
-                        "Zatwierdź operatora…",
+                        tr!(
+                            "Zatwierdź operatora…",
+                            "Approve operator…",
+                            "Betreiber bestätigen…"
+                        ),
                         Page::Confirm(ChangeSet::AcceptOperator),
                     ));
                 }
-                rows.push(button("Odinstaluj…", Page::Confirm(ChangeSet::Remove)));
+                rows.push(button(
+                    tr!("Odinstaluj…", "Uninstall…", "Deinstallieren…"),
+                    Page::Confirm(ChangeSet::Remove),
+                ));
             } else if app.enabled {
-                rows.push(button("Wybierz kanały…", Page::Channels(vec![])));
+                rows.push(button(
+                    tr!("Wybierz kanały…", "Choose channels…", "Kanäle auswählen…"),
+                    Page::Channels(vec![]),
+                ));
             }
             t.show(app.name.clone(), "", rows);
         }
@@ -148,7 +204,14 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
             rows.push(back);
             for (n, (id, name)) in list.channels.iter().enumerate() {
                 rows.push(button(
-                    &format!("{} · #{name}", if ids.contains(id) { "Tak" } else { "Nie" }),
+                    &format!(
+                        "{} · #{name}",
+                        if ids.contains(id) {
+                            tr!("Tak", "Yes", "Ja")
+                        } else {
+                            tr!("Nie", "No", "Nein")
+                        }
+                    ),
                     Page::Toggle(n),
                 ));
             }
@@ -157,8 +220,15 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
             } else {
                 ChangeSet::Install(ids.clone())
             };
-            rows.push(button("Dalej", Page::Confirm(change)));
-            t.show(format!("Kanały · {}", app.name), "", rows);
+            rows.push(button(
+                web!("shell.createServerNext"),
+                Page::Confirm(change),
+            ));
+            t.show(
+                tr_fmt!("Kanały · {}", "Channels · {}", "Kanäle · {}", app.name),
+                "",
+                rows,
+            );
             t.permissions = ids;
         }
         Page::Toggle(n) => {
@@ -184,39 +254,62 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
         }
         Page::Confirm(change) => {
             if matches!(&change,ChangeSet::Install(ids) if ids.is_empty()) {
-                t.error = "Wybierz przynajmniej jeden kanał.".into();
+                t.error = tr!(
+                    "Wybierz przynajmniej jeden kanał.",
+                    "Select at least one channel.",
+                    "Mindestens einen Kanal auswählen."
+                )
+                .into();
                 return;
             }
             let cancel = match &change {
                 ChangeSet::Channels(ids) | ChangeSet::Install(ids) => Page::Channels(ids.clone()),
                 _ => Page::Details,
             };
-            rows.push(button("Anuluj", cancel));
+            rows.push(button(web!("friends.cancel"), cancel));
             info(
                 &mut rows,
                 &format!("{} · {} · {}", list.name, app.name, app.slug),
                 w,
             );
             let label = match &change {
-                ChangeSet::Install(_) => "Zainstaluj",
-                ChangeSet::Channels(_) => "Zapisz kanały",
-                ChangeSet::AcceptOperator => "Zatwierdź operatora",
-                ChangeSet::AcceptVersion => "Zatwierdź wersję",
-                ChangeSet::Remove => "Odinstaluj bota",
+                ChangeSet::Install(_) => web!("srv.bots.install"),
+                ChangeSet::Channels(_) => web!("srv.bots.manage.saveChannels"),
+                ChangeSet::AcceptOperator => tr!(
+                    "Zatwierdź operatora",
+                    "Approve operator",
+                    "Betreiber bestätigen"
+                ),
+                ChangeSet::AcceptVersion => {
+                    tr!("Zatwierdź wersję", "Approve version", "Version bestätigen")
+                }
+                ChangeSet::Remove => tr!("Odinstaluj bota", "Uninstall bot", "Bot deinstallieren"),
             };
             if !matches!(change, ChangeSet::Remove) {
                 info(
                     &mut rows,
-                    &format!(
+                    &tr_fmt!(
                         "Wersja katalogowa {} · {} · {}",
-                        app.version, app.operator.name, app.operator.url
+                        "Directory version {} · {} · {}",
+                        "Katalogversion {} · {} · {}",
+                        app.version,
+                        app.operator.name,
+                        app.operator.url
                     ),
                     w,
                 );
             }
             if let ChangeSet::Install(ids) | ChangeSet::Channels(ids) = &change {
                 if ids.is_empty() {
-                    info(&mut rows, "Bot straci dostęp do wszystkich kanałów.", w)
+                    info(
+                        &mut rows,
+                        tr!(
+                            "Bot straci dostęp do wszystkich kanałów.",
+                            "The bot will lose access to every channel.",
+                            "Der Bot verliert den Zugriff auf alle Kanäle."
+                        ),
+                        w,
+                    )
                 }
                 for (id, name) in &list.channels {
                     if ids.contains(id) {
@@ -232,7 +325,11 @@ pub(crate) fn choose(t: &mut Tools, step_data: Step, w: u32) {
                     change,
                 }),
             ));
-            t.show("Potwierdź zmianę", "", rows);
+            t.show(
+                tr!("Potwierdź zmianę", "Confirm change", "Änderung bestätigen"),
+                "",
+                rows,
+            );
         }
     }
 }

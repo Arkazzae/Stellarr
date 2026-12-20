@@ -16,6 +16,7 @@ macro_rules! web {
     ("channel.create") => { tr!("Utwórz kanał", "Create channel", "Kanal erstellen") };
     ("channel.notifications") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("channel.slowMode.3600") => { tr!("1 godzina", "1 hour", "1 Stunde") };
+    ("channel.slowMode.off") => { tr!("Wyłączony", "Off", "Aus") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
     ("common.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
@@ -73,6 +74,7 @@ macro_rules! web {
     ("profile.declineTitle") => { tr!("Odrzuć zaproszenie", "Decline invite", "Einladung ablehnen") };
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
     ("profile.inviteTitle") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
+    ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
     ("room.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("room.tabLinks") => { tr!("Linki", "Links", "Links") };
     ("room.tabMedia") => { tr!("Multimedia", "Media", "Medien") };
@@ -85,7 +87,9 @@ macro_rules! web {
     ("section.empty") => { tr!("Ta sekcja jest jeszcze pusta.", "This section is still empty.", "Dieser Abschnitt ist noch leer.") };
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
     ("settings.group.account") => { tr!("Konto", "Account", "Konto") };
+    ("settings.permission.allow") => { tr!("Zezwól", "Allow", "Erlauben") };
     ("settings.permission.createEvents") => { tr!("Tworzenie wydarzeń", "Create events", "Veranstaltungen erstellen") };
+    ("settings.permission.inherit") => { tr!("Dziedzicz", "Inherit", "Erben") };
     ("settings.permission.manageEvents") => { tr!("Zarządzanie wydarzeniami", "Manage events", "Veranstaltungen verwalten") };
     ("settings.permission.sendMessages") => { tr!("Wysyłanie wiadomości", "Send messages", "Nachrichten senden") };
     ("settings.save") => { tr!("Zapisz", "Save", "Speichern") };
@@ -99,6 +103,7 @@ macro_rules! web {
     ("shell.textChannels") => { tr!("Tekstowe", "Text", "Text") };
     ("shell.unmuteSound") => { tr!("Włącz dźwięk", "Turn sound on", "Ton einschalten") };
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
+    ("shell.voiceJoinSound") => { tr!("Dźwięk dołączenia", "Join sound", "Beitrittston") };
     ("srv.audit.f.channels") => { tr!("Kanały", "Channels", "Kanäle") };
     ("srv.audit.f.color") => { tr!("Kolor", "Color", "Farbe") };
     ("srv.audit.f.description") => { tr!("Opis", "Description", "Beschreibung") };
@@ -109,6 +114,11 @@ macro_rules! web {
     ("srv.audit.kind.members") => { tr!("Członkowie", "Members", "Mitglieder") };
     ("srv.audit.kind.roles") => { tr!("Role", "Roles", "Rollen") };
     ("srv.audit.kind.server") => { tr!("Serwer", "Server", "Server") };
+    ("srv.audit.v.noSection") => { tr!("Bez sekcji", "Not in a section", "Nicht in einem Abschnitt") };
+    ("srv.bots.install") => { tr!("Zainstaluj", "Install", "Installieren") };
+    ("srv.bots.manage.saveChannels") => { tr!("Zapisz kanały", "Save channels", "Kanäle speichern") };
+    ("srv.bots.operator.new") => { tr!("Nowy operator", "New operator", "Neuer Betreiber") };
+    ("srv.delete.button") => { tr!("Usuń serwer", "Delete server", "Server löschen") };
     ("srv.members.you") => { tr!("Ty", "You", "Sie") };
     ("srv.nav.audit") => { tr!("Dziennik zdarzeń", "Audit log", "Auditprotokoll") };
     ("srv.profile") => { tr!("Profil", "Profile", "Profil") };
@@ -117,6 +127,8 @@ macro_rules! web {
     ("srv.sounds.playback") => { tr!("Odtwarzanie", "Playback", "Wiedergabe") };
     ("srv.sounds.title") => { tr!("Dźwięki", "Sounds", "Töne") };
     ("srv.webhooks.issued.copy") => { tr!("Kopiuj adres", "Copy URL", "URL kopieren") };
+    ("srv.webhooks.rename") => { tr!("Zmień nazwę", "Rename", "Umbenennen") };
+    ("srv.webhooks.rotate.confirm") => { tr!("Wymień adres", "Replace URL", "URL erneuern") };
     ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
     ("stage.previewCode") => { tr!("Kod zaproszenia", "Invite code", "Einladungscode") };
     ("voice.device") => { tr!("Urządzenie", "Device", "Gerät") };
@@ -126,6 +138,7 @@ macro_rules! web {
     ("voice.mediaSessionChannel") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("voiceBar.cameraDrawerTitle") => { tr!("Kamera", "Camera", "Kamera") };
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
+    ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };

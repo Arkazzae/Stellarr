@@ -16,19 +16,43 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Webhook(Box::new(step)))
 }
 pub(super) fn menu() -> Choice {
-    request("Webhooki przychodzące", Request::Webhooks(Action::List))
+    request(
+        tr!(
+            "Webhooki przychodzące",
+            "Incoming webhooks",
+            "Eingehende Webhooks"
+        ),
+        Request::Webhooks(Action::List),
+    )
 }
 pub(super) fn show(t: &mut Tools, view: View, w: u32) {
     let mut items = vec![];
     match view {
         View::List(list, rooms) => {
             if list.enabled && list.webhooks.len() < list.limit {
-                items.push(local("+ Nowy webhook", Step::PickChannel(rooms.clone())))
+                items.push(local(
+                    tr!("+ Nowy webhook", "+ New webhook", "+ Neuer Webhook"),
+                    Step::PickChannel(rooms.clone()),
+                ))
             }
             if !list.enabled {
-                bots::info(&mut items, "Instancja wyłączyła webhooki.", w)
+                bots::info(
+                    &mut items,
+                    tr!(
+                        "Instancja wyłączyła webhooki.",
+                        "Webhooks disabled on this instance.",
+                        "Webhooks auf dieser Instanz deaktiviert."
+                    ),
+                    w,
+                )
             }
-            let title = format!("Webhooki · {} / {}", list.webhooks.len(), list.limit);
+            let title = tr_fmt!(
+                "Webhooki · {} / {}",
+                "Webhooks · {} / {}",
+                "Webhooks · {} / {}",
+                list.webhooks.len(),
+                list.limit
+            );
             for h in list.webhooks {
                 if let Some(room) = rooms.iter().find(|r| r.id == h.channel_id) {
                     items.push(local(
@@ -40,19 +64,48 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
             items.push(menu());
             t.show(title, "", items)
         }
-        View::Saved => t.show("Zapisano zmianę", "", vec![menu()]),
+        View::Saved => t.show(
+            tr!("Zapisano zmianę", "Change saved", "Änderung gespeichert"),
+            "",
+            vec![menu()],
+        ),
         View::Issued(h, url) => {
-            items.push(("Zamknij bez kopiowania".into(), Pick::Close));
+            items.push((
+                tr!(
+                    "Zamknij bez kopiowania",
+                    "Close without copying",
+                    "Ohne Kopieren schließen"
+                )
+                .into(),
+                Pick::Close,
+            ));
             bots::info(
                 &mut items,
-                &format!(
+                &tr_fmt!(
                     "{} · Adres będzie dostępny tylko teraz. Każdy, kto go zna, może wysyłać wiadomości. Schowek i jego historia mogą zachować adres. Po użyciu wyczyść schowek.",
+                    "{} · This URL is shown only once. Anyone with it can post messages. Clipboard history may retain it. Clear the clipboard after use.",
+                    "{} · Diese URL wird nur einmal angezeigt. Wer sie kennt, kann Nachrichten senden. Die Zwischenablage kann sie im Verlauf speichern. Nach Gebrauch leeren.",
                     h.name
                 ),
                 w,
             );
-            items.push(local("Kopiuj adres i zamknij", Step::Copy(url)));
-            t.show("Prywatny adres webhooka", "", items)
+            items.push(local(
+                tr!(
+                    "Kopiuj adres i zamknij",
+                    "Copy URL and close",
+                    "URL kopieren und schließen"
+                ),
+                Step::Copy(url),
+            ));
+            t.show(
+                tr!(
+                    "Prywatny adres webhooka",
+                    "Private webhook URL",
+                    "Private Webhook-URL"
+                ),
+                "",
+                items,
+            )
         }
     }
 }
@@ -63,42 +116,72 @@ pub(crate) fn choose(t: &mut Tools, step: Step, w: u32, sharing: bool) -> Option
             for room in rooms {
                 items.push(local(format!("#{}", room.name), Step::Name(room, None)))
             }
-            t.show("Wybierz kanał", "", items)
+            t.show(
+                tr!("Wybierz kanał", "Choose channel", "Kanal wählen"),
+                "",
+                items,
+            )
         }
         Step::Name(room, h) => {
             let title = format!("#{}", room.name);
             let name = h.as_ref().map(|h| h.name.clone()).unwrap_or_default();
             t.show(
                 title,
-                "Nazwa webhooka",
-                vec![local("Dalej", Step::Review(room, h)), menu()],
+                tr!("Nazwa webhooka", "Webhook name", "Webhook-Name"),
+                vec![
+                    local(web!("shell.createServerNext"), Step::Review(room, h)),
+                    menu(),
+                ],
             );
             t.edit.insert(&name)
         }
         Step::Edit(room, h) => {
             bots::info(
                 &mut items,
-                &format!("#{} · {} · utworzono {}", room.name, h.name, h.created_at),
+                &tr_fmt!(
+                    "#{} · {} · utworzono {}",
+                    "#{} · {} · created {}",
+                    "#{} · {} · erstellt {}",
+                    room.name,
+                    h.name,
+                    h.created_at
+                ),
                 w,
             );
             if let Some(at) = &h.rotated_at {
-                bots::info(&mut items, &format!("Ostatnia zmiana adresu · {at}"), w)
+                bots::info(
+                    &mut items,
+                    &tr_fmt!(
+                        "Ostatnia zmiana adresu · {at}",
+                        "URL last changed · {at}",
+                        "Letzte URL-Änderung · {at}"
+                    ),
+                    w,
+                )
             }
             items.push(local(
-                "Zmień nazwę",
+                web!("srv.webhooks.rename"),
                 Step::Name(room.clone(), Some(h.clone())),
             ));
             items.push(local(
-                "Wymień adres…",
+                tr!("Wymień adres…", "Rotate URL…", "URL erneuern…"),
                 Step::Confirm(room.clone(), Action::Rotate(h.clone())),
             ));
-            items.push(local("Usuń…", Step::Confirm(room, Action::Delete(h))));
+            items.push(local(
+                tr!("Usuń…", "Delete…", "Löschen…"),
+                Step::Confirm(room, Action::Delete(h)),
+            ));
             t.show("Webhook", "", items)
         }
         Step::Review(room, h) => {
             let name = t.edit.body.trim().to_owned();
             if name.is_empty() {
-                t.error = "Wpisz nazwę webhooka.".into();
+                t.error = tr!(
+                    "Wpisz nazwę webhooka.",
+                    "Enter webhook name.",
+                    "Webhook-Namen eingeben."
+                )
+                .into();
                 return None;
             }
             let action = match h {
@@ -109,29 +192,54 @@ pub(crate) fn choose(t: &mut Tools, step: Step, w: u32, sharing: bool) -> Option
         }
         Step::Confirm(room, action) => {
             let (button, summary) = match &action {
-                Action::Create(_, name) => ("Utwórz", format!("Nowy webhook · {name}")),
-                Action::Rename(h, name) => ("Zmień nazwę", format!("{} → {name}", h.name)),
+                Action::Create(_, name) => (
+                    tr!("Utwórz", "Create", "Erstellen"),
+                    tr_fmt!(
+                        "Nowy webhook · {name}",
+                        "New webhook · {name}",
+                        "Neuer Webhook · {name}"
+                    ),
+                ),
+                Action::Rename(h, name) => {
+                    (web!("srv.webhooks.rename"), format!("{} → {name}", h.name))
+                }
                 Action::Rotate(h) => (
-                    "Wymień adres",
-                    format!(
+                    web!("srv.webhooks.rotate.confirm"),
+                    tr_fmt!(
                         "{} · Dotychczasowy adres natychmiast przestanie działać.",
+                        "{} · The current URL will stop working immediately.",
+                        "{} · Die bisherige URL wird sofort ungültig.",
                         h.name
                     ),
                 ),
                 Action::Delete(h) => (
-                    "Usuń webhook",
-                    format!("{} · Usunięcie trwale wyłączy ten adres.", h.name),
+                    tr!("Usuń webhook", "Delete webhook", "Webhook löschen"),
+                    tr_fmt!(
+                        "{} · Usunięcie trwale wyłączy ten adres.",
+                        "{} · Deletion permanently disables this URL.",
+                        "{} · Das Löschen deaktiviert diese URL dauerhaft.",
+                        h.name
+                    ),
                 ),
                 _ => return None,
             };
-            items[0].0 = "Anuluj".into();
+            items[0].0 = web!("friends.cancel").into();
             bots::info(&mut items, &format!("#{} · {summary}", room.name), w);
             items.push(request(button, Request::Webhooks(action)));
-            t.show("Potwierdź zmianę", "", items)
+            t.show(
+                tr!("Potwierdź zmianę", "Confirm change", "Änderung bestätigen"),
+                "",
+                items,
+            )
         }
         Step::Copy(secret) => {
             if sharing {
-                t.error = "Zakończ udostępnianie ekranu.".into();
+                t.error = tr!(
+                    "Zakończ udostępnianie ekranu.",
+                    "Stop screen sharing.",
+                    "Bildschirmfreigabe beenden."
+                )
+                .into();
                 return None;
             }
             *t = Tools::default();

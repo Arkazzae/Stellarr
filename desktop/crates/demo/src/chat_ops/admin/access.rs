@@ -11,13 +11,21 @@ pub(super) fn choices(
     items: &mut Vec<Choice>,
 ) {
     if allowed("viewAuditLog") {
-        items.push(access("Dziennik zdarzeń", Action::Audit(None)))
+        items.push(access(web!("srv.nav.audit"), Action::Audit(None)))
     }
     if allowed("manageChannels") {
-        items.push(edit("+ Nowa sekcja", Edit::Section(None)));
+        items.push(edit(
+            tr!("+ Nowa sekcja", "+ New section", "+ Neuer Bereich"),
+            Edit::Section(None),
+        ));
         for s in &menu.sections {
             items.push(access(
-                format!("Sekcja    ·    {}", s.name),
+                tr_fmt!(
+                    "Sekcja    ·    {}",
+                    "Section    ·    {}",
+                    "Bereich    ·    {}",
+                    s.name
+                ),
                 Action::Arrange(s.clone()),
             ));
         }
@@ -25,13 +33,23 @@ pub(super) fn choices(
     if allowed("manageRoles") {
         for s in &menu.sections {
             items.push(access(
-                format!("Uprawnienia sekcji    ·    {}", s.name),
+                tr_fmt!(
+                    "Uprawnienia sekcji    ·    {}",
+                    "Section permissions    ·    {}",
+                    "Bereichsrechte    ·    {}",
+                    s.name
+                ),
                 Action::List(Target::Section(s.id.clone())),
             ));
         }
         for r in &menu.channels {
             items.push(access(
-                format!("Uprawnienia    ·    #{}", r.name),
+                tr_fmt!(
+                    "Uprawnienia    ·    #{}",
+                    "Permissions    ·    #{}",
+                    "Rechte    ·    #{}",
+                    r.name
+                ),
                 Action::List(Target::Channel(r.id.clone())),
             ));
         }
@@ -39,27 +57,51 @@ pub(super) fn choices(
 }
 
 pub(super) fn show(t: &mut Tools, view: View) {
-    let back = request("Wróć do ustawień", Request::Menu);
+    let back = request(
+        tr!(
+            "Wróć do ustawień",
+            "Back to settings",
+            "Zurück zu Einstellungen"
+        ),
+        Request::Menu,
+    );
     match view {
         View::Layout(sections, index) => {
             let Some(section) = sections.get(index) else {
                 return;
             };
-            let mut items = vec![edit("Zmień nazwę", Edit::Section(Some(section.clone())))];
+            let mut items = vec![edit(
+                web!("srv.webhooks.rename"),
+                Edit::Section(Some(section.clone())),
+            )];
             if index > 0 {
                 items.push(access(
-                    format!("Przenieś nad · {}", sections[index - 1].name),
+                    tr_fmt!(
+                        "Przenieś nad · {}",
+                        "Move above · {}",
+                        "Darüber verschieben · {}",
+                        sections[index - 1].name
+                    ),
                     Action::Shift(sections.clone(), index, true),
                 ));
             }
             if let Some(next) = sections.get(index + 1) {
                 items.push(access(
-                    format!("Przenieś pod · {}", next.name),
+                    tr_fmt!(
+                        "Przenieś pod · {}",
+                        "Move below · {}",
+                        "Darunter verschieben · {}",
+                        next.name
+                    ),
                     Action::Shift(sections.clone(), index, false),
                 ));
             }
             items.push(access(
-                "Usuń pustą sekcję…",
+                tr!(
+                    "Usuń pustą sekcję…",
+                    "Delete empty section…",
+                    "Leeren Bereich löschen…"
+                ),
                 Action::ConfirmDelete(section.clone()),
             ));
             items.push(back);
@@ -71,29 +113,63 @@ pub(super) fn show(t: &mut Tools, view: View) {
         }
         View::ConfirmDelete(section) => {
             t.show(
-                format!("Usunąć sekcję „{}”?", section.name),
+                tr_fmt!(
+                    "Usunąć sekcję „{}”?",
+                    "Delete section “{}”?",
+                    "Bereich „{}“ löschen?",
+                    section.name
+                ),
                 "",
                 vec![
-                    access("Anuluj", Action::Arrange(section.clone())),
-                    access(format!("Usuń · {}", section.name), Action::Delete(section)),
+                    access(web!("friends.cancel"), Action::Arrange(section.clone())),
+                    access(
+                        tr_fmt!("Usuń · {}", "Delete · {}", "Löschen · {}", section.name),
+                        Action::Delete(section),
+                    ),
                 ],
             );
         }
-        View::Deleted => t.show("Usunięto sekcję", "", vec![back]),
-        View::Section(s) => t.show(format!("Zapisano sekcję {}", s.name), "", vec![back]),
+        View::Deleted => t.show(
+            tr!("Usunięto sekcję", "Section deleted", "Bereich gelöscht"),
+            "",
+            vec![back],
+        ),
+        View::Section(s) => t.show(
+            tr_fmt!(
+                "Zapisano sekcję {}",
+                "Saved section {}",
+                "Bereich {} gespeichert",
+                s.name
+            ),
+            "",
+            vec![back],
+        ),
         View::Saved(target, subject) => t.show(
-            "Zapisano uprawnienia",
+            tr!(
+                "Zapisano uprawnienia",
+                "Permissions saved",
+                "Rechte gespeichert"
+            ),
             "",
             vec![
                 match subject {
-                    Subject::Member { .. } => access("Uprawnienia osób", Action::Members(target)),
-                    Subject::Role { .. } => access("Uprawnienia ról", Action::List(target)),
+                    Subject::Member { .. } => access(
+                        tr!("Uprawnienia osób", "Member permissions", "Mitgliederrechte"),
+                        Action::Members(target),
+                    ),
+                    Subject::Role { .. } => access(
+                        tr!("Uprawnienia ról", "Role permissions", "Rollenrechte"),
+                        Action::List(target),
+                    ),
                 },
                 back,
             ],
         ),
         View::Members(target, title, rows) => {
-            let mut items = vec![access("Wróć do ról", Action::List(target.clone()))];
+            let mut items = vec![access(
+                tr!("Wróć do ról", "Back to roles", "Zurück zu Rollen"),
+                Action::List(target.clone()),
+            )];
             for (user, rule) in rows {
                 let label = format!(
                     "@{} · {} · +{} / −{}",
@@ -111,10 +187,21 @@ pub(super) fn show(t: &mut Tools, view: View) {
                     ),
                 ));
             }
-            t.show(format!("Osoby · {title}"), "", items)
+            t.show(
+                tr_fmt!(
+                    "Osoby · {title}",
+                    "Members · {title}",
+                    "Mitglieder · {title}"
+                ),
+                "",
+                items,
+            )
         }
         View::Rules(target, title, roles, rules) => {
-            let mut items = vec![access("Uprawnienia osób", Action::Members(target.clone()))];
+            let mut items = vec![access(
+                tr!("Uprawnienia osób", "Member permissions", "Mitgliederrechte"),
+                Action::Members(target.clone()),
+            )];
             for role in roles.into_iter().filter(|r| !r.is_owner) {
                 let rule = rules
                     .iter()
@@ -125,8 +212,10 @@ pub(super) fn show(t: &mut Tools, view: View) {
                         allow: vec![],
                         deny: vec![],
                     });
-                let label = format!(
+                let label = tr_fmt!(
                     "{}    ·    Zezwól {}    ·    Zabroń {}",
+                    "{}    ·    Allow {}    ·    Deny {}",
+                    "{}    ·    Erlauben {}    ·    Verbieten {}",
                     role.name,
                     rule.allow.len(),
                     rule.deny.len()
@@ -137,13 +226,19 @@ pub(super) fn show(t: &mut Tools, view: View) {
                 ));
             }
             items.push(back);
-            t.show(format!("Role · {title}"), "", items)
+            t.show(
+                tr_fmt!("Role · {title}", "Roles · {title}", "Rollen · {title}"),
+                "",
+                items,
+            )
         }
         View::Audit(entries) => {
-            let next = entries
-                .last()
-                .filter(|_| entries.len() >= 50)
-                .map(|e| access("Starsze wpisy", Action::Audit(Some(e.at.clone()))));
+            let next = entries.last().filter(|_| entries.len() >= 50).map(|e| {
+                access(
+                    tr!("Starsze wpisy", "Older entries", "Ältere Einträge"),
+                    Action::Audit(Some(e.at.clone())),
+                )
+            });
             let mut items = entries
                 .into_iter()
                 .map(|e| {
@@ -153,17 +248,25 @@ pub(super) fn show(t: &mut Tools, view: View) {
                 .collect::<Vec<_>>();
             items.extend(next);
             items.push(back);
-            t.show("Dziennik · wybierz, by skopiować", "", items)
+            t.show(
+                tr!(
+                    "Dziennik · wybierz, by skopiować",
+                    "Audit log · select to copy",
+                    "Protokoll · zum Kopieren auswählen"
+                ),
+                "",
+                items,
+            )
         }
     }
 }
 pub(super) fn label(rule: &Rule, key: &str, name: &str) -> String {
     let state = if rule.allow.iter().any(|s| s == key) {
-        "Zezwól"
+        web!("settings.permission.allow")
     } else if rule.deny.iter().any(|s| s == key) {
-        "Zabroń"
+        tr!("Zabroń", "Deny", "Verbieten")
     } else {
-        "Dziedzicz"
+        web!("settings.permission.inherit")
     };
     format!("{state}    ·    {name}")
 }

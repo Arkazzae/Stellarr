@@ -2,54 +2,101 @@ use super::*;
 use stellarr_client::chat_ops::admin::notices::{Edit, Source, View};
 pub(in crate::chat_ops) fn personal() -> Choice {
     request(
-        "Moje wyciszenia kanałów",
+        tr!(
+            "Moje wyciszenia kanałów",
+            "My muted channels",
+            "Meine stummen Kanäle"
+        ),
         Request::Notices(Source::Personal, None),
     )
 }
 pub(super) fn defaults() -> Choice {
     request(
-        "Domyślne powiadomienia serwera",
+        tr!(
+            "Domyślne powiadomienia serwera",
+            "Server notification defaults",
+            "Standardmitteilungen des Servers"
+        ),
         Request::Notices(Source::Defaults, None),
     )
 }
 pub(super) fn show(t: &mut Tools, view: View) {
-    let mut items = vec![request("Wróć do ustawień", Request::Menu)];
+    let mut items = vec![request(
+        tr!(
+            "Wróć do ustawień",
+            "Back to settings",
+            "Zurück zu Einstellungen"
+        ),
+        Request::Menu,
+    )];
     let (title, source) = if let Some(d) = view.defaults {
         for (name, on, edit) in [
             (
-                "Wszystkie wiadomości",
+                tr!("Wszystkie wiadomości", "All messages", "Alle Nachrichten"),
                 d.all_messages,
                 Edit::AllMessages(!d.all_messages),
             ),
             (
-                "Tylko wzmianki",
+                tr!("Tylko wzmianki", "Mentions only", "Nur Erwähnungen"),
                 d.mentions_only,
                 Edit::MentionsOnly(!d.mentions_only),
             ),
             (
-                "Dźwięk dołączenia",
+                web!("shell.voiceJoinSound"),
                 d.voice_join_sound,
                 Edit::VoiceJoinSound(!d.voice_join_sound),
             ),
             (
-                "Wycisz serwer",
+                tr!("Wycisz serwer", "Mute server", "Server stummschalten"),
                 d.server_muted,
                 Edit::ServerMuted(!d.server_muted),
             ),
         ] {
             items.push(request(
-                format!("{} · {name}", if on { "Tak" } else { "Nie" }),
+                format!(
+                    "{} · {name}",
+                    if on {
+                        tr!("Tak", "Yes", "Ja")
+                    } else {
+                        tr!("Nie", "No", "Nein")
+                    }
+                ),
                 Request::Notices(Source::Defaults, Some(edit)),
             ));
         }
-        ("Domyślne powiadomienia serwera", Source::Defaults)
+        (
+            tr!(
+                "Domyślne powiadomienia serwera",
+                "Server notification defaults",
+                "Standardmitteilungen des Servers"
+            ),
+            Source::Defaults,
+        )
     } else {
-        items[0] = request("Wróć do preferencji", Request::Account);
-        ("Moje wyciszenia", Source::Personal)
+        items[0] = request(
+            tr!(
+                "Wróć do preferencji",
+                "Back to preferences",
+                "Zurück zu Einstellungen"
+            ),
+            Request::Account,
+        );
+        (
+            tr!("Moje wyciszenia", "My mutes", "Stummschaltungen"),
+            Source::Personal,
+        )
     };
     for (r, muted) in view.channels {
         items.push(request(
-            format!("{} · {}", if muted { "Przywróć" } else { "Wycisz" }, r.name),
+            format!(
+                "{} · {}",
+                if muted {
+                    tr!("Przywróć", "Unmute", "Ton an")
+                } else {
+                    tr!("Wycisz", "Mute", "Stumm")
+                },
+                r.name
+            ),
             Request::Notices(source, Some(Edit::Mute(r.id, !muted))),
         ));
     }

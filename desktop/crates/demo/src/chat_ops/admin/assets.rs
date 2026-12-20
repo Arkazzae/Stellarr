@@ -13,30 +13,71 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Asset(Box::new(step)))
 }
 pub(super) fn menu() -> Choice {
-    request("Ikona i emoji serwera", Request::Assets(Change::List))
+    request(
+        tr!(
+            "Ikona i emoji serwera",
+            "Server icon and emoji",
+            "Serversymbol und Emoji"
+        ),
+        Request::Assets(Change::List),
+    )
 }
 pub(super) fn list(t: &mut Tools, view: View) {
     let icon = view.server.icon_url;
-    let mut items = vec![request("Wróć do ustawień", Request::Menu)];
+    let mut items = vec![request(
+        tr!(
+            "Wróć do ustawień",
+            "Back to settings",
+            "Zurück zu Einstellungen"
+        ),
+        Request::Menu,
+    )];
     items.push(local(
         if icon.is_some() {
-            "Zastąp ikonę · do 4 MiB"
+            tr!(
+                "Zastąp ikonę · do 4 MiB",
+                "Replace icon · up to 4 MiB",
+                "Symbol ersetzen · bis 4 MiB"
+            )
         } else {
-            "Dodaj ikonę · do 4 MiB"
+            tr!(
+                "Dodaj ikonę · do 4 MiB",
+                "Add icon · up to 4 MiB",
+                "Symbol hinzufügen · bis 4 MiB"
+            )
         },
         Step::Browse(Image::Icon(icon.clone())),
     ));
     if let Some(url) = icon {
-        items.push(local("Usuń ikonę…", Step::Confirm(Change::RemoveIcon(url))));
+        items.push(local(
+            tr!("Usuń ikonę…", "Delete icon…", "Symbol löschen…"),
+            Step::Confirm(Change::RemoveIcon(url)),
+        ));
     }
-    items.push(local("+ Nowe emoji · do 512 KiB", Step::Name));
+    items.push(local(
+        tr!(
+            "+ Nowe emoji · do 512 KiB",
+            "+ New emoji · up to 512 KiB",
+            "+ Neues Emoji · bis 512 KiB"
+        ),
+        Step::Name,
+    ));
     for e in view.emoji {
         items.push(local(
-            format!("Usuń {}…", e.shortcode),
+            tr_fmt!("Usuń {}…", "Delete {}…", "{} löschen…", e.shortcode),
             Step::Confirm(Change::DeleteEmoji(e)),
         ));
     }
-    t.show(format!("Grafiki · {}", view.server.name), "", items)
+    t.show(
+        tr_fmt!(
+            "Grafiki · {}",
+            "Images · {}",
+            "Bilder · {}",
+            view.server.name
+        ),
+        "",
+        items,
+    )
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn choose_asset(&mut self, step: Step) {
@@ -44,31 +85,50 @@ impl ChatScene {
         match step {
             Step::ChoosePicture(..) => self.action = Some(Action::BrowseImage),
             Step::Picture(kind, expected, path) => {
-                let mut items = vec![request("Anuluj", Request::Account)];
+                let mut items = vec![request(web!("friends.cancel"), Request::Account)];
                 let (button, summary) = match &path {
                     None => (
-                        "Usuń",
-                        format!("{} · Trwale usunąć obraz z konta?", kind.label()),
+                        web!("common.remove"),
+                        tr_fmt!(
+                            "{} · Trwale usunąć obraz z konta?",
+                            "{} · Permanently delete image from account?",
+                            "{} · Bild dauerhaft aus dem Konto löschen?",
+                            kind.label()
+                        ),
                     ),
                     Some(file) => {
                         let name = file.file_name().unwrap_or_default().to_string_lossy();
                         let notice = if kind == Picture::Wallpaper {
-                            "Prywatna tapeta zostanie zapisana jako JPEG, do 2560 px."
+                            tr!(
+                                "Prywatna tapeta zostanie zapisana jako JPEG, do 2560 px.",
+                                "Private wallpaper will be saved as JPEG, up to 2560 px.",
+                                "Privater Hintergrund wird als JPEG mit bis zu 2560 px gespeichert."
+                            )
                         } else {
-                            "Publiczny obraz profilu. Plik może zawierać metadane lokalizacji."
+                            tr!(
+                                "Publiczny obraz profilu. Plik może zawierać metadane lokalizacji.",
+                                "Public profile image. File may include location metadata.",
+                                "Öffentliches Profilbild. Datei kann Standortdaten enthalten."
+                            )
                         };
-                        ("Wyślij", format!("{} · {name}. {notice}", kind.label()))
+                        (
+                            web!("profile.sendTitle"),
+                            format!("{} · {name}. {notice}", kind.label()),
+                        )
                     }
                 };
                 bots::info(&mut items, &summary, self.geometry.w);
                 items.push(request(button, Request::Picture(kind, expected, path)));
-                t.show("Obraz konta", "", items);
+                t.show(tr!("Obraz konta", "Account image", "Kontobild"), "", items);
             }
             Step::Name => t.show(
-                "Nowe emoji",
-                "Kod emoji",
+                tr!("Nowe emoji", "New emoji", "Neues Emoji"),
+                tr!("Kod emoji", "Emoji code", "Emoji-Code"),
                 vec![
-                    local("Wybierz obraz…", Step::Browse(Image::Emoji(String::new()))),
+                    local(
+                        tr!("Wybierz obraz…", "Choose image…", "Bild auswählen…"),
+                        Step::Browse(Image::Emoji(String::new())),
+                    ),
                     menu(),
                 ],
             ),
@@ -76,35 +136,59 @@ impl ChatScene {
                 if matches!(target, Image::Emoji(_))
                     && let Err(e) = assets::shortcode(&t.edit.body)
                 {
-                    t.error = e.into();
+                    t.error = language::worker_message(e).into();
                     return;
                 }
                 self.action = Some(Action::BrowseImage)
             }
             Step::Confirm(action) => {
                 let mut items = vec![menu()];
-                items[0].0 = "Anuluj".into();
+                items[0].0 = web!("friends.cancel").into();
                 let (button, detail) = match &action {
-                    Change::DeleteEmoji(e) => {
-                        ("Usuń emoji", format!("Usunąć {} z serwera?", e.shortcode))
-                    }
-                    Change::RemoveIcon(_) => ("Usuń ikonę", "Usunąć ikonę serwera?".to_owned()),
+                    Change::DeleteEmoji(e) => (
+                        tr!("Usuń emoji", "Delete emoji", "Emoji löschen"),
+                        tr_fmt!(
+                            "Usunąć {} z serwera?",
+                            "Delete {} from server?",
+                            "{} vom Server löschen?",
+                            e.shortcode
+                        ),
+                    ),
+                    Change::RemoveIcon(_) => (
+                        tr!("Usuń ikonę", "Delete icon", "Symbol löschen"),
+                        tr!(
+                            "Usunąć ikonę serwera?",
+                            "Delete server icon?",
+                            "Serversymbol löschen?"
+                        )
+                        .to_owned(),
+                    ),
                     Change::Upload(target, path) => {
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
                         let what = match target {
-                            Image::Icon(_) => "Ikona serwera".into(),
+                            Image::Icon(_) => {
+                                tr!("Ikona serwera", "Server icon", "Serversymbol").into()
+                            }
                             Image::Emoji(code) => format!("Emoji :{code}:"),
                         };
                         (
-                            "Wyślij obraz",
-                            format!("{what} · {name}. Obraz będzie widoczny dla członków serwera."),
+                            tr!("Wyślij obraz", "Upload image", "Bild hochladen"),
+                            tr_fmt!(
+                                "{what} · {name}. Obraz będzie widoczny dla członków serwera.",
+                                "{what} · {name}. Server members can see this image.",
+                                "{what} · {name}. Servermitglieder können dieses Bild sehen."
+                            ),
                         )
                     }
                     Change::List => return,
                 };
                 bots::info(&mut items, &detail, self.geometry.w);
                 items.push(request(button, Request::Assets(action)));
-                t.show("Potwierdź zmianę", "", items)
+                t.show(
+                    tr!("Potwierdź zmianę", "Confirm change", "Änderung bestätigen"),
+                    "",
+                    items,
+                )
             }
         }
     }
@@ -155,9 +239,9 @@ pub(super) fn pictures(rows: &mut Vec<Choice>, account: &Account) {
     for kind in [Picture::Avatar, Picture::Banner, Picture::Wallpaper] {
         let current = kind.url(account).map(str::to_owned);
         let label = if current.is_some() {
-            "Zastąp"
+            tr!("Zastąp", "Replace", "Ersetzen")
         } else {
-            "Dodaj"
+            tr!("Dodaj", "Add", "Hinzufügen")
         };
         rows.push(local(
             format!("{} · {label} · {} MiB", kind.label(), kind.mib()),
@@ -165,7 +249,7 @@ pub(super) fn pictures(rows: &mut Vec<Choice>, account: &Account) {
         ));
         if current.is_some() {
             rows.push(local(
-                format!("{} · Usuń…", kind.label()),
+                tr_fmt!("{} · Usuń…", "{} · Delete…", "{} · Löschen…", kind.label()),
                 Step::Picture(kind, current, None),
             ))
         }

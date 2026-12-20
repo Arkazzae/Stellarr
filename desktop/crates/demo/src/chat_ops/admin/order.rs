@@ -12,27 +12,44 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
 }
 fn group(layout: &Layout, key: &Option<String>) -> String {
     match key {
-        None => "Bez sekcji".into(),
+        None => web!("srv.audit.v.noSection").into(),
         Some(id) => layout
             .sections
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "Sekcja ukryta".into()),
+            .unwrap_or_else(|| {
+                tr!("Sekcja ukryta", "Hidden section", "Verborgener Bereich").into()
+            }),
     }
 }
 pub(crate) fn show(t: &mut Tools, step: Step, w: u32) {
     let mut items = vec![];
     match step {
         Step::List(layout) => {
-            items.push(request("Wróć do ustawień", Request::Menu));
+            items.push(request(
+                tr!(
+                    "Wróć do ustawień",
+                    "Back to settings",
+                    "Zurück zu Einstellungen"
+                ),
+                Request::Menu,
+            ));
             for (i, r) in layout.rooms.iter().enumerate() {
                 items.push(local(
                     format!("{} · {}", r.name, group(&layout, &r.section_id)),
                     Step::Room(layout.clone(), i),
                 ));
             }
-            t.show("Kolejność i sekcje", "", items)
+            t.show(
+                tr!(
+                    "Kolejność i sekcje",
+                    "Order and sections",
+                    "Reihenfolge und Bereiche"
+                ),
+                "",
+                items,
+            )
         }
         Step::Room(layout, i) => {
             let Some(r) = layout.rooms.get(i) else { return };
@@ -41,15 +58,26 @@ pub(crate) fn show(t: &mut Tools, step: Step, w: u32) {
                 index: i,
                 target,
             };
-            items.push(local("Wróć do listy", Step::List(layout.clone())));
+            items.push(local(
+                tr!("Wróć do listy", "Back to list", "Zurück zur Liste"),
+                Step::List(layout.clone()),
+            ));
             bots::info(
                 &mut items,
                 &format!("{} · {}", r.name, group(&layout, &r.section_id)),
                 w,
             );
             for (up, label, target) in [
-                (true, "Przenieś nad", Target::Up),
-                (false, "Przenieś pod", Target::Down),
+                (
+                    true,
+                    tr!("Przenieś nad", "Move above", "Darüber verschieben"),
+                    Target::Up,
+                ),
+                (
+                    false,
+                    tr!("Przenieś pod", "Move below", "Darunter verschieben"),
+                    Target::Down,
+                ),
             ] {
                 if let Some(other) = layout.neighbor(i, up) {
                     items.push(request(
@@ -63,12 +91,21 @@ pub(crate) fn show(t: &mut Tools, step: Step, w: u32) {
             {
                 if key != r.section_id {
                     items.push(local(
-                        format!("Przenieś do… · {}", group(&layout, &key)),
+                        tr_fmt!(
+                            "Przenieś do… · {}",
+                            "Move to… · {}",
+                            "Verschieben nach… · {}",
+                            group(&layout, &key)
+                        ),
                         Step::Confirm(change(Target::Section(key))),
                     ));
                 }
             }
-            t.show("Położenie kanału", "", items)
+            t.show(
+                tr!("Położenie kanału", "Channel position", "Kanalposition"),
+                "",
+                items,
+            )
         }
         Step::Confirm(change) => {
             let Target::Section(dest) = &change.target else {
@@ -78,13 +115,15 @@ pub(crate) fn show(t: &mut Tools, step: Step, w: u32) {
                 return;
             };
             items.push(local(
-                "Anuluj",
+                web!("friends.cancel"),
                 Step::Room(change.seen.clone(), change.index),
             ));
             bots::info(
                 &mut items,
-                &format!(
+                &tr_fmt!(
                     "Kanał {} · {} → {}. Zmiana sekcji może zmienić dostęp członków do kanału.",
+                    "Channel {} · {} → {}. Changing section may change who can access the channel.",
+                    "Kanal {} · {} → {}. Der Bereichswechsel kann den Zugriff auf den Kanal ändern.",
                     r.name,
                     group(&change.seen, &r.section_id),
                     group(&change.seen, dest)
@@ -92,10 +131,18 @@ pub(crate) fn show(t: &mut Tools, step: Step, w: u32) {
                 w,
             );
             items.push(request(
-                "Przenieś na koniec grupy",
+                tr!(
+                    "Przenieś na koniec grupy",
+                    "Move to end of group",
+                    "Ans Gruppenende verschieben"
+                ),
                 Request::Order(Some(change)),
             ));
-            t.show("Przenieść kanał?", "", items)
+            t.show(
+                tr!("Przenieść kanał?", "Move channel?", "Kanal verschieben?"),
+                "",
+                items,
+            )
         }
     }
 }
