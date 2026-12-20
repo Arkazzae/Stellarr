@@ -147,6 +147,7 @@ impl ChatScene {
                 .room()
                 .messages
                 .iter()
+                .chain(self.panel.visible_thread_rows())
                 .any(|r| r.body.contains(url) && !r.body.contains("||"))
     }
     pub(super) fn show_giphy_once(&mut self, url: String) {
@@ -264,6 +265,7 @@ impl ChatScene {
     // Rebuild only on a provider or privacy transition. Live edits are
     // parsed with the provider as part of the ordinary row merge.
     pub(super) fn apply_gif_cards(&mut self, index: usize) {
+        self.refresh_thread_gifs(index);
         let provider = self.gifs.active_provider();
         let room = &mut self.rooms[index];
         for (i, row) in room.messages.iter_mut().enumerate() {
@@ -347,6 +349,7 @@ impl ChatScene {
             return;
         }
         let grid = self.gifs.open().then(|| self.gif_grid());
+        let show_room = !self.panel.reading() || self.panel.docked(self.geometry.w);
         let b = &mut self.gifs;
         let ids: Vec<_> = if let (Some(grid), Some(p)) = (grid.as_ref(), &mut b.picker) {
             if p.due.is_some_and(|t| t <= now) {
@@ -364,7 +367,10 @@ impl ChatScene {
             let room = &self.rooms[self.active];
             room.timeline
                 .visible()
-                .flat_map(|i| room.messages[i].cards().iter())
+                .filter(|_| show_room)
+                .map(|i| &room.messages[i])
+                .chain(self.panel.visible_thread_rows())
+                .flat_map(|row| row.cards())
                 .filter_map(|card| card.gif.as_deref())
                 .collect()
         };
@@ -662,4 +668,32 @@ fn one_off_consent_stays_in_its_channel() {
     c.focus.focused = Some(Control::Channel(1));
     c.activate_live();
     assert!(c.gifs.once.is_none() && !c.held_giphy(page));
+}
+
+#[test]
+fn expanded_thread_resolves_only_visible_unconcealed_gifs() {
+    use stellarr_client::{Message as Wire, chat_ops::ResultView};
+    let mut c = ChatScene::connected(320, 700, "Room".into(), "Me".into(), vec!["one".into()]);
+    c.open_thread(0, "root".into(), true);
+    let Some(Action::Lookup(0, token, _)) = c.take_action() else {
+        panic!()
+    };
+    let list = [
+        ("root", "||https://orbit.example/g/star-1||"),
+        ("reply", "https://orbit.example/g/star-2"),
+    ]
+    .map(|(id, content)| Wire {
+        id: id.into(),
+        content: content.into(),
+        ..Default::default()
+    });
+    c.lookup_result(0, token, ResultView::Thread("root".into(), list.into()));
+    c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
+    c.gifs.enabled = true;
+    c.apply_gif_cards(0);
+    c.tick_gifs(0);
+    assert_eq!(c.gifs.pending.as_deref(), Some("star-2"));
+    c.invalidate_threads(Some(0), Some("reply"));
+    c.tick_gifs(16);
+    assert!(c.gifs.pending.is_none());
 }

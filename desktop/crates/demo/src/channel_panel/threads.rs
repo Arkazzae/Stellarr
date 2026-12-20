@@ -3,11 +3,13 @@
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
 mod reader;
+mod transcript;
 use super::*;
 use Control::*;
 use reader::{body, column};
 use std::collections::HashMap;
 use stellarr_client::{Client, Command};
+pub(crate) use transcript::Target as RowTarget;
 
 type Target = (usize, String);
 
@@ -25,6 +27,8 @@ pub(crate) struct Threads {
 
 pub(super) struct Reader {
     target: Target,
+    down: Option<(usize, RowTarget)>,
+    selected: Option<usize>,
     expanded: bool,
     format: bool,
     confirming: bool,
@@ -41,7 +45,7 @@ impl ChannelPanel {
             .filter(|r| !r.rows.is_empty())
             .map(|r| r.target.clone())
     }
-    pub(super) fn docked(&self, w: u32) -> bool {
+    pub(crate) fn docked(&self, w: u32) -> bool {
         self.open && w >= 1280 && self.reader.as_ref().is_none_or(|t| !t.expanded)
     }
 }
@@ -213,6 +217,8 @@ impl ChatScene {
         self.panel.focused = true;
         self.panel.tab = 4;
         self.panel.reader = Some(Reader {
+            down: None,
+            selected: None,
             target: (i, id.clone()),
             expanded,
             format: false,
@@ -274,6 +280,7 @@ impl ChatScene {
             reader.dirty = true;
             if let Some(id) = removed {
                 self.panel.busy = false;
+                reader.down = None;
                 if let Some(at) = reader
                     .rows
                     .iter()
@@ -285,6 +292,10 @@ impl ChatScene {
                         <= body(self.panel_rect()).height as i64;
                     let reader = self.panel.reader.as_mut().unwrap();
                     reader.rows.remove(at);
+                    reader.selected = reader
+                        .selected
+                        .and_then(|n| (n != at).then_some(n - usize::from(n > at)));
+                    self.retain_gallery();
                     self.reflow_thread();
                     if !following {
                         let timeline = &mut self.panel.reader.as_mut().unwrap().timeline;
@@ -337,6 +348,8 @@ impl ChatScene {
             .next()
             .filter(|_| r.timeline.row_y(r.rows.len()) > body.height as i64)
             .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
+        let selection = r.selected.take().map(|n| r.rows[n].id(n));
+        r.down = None;
         let previous = std::mem::take(&mut r.rows);
         match result {
             ResultView::Thread(id, rows) if id == r.target.1 => {
@@ -349,22 +362,13 @@ impl ChatScene {
                     .into_iter()
                     .map(|m| {
                         let m = Arc::new(m);
-                        let content = if m.content.is_empty() {
-                            m.poll
-                                .as_ref()
-                                .map(|p| p.question.as_str())
-                                .or_else(|| m.attachments.first().map(|a| a.name.as_str()))
-                                .unwrap_or(web!("dm.attachment"))
-                        } else {
-                            &m.content
-                        };
                         Row::channel(
                             Message {
                                 raw: Some(&m),
                                 id: &m.id,
                                 name: &m.author.display_name,
                                 created_at: &m.created_at,
-                                content,
+                                content: &m.content,
                                 edited: m.edited_at.is_some(),
                                 own: m.author.id == self.shell.me_id,
                                 author_id: &m.author.id,
@@ -372,7 +376,7 @@ impl ChatScene {
                                 likes: 0,
                                 liked: false,
                             },
-                            None,
+                            self.gifs.active_provider(),
                             &self.images.emoji,
                         )
                     })
@@ -396,7 +400,13 @@ impl ChatScene {
                 ))
             }
         }
+        r.selected = selection.and_then(|id| {
+            r.rows
+                .iter()
+                .position(|row| row.wire().is_some_and(|m| m.id == id))
+        });
         r.timeline = Timeline::new(&[], 0);
+        self.retain_gallery();
         self.reflow_thread();
         let r = self.panel.reader.as_mut().unwrap();
         if let Some((id, y)) = anchor
@@ -408,10 +418,28 @@ impl ChatScene {
             r.timeline.scroll_by(r.timeline.row_y(i) - y)
         }
     }
+    pub(crate) fn refresh_thread_gifs(&mut self, index: usize) {
+        if let Some(t) = &mut self.panel.reader
+            && t.target.0 == index
+        {
+            for row in &mut t.rows {
+                if row.body.contains("https://") && !row.body.contains("||") {
+                    row.rich = inline::Rich::channel(
+                        &row.body,
+                        row.wire().map(AsRef::as_ref),
+                        self.gifs.active_provider(),
+                        &self.images.emoji,
+                    )
+                }
+            }
+            t.down = None;
+            self.reflow_thread()
+        }
+    }
     pub(crate) fn refresh_thread_emoji(&mut self) {
         if let Some(reader) = &mut self.panel.reader {
             for row in &mut reader.rows {
-                row.refresh_emoji(None, &self.images.emoji);
+                row.refresh_emoji(self.gifs.active_provider(), &self.images.emoji);
             }
             self.reflow_thread();
         }
@@ -425,7 +453,7 @@ impl ChatScene {
         let heights: Vec<_> = r
             .rows
             .iter()
-            .map(|row| row.day_inset() + 50 + row.body_height(column(b), self.appearance.style))
+            .map(|row| row.thread_height(b, self.appearance.style))
             .collect();
         if r.timeline.len() == heights.len() {
             r.timeline.reflow(&heights, b.height)

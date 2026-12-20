@@ -5,6 +5,7 @@ mod admin;
 mod agenda;
 mod attachments;
 mod board;
+pub(crate) mod cards;
 mod form;
 mod integration;
 mod live;
@@ -35,19 +36,8 @@ impl Row {
                     .any(|r| r.emoji != stellarr_client::HEART),
             ))
             + self.preview_height(column)
-            + m.attachments
-                .iter()
-                .map(|a| {
-                    if a.content_type.starts_with("image/") {
-                        84
-                    } else {
-                        28
-                    }
-                })
-                .sum::<u32>()
-            + m.poll
-                .as_ref()
-                .map_or(0, |p| 34 + 28 * p.answers.len() as u32)
+            + m.attachments.iter().map(cards::file_height).sum::<u32>()
+            + m.poll.as_ref().map_or(0, cards::poll_height)
     }
 }
 fn reactions() -> [(&'static str, &'static str); 9] {
@@ -75,6 +65,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    ConfirmEnd(String),
     Giphy(bool),
     ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
@@ -155,6 +146,7 @@ pub(super) struct Tools {
     files: Vec<PathBuf>,
     upload_target: Option<usize>,
     thread: Option<(usize, String)>,
+    thread_row: Option<(usize, Arc<Wire>)>,
     submitted: Option<String>,
     form: form::Form,
     title: String,
@@ -187,6 +179,7 @@ impl Tools {
         };
         *self = Self {
             thread,
+            thread_row: self.thread_row.take(),
             title,
             hint: hint.into(),
             choices,
@@ -226,9 +219,9 @@ impl Tools {
                 ))
             }
             if m.author.id == me {
-                items.push(run(
-                    tr!("Zakończ ankietę", "End poll", "Umfrage beenden"),
-                    Op::End(id.clone()),
+                items.push((
+                    tr!("Zakończ ankietę", "End poll", "Umfrage beenden").into(),
+                    Pick::ConfirmEnd(id.clone()),
                 ))
             }
         }
@@ -427,11 +420,60 @@ impl ChatScene {
         );
         self.choose(0);
     }
+    pub(crate) fn thread_link(&mut self, m: Arc<Wire>, url: String) {
+        self.confirm_link(url);
+        self.tools.thread_row = Some((self.active, m))
+    }
+    pub(crate) fn row_detail(
+        &mut self,
+        m: Arc<Wire>,
+        target: channel_panel::RowTarget,
+        thread: bool,
+    ) {
+        use channel_panel::RowTarget::*;
+        self.tools.detail(m.clone(), &self.shell.me_id);
+        if thread {
+            self.tools.thread_row = Some((self.active, m.clone()));
+        }
+        self.tools.choices.retain(|(_, pick)| match pick {
+            Pick::Run(Op::Thread(_)) => !thread,
+            Pick::Run(Op::Pin(..)) => self.suggestions.allowed("manageMessages"),
+            Pick::Palette(_) | Pick::Run(Op::React(_, _, true)) => {
+                self.suggestions.allowed("addReactions")
+            }
+            Pick::Run(Op::Listen(..)) => self.voice.as_ref().is_some_and(|v| v.current.is_none()),
+            _ => true,
+        });
+        let mut votes = 0;
+        let index = self.tools.choices.iter().position(|(_, pick)| {
+            if matches!(target, CardAction(cards::Hit::End)) && matches!(pick, Pick::ConfirmEnd(_))
+            {
+                return true;
+            }
+            let Pick::Run(op) = pick else { return false };
+            match (&target, op) {
+                (CardAction(cards::Hit::Vote(n)), Op::Vote(..)) => {
+                    votes += 1;
+                    votes == n + 1
+                }
+                (Reaction(n), Op::React(_, emoji, _)) => emoji == &m.reactions[*n].emoji,
+                (CardAction(cards::Hit::Listen(n)), Op::Listen(_, file))
+                | (CardAction(cards::Hit::Download(n)), Op::Download(_, file)) => {
+                    file == &m.attachments[*n].id
+                }
+                _ => false,
+            }
+        });
+        if let Some(i) = index {
+            self.tools.selected = i;
+            self.choose(i);
+        }
+    }
     // Keep an explicit destination through each dialog transition, including
     // file selection, recorder review and scheduling. RetryUpload already owns
     // an immutable scope, root, uploaded IDs, caption and nonce.
     pub(crate) fn close_thread_tools(&mut self) {
-        if self.tools.thread.is_some() {
+        if self.tools.thread.is_some() || self.tools.thread_row.is_some() {
             self.tools = Tools::default()
         }
     }
@@ -747,6 +789,9 @@ impl ChatScene {
             ResultView::Memo(clip) => self.receive_memo(clip),
             ResultView::Error(e) => self.tools.error = language::worker_message(e).into(),
             ResultView::Done => {
+                if let Some((_, m)) = self.tools.thread_row.clone() {
+                    self.thread_metadata(i, &m.id)
+                }
                 self.tools = Tools::default();
                 self.notice("");
             }
@@ -855,9 +900,46 @@ impl ChatScene {
             .into();
             return;
         }
+        if let Some((channel, m)) = &self.tools.thread_row
+            && !matches!(pick, Pick::Close)
+        {
+            let allowed = match &pick {
+                Pick::Run(Op::Pin(..)) => self.suggestions.allowed("manageMessages"),
+                Pick::Run(Op::React(_, _, true)) | Pick::Custom(_) | Pick::Palette(_) => {
+                    self.suggestions.allowed("addReactions")
+                }
+                Pick::Run(Op::Listen(..)) => {
+                    self.voice.as_ref().is_some_and(|v| v.current.is_none())
+                }
+                _ => true,
+            };
+            if !allowed || *channel != self.active || !self.panel.thread_contains(m) {
+                self.tools = Tools::default();
+                self.notice(tr!(
+                    "Wiadomość niedostępna.",
+                    "Message unavailable.",
+                    "Nachricht nicht verfügbar."
+                ));
+                return;
+            }
+        }
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::ConfirmEnd(id) => {
+                self.tools.show(
+                    tr!("Zakończyć ankietę?", "End poll?", "Umfrage beenden?"),
+                    "",
+                    vec![
+                        (web!("friends.cancel").into(), Pick::Close),
+                        run(
+                            tr!("Zakończ ankietę", "End poll", "Umfrage beenden"),
+                            Op::End(id),
+                        ),
+                    ],
+                );
+                return;
+            }
             Pick::ThreadCode(Some(n)) => {
                 self.tools = Tools::default();
                 self.thread_code(n);
@@ -1522,9 +1604,10 @@ impl ChatScene {
                     s.rounded(Rect::new(x, y, w, 36), 8, ROOM);
                     s.border(Rect::new(x, y, w, 36), 8, 1, LINE);
                 }
+                let offset=if let Pick::Run(Op::React(_,code,_))=pick && images::draw_emoji(s,&self.images.emoji,code,Rect::new(x+8,y+6,24,24)){38}else{10};
                 draw(
                     s,
-                    x + 10,
+                    x + offset,
                     y + 9,
                     name,
                     15,
@@ -1555,133 +1638,119 @@ impl ChatScene {
             );
         });
     }
-    pub(super) fn draw_extra(&self, s: &mut Surface, i: usize, x: i32, mut y: i32) {
-        let Some(m) = self.room().messages[i].wire() else {
-            return;
-        };
-        let w = self.geometry.column().min(480);
-        s.with_clip(
-            Rect::new(x, y, w, self.room().messages[i].extra_height(w)),
-            |s| {
-                if m.pinned_at.is_some() {
-                    draw(
-                        s,
-                        x,
-                        y,
-                        tr!(
-                            "Przypięta wiadomość",
-                            "Pinned message",
-                            "Angeheftete Nachricht"
-                        ),
-                        13,
-                        LILAC,
-                    );
-                    y += 24;
-                }
-                if let Some(p) = &m.poll {
-                    draw(
-                        s,
-                        x,
-                        y,
-                        &format!(
-                            "{}   ·   {}{}",
-                            p.question,
-                            language::counted(
-                                p.voters,
-                                ["głosujący", "głosujących", "głosujących"],
-                                ["voter", "voters"],
-                                ["Stimme", "Stimmen"]
-                            ),
-                            if p.ended_at.is_some() {
-                                tr!("   ·   koniec", "   ·   ended", "   ·   beendet")
-                            } else {
-                                ""
-                            }
-                        ),
-                        15,
-                        INK,
-                    );
-                    y += 30;
-                    for a in &p.answers {
-                        let mine = p.mine.as_ref().is_some_and(|v| v.contains(&a.id));
-                        s.rounded(Rect::new(x, y, w, 24), 6, PANEL);
-                        let fraction = (w as u64 * a.votes.min(p.voters) as u64
-                            / p.voters.max(1) as u64) as u32;
-                        if fraction > 0 {
-                            s.rounded(
-                                Rect::new(x, y, fraction, 24),
-                                6,
-                                if mine { BRAND } else { LINE },
-                            )
-                        }
-                        draw(
-                            s,
-                            x + 8,
-                            y + 3,
-                            &format!(
-                                "{}{}   ·   {}",
-                                if mine {
-                                    tr!("Twój głos   ", "Your vote   ", "Deine Stimme   ")
-                                } else {
-                                    ""
-                                },
-                                a.votes,
-                                a.text
-                            ),
-                            14,
-                            INK,
-                        );
-                        y += 28;
-                    }
-                    y += 4;
-                }
-                y += self.draw_previews(s, i, x, y, w) as i32;
-                for f in &m.attachments {
-                    let image = f.content_type.starts_with("image/");
-                    if image {
-                        let url = f
-                            .preview_url
-                            .clone()
-                            .unwrap_or_else(|| format!("/assets/{}", f.id));
-                        self.draw_image(s, &url, Rect::new(x, y, 76, 76), false);
-                    }
-                    draw(
-                        s,
-                        x + if image { 86 } else { 0 },
-                        y + 4,
-                        &format!(
-                            "{}   ·   {} KB",
-                            if f.is_voice_message {
-                                tr!(
-                                    "▶ Wiadomość głosowa",
-                                    "▶ Voice message",
-                                    "▶ Sprachnachricht"
-                                )
-                            } else {
-                                &f.name
-                            },
-                            f.size.div_ceil(1024)
-                        ),
-                        14,
-                        LILAC,
-                    );
-                    y += if image { 84 } else { 28 };
-                }
-                let mut dx = x;
-                for r in m
-                    .reactions
-                    .iter()
-                    .filter(|r| r.emoji != stellarr_client::HEART)
+    pub(super) fn thread_reactions<'a>(
+        &'a self,
+        m: &'a Wire,
+        area: Rect,
+    ) -> impl Iterator<Item = (usize, Rect)> + 'a {
+        let mut x = area.x;
+        m.reactions
+            .iter()
+            .enumerate()
+            .map(move |(n, r)| {
+                let glyph = if r.emoji == stellarr_client::HEART
+                    || self.images.emoji.contains_key(r.emoji.trim_matches(':'))
                 {
-                    let label = format!("{} {}", reaction(&r.emoji), r.count);
-                    draw(s, dx, y, &label, 13, if r.mine { LILAC } else { BODY });
-                    dx += width(&label, 13) as i32 + 18;
-                    if dx >= x + w as i32 {
-                        break;
+                    18
+                } else {
+                    width(&r.emoji, 16)
+                };
+                let w = glyph + 18 + width(&r.count.to_string(), 13);
+                let rect = Rect::new(x, area.y, w, 22);
+                x += w as i32 + 6;
+                (n, rect)
+            })
+            .take_while(move |(_, r)| r.x < area.x + area.width as i32)
+    }
+    pub(super) fn draw_extra(&self, s: &mut Surface, i: usize, x: i32, y: i32) {
+        let row = &self.room().messages[i];
+        let w = self.geometry.column().min(480);
+        self.draw_row_extra(s, row, Some(i), Rect::new(x, y, w, row.extra_height(w)))
+    }
+    pub(super) fn draw_row_extra(
+        &self,
+        s: &mut Surface,
+        row: &Row,
+        channel_index: Option<usize>,
+        area: Rect,
+    ) {
+        let Some(m) = row.wire() else { return };
+        let Rect {
+            x, mut y, width: w, ..
+        } = area;
+        s.with_clip(area, |s| {
+            if m.pinned_at.is_some() {
+                draw(
+                    s,
+                    x,
+                    y,
+                    tr!(
+                        "Przypięta wiadomość",
+                        "Pinned message",
+                        "Angeheftete Nachricht"
+                    ),
+                    13,
+                    LILAC,
+                );
+                y += 24;
+            }
+            if let Some(p) = &m.poll {
+                cards::poll(s, p, row.own(), x, y, w);
+                y += cards::poll_height(p) as i32;
+            }
+            y += self.draw_previews(s, row, channel_index, Rect { y, ..area }) as i32;
+            for f in &m.attachments {
+                self.file_card(s, f, x, y, w);
+                y += cards::file_height(f) as i32;
+            }
+            if channel_index.is_none() {
+                for (n, rect) in self.thread_reactions(m, Rect { y, ..area }) {
+                    let r = &m.reactions[n];
+                    s.rounded(rect, 7, if r.mine { SOFT } else { OVER });
+                    let glyph = Rect::new(rect.x + 6, y + 2, 18, 18);
+                    if !images::draw_emoji(s, &self.images.emoji, &r.emoji, glyph) {
+                        if r.emoji == stellarr_client::HEART {
+                            stellarr_ui::icons::draw(s, "heart", glyph.x, glyph.y, 18, RED);
+                        } else {
+                            draw(s, glyph.x, y + 1, &r.emoji, 16, BODY);
+                        }
                     }
+                    let count = r.count.to_string();
+                    draw(
+                        s,
+                        rect.x + rect.width as i32 - width(&count, 13) as i32 - 6,
+                        y + 2,
+                        &count,
+                        13,
+                        if r.mine { LILAC } else { BODY },
+                    );
                 }
-            },
-        )
+                return;
+            }
+            let mut dx = x;
+            for r in m
+                .reactions
+                .iter()
+                .filter(|r| r.emoji != stellarr_client::HEART)
+            {
+                let label = if images::draw_emoji(
+                    s,
+                    &self.images.emoji,
+                    &r.emoji,
+                    Rect::new(dx, y, 18, 18),
+                ) {
+                    dx += 22;
+                    r.count.to_string()
+                } else {
+                    format!("{} {}", r.emoji, r.count)
+                };
+                draw(s, dx, y, &label, 13, if r.mine { LILAC } else { BODY });
+                dx += width(&label, 13) as i32 + 18;
+                if dx >= x + w as i32 {
+                    break;
+                }
+            }
+        })
     }
 }
 

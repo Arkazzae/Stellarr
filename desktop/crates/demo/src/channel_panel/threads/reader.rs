@@ -41,6 +41,13 @@ impl ChatScene {
         true
     }
     pub(in crate::channel_panel) fn thread_event(&mut self, e: &Event, r: Rect) -> bool {
+        let row_hit = if matches!(e, Event::Down | Event::Up) {
+            self.panel
+                .pointer
+                .and_then(|(x, y)| self.transcript_hit(body(r), x, y))
+        } else {
+            None
+        };
         let p = &mut self.panel;
         if let Event::Move(x, y) = e {
             p.pointer = Some((*x, *y))
@@ -90,6 +97,7 @@ impl ChatScene {
         };
         match e {
             Event::Leave | Event::Blur => {
+                current.down = None;
                 p.pointer = None;
                 p.pressed = None;
                 self.preedit.clear();
@@ -103,6 +111,8 @@ impl ChatScene {
                 self.focus = Focus::default();
                 p.focused = true;
                 p.pressed = hit;
+                current.selected = None;
+                current.down = if hit.is_none() { row_hit } else { None };
                 if field(r).contains(x, y) {
                     self.threads
                         .drafts
@@ -112,11 +122,18 @@ impl ChatScene {
                 }
             }
             Event::Down => {
+                current.down = None;
                 p.focused = false;
                 self.preedit.clear();
                 return false;
             }
-            Event::Up if p.pressed.is_some() || inside => {
+            Event::Up if p.pressed.is_some() || current.down.is_some() || inside => {
+                if let Some(down) = current.down.take() {
+                    if hit.is_none() && row_hit.as_ref() == Some(&down) {
+                        self.activate_thread_row(down.0, down.1, body(r))
+                    }
+                    return true;
+                }
                 if p.pressed.take() == hit {
                     match hit {
                         Some(Hit::Close) => self.close_channel_panel(),
@@ -158,11 +175,40 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) if inside => current.timeline.scroll_by(*d),
+            Event::Key(Key::Escape) if current.selected.take().is_some() => {}
             Event::Key(Key::Escape) if current.format => current.format = false,
             Event::Key(Key::Escape) => self.close_channel_panel(),
             Event::Move(..) | Event::Up | Event::Scroll(_) => return false,
             _ if !p.focused => return false,
             Event::Key(_) if !self.preedit.is_empty() => return false,
+            Event::Key(Key::Up | Key::Down)
+                if !current.rows.is_empty()
+                    && (current.selected.is_some()
+                        || matches!(e, Event::Key(Key::Up))
+                            && self
+                                .threads
+                                .drafts
+                                .get(key)
+                                .is_none_or(|d| d.body.is_empty())) =>
+            {
+                let n = match current.selected {
+                    None => current.timeline.visible().end.saturating_sub(1),
+                    Some(i) if matches!(e, Event::Key(Key::Up)) => i.saturating_sub(1),
+                    Some(i) => i + 1,
+                };
+                current.selected = (n < current.rows.len()).then_some(n);
+                if n < current.rows.len() {
+                    let top = current.timeline.row_y(n);
+                    let bottom = current.timeline.row_y(n + 1) - body(r).height as i64;
+                    current
+                        .timeline
+                        .scroll_by(if top < 0 { top } else { bottom.max(0).min(top) });
+                }
+            }
+            Event::Key(Key::Enter) if current.selected.is_some() => {
+                let n = current.selected.unwrap();
+                self.activate_thread_row(n, RowTarget::Menu, body(r))
+            }
             Event::Key(Key::PageDown) => current.timeline.scroll_by(body(r).height as i64),
             Event::Key(Key::PageUp) => current.timeline.scroll_by(-(body(r).height as i64)),
             Event::Tab { .. } if self.geometry.w >= 1280 => {
@@ -170,7 +216,10 @@ impl ChatScene {
                 self.relayout()
             }
             Event::Key(Key::Enter | Key::Submit) => self.send_thread(),
-            Event::Preedit(text) => self.preedit.clone_from(text),
+            Event::Preedit(text) => {
+                current.selected = None;
+                self.preedit.clone_from(text)
+            }
             _ => {
                 let d = self.threads.drafts.entry(key.clone()).or_default();
                 match e {
@@ -182,6 +231,7 @@ impl ChatScene {
                         }
                     }
                     Event::Text(text) => {
+                        current.selected = None;
                         self.preedit.clear();
                         let value = text
                             .replace("\r\n", "\n")
@@ -265,10 +315,9 @@ impl ChatScene {
                 )
             }
             s.with_clip(b, |s| {
-                let inset = (b.height as i64 - t.timeline.row_y(t.rows.len())).max(0) as i32;
                 for n in t.timeline.visible() {
                     let row = &t.rows[n];
-                    let at = b.y + inset + t.timeline.row_y(n) as i32;
+                    let at = t.at(b, n);
                     view::day_divider(s, row, b, at, 16);
                     let top = at + row.day_inset() as i32 + 10;
                     let id = &row.remote.as_ref().unwrap().author_id;
@@ -292,12 +341,21 @@ impl ChatScene {
                         s,
                         left + span as i32 + 8,
                         top + 3,
-                        end - 12,
+                        end - 44,
                         row.stamp(),
                         12,
                         DIM,
                     );
-                    row.paint_body(s, left, top + 23, column(b), self.appearance.style);
+                    if t.selected == Some(n) {
+                        s.border(Rect::new(end - 40, top - 5, 32, 32), 7, 2, LILAC)
+                    }
+                    icon(s, "dots", end - 33, top + 2, 18, DIM);
+                    let baseline =
+                        row.paint_body(s, left, top + 23, column(b), self.appearance.style);
+                    if row.edited {
+                        draw(s, left, baseline, web!("message.edited"), 12, DIM)
+                    }
+                    self.draw_row_extra(s, row, None, t.extra(b, n));
                 }
             });
             if t.format {

@@ -27,6 +27,7 @@ pub(crate) struct Gallery {
     note: &'static str,
     saving: bool,
     channel: bool,
+    pub(crate) thread: Option<std::sync::Arc<stellarr_client::Message>>,
     gif: Option<String>,
 }
 impl Gallery {
@@ -274,7 +275,7 @@ impl ChatScene {
             + 24 * i32::from(m.pinned_at.is_some())
             + m.poll
                 .as_ref()
-                .map_or(0, |p| 34 + 28 * p.answers.len() as i32);
+                .map_or(0, |p| chat_ops::cards::poll_height(p) as i32);
         for f in &m.attachments {
             if f.content_type.starts_with("image/") {
                 if Rect::new(left + 52, at, self.geometry.column().min(480), 76).contains(x, y) {
@@ -296,13 +297,19 @@ impl ChatScene {
                 }
                 at += 84;
             } else {
-                at += 28
+                at += chat_ops::cards::file_height(f) as i32
             }
         }
         false
     }
     /// Drop images which disappeared on deletion, eviction or a visibility reset.
     pub(crate) fn retain_gallery(&mut self) {
+        if let Some(message) = self.images.gallery.as_ref().and_then(|g| g.thread.as_ref()) {
+            if !self.panel.thread_contains(message) {
+                self.images.gallery = None
+            }
+            return;
+        }
         if let Some(page) = self.images.gallery.as_ref().and_then(|g| g.gif.as_ref()) {
             if !self
                 .room()

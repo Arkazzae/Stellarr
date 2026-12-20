@@ -20,8 +20,8 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-pub use stellarr_cache::Embed;
-use stellarr_cache::{Attachment, Cache, Poll, Quote};
+pub use stellarr_cache::{Answer, Attachment, Embed, Poll, Reaction};
+use stellarr_cache::{Cache, Quote};
 
 /// Canonical destination for a user-confirmed external browser action.
 /// The authenticated client never issues requests to message URLs.

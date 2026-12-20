@@ -8,7 +8,7 @@ use stellarr_client::{
     chat_ops::{Op, ResultView},
 };
 use stellarr_ui::icons::draw as icon;
-pub(super) use threads::Threads;
+pub(super) use threads::{RowTarget, Threads};
 use view::label;
 
 fn tabs() -> [(&'static str, &'static str); 5] {
@@ -304,6 +304,14 @@ impl ChatScene {
         if self.panel.reader.is_some() {
             self.threads.keep_drafts();
             self.close_thread_tools();
+            if self
+                .images
+                .gallery
+                .as_ref()
+                .is_some_and(|g| g.thread.is_some())
+            {
+                self.images.gallery = None;
+            }
             self.gifs.close();
             self.emoji = Default::default();
             self.preedit.clear()

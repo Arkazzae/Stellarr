@@ -129,9 +129,9 @@ impl Card {
         self.layout.set(Some(l));
         l
     }
-    fn paint(&self, c: &ChatScene, s: &mut Surface, key: Control, r: Rect) {
+    fn paint(&self, c: &ChatScene, s: &mut Surface, key: Option<Control>, r: Rect) {
         let l = self.layout(r.width);
-        let active = c.focus.hovered == Some(key) || c.focus.focused == Some(key);
+        let active = key.is_some() && (c.focus.hovered == key || c.focus.focused == key);
         s.rounded(r, 10, if active { OVER } else { PANEL });
         let art = if l.stage > 0 {
             Rect::new(r.x + 1, r.y + 1, r.width.saturating_sub(2), l.stage)
@@ -204,7 +204,7 @@ impl ChatScene {
                 + 24 * i32::from(m.pinned_at.is_some())
                 + m.poll
                     .as_ref()
-                    .map_or(0, |p| 34 + 28 * p.answers.len() as i32)
+                    .map_or(0, |p| chat_ops::cards::poll_height(p) as i32)
         };
         row.cards().iter().enumerate().map(move |(n, c)| {
             let l = c.layout(w);
@@ -213,17 +213,32 @@ impl ChatScene {
             (Control::Preview(i, n), r)
         })
     }
-    pub(super) fn draw_previews(&self, s: &mut Surface, i: usize, x: i32, y: i32, w: u32) -> u32 {
+    pub(super) fn draw_previews(
+        &self,
+        s: &mut Surface,
+        row: &Row,
+        channel_index: Option<usize>,
+        area: Rect,
+    ) -> u32 {
         let mut dy = 0;
-        for (n, card) in self.room().messages[i].cards().iter().enumerate() {
-            let l = card.layout(w);
-            let r = Rect::new(x, y + dy as i32 + 6, l.width, l.height);
-            if r.intersection(self.geometry.viewport).is_some() {
-                card.paint(self, s, Control::Preview(i, n), r)
+        for (n, (card, r)) in row.card_rects(area).enumerate() {
+            if channel_index.is_none() || r.intersection(self.geometry.viewport).is_some() {
+                card.paint(self, s, channel_index.map(|i| Control::Preview(i, n)), r)
             }
-            dy += l.height + 6;
+            dy += r.height + 6;
         }
         dy
+    }
+}
+impl Row {
+    pub(super) fn card_rects(&self, area: Rect) -> impl Iterator<Item = (&Card, Rect)> {
+        let mut y = area.y;
+        self.cards().iter().map(move |card| {
+            let l = card.layout(area.width);
+            let r = Rect::new(area.x, y + 6, l.width, l.height);
+            y += l.height as i32 + 6;
+            (card, r)
+        })
     }
 }
 

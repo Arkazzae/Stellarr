@@ -1119,6 +1119,7 @@ impl ChatScene {
             RowAt(i) => {
                 if !self.author_card(i)
                     && !self.activate_text(i)
+                    && !self.activate_channel_card(i)
                     && !self.play_row_memo(i)
                     && !self.channel_gallery(i)
                 {
