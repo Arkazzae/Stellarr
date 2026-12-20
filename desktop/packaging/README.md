@@ -36,6 +36,8 @@ Run the commands below from `desktop/` with stable Rust on an x86-64 host for th
 
 ### Linux
 
+The release targets glibc 2.35 or later. CI builds the AppImage on Ubuntu 22.04 and checks the executable with `readelf --version-info` before packaging. The build fails if any required glibc symbol version exceeds 2.35.
+
 Install Bash, curl, file, shasum and squashfs-tools. The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and checks its SHA-256. To package offline, set `APPIMAGE_RUNTIME` to an absolute path to the same runtime.
 
 ```sh
