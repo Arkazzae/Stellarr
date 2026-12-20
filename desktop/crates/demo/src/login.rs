@@ -1,5 +1,5 @@
 use super::*;
-use stellarr_client::{Enroll, Enrollment};
+use stellarr_client::{Access, Enroll, Enrollment, Recovery, social::Secret};
 use stellarr_ui::icons;
 
 pub enum LoginAction {
@@ -9,11 +9,8 @@ pub enum LoginAction {
     Cancel,
     Verify(usize, String),
     SendEmail(usize),
-    Open {
-        origin: String,
-        path: &'static str,
-    },
     Connect {
+        access: Access,
         origin: String,
         username: String,
         password: String,
@@ -117,7 +114,53 @@ impl Form {
     }
 }
 
+#[derive(Default)]
+enum Route {
+    #[default]
+    Login,
+    Details {
+        origin: String,
+        founder: bool,
+    },
+    Register {
+        email: String,
+        display_name: String,
+        code: Secret,
+        founder: bool,
+    },
+    Forgot,
+    Reset,
+}
+impl Route {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Login => "Zaloguj się",
+            Self::Details { .. } | Self::Register { .. } => "Załóż konto",
+            Self::Forgot => "Odzyskaj konto",
+            Self::Reset => "Zmień hasło",
+        }
+    }
+    fn labels(&self) -> [&'static str; 3] {
+        match self {
+            Self::Login => ["Adres instancji", "Login lub e-mail", "Hasło"],
+            Self::Details { founder, .. } => [
+                "E-mail",
+                "Wyświetlana nazwa",
+                if *founder {
+                    "Kod konfiguracji"
+                } else {
+                    "Kod lub link zaproszenia"
+                },
+            ],
+            Self::Register { .. } => ["Adres instancji", "Nazwa użytkownika", "Hasło"],
+            Self::Forgot => ["Adres instancji", "E-mail", ""],
+            Self::Reset => ["Adres instancji", "Link lub token z poczty", "Nowe hasło"],
+        }
+    }
+}
+
 pub struct Login {
+    route: Route,
     fields: [Draft; 3],
     form: Form,
     focus: Focus<usize>,
@@ -139,6 +182,7 @@ impl Login {
         fields[0].body = origin;
         Self {
             fields,
+            route: Route::Login,
             form: Form::new(w, h),
             focus: Focus {
                 focused,
@@ -159,6 +203,36 @@ impl Login {
         self.form = Form::new(w, h);
         self.focus.pressed = None;
         self.focus.hovered = None;
+    }
+    fn page(&mut self, route: Route, origin: String) {
+        self.fields = Default::default();
+        self.fields[0].caret = origin.len();
+        self.fields[0].body = origin;
+        self.focus = Focus {
+            focused: Some(usize::from(!self.fields[0].body.is_empty())),
+            ..Default::default()
+        };
+        self.route = route;
+        self.shown = false;
+        self.message.clear();
+        self.busy = false;
+    }
+    fn back(&mut self) {
+        let origin = match &self.route {
+            Route::Details { origin, .. } => origin.clone(),
+            _ => self.fields[0].body.clone(),
+        };
+        self.page(Route::Login, origin);
+    }
+    pub fn recovery(&mut self, result: Recovery) {
+        self.back();
+        match result {
+            Recovery::Requested => {
+                self.route = Route::Reset;
+                self.message = "Jeśli konto istnieje, sprawdź pocztę.".into()
+            }
+            Recovery::Reset => self.message = "Hasło zmienione. Zaloguj się.".into(),
+        }
     }
     pub fn enrollment(&mut self, state: Enrollment) {
         self.fields[2] = Draft::default();
@@ -211,6 +285,15 @@ impl Login {
             return i == BROWSER;
         }
         if self.methods.is_empty() {
+            if !matches!(self.route, Route::Login) {
+                return match i {
+                    0 => !matches!(self.route, Route::Register { .. } | Route::Reset),
+                    1 | SUBMIT | BROWSER => true,
+                    2 | TOGGLE => !matches!(self.route, Route::Forgot),
+                    REGISTER => matches!(self.route, Route::Details { .. } | Route::Forgot),
+                    _ => false,
+                };
+            }
             return true;
         }
         match i {
@@ -229,14 +312,15 @@ impl Login {
     }
     fn display(&self, i: usize) -> (String, i32, i32) {
         let f = &self.fields[i];
-        let (value, at) = if i == 2 && !self.shown {
-            (
-                "•".repeat(f.body.chars().count()),
-                f.body[..f.caret].chars().count() * '•'.len_utf8(),
-            )
-        } else {
-            (f.body.clone(), f.caret)
-        };
+        let (value, at) =
+            if (i == 2 && !self.shown) || (i == 1 && matches!(self.route, Route::Reset)) {
+                (
+                    "•".repeat(f.body.chars().count()),
+                    f.body[..f.caret].chars().count() * '•'.len_utf8(),
+                )
+            } else {
+                (f.body.clone(), f.caret)
+            };
         let caret = width(&value[..at], 15) as i32;
         let inner = self.form.inner(i);
         let x = inner.x - (caret + 2 - inner.width as i32).max(0);
@@ -253,7 +337,7 @@ impl Login {
         let (text, x, _) = self.display(i);
         let at = caret_at(&text, 15, self.pointer.saturating_sub(x).max(0) as u32);
         let f = &mut self.fields[i];
-        f.caret = if i == 2 && !self.shown {
+        f.caret = if (i == 2 && !self.shown) || (i == 1 && matches!(self.route, Route::Reset)) {
             f.body
                 .char_indices()
                 .nth(at / '•'.len_utf8())
@@ -306,6 +390,7 @@ impl Login {
                 }
             },
             Event::Key(Key::Enter) => return self.activate(),
+            Event::Key(Key::Escape) if !matches!(self.route, Route::Login) => self.back(),
             Event::Key(Key::Escape) => {
                 self.fields[2] = Draft::default();
                 self.shown = false;
@@ -397,6 +482,39 @@ impl Login {
             }
             _ => {}
         }
+        if !matches!(self.route, Route::Login) {
+            if focused == BROWSER {
+                self.back();
+                return None;
+            }
+            if let Route::Details { origin, founder } = &mut self.route {
+                if focused == REGISTER {
+                    *founder = !*founder;
+                    self.fields[2] = Draft::default();
+                    self.shown = false;
+                    return None;
+                }
+                let email = self.fields[0].body.trim().to_owned();
+                let display_name = self.fields[1].body.trim().to_owned();
+                if !email.contains('@')
+                    || display_name.is_empty()
+                    || self.fields[2].body.trim().is_empty()
+                {
+                    self.message = "Uzupełnij dane i kod.".into();
+                    return None;
+                }
+                let code = Secret::new(std::mem::take(&mut self.fields[2]).body);
+                let next = Route::Register {
+                    email,
+                    display_name,
+                    code,
+                    founder: *founder,
+                };
+                let origin = origin.clone();
+                self.page(next, origin);
+                return None;
+            }
+        }
         let origin = self.fields[0].body.trim().to_owned();
         if origin.is_empty() {
             self.message = "Podaj adres instancji.".into();
@@ -413,18 +531,36 @@ impl Login {
             return Some(LoginAction::Browser(origin));
         }
         if matches!(focused, FORGOT | REGISTER) {
-            return Some(LoginAction::Open {
+            match self.route {
+                Route::Forgot => self.page(Route::Reset, origin),
+                _ if focused == FORGOT => self.page(Route::Forgot, origin),
+                _ => self.page(
+                    Route::Details {
+                        origin,
+                        founder: false,
+                    },
+                    String::new(),
+                ),
+            }
+            return None;
+        }
+        if matches!(self.route, Route::Forgot) {
+            let email = self.fields[1].body.trim().to_string();
+            if !email.contains('@') {
+                self.message = "Wpisz adres e-mail.".into();
+                return None;
+            }
+            self.busy = true;
+            return Some(LoginAction::Connect {
                 origin,
-                path: if focused == FORGOT {
-                    "/forgot-password"
-                } else {
-                    "/register"
-                },
+                username: String::new(),
+                password: String::new(),
+                access: Access::Forgot { email },
             });
         }
         let username = self.fields[1].body.trim().to_owned();
         if username.is_empty() || self.fields[2].body.is_empty() {
-            self.message = "Podaj login lub e-mail oraz hasło.".into();
+            self.message = "Uzupełnij oba pola.".into();
             self.focus.focused = Some(if username.is_empty() { 1 } else { 2 });
             return None;
         }
@@ -432,7 +568,33 @@ impl Login {
         self.shown = false;
         self.message.clear();
         self.focus = Focus::default();
+        let access = match std::mem::take(&mut self.route) {
+            Route::Register {
+                email,
+                display_name,
+                code,
+                founder,
+            } => Access::Register {
+                email,
+                display_name,
+                code,
+                founder,
+            },
+            Route::Reset => {
+                self.fields[1] = Draft::default();
+                Access::Reset {
+                    token: Secret::new(username.clone()),
+                }
+            }
+            _ => Access::Password,
+        };
+        let username = if matches!(access, Access::Reset { .. }) {
+            String::new()
+        } else {
+            username
+        };
         Some(LoginAction::Connect {
+            access,
             origin,
             username,
             password: std::mem::take(&mut self.fields[2]).body,
@@ -491,18 +653,33 @@ impl Login {
                     x,
                     y,
                     if self.methods.is_empty() {
-                        "Zaloguj się"
+                        self.route.title()
                     } else {
                         "Weryfikacja"
                     },
                     if s.width() <= 420 { 25 } else { 28 },
                     INK,
                 );
-                draw(s, x, y + 40, "Wróć do rozmów.", 15, BODY);
+                let subtitle = match self.route {
+                    Route::Login if self.methods.is_empty() => "Wróć do rozmów.",
+                    Route::Login => "Potwierdź swoją tożsamość.",
+                    Route::Details { .. } => "Krok 1 z 2 · Dane konta",
+                    Route::Register { .. } => "Krok 2 z 2 · Login i hasło",
+                    _ => "Użyj adresu e-mail powiązanego z kontem.",
+                };
+                draw(s, x, y + 40, subtitle, 14, BODY);
             }
         }
         for &(i, r) in &self.form.controls.0 {
             let mfa = !self.methods.is_empty();
+            if !mfa
+                && !matches!(self.route, Route::Login)
+                && (matches!(i, FORGOT | DEMO)
+                    || i == REGISTER && !self.enabled(i)
+                    || matches!(self.route, Route::Forgot) && matches!(i, 2 | TOGGLE))
+            {
+                continue;
+            }
             if (mfa || self.busy) && matches!(i, FORGOT | REGISTER | DEMO) {
                 continue;
             }
@@ -589,7 +766,7 @@ impl Login {
                     if mfa {
                         "Kod weryfikacyjny"
                     } else {
-                        ["Adres instancji", "Login lub e-mail", "Hasło"][i]
+                        self.route.labels()[i]
                     },
                     13,
                     BODY,
@@ -619,7 +796,7 @@ impl Login {
                 let (value, origin, caret) = self.display(i);
                 let inner = self.form.inner(i);
                 s.with_clip(inner, |s| {
-                    if value.is_empty() && i == 0 {
+                    if value.is_empty() && i == 0 && !matches!(self.route, Route::Details { .. }) {
                         draw(s, origin, inner.y + 1, "https://…", 15, DIM);
                     }
                     draw(s, origin, inner.y + 1, &value, 15, INK);
@@ -638,7 +815,18 @@ impl Login {
                     }
                 }
                 FORGOT => "Nie pamiętam hasła",
-                REGISTER => "Załóż konto",
+                REGISTER => match self.route {
+                    Route::Details { founder: true, .. } => "Zaproszenie",
+                    Route::Details { founder: false, .. } => "Pierwsze konto",
+                    Route::Forgot => "Mam link",
+                    _ => "Załóż konto",
+                },
+                BROWSER if !matches!(self.route, Route::Login) => "Wróć",
+                SUBMIT if !self.busy && !matches!(self.route, Route::Login) => match self.route {
+                    Route::Details { .. } => "Dalej",
+                    Route::Forgot => "Wyślij link",
+                    _ => self.route.title(),
+                },
                 BROWSER if self.busy || mfa => "Anuluj",
                 SUBMIT if matches!(self.enrollment, Some(Enrollment::Choose { .. })) => {
                     "Użyj aplikacji TOTP"
@@ -795,9 +983,8 @@ mod tests {
                 assert_eq!(r.intersection(Rect::new(0, 0, w, h)), Some(r));
                 assert_eq!(login.form.controls.hit(r.x + 1, r.y + 1), Some(id));
             }
-            assert!(
-                matches!(click(&mut login,FORGOT),Some(LoginAction::Open{origin,path:"/forgot-password"}) if origin=="https://example.test")
-            );
+            assert!(click(&mut login, FORGOT).is_none() && matches!(login.route, Route::Forgot));
+            click(&mut login, BROWSER);
             assert!(matches!(
                 click(&mut login, BROWSER),
                 Some(LoginAction::Browser(_))
@@ -811,13 +998,9 @@ mod tests {
     #[test]
     fn challenge_routes_email_and_recovery_and_clears_code() {
         let mut login = Login::new(320, 300, "https://example.test".into());
-        assert!(matches!(
-            click(&mut login, REGISTER),
-            Some(LoginAction::Open {
-                path: "/register",
-                ..
-            })
-        ));
+        click(&mut login, REGISTER);
+        assert!(matches!(login.route, Route::Details { .. }));
+        click(&mut login, BROWSER);
         login.challenge(vec![("Email".into(), true), ("Recovery".into(), false)]);
         assert!(matches!(
             click(&mut login, 1),
@@ -857,5 +1040,74 @@ mod tests {
         click(&mut login, 2);
         login.event(Event::Key(Key::Delete));
         assert_eq!(login.fields[2].body, "ę🦀");
+    }
+    #[test]
+    fn register_and_reset_keep_origin_and_hide_credentials() {
+        let mut login = Login::new(320, 300, "https://example.test".into());
+        click(&mut login, REGISTER);
+        for (i, text) in ["qa@example.test", "QA User", "invite"].iter().enumerate() {
+            click(&mut login, i);
+            login.event(Event::Text(text.to_string()));
+        }
+        click(&mut login, SUBMIT);
+        assert!(matches!(login.route, Route::Register { .. }));
+        for (i, text) in [(1, "qauser"), (2, "pw")] {
+            click(&mut login, i);
+            login.event(Event::Text(text.into()));
+        }
+        assert!(
+            matches!(click(&mut login,SUBMIT),Some(LoginAction::Connect{access:Access::Register{email,code,..},origin,..}) if origin=="https://example.test" && email=="qa@example.test" && code.reveal()=="invite")
+        );
+        login.error("");
+        click(&mut login, FORGOT);
+        click(&mut login, REGISTER);
+        login.event(Event::Text("dummy".into()));
+        assert_eq!(login.display(1).0, "•••••");
+        click(&mut login, 2);
+        login.event(Event::Text("new password".into()));
+        assert!(
+            matches!(click(&mut login,SUBMIT),Some(LoginAction::Connect{access:Access::Reset{token},..}) if token.reveal()=="dummy")
+        );
+        assert!(login.fields[1].body.is_empty());
+    }
+    #[test]
+    #[ignore = "write synthetic native previews to STELLARR_PREVIEW_DIR"]
+    fn preview_account() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(320, 300), (1280, 800)] {
+            for page in ["login", "enroll", "key", "codes", "register", "forgot"] {
+                let mut login = Login::new(w, h, "https://example.test".into());
+                match page {
+                    "enroll" => login.enrollment(Enrollment::Choose { email: true }),
+                    "key" => login.enrollment(Enrollment::Enter(Some(Secret::new(
+                        "DEMOEXAMPLEONLYX".repeat(2),
+                    )))),
+                    "codes" => login.enrollment(Enrollment::Save(vec![
+                        Secret::new(
+                            "EXAMPLE-EXAMPLE-EXAMPLE-EXAMPLE".into()
+                        );
+                        10
+                    ])),
+                    "register" => {
+                        click(&mut login, REGISTER);
+                    }
+                    "forgot" => {
+                        click(&mut login, FORGOT);
+                    }
+                    _ => {}
+                }
+                let mut surface = Surface::new(w, h);
+                login.draw(&mut surface);
+                let mut file = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("v3-{page}-{w}.ppm"))).unwrap(),
+                );
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                for pixel in surface.pixels().as_chunks::<4>().0 {
+                    file.write_all(&pixel[..3]).unwrap()
+                }
+                file.flush().unwrap();
+            }
+        }
     }
 }
