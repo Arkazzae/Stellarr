@@ -327,9 +327,14 @@ impl ChatScene {
             .next()
             .filter(|_| r.timeline.row_y(r.rows.len()) > body.height as i64)
             .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
-        r.rows.clear();
+        let previous = std::mem::take(&mut r.rows);
         match result {
             ResultView::Thread(id, rows) if id == r.target.1 => {
+                let revealed: HashMap<_, _> = previous
+                    .iter()
+                    .filter(|row| row.body.contains("||"))
+                    .map(|row| (row.wire().unwrap().id.as_str(), row))
+                    .collect();
                 r.rows = rows
                     .into_iter()
                     .map(|m| {
@@ -364,6 +369,9 @@ impl ChatScene {
                     .collect();
                 let mut day = None;
                 for row in &mut r.rows {
+                    if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
+                        row.keep_revealed(old);
+                    }
                     let date = row.time.get(..10);
                     row.remote.as_mut().unwrap().day_start = date != day;
                     day = date;
