@@ -1,5 +1,6 @@
 mod access;
 pub(super) mod bots;
+pub(super) mod order;
 pub(super) mod webhooks;
 use super::*;
 use stellarr_client::chat_ops::admin::access::{Action as Access, Rule, Section, Target};
@@ -58,6 +59,7 @@ impl ChatScene {
     pub(super) fn admin_result(&mut self, p: Panel) {
         let t = &mut self.tools;
         match p {
+            Panel::Order(layout) => order::show(t, order::Step::List(layout), self.geometry.w),
             Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
@@ -94,6 +96,7 @@ impl ChatScene {
                     choices.push(request("Role i uprawnienia", Request::Roles))
                 }
                 if allowed("manageChannels") {
+                    choices.push(request("Kolejność i sekcje kanałów", Request::Order(None)));
                     choices.push(edit("+ Kanał tekstowy", Edit::Create("text")));
                     choices.push(edit("+ Kanał głosowy", Edit::Create("voice")));
                     for room in menu.channels {

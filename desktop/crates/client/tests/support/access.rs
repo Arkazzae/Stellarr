@@ -26,6 +26,7 @@ pub(super) async fn exercise(reader: &mut Reader, channel: String, role: String)
             |r| matches!(r,ResultView::Admin(Panel::Access(View::Section(s))) if s.name=="Archive"),
         )
         .await;
+    move_channel(reader, &channel, &section).await;
     for target in [Target::Section(section.clone()), Target::Channel(channel)] {
         for enabled in [true, false] {
             let rule = Rule {
@@ -206,4 +207,44 @@ async fn member_overrides() {
                 .await;
         }
     }
+}
+
+async fn move_channel(reader: &mut Reader, channel: &str, section: &str) {
+    use stellarr_client::chat_ops::admin::order::{Change, Target};
+    let latest = std::cell::RefCell::new(None);
+    reader
+        .operation(Op::Admin(Request::Order(None)), |r| {
+            let ResultView::Admin(Panel::Order(rows)) = r else {
+                return false;
+            };
+            latest.replace(Some(rows.clone()));
+            true
+        })
+        .await;
+    for dest in [Some(section.to_owned()), None] {
+        let seen = latest.take().unwrap();
+        let index = seen.rooms.iter().position(|r| r.id == channel).unwrap();
+        let change = Change {
+            seen,
+            index,
+            target: Target::Section(dest.clone()),
+        };
+        reader
+            .operation(Op::Admin(Request::Order(Some(change))), |r| {
+                let ResultView::Admin(Panel::Order(rows)) = r else {
+                    return false;
+                };
+                latest.replace(Some(rows.clone()));
+                rows.rooms
+                    .iter()
+                    .any(|r| r.id == channel && r.section_id == dest)
+            })
+            .await;
+    }
+    let seen = latest.take().unwrap();
+    let index = seen.rooms.iter().position(|r| r.id == channel).unwrap();
+    let expected = seen.neighbor(index, true).unwrap();
+    reader.operation(Op::Admin(Request::Order(Some(Change{seen,index,target:Target::Up}))),|r|{
+        matches!(r,ResultView::Admin(Panel::Order(rows)) if rows.rooms[expected].id==channel)
+    }).await;
 }

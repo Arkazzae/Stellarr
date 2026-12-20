@@ -3,6 +3,7 @@
 //! at write time, including role hierarchy and fresh authentication.
 pub mod access;
 pub mod bots;
+pub mod order;
 pub mod webhooks;
 use super::*;
 use serde::Serialize;
@@ -11,6 +12,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Order(Option<order::Change>),
     Webhooks(webhooks::Action),
     Bots(bots::Action),
     Access(access::Action),
@@ -39,6 +41,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Order(std::sync::Arc<order::Layout>),
     Webhooks(webhooks::View),
     Bots(std::sync::Arc<bots::Catalogue>),
     Access(access::View),
@@ -80,8 +83,10 @@ pub struct Server {
     pub name: String,
     pub description: String,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct Room {
+    #[serde(rename = "sectionId")]
+    pub section_id: Option<String>,
     pub id: String,
     pub name: String,
     pub topic: String,
@@ -227,6 +232,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
+        Order(change)=>Panel::Order(order::execute(api,scope,change).await?),
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),
         Access(action)=>Panel::Access(access::execute(api,scope,action).await?),
