@@ -379,3 +379,34 @@ fn server_tiles_only_draw_current_local_icon() {
     s.server_icon(0, None);
     assert_eq!(pixel(&s), fallback);
 }
+
+#[test]
+fn accessibility_announces_keyboard_drag() {
+    let mut scene = scene();
+    scene.composer_permissions(vec!["manageChannels".into()]);
+    scene.focus.focused = Some(Channel(0));
+    let tree = |s: &ChatScene| crate::accessibility::Snapshot::new(1., None, Some(s));
+    assert!(
+        tree(&scene)
+            .items
+            .iter()
+            .any(|i| i.focused && i.node.description().is_some())
+    );
+    let status = |s: &ChatScene| {
+        let item = tree(s)
+            .items
+            .into_iter()
+            .find(|i| i.node.role() == accesskit::Role::Status)
+            .unwrap();
+        assert_eq!(item.node.live(), Some(accesskit::Live::Assertive));
+        item.node.label().map(str::to_owned)
+    };
+    assert!(status(&scene).is_none());
+    carry(&mut scene, Channel(0));
+    assert_eq!(status(&scene), scene.rail_drag_status());
+    scene.event(Event::Key(Key::Escape), 2);
+    let cancel = status(&scene).unwrap();
+    carry(&mut scene, Channel(0));
+    scene.event(Event::Key(Key::Enter), 3);
+    assert_ne!(status(&scene).unwrap(), cancel);
+}

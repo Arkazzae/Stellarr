@@ -124,7 +124,9 @@ impl Row {
 }
 #[derive(Default)]
 pub(super) struct Shell {
+    pub access_scope: u64,
     pub coarse: bool,
+    pub drag_result: Option<&'static str>,
     navigation: Option<navigation::Navigation>,
     pub media_open: bool,
     pub stage_full: bool,
@@ -157,6 +159,7 @@ pub(super) struct Shell {
 impl Shell {
     pub fn demo() -> Self {
         Self {
+            access_scope: accessibility::fresh_scope(),
             servers: vec!["Klub Nocny".into()],
             members: PEOPLE
                 .iter()
@@ -275,6 +278,7 @@ impl ChatScene {
     }
     pub fn servers(&mut self, s: Vec<String>, i: usize) {
         self.shell.server_icons.clear();
+        self.shell.access_scope = accessibility::fresh_scope();
         self.shell.servers = s;
         self.shell.server = i;
         self.shell.server_y = 0

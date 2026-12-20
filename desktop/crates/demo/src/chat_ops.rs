@@ -165,7 +165,7 @@ pub(super) struct Tools {
     first: usize,
     down: Option<usize>,
     busy: bool,
-    rail_move: bool,
+    pub(super) rail_move: bool,
     transferring: bool,
     cancel_down: bool,
     error: String,

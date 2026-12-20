@@ -33,6 +33,7 @@ const ON_BRAND: Color = rgb(255, 255, 255).role(14);
 const WHITE: Color = rgb(255, 255, 255);
 #[macro_use]
 pub mod language;
+pub mod accessibility;
 mod appearance;
 use appearance::{Appearance, Type};
 mod channel_panel;

@@ -313,6 +313,16 @@ impl ChatScene {
             && (self.geometry.viewport.x > 0 || self.shell.drawer)
     }
 
+    pub(crate) fn drag_hint(&self) -> bool {
+        self.rail_key_focus()
+            && !self.dragging_rail()
+            && self
+                .shell
+                .navigation
+                .as_ref()
+                .is_some_and(|nav| self.lift(nav, true, 0).is_some())
+    }
+
     pub fn rail_drag_status(&self) -> Option<String> {
         let nav = self.shell.navigation.as_ref()?;
         let d = nav.drag.as_ref().filter(|d| d.active)?;
@@ -408,6 +418,7 @@ impl ChatScene {
         let Some(nav) = &self.shell.navigation else {
             return false;
         };
+        self.shell.drag_result = None;
         let space = matches!(e,Event::Text(s) if s==" ");
         let Some(d) = nav.drag.as_ref() else {
             let keyboard = space
@@ -511,6 +522,19 @@ impl ChatScene {
                     self.focus.focused = Some(handle);
                     self.reveal_rail(handle);
                 }
+                self.shell.drag_result = Some(if dest.is_some() {
+                    tr!(
+                        "Zlecono przeniesienie",
+                        "Move requested",
+                        "Verschieben angefordert"
+                    )
+                } else {
+                    tr!(
+                        "Anulowano przenoszenie",
+                        "Move cancelled",
+                        "Verschieben abgebrochen"
+                    )
+                });
                 if let Some(dest) = dest {
                     match dest.action {
                         DropAction::Join(i) => self.activate(Voice(i)),

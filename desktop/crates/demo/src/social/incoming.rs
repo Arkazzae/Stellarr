@@ -3,7 +3,7 @@
 use super::*;
 
 impl ChatScene {
-    fn banner(&self) -> Option<(Rect, Rect, Rect)> {
+    pub(crate) fn banner(&self) -> Option<(Rect, Rect, Rect)> {
         if self.social.ringing.is_empty()
             || self.social.pending
             || self.social.security.is_some()

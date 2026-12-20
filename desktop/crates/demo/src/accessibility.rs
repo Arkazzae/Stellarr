@@ -1,0 +1,451 @@
+//! An allowlist of semantics for the current foreground surface. Never scrape
+//! draw commands: they also contain background panels, secrets and drafts.
+use super::*;
+use accesskit::{Action as Request, Live, Node, Role};
+
+pub(super) fn fresh_scope() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(PartialEq)]
+pub(super) enum Target {
+    Login(usize),
+    Shell(Control),
+    Message(String),
+    Status,
+}
+
+#[derive(PartialEq)]
+pub struct Item {
+    target: Target,
+    pub node: Node,
+    pub focused: bool,
+    identity: Option<String>,
+}
+
+#[derive(PartialEq)]
+pub struct Snapshot {
+    pub items: Vec<Item>,
+    scale: f64,
+    scope: (u64, usize),
+}
+
+impl Snapshot {
+    pub fn new(scale: f64, login: Option<&Login>, chat: Option<&ChatScene>) -> Self {
+        let mut tree = Self {
+            items: Vec::new(),
+            scale,
+            scope: (0, 0),
+        };
+        if let Some(login) = login {
+            tree.scope.0 = login.access_scope;
+            login.accessible_login(&mut tree);
+        } else if let Some(chat) = chat {
+            tree.scope = (chat.shell.access_scope, chat.active);
+            chat.accessible_chat(&mut tree);
+        }
+        tree
+    }
+
+    pub fn same_scope(&self, other: &Self) -> bool {
+        self.scope == other.scope
+    }
+
+    fn push(&mut self, target: Target, r: Rect, mut node: Node, focused: bool) -> &mut Node {
+        let k = self.scale;
+        node.set_bounds(accesskit::Rect::new(
+            r.x as f64 * k,
+            r.y as f64 * k,
+            (r.x as f64 + r.width as f64) * k,
+            (r.y as f64 + r.height as f64) * k,
+        ));
+        self.items.push(Item {
+            target,
+            node,
+            focused,
+            identity: None,
+        });
+        &mut self.items.last_mut().unwrap().node
+    }
+
+    pub(super) fn control(
+        &mut self,
+        target: Target,
+        r: Rect,
+        role: Role,
+        name: &str,
+        focused: bool,
+    ) -> &mut Node {
+        let mut node = Node::new(role);
+        node.set_label(name);
+        node.add_action(Request::Focus);
+        if role == Role::Button
+            && !matches!(
+                target,
+                Target::Shell(
+                    Control::Send | Control::Record | Control::Voice(_) | Control::Occupant(..)
+                )
+            )
+        {
+            node.add_action(Request::Click);
+        }
+        self.push(target, r, node, focused)
+    }
+}
+
+impl Item {
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.identity == other.identity
+            && (matches!(self.target, Target::Status) || self.node.label() == other.node.label())
+    }
+    // The host validates this item against a fresh snapshot before dispatch.
+    pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
+        match (&self.target, login, chat) {
+            (Target::Login(i), Some(login), _) => login.focus_login(*i),
+            (Target::Shell(c), None, Some(chat))
+                if !chat.dragging_rail() && chat.preedit.is_empty() =>
+            {
+                chat.focus.focused = Some(*c);
+                chat.focus.pressed = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+// Free-form values only come from public channel rows and visible rail names.
+// Fail closed for markup, links, credential-like strings and oversized tokens.
+fn public_text(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    !s.contains(['|', '/', '\\', '=', '<', '>', '#'])
+        && !s.split_whitespace().any(|w| {
+            let word = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '@');
+            word.contains('.')
+                || word.contains(':')
+                || (word.contains('@') && !word.starts_with('@'))
+                || (word.len() >= 24 && word.is_ascii())
+        })
+        && ![
+            "token", "password", "secret", "bearer", "hasło", "passwort", "api_key", "api-key",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+}
+
+impl ChatScene {
+    fn accessible_drag(&self, tree: &mut Snapshot) {
+        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        let mut node = Node::new(Role::Status);
+        node.set_live(Live::Assertive);
+        node.set_live_atomic();
+        if let Some(status) = self
+            .rail_drag_status()
+            .or_else(|| self.shell.drag_result.map(str::to_owned))
+        {
+            node.set_label(if public_text(&status) {
+                &status
+            } else {
+                hidden
+            });
+        }
+        tree.items.push(Item {
+            target: Target::Status,
+            node,
+            focused: false,
+            identity: None,
+        });
+    }
+
+    fn accessible_chat(&self, tree: &mut Snapshot) {
+        use Control::*;
+        if self.social.open
+            || self.stage_panel()
+            || self.shell.media_open
+            || self.appearance.open
+            || self.gallery_open()
+            || self.shell.card.is_some()
+            || self.suggesting()
+            || self.panel.open
+            || self.emoji.is_open()
+            || self.gifs.open()
+            || self.banner().is_some()
+        {
+            return;
+        }
+        if self.tools.is_open() {
+            if self.tools.rail_move {
+                self.accessible_drag(tree);
+            }
+            return;
+        }
+        let g = &self.geometry;
+        let window = Rect::new(0, 0, g.w, g.h);
+        let controls = self.controls();
+        let shifted = self.shifted_rail(&controls);
+        let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
+        let hint = self.drag_hint();
+        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        for &(c, mut r) in list {
+            let clip = match c {
+                Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_) => {
+                    g.rail
+                }
+                Server(_) => self.server_clip(),
+                Person(_) => Rect::new(
+                    g.roster.x,
+                    self.roster_top(),
+                    g.roster.width,
+                    g.h.saturating_sub(self.roster_top() as u32),
+                ),
+                _ => window,
+            };
+            let mut identity = None;
+            let name = match c {
+                Group(i) => self.group(i),
+                VoiceGroup => web!("shell.voiceChannels"),
+                Server(i) => &self.shell.servers[i],
+                Channel(i) => self.channel(i),
+                Voice(i) => {
+                    r.height = 32;
+                    let v = self.voice.as_ref().unwrap();
+                    if v.direct().is_some() && v.current == Some(i) {
+                        continue;
+                    }
+                    identity = Some(v.rooms[i].id.clone());
+                    &v.rooms[i].name
+                }
+                Occupant(i, n) => {
+                    let Some(v) = &self.voice else { continue };
+                    let Some(m) = v.members.get(&v.rooms[i].id).and_then(|ms| ms.get(n)) else {
+                        continue;
+                    };
+                    if v.direct().is_some() && v.current == Some(i) {
+                        continue;
+                    }
+                    identity = Some(m.user_id.clone());
+                    &m.display_name
+                }
+                Person(i) => {
+                    identity = Some(self.shell.members[i].id.clone());
+                    &self.shell.members[i].display_name
+                }
+                ThreadList(_) => tr!("Wątki", "Threads", "Threads"),
+                Menu => tr!("Menu", "Menu", "Menü"),
+                Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
+                Manage => tr!("Serwer", "Server", "Server"),
+                AccountMenu => tr!("Konto", "Account", "Konto"),
+                Social => tr!("Rozmowy", "Conversations", "Gespräche"),
+                Directory => tr!("Serwery", "Servers", "Server"),
+                History => tr!("Panel kanału", "Channel panel", "Kanalbereich"),
+                Notifications => tr!("Powiadomienia", "Notifications", "Benachrichtigungen"),
+                Search | Query => tr!("Szukaj", "Search", "Suchen"),
+                Prev => tr!("Poprzedni", "Previous", "Zurück"),
+                Next => tr!("Następny", "Next", "Weiter"),
+                Close if r.height == 30 => tr!("Zamknij", "Close", "Schließen"),
+                Roster => tr!("Osoby", "Members", "Mitglieder"),
+                Older => tr!("Starsze", "Older", "Ältere"),
+                Input => {
+                    r = g.text;
+                    tr!("Wiadomość", "Message", "Nachricht")
+                }
+                Send if matches!(self.room().mode, Some(Mode::Edit(..))) => {
+                    tr!("Zapisz", "Save", "Speichern")
+                }
+                Send => tr!("Wyślij", "Send", "Senden"),
+                Attach => tr!("Załącz plik", "Attach file", "Datei anhängen"),
+                Record => tr!("Nagraj", "Record", "Aufnehmen"),
+                Emoji => "Emoji",
+                Gif => "GIF",
+                Mention => tr!("Wzmianka", "Mention", "Erwähnung"),
+                Format => tr!("Formatowanie", "Formatting", "Formatierung"),
+                CodeMode => tr!("Kod", "Code", "Code"),
+                Language => tr!("Język", "Language", "Sprache"),
+                Spoiler => "Spoiler",
+                Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
+                _ => continue,
+            };
+            let Some(r) = r.intersection(clip).and_then(|r| r.intersection(window)) else {
+                continue;
+            };
+            let role = match c {
+                Input => Role::MultilineTextInput,
+                Query => Role::SearchInput,
+                _ => Role::Button,
+            };
+            let focused = self.focus.focused == Some(c);
+            let node = tree.control(
+                Target::Shell(c),
+                r,
+                role,
+                if public_text(name) { name } else { hidden },
+                focused,
+            );
+            match c {
+                Group(i) => node.set_expanded(!self.shell.collapsed.contains(&i)),
+                VoiceGroup => node.set_expanded(!self.shell.voice_folded),
+                Server(i) => node.set_selected(self.shell.server == i),
+                Channel(i) => node.set_selected(self.active == i),
+                _ => {}
+            }
+            if focused && hint {
+                node.set_description(tr!(
+                    "Spacja podnosi, strzałki przesuwają, Enter upuszcza, Escape anuluje",
+                    "Space picks up, arrows move, Enter drops, Escape cancels",
+                    "Leertaste hebt an, Pfeile verschieben, Eingabe legt ab, Escape bricht ab"
+                ));
+            }
+            tree.items.last_mut().unwrap().identity = identity;
+        }
+        if !self.overlay() && (g.viewport.x > 0 || self.shell.drawer) {
+            self.accessible_drag(tree);
+        }
+        if self.overlay() || self.shell.drawer || self.no_text() {
+            return;
+        }
+        let room = self.room();
+        let v = g.viewport;
+        for i in room.timeline.visible() {
+            let row = &room.messages[i];
+            let top = row.day_inset();
+            let rect = Rect::new(
+                v.x,
+                self.row_y(i) + top as i32,
+                v.width,
+                room.timeline.height(i).saturating_sub(top),
+            );
+            let Some(r) = rect.intersection(v) else {
+                continue;
+            };
+            let mut node = Node::new(Role::Label);
+            let author = if public_text(row.name()) {
+                row.name()
+            } else {
+                hidden
+            };
+            let body = if row.rich.is_none() && public_text(&row.body) {
+                &row.body
+            } else {
+                hidden
+            };
+            node.set_value(format!("{author}: {body}"));
+            tree.push(Target::Message(row.id(i)), r, node, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Control::*;
+
+    #[test]
+    fn public_question_and_private_content() {
+        let q = "@Ada Kto idzie dziś na nocny spacer?";
+        assert!(public_text(q));
+        for hidden in [
+            "||secret||",
+            "https://example.test/a?token=123",
+            "example.test",
+            "abc@example.test",
+            "Bearer value",
+            "abcdefghijklmnopqrstuvwxy",
+            "<@role>",
+        ] {
+            assert!(!public_text(hidden));
+        }
+        let mut scene = ChatScene::new(1280, 800, 4);
+        let room = &mut scene.rooms[scene.active];
+        room.messages[0].body = q.into();
+        room.messages[1].body = "||CANARY||".into();
+        room.messages[2].body = "https://CANARY.invalid".into();
+        room.draft.body = "CANARY".into();
+        let tree = Snapshot::new(1., None, Some(&scene));
+        assert!(
+            tree.items
+                .iter()
+                .any(|i| i.node.value().is_some_and(|s| s.contains(q)))
+        );
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| !i.node.value().unwrap_or_default().contains("CANARY"))
+        );
+        scene.open_social();
+        assert!(Snapshot::new(1., None, Some(&scene)).items.is_empty());
+    }
+
+    #[test]
+    fn narrow_layers_and_focus() {
+        let mut scene = ChatScene::new(480, 600, 40);
+        let snapshot = |s: &ChatScene| Snapshot::new(2., None, Some(s));
+        let base = snapshot(&scene);
+        assert!(
+            base.items
+                .iter()
+                .all(|item| !matches!(item.target, Target::Shell(Channel(_))))
+        );
+        let input = base
+            .items
+            .iter()
+            .find(|i| i.target == Target::Shell(Input))
+            .unwrap();
+        assert_eq!(
+            input.node.bounds().unwrap().x0,
+            2. * scene.geometry.text.x as f64
+        );
+        assert!(input.focus(None, Some(&mut scene)));
+        assert_eq!(scene.focus.focused, Some(Input));
+        scene.activate(Menu);
+        let rail = snapshot(&scene);
+        assert!(
+            rail.items
+                .iter()
+                .any(|i| matches!(i.target, Target::Shell(Channel(_))))
+        );
+        assert!(
+            rail.items
+                .iter()
+                .all(|i| !matches!(i.target, Target::Message(_) | Target::Shell(Input)))
+        );
+        scene.shell.drawer = false;
+        scene.activate(Roster);
+        let roster = snapshot(&scene);
+        assert!(
+            roster
+                .items
+                .iter()
+                .any(|i| matches!(i.target, Target::Shell(Person(_))))
+        );
+        assert!(
+            roster
+                .items
+                .iter()
+                .all(|i| matches!(i.target, Target::Shell(Roster | Person(_))))
+        );
+    }
+
+    #[test]
+    fn login_does_not_export_values() {
+        let mut login = Login::new(320, 300, "https://CANARY.invalid".into());
+        login.event(Event::Text("CANARY".into()));
+        login.event(Event::Tab { reverse: false });
+        login.event(Event::Text("CANARY".into()));
+        let tree = Snapshot::new(1., Some(&login), None);
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| i.node.value().is_none() && !i.node.label().unwrap().contains("CANARY"))
+        );
+        assert!(
+            tree.items
+                .iter()
+                .any(|i| i.focused && i.node.role() == Role::PasswordInput)
+        );
+        login.challenge(vec![("CANARY".into(), false)]);
+        assert!(Snapshot::new(1., Some(&login), None).items.is_empty());
+    }
+}

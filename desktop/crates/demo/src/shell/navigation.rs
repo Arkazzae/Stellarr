@@ -64,6 +64,7 @@ impl ChatScene {
     }
 
     pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
+        self.shell.access_scope = crate::accessibility::fresh_scope();
         let mut groups = vec![
             Section {
                 key: SectionKey::Text,

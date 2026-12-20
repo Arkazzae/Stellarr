@@ -194,6 +194,7 @@ impl Route {
 }
 
 pub struct Login {
+    pub(super) access_scope: u64,
     route: Route,
     fields: [Draft; 3],
     form: Form,
@@ -222,6 +223,7 @@ impl Login {
         fields[0].caret = origin.len();
         fields[0].body = origin;
         Self {
+            access_scope: accessibility::fresh_scope(),
             fields,
             route: Route::Login,
             form: Form::new(w, h),
@@ -258,6 +260,7 @@ impl Login {
             focused: Some(usize::from(!self.fields[0].body.is_empty())),
             ..Default::default()
         };
+        self.access_scope = accessibility::fresh_scope();
         self.route = route;
         self.shown = false;
         self.message.clear();
@@ -756,6 +759,122 @@ impl Login {
             password: std::mem::take(&mut self.fields[2]).body,
         })
     }
+    fn button_label(&self, i: usize, mfa: bool) -> &'static str {
+        match i {
+            TOGGLE => {
+                if self.shown {
+                    tr!("Ukryj", "Hide", "Aus")
+                } else {
+                    tr!("Pokaż", "Show", "Zeigen")
+                }
+            }
+            PASSKEY => tr!("Klucz dostępu", "Passkey", "Passkey"),
+            SUBMIT if self.more_origin() => tr!(
+                "Dalsza część adresu",
+                "Show more of the URL",
+                "Weitere Adresszeilen"
+            ),
+            SUBMIT if matches!(self.enrollment, Some(Enrollment::Key(_))) => {
+                if self.busy {
+                    tr!(
+                        "Potwierdź na kluczu…",
+                        "Confirm on your key…",
+                        "Am Schlüssel bestätigen…"
+                    )
+                } else {
+                    tr!("Użyj klucza", "Use key", "Schlüssel verwenden")
+                }
+            }
+            FORGOT => tr!(
+                "Nie pamiętam hasła",
+                "Forgot password?",
+                "Passwort vergessen?"
+            ),
+            REGISTER => match self.route {
+                Route::Details { founder: true, .. } => {
+                    tr!("Zaproszenie", "Invitation", "Einladung")
+                }
+                Route::Details { founder: false, .. } => {
+                    tr!("Pierwsze konto", "First account", "Erstes Konto")
+                }
+                Route::Forgot => tr!("Mam link", "I have a link", "Link vorhanden"),
+                _ => tr!("Załóż konto", "Create account", "Registrieren"),
+            },
+            BROWSER if !matches!(self.route, Route::Login) => tr!("Wróć", "Back", "Zurück"),
+            SUBMIT if !self.busy && !matches!(self.route, Route::Login) => match self.route {
+                Route::Details { .. } => tr!("Dalej", "Next", "Weiter"),
+                Route::Forgot => tr!("Wyślij link", "Send link", "Link senden"),
+                _ => self.route.title(),
+            },
+            BROWSER if self.busy || mfa => tr!("Anuluj", "Cancel", "Abbrechen"),
+            SUBMIT if matches!(self.enrollment, Some(Enrollment::Choose { .. })) => {
+                tr!("Użyj aplikacji TOTP", "Use a TOTP app", "TOTP-App nutzen")
+            }
+            SUBMIT if self.browser => tr!(
+                "Potwierdź w przeglądarce…",
+                "Confirm in your browser…",
+                "Im Browser bestätigen…"
+            ),
+            SUBMIT if mfa && !self.busy => {
+                tr!("Potwierdź kod", "Verify code", "Code bestätigen")
+            }
+            SUBMIT => {
+                if self.busy {
+                    tr!("Logowanie…", "Signing in…", "Anmeldung…")
+                } else {
+                    tr!("Zaloguj się", "Sign in", "Anmelden")
+                }
+            }
+            DEMO => "Demo",
+            _ => tr!("SSO w przeglądarce", "SSO in browser", "SSO im Browser"),
+        }
+    }
+
+    pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
+        use accesskit::Role;
+        if self.enrollment.is_some() || !self.methods.is_empty() {
+            return;
+        }
+        for (i, mut rect) in self.form.controls.0 {
+            if !self.enabled(i) {
+                continue;
+            }
+            let (role, label) = match i {
+                0..=2 => {
+                    let sensitive = i == 2 || matches!(self.route, Route::Reset) && i == 1;
+                    if i == 2 {
+                        rect.width -= self.form.rect(TOGGLE).width;
+                    }
+                    (
+                        if sensitive {
+                            Role::PasswordInput
+                        } else {
+                            Role::TextInput
+                        },
+                        self.route.labels()[i],
+                    )
+                }
+                LANGUAGE => (Role::Button, language::current().name()),
+                _ => (Role::Button, self.button_label(i, false)),
+            };
+            if self.busy && i == BROWSER {
+                rect.width = self.form.rect(0).width;
+            }
+            tree.control(
+                accessibility::Target::Login(i),
+                rect,
+                role,
+                label,
+                self.focus.focused == Some(i),
+            );
+        }
+    }
+
+    pub(super) fn focus_login(&mut self, i: usize) {
+        self.focus.focused = Some(i);
+        self.focus.pressed = None;
+    }
+
     pub fn draw(&self, s: &mut Surface) {
         s.clear(rgb(9, 9, 11));
         let first = self.form.rect(0);
@@ -1110,74 +1229,7 @@ impl Login {
                 });
                 continue;
             }
-            let label = match i {
-                TOGGLE => {
-                    if self.shown {
-                        tr!("Ukryj", "Hide", "Aus")
-                    } else {
-                        tr!("Pokaż", "Show", "Zeigen")
-                    }
-                }
-                PASSKEY => tr!("Klucz dostępu", "Passkey", "Passkey"),
-                SUBMIT if self.more_origin() => tr!(
-                    "Dalsza część adresu",
-                    "Show more of the URL",
-                    "Weitere Adresszeilen"
-                ),
-                SUBMIT if matches!(self.enrollment, Some(Enrollment::Key(_))) => {
-                    if self.busy {
-                        tr!(
-                            "Potwierdź na kluczu…",
-                            "Confirm on your key…",
-                            "Am Schlüssel bestätigen…"
-                        )
-                    } else {
-                        tr!("Użyj klucza", "Use key", "Schlüssel verwenden")
-                    }
-                }
-                FORGOT => tr!(
-                    "Nie pamiętam hasła",
-                    "Forgot password?",
-                    "Passwort vergessen?"
-                ),
-                REGISTER => match self.route {
-                    Route::Details { founder: true, .. } => {
-                        tr!("Zaproszenie", "Invitation", "Einladung")
-                    }
-                    Route::Details { founder: false, .. } => {
-                        tr!("Pierwsze konto", "First account", "Erstes Konto")
-                    }
-                    Route::Forgot => tr!("Mam link", "I have a link", "Link vorhanden"),
-                    _ => tr!("Załóż konto", "Create account", "Registrieren"),
-                },
-                BROWSER if !matches!(self.route, Route::Login) => tr!("Wróć", "Back", "Zurück"),
-                SUBMIT if !self.busy && !matches!(self.route, Route::Login) => match self.route {
-                    Route::Details { .. } => tr!("Dalej", "Next", "Weiter"),
-                    Route::Forgot => tr!("Wyślij link", "Send link", "Link senden"),
-                    _ => self.route.title(),
-                },
-                BROWSER if self.busy || mfa => tr!("Anuluj", "Cancel", "Abbrechen"),
-                SUBMIT if matches!(self.enrollment, Some(Enrollment::Choose { .. })) => {
-                    tr!("Użyj aplikacji TOTP", "Use a TOTP app", "TOTP-App nutzen")
-                }
-                SUBMIT if self.browser => tr!(
-                    "Potwierdź w przeglądarce…",
-                    "Confirm in your browser…",
-                    "Im Browser bestätigen…"
-                ),
-                SUBMIT if mfa && !self.busy => {
-                    tr!("Potwierdź kod", "Verify code", "Code bestätigen")
-                }
-                SUBMIT => {
-                    if self.busy {
-                        tr!("Logowanie…", "Signing in…", "Anmeldung…")
-                    } else {
-                        tr!("Zaloguj się", "Sign in", "Anmelden")
-                    }
-                }
-                DEMO => "Demo",
-                _ => tr!("SSO w przeglądarce", "SSO in browser", "SSO im Browser"),
-            };
+            let label = self.button_label(i, mfa);
             let size = match i {
                 TOGGLE | FORGOT | REGISTER | PASSKEY => 13,
                 SUBMIT => 16,
