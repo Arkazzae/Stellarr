@@ -4,6 +4,26 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Integration {
+    Bot,
+    Webhook,
+}
+
+// Older servers omit this field. Unknown markers cannot grant a card lookup.
+fn marker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Integration>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value.get("kind").and_then(|v| v.as_str()) {
+        Some("bot") => Some(Integration::Bot),
+        Some("webhook") => Some(Integration::Webhook),
+        _ => None,
+    })
+}
+fn write_marker<S: serde::Serializer>(kind: &Option<Integration>, s: S) -> Result<S::Ok, S::Error> {
+    serde_json::json!({"kind":kind}).serialize(s)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Author {
@@ -14,6 +34,13 @@ pub struct Author {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
+    #[serde(
+        default,
+        deserialize_with = "marker",
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "write_marker"
+    )]
+    pub integration: Option<Integration>,
     pub id: String,
     pub channel_id: String,
     pub author: Author,

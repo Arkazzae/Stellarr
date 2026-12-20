@@ -4,6 +4,7 @@ pub mod activities;
 pub mod admin;
 pub mod agenda;
 pub mod appearance;
+pub mod integration;
 pub mod moderation;
 pub mod security;
 pub mod servers;
@@ -61,6 +62,7 @@ fn external_links_are_web_only_and_have_no_credentials() {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    Integration(String),
     Board(Box<crate::voice::board::Request>),
     SuggestCommands(u64),
     Appearance(Option<appearance::Change>),
@@ -109,6 +111,7 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    Integration(Box<integration::Card>),
     Board(Box<crate::voice::board::View>),
     Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
@@ -347,6 +350,7 @@ pub(crate) async fn run(
         _ => None,
     };
     let body = match op {
+        Op::Integration(id) => return integration::load(api, cache, &id).await,
         Op::Board(r) => {
             return crate::voice::board::execute(api, *r)
                 .await
