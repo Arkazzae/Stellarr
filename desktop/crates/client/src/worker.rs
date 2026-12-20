@@ -880,6 +880,11 @@ impl Chat<'_> {
                         continue;
                     }
                     use chat_ops::admin::{Request as Admin, access::Action};
+                    let suggestion = if let Op::SuggestCommands(token) = &op {
+                        Some(*token)
+                    } else {
+                        None
+                    };
                     let layout_change = matches!(
                         &op,
                         Op::Admin(
@@ -918,6 +923,10 @@ impl Chat<'_> {
                     let view = match result {
                         Ok(view) => view,
                         Err(SESSION) => return Err(SESSION),
+                        // A failed autocomplete lookup must never replace a foreground dialog.
+                        Err(_) if suggestion.is_some() => {
+                            ResultView::Suggested(suggestion.unwrap(), Vec::new())
+                        }
                         Err(ACCESS) => ResultView::Error("Brak dostępu lub usunięto wiadomość."),
                         Err(error) => ResultView::Error(error),
                     };

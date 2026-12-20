@@ -296,7 +296,53 @@ impl ChatScene {
             ],
         )
     }
+    pub(super) fn slash_form(&mut self, command: suggestions::Command) {
+        use stellarr_client::chat_ops::{
+            admin::Request,
+            agenda::{Request as ScheduleRequest, events::Action as Calendar},
+        };
+        use suggestions::Command::*;
+        let op = match command {
+            Bot(command) => {
+                self.tools
+                    .editor_form(Box::new(admin::Edit::Invoke(command)));
+                return;
+            }
+            File => {
+                self.action = Some(Action::Browse);
+                return;
+            }
+            Poll => {
+                self.tools.poll(0);
+                return;
+            }
+            Schedule => {
+                agenda::choose(
+                    &mut self.tools,
+                    agenda::Step::Message(None),
+                    self.geometry.w,
+                );
+                return;
+            }
+            Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Edit(None))),
+            Pinned => Op::Pins,
+            Status => Op::Admin(Request::Account),
+            Moderate(task, name) => {
+                self.tools.confirmation(name, task, self.geometry.w);
+                return;
+            }
+        };
+        self.tools
+            .show("Polecenie", "", vec![run("Spróbuj ponownie", op)]);
+        self.choose(0);
+    }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
+        if let ResultView::Suggested(token, commands) = result {
+            if self.active == i {
+                self.receive_commands(token, commands)
+            }
+            return;
+        }
         if let ResultView::Theme(theme) = result {
             self.receive_theme(theme);
             return;
@@ -317,7 +363,9 @@ impl ChatScene {
         }
         self.tools.busy = false;
         match result {
-            ResultView::Posting | ResultView::Theme(_) => unreachable!(),
+            ResultView::Suggested(..) | ResultView::Posting | ResultView::Theme(_) => {
+                unreachable!()
+            }
             ResultView::Applied(theme) => {
                 self.tools = Tools::default();
                 self.receive_theme(Some(theme));

@@ -1,4 +1,21 @@
 use super::*;
+use stellarr_client::chat_ops::{Op, admin::BotCommand, moderation::Task};
+pub(super) enum Command {
+    File,
+    Poll,
+    Schedule,
+    Event,
+    Pinned,
+    Status,
+    Bot(BotCommand),
+    Moderate(Task, String),
+}
+enum Pick {
+    Mention,
+    Command(Command),
+    Person(bool),
+}
+
 use view::label;
 
 const GROUPS: [(&str, &str, &str); 2] = [
@@ -7,6 +24,7 @@ const GROUPS: [(&str, &str, &str); 2] = [
 ];
 
 struct Member {
+    id: String,
     username: String,
     name: String,
     key: String,
@@ -14,6 +32,7 @@ struct Member {
 }
 
 struct Choice {
+    pick: Pick,
     title: String,
     detail: String,
 }
@@ -26,6 +45,9 @@ pub(super) struct Suggestions {
     selected: usize,
     pressed: Option<usize>,
     start: usize,
+    generation: u64,
+    request: Option<(usize, u64)>,
+    bots: Vec<BotCommand>,
 }
 
 fn mention(draft: &Draft) -> Option<(usize, String)> {
@@ -48,11 +70,104 @@ impl Suggestions {
     fn allowed(&self, key: &str) -> bool {
         self.permissions.iter().any(|k| k == key)
     }
+    fn commands(&mut self, query: &str, me: &str) {
+        use Command::*;
+        let query = query.to_lowercase();
+        let (word, person) = query.split_once(' ').unwrap_or((&query, ""));
+        let ban = word == "ban" || word == "zbanuj";
+        if query.contains(' ') {
+            if !((ban && self.allowed("manageBans"))
+                || (matches!(word, "kick" | "wyrzuć") && self.allowed("moderateMembers")))
+            {
+                return;
+            }
+            let input = person.trim_start_matches('@');
+            for m in self
+                .members
+                .iter()
+                .filter(|m| m.id != me && (m.key.starts_with(input) || m.display.contains(input)))
+                .take(8)
+            {
+                let (task, verb) = if ban {
+                    (Task::Ban(m.id.clone(), String::new()), "Zablokuj")
+                } else {
+                    (Task::Kick(m.id.clone()), "Usuń z serwera")
+                };
+                self.choices.push(Choice {
+                    title: format!("@{}", m.username),
+                    detail: m.name.clone(),
+                    pick: Pick::Command(Moderate(task, format!("{verb} · @{}", m.username))),
+                });
+            }
+            return;
+        }
+        let mut add = |pl: &str, en: &str, detail: &str, pick: Pick| {
+            if pl.starts_with(word) || en.starts_with(word) {
+                self.choices.push(Choice {
+                    title: format!("/{pl}"),
+                    detail: detail.into(),
+                    pick,
+                });
+            }
+        };
+        let allowed = |key: &str| self.permissions.iter().any(|k| k == key);
+        if allowed("attachFiles") {
+            add("plik", "file", "Wybierz załączniki", Pick::Command(File));
+        }
+        add("ankieta", "poll", "Utwórz ankietę", Pick::Command(Poll));
+        if allowed("createEvents") {
+            add(
+                "wydarzenie",
+                "event",
+                "Nowe wydarzenie",
+                Pick::Command(Event),
+            );
+        }
+        add(
+            "zaplanuj",
+            "schedule",
+            "Wyślij później",
+            Pick::Command(Schedule),
+        );
+        add(
+            "przypięte",
+            "pinned",
+            "Przypięte wiadomości",
+            Pick::Command(Pinned),
+        );
+        add(
+            "status",
+            "status",
+            "Zmień status profilu",
+            Pick::Command(Status),
+        );
+        if allowed("moderateMembers") {
+            add(
+                "wyrzuć",
+                "kick",
+                "Usuń osobę z serwera",
+                Pick::Person(false),
+            );
+        }
+        if allowed("manageBans") {
+            add("zbanuj", "ban", "Zablokuj osobę", Pick::Person(true));
+        }
+        for cmd in &self.bots {
+            if cmd.name.to_lowercase().starts_with(word) {
+                self.choices.push(Choice {
+                    title: format!("/{}", cmd.name),
+                    detail: format!("{} · {}", cmd.bot.name, cmd.description),
+                    pick: Pick::Command(Bot(cmd.clone())),
+                });
+            }
+        }
+    }
     fn matches(&mut self, query: &str) {
         if self.allowed("mentionEveryone") {
             for (en, pl, detail) in GROUPS {
                 if en.starts_with(query) || pl.starts_with(query) {
                     self.choices.push(Choice {
+                        pick: Pick::Mention,
                         title: format!("@{pl}"),
                         detail: detail.into(),
                     })
@@ -63,6 +178,7 @@ impl Suggestions {
             for m in &self.members {
                 if m.key.starts_with(query) == prefix && (prefix || m.display.contains(query)) {
                     self.choices.push(Choice {
+                        pick: Pick::Mention,
                         title: format!("@{}", m.username),
                         detail: m.name.clone(),
                     });
@@ -91,6 +207,7 @@ impl ChatScene {
                     return None;
                 }
                 Some(Member {
+                    id: m.id.clone(),
                     username: m.username.clone(),
                     name: m.display_name.clone(),
                     key,
@@ -105,12 +222,49 @@ impl ChatScene {
             self.complete_at_caret()
         }
     }
+    pub(super) fn receive_commands(&mut self, token: u64, bots: Vec<BotCommand>) {
+        if self.suggestions.request == Some((self.active, token)) {
+            self.suggestions.bots = bots;
+            let selected = self.suggestions.selected;
+            self.complete_at_caret();
+            self.suggestions.selected =
+                selected.min(self.suggestions.choices.len().saturating_sub(1));
+        }
+    }
+    fn slash(&self) -> Option<&str> {
+        let d = &self.room().draft;
+        if self.live.is_none()
+            || self.room().mode.is_some()
+            || d.anchor.is_some()
+            || d.caret != d.body.len()
+            || d.body.len() > 128
+            || d.body.contains('\n')
+        {
+            return None;
+        }
+        d.body.strip_prefix('/')
+    }
     pub(super) fn complete_at_caret(&mut self) {
         self.suggestions.choices.clear();
         self.suggestions.pressed = None;
         self.suggestions.selected = 0;
-        if self.focus.focused != Some(Control::Input) || !self.preedit.is_empty() || self.no_text()
-        {
+        let editing = self.focus.focused == Some(Control::Input)
+            && self.preedit.is_empty()
+            && !self.no_text();
+        if editing && let Some(query) = self.slash().map(str::to_owned) {
+            let p = &mut self.suggestions;
+            if p.request.is_none_or(|(i, _)| i != self.active) && self.action.is_none() {
+                p.generation = p.generation.wrapping_add(1);
+                p.request = Some((self.active, p.generation));
+                p.bots.clear();
+                self.action = Some(Action::Chat(self.active, Op::SuggestCommands(p.generation)));
+            }
+            p.commands(&query, &self.shell.me_id);
+            return;
+        }
+        self.suggestions.request = None;
+        self.suggestions.bots.clear();
+        if !editing {
             return;
         }
         if let Some((start, query)) = mention(&self.room().draft) {
@@ -126,6 +280,25 @@ impl ChatScene {
         let mut item = p.choices.swap_remove(p.selected);
         p.choices.clear();
         let start = p.start;
+        if !matches!(item.pick, Pick::Mention) {
+            p.request = None;
+            p.bots.clear();
+            if self.slash().is_none() {
+                return;
+            }
+            self.rooms[self.active].draft = Draft::default();
+            match item.pick {
+                Pick::Command(command) => self.slash_form(command),
+                Pick::Person(ban) => {
+                    self.editor_mut()
+                        .insert(if ban { "/zbanuj @" } else { "/wyrzuć @" });
+                    self.complete_at_caret()
+                }
+                Pick::Mention => unreachable!(),
+            }
+            self.relayout();
+            return;
+        }
         let draft = &mut self.rooms[self.active].draft;
         if !matches!(mention(draft),Some((i,_)) if i==start) {
             return;
@@ -164,7 +337,10 @@ impl ChatScene {
         }
         let n = self.suggestions.choices.len();
         match event {
-            Event::Key(Key::Escape) => self.suggestions.choices.clear(),
+            Event::Key(Key::Escape) => {
+                self.suggestions.request = None;
+                self.suggestions.choices.clear()
+            }
             Event::Key(Key::Up) => {
                 self.suggestions.selected = (self.suggestions.selected + n - 1) % n
             }
@@ -242,6 +418,23 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stellarr_client::chat_ops::{Op, admin::BotCommand, moderation::Task};
+    pub(super) enum Command {
+        File,
+        Poll,
+        Schedule,
+        Event,
+        Pinned,
+        Status,
+        Bot(BotCommand),
+        Moderate(Task, String),
+    }
+    enum Pick {
+        Mention,
+        Command(Command),
+        Person(bool),
+    }
+
     fn scene(w: u32) -> ChatScene {
         let mut scene =
             ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
@@ -301,5 +494,55 @@ mod tests {
         c.event(Event::Down, 0);
         c.event(Event::Up, 0);
         assert_eq!(c.room().draft.body, "a@b @obecni ");
+    }
+
+    #[test]
+    fn slash_moderation_is_permission_gated_and_requires_confirmation() {
+        let mut c = scene(320);
+        c.event(Event::Text("/ban".into()), 0);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(0, Op::SuggestCommands(_)))
+        ));
+        assert!(!c.suggesting());
+        c.composer_permissions(vec!["manageBans".into()]);
+        c.event(Event::Key(Key::Backspace), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(c.room().draft.body, "/zbanuj @");
+        c.take_action();
+        c.event(Event::Text("ż".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.tools.is_open());
+        assert!(c.take_action().is_none());
+    }
+    #[test]
+    fn slash_bot_lookup_is_scoped_and_never_automatically_invokes() {
+        use stellarr_client::chat_ops::admin::{Bot, Field};
+        let mut c = scene(1280);
+        c.event(Event::Text("/weather".into()), 0);
+        let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
+            panic!()
+        };
+        let bot = BotCommand {
+            installation_id: "botid".into(),
+            name: "weather".into(),
+            description: "Weather".into(),
+            bot: Bot {
+                name: "Weather bot".into(),
+            },
+            options: vec![Field {
+                name: "City".into(),
+                kind: "string".into(),
+                required: true,
+                description: "Where?".into(),
+            }],
+        };
+        c.receive_commands(token + 1, vec![bot.clone()]);
+        assert!(!c.suggesting());
+        c.receive_commands(token, vec![bot]);
+        c.event(Event::Tab { reverse: false }, 0);
+        assert!(c.tools.is_open());
+        assert!(c.take_action().is_none());
+        assert!(c.room().draft.body.is_empty());
     }
 }

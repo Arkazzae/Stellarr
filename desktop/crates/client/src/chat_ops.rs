@@ -22,6 +22,7 @@ use stellarr_cache::{Attachment, Cache, Poll, Quote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    SuggestCommands(u64),
     Appearance(Option<appearance::Change>),
     Security(security::Op),
     Servers(servers::Request),
@@ -66,6 +67,7 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
     Applied(appearance::Theme),
     Security(security::View),
@@ -268,6 +270,14 @@ pub(crate) async fn run(
             return agenda::execute(api, &scope, request)
                 .await
                 .map(ResultView::Agenda);
+        }
+        Op::SuggestCommands(token) => {
+            let admin::Panel::Commands(list) =
+                admin::execute(api, &scope, admin::Request::Commands).await?
+            else {
+                return Err(INVALID);
+            };
+            return Ok(ResultView::Suggested(token, list));
         }
         Op::Admin(request) => {
             return admin::execute(api, &scope, request)
