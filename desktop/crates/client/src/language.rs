@@ -36,7 +36,7 @@ impl Locale {
     }
 }
 
-fn section(data: &mut Value, change: Option<Locale>) -> ResultWire<Option<Locale>> {
+pub(crate) fn section(data: &mut Value, change: Option<Locale>) -> ResultWire<Option<Locale>> {
     let v = data.get_mut("language").ok_or(INVALID)?;
     if v.is_null() && change.is_some() {
         *v = json!({});

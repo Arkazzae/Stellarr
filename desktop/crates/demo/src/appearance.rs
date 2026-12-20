@@ -214,6 +214,10 @@ impl ChatScene {
                 }
                 return;
             }
+            Language(i) => {
+                self.pick_locale(language::Locale::ALL[i]);
+                return;
+            }
             Rail => {
                 self.appearance.collapsed = !self.appearance.collapsed;
                 return;

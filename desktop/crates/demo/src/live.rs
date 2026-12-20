@@ -61,7 +61,7 @@ impl Row {
 impl From<Message<'_>> for Row {
     fn from(m: Message<'_>) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
-        let stamp = polish_stamp(&time).unwrap_or_else(|| time.clone());
+        let stamp = localized_stamp(&time).unwrap_or_else(|| time.clone());
         Self {
             remote: Some(Box::new(Meta {
                 day_start: false,
@@ -86,6 +86,7 @@ impl From<Message<'_>> for Row {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Language(language::Locale),
     Photo(stellarr_client::images::Photo),
     Browse,
     BrowseImage,
@@ -439,16 +440,29 @@ impl ChatScene {
     }
 }
 
-pub(super) fn polish_stamp(local: &str) -> Option<String> {
-    let months = [
-        "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
-    ];
+pub(super) fn localized_stamp(local: &str) -> Option<String> {
+    let months = match language::current() {
+        language::Locale::En => [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ],
+        language::Locale::De => [
+            "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+            "Dez.",
+        ],
+        language::Locale::Pl => [
+            "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
+        ],
+    };
     let year = local.get(..4)?.parse::<i32>().ok()?;
     let month = local.get(5..7)?.parse::<usize>().ok()?;
     let month = months.get(month.checked_sub(1)?)?;
     let day = local.get(8..10)?.parse::<u8>().ok()?;
     let time = local.get(11..16)?;
-    Some(format!("{day} {month} {year}, {time}"))
+    Some(if language::current() == language::Locale::De {
+        format!("{day}. {month} {year}, {time}")
+    } else {
+        format!("{day} {month} {year}, {time}")
+    })
 }
 
 #[test]

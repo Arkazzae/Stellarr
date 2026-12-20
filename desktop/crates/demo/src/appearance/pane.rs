@@ -5,6 +5,7 @@ pub(super) enum Target {
     Rail,
     Nav(usize),
     Close,
+    Language(usize),
     Scheme(u8),
     Preset(usize),
     Hex,
@@ -145,6 +146,13 @@ impl ChatScene {
                 }
                 y += ((labels.len() as u32).div_ceil(n) * (height + 8)) as i32 + 10;
             };
+        group(
+            tr!("Język", "Language", "Sprache"),
+            &language::Locale::ALL.map(language::Locale::name),
+            3,
+            34,
+            Language,
+        );
         group("Tryb", &["Ciemny", "Jasny", "System"], 3, 34, |i| {
             Scheme(i as u8)
         });
@@ -284,6 +292,7 @@ impl ChatScene {
             let hot = hover(rect) && (!item.scrolling || hover(b));
             s.with_clip(if item.scrolling { b } else { r }, |s| {
                 let active = match item.target {
+                    Language(i) => language::current() == language::Locale::ALL[i],
                     Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
                     Size(i) => t.size == i,
                     Density(compact) => t.compact == compact,

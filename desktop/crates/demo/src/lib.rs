@@ -30,6 +30,8 @@ const RED: Color = rgb(255, 131, 136).role(12);
 const CANVAS: Color = rgb(9, 9, 11).role(13);
 const ON_BRAND: Color = rgb(255, 255, 255).role(14);
 const WHITE: Color = rgb(255, 255, 255);
+#[macro_use]
+pub mod language;
 mod appearance;
 use appearance::{Appearance, Type};
 mod channel_panel;
@@ -126,6 +128,7 @@ struct Room {
 }
 
 pub struct ChatScene {
+    locale_choice: Option<language::Locale>,
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
     panel: channel_panel::ChannelPanel,
@@ -167,6 +170,7 @@ impl ChatScene {
             })
             .collect();
         Self {
+            locale_choice: None,
             appearance: Appearance::initial(),
             suggestions: Default::default(),
             panel: Default::default(),

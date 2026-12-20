@@ -41,7 +41,7 @@ impl Card {
         let local = stellarr_client::chat_ops::agenda::clock::stamp(&m.created_at);
         let (preview, highlight) = excerpt(text, query);
         Self {
-            stamp: live::polish_stamp(&local).unwrap_or(local),
+            stamp: live::localized_stamp(&local).unwrap_or(local),
             id: m.id.clone(),
             author: m.author.display_name.clone(),
             preview,

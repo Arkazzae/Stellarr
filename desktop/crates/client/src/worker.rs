@@ -920,8 +920,14 @@ impl Chat<'_> {
                             Some(
                                 read @ (Op::Index { .. } | Op::Threads | Op::Thread(_) | Op::Pins),
                             ) => {
-                                chat_ops::run(&self.api, &mut self.cache, read, activity.clone())
-                                    .await
+                                chat_ops::run(
+                                    &self.api,
+                                    &mut self.cache,
+                                    read,
+                                    activity.clone(),
+                                    self.out,
+                                )
+                                .await
                             }
                             _ => Err(ACCESS),
                         }
@@ -981,7 +987,14 @@ impl Chat<'_> {
                                 }
                             }
                         } else {
-                            chat_ops::run(&self.api, &mut self.cache, op, activity.clone()).await
+                            chat_ops::run(
+                                &self.api,
+                                &mut self.cache,
+                                op,
+                                activity.clone(),
+                                self.out,
+                            )
+                            .await
                         }
                     } else {
                         Err(ACCESS)

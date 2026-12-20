@@ -131,9 +131,18 @@ impl Change {
         Ok(Theme::parse(v))
     }
 }
-pub(super) async fn execute(api: &Api, change: Option<Change>) -> ResultWire<Theme> {
+pub(super) async fn execute(
+    api: &Api,
+    change: Option<Change>,
+    out: &crate::Output,
+) -> ResultWire<Theme> {
     let url = format!("{}/api/me/settings", api.origin);
     let mut data: Value = read(api.session(api.client.get(&url))).await?;
+    if change.is_none() {
+        // The account snapshot already includes language. Avoid a second GET.
+        let locale = crate::language::section(&mut data, None);
+        out.emit(crate::Event::Language(None, locale)).await;
+    }
     let section = data.get_mut("appearance").ok_or(INVALID)?;
     let Some(change) = change else {
         return Ok(Theme::parse(section));

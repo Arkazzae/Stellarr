@@ -46,6 +46,11 @@ impl Session {
     }
 
     pub fn new(wake: EventLoopProxy<()>, demo: bool, smoke: bool) -> Self {
+        let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .find_map(|name| stellarr_demo::language::Locale::parse(&env::var(name).ok()?))
+            .unwrap_or_default();
+        stellarr_demo::language::sign_in(locale);
         let (w, h) = (1280, 800);
         Self {
             w,
@@ -76,6 +81,7 @@ impl Session {
         }
     }
     fn form(w: u32, h: u32) -> Login {
+        stellarr_demo::language::reset();
         Login::new(w, h, env::var("STELLARR_URL").unwrap_or_default())
     }
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -255,6 +261,11 @@ impl Session {
             return redraw;
         };
         match action {
+            Action::Language(locale) => {
+                if !client.command(Command::Language(Some(locale))) {
+                    chat.language_result(Some(locale), Err(BUSY));
+                }
+            }
             Action::Copy(_) => unreachable!(),
             Action::OpenWeb(url) => {
                 if let Some(target) = stellarr_client::chat_ops::safe_link(&url)
@@ -499,6 +510,7 @@ impl Session {
         self.client = None;
         self.ids.clear();
         self.attempts.clear();
+        stellarr_demo::language::reset();
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
         login.error(reason);
     }
@@ -552,6 +564,11 @@ impl Session {
             Update::Voice(update) => {
                 if let Some(chat) = &mut self.chat {
                     chat.voice_update(update)
+                }
+            }
+            Update::Language(change, result) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.language_result(change, result)
                 }
             }
             Update::Bootstrap {

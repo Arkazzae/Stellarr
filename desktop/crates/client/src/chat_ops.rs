@@ -310,6 +310,7 @@ pub(crate) async fn run(
     cache: &mut Cache,
     op: Op,
     activity_updates: tokio::sync::mpsc::Sender<crate::Event>,
+    out: &crate::Output,
 ) -> ResultWire<ResultView> {
     // Only explicitly server- or account-scoped operations may run without
     // a selected text room. Message transfers use the stricter path above.
@@ -358,7 +359,7 @@ pub(crate) async fn run(
         }
         Op::Appearance(change) => {
             let loading = change.is_none();
-            let result = appearance::execute(api, change).await;
+            let result = appearance::execute(api, change, out).await;
             return if loading && !matches!(result, Err(crate::SESSION)) {
                 Ok(ResultView::Theme(result.ok()))
             } else {
