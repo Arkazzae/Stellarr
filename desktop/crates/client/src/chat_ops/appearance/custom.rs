@@ -98,3 +98,122 @@ impl Custom {
         v
     }
 }
+
+fn token((group, key): (&str, &str)) -> String {
+    let prefix = match group {
+        "backgrounds" => "background-",
+        "text" => "text-",
+        "borders" => "border-",
+        _ => "",
+    };
+    format!("--palette-{prefix}{key}")
+}
+impl Custom {
+    pub fn rename(&mut self, text: &str) {
+        self.name = name(&json!(text));
+    }
+    pub fn set_hex(&mut self, i: usize, s: &str) -> bool {
+        let Some(value) = parse(&format!("#{s}"), true) else {
+            return false;
+        };
+        let Some(slot) = self.roles.get_mut(i) else {
+            return false;
+        };
+        *slot = value;
+        self.css = None;
+        true
+    }
+    pub fn declarations(&self, accent: Option<u32>) -> String {
+        if let Some(source) = &self.css {
+            return source.clone();
+        }
+        let mut body = format!(
+            ":root {{\n  --palette-accent: #{:06x};\n",
+            accent.unwrap_or(self.accent)
+        );
+        for (i, role) in ROLES.into_iter().enumerate() {
+            body.push_str(&format!("  {}: #{};\n", token(role), self.hex(i)));
+        }
+        body.push_str("}\n");
+        body
+    }
+    /// Only parse a flat :root block. No selector engine, evaluation or URL resolution.
+    pub fn from_declarations(&self, source: &str) -> Option<Self> {
+        if !fits(source) {
+            return None;
+        }
+        let mut clean = String::new();
+        let mut rest = source;
+        while let Some((before, comment)) = rest.split_once("/*") {
+            clean.push_str(before);
+            rest = comment.split_once("*/")?.1;
+        }
+        clean.push_str(rest);
+        let body = clean
+            .trim()
+            .strip_prefix(":root")?
+            .trim_start()
+            .strip_prefix('{')?
+            .strip_suffix('}')?;
+        let mut out = Self::fork(self.based_on.unwrap_or(0));
+        out.name = self.name.clone();
+        let tokens = ROLES.map(token);
+        let mut any = false;
+        for declaration in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let (k, v) = declaration.split_once(':')?;
+            let key = k.trim_end();
+            let mut value = v.trim_start().to_owned();
+            if matches!(value.len(), 4 | 5) && value.starts_with('#') && value.is_ascii() {
+                value = format!(
+                    "#{}",
+                    value[1..].chars().flat_map(|c| [c, c]).collect::<String>()
+                );
+            }
+            if key == "--palette-accent" {
+                out.accent = parse(&value, false)? >> 8;
+            } else {
+                out.roles[tokens.iter().position(|t| t == key)?] = parse(&value, true)?;
+            }
+            any = true;
+        }
+        out.css = Some(source.to_owned());
+        any.then_some(out)
+    }
+    pub(super) fn export(&self, accent: Option<u32>) -> Value {
+        let mut v = self.write();
+        v["stellarrTheme"] = json!(1);
+        v["accent"] = json!(format!("#{:06x}", accent.unwrap_or(self.accent)));
+        v["colors"].as_object_mut().unwrap().remove("accent");
+        v.as_object_mut().unwrap().retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "stellarrTheme" | "accent" | "name" | "author" | "source" | "colors"
+            )
+        });
+        v
+    }
+}
+#[test]
+fn accepts_web_declarations_only() {
+    let c = Custom::fork(3);
+    let css = ":root { /* test */ --palette-border-default: #f003; --palette-accent: #ABC; }";
+    let edited = c.from_declarations(css).unwrap();
+    assert_eq!(edited.hex(12), "ff000033");
+    assert_eq!(edited.accent, 0xaabbcc);
+    assert_eq!(edited.declarations(None), css);
+    assert_eq!(
+        c.from_declarations(&c.declarations(None)).unwrap().roles,
+        c.roles
+    );
+    for bad in [
+        ":root {}",
+        ":root{--palette-accent:#1234}",
+        ":root{color:#fff}",
+        ":root{--palette-info:url(https://example.test)}",
+        ":root{--palette-info:#fff}body{}",
+        ":root{--palette-info:var(--x)}",
+        &format!(":root{{--palette-info:#fff;/*{}*/}}", "\n".repeat(2050)),
+    ] {
+        assert!(c.from_declarations(bad).is_none());
+    }
+}

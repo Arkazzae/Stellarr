@@ -38,7 +38,7 @@ impl Refresh {
 }
 /// Layer 0 is the clear image. Small prefiltered copies let the slider
 /// preview changes without performing a full convolution on the UI thread.
-fn decode(data: Vec<u8>) -> Option<Wallpaper> {
+pub(crate) fn decode(data: Vec<u8>) -> Option<Wallpaper> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .ok()?;
