@@ -1,3 +1,4 @@
+mod composer;
 mod home;
 use super::*;
 use home::{Home, Tab};
@@ -8,6 +9,7 @@ use view::label;
 pub(super) struct Panel {
     pub open: bool,
     home: Home,
+    extra: composer::Composer,
     pub unread: bool,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     list: State,
@@ -57,6 +59,13 @@ enum Button {
     Back,
     Call,
     Browse,
+    Emoji,
+    Queue,
+    New,
+    Cancel,
+    Deliver,
+    Time,
+    Item(usize),
     Rotate,
     Confirm,
     Refresh,
@@ -73,7 +82,7 @@ struct BoxArea {
 
 impl Panel {
     pub(super) fn private_fields(&self) -> bool {
-        self.open && (self.security.is_some() || self.code() || self.pending)
+        self.open && (self.security.is_some() || self.code() || self.pending || self.extra.open())
     }
     fn can_call(&self, c: &Conversation) -> bool {
         !self.history && c.plain()
@@ -330,6 +339,7 @@ impl ChatScene {
                     p.history = false;
                     p.security = None;
                     p.verified = None;
+                    p.extra = Default::default();
                     p.file = None;
                     p.retry = None;
                     p.notice = "Rozmowa jest już niedostępna.";
@@ -379,6 +389,7 @@ impl ChatScene {
                 p.history = false;
                 p.rotate = false;
                 p.verified = None;
+                p.extra = Default::default();
                 p.hover = None;
                 p.pressed = None;
                 p.confirm = None;
@@ -399,6 +410,27 @@ impl ChatScene {
         p.notice = "";
         match view {
             View::Changed(..) | View::Sync(_) => unreachable!(),
+            View::Schedule(id, rows) => {
+                if p.current()
+                    .is_some_and(|c| c.id == id && c.plain() && !p.history)
+                {
+                    p.extra.list(rows);
+                }
+            }
+            View::Queued(id) => {
+                if p.current().is_some_and(|c| c.id == id && c.plain()) {
+                    p.extra = Default::default();
+                    p.field = Draft::default();
+                    p.retry = None;
+                    p.file = None;
+                    p.notice = "Wiadomość zaplanowana.";
+                }
+            }
+            View::Emoji(values) => {
+                if p.current().is_some_and(|c| p.can_call(c)) && p.security.is_none() {
+                    p.extra.emoji(values);
+                }
+            }
             View::Saved => p.notice = "Zapisano plik w Downloads.",
             View::Declined(id) => {
                 p.ringing.remove(&id);
@@ -466,6 +498,7 @@ impl ChatScene {
                 p.rotate = false;
                 p.list = list;
                 p.conversation = None;
+                p.extra = Default::default();
                 p.scroll = 0;
                 p.field = Draft::default();
                 p.retry = None;
@@ -537,6 +570,9 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
+        if p.extra.open() {
+            return p.extra.buttons(&self.social_area());
+        }
         let mut controls = vec![
             (Button::Back, Rect::new(x, 14, 66, 34), "Wróć"),
             (Button::Refresh, Rect::new(end - 76, 14, 76, 34), "Odśwież"),
@@ -643,7 +679,20 @@ impl ChatScene {
             ));
         }
         if p.editable() {
+            let plain = p.current().is_some_and(Conversation::plain);
             if !p.code() {
+                controls.push((
+                    Button::Emoji,
+                    Rect::new(end - 82, bottom + 15, 36, 42),
+                    "smiley",
+                ));
+                if plain {
+                    controls.push((
+                        Button::Queue,
+                        Rect::new(end - 122, bottom + 15, 36, 42),
+                        "clock",
+                    ))
+                }
                 controls.push((
                     Button::Browse,
                     Rect::new(x, bottom + 15, 38, 42),
@@ -655,7 +704,12 @@ impl ChatScene {
                 if p.code() {
                     Rect::new(x, bottom + 15, width.saturating_sub(92), 42)
                 } else {
-                    Rect::new(x + 42, bottom + 15, width.saturating_sub(88), 42)
+                    Rect::new(
+                        x + 42,
+                        bottom + 15,
+                        width.saturating_sub(if plain { 168 } else { 128 }),
+                        42,
+                    )
                 },
                 "",
             ));
@@ -706,7 +760,7 @@ impl ChatScene {
     pub(super) fn social_event(&mut self, event: Event) {
         let area = self.social_area();
         let controls = self.social_buttons();
-        let event = match self.home_event(event, &controls) {
+        let event = match self.composer_event(event, &controls) {
             Some(e) => e,
             None => return,
         };
@@ -800,6 +854,10 @@ impl ChatScene {
             }
             return;
         }
+        if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
+            self.composer_action(action);
+            return;
+        }
         if self.navigate(&action) {
             return;
         }
@@ -878,6 +936,7 @@ impl ChatScene {
                     let op = op.clone();
                     p.security = None;
                     p.verified = None;
+                    p.extra = Default::default();
                     op
                 }
                 Some(Security::Replacement(_, ticket, true)) => {
@@ -1044,6 +1103,10 @@ impl ChatScene {
             bottom,
         } = self.social_area();
         s.clear(ROOM);
+        if p.extra.open() {
+            self.draw_composer_tool(s);
+            return;
+        }
         if p.security.is_none() && self.draw_home(s) {
             return;
         }
@@ -1298,7 +1361,10 @@ impl ChatScene {
                     ROOM
                 },
             );
-            if matches!(text, "paperclip" | "x" | "send" | "history" | "Zadzwoń") {
+            if matches!(
+                text,
+                "paperclip" | "x" | "send" | "smiley" | "clock" | "history" | "Zadzwoń"
+            ) {
                 stellarr_ui::icons::draw(
                     s,
                     if text == "Zadzwoń" { "phone" } else { text },
@@ -1718,6 +1784,71 @@ mod tests {
         assert!(scene.room().draft.body.is_empty());
     }
     #[test]
+    fn scheduling_and_emoji_keep_separate_drafts_and_refuse_encrypted_delays() {
+        use stellarr_client::social::Plan;
+        let mut scene = chat();
+        scene.resize(320, 300);
+        scene.open_social();
+        scene.take_action();
+        let press = |scene: &mut ChatScene, b: Button| {
+            let rect = scene
+                .social_buttons()
+                .into_iter()
+                .find(|item| item.0 == b)
+                .unwrap()
+                .1;
+            click(scene, rect);
+        };
+        scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        assert!(
+            !scene
+                .social_buttons()
+                .iter()
+                .any(|(b, ..)| matches!(b, Button::Queue | Button::Emoji))
+        );
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(
+            !scene
+                .social_buttons()
+                .iter()
+                .any(|(b, ..)| *b == Button::Queue)
+        );
+        press(&mut scene, Button::Emoji);
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::Emoji)));
+        scene.social_result(View::Emoji(vec![":wave:".into()]));
+        scene.event(Event::Text("wave".into()), 0);
+        press(&mut scene, Button::Item(24));
+        assert_eq!(scene.social.field.body, ":wave:");
+        let mut list = state();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        scene.event(Event::Text("test".into()), 0);
+        scene.event(Event::Drop("file.png".into()), 0);
+        press(&mut scene, Button::Queue);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Plan(
+                "dm".into(),
+                "maja".into(),
+                Plan::List
+            )))
+        );
+        scene.social_result(View::Schedule("dm".into(), vec![]));
+        press(&mut scene, Button::New);
+        press(&mut scene, Button::Submit);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan::New{content,file:Some(_),..}))) if id=="dm"&&peer=="maja"&&content=="test")
+        );
+        scene.social_result(View::Error("błąd"));
+        assert!(scene.social.file.is_some());
+        assert_eq!(scene.social.field.body, "test");
+    }
+    #[test]
     fn background_updates_preserve_unlock_inputs_and_presence() {
         let mut scene = chat();
         scene.open_social();
@@ -1871,9 +2002,10 @@ mod tests {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
         for (w, h) in [(1280, 720), (390, 844), (320, 300)] {
-            for name in ["friends", "dm", "locked", "rail"] {
+            for name in ["friends", "dm", "locked", "rail", "queue", "emoji", "empty"] {
                 let mut scene = chat();
                 scene.resize(w, h);
+                scene.voice = Some(stellarr_client::voice::fixture());
                 scene.open_social();
                 scene.social_result(View::List(friends()));
                 if name == "dm" || name == "locked" {
@@ -1881,6 +2013,24 @@ mod tests {
                     if name == "dm" {
                         scene.social_result(View::Unlocked("dm".into(), page(true)));
                     }
+                } else if name == "queue" || name == "emoji" {
+                    let mut list = friends();
+                    list.conversations[0].encryption = Some(Encryption {
+                        state: "off".into(),
+                        requested_by_id: None,
+                        enabled_at: None,
+                        current_epoch_id: None,
+                    });
+                    scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+                    if name == "emoji" {
+                        scene.social_result(View::Emoji(vec![":wave:".into()]));
+                    } else {
+                        scene.event(Event::Text("Spotkamy się w sobotę?".into()), 0);
+                        scene.social_result(View::Schedule("dm".into(), vec![]));
+                        scene.composer_action(Button::New);
+                    }
+                } else if name == "empty" {
+                    scene.social_result(View::List(State::default()));
                 } else if name == "rail" {
                     scene.social.home.drawer = true
                 }

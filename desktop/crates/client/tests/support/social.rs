@@ -361,6 +361,43 @@ async fn exercise(encrypted: bool) {
                 .error_for_status()
                 .is_ok()
         );
+        use stellarr_client::{chat_ops::agenda::utc_after, social::Plan};
+        let action = |plan| Op::Plan(id.clone(), request.user.id.clone(), plan);
+        let create = || {
+            action(Plan::New {
+                content: "później".into(),
+                at: utc_after(120),
+                file: Some(photo.clone()),
+            })
+        };
+        assert!(matches!(submit(Op::Emoji).await, View::Emoji(_)));
+        assert!(matches!(submit(create()).await, View::Queued(_)));
+        let View::Schedule(_, rows) = submit(action(Plan::List)).await else {
+            panic!("DM agenda")
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].attachments[0].name, "dm.png");
+        let item = rows[0].id.clone();
+        let View::Schedule(_, rows) = submit(action(Plan::Edit(
+            item.clone(),
+            "zmiana".into(),
+            utc_after(90),
+        )))
+        .await
+        else {
+            panic!("DM edit")
+        };
+        assert_eq!(rows[0].content.as_deref(), Some("zmiana"));
+        assert!(
+            matches!(submit(action(Plan::Cancel(item))).await,View::Schedule(_,rows) if rows.is_empty())
+        );
+        assert!(matches!(submit(create()).await, View::Queued(_)));
+        let View::Schedule(_, rows) = submit(action(Plan::List)).await else {
+            panic!("DM agenda")
+        };
+        assert!(
+            matches!(submit(action(Plan::Deliver(rows[0].id.clone()))).await,View::Schedule(_,rows) if rows.is_empty())
+        );
         let View::Prepared(Some(code)) = submit(Op::Prepare).await else {
             panic!("prepare")
         };
@@ -391,6 +428,7 @@ async fn exercise(encrypted: bool) {
             submit(send_photo(request.user.id.clone())).await,
             View::Error(_)
         ));
+        assert!(matches!(submit(create()).await, View::Error(_)));
         let signal = Arc::new(Notify::new());
         let notify = signal.clone();
         let other = Client::start(

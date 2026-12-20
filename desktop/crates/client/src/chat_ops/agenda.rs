@@ -88,6 +88,8 @@ pub struct Scheduled {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Destination {
+    pub kind: String,
+    pub conversation_id: Option<String>,
     pub channel_id: Option<String>,
     pub server_id: Option<String>,
 }
@@ -171,7 +173,7 @@ pub fn utc_after(minutes: i64) -> String {
         t.minute()
     )
 }
-fn utc(text: &str) -> ResultWire<String> {
+pub(crate) fn utc(text: &str) -> ResultWire<String> {
     const BAD: &str = "Wpisz czas UTC jako RRRR-MM-DD GG:MM.";
     if text.len() != 16
         || !text.is_ascii()
@@ -208,7 +210,9 @@ pub(super) async fn execute(
     let post = |path: &str| api.session(api.client.post(url(path)));
     let channel = key(&scope.channel_id)?;
     let here = |m: &Scheduled| {
-        m.target.channel_id.as_deref() == Some(channel)
+        m.target.kind == "channel"
+            && m.target.conversation_id.is_none()
+            && m.target.channel_id.as_deref() == Some(channel)
             && m.target
                 .server_id
                 .as_ref()

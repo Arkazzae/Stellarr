@@ -1,8 +1,10 @@
 //! Account-scoped social data never enters the channel cache.
+mod plan;
 use crate::{
     INVALID, ResultWire,
     http::{Api, checked, read, valid_id},
 };
+pub use plan::Plan;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -107,6 +109,8 @@ impl std::fmt::Debug for Secret {
 }
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
+    Emoji,
+    Plan(String, String, Plan),
     CancelTransfer,
     SendFile {
         conversation: String,
@@ -160,6 +164,9 @@ impl std::fmt::Debug for Op {
 }
 #[derive(Debug)]
 pub enum View {
+    Emoji(Vec<String>),
+    Queued(String),
+    Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
     Sync(State),
     Changed(String, Option<Encryption>),
     Saved,
@@ -205,7 +212,8 @@ impl Op {
     pub fn is_transfer(&self) -> bool {
         matches!(
             self,
-            Self::Download(..)
+            Self::Plan(_, _, Plan::New { .. })
+                | Self::Download(..)
                 | Self::SendFile { .. }
                 | Self::SaveFile(_)
                 | Self::Sealed { file: Some(_), .. }
@@ -214,6 +222,13 @@ impl Op {
 }
 
 pub(crate) enum Submission {
+    Planned {
+        conversation: String,
+        peer: String,
+        text: String,
+        at: String,
+        files: Vec<String>,
+    },
     Plain {
         conversation: String,
         peer: String,
@@ -231,6 +246,13 @@ pub(crate) enum Submission {
 impl Submission {
     pub async fn send(self, api: &Api, vault: &crate::e2ee::Vault, me: &str) -> ResultWire<View> {
         let (conversation, text, key, encrypted, ids) = match self {
+            Self::Planned {
+                conversation,
+                peer,
+                text,
+                at,
+                files,
+            } => return plan::create(api, vault, conversation, peer, text, at, files).await,
             Self::Plain {
                 conversation,
                 peer,
@@ -304,6 +326,34 @@ pub(crate) fn transfer(
     vault: &crate::e2ee::Vault,
 ) -> ResultWire<Transfer> {
     match op {
+        Op::Plan(
+            conversation,
+            peer,
+            Plan::New {
+                content: text,
+                at,
+                file,
+            },
+        ) => {
+            if !vault.plain(&conversation) {
+                return Err(INVALID);
+            }
+            let at = crate::chat_ops::agenda::utc(&at)?;
+            Ok(Box::pin(vault.guarded(async move {
+                let mut files = vec![];
+                if let Some(path) = file {
+                    plain_call(&api, &conversation, &peer).await?;
+                    files.push(crate::chat_ops::upload(&api, &path).await?.id);
+                }
+                Ok(Some(Submission::Planned {
+                    conversation,
+                    peer,
+                    text,
+                    at,
+                    files,
+                }))
+            })))
+        }
         Op::SaveFile(file) => Ok(Box::pin(vault.guarded(async move {
             let dir = std::env::home_dir().ok_or(INVALID)?.join("Downloads");
             crate::chat_ops::download(&api, &file, &dir).await?;
@@ -400,6 +450,8 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         _ => Purpose::Active,
     };
     let request = match op {
+        Op::Emoji => return plan::emoji(api).await,
+        Op::Plan(id, peer, plan) => return plan::change(api, vault, &id, &peer, plan).await,
         Op::Download(..) | Op::SendFile { .. } | Op::SaveFile(_) | Op::CancelTransfer => {
             return Err(INVALID);
         }
@@ -689,5 +741,41 @@ impl Message {
                 crate::images::queue(queue, &path, false)
             }
         }
+    }
+}
+
+// Same empty-state WebP artwork as the web client's friends/stickers.ts.
+// Decode a trusted local resource on first use, outside the asset queue.
+pub enum Moment {
+    Invite,
+    Pending,
+    Search,
+    Offline,
+    Blocked,
+}
+impl Moment {
+    pub fn rgba(&self) -> (u32, u32, &'static [u8]) {
+        macro_rules! baked {
+            ($file:literal) => {{
+                static IMAGE: std::sync::OnceLock<image::RgbaImage> = std::sync::OnceLock::new();
+                IMAGE.get_or_init(|| {
+                    image::load_from_memory(include_bytes!(concat!(
+                        "../../../../web/public/mascot/",
+                        $file,
+                        "-104.webp"
+                    )))
+                    .expect("bundled friends artwork")
+                    .into_rgba8()
+                })
+            }};
+        }
+        let image = match self {
+            Self::Invite => baked!("05-invite-friends"),
+            Self::Search => baked!("33-finding-message"),
+            Self::Offline => baked!("51-quiet-night"),
+            Self::Pending => baked!("10-reading"),
+            Self::Blocked => baked!("55-moderation"),
+        };
+        (image.width(), image.height(), image.as_raw())
     }
 }

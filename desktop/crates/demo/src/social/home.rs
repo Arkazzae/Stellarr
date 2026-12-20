@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::social::User;
-use stellarr_ui::icons::{self, draw as icon};
+use stellarr_ui::icons::draw as icon;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -663,7 +663,25 @@ impl ChatScene {
                 if count == 0 && !p.pending {
                     let mid = (bottom / 2 + 68).max(164);
                     if bottom > 340 {
-                        icons::welcome(s, Rect::new((x + end) / 2 - 52, mid - 98, 104, 96))
+                        use stellarr_client::social::Moment;
+                        let art = if !p.home.query.body.is_empty() {
+                            Moment::Search
+                        } else {
+                            match p.home.tab {
+                                Tab::Pending => Moment::Pending,
+                                Tab::Blocked => Moment::Blocked,
+                                Tab::Online if !p.list.friends.is_empty() => Moment::Offline,
+                                _ => Moment::Invite,
+                            }
+                        };
+                        let (w, h, pixels) = art.rgba();
+                        s.bitmap(
+                            Rect::new((x + end) / 2 - 52, mid - 110, 104, 104),
+                            w,
+                            h,
+                            pixels,
+                            false,
+                        );
                     }
                     let msg = if !p.home.query.body.is_empty() {
                         "Brak wyników wyszukiwania"
@@ -702,7 +720,11 @@ impl ChatScene {
     }
 }
 impl ChatScene {
-    pub(super) fn home_event(&mut self, event: Event, controls: &Controls) -> Option<Event> {
+    pub(super) fn home_event(
+        &mut self,
+        event: Event,
+        controls: &[(Button, Rect, &'static str)],
+    ) -> Option<Event> {
         let side = self.side_width();
         let drawer = self.rail_only();
         let floating = self.floating();
