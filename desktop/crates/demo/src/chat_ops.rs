@@ -71,6 +71,7 @@ fn reaction(emoji: &str) -> &str {
 enum Pick {
     Relationship(String, Box<stellarr_client::social::Op>),
     FormatTray,
+    MessageAction(String, fn(usize) -> Control),
     IntegrationLink(String),
     SignOut,
     OpenWeb(String),
@@ -285,6 +286,32 @@ impl ChatScene {
     pub(super) fn open_more(&mut self, i: usize) {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
             self.tools.detail(m.clone(), &self.shell.me_id);
+            if self.geometry.compact_actions {
+                let action = |f: fn(usize) -> Control| Pick::MessageAction(m.id.clone(), f);
+                if self.room().messages[i].own() {
+                    self.tools.choices.insert(
+                        0,
+                        (
+                            tr!("Usuń wiadomość", "Delete message", "Nachricht löschen").into(),
+                            action(Control::Delete),
+                        ),
+                    );
+                    self.tools.choices.insert(
+                        0,
+                        (
+                            tr!("Edytuj", "Edit", "Bearbeiten").into(),
+                            action(Control::Edit),
+                        ),
+                    );
+                }
+                self.tools.choices.insert(
+                    0,
+                    (
+                        tr!("Odpowiedz", "Reply", "Antworten").into(),
+                        action(Control::Reply),
+                    ),
+                );
+            }
             if let Some(kind) = m.integration {
                 self.tools.choices.insert(
                     0,
@@ -319,8 +346,8 @@ impl ChatScene {
         self.choose(0);
     }
     pub(super) fn open_attach(&mut self) {
-        let compact =
-            (self.geometry.field.width < 336 && self.room().language().is_none()).then(|| {
+        let compact = (self.compact_composer(&self.geometry) && self.room().language().is_none())
+            .then(|| {
                 (
                     tr!(
                         "Formatowanie i kod",
@@ -776,6 +803,18 @@ impl ChatScene {
             }
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
             Pick::Apply(task) => Op::Moderate(task),
+            Pick::MessageAction(id, control) => {
+                self.tools = Tools::default();
+                if let Some(i) = self
+                    .room()
+                    .messages
+                    .iter()
+                    .position(|row| row.wire().is_some_and(|m| m.id == id))
+                {
+                    self.activate(control(i));
+                }
+                return;
+            }
             Pick::FormatTray => {
                 self.tools = Tools::default();
                 self.activate(Control::Format);

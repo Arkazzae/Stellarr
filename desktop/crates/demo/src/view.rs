@@ -222,7 +222,9 @@ impl ChatScene {
                     icon(s, "heart", x + 7, r.y + 4, 16, RED);
                     draw(s, x + 29, r.y + 3, &msg.likes.to_string(), 13, INK);
                 }
-                if active {
+                if let Some(r) = self.more_rect(i) {
+                    self.button(s, More(i), r, "dots")
+                } else if active {
                     for (c, r) in self.tools(i) {
                         s.fill(r, PANEL);
                         self.button(

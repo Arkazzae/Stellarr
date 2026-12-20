@@ -49,7 +49,9 @@ impl Input {
             if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 self.pad_touch = None
             }
-            if !chat?.pad_touch(position.x.floor() as i32, position.y.floor() as i32) {
+            let chat = chat?;
+            let (x, y) = (position.x.floor() as i32, position.y.floor() as i32);
+            if !chat.pad_touch(x, y) && !chat.channel_touch(x, y, t.phase == TouchPhase::Started) {
                 return None;
             }
             return match t.phase {
@@ -64,6 +66,13 @@ impl Input {
                 TouchPhase::Ended => Some(Event::Up),
                 TouchPhase::Cancelled => Some(Event::Leave),
             };
+        }
+        if matches!(event, WindowEvent::CursorMoved { .. })
+            && self.pad_touch.is_none()
+            && let Some(chat) = chat
+        {
+            chat.pointer_coarse(false);
+            return self.translate(event, scale);
         }
         if let WindowEvent::ModifiersChanged(mods) = &event
             && self.talk.is_some()

@@ -114,6 +114,7 @@ impl Row {
 }
 #[derive(Default)]
 pub(super) struct Shell {
+    pub coarse: bool,
     navigation: Option<navigation::Navigation>,
     pub media_open: bool,
     pub sound_page: Option<u8>,
@@ -164,6 +165,7 @@ impl Shell {
 }
 
 pub(super) struct Geometry {
+    pub compact_actions: bool,
     pub w: u32,
     pub h: u32,
     pub viewport: Rect,
@@ -216,6 +218,7 @@ impl Geometry {
         );
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
         Self {
+            compact_actions: false,
             w,
             h,
             viewport,
@@ -234,7 +237,7 @@ impl Geometry {
     pub fn column(&self) -> u32 {
         self.viewport
             .width
-            .saturating_sub(52 + 2 * self.padding() as u32)
+            .saturating_sub(52 + 2 * self.padding() as u32 + 34 * u32::from(self.compact_actions))
             .min(72 * width("0", 15))
     }
     pub fn end(&self) -> i32 {
@@ -342,6 +345,28 @@ impl ChatScene {
         self.room().timeline.visible().find(|&i| {
             y >= self.row_y(i) + self.room().messages[i].day_inset() as i32 && y < self.row_y(i + 1)
         })
+    }
+    pub(super) fn more_rect(&self, i: usize) -> Option<Rect> {
+        if !self.geometry.compact_actions || self.room().messages[i].wire().is_none() {
+            return None;
+        }
+        let row = &self.room().messages[i];
+        let h = self
+            .room()
+            .timeline
+            .height(i)
+            .saturating_sub(row.day_inset());
+        let y = self.row_y(i) + row.day_inset() as i32;
+        Some(Rect::new(
+            self.geometry.end() - 46,
+            y + if row.grouped {
+                0
+            } else {
+                18.min(h.saturating_sub(44)) as i32
+            },
+            44,
+            h.min(44),
+        ))
     }
     pub(super) fn tools(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> {
         let y = (self.row_y(i) + self.room().messages[i].day_inset() as i32)
@@ -586,7 +611,7 @@ impl ChatScene {
                 list.push((Attach, Rect::new(x, g.send.y, step, step)));
             }
             let send = self.show_send();
-            for (i, key) in self.composer_buttons(g.field.width).enumerate() {
+            for (i, key) in self.composer_buttons(g).enumerate() {
                 let x = g.send.x - step as i32 * (i as i32 + i32::from(send));
                 list.push((key, Rect::new(x, g.send.y, step, step)));
             }
@@ -594,7 +619,7 @@ impl ChatScene {
                 list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
             } else if self.shell.format {
                 let cols = self.button_columns(g);
-                for (n, key) in self.toolbar(g.field.width).enumerate() {
+                for (n, key) in self.toolbar(g).enumerate() {
                     let dx = n as u32 % cols * step;
                     let dy = n as u32 / cols * step;
                     list.push((
@@ -648,24 +673,23 @@ impl ChatScene {
         let (x, y) = self.pointer?;
         let g = &self.geometry;
         if let Some(i) = self.hover_row() {
-            return self
-                .tools(i)
-                .find(|(_, r)| r.contains(x, y))
-                .map(|(c, _)| c)
-                .or_else(|| {
-                    self.preview_rects(i)
-                        .find(|(_, r)| r.contains(x, y))
-                        .map(|(c, _)| c)
-                })
-                .or_else(|| {
-                    Some(
-                        if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
-                            Reaction(i)
-                        } else {
-                            RowAt(i)
-                        },
-                    )
-                });
+            if let Some(r) = self.more_rect(i) {
+                if r.contains(x, y) {
+                    return Some(More(i));
+                }
+            } else if let Some((c, _)) = self.tools(i).find(|(_, r)| r.contains(x, y)) {
+                return Some(c);
+            }
+            if let Some((c, _)) = self.preview_rects(i).find(|(_, r)| r.contains(x, y)) {
+                return Some(c);
+            }
+            return Some(
+                if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
+                    Reaction(i)
+                } else {
+                    RowAt(i)
+                },
+            );
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
@@ -684,6 +708,11 @@ impl ChatScene {
         let mut list = self.controls();
         if !self.overlay() && !self.shell.drawer {
             for i in self.room().timeline.visible() {
+                if let Some(r) = self.more_rect(i)
+                    && r.intersection(self.geometry.viewport).is_some()
+                {
+                    list.push((More(i), r))
+                }
                 list.extend(
                     self.preview_rects(i)
                         .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),

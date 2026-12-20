@@ -285,7 +285,10 @@ impl ChatScene {
         }
         let Some(l) = &mut self.live else { return };
         l.older = older;
-        if matches!(self.focus.focused, Some(Control::Preview(..))) {
+        if matches!(
+            self.focus.focused,
+            Some(Control::Preview(..) | Control::More(_))
+        ) {
             self.focus.focused = None;
         }
         if matches!(
@@ -294,6 +297,7 @@ impl ChatScene {
                 Control::Like(_)
                     | Control::RowAt(_)
                     | Control::Preview(..)
+                    | Control::More(_)
                     | Control::Reaction(_)
                     | Control::Reply(_)
                     | Control::Copy(_)

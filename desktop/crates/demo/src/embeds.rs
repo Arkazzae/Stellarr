@@ -332,6 +332,34 @@ mod tests {
         assert!(c.take_action().is_none());
     }
     #[test]
+    fn compact_actions_and_preview_have_separate_targets_and_stable_ids() {
+        for w in [320, 680, 767, 768, 1280] {
+            let mut c = scene(w, 700);
+            let mut rows = vec![linked(1)];
+            sync(&mut c, &rows);
+            let more = c.more_rect(0);
+            assert_eq!(more.is_some(), w < 768);
+            if let Some(r) = more {
+                let link = c.preview_rects(0).next().unwrap().1;
+                assert!(r.intersection(link).is_none());
+                assert_eq!(r.width, 44);
+                assert!(c.channel_touch(r.x + 22, r.y + 22, true));
+                c.event(Event::Down, 0);
+                c.event(Event::Up, 0);
+                assert!(c.tools.is_open());
+                rows.insert(0, row(0));
+                sync(&mut c, &rows);
+                c.event(Event::Key(Key::Enter), 0);
+                assert!(matches!(c.room().mode,Some(Mode::Reply(ref id,_)) if id=="m1"));
+            }
+            c.pointer_coarse(true);
+            assert!(c.compact_composer(&c.geometry));
+            assert_eq!(c.more_rect(0).is_some(), w < 768);
+            c.pointer_coarse(false);
+            assert_eq!(c.compact_composer(&c.geometry), w < 768);
+        }
+    }
+    #[test]
     fn unsafe_thumbnails_links_and_spoilers_are_not_disclosed() {
         let mut e = card();
         e.thumbnail_url = Some("https://remote.test/pixel".into());

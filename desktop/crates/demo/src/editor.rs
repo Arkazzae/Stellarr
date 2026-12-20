@@ -153,9 +153,12 @@ impl ChatScene {
                     && !matches!(self.room().mode, Some(Mode::Delete(..)))
         })
     }
-    pub(super) fn toolbar(&self, field_width: u32) -> impl Iterator<Item = Control> {
+    pub(super) fn compact_composer(&self, g: &Geometry) -> bool {
+        self.live.is_some() && (g.w < 768 || self.shell.coarse)
+    }
+    pub(super) fn toolbar(&self, g: &Geometry) -> impl Iterator<Item = Control> {
         use Control::*;
-        let show_code = field_width < 480
+        let show_code = (self.compact_composer(g) || g.field.width < 480)
             && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
         [
             Some(Style(Key::Bold)),
@@ -165,27 +168,24 @@ impl ChatScene {
             Some(Mention),
             Some(Spoiler),
             show_code.then_some(CodeMode),
-            (self.live.is_some() && field_width < 336).then_some(Format),
+            self.compact_composer(g).then_some(Format),
         ]
         .into_iter()
         .flatten()
     }
     pub(super) fn button_step(&self, g: &Geometry) -> u32 {
-        if self.live.is_some() && g.field.width < 480 {
-            44
-        } else {
-            36
-        }
+        if self.compact_composer(g) { 44 } else { 36 }
     }
     pub(super) fn button_columns(&self, g: &Geometry) -> u32 {
         (g.field.width.saturating_sub(20) / self.button_step(g)).max(1)
     }
-    pub(super) fn composer_buttons(&self, field_width: u32) -> impl Iterator<Item = Control> {
+    pub(super) fn composer_buttons(&self, g: &Geometry) -> impl Iterator<Item = Control> {
         use Control::*;
         if self.room().language().is_some() {
             return [Some(CodeMode), None, None, None].into_iter().flatten();
         }
-        let code = field_width >= 480
+        let code = !self.compact_composer(g)
+            && g.field.width >= 480
             && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
         let record =
             self.live.is_some() && self.room().draft.body.is_empty() && self.recorder_available();
@@ -193,18 +193,23 @@ impl ChatScene {
             record.then_some(Record),
             Some(Emoji),
             code.then_some(CodeMode),
-            (self.live.is_none() || field_width >= 336).then_some(Format),
+            (!self.compact_composer(g)).then_some(Format),
         ]
         .into_iter()
         .flatten()
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
         let step = self.button_step(g);
-        let buttons =
-            self.composer_buttons(g.field.width).count() as u32 + u32::from(self.show_send());
+        let buttons = self.composer_buttons(g).count() as u32 + u32::from(self.show_send());
+        if step == 44 {
+            g.field.height += 8;
+            g.field.y -= 8;
+            g.text.y -= 4;
+            g.viewport.height = g.viewport.height.saturating_sub(8)
+        }
         g.send = Rect::new(
             g.field.x + g.field.width as i32 - 11 - step as i32,
-            g.field.y + (54 - step as i32) / 2,
+            g.field.y + (g.field.height as i32 - step as i32) / 2,
             step,
             step,
         );
@@ -224,8 +229,7 @@ impl ChatScene {
                 .min(g.viewport.height.saturating_sub(40) / 22);
         if self.shell.format || self.room().language().is_some() {
             let tray = if self.shell.format && self.room().language().is_none() && step == 44 {
-                6 + step
-                    * (self.toolbar(g.field.width).count() as u32).div_ceil(self.button_columns(g))
+                6 + step * (self.toolbar(g).count() as u32).div_ceil(self.button_columns(g))
             } else {
                 32
             };
@@ -489,7 +493,7 @@ fn live_toolbar_reflows_across_send_and_touch_disclosure() {
                 .collect::<Vec<_>>()
         };
         assert!(!buttons(&c).iter().any(|(k, _)| *k == Send));
-        if w == 320 {
+        if w < 768 {
             assert!(c.geometry.text.width >= 130);
             assert!(!buttons(&c).iter().any(|(k, _)| *k == Format));
             c.activate(Attach);
@@ -508,7 +512,7 @@ fn live_toolbar_reflows_across_send_and_touch_disclosure() {
                 assert!(r.intersection(c.geometry.text).is_none(), "{key:?} at {w}");
                 assert_eq!(r.intersection(c.geometry.field), Some(*r), "{key:?} at {w}");
                 assert!(all[..i].iter().all(|(_, b)| r.intersection(*b).is_none()));
-                if w <= 479 {
+                if w < 768 {
                     assert_eq!((r.width, r.height), (44, 44))
                 }
                 c.event(Event::Move(r.x + 10, r.y + 10), 0);
@@ -516,5 +520,42 @@ fn live_toolbar_reflows_across_send_and_touch_disclosure() {
             }
             assert_eq!(c.focus.focused, Some(Input));
         }
+    }
+}
+
+impl ChatScene {
+    /// A narrow window always uses the sheet. Above 767 logical pixels the
+    /// active pointer decides, independently of rails or sidebar widths.
+    pub fn pointer_coarse(&mut self, coarse: bool) {
+        if self.shell.coarse != coarse {
+            self.shell.coarse = coarse;
+            if self.geometry.w >= 768 {
+                self.relayout()
+            }
+        }
+    }
+    pub fn channel_touch(&mut self, x: i32, y: i32, begin: bool) -> bool {
+        if self.live.is_none()
+            || self.social.open
+            || self.gallery_open()
+            || self.appearance.open
+            || self.emoji.is_open()
+            || self.panel.open
+            || self.shell.drawer
+            || self.overlay()
+            || self.shell.card.is_some()
+            || self.shell.media_open
+            || self.suggesting()
+        {
+            return false;
+        }
+        if begin {
+            self.pointer_coarse(true)
+        }
+        self.pointer = Some((x, y));
+        !begin
+            || self.tools.is_open()
+            || self.geometry.field.contains(x, y)
+            || matches!(self.hit(), Some(Control::More(_) | Control::Preview(..)))
     }
 }

@@ -222,6 +222,7 @@ impl ChatScene {
             next.rail.height = next.rail.height.saturating_sub(inset);
             next.servers.height = next.servers.height.saturating_sub(inset);
         }
+        next.compact_actions = self.live.is_some() && width < 768;
         self.panel.constrain(&mut next);
         self.grow_field(&mut next);
         next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
