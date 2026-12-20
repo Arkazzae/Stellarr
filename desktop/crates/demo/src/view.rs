@@ -775,8 +775,14 @@ impl ChatScene {
             Some(stellarr_client::voice::Source::Screen) => ("Ekran", RED),
             None => (v.rooms[i].name.as_str(), color),
         };
-        label(s, r.x + 36, r.y + 3, right, name, 13, accent);
-        label(s, r.x + 36, r.y + 21, right, status, 12, color);
+        let space = (right - r.x - 36).max(0) as u32;
+        let size = if width(name, 13) > space { 11 } else { 13 };
+        if space >= width(status, 12) {
+            label(s, r.x + 36, r.y + 3, right, name, size, accent);
+            label(s, r.x + 36, r.y + 21, right, status, 12, color);
+        } else if width(name, size) <= space {
+            label(s, r.x + 36, r.y + 12, right, name, size, accent);
+        }
     }
     fn paint_voice_overlay(&self, s: &mut Surface) {
         if self.shell.media_open {
