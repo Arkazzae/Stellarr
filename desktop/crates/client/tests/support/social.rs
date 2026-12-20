@@ -8,7 +8,7 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
             notify.notified().await;
             while let Some(event) = client.try_recv() {
                 match event {
-                    Event::Social(View::Changed(..)) => continue,
+                    Event::Social(View::Changed(..) | View::Sync(_)) => continue,
                     Event::Social(view) => return view,
                     Event::Ended(e) => panic!("{e}"),
                     _ => {}
@@ -105,6 +105,22 @@ async fn exercise(encrypted: bool) {
         .unwrap()
         .error_for_status()
         .unwrap();
+    // A remote acceptance must refresh the existing home without an explicit
+    // refresh command or a switch to the new room.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            wake.notified().await;
+            while let Some(event) = client.try_recv() {
+                if let Event::Social(View::Sync(list)) = event
+                    && list.friends.iter().any(|f| f.user.id == request.user.id)
+                {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("friend acceptance notification");
     let View::Conversation(list, id, _) = submit(Op::Open(request.user.id.clone())).await else {
         panic!("open")
     };

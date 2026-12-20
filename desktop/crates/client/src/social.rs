@@ -160,6 +160,7 @@ impl std::fmt::Debug for Op {
 }
 #[derive(Debug)]
 pub enum View {
+    Sync(State),
     Changed(String, Option<Encryption>),
     Saved,
     Declined(String),
@@ -181,7 +182,7 @@ pub enum View {
 fn identifier(id: &str) -> ResultWire<&str> {
     valid_id(id).then_some(id).ok_or(INVALID)
 }
-async fn state(api: &Api) -> ResultWire<State> {
+pub(crate) async fn state(api: &Api) -> ResultWire<State> {
     read(api.session(api.client.get(format!("{}/api/social", api.origin)))).await
 }
 async fn page(api: &Api, id: &str, cursor: Option<String>) -> ResultWire<Page> {
@@ -639,7 +640,7 @@ impl Message {
 
 impl View {
     pub(crate) fn queue_images(&self, queue: &crate::images::Sender) {
-        if let View::List(list) | View::Conversation(list, ..) = self {
+        if let View::Sync(list) | View::List(list) | View::Conversation(list, ..) = self {
             for u in list
                 .conversations
                 .iter()

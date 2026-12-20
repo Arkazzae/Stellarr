@@ -258,7 +258,14 @@ impl Session {
                 }
             }
             Action::Browse => {
-                if let Some(paths) = rfd::FileDialog::new()
+                if chat.direct_attachment() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Wybierz załącznik")
+                        .pick_file()
+                    {
+                        chat.event(Event::Drop(path), now);
+                    }
+                } else if let Some(paths) = rfd::FileDialog::new()
                     .set_title("Wybierz do 10 załączników")
                     .pick_files()
                 {
@@ -560,8 +567,11 @@ impl Session {
                 self.roster();
             }
             Update::Direct(message) => {
-                if let Some(chat) = &mut self.chat {
-                    chat.incoming(message)
+                if let Some(chat) = &mut self.chat
+                    && let Some(id) = chat.incoming(message)
+                    && let Some(client) = &self.client
+                {
+                    client.command(Command::MarkDirect(id));
                 }
             }
             Update::Social(result) => {
@@ -647,6 +657,9 @@ impl Session {
                 }
             }
             Update::Presence(id, status) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.social_presence(&id, &status);
+                }
                 if let Some(m) = self.members.iter_mut().find(|m| m.id == id)
                     && m.presence != status
                 {

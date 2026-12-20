@@ -639,6 +639,11 @@ impl Chat<'_> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
         use crate::social::{self, View};
         let mut direct: Option<social::Transfer> = None;
+        // A read marker also emits SocialChanged. Coalesce bursts without
+        // resetting an open room or blocking the socket on a slow snapshot.
+        let mut social_dirty = true;
+        let social_api = self.api.clone();
+        let mut snapshot = None;
         let (activity, mut activity_events) = mpsc::channel(4);
         let mut transfer: Option<chat_ops::Transfer> = None;
         let (select, mut updates) = socket::start(self.api.clone(), self.channel().into());
@@ -649,6 +654,13 @@ impl Chat<'_> {
         repair.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.reconcile(false).await?;
         loop {
+            if social_dirty && snapshot.is_none() {
+                social_dirty = false;
+                snapshot = Some(Box::pin(async {
+                    tokio::time::sleep(Duration::from_millis(180)).await;
+                    social::state(&social_api).await
+                }));
+            }
             let save_at = self.save_at;
             let command = tokio::select! {
                 // Honor queued revocations and cancellation before promoting a
@@ -666,6 +678,7 @@ impl Chat<'_> {
                     match update.ok_or(NETWORK)? {
                         Update::Joined(channel) if channel == self.channel() => {
                             joined = true;
+                            social_dirty=true;
                             if rehydrate && !channel.is_empty() { self.rehydrate().await?; }
                             self.reconcile(true).await?;
                         }
@@ -681,6 +694,7 @@ impl Chat<'_> {
                             self.out.emit(Event::Status("Reconnecting")).await;
                         }
                         Update::End(error) => return Err(error),
+                        Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
                         Update::Event(name,data)=>self.event(&name,data,joined).await?,
                         _ => {}
                     }
@@ -691,6 +705,19 @@ impl Chat<'_> {
                     continue;
                 }
                 command = commands.recv() => command,
+                result=async {snapshot.as_mut().unwrap().await}, if snapshot.is_some()=>{
+                    snapshot=None;
+                    match result{
+                        Ok(list)=>{
+                            let view=View::Sync(list);
+                            view.queue_images(&self.images);
+                            self.out.emit(Event::Social(view)).await;
+                        }
+                        Err(SESSION)=>return Err(SESSION),
+                        Err(_)=>{}
+                    }
+                    continue;
+                }
                 result=async {direct.as_mut().unwrap().await}, if direct.is_some()=>{
                     direct=None;
                     // Commit the encrypted message only after pending key
@@ -790,6 +817,11 @@ impl Chat<'_> {
                     }
                 }
                 Some(Command::Social(op)) => {
+                    // A snapshot started before an explicit operation must not
+                    // supersede its newer state.
+                    if snapshot.take().is_some() {
+                        social_dirty = true;
+                    }
                     let view = match social::run(
                         &self.api,
                         op,

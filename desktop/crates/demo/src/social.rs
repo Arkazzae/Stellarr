@@ -249,13 +249,43 @@ impl ChatScene {
         };
         self.action = Some(Action::Social(Op::Refresh));
     }
-    pub fn incoming(&mut self, message: Message) {
-        if message.author.id != self.shell.me_id {
-            self.social.append(message);
+    pub fn direct_attachment(&self) -> bool {
+        self.social.open
+    }
+    pub fn social_presence(&mut self, id: &str, status: &str) {
+        let s = &mut self.social.list;
+        for u in s
+            .friends
+            .iter_mut()
+            .map(|f| &mut f.user)
+            .chain(s.conversations.iter_mut().map(|c| &mut c.peer))
+            .chain(s.requests.iter_mut().map(|r| &mut r.user))
+        {
+            if u.id == id {
+                u.profile.presence = status.to_owned();
+            }
         }
     }
+    pub fn incoming(&mut self, message: Message) -> Option<String> {
+        let p = &mut self.social;
+        if message.author.id == self.shell.me_id {
+            return None;
+        }
+        let mark = p.open
+            && p.security.is_none()
+            && !p.home.drawer
+            && p.home.profile.is_none()
+            && p.scroll == 0
+            && p.current().is_some_and(|c| {
+                c.id == message.channel_id && c.peer.id == message.author.id && p.can_call(c)
+            })
+            && (message.encrypted.is_none() || message.decrypted);
+        let id = message.channel_id.clone();
+        p.append(message);
+        mark.then_some(id)
+    }
     pub fn social_result(&mut self, view: View) -> Option<String> {
-        if let View::List(list) | View::Conversation(list, ..) = &view {
+        if let View::List(list) | View::Conversation(list, ..) | View::Sync(list) = &view {
             for user in list
                 .friends
                 .iter()
@@ -269,6 +299,47 @@ impl ChatScene {
             }
         }
         let p = &mut self.social;
+        if let View::Sync(mut list) = view {
+            p.unread = list.conversations.iter().any(|c| c.unread > 0)
+                || list.requests.iter().any(|r| r.direction == "incoming");
+            if !p.open {
+                return None;
+            }
+            // This refresh updates the directory, never the active trust state,
+            // composer, pending operations, unlock prompt or transcript.
+            if let Some(current) = p.current() {
+                if let Some(c) = list
+                    .conversations
+                    .iter_mut()
+                    .find(|c| c.id == current.id && c.peer.id == current.peer.id)
+                {
+                    c.encryption = current.encryption.clone();
+                } else {
+                    // The conversation disappeared (e.g. a block). Never
+                    // reinterpret private input as a username or another DM.
+                    if let Some(v) = self
+                        .voice
+                        .as_mut()
+                        .filter(|v| v.direct() == Some(current.id.as_str()))
+                    {
+                        v.select(None)
+                    }
+                    drop(Secret::new(std::mem::take(&mut p.field).body));
+                    p.conversation = None;
+                    p.unlocked = false;
+                    p.history = false;
+                    p.security = None;
+                    p.verified = None;
+                    p.file = None;
+                    p.retry = None;
+                    p.notice = "Rozmowa jest już niedostępna.";
+                }
+            }
+            p.list = list;
+            p.hover = None;
+            p.pressed = None;
+            return None;
+        }
         if let View::Changed(id, _) = &view
             && let Some(v) = self
                 .voice
@@ -327,7 +398,7 @@ impl ChatScene {
         p.transferring = false;
         p.notice = "";
         match view {
-            View::Changed(..) => unreachable!(),
+            View::Changed(..) | View::Sync(_) => unreachable!(),
             View::Saved => p.notice = "Zapisano plik w Downloads.",
             View::Declined(id) => {
                 p.ringing.remove(&id);
@@ -1645,6 +1716,85 @@ mod tests {
         click(&mut scene, target);
         assert_eq!(scene.take_action(), Some(Action::Select(1)));
         assert!(scene.room().draft.body.is_empty());
+    }
+    #[test]
+    fn background_updates_preserve_unlock_inputs_and_presence() {
+        let mut scene = chat();
+        scene.open_social();
+        scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        scene.event(Event::Text("secret".into()), 0);
+        scene.social_result(View::Sync(friends()));
+        scene.social_presence("maja", "idle");
+        assert!(scene.social.code());
+        assert_eq!(scene.social.field.body, "secret");
+        assert_eq!(scene.social.current().unwrap().peer.presence, "idle");
+        assert_eq!(scene.social.list.friends[0].user.presence, "idle");
+        scene.social_result(View::Sync(State::default()));
+        assert!(scene.social.field.body.is_empty());
+        assert!(scene.social.current().is_none());
+    }
+    #[test]
+    fn keyboard_and_pointer_reach_last_recent_contact_on_small_window() {
+        let mut scene = chat();
+        scene.resize(320, 300);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::List(friends()));
+        let r = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(b, ..)| *b == Button::Drawer)
+            .unwrap()
+            .1;
+        click(&mut scene, r);
+        scene.event(Event::Move(140, 184), 0);
+        for _ in 0..6 {
+            scene.event(Event::Scroll(52), 0);
+        }
+        let last = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(b, ..)| matches!(b,Button::Run(Op::Read(id,None)) if id=="dm3"))
+            .unwrap()
+            .1;
+        assert!(last.y + last.height as i32 <= 300);
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.social.home.focus.is_some());
+        click(&mut scene, last);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Read("dm3".into(), None)))
+        );
+    }
+    #[test]
+    fn plain_room_picker_and_drop_keep_target_bound_and_private_draft_distinct() {
+        let mut scene = chat();
+        scene.resize(320, 300);
+        scene.open_social();
+        scene.take_action();
+        let mut list = state();
+        let c = &mut list.conversations[0];
+        c.encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        let r = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(b, ..)| *b == Button::Browse)
+            .unwrap()
+            .1;
+        click(&mut scene, r);
+        assert_eq!(scene.take_action(), Some(Action::Browse));
+        scene.event(Event::Drop("first.png".into()), 0);
+        scene.event(Event::Drop("ignored.png".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,path,..}))if conversation=="dm"&&peer=="maja"&&path==std::path::Path::new("first.png"))
+        );
     }
     #[test]
     fn search_and_invites_do_not_share_fields_or_submit_implicitly() {
