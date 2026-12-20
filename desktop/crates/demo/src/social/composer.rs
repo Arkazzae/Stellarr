@@ -405,130 +405,281 @@ impl ChatScene {
     }
     pub(super) fn draw_composer_tool(&self, s: &mut Surface) {
         let a = self.social_area();
-        let p = &self.social;
-        let tool = &p.extra;
-        let items = tool.items();
-        let title = match tool.mode {
-            Mode::Emoji => "Emoji".into(),
-            Mode::Edit(_) => format!("Termin · {}", clock::name()),
-            Mode::List => format!("Kolejka · {}", clock::name()),
-            Mode::Closed => return,
-        };
-        label(s, a.x + 78, 18, a.end, &title, 14, INK);
-        if let Mode::Edit(i) = tool.mode {
-            let file = i
-                .map(|i| {
-                    tool.rows[i]
-                        .attachments
-                        .iter()
-                        .map(|f| f.name.clone())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_else(|| {
-                    p.file
-                        .as_ref()
-                        .and_then(|path| path.file_name())
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                });
-            label(s, a.x, 54, a.end, &format!("Wiadomość  {file}"), 13, DIM);
-            draw(s, a.x, 111, "RRRR-MM-DD GG:MM", 12, DIM);
-            if a.bottom >= 242 {
-                label(
-                    s,
-                    a.x,
-                    179,
-                    a.end,
-                    "Bez E2EE · serwer odczyta treść i pliki.",
-                    14,
-                    LILAC,
-                );
-            }
-        } else if items.is_empty() {
-            draw(s, a.x, 136, "Brak pozycji", 14, DIM)
-        }
-        for (b, r, t) in tool.buttons(&a) {
-            let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
-            s.rounded(
-                r,
-                8,
-                if b == Button::Submit
-                    || b == Button::New
-                    || (b == Button::Category(tool.group) && tool.text.body.is_empty())
-                {
-                    BRAND
-                } else {
-                    FIELD
-                },
-            );
-            if hot {
-                s.border(r, 8, 1, LILAC)
-            }
-            if matches!(b, Button::Input | Button::Time) {
-                let f = if b == Button::Time {
-                    &tool.time
-                } else {
-                    &tool.text
-                };
-                let caret = width(&f.body[..f.caret], 14) as i32;
-                let x = r.x + 8 - (caret + 16 - r.width as i32).max(0);
-                let active = (b == Button::Time) == tool.time_focus;
-                if active {
-                    s.border(r, 8, 1, BRAND)
-                }
-                s.with_clip(r, |s| {
-                    if f.body.is_empty() && matches!(tool.mode, Mode::Emoji) {
-                        draw(s, x, r.y + 7, "Szukaj emoji", 14, DIM)
-                    }
-                    draw(s, x, r.y + 7, &f.body, 14, INK);
-                    if active {
-                        s.fill(Rect::new(x + caret, r.y + 7, 1, 20), INK)
-                    }
-                });
-            } else if let Button::Item(i) = b {
-                if let Some((_, name)) = items.iter().find(|(k, _)| *k == i) {
-                    if matches!(tool.mode, Mode::Emoji) && i < EMOJI.len() {
-                        draw(
-                            s,
-                            r.x + (r.width as i32 - width(name, 20) as i32) / 2,
-                            r.y + 4,
-                            name,
-                            20,
-                            INK,
-                        );
-                        if hot {
-                            label(s, a.x, a.bottom + 18, a.end, EMOJI[i].1, 13, LILAC)
-                        }
-                    } else {
-                        label(s, r.x + 6, r.y + 7, r.x + r.width as i32 - 4, name, 14, INK)
-                    }
-                }
-            } else {
-                draw(
-                    s,
-                    r.x + (r.width as i32 - width(t, 13) as i32) / 2,
-                    r.y + 8,
-                    t,
-                    13,
-                    if b == Button::Cancel { RED } else { INK },
-                );
-            }
-        }
-        label(
-            s,
-            a.x,
-            a.bottom + 45,
-            a.end,
-            if p.transferring {
-                "Planowanie… Esc · przerwij"
-            } else if p.pending {
-                "Łączenie…"
-            } else {
-                p.notice
-            },
-            13,
-            LILAC,
-        );
+        render(s, &self.social, a, 0)
     }
+}
+fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
+    let tool = &p.extra;
+    let items = tool.items();
+    let title = match tool.mode {
+        Mode::Emoji => "Emoji".into(),
+        Mode::Edit(_) => format!("Termin · {}", clock::name()),
+        Mode::List => format!("Kolejka · {}", clock::name()),
+        Mode::Closed => return,
+    };
+    label(s, a.x + 78, top + 18, a.end, &title, 14, INK);
+    if let Mode::Edit(i) = tool.mode {
+        let file = i
+            .map(|i| {
+                tool.rows[i]
+                    .attachments
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| {
+                p.file
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        label(s, a.x, 54, a.end, &format!("Wiadomość  {file}"), 13, DIM);
+        draw(s, a.x, 111, "RRRR-MM-DD GG:MM", 12, DIM);
+        if a.bottom >= 242 {
+            label(
+                s,
+                a.x,
+                179,
+                a.end,
+                "Bez E2EE · serwer odczyta treść i pliki.",
+                14,
+                LILAC,
+            );
+        }
+    } else if items.is_empty() {
+        draw(s, a.x, top + 136, "Brak pozycji", 14, DIM)
+    }
+    for (b, mut r, t) in tool.buttons(&a) {
+        r.y += top;
+        let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
+        s.rounded(
+            r,
+            8,
+            if b == Button::Submit
+                || b == Button::New
+                || (b == Button::Category(tool.group) && tool.text.body.is_empty())
+            {
+                BRAND
+            } else {
+                FIELD
+            },
+        );
+        if hot {
+            s.border(r, 8, 1, LILAC)
+        }
+        if matches!(b, Button::Input | Button::Time) {
+            let f = if b == Button::Time {
+                &tool.time
+            } else {
+                &tool.text
+            };
+            let caret = width(&f.body[..f.caret], 14) as i32;
+            let x = r.x + 8 - (caret + 16 - r.width as i32).max(0);
+            let active = (b == Button::Time) == tool.time_focus;
+            if active {
+                s.border(r, 8, 1, BRAND)
+            }
+            s.with_clip(r, |s| {
+                if f.body.is_empty() && matches!(tool.mode, Mode::Emoji) {
+                    draw(s, x, r.y + 7, "Szukaj emoji", 14, DIM)
+                }
+                draw(s, x, r.y + 7, &f.body, 14, INK);
+                if active {
+                    s.fill(Rect::new(x + caret, r.y + 7, 1, 20), INK)
+                }
+            });
+        } else if let Button::Item(i) = b {
+            if let Some((_, name)) = items.iter().find(|(k, _)| *k == i) {
+                if matches!(tool.mode, Mode::Emoji) && i < EMOJI.len() {
+                    draw(
+                        s,
+                        r.x + (r.width as i32 - width(name, 20) as i32) / 2,
+                        r.y + 4,
+                        name,
+                        20,
+                        INK,
+                    );
+                    if hot {
+                        label(s, a.x, a.bottom + 18, a.end, EMOJI[i].1, 13, LILAC)
+                    }
+                } else {
+                    label(s, r.x + 6, r.y + 7, r.x + r.width as i32 - 4, name, 14, INK)
+                }
+            }
+        } else {
+            draw(
+                s,
+                r.x + (r.width as i32 - width(t, 13) as i32) / 2,
+                r.y + 8,
+                t,
+                13,
+                if b == Button::Cancel { RED } else { INK },
+            );
+        }
+    }
+    label(
+        s,
+        a.x,
+        top + a.bottom + 45,
+        a.end,
+        if p.transferring {
+            "Planowanie… Esc · przerwij"
+        } else if p.pending {
+            "Łączenie…"
+        } else {
+            p.notice
+        },
+        13,
+        LILAC,
+    );
+}
+/// Channel popover. All rows and artwork come from the same model as DMs.
+#[derive(Default)]
+pub(crate) struct EmojiPicker {
+    panel: Box<Panel>,
+    server: Vec<String>,
+}
+impl EmojiPicker {
+    pub fn open(&mut self) {
+        self.panel = Box::default();
+        self.panel.extra.emoji(self.server.clone());
+    }
+    pub fn is_open(&self) -> bool {
+        self.panel.extra.open()
+    }
+    pub fn server(&mut self, names: Vec<String>) {
+        self.server = names;
+        if self.is_open() {
+            self.panel.extra.emoji(self.server.clone())
+        }
+    }
+    fn area(r: Rect) -> BoxArea {
+        let w = r.width.saturating_sub(24).min(540);
+        let x = r.x + ((r.width - w) / 2) as i32;
+        BoxArea {
+            x,
+            width: w,
+            end: x + w as i32,
+            bottom: r.height as i32 - 73,
+        }
+    }
+    pub fn draw(&self, s: &mut Surface, area: Rect) {
+        if self.is_open() {
+            s.with_clip(area, |s| {
+                s.fill(area, ROOM);
+                render(s, &self.panel, Self::area(area), area.y)
+            })
+        }
+    }
+    pub fn event(&mut self, e: &Event, area: Rect) -> Option<String> {
+        if !self.is_open() {
+            return None;
+        }
+        let a = Self::area(area);
+        let p = &mut self.panel;
+        let tool = &mut p.extra;
+        let buttons = tool.buttons(&a);
+        let b = match e {
+            Event::Move(x, y) => {
+                p.hover = buttons
+                    .iter()
+                    .find(|(_, r, _)| r.contains(*x, *y - area.y))
+                    .map(|(b, ..)| b.clone());
+                p.home.focus = None;
+                return None;
+            }
+            Event::Down => {
+                p.pressed = p.hover.clone();
+                return None;
+            }
+            Event::Up => p.pressed.take().filter(|b| p.hover.as_ref() == Some(b))?,
+            Event::Key(Key::Escape) => Button::Back,
+            Event::Tab { reverse } => {
+                let n = buttons.len();
+                let at = buttons
+                    .iter()
+                    .position(|(b, ..)| Some(b) == p.home.focus.as_ref());
+                let i = if *reverse {
+                    (at.unwrap_or(0) + n - 1) % n
+                } else {
+                    at.map_or(0, |i| (i + 1) % n)
+                };
+                p.home.focus = Some(buttons[i].0.clone());
+                return None;
+            }
+            Event::Key(Key::Enter) => p.home.focus.clone().or_else(|| {
+                buttons
+                    .iter()
+                    .find(|(b, ..)| matches!(b, Button::Item(_)))
+                    .map(|(b, ..)| b.clone())
+            })?,
+            Event::Key(key) => {
+                tool.text.edit(*key);
+                tool.scroll = 0;
+                p.home.focus = None;
+                return None;
+            }
+            Event::Text(text) => {
+                tool.text.insert(text);
+                tool.scroll = 0;
+                p.home.focus = None;
+                return None;
+            }
+            Event::Scroll(delta) => {
+                let (cols, rows) = tool.grid(&a);
+                tool.scroll = tool
+                    .scroll
+                    .saturating_add_signed(delta.signum() as isize)
+                    .min(tool.items().len().div_ceil(cols).saturating_sub(rows));
+                p.hover = None;
+                return None;
+            }
+            Event::Blur | Event::Leave => {
+                p.pressed = None;
+                p.hover = None;
+                return None;
+            }
+            _ => return None,
+        };
+        p.hover = None;
+        p.home.focus = None;
+        match b {
+            Button::Back => *tool = Composer::default(),
+            Button::Category(g) => {
+                tool.group = g;
+                tool.scroll = 0;
+                tool.text = Draft::default();
+            }
+            Button::Item(i) => {
+                let value = EMOJI
+                    .get(i)
+                    .map(|p| p.0.to_owned())
+                    .or_else(|| tool.emoji.get(i.saturating_sub(EMOJI.len())).cloned())?;
+                *tool = Composer::default();
+                return Some(value);
+            }
+            _ => {}
+        }
+        None
+    }
+}
+#[test]
+fn channel_picker_reuses_dm_search_terms_and_server_shortcodes() {
+    let mut picker = EmojiPicker::default();
+    let r = Rect::new(72, 52, 320, 300);
+    picker.server(vec![":wave:".into()]);
+    picker.open();
+    assert_eq!(
+        picker.event(&Event::Key(Key::Enter), r).as_deref(),
+        Some(":wave:")
+    );
+    assert!(!picker.is_open());
+    picker.open();
+    picker.event(&Event::Text("uśmiech".into()), r);
+    assert_eq!(
+        picker.event(&Event::Key(Key::Enter), r).as_deref(),
+        Some("😀")
+    );
 }

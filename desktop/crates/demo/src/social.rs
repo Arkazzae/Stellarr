@@ -1,4 +1,5 @@
 mod composer;
+pub(crate) use composer::EmojiPicker;
 mod emoji;
 mod home;
 use super::*;
