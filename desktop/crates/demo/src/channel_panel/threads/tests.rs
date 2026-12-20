@@ -205,7 +205,7 @@ fn preview_threads() {
         (1440, 900, false),
     ] {
         let mut c = scene(w, h);
-        let posts = rows(3).into_iter().map(Arc::new).collect::<Vec<_>>();
+        let posts = rich_rows(3).into_iter().map(Arc::new).collect::<Vec<_>>();
         c.snapshot(
             0,
             posts.iter().map(|m| Message {
@@ -224,6 +224,7 @@ fn preview_threads() {
             false,
         );
         load(&mut c, expanded, 3);
+        c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
         c.threads
             .rows
             .push(Card::summary(posts[1].reply_to.clone().unwrap(), 2));
@@ -243,7 +244,7 @@ fn preview_threads() {
         }
         let mut samples = vec![];
         for i in 0..55 {
-            let result = ResultView::Thread("0".into(), rows(100));
+            let result = ResultView::Thread("0".into(), rich_rows(100));
             let start = Instant::now();
             c.thread_result(result);
             if i >= 5 {
@@ -463,4 +464,306 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     assert!(!scene.has_drafts() && !scene.tools.is_open() && !scene.panel.open);
     scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));
     assert!(scene.panel.reader.is_none());
+}
+
+fn rich_rows(count: usize) -> Vec<Wire> {
+    use stellarr_client::chat_ops::{Answer, Attachment, Embed, Poll, Reaction};
+    let mut list = rows(count);
+    for (n, m) in list.iter_mut().enumerate() {
+        match n % 3 {
+            0 => {
+                m.poll = Some(Poll {
+                    question: "Gdzie się spotykamy?".into(),
+                    multiple: false,
+                    voters: 3,
+                    ends_at: "2030-01-01T00:00:00Z".into(),
+                    ended_at: None,
+                    mine: Some(vec![1]),
+                    answers: vec![
+                        Answer {
+                            id: 1,
+                            text: "Przy bramie".into(),
+                            votes: 2,
+                            emoji: None,
+                        },
+                        Answer {
+                            id: 2,
+                            text: "Na rynku".into(),
+                            votes: 1,
+                            emoji: None,
+                        },
+                    ],
+                })
+            }
+            1 => {
+                m.attachments.push(Attachment {
+                    id: "plan".into(),
+                    name: "trasa.pdf".into(),
+                    size: 4096,
+                    content_type: "application/pdf".into(),
+                    is_voice_message: false,
+                    preview_url: None,
+                });
+                m.reactions = vec![
+                    Reaction {
+                        emoji: stellarr_client::HEART.into(),
+                        count: 2,
+                        mine: true,
+                    },
+                    Reaction {
+                        emoji: "👍".into(),
+                        count: 1,
+                        mine: false,
+                    },
+                ];
+            }
+            _ => {
+                m.content = "https://mapy.example/noc".into();
+                m.embeds.push(Embed {
+                    url: m.content.clone(),
+                    domain: "mapy.example".into(),
+                    title: Some("Nocna wyprawa".into()),
+                    description: Some("Trasa do obserwatorium".into()),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    list
+}
+
+#[test]
+fn detached_targets_follow_painted_geometry_and_current_permissions() {
+    for w in [320, 680, 1440] {
+        let mut c = scene(w, 900);
+        load(&mut c, false, 3);
+        c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+        let b = body(c.panel_rect());
+        let t = c.panel.reader.as_ref().unwrap();
+        let poll = t.extra(b, 0);
+        let file = t.extra(b, 1);
+        let card = t.extra(b, 2);
+        let avatar = t.at(b, 1) + 20;
+        assert!(c.room().messages.is_empty());
+        click(&mut c, poll.x + 8, poll.y + 110);
+        assert!(
+            matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="0" && v==vec![2])
+        );
+        c.chat_result(0, ResultView::Done);
+        click(&mut c, file.x + 8, file.y + 80);
+        assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,_,false))) if id=="1"));
+        c.chat_result(0, ResultView::Done);
+        click(&mut c, file.x + file.width as i32 - 20, file.y + 30);
+        assert!(
+            matches!(c.take_action(),Some(Action::Chat(0,Op::Download(id,f))) if id=="1"&&f=="plan")
+        );
+        c.chat_result(0, ResultView::Done);
+        click(&mut c, card.x + 12, card.y + 16);
+        assert!(c.tools.is_open() && c.take_action().is_none());
+        c.event(Event::Key(Key::Escape), 0);
+        click(&mut c, b.x + 25, avatar);
+        assert!(
+            matches!(c.take_action(),Some(Action::Social(stellarr_client::social::Op::Profile(id,_))) if id.ends_with("02"))
+        );
+        c.event(Event::Key(Key::Escape), 0);
+        c.composer_permissions(vec!["viewChannel".into()]);
+        let t = c.panel.reader.as_ref().unwrap();
+        let m = t.rows[1].wire().unwrap();
+        let (_, second) = c
+            .thread_reactions(
+                m,
+                Rect {
+                    y: file.y + 72,
+                    ..file
+                },
+            )
+            .nth(1)
+            .unwrap();
+        click(&mut c, second.x + 5, second.y + 4);
+        assert!(c.tools.is_open());
+        assert!(c.take_action().is_none() && c.read_channel().is_none());
+    }
+}
+
+#[test]
+fn changes_cancel_row_clicks_and_stale_dialogs() {
+    let mut c = scene(680, 900);
+    load(&mut c, true, 3);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+    let b = body(c.panel_rect());
+    let t = c.panel.reader.as_ref().unwrap();
+    let a = t.extra(b, 1);
+    c.event(Event::Move(a.x + 2, a.y + 76), 0);
+    c.event(Event::Down, 0);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
+    c.event(Event::Up, 0);
+    assert!(c.take_action().is_none());
+    click(&mut c, a.x + 2, a.y + 5);
+    assert!(c.tools.is_open());
+    c.invalidate_threads(Some(0), Some("1"));
+    select(&mut c, 0);
+    assert!(c.take_action().is_none() && !c.tools.is_open());
+    c.invalidate_threads(Some(0), Some("0"));
+    assert!(!c.panel.reading());
+}
+
+#[test]
+fn spoiler_and_link_share_text_layout_across_refresh() {
+    let mut c = scene(320, 700);
+    load(&mut c, true, 1);
+    let mut list = rows(1);
+    list[0].content = "||https://mapy.example/noc||".into();
+    c.thread_result(ResultView::Thread("0".into(), list.clone()));
+    let b = body(c.panel_rect());
+    let t = c.panel.reader.as_ref().unwrap();
+    let x = b.x + 72;
+    let y = t.at(b, 0) + t.rows[0].day_inset() as i32 + 40;
+    click(&mut c, x, y);
+    assert!(!c.tools.is_open());
+    c.thread_result(ResultView::Thread("0".into(), list.clone()));
+    click(&mut c, x, y);
+    assert!(c.tools.is_open() && c.take_action().is_none());
+    c.event(Event::Key(Key::Escape), 0);
+    list[0].content = "||https://mapy.example/new||".into();
+    c.thread_result(ResultView::Thread("0".into(), list));
+    click(&mut c, x, y);
+    assert!(!c.tools.is_open());
+}
+
+#[test]
+fn keyboard_menu_and_multi_vote_stay_on_the_selected_reply() {
+    let mut c = scene(320, 700);
+    load(&mut c, true, 50);
+    let mut data = rich_rows(50);
+    data[48].poll.as_mut().unwrap().multiple = true;
+    c.thread_result(ResultView::Thread("0".into(), data));
+    for key in [Key::Up, Key::Up, Key::Enter, Key::Down, Key::Enter] {
+        c.event(Event::Key(key), 0);
+    }
+    assert!(
+        matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="48" && v==vec![1,2])
+    );
+    c.chat_result(0, ResultView::Done);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.panel.reading());
+    assert!(c.panel.reader.as_ref().unwrap().selected.is_none());
+}
+
+#[test]
+fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
+    let mut c = scene(680, 900);
+    load(&mut c, true, 2);
+    let mut data = rich_rows(2);
+    data[1].attachments[0].content_type = "image/png".into();
+    c.thread_result(ResultView::Thread("0".into(), data));
+    c.threads.dirty = false;
+    c.thread_metadata(1, "1");
+    c.thread_metadata(0, "other");
+    assert!(!c.panel.reader.as_ref().unwrap().dirty);
+    for _ in 0..10 {
+        c.thread_metadata(0, "1")
+    }
+    assert!(c.panel.reader.as_ref().unwrap().dirty && !c.threads.dirty);
+    let a = c
+        .panel
+        .reader
+        .as_ref()
+        .unwrap()
+        .extra(body(c.panel_rect()), 1);
+    click(&mut c, a.x + 5, a.y + 20);
+    assert!(c.gallery_open() && matches!(c.take_action(), Some(Action::Photo(_))));
+    c.invalidate_threads(Some(0), Some("1"));
+    assert!(!c.gallery_open());
+    c.close_channel_panel();
+    c.threads.dirty = false;
+    c.thread_metadata(0, "1");
+    assert!(!c.threads.dirty)
+}
+
+#[test]
+fn response_controls_match_in_channel_and_thread() {
+    let mut c = scene(320, 700);
+    let posts = rich_rows(2).into_iter().map(Arc::new).collect::<Vec<_>>();
+    c.snapshot(
+        0,
+        posts.iter().map(|m| Message {
+            raw: Some(m),
+            id: &m.id,
+            name: &m.author.display_name,
+            author_id: &m.author.id,
+            created_at: &m.created_at,
+            own: m.id == "0",
+            edited: false,
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: &m.content,
+        }),
+        false,
+    );
+    let g = &c.geometry;
+    let x = g.viewport.x + g.padding() + 52;
+    let w = g.column().min(480);
+    let y = |n: usize| {
+        c.row_y(n) + c.room().timeline.height(n) as i32
+            - c.appearance.style.pad as i32
+            - c.room().messages[n].extra_height(w) as i32
+    };
+    let (poll, file) = (y(0), y(1));
+    click(&mut c, x + 30, poll + 110);
+    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="0"&&v==vec![2]));
+    c.chat_result(0, ResultView::Done);
+    click(&mut c, x + w as i32 - 22, file + 26);
+    assert!(
+        matches!(c.take_action(),Some(Action::Chat(0,Op::Download(id,f))) if id=="1"&&f=="plan")
+    );
+}
+
+#[test]
+fn thread_voice_playback_and_ended_poll_are_scoped() {
+    let mut c = scene(680, 900);
+    load(&mut c, true, 2);
+    let mut list = rich_rows(2);
+    list[0].poll.as_mut().unwrap().ended_at = Some("2026-12-19".into());
+    let file = &mut list[1].attachments[0];
+    file.is_voice_message = true;
+    file.content_type = "audio/ogg".into();
+    c.thread_result(ResultView::Thread("0".into(), list));
+    let t = c.panel.reader.as_ref().unwrap();
+    let b = body(c.panel_rect());
+    let poll = t.extra(b, 0);
+    let audio = t.extra(b, 1);
+    click(&mut c, poll.x + 16, poll.y + 75);
+    assert!(c.tools.is_open() && c.take_action().is_none());
+    c.event(Event::Key(Key::Escape), 0);
+    click(&mut c, audio.x + 16, audio.y + 25);
+    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Listen(id,f))) if id=="1"&&f=="plan"));
+}
+
+#[test]
+fn poll_end_requires_the_author_and_confirmation() {
+    let mut c = scene(320, 700);
+    load(&mut c, true, 1);
+    let mut list = rich_rows(1);
+    c.thread_result(ResultView::Thread("0".into(), list.clone()));
+    let a = c
+        .panel
+        .reader
+        .as_ref()
+        .unwrap()
+        .extra(body(c.panel_rect()), 0);
+    let (x, y) = (a.x + a.width as i32 - 25, a.y + 190);
+    click(&mut c, x, y);
+    assert!(c.tools.is_open() && c.take_action().is_none());
+    select(&mut c, 0);
+    assert!(!c.tools.is_open() && c.take_action().is_none());
+    click(&mut c, x, y);
+    select(&mut c, 1);
+    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::End(id))) if id=="0"));
+    c.chat_result(0, ResultView::Done);
+    list[0].author.id = "viewer".into();
+    c.thread_result(ResultView::Thread("0".into(), list));
+    click(&mut c, x, y);
+    select(&mut c, 1);
+    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,_))) if id=="0"));
 }
