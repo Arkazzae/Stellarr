@@ -1,5 +1,7 @@
 //! Server voice and unencrypted direct calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
+mod video;
+pub use video::Source;
 mod audio;
 mod directory;
 mod peer;
@@ -42,6 +44,9 @@ pub struct Roster {
 }
 #[derive(Debug)]
 pub enum Update {
+    Sources(u64, Vec<Track>),
+    Picture(u64, Track, Vec<u8>),
+    VideoError(u64, u64),
     Roster(Roster),
     Connected(u64),
     Failed(u64, &'static str),
@@ -54,10 +59,16 @@ pub(super) struct Target {
     deaf: bool,
     gain: HashMap<String, u8>,
     direct: bool,
+    peer_id: String,
+    capture: Option<(Source, Arc<video::Permit>)>,
+    watching: Option<Track>,
+    video_epoch: u64,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
+    pub sources: Vec<Track>,
+    pub picture: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
     pub members: HashMap<String, Vec<Member>>,
@@ -69,6 +80,10 @@ pub struct Controller {
     pub deaf: bool,
     gain: HashMap<String, u8>,
     direct: bool,
+    peer_id: String,
+    capture: Option<(Source, Arc<video::Permit>)>,
+    watching: Option<Track>,
+    video_epoch: u64,
 }
 pub(super) fn controller(
     rooms: Vec<Channel>,
@@ -88,25 +103,82 @@ pub(super) fn controller(
             deaf: false,
             gain: HashMap::new(),
             direct: false,
+            peer_id: String::new(),
+            sources: vec![],
+            capture: None,
+            watching: None,
+            picture: None,
+            video_epoch: 0,
         },
         rx,
     )
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub user: String,
+    pub stream: String,
+    pub source: Source,
+    mid: String,
+}
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if let Some((_, permit)) = self.capture.take() {
+            permit.stop();
+        }
+    }
+}
 impl Controller {
+    pub fn source(&self) -> Option<Source> {
+        self.capture.as_ref().map(|c| c.0)
+    }
+    pub fn watching(&self) -> Option<&Track> {
+        self.watching.as_ref()
+    }
+    pub fn capture(&mut self, source: Option<Source>) {
+        if let Some((_, permit)) = self.capture.take() {
+            permit.stop();
+        }
+        self.video_epoch += 1;
+        if self.connected {
+            self.capture = source.map(|s| (s, Default::default()));
+        }
+        self.send();
+    }
+    pub fn watch(&mut self, track: Option<Track>) {
+        self.watching = track.filter(|t| self.sources.contains(t));
+        self.picture = None;
+        self.video_epoch += 1;
+        self.send();
+    }
+    pub fn next_stream(&mut self) {
+        let index = self
+            .watching
+            .as_ref()
+            .and_then(|t| self.sources.iter().position(|s| s == t))
+            .map_or(0, |i| i + 1);
+        self.watch(self.sources.get(index).cloned());
+    }
     pub fn direct(&self) -> Option<&str> {
         self.direct.then(|| self.rooms.last().unwrap().id.as_str())
     }
-    pub fn call(&mut self, channel_id: &str, name: &str) {
+    pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str) {
         self.select(None);
         self.current = Some(self.rooms.len());
         self.rooms.push(Channel {
             id: channel_id.into(),
             name: name.into(),
         });
+        self.peer_id = peer_id.into();
         self.direct = true;
         self.send();
     }
     pub fn select(&mut self, room: Option<usize>) {
+        if let Some((_, permit)) = self.capture.take() {
+            permit.stop();
+        }
+        self.watching = None;
+        self.sources.clear();
+        self.picture = None;
         if self.direct {
             let removed = self.rooms.pop().unwrap();
             self.members.remove(&removed.id);
@@ -161,10 +233,34 @@ impl Controller {
             deaf: self.deaf,
             gain: self.gain.clone(),
             direct: self.direct,
+            peer_id: self.peer_id.clone(),
+            capture: self.capture.clone(),
+            watching: self.watching.clone(),
+            video_epoch: self.video_epoch,
         }));
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
         match u {
+            Update::Sources(g, sources) if g == self.generation => {
+                self.sources = sources;
+                if self
+                    .watching
+                    .as_ref()
+                    .is_some_and(|t| !self.sources.contains(t))
+                {
+                    self.watch(None);
+                }
+            }
+            Update::Picture(g, t, p)
+                if g == self.generation && self.watching.as_ref() == Some(&t) =>
+            {
+                self.picture = Some(p)
+            }
+            Update::VideoError(g, epoch) if g == self.generation && self.video_epoch == epoch => {
+                self.watch(None);
+                self.capture(None);
+                return Some(video::ERROR);
+            }
             Update::Roster(r)
                 if self.rooms.iter().any(|c| c.id == r.channel_id)
                     && self
@@ -328,12 +424,17 @@ impl Link {
         };
         self.call(method, json!([data])).await
     }
-    async fn state(&mut self, muted: bool) -> ResultWire<()> {
-        self.signal(
-            "state",
-            json!({"muted":muted,"cameraStreamId":"voice","screenStreamId":null,"encrypted":false}),
-        )
-        .await
+    async fn state(
+        &mut self,
+        muted: bool,
+        source: Option<Source>,
+        watching: Option<&Track>,
+    ) -> ResultWire<()> {
+        let mut state = json!({"muted":muted,"cameraStreamId":source.filter(|s|*s==Source::Camera).map(Source::stream),"screenStreamId":source.filter(|s|*s==Source::Screen).map(Source::stream),"encrypted":false});
+        if let Some(track) = watching.filter(|t| t.source == Source::Screen) {
+            state["watching"] = json!({"userId":track.user,"streamId":track.stream});
+        }
+        self.signal("state", state).await
     }
 }
 async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output) -> ResultWire<()> {
@@ -342,7 +443,7 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
             ws: socket::open(api).await?,
             direct: target.direct,
             server: api.server.clone(),
-            directory: Directory::default(),
+            directory: Directory::new(target.peer_id.clone()),
             channel: target.id.clone(),
             session: String::new(),
             id: 0,
@@ -351,7 +452,7 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
             return Err(INVALID);
         }
         if target.direct {
-            crate::social::plain_call(api, &target.id).await?;
+            crate::social::plain_call(api, &target.id, &target.peer_id).await?;
         }
         link.invoke("JoinVoice").await?;
         link.session = link.invoke("OpenMediaSession").await?["sessionId"]
@@ -359,7 +460,7 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
             .ok_or(INVALID)?
             .to_string();
         link.directory.joined = false;
-        link.state(true).await?;
+        link.state(true, None, None).await?;
         Ok(link)
     })
     .await

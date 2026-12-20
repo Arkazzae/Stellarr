@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Directory {
     seq: Option<i64>,
+    peer_id: String,
     pub joined: bool,
     seated: HashMap<String, bool>,
     roles: HashMap<String, State>,
@@ -16,14 +17,20 @@ struct State {
     camera_stream_id: Option<String>,
     screen_stream_id: Option<String>,
     #[serde(default)]
-    encrypted: bool,
+    encrypted: Option<bool>,
 }
 impl Directory {
+    pub fn new(peer_id: String) -> Self {
+        Self {
+            peer_id,
+            ..Default::default()
+        }
+    }
     pub fn paired(&self) -> bool {
-        self.seated.len() == 2
+        self.seated.len() == 2 && self.seated.contains_key(&self.peer_id)
     }
     pub fn encrypted(&self) -> bool {
-        self.roles.values().any(|r| r.encrypted)
+        self.roles.values().any(|r| r.encrypted != Some(false))
     }
     // The hub never reflects our own state. Wait for the peer to explicitly
     // announce a plain call before accepting or sending private media.
@@ -32,7 +39,7 @@ impl Directory {
             && self
                 .roles
                 .iter()
-                .any(|(id, r)| self.seated.contains_key(id) && !r.encrypted)
+                .any(|(id, r)| id == &self.peer_id && r.encrypted == Some(false))
     }
     pub fn receive(&mut self, frame: &Value) -> ResultWire<()> {
         let data = &frame["data"];
@@ -71,6 +78,36 @@ impl Directory {
         }
         Ok(())
     }
+    pub fn video(&self, tracks: &[Value]) -> Vec<Track> {
+        tracks
+            .iter()
+            .filter(|v| v["kind"] == "video")
+            .filter_map(|v| {
+                let user = v["userId"].as_str()?;
+                let role = self.roles.get(user)?;
+                let stream = v["streamId"].as_str()?;
+                if !self.seated.contains_key(user)
+                    || role.encrypted == Some(true)
+                    || stream.is_empty()
+                {
+                    return None;
+                }
+                let source = if role.screen_stream_id.as_deref() == Some(stream) {
+                    Source::Screen
+                } else if role.camera_stream_id.as_deref() == Some(stream) {
+                    Source::Camera
+                } else {
+                    return None;
+                };
+                Some(Track {
+                    mid: v["mid"].as_str()?.into(),
+                    user: user.into(),
+                    stream: stream.into(),
+                    source,
+                })
+            })
+            .collect()
+    }
     pub fn microphones(&self, tracks: &[Value]) -> HashMap<String, (String, String)> {
         let video: HashSet<_> = tracks
             .iter()
@@ -90,7 +127,9 @@ impl Directory {
                 continue;
             }
             let role = self.roles.get(user);
-            if role.is_some_and(|r| r.encrypted || r.screen_stream_id.as_deref() == Some(stream)) {
+            if role.is_some_and(|r| {
+                r.encrypted == Some(true) || r.screen_stream_id.as_deref() == Some(stream)
+            }) {
                 continue;
             }
             if video.contains(&(Some(user), Some(stream)))

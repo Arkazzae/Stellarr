@@ -1,0 +1,370 @@
+//! One opt-in capture and one viewer. Only compressed IVF frames cross
+//! the codec boundary. Signalling, RTP, subscriptions and display stay native.
+use super::*;
+use std::{
+    env,
+    io::{Read, Write},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+    },
+    thread,
+};
+use str0m::format::Codec;
+
+pub(super) const ERROR: &str = "Wideo niedostępne. Sprawdź FFmpeg, urządzenie i uprawnienia.";
+const LIMIT: usize = 2 * 1024 * 1024;
+const SCALE: &str = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Camera,
+    Screen,
+}
+impl Source {
+    pub fn stream(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Screen => "screen",
+        }
+    }
+}
+
+fn command() -> ResultWire<Command> {
+    let program = if let Some(path) = env::var_os("STELLARR_FFMPEG") {
+        PathBuf::from(path)
+    } else if cfg!(windows) {
+        PathBuf::from(env::var_os("ProgramFiles").ok_or(ERROR)?).join(r"ffmpeg\bin\ffmpeg.exe")
+    } else {
+        [
+            "/usr/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/opt/homebrew/bin/ffmpeg",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .ok_or(ERROR)?
+    };
+    if !program.is_absolute() || !program.is_file() {
+        return Err(ERROR);
+    }
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.env_remove("FFREPORT")
+        .args([
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-filter_threads",
+            "2",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+
+// A UI stop can close the device even if the network task is stuck in a
+// signalling write. A revoked permit can never start another child.
+#[derive(Debug, Default)]
+pub(super) struct Permit(Mutex<(bool, Option<Child>)>);
+impl Permit {
+    pub fn stop(&self) {
+        let mut guard = self.0.lock().unwrap();
+        guard.0 = true;
+        if let Some(mut child) = guard.1.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+struct Process(Arc<Permit>);
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+impl Process {
+    fn spawn(
+        mut cmd: Command,
+        permit: Arc<Permit>,
+    ) -> ResultWire<(
+        Self,
+        std::process::ChildStdout,
+        Option<std::process::ChildStdin>,
+    )> {
+        let mut guard = permit.0.lock().unwrap();
+        if guard.0 || guard.1.is_some() {
+            return Err(ERROR);
+        }
+        let mut child = cmd.spawn().map_err(|_| ERROR)?;
+        let stdout = child.stdout.take().unwrap();
+        let stdin = child.stdin.take();
+        guard.1 = Some(child);
+        drop(guard);
+        Ok((Self(permit), stdout, stdin))
+    }
+}
+pub(super) struct Capture {
+    _process: Process,
+    frames: Receiver<Vec<u8>>,
+    last: Instant,
+}
+impl Capture {
+    pub fn start(source: Source, permit: Arc<Permit>) -> ResultWire<Self> {
+        let mut cmd = command()?;
+        match source {
+            Source::Camera if cfg!(windows) => {
+                if let Ok(name) = env::var("STELLARR_CAMERA") {
+                    cmd.args(["-f", "dshow", "-i", &format!("video={name}")]);
+                } else {
+                    cmd.args(["-f", "vfwcap", "-i", "0"]);
+                }
+            }
+            Source::Screen if cfg!(windows) => {
+                cmd.args(["-f", "gdigrab", "-framerate", "12", "-i", "desktop"]);
+            }
+            Source::Camera if cfg!(target_os = "linux") => {
+                let device = env::var("STELLARR_CAMERA").unwrap_or_else(|_| "/dev/video0".into());
+                if !device
+                    .strip_prefix("/dev/video")
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+                {
+                    return Err(ERROR);
+                }
+                cmd.args(["-f", "v4l2", "-i", &device]);
+            }
+            Source::Screen if cfg!(target_os = "linux") => {
+                if env::var_os("WAYLAND_DISPLAY").is_some() {
+                    return Err(ERROR);
+                }
+                cmd.args([
+                    "-f",
+                    "x11grab",
+                    "-framerate",
+                    "12",
+                    "-i",
+                    &env::var("DISPLAY").map_err(|_| ERROR)?,
+                ]);
+            }
+            _ => return Err(ERROR),
+        }
+        Self::encode(cmd, permit)
+    }
+    fn encode(mut cmd: Command, permit: Arc<Permit>) -> ResultWire<Self> {
+        cmd.args([
+            "-an",
+            "-vf",
+            &format!("fps=12,{SCALE}"),
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libvpx",
+            "-deadline",
+            "realtime",
+            "-threads",
+            "2",
+            "-cpu-used",
+            "6",
+            "-lag-in-frames",
+            "0",
+            "-b:v",
+            "900k",
+            "-g",
+            "12",
+            "-flush_packets",
+            "1",
+            "-f",
+            "ivf",
+            "pipe:1",
+        ]);
+        let (process, mut reader, _) = Process::spawn(cmd, permit)?;
+        let (tx, frames) = mpsc::sync_channel(2);
+        thread::Builder::new()
+            .spawn(move || {
+                let mut header = [0; 32];
+                if reader.read_exact(&mut header).is_err()
+                    || &header[..4] != b"DKIF"
+                    || &header[8..12] != b"VP80"
+                {
+                    return;
+                }
+                let mut record = [0; 12];
+                while reader.read_exact(&mut record).is_ok() {
+                    let size = u32::from_le_bytes(record[..4].try_into().unwrap()) as usize;
+                    if !(1..=LIMIT).contains(&size) {
+                        break;
+                    }
+                    let mut packet = vec![0; size];
+                    if reader.read_exact(&mut packet).is_err() || tx.send(packet).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| ERROR)?;
+        Ok(Self {
+            _process: process,
+            frames,
+            last: Instant::now(),
+        })
+    }
+    pub fn packet(&mut self) -> ResultWire<Option<Vec<u8>>> {
+        match self.frames.try_recv() {
+            Ok(data) => {
+                self.last = Instant::now();
+                Ok(Some(data))
+            }
+            Err(TryRecvError::Empty) if self.last.elapsed() < Duration::from_secs(8) => Ok(None),
+            _ => Err(ERROR),
+        }
+    }
+}
+
+pub(super) struct Decoder {
+    _process: Process,
+    codec: Codec,
+    input: SyncSender<Vec<u8>>,
+    frames: Receiver<Vec<u8>>,
+    last: Instant,
+}
+impl Decoder {
+    pub fn start(codec: Codec) -> ResultWire<Self> {
+        let fourcc = match codec {
+            Codec::Vp8 => b"VP80",
+            Codec::Vp9 => b"VP90",
+            _ => return Err(ERROR),
+        };
+        let mut cmd = command()?;
+        cmd.stdin(Stdio::piped()).args([
+            "-max_alloc",
+            "67108864",
+            "-max_pixels",
+            "8847360",
+            "-probesize",
+            "32",
+            "-analyzeduration",
+            "1",
+            "-threads",
+            "2",
+            "-f",
+            "ivf",
+            "-i",
+            "pipe:0",
+            "-an",
+            "-vf",
+            SCALE,
+            "-pix_fmt",
+            "rgba",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
+        let (process, mut reader, writer) = Process::spawn(cmd, Default::default())?;
+        let mut writer = writer.unwrap();
+        let (input, rx) = mpsc::sync_channel::<Vec<u8>>(3);
+        let (tx, frames) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .spawn(move || -> std::io::Result<()> {
+                let mut header = [0; 32];
+                header[..8].copy_from_slice(b"DKIF\0\0\x20\0");
+                header[8..12].copy_from_slice(fourcc);
+                header[12..14].copy_from_slice(&960u16.to_le_bytes());
+                header[14..16].copy_from_slice(&540u16.to_le_bytes());
+                header[16] = 30;
+                header[20] = 1;
+                writer.write_all(&header)?;
+                for (i, p) in rx.into_iter().enumerate() {
+                    writer.write_all(&(p.len() as u32).to_le_bytes())?;
+                    writer.write_all(&(i as u64).to_le_bytes())?;
+                    writer.write_all(&p)?;
+                }
+                Ok(())
+            })
+            .map_err(|_| ERROR)?;
+        thread::Builder::new()
+            .spawn(move || {
+                loop {
+                    let mut frame = vec![0; 960 * 540 * 4];
+                    if reader.read_exact(&mut frame).is_err() {
+                        break;
+                    }
+                    if matches!(tx.try_send(frame), Err(mpsc::TrySendError::Disconnected(_))) {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| ERROR)?;
+        Ok(Self {
+            _process: process,
+            codec,
+            input,
+            frames,
+            last: Instant::now(),
+        })
+    }
+    pub fn push(&self, codec: Codec, data: &[u8]) {
+        if codec == self.codec && data.len() <= LIMIT {
+            let _ = self.input.try_send(data.to_vec());
+        }
+    }
+    pub fn picture(&mut self) -> ResultWire<Option<Vec<u8>>> {
+        match self.frames.try_recv() {
+            Ok(frame) => {
+                self.last = Instant::now();
+                Ok(Some(frame))
+            }
+            Err(TryRecvError::Empty) if self.last.elapsed() < Duration::from_secs(10) => Ok(None),
+            _ => Err(ERROR),
+        }
+    }
+}
+
+#[test]
+#[ignore = "optional system FFmpeg; synthetic frames only"]
+fn synthetic_video_round_trip() {
+    let mut cmd = command().unwrap();
+    cmd.args(["-f", "lavfi", "-i", "color=red:s=320x240:r=12"]);
+    let permit = Arc::new(Permit::default());
+    let enc = Capture::encode(cmd, permit.clone()).unwrap();
+    let start = Instant::now();
+    let mut decoded = 0;
+    let dec = Decoder::start(Codec::Vp8).unwrap();
+    for _ in 0..50 {
+        let data = enc.frames.recv_timeout(Duration::from_secs(5)).unwrap();
+        dec.push(Codec::Vp8, &data);
+        if let Ok(frame) = dec.frames.recv_timeout(Duration::from_millis(50)) {
+            let center = 4 * (270 * 960 + 480);
+            assert!(frame[center] > 240 && frame[center + 1] < 10);
+            decoded += 1;
+            if decoded < 24 {
+                continue;
+            }
+            eprintln!(
+                "synthetic VP8 960x540, {decoded} frames including process startup and pipe transfers in {:?}",
+                start.elapsed()
+            );
+            permit.stop();
+            assert!(permit.0.lock().unwrap().1.is_none());
+            return;
+        }
+    }
+    panic!("no decoded frame")
+}
+
+#[cfg(test)]
+pub(super) fn keyframe() -> Vec<u8> {
+    let mut cmd = command().unwrap();
+    cmd.args(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=12"]);
+    let enc = Capture::encode(cmd, Default::default()).unwrap();
+    enc.frames.recv_timeout(Duration::from_secs(5)).unwrap()
+}

@@ -15,6 +15,10 @@ use tokio::{
 struct Peer {
     rtc: Rtc,
     mic: Mid,
+    camera: Mid,
+    screen: Mid,
+    sources: Vec<Track>,
+    watching: Option<Track>,
     pending: Option<SdpPendingOffer>,
     tracks: HashMap<String, (String, String)>,
     entries: Vec<Value>,
@@ -22,7 +26,12 @@ struct Peer {
 }
 impl Peer {
     fn new(local: SocketAddr, now: Instant) -> ResultWire<(Self, Value)> {
-        let mut rtc = Rtc::builder().enable_opus(true, false).build(now);
+        let mut rtc = Rtc::builder()
+            .clear_codecs()
+            .enable_opus(true, false)
+            .enable_vp8(true)
+            .enable_vp9(true)
+            .build(now);
         rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
         let mut changes = rtc.sdp_api();
         let mic = changes.add_media(
@@ -32,11 +41,29 @@ impl Peer {
             None,
             None,
         );
+        let camera = changes.add_media(
+            MediaKind::Video,
+            Direction::SendOnly,
+            Some(Source::Camera.stream().into()),
+            None,
+            None,
+        );
+        let screen = changes.add_media(
+            MediaKind::Video,
+            Direction::SendOnly,
+            Some(Source::Screen.stream().into()),
+            None,
+            None,
+        );
         let (offer, pending) = changes.apply().ok_or(CONNECT)?;
         Ok((
             Self {
                 rtc,
                 mic,
+                camera,
+                screen,
+                sources: vec![],
+                watching: None,
                 pending: Some(pending),
                 tracks: HashMap::new(),
                 entries: Vec::new(),
@@ -47,15 +74,25 @@ impl Peer {
     }
     fn refresh(&mut self, directory: &Directory) -> bool {
         let active = directory.microphones(&self.entries);
+        let sources = directory.video(&self.entries);
+        let changed = sources != self.sources;
+        self.sources = sources;
+        if self
+            .watching
+            .as_ref()
+            .is_some_and(|t| !self.sources.contains(t))
+        {
+            self.watching = None;
+        }
         if self.tracks == active {
-            return false;
+            return changed;
         }
         self.mixer.clear();
         self.tracks = active;
         true
     }
     fn subscriptions(&self) -> Value {
-        json!({"mids":self.tracks.keys().collect::<Vec<_>>()})
+        json!({"mids":self.tracks.keys().chain(self.watching.iter().map(|t|&t.mid)).collect::<Vec<_>>()})
     }
     fn signal(
         &mut self,
@@ -87,6 +124,22 @@ impl Peer {
             }
         }
         Ok(replies)
+    }
+    fn video(&mut self, source: Source, ms: u64, now: Instant, data: Vec<u8>) -> ResultWire<()> {
+        let mid = if source == Source::Camera {
+            self.camera
+        } else {
+            self.screen
+        };
+        let writer = self.rtc.writer(mid).ok_or(video::ERROR)?;
+        let pt = writer
+            .payload_params()
+            .find(|p| p.spec().codec == Codec::Vp8)
+            .ok_or(video::ERROR)?
+            .pt();
+        writer
+            .write(pt, now, MediaTime::from_millis(ms), data)
+            .map_err(|_| video::ERROR)
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>) -> ResultWire<()> {
         let writer = self.rtc.writer(self.mic).ok_or(CONNECT)?;
@@ -129,6 +182,14 @@ pub(super) async fn run(
     let mut deaf = false;
     let mut last_message = Instant::now();
     let mut media_ms = 0;
+    let mut current = target.clone();
+    let mut capture = None;
+    let mut source = None;
+    let mut decoder: Option<video::Decoder> = None;
+    let mut failed = false;
+    let mut sources = vec![];
+    let mut last_picture = Instant::now();
+    let mut watching_since = Instant::now();
     loop {
         let deadline = loop {
             match peer.rtc.poll_output().map_err(|_| LOST)? {
@@ -160,25 +221,76 @@ pub(super) async fn run(
                         gain.get(user).copied().unwrap_or(100),
                     );
                 }
+                RtcOutput::Event(RtcEvent::MediaData(data))
+                    if (!target.direct || link.directory.ready())
+                        && peer.watching.as_ref().is_some_and(|t| t.mid == *data.mid)
+                        && !failed =>
+                {
+                    let codec = data.params.spec().codec;
+                    if decoder.is_none() {
+                        decoder = video::Decoder::start(codec).ok();
+                    }
+                    if let Some(dec) = decoder.as_ref() {
+                        dec.push(codec, &data.data);
+                    } else {
+                        failed = true;
+                    }
+                }
                 _ => {}
             }
         };
+        if peer.sources != sources {
+            sources.clone_from(&peer.sources);
+            out.emit(Event::Voice(Update::Sources(
+                target.generation,
+                sources.clone(),
+            )))
+            .await;
+            if peer.watching.is_none() {
+                decoder = None;
+            }
+        }
+        if failed {
+            capture = None;
+            source = None;
+            decoder = None;
+            peer.watching = None;
+            link.state(muted, None, None).await?;
+            link.signal("subscriptions", peer.subscriptions()).await?;
+            out.emit(Event::Voice(Update::VideoError(
+                target.generation,
+                current.video_epoch,
+            )))
+            .await;
+            current.capture = None;
+            failed = false;
+        }
         tokio::select! {
             result=settings.changed()=>{
                 result.map_err(|_|LOST)?;
-                let current=settings.borrow_and_update().clone().ok_or(LOST)?;
+                let old=current.capture.clone();
+                current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
                 if current.gain!=gain{
-                    gain=current.gain;
+                    gain=current.gain.clone();
                     peer.mixer.clear();
                     devices.playback.lock().unwrap().clear();
                 }
-                let changed=muted!=current.muted;
+                let mut changed=muted!=current.muted;
+                if old.as_ref().is_some_and(|(_,p)|current.capture.as_ref().is_none_or(|(_,q)|!Arc::ptr_eq(p,q))){
+                    capture=None;source=None;changed=true;
+                }
+                let watch=current.watching.clone().filter(|t|peer.sources.contains(t));
+                if watch!=peer.watching{
+                    peer.watching=watch;decoder=None;watching_since=Instant::now();
+                    link.signal("subscriptions",peer.subscriptions()).await?;
+                    changed=true;
+                }
                 muted=current.muted;
                 deaf=current.deaf;
                 if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf)?;}
                 if deaf{peer.mixer.clear()}
-                if changed{link.state(muted).await?;}
+                if changed{link.state(muted,source,peer.watching.as_ref()).await?;}
             }
             packet=socket.recv_from(&mut buf)=>{
                 let (n,source)=packet.map_err(|_|LOST)?;
@@ -192,7 +304,7 @@ pub(super) async fn run(
                 last_message=Instant::now();
                 let data=&frame["data"];
                 if std::mem::take(&mut link.directory.joined) {
-                    link.state(muted).await?;
+                    link.state(muted,source,peer.watching.as_ref()).await?;
                 }
                 if matches!(frame["name"].as_str(),Some("VoiceSignal"|"VoiceParticipantChanged")) && peer.refresh(&link.directory){
                     devices.playback.lock().unwrap().clear();
@@ -219,6 +331,31 @@ pub(super) async fn run(
                     if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
                         peer.send(media_ms,Instant::now(),data)?;
                     }
+                    if let Some((kind,permit))=current.capture.as_ref(){
+                        if capture.is_none(){
+                            capture=video::Capture::start(*kind,permit.clone()).ok();
+                        }
+                        match capture.as_mut().ok_or(video::ERROR).and_then(|c|c.packet()){
+                            Ok(Some(packet))=>{
+                                if peer.video(*kind,media_ms,Instant::now(),packet).is_err(){failed=true;}
+                                else if source.is_none(){source=Some(*kind);link.state(muted,source,peer.watching.as_ref()).await?;}
+                            }
+                            Ok(None)=>{}
+                            Err(_)=>failed=true,
+                        }
+                    }
+                    if let Some(track)=peer.watching.as_ref() {
+                        if let Some(dec)=decoder.as_mut(){
+                            match dec.picture(){
+                                Ok(Some(picture)) if last_picture.elapsed()>=Duration::from_millis(66) && out.events.capacity()>=14=>{
+                                    last_picture=Instant::now();
+                                    out.emit(Event::Voice(Update::Picture(target.generation,track.clone(),picture))).await;
+                                }
+                                Err(_)=>failed=true,
+                                _=>{}
+                            }
+                        }else if watching_since.elapsed()>Duration::from_secs(12){failed=true;}
+                    }
                     media_ms+=20;
                 }
             }
@@ -235,6 +372,17 @@ mod tests {
     // the same SFU core used by the server, advancing a deterministic clock.
     #[test]
     fn two_desktop_peers_exchange_opus_over_sfu() {
+        exchange(None);
+    }
+    #[test]
+    #[ignore = "optional system FFmpeg; synthetic frames only"]
+    fn synthetic_video_over_sfu() {
+        for kind in [Source::Camera, Source::Screen] {
+            exchange(Some((kind, video::keyframe())));
+        }
+    }
+    fn exchange(video: Option<(Source, Vec<u8>)>) {
+        let mut received = std::collections::HashSet::new();
         let server = "192.0.2.1:49000".parse().unwrap();
         let mut core = Core::new(
             CoreConfig {
@@ -262,6 +410,9 @@ mod tests {
         }
         let mut directory = Directory::default();
         directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":format!("00000000-0000-4000-8000-{n:012x}"),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
+        for n in 2..4 {
+            directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":format!("00000000-0000-4000-8000-{n:012x}"),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera","screenStreamId":"screen"}).to_string()}})).unwrap();
+        }
         let mut seq = 0;
         for ms in 0..4000 {
             let now = start + Duration::from_millis(ms);
@@ -269,7 +420,7 @@ mod tests {
                 seq = e.seq;
                 let v = serde_json::to_value(&*e).unwrap();
                 let (_, id, peer, _) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
-                for (kind, data) in peer
+                for (kind, mut data) in peer
                     .signal(
                         &directory,
                         v["kind"].as_str().unwrap(),
@@ -277,6 +428,12 @@ mod tests {
                     )
                     .unwrap()
                 {
+                    if kind == "subscriptions"
+                        && let Some((source, _)) = &video
+                    {
+                        peer.watching = peer.sources.iter().find(|t| t.source == *source).cloned();
+                        data = peer.subscriptions();
+                    }
                     match kind {
                         "subscriptions" => core
                             .set_subscriptions(
@@ -308,6 +465,11 @@ mod tests {
                     ));
                     let packet = peer.mixer.encode(&samples).unwrap();
                     peer.send(ms, now, packet).unwrap();
+                    if let Some((source, frame)) = &video
+                        && ms % 100 == 0
+                    {
+                        peer.video(*source, ms, now, frame.clone()).unwrap();
+                    }
                 }
                 loop {
                     match peer.rtc.poll_output().unwrap() {
@@ -317,6 +479,12 @@ mod tests {
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
+                            if data.params.spec().codec == Codec::Vp8 {
+                                assert_eq!(peer.watching.as_ref().unwrap().mid, *data.mid);
+                                assert_eq!(&data.data[..], &video.as_ref().unwrap().1[..]);
+                                received.insert(*addr);
+                                continue;
+                            }
                             assert!(peer.tracks.contains_key(&*data.mid));
                             peer.mixer.decode(&data.mid, &data.data, 100);
                             let out = Default::default();
@@ -332,10 +500,10 @@ mod tests {
                 let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
                 peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
             }
-            if peers.iter().all(|p| p.3) {
+            if peers.iter().all(|p| p.3) && (video.is_none() || received.len() == 2) {
                 return;
             }
         }
-        panic!("no bidirectional audio");
+        panic!("incomplete exchange, video peers {received:?}");
     }
 }

@@ -231,15 +231,17 @@ async fn hub_wire_and_cleanup() {
 #[test]
 fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     let (mut ui, rx) = controls();
-    ui.call("dm", "Mira");
+    ui.call("dm", "Mira", "b");
     assert_eq!(ui.direct(), Some("dm"));
     assert!(rx.borrow().as_ref().is_some_and(|t| t.direct && t.muted));
     ui.select(Some(1));
     assert_eq!(ui.direct(), None);
     assert_eq!(ui.rooms.len(), 2);
     assert!(!rx.borrow().as_ref().unwrap().direct);
-    let mut d = Directory::default();
+    let mut d = Directory::new("b".into());
     d.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"dm","sequence":1,"participants":[{"userId":"a","displayName":"A","muted":true},{"userId":"b","displayName":"B","muted":false}]}})).unwrap();
+    assert!(!d.ready());
+    d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":"{}"}})).unwrap();
     assert!(!d.ready());
     for encrypted in [false, true] {
         d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":json!({"encrypted":encrypted}).to_string()}})).unwrap();

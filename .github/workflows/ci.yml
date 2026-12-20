@@ -173,13 +173,16 @@ jobs:
       - name: Build bundled Opus for the Linux AppImage
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev
+          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev ffmpeg
           echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
           cargo clean -p audiopus_sys --locked --release
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: Exercise synthetic VP8 capture and SFU relay without hardware
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
       # Exercise rendering and caching without timing gates.
       - run: cargo bench --bench engine --bench cache --locked
       - name: Package and smoke-test the Linux AppImage
