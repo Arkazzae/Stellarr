@@ -396,6 +396,11 @@ impl ChatScene {
                             PANEL
                         },
                     );
+                    if let Some(path) = self.shell.server_icons.get(&i)
+                        && self.draw_server_icon(s, path, r)
+                    {
+                        return;
+                    }
                     let initials = self.shell.servers[i]
                         .split_whitespace()
                         .filter_map(|s| s.chars().next())

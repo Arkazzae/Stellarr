@@ -351,3 +351,31 @@ fn rail_preview_benchmark() {
         samples[49], samples[94], samples[99]
     );
 }
+
+#[test]
+fn server_tiles_only_draw_current_local_icon() {
+    let mut s = scene();
+    s.servers(vec!["Studio".into()], 0);
+    let mut surface = Surface::new(1280, 800);
+    let mut pixel = |s: &ChatScene| {
+        s.draw(&mut surface);
+        let at = (102 * 1280 + 34) * 4;
+        surface.pixels()[at..at + 3].to_vec()
+    };
+    let fallback = pixel(&s);
+    s.server_icon(0, Some("/assets/one".into()));
+    assert_eq!(pixel(&s), fallback);
+    s.image(
+        "/assets/one".into(),
+        64,
+        64,
+        [12, 34, 56, 255].repeat(64 * 64),
+    );
+    assert_eq!(pixel(&s), [12, 34, 56]);
+    s.server_icon(0, Some("/assets/two".into()));
+    assert_eq!(pixel(&s), fallback);
+    s.server_icon(0, Some("https://example.invalid/icon".into()));
+    assert!(!s.shell.server_icons.contains_key(&0));
+    s.server_icon(0, None);
+    assert_eq!(pixel(&s), fallback);
+}

@@ -63,7 +63,9 @@ pub async fn run(
                 )
             })
             .collect();
-        if !data.servers.iter().any(|s| s.id == api.server) {
+        if let Some(active) = data.servers.iter_mut().find(|s| s.id == api.server) {
+            active.clone_from(&data.server);
+        } else {
             data.servers.push(data.server.clone())
         }
         let servers = data.servers.iter().map(|s| s.id.clone()).collect();
@@ -93,6 +95,9 @@ pub async fn run(
             return Err(DISK_ERROR);
         }
         let (images, downloads) = mpsc::channel(512);
+        for server in &data.servers {
+            server.queue_icon(&images);
+        }
         for member in &data.members {
             if let Some(path) = &member.avatar_url {
                 crate::images::queue(&images, path, true);

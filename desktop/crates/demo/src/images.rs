@@ -33,6 +33,31 @@ impl ChatScene {
         }
     }
 
+    pub(super) fn draw_server_icon(&self, s: &mut Surface, path: &str, r: Rect) -> bool {
+        let Some((_, 64, 64, data)) = self.images.entries.iter().rev().find(|e| e.0 == path) else {
+            return false;
+        };
+        // Preserve the shared source pixels. The server tile has a 16 px
+        // radius at 46 px, unlike the circular avatars in the same cache.
+        let mut tile = [0u8; 64 * 64 * 4];
+        tile.copy_from_slice(data);
+        for y in 0..22 {
+            for x in 0..22 {
+                if (43 - x * 2) * (43 - x * 2) + (43 - y * 2) * (43 - y * 2) > 44 * 44 {
+                    for index in [
+                        y * 64 + x,
+                        y * 64 + 63 - x,
+                        (63 - y) * 64 + x,
+                        (63 - y) * 64 + 63 - x,
+                    ] {
+                        tile[index * 4 + 3] = 0;
+                    }
+                }
+            }
+        }
+        s.bitmap(r, 64, 64, &tile, false)
+    }
+
     pub(super) fn draw_avatar(&self, s: &mut Surface, id: &str, r: Rect) -> bool {
         self.images
             .avatars

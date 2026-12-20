@@ -22,10 +22,10 @@ pub struct Bootstrap {
     #[serde(default)]
     pub voice: std::collections::HashMap<String, Vec<crate::voice::Member>>,
     pub user: Author,
-    pub server: Channel,
+    pub server: crate::ServerInfo,
     pub channels: Vec<Room>,
     #[serde(default)]
-    pub servers: Vec<Channel>,
+    pub servers: Vec<crate::ServerInfo>,
     #[serde(default)]
     pub sections: Vec<Channel>,
     #[serde(default)]

@@ -760,6 +760,10 @@ impl Session {
                     .iter()
                     .position(|v| v.id == server.id)
                     .unwrap_or_default();
+                let icons = servers
+                    .iter()
+                    .map(|v| v.icon_url.clone())
+                    .collect::<Vec<_>>();
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
                 chat.system_scheme(self.light);
@@ -773,6 +777,9 @@ impl Session {
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
                 chat.servers(names, current);
+                for (i, path) in icons.into_iter().enumerate() {
+                    chat.server_icon(i, path);
+                }
                 chat.channels(details);
                 chat.navigation(layout, &self.ids);
                 if let Some(old) = previous {
@@ -821,12 +828,14 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     chat.rename_server(i, server.name);
+                    chat.server_icon(i, server.icon_url);
                 }
             }
             Update::ChannelLayout { layout, context } => {
                 if let Some(chat) = &mut self.chat {
                     if let Some(context) = context {
                         chat.rename_server(chat.active_server(), context.server.name);
+                        chat.server_icon(chat.active_server(), context.server.icon_url);
                         chat.composer_permissions(context.permissions);
                         if let Some(v) = &mut chat.voice {
                             v.members = context.voice;

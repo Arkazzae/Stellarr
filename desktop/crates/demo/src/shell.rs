@@ -140,6 +140,7 @@ pub(super) struct Shell {
     pub last_query: String,
     pub found: Option<usize>,
     pub servers: Vec<String>,
+    pub server_icons: std::collections::HashMap<usize, String>,
     pub server: usize,
     pub channels: Vec<(String, String)>,
     pub me_id: String,
@@ -273,9 +274,19 @@ impl ChatScene {
         self.shell.rail_y = 0;
     }
     pub fn servers(&mut self, s: Vec<String>, i: usize) {
+        self.shell.server_icons.clear();
         self.shell.servers = s;
         self.shell.server = i;
         self.shell.server_y = 0
+    }
+    pub fn server_icon(&mut self, i: usize, path: Option<String>) {
+        if let Some(path) =
+            path.filter(|p| i < self.shell.servers.len() && stellarr_client::images::valid(p))
+        {
+            self.shell.server_icons.insert(i, path);
+        } else {
+            self.shell.server_icons.remove(&i);
+        }
     }
     pub fn unread(&mut self, u: Vec<u32>) {
         self.shell.unread = u;

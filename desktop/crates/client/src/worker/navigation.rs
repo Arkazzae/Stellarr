@@ -57,6 +57,14 @@ fn permutation(layout: &Layout, name: &str, data: &Value) -> Option<Layout> {
     Some(next)
 }
 
+impl crate::ServerInfo {
+    pub(super) fn queue_icon(&self, images: &crate::images::Sender) {
+        if let Some(path) = &self.icon_url {
+            crate::images::queue(images, path, true);
+        }
+    }
+}
+
 impl Chat<'_> {
     pub(super) async fn navigation_event(
         &mut self,
@@ -70,9 +78,10 @@ impl Chat<'_> {
             return Ok(None);
         }
         if name == "ServerUpdated" {
-            if let Ok(server) = serde_json::from_value::<crate::Channel>(data)
+            if let Ok(server) = serde_json::from_value::<crate::ServerInfo>(data)
                 && self.servers.contains(&server.id)
             {
+                server.queue_icon(&self.images);
                 self.out.emit(Event::ServerUpdated(server)).await;
             }
             return Ok(None);
@@ -125,6 +134,7 @@ impl Chat<'_> {
         }
         self.ids = ids;
         self.layout = order::navigation(data);
+        data.server.queue_icon(&self.images);
         let context = NavigationContext {
             server: data.server.clone(),
             permissions: std::mem::take(&mut data.permissions),

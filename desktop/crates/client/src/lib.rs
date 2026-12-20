@@ -31,9 +31,17 @@ pub struct Credentials {
 
 #[derive(Debug)]
 pub struct NavigationContext {
-    pub server: Channel,
+    pub server: ServerInfo,
     pub permissions: Vec<String>,
     pub voice: std::collections::HashMap<String, Vec<voice::Member>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub id: String,
+    pub name: String,
+    pub icon_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,11 +146,11 @@ pub enum Event {
     Bootstrap {
         layout: Arc<chat_ops::admin::order::Layout>,
         voice: Box<voice::Controller>,
-        server: Channel,
+        server: ServerInfo,
         me: String,
         channels: Vec<Channel>,
         me_id: String,
-        servers: Vec<Channel>,
+        servers: Vec<ServerInfo>,
         details: Vec<(String, String)>,
         members: Vec<Member>,
         permissions: Vec<String>,
@@ -152,7 +160,7 @@ pub enum Event {
         layout: Arc<chat_ops::admin::order::Layout>,
         context: Option<Box<NavigationContext>>,
     },
-    ServerUpdated(Channel),
+    ServerUpdated(ServerInfo),
     SwitchFailed,
     Presence(String, String),
     Profile(Member),

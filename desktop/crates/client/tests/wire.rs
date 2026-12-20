@@ -1026,3 +1026,61 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     worker.join().unwrap();
     assert_eq!((changes, count), (1, 6));
 }
+
+#[test]
+fn server_icon_updates_follow_known_memberships_and_local_asset_paths() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (history, hub) = bootstrap(&server);
+    server.reply(
+        history,
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+    );
+    let mut ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages/sync?after=1",
+        json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+    );
+    let deadline = Instant::now() + LIMIT;
+    let next = || channel_event(&client, &rx, deadline);
+    while !matches!(next(), Event::Status("Live")) {}
+    let update = |id: &str, icon: Option<&str>| {
+        Message::text(json!({"type":"event","name":"ServerUpdated","data":{"id":id,"name":"Studio","iconUrl":icon}}).to_string())
+    };
+    ws.send(update("unknown", Some("/assets/other"))).unwrap();
+    ws.send(update("srv", Some("/assets/../bad"))).unwrap();
+    ws.send(update("srv", Some("/assets/tile"))).unwrap();
+    let mut reader = BufReader::new(server.accept());
+    let mut headers = String::new();
+    while reader.read_line(&mut headers).unwrap() > 0 && !headers.ends_with("\r\n\r\n") {}
+    assert!(headers.starts_with("GET /assets/tile HTTP/1.1\r\n"));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(7, 3)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut stream = reader.into_inner();
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",png.get_ref().len()).unwrap();
+    stream.write_all(png.get_ref()).unwrap();
+    let mut updated = false;
+    loop {
+        match next() {
+            Event::ServerUpdated(info) => {
+                assert_eq!(info.id, "srv");
+                updated = info.icon_url.as_deref() == Some("/assets/tile");
+            }
+            Event::Image(path, 64, 64, rgba) => {
+                assert_eq!(path, "/assets/tile");
+                assert_eq!(rgba.len(), 64 * 64 * 4);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(updated);
+    ws.send(update("srv", None)).unwrap();
+    while !matches!(next(),Event::ServerUpdated(info) if info.icon_url.is_none()) {}
+    assert!(client.command(Command::Logout));
+    server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+}
