@@ -6,6 +6,18 @@ impl ChatScene {
             0 => admin::request("Konto", Request::Account),
             1 => security::overview(),
             2 => admin::notices::personal(),
+            4 => {
+                if let Some(v) = &mut self.voice {
+                    if v.source().is_some() {
+                        self.notice("Najpierw zatrzymaj obraz.");
+                        return;
+                    }
+                    self.shell.media_open = true;
+                    self.shell.media_focus = None;
+                    self.shell.sound_page = Some(0);
+                }
+                return;
+            }
             _ => return self.open_admin(),
         };
         self.tools.show(pick.0.clone(), "", vec![pick]);

@@ -6,7 +6,7 @@ use tokio_tungstenite::{
 };
 
 fn controls() -> (Controller, Receiver) {
-    controller(
+    fresh_controller(
         vec![
             Channel {
                 id: "room".into(),

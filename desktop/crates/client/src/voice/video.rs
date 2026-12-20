@@ -201,6 +201,12 @@ fn preset(quality: u8) -> (u32, u32, &'static str, &'static str) {
     match quality {
         1 => (1280, 720, "15", "1600k"),
         2 => (640, 360, "8", "450k"),
+        3 => (854, 480, "24", "700k"),
+        4 => (1280, 720, "30", "1500k"),
+        5 => (1920, 1080, "30", "3000k"),
+        6 => (1280, 720, "15", "1000k"),
+        7 => (1920, 1080, "30", "2500k"),
+        8 => (2560, 1440, "30", "5000k"),
         _ => (960, 540, "12", "900k"),
     }
 }
@@ -218,9 +224,16 @@ impl Capture {
         permit: Arc<Permit>,
         routes: &devices::Routes,
     ) -> ResultWire<Self> {
+        let quality = if source == Source::Camera {
+            routes.quality
+        } else if routes.screen_quality >= 3 {
+            routes.screen_quality + 3
+        } else {
+            routes.screen_quality
+        };
         if source == Source::Screen && routes.screen.portal() {
             #[cfg(target_os = "linux")]
-            return portal::choose(permit, routes.quality);
+            return portal::choose(permit, quality);
             #[cfg(not(target_os = "linux"))]
             return Err(ERROR);
         }
@@ -242,7 +255,7 @@ impl Capture {
                     "-f",
                     "gdigrab",
                     "-framerate",
-                    preset(routes.quality).2,
+                    preset(quality).2,
                     "-i",
                     &input,
                 ]);
@@ -265,14 +278,14 @@ impl Capture {
                     "-f",
                     "x11grab",
                     "-framerate",
-                    "15",
+                    preset(quality).2,
                     "-i",
                     &env::var("DISPLAY").map_err(|_| ERROR)?,
                 ]);
             }
             _ => return Err(ERROR),
         }
-        let mut capture = Self::encode(cmd, permit, routes.quality)?;
+        let mut capture = Self::encode(cmd, permit, quality)?;
         if source == Source::Screen {
             capture.screen = Some(routes.screen.clone());
         }

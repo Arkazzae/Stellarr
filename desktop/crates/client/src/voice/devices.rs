@@ -47,6 +47,7 @@ pub(super) struct Routes {
     pub ptt: bool,
     pub input_epoch: u64,
     pub quality: u8,
+    pub screen_quality: u8,
     pub screen: video::Screen,
     pub monitor: bool,
     pub listen: bool,
@@ -95,16 +96,21 @@ impl Controller {
         self.send();
     }
     pub fn quality(&self) -> &'static str {
-        ["540p · 12 fps", "720p · 15 fps", "360p · 8 fps"][self.routes.quality as usize]
+        if self.routes.quality != self.routes.screen_quality || self.routes.quality >= 3 {
+            "Własna jakość"
+        } else {
+            ["540p · 12 fps", "720p · 15 fps", "360p · 8 fps"][self.routes.quality as usize]
+        }
     }
     pub fn cycle_quality(&mut self) {
         self.routes.quality = (self.routes.quality + 1) % 3;
+        self.routes.screen_quality = self.routes.quality;
         self.capture(None);
     }
 }
 #[test]
 fn changing_input_requires_new_consent() {
-    let (mut v, _) = controller(
+    let (mut v, _) = fresh_controller(
         vec![Channel {
             id: "1".into(),
             name: "r".into(),
@@ -147,11 +153,13 @@ impl Controller {
             8 => format!("{}%", t.vad_sensitivity),
             9 => ["Wył.", "Natural", "Studio", "Broadcast", "Własny"][t.profile as usize].into(),
             10 => format!("{}%", t.compression),
-            11 => self
-                .quality()
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
+            11 => [
+                "540p/12", "720p/15", "360p/8", "480p/24", "720p/30", "1080p/30",
+            ][self.routes.quality as usize]
+                .into(),
+            16 => [
+                "540p/12", "720p/15", "360p/8", "720p/15", "1080p/30", "1440p/30",
+            ][self.routes.screen_quality as usize]
                 .into(),
             12..=15 => format!("{:+.1} dB", t.eq[(index - 12) as usize] as f32 / 2.),
             _ => String::new(),
@@ -183,7 +191,8 @@ impl Controller {
                 t.profile = 4;
                 t.compression = level(t.compression);
             }
-            11 => self.routes.quality = cycle(self.routes.quality, 3),
+            11 => self.routes.quality = cycle(self.routes.quality, 6),
+            16 => self.routes.screen_quality = cycle(self.routes.screen_quality, 6),
             12..=15 => {
                 t.profile = 4;
                 let b = &mut t.eq[(index - 12) as usize];

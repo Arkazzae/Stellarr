@@ -56,7 +56,7 @@ impl ChatScene {
             w,
             h,
         );
-        let narrow = w < 680 || h < 360;
+        let narrow = w < 680 || h < 396;
         let rail = if narrow {
             0
         } else if a.collapsed {
@@ -86,6 +86,7 @@ impl ChatScene {
                 ("Bezpieczeństwo", "lock"),
                 ("Powiadomienia", "bell"),
                 ("Serwer", "server"),
+                ("Głos i obraz", "mic"),
             ]
             .into_iter()
             .enumerate()
@@ -93,7 +94,7 @@ impl ChatScene {
                 let rect = if narrow {
                     Rect::new(r.x + 10 + i as i32 * 42, r.y + 50, 38, 34)
                 } else {
-                    Rect::new(r.x + 12, r.y + [84, 126, 262, 304][i], rail - 24, 38)
+                    Rect::new(r.x + 12, r.y + [84, 126, 262, 304, 346][i], rail - 24, 38)
                 };
                 add(rect, Nav(i), if rail > 100 { label } else { "" }, icon)
             }

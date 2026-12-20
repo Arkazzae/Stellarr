@@ -2,13 +2,15 @@ use super::*;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
 
-const PAGES: [&str; 4] = [
+const PAGES: [&str; 6] = [
     "Poziomy i głos",
     "Przetwarzanie",
     "Odsłuch i jakość",
     "Korektor głosu",
+    "Obraz i zapis",
+    "Urządzenia",
 ];
-const PARAMS: [&str; 16] = [
+const PARAMS: [&str; 17] = [
     "Mikrofon",
     "Głośność",
     "Mówienie",
@@ -20,24 +22,48 @@ const PARAMS: [&str; 16] = [
     "Czułość",
     "Profil",
     "Kompresja",
-    "Wideo",
+    "Kamera",
     "Bas · 160 Hz",
     "Dół · 360 Hz",
     "3,1 kHz",
     "Góra · 8 kHz",
+    "Ekran",
 ];
 impl ChatScene {
+    pub fn recorder_available(&self) -> bool {
+        false
+    }
+    pub fn open_recorder(&mut self) {}
     pub(super) fn media_action(&mut self, c: Control) {
         let Some(v) = self.voice.as_mut() else { return };
+        v.stop_probe();
+        v.save_notice = "";
         self.shell.media_focus = None;
         match c {
             AudioPage if self.shell.media_open => {
-                self.shell.sound_page = Some(self.shell.sound_page.map_or(0, |p| (p + 1) % 4));
+                self.shell.sound_page = Some(self.shell.sound_page.map_or(0, |p| (p + 1) % 6));
+                if self.shell.sound_page == Some(5) {
+                    if v.connected {
+                        v.discover()
+                    } else {
+                        v.scan_local()
+                    }
+                }
                 return;
             }
             Tune(i, up) if self.shell.sound_page.is_some() => {
-                v.tune(i, up);
-                self.shell.media_focus = Some(c);
+                match i {
+                    17 => v.save_voice_settings(),
+                    18 => v.reset_voice_settings(),
+                    19 => v.cycle_device(DeviceKind::Microphone),
+                    20 => v.cycle_device(DeviceKind::Speaker),
+                    21 => v.cycle_device(DeviceKind::Camera),
+                    22 => v.test_device(up),
+                    _ => {
+                        v.tune(i, up);
+                        self.shell.media_focus = Some(c);
+                    }
+                }
                 return;
             }
             Media if self.shell.sound_page.take().is_some() && v.connected => return,
@@ -155,7 +181,24 @@ impl ChatScene {
         if let Some(page) = self.shell.sound_page {
             add(Media, "Wróć", 0, false);
             add(AudioPage, "Następna  ›", 0, true);
-            for row in 0..4 {
+            if page == 5 {
+                for (i, name) in ["Mikrofon  ›", "Głośniki  ›", "Kamera  ›"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    add(Tune(19 + i as u8, true), name, 4 - i as i32, false);
+                }
+                if v.current.is_none() {
+                    add(Tune(22, true), "Test mikrofonu", 1, false);
+                    add(Tune(22, false), "Test głośników", 1, true);
+                }
+                return buttons;
+            }
+            if page == 4 {
+                add(Tune(17, true), "Zapisz lokalnie", 1, true);
+                add(Tune(18, true), "Domyślne", 1, false);
+            }
+            for row in 0..if page == 4 { 1 } else { 4 } {
                 for up in [false, true] {
                     let left = bottom - 34 - (4 - row) * 40;
                     let x = if up {
@@ -312,11 +355,63 @@ impl ChatScene {
                 end - 43,
                 r.y + 15,
                 end,
-                &format!("{} / 4", page + 1),
+                &format!("{} / 6", page + 1),
                 13,
                 DIM,
             );
-            for row in 0..4 {
+            if page == 5 {
+                for (i, kind) in [
+                    DeviceKind::Microphone,
+                    DeviceKind::Speaker,
+                    DeviceKind::Camera,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    label(
+                        s,
+                        r.x + r.width as i32 / 2 + 4,
+                        bottom - 198 + i as i32 * 40,
+                        end,
+                        v.device(kind),
+                        13,
+                        BODY,
+                    );
+                }
+                label(
+                    s,
+                    x,
+                    bottom - 118,
+                    end,
+                    if v.current.is_some() {
+                        "Testy dostępne poza rozmową."
+                    } else {
+                        ""
+                    },
+                    13,
+                    DIM,
+                );
+                if v.current.is_none() {
+                    label(s, x, bottom - 118, end, &v.probe_status(), 13, MINT);
+                }
+            } else if page == 4 {
+                label(
+                    s,
+                    x,
+                    bottom - 158,
+                    end,
+                    "Zapisz ustawienia i nazwy urządzeń",
+                    13,
+                    BODY,
+                );
+                label(s, x, bottom - 138, end, "na tym komputerze.", 13, BODY);
+                label(s, x, bottom - 111, end, v.save_notice, 13, MINT);
+            }
+            for row in 0..match page {
+                4 => 1,
+                5 => 0,
+                _ => 4,
+            } {
                 let id = page * 4 + row;
                 let top = bottom - 198 + row as i32 * 40;
                 let value = v.parameter(id);
@@ -593,6 +688,13 @@ mod tests {
             for (name, action) in [
                 ("panel", Media),
                 ("devices", Devices),
+                ("levels", AudioPage),
+                ("processing", AudioPage),
+                ("playback", AudioPage),
+                ("equalizer", AudioPage),
+                ("save", AudioPage),
+                ("routes", AudioPage),
+                ("return", Media),
                 ("back", Media),
                 ("warning", Share),
                 ("sharing", ConfirmShare),

@@ -1,6 +1,7 @@
 //! Server voice and private calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
 mod devices;
+mod preferences;
 mod video;
 pub use devices::DeviceKind;
 pub use video::Source;
@@ -74,6 +75,7 @@ pub(super) struct Target {
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
+    pub save_notice: &'static str,
     choices: Option<devices::Choices>,
     probe: Option<audio::probe::Probe>,
     scan: Option<std::thread::JoinHandle<devices::Choices>>,
@@ -104,6 +106,14 @@ pub(super) fn controller(
     rooms: Vec<Channel>,
     members: HashMap<String, Vec<Member>>,
 ) -> (Controller, Receiver) {
+    let (mut ui, rx) = fresh_controller(rooms, members);
+    ui.load_voice_settings();
+    (ui, rx)
+}
+fn fresh_controller(
+    rooms: Vec<Channel>,
+    members: HashMap<String, Vec<Member>>,
+) -> (Controller, Receiver) {
     let (tx, rx) = watch::channel(None);
     (
         Controller {
@@ -128,6 +138,7 @@ pub(super) fn controller(
             video_epoch: 0,
             routes: Default::default(),
             choices: None,
+            save_notice: "",
             probe: None,
             scan: None,
             screens: Vec::new(),
@@ -642,5 +653,5 @@ pub fn fixture() -> Controller {
             muted: name == "Stefan Król",
         })
         .collect();
-    controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
+    fresh_controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
 }
