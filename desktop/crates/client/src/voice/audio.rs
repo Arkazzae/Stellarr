@@ -20,8 +20,9 @@ fn queue() -> Samples {
     Arc::new(Mutex::new(VecDeque::with_capacity(N * 6)))
 }
 pub(super) struct Devices {
-    speaker: Option<Stream>,
+    // Drop capture first on cancellation or loss of the voice seat.
     microphone: Option<Stream>,
+    speaker: Option<Stream>,
     failed: Flag,
     pub playback: Samples,
     pub capture: Samples,

@@ -52,8 +52,12 @@ enum End {
     Denied,
     Malformed,
     Kick,
+    Moved,
+    Replaced,
+    Revoked,
     Disconnect,
     AuthLost,
+    Permissions,
     Leave,
     Switch,
 }
@@ -110,6 +114,19 @@ async fn exercise(end: End) {
                     break;
                 }
                 ws.send(Message::text(r#"{"type":"event","name":"VoiceParticipantChanged","data":{"channelId":"room","participants":[],"sequence":5}}"#)).await.unwrap();
+                ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelMoved","data":{"fromChannelId":"other","toChannelId":"room"}}"#)).await.unwrap();
+                for name in [
+                    "PermissionsChanged",
+                    "ChannelAccessChanged",
+                    "ServerAccessRevoked",
+                ] {
+                    ws.send(Message::text(
+                        json!({"type":"event","name":name,"data":{"serverId":"another"}})
+                            .to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                }
                 ws.send(Message::text(r#"{"type":"ping"}"#)).await.unwrap();
                 ws.send(Message::text(r#"{"type":"result","id":1,"value":null}"#))
                     .await
@@ -141,7 +158,11 @@ async fn exercise(end: End) {
                     assert_eq!(signal["kind"], "offer");
                     assert!(payload["sdp"].as_str().unwrap().contains("m=audio"));
                     match end{
+                        End::Moved=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelMoved","data":{"fromChannelId":"room","toChannelId":"other"}}"#)).await.unwrap(),
+                        End::Replaced=>ws.send(Message::text(r#"{"type":"event","name":"VoiceSessionReplaced","data":{"channelId":"room"}}"#)).await.unwrap(),
+                        End::Revoked=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room","reason":"access-revoked"}}"#)).await.unwrap(),
                         End::Kick=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room"}}"#)).await.unwrap(),
+                        End::Permissions=>ws.send(Message::text(r#"{"type":"event","name":"PermissionsChanged","data":{"serverId":"srv"}}"#)).await.unwrap(),
                         End::AuthLost=>ws.send(Message::text(r#"{"type":"event","name":"SessionEnded","data":{}}"#)).await.unwrap(),
                         End::Disconnect=>ws.close(None).await.unwrap(),
                         End::Leave|End::Switch=>{
@@ -162,11 +183,24 @@ async fn exercise(end: End) {
             reason,
             match end {
                 End::Denied => CONNECT,
+                End::Moved => MOVED,
                 End::Malformed => INVALID,
                 _ => LOST,
             }
         );
-        ui.update(Update::Failed(1, reason));
+        // The socket closes before the UI acknowledges the failure. Simulate an
+        // outstanding unmute from that generation without opening any devices.
+        if matches!(end, End::Moved | End::Kick | End::Replaced | End::Revoked) {
+            assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+            ui.update(Update::Connected(1));
+            ui.mute();
+            assert!(
+                timeout(Duration::from_millis(50), socket.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(ui.update(Update::Failed(1, reason)), Some(reason));
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
@@ -181,7 +215,11 @@ async fn hub_wire_and_cleanup() {
         End::Denied,
         End::Malformed,
         End::Kick,
+        End::Moved,
+        End::Replaced,
+        End::Revoked,
         End::AuthLost,
+        End::Permissions,
         End::Disconnect,
         End::Leave,
         End::Switch,

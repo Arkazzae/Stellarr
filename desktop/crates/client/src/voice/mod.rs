@@ -22,6 +22,7 @@ use std::{
 use tokio::{sync::watch, time::timeout};
 use tokio_tungstenite::tungstenite::Message;
 const DEVICE: &str = "Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.";
+const MOVED: &str = "Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.";
 const LOST: &str = "Połączenie głosowe zostało zakończone.";
 const CONNECT: &str = "Nie udało się połączyć z kanałem głosowym.";
 
@@ -188,7 +189,8 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
             _=cancel=> {if rx.has_changed().is_err(){break}},
             result=join(&api,&target,&mut settings,out)=> {
                 out.emit(Event::Voice(Update::Failed(generation,result.err().unwrap_or(LOST)))).await;
-                if rx.changed().await.is_err(){break}
+                // Late mute or gain changes for the old seat must never restart it.
+                if rx.wait_for(|next| next.as_ref().is_none_or(|t|t.generation!=generation)).await.is_err(){break}
             }
         }
     }
@@ -196,6 +198,7 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
 }
 struct Link {
     ws: Hub,
+    server: String,
     directory: Directory,
     channel: String,
     session: String,
@@ -219,16 +222,27 @@ impl Link {
                 Some(Ok(Message::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).map_err(|_| INVALID)?;
                     if v["type"] == "event" {
-                        if matches!(
-                            v["name"].as_str(),
-                            Some(
-                                "SessionEnded"
-                                    | "ServerAccessRevoked"
-                                    | "PermissionsChanged"
-                                    | "ChannelAccessChanged"
-                            )
-                        ) {
+                        let name = v["name"].as_str();
+                        if name == Some("SessionEnded")
+                            || (matches!(
+                                name,
+                                Some(
+                                    "ServerAccessRevoked"
+                                        | "PermissionsChanged"
+                                        | "ChannelAccessChanged"
+                                )
+                            ) && v["data"]
+                                .get("serverId")
+                                .is_none_or(|id| id == &self.server))
+                        {
                             return Err(LOST);
+                        }
+                        // A moderator moves the seat on the server. Drop the dedicated
+                        // connection and its devices without following the destination.
+                        if v["name"] == "VoiceChannelMoved"
+                            && v["data"]["fromChannelId"] == self.channel
+                        {
+                            return Err(MOVED);
                         }
                         if v["data"]["channelId"] == self.channel {
                             self.directory.receive(&v)?;
@@ -288,6 +302,7 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
     let mut link = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             ws: socket::open(api).await?,
+            server: api.server.clone(),
             directory: Directory::default(),
             channel: target.id.clone(),
             session: String::new(),
