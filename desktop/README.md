@@ -89,7 +89,7 @@ Open **A/V** for device and video controls. Use Tab, Enter and Escape to move, a
 
 Choose **Podgląd kamery** for a private preview, then **Nadaj obraz** to publish. **Pokaż ekran…** opens the share confirmation. Check the source before sharing. A full desktop can expose private messages, credentials and notifications. **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio. Use **STOP** to end capture.
 
-**Oglądaj** shows a remote stream. **Dźwięk ekranu** opts into the selected screen’s audio. **Następny obraz** cycles streams. **Zakończ podgląd** or closing the panel ends viewing. A published camera or screen continues after closing the panel. See the [media guide](docs/media.md) for privacy, source selection, quality and platform details.
+The call grid shows up to six tiles per page. Select a person or shared screen to focus it. Select it again to return to the grid. **Dźwięk ekranu** opts into the focused screen’s audio. Closing the panel stops viewing and ends private preview. A published camera and shared screen can run together and remain active until stopped. See the [media guide](docs/media.md) for privacy, source selection, quality and platform details.
 
 | Shortcut with the window focused | Action |
 | --- | --- |

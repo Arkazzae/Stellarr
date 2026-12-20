@@ -299,6 +299,7 @@ pub(super) async fn run(
     let mut last_voices = vec![];
     let mut voice_tick = Instant::now();
     let mut roster_seq = None;
+    let mut activity = None;
     loop {
         let deadline = loop {
             match peer.rtc.poll_output().map_err(|_| LOST)? {
@@ -375,6 +376,14 @@ pub(super) async fn run(
             out.emit(Event::Voice(Update::Sources(
                 target.generation,
                 sources.clone(),
+            )))
+            .await;
+        }
+        if active && !target.direct && link.directory.activity != activity {
+            activity.clone_from(&link.directory.activity);
+            out.emit(Event::Voice(Update::Activity(
+                target.generation,
+                activity.clone(),
             )))
             .await;
         }

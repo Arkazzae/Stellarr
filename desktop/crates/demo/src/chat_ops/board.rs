@@ -67,6 +67,14 @@ impl ChatScene {
             self.choose(0);
         }
     }
+    pub(super) fn refresh_board(&mut self, board: Board) {
+        let mut pads = std::mem::take(&mut self.tools.board.pads);
+        pads.refreshed();
+        let cooldown = self.tools.board.cooldown;
+        self.board_view(View::Board(board));
+        self.tools.board.pads = pads;
+        self.tools.board.cooldown = cooldown;
+    }
     pub(super) fn board_view(&mut self, view: View) {
         let Some(v) = self.voice.as_mut() else { return };
         let t = &mut self.tools;
@@ -100,6 +108,7 @@ impl ChatScene {
                 items.push(request("Odśwież", R::Load));
                 t.show("Tablica dźwięków", hint, items);
                 t.board.board = Some(b);
+                t.watch = Some(stellarr_client::live::Target::Soundboard);
             }
             View::Library(l) => {
                 let mut items = vec![

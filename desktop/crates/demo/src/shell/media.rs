@@ -33,6 +33,10 @@ const PARAMS: [&str; 17] = [
 ];
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
+        if c == Tune(26, true) && self.stage_panel() {
+            self.stage_activities();
+            return;
+        }
         if let Tune(n @ (24 | 25), _) = c {
             self.sound_menu(n == 25);
             return;

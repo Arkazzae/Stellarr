@@ -54,7 +54,7 @@ fn category(key: &str) -> &str {
         _ => "Pozostałe",
     }
 }
-fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32) {
+pub(super) fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32) {
     let mut rows = vec![];
     if let Some(live) = &l.live {
         rows.extend(text(
@@ -105,8 +105,11 @@ fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32) {
     } else {
         "Na kanale głosowym"
     };
-    rows.push(list("Odśwież katalog", place));
-    t.show(title, "", rows)
+    rows.push(list("Odśwież katalog", place.clone()));
+    t.show(title, "", rows);
+    if place != "personal" {
+        t.watch = Some(stellarr_client::live::Target::Activities(place));
+    }
 }
 fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u32) {
     let mut rows = vec![];
@@ -327,5 +330,30 @@ fn activities_board() {
             rgb.extend_from_slice(&rgba[..3])
         }
         std::fs::write(path, rgb).unwrap();
+    }
+}
+
+impl ChatScene {
+    pub(crate) fn stage_activities(&mut self) {
+        if self.tools.is_open() || self.social.open || self.live.is_none() {
+            return;
+        }
+        let Some(v) = self
+            .voice
+            .as_mut()
+            .filter(|v| v.connected && v.direct().is_none())
+        else {
+            return;
+        };
+        let Some(room) = v.current.map(|i| v.rooms[i].id.clone()) else {
+            return;
+        };
+        v.talk(false);
+        v.monitor(false);
+        self.shell.media_open = false;
+        self.shell.stage_full = false;
+        self.tools
+            .show("Aktywności", "", vec![list("Odśwież katalog", room)]);
+        self.choose(0);
     }
 }

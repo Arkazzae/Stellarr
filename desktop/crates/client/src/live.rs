@@ -18,6 +18,8 @@ pub struct Changes {
     pub commands: bool,
     pub outcome: bool,
     pub emoji: bool,
+    pub board: bool,
+    pub activity: bool,
 }
 impl Changes {
     pub(crate) fn all() -> Self {
@@ -29,6 +31,8 @@ impl Changes {
             commands: true,
             outcome: true,
             emoji: true,
+            board: true,
+            activity: true,
         }
     }
     pub(crate) fn record(&mut self, scope: &Scope, name: &str, data: &Value) -> bool {
@@ -50,6 +54,15 @@ impl Changes {
             "ScheduledMessageRemoved" if id("id") => {
                 self.account_queue = true;
                 self.queue = true;
+            }
+            "SoundboardChanged" if server() => self.board = true,
+            "VoiceActivityChanged"
+                if id("channelId")
+                    && data.get("activity").is_some_and(|a| {
+                        a.is_null() || a["install"].is_string() && a["name"].is_string()
+                    }) =>
+            {
+                self.activity = true
             }
             "EventChanged" if server() && id("id") => self.events = true,
             "EventSignupChanged" if id("eventId") && id("occurrenceId") => self.events = true,
@@ -80,10 +93,14 @@ pub enum Target {
     Outcome(String),
     Emoji,
     Reactions(String),
+    Soundboard,
+    Activities(String),
 }
 impl Target {
     pub fn affected(&self, c: Changes) -> bool {
         match self {
+            Self::Soundboard => c.board,
+            Self::Activities(_) => c.activity,
             Self::Inbox(_) => c.inbox,
             Self::AccountQueue => c.account_queue,
             Self::Queue | Self::Direct(_) => c.queue,
@@ -115,6 +132,12 @@ impl Read {
             return Err(INVALID);
         }
         let req = match &self.target {
+            Soundboard => return crate::voice::board::load(api).await.map(Page::Soundboard),
+            Activities(place) => {
+                return crate::chat_ops::activities::catalogue(api, scope, place)
+                    .await
+                    .map(Page::Activities);
+            }
             Inbox(before) => A::Inbox(*before),
             Queue => A::Schedule,
             AccountQueue => A::AccountQueue,
@@ -151,6 +174,8 @@ pub enum Page {
     Admin(admin::Panel),
     Direct(Vec<agenda::Scheduled>),
     Emoji(Vec<String>),
+    Soundboard(crate::voice::board::Board),
+    Activities(crate::chat_ops::activities::Library),
 }
 
 #[test]
@@ -195,6 +220,11 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             json!({"channelId":"room","interactionId":"i","outcome":"answered"}),
         ),
         ("EmojiChanged", json!({})),
+        ("SoundboardChanged", json!({"serverId":"here"})),
+        (
+            "VoiceActivityChanged",
+            json!({"channelId":"voice","activity":null}),
+        ),
     ] {
         for _ in 0..50 {
             assert!(c.record(&s, name, &data));

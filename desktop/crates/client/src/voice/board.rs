@@ -140,7 +140,7 @@ impl Account {
 async fn get(api: &Api, path: &str) -> ResultWire<Value> {
     read(api.session(api.client.get(format!("{}{path}", api.origin)))).await
 }
-async fn load(api: &Api) -> ResultWire<Board> {
+pub(crate) async fn load(api: &Api) -> ResultWire<Board> {
     let board: Board =
         read(api.session(api.client.get(format!("{}/api/soundboard", api.origin)))).await?;
     if board.sounds.len() > 1024 || board.sounds.iter().any(|s| !s.valid()) {

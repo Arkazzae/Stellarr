@@ -14,6 +14,8 @@ impl ChatScene {
         p.inbox |= c.inbox;
         p.outcome |= c.outcome;
         p.emoji |= c.emoji;
+        p.board |= c.board;
+        p.activity |= c.activity;
     }
 
     // Never reuse a foreground operation: the menu may represent a write, an
@@ -118,6 +120,27 @@ impl ChatScene {
                     Ok(Page::Agenda(view)) => {
                         agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
                         self.tools.watch = Some(read.target);
+                    }
+                    Ok(Page::Soundboard(board)) if read.target == Target::Soundboard => {
+                        self.refresh_board(board)
+                    }
+                    Ok(Page::Activities(library)) => {
+                        if let Target::Activities(place) = &read.target
+                            && self.voice.as_ref().is_some_and(|v| {
+                                v.connected
+                                    && v.direct().is_none()
+                                    && v.current.is_some_and(|i| v.rooms[i].id == *place)
+                            })
+                        {
+                            activities::catalogue(
+                                &mut self.tools,
+                                place.clone(),
+                                library,
+                                self.geometry.w,
+                            );
+                        } else {
+                            return;
+                        }
                     }
                     Ok(Page::Admin(panel)) => self.admin_result(panel),
                     Ok(Page::Emoji(names)) => {

@@ -1,10 +1,10 @@
 # Aktywności w Stellarr Desktop
 
-Na kanale tekstowym otwórz menu **+** obok pola wiadomości i wybierz **Aktywności · dla mnie**. Po połączeniu z kanałem głosowym w tym samym menu pojawia się też **Aktywności** z nazwą kanału. Katalog pobiera z serwera zainstalowane pakiety, ich kategorie, autora, liczbę miejsc i dostępność na komputerze.
+Na kanale tekstowym otwórz menu **+** obok pola wiadomości i wybierz **Aktywności · dla mnie**. Po połączeniu z kanałem głosowym w tym samym menu pojawia się też **Aktywności** z nazwą kanału. W panelu **A/V** otwiera go przycisk **Aktywności**. Katalog pobiera z serwera zainstalowane pakiety, ich kategorie, autora, liczbę miejsc i dostępność na komputerze.
 
 Wybierz quiz i rozpocznij rundę lub dołącz do trwającej gry. Ponowne otwarcie tej samej sesji przejmuje Twoje miejsce z innego urządzenia. Drużyna odpowiada wspólnie. Serwer przyjmuje pierwszą odpowiedź na aktualne pytanie. Po zakończeniu rundy klient próbuje zapisać najlepszy wynik na Twoim koncie. Wynik należy do aktywności i jest wspólny dla obu trybów.
 
-**Opuść aktywność** wyświetla wynik żądania wyjścia. Esc zamyka okno i zleca wyjście w tle. Prowadzący może też wybrać **Zakończ dla wszystkich** i potwierdzić decyzję. Klient odczytuje pokój co dwie sekundy, dopóki okno jest otwarte. Po nagłym zamknięciu procesu lub awarii sieci miejsce może pozostać zajęte do wygaśnięcia sesji na serwerze.
+**Opuść aktywność** wyświetla wynik żądania wyjścia. Esc zamyka okno i zleca wyjście w tle. Prowadzący może też wybrać **Zakończ dla wszystkich** i potwierdzić decyzję. Klient odświeża pokój po zdarzeniu `ActivityRoomUpdate` z bieżącej sesji i co dwie sekundy bez zmian, dopóki okno jest otwarte. Zdarzenie `VoiceActivityChanged` aktualizuje oznaczenia uczestników i otwarty katalog bez automatycznego dołączania do gry. Po nagłym zamknięciu procesu lub awarii sieci miejsce może pozostać zajęte do wygaśnięcia sesji na serwerze.
 
 ## Jak przygotować quiz
 

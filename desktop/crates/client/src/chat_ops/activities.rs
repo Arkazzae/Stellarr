@@ -4,6 +4,7 @@ use super::*;
 use crate::Event;
 use tokio::sync::mpsc;
 mod quiz;
+mod stream;
 pub use quiz::Board;
 use quiz::Quiz;
 
@@ -123,6 +124,23 @@ impl Host {
         .map_err(|_| INVALID)
     }
 }
+pub(crate) async fn catalogue(
+    api: &Api,
+    scope: &stellarr_cache::Scope,
+    place: &str,
+) -> ResultWire<Library> {
+    if (!api.origin.starts_with("https://") && !cfg!(test)) || uuid::Uuid::parse_str(place).is_err()
+    {
+        return Err(INVALID);
+    }
+    Host {
+        api: api.clone(),
+        base: format!("{}/api/activities/{place}", api.origin),
+        me: scope.user_id.clone(),
+    }
+    .list(None)
+    .await
+}
 pub(super) async fn execute(
     api: &Api,
     scope: &stellarr_cache::Scope,
@@ -163,7 +181,9 @@ pub(super) async fn execute(
         )
         .await?;
     let lease = json!({"install":launch["install"],"access":launch["access"]});
-    let room = Room {
+    let mut room = Room {
+        push: false,
+        place: place.clone(),
         host,
         lease,
         frame: crate::new_message_id(),
@@ -194,6 +214,8 @@ pub(super) async fn execute(
 }
 
 struct Room {
+    push: bool,
+    place: String,
     host: Host,
     lease: Value,
     frame: String,
@@ -212,7 +234,7 @@ impl Room {
             .await
             .map(|_| ())
     }
-    async fn open(&self, entry: &Entry, launch: &Value) -> ResultWire<(Quiz, Board)> {
+    async fn open(&mut self, entry: &Entry, launch: &Value) -> ResultWire<(Quiz, Board)> {
         if launch["install"] != entry.install
             || launch["permissions"] != json!([])
             || launch["embedHosts"] != json!([])
@@ -237,6 +259,7 @@ impl Room {
         if opened["authority"] != "shared" || opened["me"]["id"] != self.host.me {
             return Err(UNSUPPORTED);
         }
+        self.push = opened["roomHub"] == true;
         let board = quiz.board(&opened, launch["host"] == self.host.me, self.best().await?)?;
         Ok((quiz, board))
     }
@@ -273,9 +296,14 @@ impl Room {
         };
         let mut sequence = 0u64;
         let mut checks = 0;
+        let (wake, mut updates_ready) = mpsc::channel(1);
+        let subscription = self.watch(wake);
+        tokio::pin!(subscription);
         let reason = loop {
             let cmd = tokio::select! {
                 _ = updates.closed() => break ENDED,
+                _ = &mut subscription => break ENDED,
+                Some(()) = updates_ready.recv() => None,
                 cmd = input.recv() => match cmd {
                     None | Some(Input::Leave) => break "Opuszczono aktywność.",
                     Some(cmd) => Some(cmd),

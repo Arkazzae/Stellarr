@@ -68,7 +68,10 @@ fn fit(text: &str, size: u32, space: u32) -> String {
     let mut result = String::new();
     for c in text.chars() {
         result.push(c);
-        if width(&result, size) + width("…", size) > space {
+        result.push('…');
+        let too_wide = width(&result, size) > space;
+        result.pop();
+        if too_wide {
             result.pop();
             break;
         }
@@ -151,7 +154,8 @@ impl ChatScene {
             ))
         }
         if v.direct().is_none() && self.live.is_some() && !self.social.open {
-            bar.push((Tune(24, true), "Dźwięki"))
+            bar.push((Tune(24, true), "Dźwięki"));
+            bar.push((Tune(26, true), "Aktywności"))
         }
         if v.source().is_none() {
             bar.push((Devices, "Urządzenia"))
@@ -261,7 +265,13 @@ impl ChatScene {
         } else if v.push_to_talk() {
             format!("Mów · {}", v.keys.label(4))
         } else {
-            v.save_notice.to_string()
+            if v.save_notice.is_empty() {
+                v.activity
+                    .as_ref()
+                    .map_or_else(String::new, |a| format!("Trwa · {}", a.name))
+            } else {
+                v.save_notice.to_string()
+            }
         };
         for (c, b, title) in buttons {
             let hot = hover == Some(c);
@@ -370,6 +380,15 @@ impl ChatScene {
                     let text = fit(name, 12, w.saturating_sub(28));
                     label(s, b.x + 28, by + 2, b.x + w as i32, &text, 12, INK);
                 }
+                if !tile.screen
+                    && b.height >= 72
+                    && v.activity
+                        .as_ref()
+                        .is_some_and(|a| a.participants.contains(&tile.user))
+                {
+                    s.rounded(Rect::new(b.x + 6, b.y + 6, 24, 24), 8, SOFT);
+                    icon(s, "apps", b.x + 10, b.y + 10, 16, LILAC);
+                }
                 if speaking || hot {
                     s.border(b, 10, 2, if speaking { MINT } else { LILAC });
                 }
@@ -395,6 +414,7 @@ impl ChatScene {
                 StopScreen => "screencastOff",
                 ListenShare if v.listening() => "volumeCross",
                 ListenShare => "speaker",
+                Tune(26, _) => "apps",
                 Tune(..) => "board",
                 Hangup => "phoneX",
                 _ => "sliders",
@@ -462,6 +482,16 @@ mod tests {
         scene.media_action(Media);
         scene.voice_update(Update::Speakers(1, vec!["Mira Lis".into()]));
         scene
+    }
+    #[test]
+    fn voice_compact_captions_keep_ellipsis_within_badge() {
+        for n in 0..180 {
+            let text = fit("Zażółć gęślą jaźń", 12, n);
+            assert!(width(&text, 12) <= n);
+            if !text.is_empty() && n < width("Zażółć gęślą jaźń", 12) {
+                assert!(text.ends_with('…'))
+            }
+        }
     }
     #[test]
     fn voice_grid_focus_keyboard_and_capture() {

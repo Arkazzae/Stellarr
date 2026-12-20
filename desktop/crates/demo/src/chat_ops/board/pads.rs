@@ -28,6 +28,11 @@ pub(super) struct Pads {
     hidden: bool,
 }
 impl Pads {
+    pub(super) fn refreshed(&mut self) {
+        self.focus = Find;
+        self.down = None;
+        self.row = 0;
+    }
     pub(super) fn saved(&mut self) {
         self.level = None
     }

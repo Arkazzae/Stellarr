@@ -51,8 +51,14 @@ pub struct Roster {
     pub sequence: i64,
     pub participants: Vec<Member>,
 }
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Activity {
+    pub name: String,
+    pub participants: Vec<String>,
+}
 #[derive(Debug)]
 pub enum Update {
+    Activity(u64, Option<Activity>),
     RoomClip(u64, String, Instant, Duration),
     Account(Box<board::Account>),
     BoardError(u64),
@@ -89,6 +95,7 @@ pub(super) struct Target {
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
+    pub activity: Option<Activity>,
     pub keys: keys::Bindings,
     opened_mic: bool,
     board: board::Controls,
@@ -142,6 +149,7 @@ fn fresh_controller(
         Controller {
             keys: Default::default(),
             opened_mic: false,
+            activity: None,
             board: Default::default(),
             board_next: None,
             playing: Vec::new(),
@@ -340,6 +348,7 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
+        self.activity = None;
         self.playing.clear();
         self.opened_mic = false;
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
@@ -449,6 +458,7 @@ impl Controller {
             Update::BoardError(g) if g == self.generation => {
                 return Some("Nie można odtworzyć dźwięku na kanale.");
             }
+            Update::Activity(g, a) if g == self.generation && !self.direct => self.activity = a,
             Update::Devices(g, choices) if g == self.generation => self.choices = Some(choices),
             Update::Sources(g, sources) if g == self.generation => {
                 self.sources = sources;
