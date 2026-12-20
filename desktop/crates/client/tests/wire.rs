@@ -39,7 +39,7 @@ impl Server {
         let headers = headers.to_ascii_lowercase();
         assert!(headers.contains(&format!("origin: {}\r\n", self.origin)));
         assert!(headers.contains("x-stellarr-client: desktop-linux\r\n"));
-        assert!(headers.contains("x-stellarr-client-version: 0.1.0\r\n"));
+        assert!(headers.contains("x-stellarr-client-version: 0.2.0\r\n"));
         let cookie = if path.ends_with("login") {
             "Set-Cookie: ignored=abc\r\nSet-Cookie: stellarr-dev-session=secret; path=/; httponly\r\n"
         } else {
