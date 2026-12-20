@@ -60,6 +60,7 @@ enum End {
     Permissions,
     Leave,
     Switch,
+    Locked,
 }
 
 #[allow(clippy::result_large_err)]
@@ -77,7 +78,12 @@ async fn exercise(end: End) {
         events,
         wake: Box::new(|| {}),
     };
-    ui.select(Some(0));
+    if matches!(end, End::Locked) {
+        ui.call("dm", "Mira", "peer", true);
+    } else {
+        ui.select(Some(0));
+    }
+    let (_keep, keys) = watch::channel(None);
     let hub = async {
         let (tcp, _) = socket.accept().await.unwrap();
         let mut ws = accept_hdr_async(tcp, |req: &Request, mut resp: Response| {
@@ -90,6 +96,16 @@ async fn exercise(end: End) {
         .await
         .unwrap();
         ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+        if matches!(end, End::Locked) {
+            // No current epoch. The worker must not attempt a plain seat or
+            // signal, even if an old UI requested an encrypted call.
+            assert!(matches!(
+                updates.recv().await,
+                Some(Event::Voice(Update::Failed(1, CONNECT)))
+            ));
+            assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+            return;
+        }
         for (i, method) in [
             "JoinVoice",
             "OpenMediaSession",
@@ -204,7 +220,7 @@ async fn exercise(end: End) {
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
-        _=serve(Arc::new(api),rx,&output,watch::channel(None).1)=>panic!(),
+        _=serve(Arc::new(api),rx,&output,keys)=>panic!(),
         _=hub=>{},
         _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
     }
@@ -223,6 +239,7 @@ async fn hub_wire_and_cleanup() {
         End::Disconnect,
         End::Leave,
         End::Switch,
+        End::Locked,
     ] {
         exercise(mode).await
     }
@@ -231,14 +248,14 @@ async fn hub_wire_and_cleanup() {
 #[test]
 fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     let (mut ui, rx) = controls();
-    ui.call("dm", "Mira", "b");
+    ui.call("dm", "Mira", "b", false);
     assert_eq!(ui.direct(), Some("dm"));
     assert!(rx.borrow().as_ref().is_some_and(|t| t.direct && t.muted));
     ui.select(Some(1));
     assert_eq!(ui.direct(), None);
     assert_eq!(ui.rooms.len(), 2);
     assert!(!rx.borrow().as_ref().unwrap().direct);
-    let mut d = Directory::new("b".into());
+    let mut d = Directory::new("b".into(), false);
     d.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"dm","sequence":1,"participants":[{"userId":"a","displayName":"A","muted":true},{"userId":"b","displayName":"B","muted":false}]}})).unwrap();
     assert!(!d.ready());
     d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":"{}"}})).unwrap();
@@ -246,6 +263,30 @@ fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     for encrypted in [false, true] {
         d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":json!({"encrypted":encrypted}).to_string()}})).unwrap();
         assert_eq!(d.ready(), !encrypted);
-        assert_eq!(d.encrypted(), encrypted);
+        assert_eq!(d.mismatch(), encrypted);
+    }
+}
+
+#[test]
+fn encrypted_seat_requires_exact_participants_and_stable_mids() {
+    let mut d = Directory::new("remote".into(), true);
+    d.local_id = Some("me".into());
+    let joined = json!({"name":"VoiceParticipantChanged","data":{"channelId":"dm","sequence":1,"participants":[{"userId":"me","displayName":"A","muted":true},{"userId":"remote","displayName":"B","muted":false}]}});
+    let state = |encrypted| json!({"name":"VoiceSignal","data":{"fromUserId":"remote","kind":"state","protocolVersion":1,"payload":json!({"encrypted":encrypted}).to_string()}});
+    let track = json!({"userId":"remote","kind":"audio","mid":"1","streamId":"voice"});
+    let tracks = [track.clone()];
+    d.receive(&joined).unwrap();
+    assert!(d.microphones(&tracks).is_empty());
+    d.receive(&state(true)).unwrap();
+    assert!(d.ready() && !d.mismatch() && d.microphones(&tracks).contains_key("1"));
+    d.receive(&state(false)).unwrap();
+    assert!(!d.ready() && d.mismatch() && d.microphones(&tracks).is_empty());
+    let mut session = sframe::fixture("me", "remote");
+    session.bind(&tracks).unwrap();
+    session.bind(&[]).unwrap();
+    for field in ["streamId", "userId", "kind"] {
+        let mut changed = track.clone();
+        changed[field] = json!("other");
+        assert!(session.bind(&[changed]).is_err());
     }
 }

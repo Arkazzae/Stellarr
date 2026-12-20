@@ -14,7 +14,6 @@ use tokio::{
 
 struct Peer {
     rtc: Rtc,
-    #[cfg(test)]
     crypto: Option<sframe::Session>,
     mic: Mid,
     camera: Mid,
@@ -61,7 +60,6 @@ impl Peer {
         Ok((
             Self {
                 rtc,
-                #[cfg(test)]
                 crypto: None,
                 mic,
                 camera,
@@ -114,6 +112,9 @@ impl Peer {
                 .map_err(|_| CONNECT)?;
         } else if matches!(kind, "offer" | "tracks") {
             self.entries = payload["tracks"].as_array().ok_or(INVALID)?.clone();
+            if let Some(session) = &mut self.crypto {
+                session.bind(&self.entries)?;
+            }
             self.refresh(directory);
             replies.push(("subscriptions", self.subscriptions()));
             if kind == "offer" && self.pending.is_none() {
@@ -135,7 +136,6 @@ impl Peer {
         } else {
             self.screen
         };
-        #[cfg(test)]
         let data = match &mut self.crypto {
             Some(session) => session.seal(
                 if source == Source::Camera { 1 } else { 2 },
@@ -155,7 +155,6 @@ impl Peer {
             .map_err(|_| video::ERROR)
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>) -> ResultWire<()> {
-        #[cfg(test)]
         let packet = match &mut self.crypto {
             Some(session) => session.seal(0, Codec::Opus, packet)?,
             None => packet,
@@ -177,6 +176,7 @@ pub(super) async fn run(
     target: &Target,
     settings: &mut Receiver,
     out: &Output,
+    crypto: Option<sframe::Session>,
 ) -> ResultWire<()> {
     let ip = link
         .ws
@@ -189,6 +189,10 @@ pub(super) async fn run(
     let local = socket.local_addr().map_err(|_| NETWORK)?;
     let start = Instant::now();
     let (mut peer, offer) = Peer::new(local, start)?;
+    if target.encrypted != crypto.is_some() {
+        return Err(INVALID);
+    }
+    peer.crypto = crypto;
     link.signal("offer", offer).await?;
     let mut devices = audio::Devices::default();
     devices.route(&target.routes);
@@ -235,11 +239,19 @@ pub(super) async fn run(
                         && peer.tracks.contains_key(&*data.mid) =>
                 {
                     let user = &peer.tracks[&*data.mid].0;
-                    peer.mixer.decode(
-                        &data.mid,
-                        &data.data,
-                        gain.get(user).copied().unwrap_or(100),
-                    );
+                    let plain;
+                    let packet = if let Some(session) = &mut peer.crypto {
+                        let Some(opened) = session.open(&data.mid, user, Codec::Opus, &data.data)
+                        else {
+                            continue;
+                        };
+                        plain = opened;
+                        &plain[..]
+                    } else {
+                        &data.data[..]
+                    };
+                    peer.mixer
+                        .decode(&data.mid, packet, gain.get(user).copied().unwrap_or(100));
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
@@ -247,11 +259,22 @@ pub(super) async fn run(
                         && !failed =>
                 {
                     let codec = data.params.spec().codec;
+                    let plain;
+                    let packet = if let Some(session) = &mut peer.crypto {
+                        let user = &peer.watching.as_ref().unwrap().user;
+                        let Some(opened) = session.open(&data.mid, user, codec, &data.data) else {
+                            continue;
+                        };
+                        plain = opened;
+                        &plain[..]
+                    } else {
+                        &data.data[..]
+                    };
                     if decoder.is_none() {
                         decoder = video::Decoder::start(codec).ok();
                     }
                     if let Some(dec) = decoder.as_ref() {
-                        dec.push(codec, &data.data);
+                        dec.push(codec, packet);
                     } else {
                         failed = true;
                     }

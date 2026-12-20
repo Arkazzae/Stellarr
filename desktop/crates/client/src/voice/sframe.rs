@@ -147,6 +147,8 @@ struct ReceiveKey {
 pub(crate) struct Session {
     ctx: Context,
     peer: String,
+    pub(super) local_id: String,
+    bindings: HashMap<String, (String, String)>,
     send: [Sender; 3],
     recv: HashMap<u64, ReceiveKey>,
     remaining: u8,
@@ -187,11 +189,40 @@ impl Session {
         Ok(Self {
             ctx,
             peer: peer.into(),
+            local_id: me.into(),
+            bindings: HashMap::new(),
             send,
             recv: HashMap::new(),
             remaining: RATE,
             refill: Instant::now(),
         })
+    }
+    // Never let a reassigned MID inherit a decoder, identity or replay state.
+    // Keep retired entries pinned until teardown to detect later reuse.
+    pub fn bind(&mut self, tracks: &[Value]) -> ResultWire<()> {
+        for track in tracks {
+            if track["userId"] != self.peer {
+                return Err(LOST);
+            }
+            let mid = track["mid"].as_str().ok_or(INVALID)?;
+            let kind = track["kind"].as_str().ok_or(INVALID)?;
+            let stream = track["streamId"].as_str().ok_or(INVALID)?;
+            if mid.is_empty() || stream.is_empty() || !matches!(kind, "audio" | "video") {
+                return Err(INVALID);
+            }
+            let binding = (kind.to_owned(), stream.to_owned());
+            if let Some(old) = self.bindings.get(mid) {
+                if old != &binding {
+                    return Err(LOST);
+                }
+            } else {
+                if self.bindings.len() >= 64 {
+                    return Err(LOST);
+                }
+                self.bindings.insert(mid.to_owned(), binding);
+            }
+        }
+        Ok(())
     }
     pub fn seal(&mut self, track: usize, codec: Codec, data: Vec<u8>) -> ResultWire<Vec<u8>> {
         self.send.get_mut(track).ok_or(INVALID)?.seal(codec, data)

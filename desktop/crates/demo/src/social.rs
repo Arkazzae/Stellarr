@@ -51,6 +51,12 @@ struct BoxArea {
 }
 
 impl Panel {
+    pub(super) fn private_fields(&self) -> bool {
+        self.open && (self.security.is_some() || self.code() || self.pending)
+    }
+    fn can_call(&self, c: &Conversation) -> bool {
+        c.plain() || self.unlocked && c.encryption.as_ref().is_some_and(|e| e.state == "on")
+    }
     fn current(&self) -> Option<&Conversation> {
         let id = &self.conversation.as_ref()?.0;
         self.list.conversations.iter().find(|c| &c.id == id)
@@ -263,6 +269,20 @@ impl ChatScene {
         if !p.open {
             return None;
         }
+        if matches!(
+            view,
+            View::Prepared(_)
+                | View::Safety(_)
+                | View::Changed(..)
+                | View::List(_)
+                | View::Conversation(..)
+        ) && let Some(v) = self
+            .voice
+            .as_mut()
+            .filter(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
+        {
+            v.capture(None);
+        }
         if let View::Changed(id, encryption) = view {
             if let Some(c) = p.list.conversations.iter_mut().find(|c| c.id == id) {
                 c.encryption = encryption;
@@ -394,8 +414,12 @@ impl ChatScene {
             let mut add = |button, text, offset| {
                 controls.push((button, Rect::new(x + offset, 56, 78, 28), text))
             };
-            if c.plain() {
-                add(Button::Run(Op::Prepare), "E2EE", 0);
+            if p.can_call(c) {
+                if c.plain() {
+                    add(Button::Run(Op::Prepare), "E2EE", 0);
+                } else {
+                    add(Button::Run(Op::Safety(c.id.clone())), "Kod E2EE", 0);
+                }
                 if self.voice.as_ref().is_some_and(|v| v.current.is_none()) {
                     if p.ringing
                         .get(&c.id)
@@ -416,8 +440,6 @@ impl ChatScene {
                 e.state == "requested" && e.requested_by_id.as_ref() == Some(&c.peer.id)
             }) {
                 add(Button::Run(Op::Prepare), "Akceptuj", 0);
-            } else if p.unlocked {
-                add(Button::Run(Op::Safety(c.id.clone())), "Kod E2EE", 0);
             } else if p.code() {
                 add(
                     Button::Rotate,
@@ -582,11 +604,11 @@ impl ChatScene {
                 None => return,
             },
             Button::Call => {
-                if let Some(c) = p.current().filter(|c| c.plain())
+                if let Some(c) = p.current().filter(|c| p.can_call(c))
                     && let Some(v) = &mut self.voice
                     && v.current.is_none()
                 {
-                    v.call(&c.id, &c.peer.display_name, &c.peer.id);
+                    v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
                 }
                 return;
             }
@@ -705,7 +727,7 @@ impl ChatScene {
             None => "Wiadomości i zaproszenia",
         };
         let color = if p.unlocked { MINT } else { LILAC };
-        let offset = if p.current().is_some_and(Conversation::plain) {
+        let offset = if p.current().is_some_and(|c| p.can_call(c)) {
             168
         } else if p.current().is_some() {
             84
@@ -993,6 +1015,34 @@ mod tests {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
         }
+    }
+    #[test]
+    fn encrypted_voice_requires_unlocked_conversation() {
+        let mut scene = chat();
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.open_social();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        assert!(scene.social.private_fields());
+        assert!(!scene.social_buttons().iter().any(|b| b.0 == Button::Call));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        let call = scene
+            .social_buttons()
+            .into_iter()
+            .find(|b| b.0 == Button::Call)
+            .unwrap()
+            .1;
+        click(&mut scene, call);
+        let voice = scene.voice.as_ref().unwrap();
+        assert_eq!(voice.direct(), Some("dm"));
+        assert!(voice.encrypted() && voice.muted);
+        scene.voice_update(stellarr_client::voice::Update::Connected(1));
+        scene
+            .voice
+            .as_mut()
+            .unwrap()
+            .capture(Some(stellarr_client::voice::Source::Screen));
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
     }
     fn live_voice(w: u32, h: u32) -> ChatScene {
         let mut scene = chat();

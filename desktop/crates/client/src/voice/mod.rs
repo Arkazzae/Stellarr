@@ -1,4 +1,4 @@
-//! Server voice and unencrypted direct calls. Each join owns an independent hub socket. Dropping the
+//! Server voice and private calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
 mod devices;
 mod video;
@@ -7,8 +7,7 @@ pub use video::Source;
 mod audio;
 mod directory;
 mod peer;
-#[cfg(test)]
-mod sframe;
+pub(crate) mod sframe;
 #[cfg(test)]
 mod tests;
 use super::{
@@ -64,6 +63,7 @@ pub(super) struct Target {
     deaf: bool,
     gain: HashMap<String, u8>,
     direct: bool,
+    encrypted: bool,
     peer_id: String,
     capture: Option<(Source, Arc<video::Permit>)>,
     watching: Option<Track>,
@@ -87,6 +87,7 @@ pub struct Controller {
     pub deaf: bool,
     gain: HashMap<String, u8>,
     direct: bool,
+    encrypted: bool,
     peer_id: String,
     capture: Option<(Source, Arc<video::Permit>)>,
     watching: Option<Track>,
@@ -111,6 +112,7 @@ pub(super) fn controller(
             deaf: false,
             gain: HashMap::new(),
             direct: false,
+            encrypted: false,
             peer_id: String::new(),
             sources: vec![],
             capture: None,
@@ -171,7 +173,10 @@ impl Controller {
     pub fn direct(&self) -> Option<&str> {
         self.direct.then(|| self.rooms.last().unwrap().id.as_str())
     }
-    pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str) {
+    pub fn encrypted(&self) -> bool {
+        self.encrypted
+    }
+    pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str, encrypted: bool) {
         self.select(None);
         self.current = Some(self.rooms.len());
         self.rooms.push(Channel {
@@ -180,6 +185,7 @@ impl Controller {
         });
         self.peer_id = peer_id.into();
         self.direct = true;
+        self.encrypted = encrypted;
         self.send();
     }
     pub fn select(&mut self, room: Option<usize>) {
@@ -194,6 +200,7 @@ impl Controller {
             self.members.remove(&removed.id);
             self.sequences.remove(&removed.id);
             self.direct = false;
+            self.encrypted = false;
         }
         self.generation += 1;
         self.current = room.filter(|i| *i < self.rooms.len());
@@ -243,6 +250,7 @@ impl Controller {
             deaf: self.deaf,
             gain: self.gain.clone(),
             direct: self.direct,
+            encrypted: self.encrypted,
             peer_id: self.peer_id.clone(),
             capture: self.capture.clone(),
             watching: self.watching.clone(),
@@ -304,25 +312,13 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut key
             continue;
         };
         let generation = target.generation;
-        // A stale plain-call request cannot take a seat while its private
-        // conversation is unlocked, even if a stale list still says plain.
-        if target.direct
-            && keys
-                .borrow_and_update()
+        let epoch = if target.direct {
+            keys.borrow_and_update()
                 .as_ref()
-                .is_some_and(|k| k.strong_count() > 0)
-        {
-            out.emit(Event::Voice(Update::Failed(generation, CONNECT)))
-                .await;
-            if rx
-                .wait_for(|next| next.as_ref().is_none_or(|t| t.generation != generation))
-                .await
-                .is_err()
-            {
-                break;
-            }
-            continue;
-        }
+                .and_then(std::sync::Weak::upgrade)
+        } else {
+            None
+        };
         let mut settings = rx.clone();
         let cancel = async {
             while rx.changed().await.is_ok() {
@@ -338,7 +334,13 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut key
         tokio::select! {
             biased;
             _=cancel=> {if rx.has_changed().is_err(){break}},
-            result=join(&api,&target,&mut settings,out)=> {
+            result=async{
+                tokio::select!{
+                    biased;
+                    _=keys.changed(), if target.encrypted=>Err(LOST),
+                    value=join(&api,&target,&mut settings,out,epoch)=>value,
+                }
+            }=> {
                 out.emit(Event::Voice(Update::Failed(generation,result.err().unwrap_or(LOST)))).await;
                 // Late mute or gain changes for the old seat must never restart it.
                 if rx.wait_for(|next| next.as_ref().is_none_or(|t|t.generation!=generation)).await.is_err(){break}
@@ -350,6 +352,7 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut key
 struct Link {
     ws: Hub,
     direct: bool,
+    encrypted: bool,
     server: String,
     directory: Directory,
     channel: String,
@@ -404,13 +407,20 @@ impl Link {
                                 && (name == Some("DirectCallDeclined")
                                     || paired && !self.directory.paired()
                                     || ready && !self.directory.ready()
-                                    || self.directory.encrypted())
+                                    || self.directory.mismatch())
                             {
                                 return Err(LOST);
                             }
                         }
                         if self.direct
-                            && name == Some("DirectEncryptionChanged")
+                            && matches!(
+                                name,
+                                Some(
+                                    "DirectEncryptionChanged"
+                                        | "DirectEncryptionKeysChanged"
+                                        | "DirectEncryptionEpochCreated"
+                                )
+                            )
                             && v["data"]["conversationId"] == self.channel
                         {
                             return Err("Zmiana szyfrowania zakończyła rozmowę.");
@@ -464,20 +474,27 @@ impl Link {
         source: Option<Source>,
         watching: Option<&Track>,
     ) -> ResultWire<()> {
-        let mut state = json!({"muted":muted,"cameraStreamId":source.filter(|s|*s==Source::Camera).map(Source::stream),"screenStreamId":source.filter(|s|*s==Source::Screen).map(Source::stream),"encrypted":false});
+        let mut state = json!({"muted":muted,"cameraStreamId":source.filter(|s|*s==Source::Camera).map(Source::stream),"screenStreamId":source.filter(|s|*s==Source::Screen).map(Source::stream),"encrypted":self.encrypted});
         if let Some(track) = watching.filter(|t| t.source == Source::Screen) {
             state["watching"] = json!({"userId":track.user,"streamId":track.stream});
         }
         self.signal("state", state).await
     }
 }
-async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output) -> ResultWire<()> {
-    let mut link = timeout(Duration::from_secs(20), async {
+async fn join(
+    api: &Api,
+    target: &Target,
+    settings: &mut Receiver,
+    out: &Output,
+    epoch: Option<Arc<crate::e2ee::Epoch>>,
+) -> ResultWire<()> {
+    let (mut link, crypto) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             ws: socket::open(api).await?,
             direct: target.direct,
+            encrypted: target.encrypted,
             server: api.server.clone(),
-            directory: Directory::new(target.peer_id.clone()),
+            directory: Directory::new(target.peer_id.clone(), target.encrypted),
             channel: target.id.clone(),
             session: String::new(),
             id: 0,
@@ -485,8 +502,17 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
         if link.read().await?["type"] != "ready" {
             return Err(INVALID);
         }
-        if target.direct {
-            crate::social::plain_call(api, &target.id, &target.peer_id).await?;
+        let crypto = match (target.direct, target.encrypted, epoch) {
+            (true, true, Some(epoch)) => Some(epoch.call(api, &target.id, &target.peer_id).await?),
+            (true, false, None) => {
+                crate::social::plain_call(api, &target.id, &target.peer_id).await?;
+                None
+            }
+            (false, false, _) => None,
+            _ => return Err(CONNECT),
+        };
+        if let Some(session) = &crypto {
+            link.directory.local_id = Some(session.local_id.clone());
         }
         link.invoke("JoinVoice").await?;
         link.session = link.invoke("OpenMediaSession").await?["sessionId"]
@@ -495,11 +521,11 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
             .to_string();
         link.directory.joined = false;
         link.state(true, None, None).await?;
-        Ok(link)
+        Ok((link, crypto))
     })
     .await
     .map_err(|_| CONNECT)??;
-    peer::run(&mut link, target, settings, out).await
+    peer::run(&mut link, target, settings, out, crypto).await
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

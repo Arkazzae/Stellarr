@@ -7,6 +7,8 @@ use std::collections::HashSet;
 pub(super) struct Directory {
     seq: Option<i64>,
     peer_id: String,
+    pub local_id: Option<String>,
+    encrypted: bool,
     pub joined: bool,
     seated: HashMap<String, bool>,
     roles: HashMap<String, State>,
@@ -20,26 +22,34 @@ struct State {
     encrypted: Option<bool>,
 }
 impl Directory {
-    pub fn new(peer_id: String) -> Self {
+    pub fn new(peer_id: String, encrypted: bool) -> Self {
         Self {
             peer_id,
+            encrypted,
             ..Default::default()
         }
     }
     pub fn paired(&self) -> bool {
-        self.seated.len() == 2 && self.seated.contains_key(&self.peer_id)
+        self.seated.len() == 2
+            && self.seated.contains_key(&self.peer_id)
+            && self
+                .local_id
+                .as_ref()
+                .is_none_or(|id| self.seated.contains_key(id))
     }
-    pub fn encrypted(&self) -> bool {
-        self.roles.values().any(|r| r.encrypted != Some(false))
+    pub fn mismatch(&self) -> bool {
+        self.roles
+            .iter()
+            .any(|(id, r)| id != &self.peer_id || r.encrypted != Some(self.encrypted))
     }
     // The hub never reflects our own state. Wait for the peer to explicitly
-    // announce a plain call before accepting or sending private media.
+    // agree on the encryption mode before accepting or sending private media.
     pub fn ready(&self) -> bool {
         self.paired()
             && self
                 .roles
                 .iter()
-                .any(|(id, r)| id == &self.peer_id && r.encrypted == Some(false))
+                .any(|(id, r)| id == &self.peer_id && r.encrypted == Some(self.encrypted))
     }
     pub fn receive(&mut self, frame: &Value) -> ResultWire<()> {
         let data = &frame["data"];
@@ -79,6 +89,9 @@ impl Directory {
         Ok(())
     }
     pub fn video(&self, tracks: &[Value]) -> Vec<Track> {
+        if self.encrypted && !self.ready() {
+            return vec![];
+        }
         tracks
             .iter()
             .filter(|v| v["kind"] == "video")
@@ -87,7 +100,7 @@ impl Directory {
                 let role = self.roles.get(user)?;
                 let stream = v["streamId"].as_str()?;
                 if !self.seated.contains_key(user)
-                    || role.encrypted == Some(true)
+                    || role.encrypted.unwrap_or(false) != self.encrypted
                     || stream.is_empty()
                 {
                     return None;
@@ -109,6 +122,9 @@ impl Directory {
             .collect()
     }
     pub fn microphones(&self, tracks: &[Value]) -> HashMap<String, (String, String)> {
+        if self.encrypted && !self.ready() {
+            return HashMap::new();
+        }
         let video: HashSet<_> = tracks
             .iter()
             .filter(|v| v["kind"] == "video")
@@ -128,7 +144,8 @@ impl Directory {
             }
             let role = self.roles.get(user);
             if role.is_some_and(|r| {
-                r.encrypted == Some(true) || r.screen_stream_id.as_deref() == Some(stream)
+                r.encrypted.unwrap_or(false) != self.encrypted
+                    || r.screen_stream_id.as_deref() == Some(stream)
             }) {
                 continue;
             }

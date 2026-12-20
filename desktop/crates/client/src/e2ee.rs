@@ -179,6 +179,23 @@ pub(crate) struct Epoch {
     directory: Value,
 }
 impl Epoch {
+    pub(crate) async fn call(
+        &self,
+        api: &Api,
+        id: &str,
+        peer: &str,
+    ) -> ResultWire<crate::voice::sframe::Session> {
+        if self.conversation != id
+            || self.peer != peer
+            || directory(api, id).await? != self.directory
+        {
+            return Err(LOCKED);
+        }
+        let sequence = self.directory["currentEpoch"]["sequence"]
+            .as_u64()
+            .ok_or(LOCKED)?;
+        crate::voice::sframe::Session::new(&self.key, &self.id, sequence, id, &self.me, peer)
+    }
     fn load(private: &PrivateKey, keys: Value, me: &str, peer: &str, id: &str) -> ResultWire<Self> {
         let epoch = &keys["currentEpoch"];
         let own = &keys["self"]["accountKey"];

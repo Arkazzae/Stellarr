@@ -32,8 +32,14 @@ impl ChatScene {
             CameraRoute => v.cycle_device(DeviceKind::Camera),
             VideoQuality => v.cycle_quality(),
             StopVideo => v.capture(None),
-            Share if self.shell.media_open => self.shell.share_warning = true,
-            ConfirmShare if self.shell.share_warning && self.shell.media_open => {
+            Share if self.shell.media_open && !self.social.private_fields() => {
+                self.shell.share_warning = true
+            }
+            ConfirmShare
+                if self.shell.share_warning
+                    && self.shell.media_open
+                    && !self.social.private_fields() =>
+            {
                 v.capture(Some(Source::Screen));
                 self.shell.share_warning = false;
             }
@@ -115,7 +121,7 @@ impl ChatScene {
             if v.source().is_none() {
                 add(Devices, "Urządzenia", 1, false);
                 add(Camera, "Włącz kamerę", 2, false);
-                if v.can_share_screen() {
+                if v.can_share_screen() && !self.social.private_fields() {
                     add(Share, "Pokaż ekran…", 2, true);
                 }
             } else {
@@ -171,6 +177,8 @@ impl ChatScene {
                 .and_then(|i| v.members.get(&v.rooms[i].id))
                 .and_then(|ms| ms.iter().find(|m| m.user_id == track.user))
                 .map_or("Podgląd", |m| m.display_name.as_str())
+        } else if v.encrypted() {
+            "Dźwięk i obraz · E2EE"
         } else {
             "Dźwięk i obraz"
         };
