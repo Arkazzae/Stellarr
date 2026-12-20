@@ -83,7 +83,7 @@ async fn exercise(encrypted: bool) {
         Credentials {
             origin: origin.clone(),
             username: "guestuser".into(),
-            password,
+            password: password.clone(),
             server_id: None,
             cache_dir: None,
         },
@@ -317,6 +317,61 @@ async fn exercise(encrypted: bool) {
             submit(Op::Enable(id.clone(), false)).await,
             View::Conversation(..)
         ));
+        let signal = Arc::new(Notify::new());
+        let notify = signal.clone();
+        let other = Client::start(
+            Credentials {
+                origin: origin.clone(),
+                username: "owner".into(),
+                password,
+                server_id: None,
+                cache_dir: None,
+            },
+            move || notify.notify_one(),
+        )
+        .unwrap();
+        let owner_call = |op| call(&other, &signal, op);
+        let View::Prepared(Some(owner_code)) = owner_call(Op::Prepare).await else {
+            panic!("prepare owner")
+        };
+        assert!(matches!(
+            owner_call(Op::Setup(owner_code.clone())).await,
+            View::Prepared(None)
+        ));
+        assert!(matches!(
+            owner_call(Op::Enable(id.clone(), true)).await,
+            View::Conversation(..)
+        ));
+        let peer = request.user.id.clone();
+        assert!(matches!(
+            submit(Op::Unlock(id.clone(), peer.clone(), code)).await,
+            View::Unlocked(..)
+        ));
+        assert!(matches!(
+            submit(Op::Sealed {
+                conversation: id.clone(),
+                peer,
+                text: "first epoch".into(),
+                key: new_message_id(),
+                file: None
+            })
+            .await,
+            View::Sent(_)
+        ));
+        let View::Unlocked(_, page) = owner_call(Op::Unlock(
+            id.clone(),
+            guest["id"].as_str().unwrap().into(),
+            owner_code,
+        ))
+        .await
+        else {
+            panic!("owner unlock")
+        };
+        assert!(
+            page.messages
+                .iter()
+                .any(|m| m.decrypted && m.content == "first epoch")
+        );
     }
     assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
     let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {

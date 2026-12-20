@@ -1,6 +1,6 @@
 //! No cookie jar. A pre-authentication cookie is confined to the challenge
 //! endpoints, and only the final session is handed to the chat worker.
-use crate::{Command, Event, INVALID, NETWORK, Output, ResultWire, http};
+use crate::{Command, Event, INVALID, NETWORK, Output, ResultWire, http, social::Secret};
 use reqwest::{
     Client, Response,
     header::{COOKIE, HeaderValue, SET_COOKIE},
@@ -199,42 +199,6 @@ pub(super) async fn challenge(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_a_matching_local_approval_is_opened() {
-        let id = crate::new_message_id();
-        let start = |url: String| Started {
-            request_id: id.clone(),
-            secret: "exchange-secret".into(),
-            verification_url: url,
-        };
-        let suffix = format!("?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{id}");
-        let origin = "https://chat.example";
-        for path in [
-            "/login",
-            "/api/auth/oidc/login",
-            "/api/auth/oidc/work/login",
-        ] {
-            let url = start(format!("{path}{suffix}")).address(origin).unwrap();
-            assert_eq!(url, format!("{origin}{path}{suffix}"));
-        }
-        for path in [
-            "https://evil.example/login",
-            "//evil.example/login",
-            "/api/auth/oidc/../login",
-            "/api/auth/oidc/%2F/login",
-            "/login?secret=exchange-secret",
-            "/api/auth/oidc/a/b/login",
-        ] {
-            assert!(start(format!("{path}{suffix}")).address(origin).is_err());
-        }
-        assert!(start(format!("/login{suffix}x")).address(origin).is_err());
-    }
-}
-
-use crate::social::Secret;
 #[derive(Debug)]
 pub enum Enrollment {
     Choose { email: bool },
@@ -433,20 +397,53 @@ pub(super) fn token(origin: &str, input: &str) -> ResultWire<Secret> {
 }
 
 #[cfg(test)]
-#[test]
-fn reset_links_belong_to_the_chosen_instance() {
-    let origin = "https://example.test";
-    assert_eq!(
-        token(origin, "https://example.test/reset-password?token=a%2Bb")
-            .unwrap()
-            .reveal(),
-        "a+b"
-    );
-    for url in [
-        "https://other.test/reset-password?token=x",
-        "https://example.test/reset-password?token=x&token=y",
-        "https://example.test/other?token=x",
-    ] {
-        assert!(token(origin, url).is_err());
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_matching_local_approval_is_opened() {
+        let id = crate::new_message_id();
+        let start = |url: String| Started {
+            request_id: id.clone(),
+            secret: "exchange-secret".into(),
+            verification_url: url,
+        };
+        let suffix = format!("?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{id}");
+        let origin = "https://chat.example";
+        for path in [
+            "/login",
+            "/api/auth/oidc/login",
+            "/api/auth/oidc/work/login",
+        ] {
+            let url = start(format!("{path}{suffix}")).address(origin).unwrap();
+            assert_eq!(url, format!("{origin}{path}{suffix}"));
+        }
+        for path in [
+            "https://evil.example/login",
+            "//evil.example/login",
+            "/api/auth/oidc/../login",
+            "/api/auth/oidc/%2F/login",
+            "/login?secret=exchange-secret",
+            "/api/auth/oidc/a/b/login",
+        ] {
+            assert!(start(format!("{path}{suffix}")).address(origin).is_err());
+        }
+        assert!(start(format!("/login{suffix}x")).address(origin).is_err());
+    }
+    #[test]
+    fn reset_links_belong_to_the_chosen_instance() {
+        let origin = "https://example.test";
+        assert_eq!(
+            token(origin, "https://example.test/reset-password?token=a%2Bb")
+                .unwrap()
+                .reveal(),
+            "a+b"
+        );
+        for url in [
+            "https://other.test/reset-password?token=x",
+            "https://example.test/reset-password?token=x&token=y",
+            "https://example.test/other?token=x",
+        ] {
+            assert!(token(origin, url).is_err());
+        }
     }
 }

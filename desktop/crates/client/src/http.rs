@@ -127,31 +127,68 @@ impl Api {
             session(&crate::auth::browser(&client, &origin, out).await?)?
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
-            let (request,reason)=match access{
-                Access::Browser=>unreachable!(),
-                Access::Forgot{email}=>{
+            let (request, reason) = match access {
+                Access::Browser => unreachable!(),
+                Access::Forgot { email } => {
                     checked(post("password/forgot").json(&json!({"email":email}))).await?;
                     out.emit(Event::Recovery(Recovery::Requested)).await;
-                    return Ok(None)
+                    return Ok(None);
                 }
-                Access::Reset{token}=>{
-                    let token=crate::auth::token(&origin,token.reveal())?;
-                    checked(post("password/reset").json(&json!({"token":token.reveal(),"newPassword":creds.password}))).await?;
+                Access::Reset { token } => {
+                    let token = crate::auth::token(&origin, token.reveal())?;
+                    let body = json!({"token":token.reveal(),"newPassword":creds.password});
+                    let response = post("password/reset")
+                        .json(&body)
+                        .send()
+                        .await
+                        .map_err(|_| NETWORK)?;
+                    if response.status().as_u16() == 400 {
+                        return Err("Sprawdź link i wymagania dotyczące hasła.");
+                    }
+                    status(response.status().as_u16())?;
                     out.emit(Event::Recovery(Recovery::Reset)).await;
-                    return Ok(None)
+                    return Ok(None);
                 }
-                Access::Register{email,display_name,code,founder}=>{
-                    let mut body=json!({"email":email,"username":creds.username,"displayName":display_name,"password":creds.password});
-                    let code=code.reveal().trim();
-                    let code=if !founder && code.contains('/') {
-                        let url=Url::parse(code).map_err(|_|INVALID)?;
-                        if url.origin().ascii_serialization()!=origin || !url.path().starts_with("/invite/"){return Err("Zaproszenie musi pochodzić z tej instancji.")}
-                        url.path()[8..].to_string()
-                    }else{code.to_string()};
-                    body[if founder{"setupCode"}else{"inviteCode"}]=json!(code);
-                    (post("register").json(&body),"Sprawdź dane, hasło i kod rejestracji.")
+                Access::Register {
+                    email,
+                    display_name,
+                    code,
+                    founder,
+                } => {
+                    let mut body = json!({
+                        "email":email, "username":creds.username,
+                        "displayName":display_name, "password":creds.password
+                    });
+                    let code = code.reveal().trim();
+                    let code = if !founder && code.contains('/') {
+                        let url = Url::parse(code).map_err(|_| INVALID)?;
+                        let path = url.path().strip_prefix("/invite/").ok_or(INVALID)?;
+                        if url.origin().ascii_serialization() != origin
+                            || path.contains('/')
+                            || !url.username().is_empty()
+                            || url.password().is_some()
+                        {
+                            return Err("Zaproszenie musi pochodzić z tej instancji.");
+                        }
+                        path.to_string()
+                    } else {
+                        code.to_string()
+                    };
+                    body[if founder { "setupCode" } else { "inviteCode" }] = json!(code);
+                    (
+                        post("register").json(&body),
+                        "Sprawdź dane, hasło i kod rejestracji.",
+                    )
                 }
-                Access::Password=>(post("login").json(&json!({"username":creds.username,"password":creds.password,"keepSignedIn":false})),"Nie udało się zalogować. Sprawdź konto i hasło.")
+                Access::Password => {
+                    let body = json!({
+                        "username":creds.username, "password":creds.password,"keepSignedIn":false
+                    });
+                    (
+                        post("login").json(&body),
+                        "Nie udało się zalogować. Sprawdź konto i hasło.",
+                    )
+                }
             };
             drop(creds.password);
             let response = request.send().await.map_err(|_| NETWORK)?;

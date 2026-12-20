@@ -105,3 +105,98 @@ async fn exercise(required: bool) {
         .await;
     reader.operation(Op::Security(Task::Overview),|r| matches!(r,ResultView::Security(v) if v.account.methods.len()==1 && v.account.remaining_recovery_codes==10)).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API and sqlite3 to seed a private test reset token"]
+async fn register_and_reset() {
+    use stellarr_client::{Access, Recovery, social::Secret};
+    let (server, code) = server();
+    let password = format!("Qa7!{}", new_message_id());
+    let email = "owner@example.test";
+    let next = format!("Qa7!{}", new_message_id());
+    let submit = |access, password: String| {
+        let origin = server.origin.clone();
+        async move {
+            let wake = Arc::new(Notify::new());
+            let signal = wake.clone();
+            let client = Client::connect(
+                Credentials {
+                    origin,
+                    username: "owner".into(),
+                    password,
+                    server_id: None,
+                    cache_dir: None,
+                },
+                access,
+                move || signal.notify_one(),
+            )
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(30), async {
+                loop {
+                    while let Some(event) = client.try_recv() {
+                        match event {
+                            Event::Bootstrap { .. } | Event::Recovery(_) => return event,
+                            Event::Ended(e) => panic!("{e}"),
+                            _ => {}
+                        }
+                    }
+                    wake.notified().await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let register = Access::Register {
+        email: email.into(),
+        display_name: "Owner".into(),
+        code: Secret::new(code),
+        founder: true,
+    };
+    assert!(matches!(
+        submit(register, password).await,
+        Event::Bootstrap { .. }
+    ));
+    // This instance has no SMTP configuration. A request to an unknown account
+    // must return the same response and may never reveal membership.
+    assert!(matches!(
+        submit(
+            Access::Forgot {
+                email: "nonexistent@example.test".into()
+            },
+            String::new()
+        )
+        .await,
+        Event::Recovery(Recovery::Requested)
+    ));
+    let token = new_message_id();
+    let hash = data_encoding::HEXUPPER
+        .encode(ring::digest::digest(&ring::digest::SHA256, token.as_bytes()).as_ref());
+    let database = server.dir.join("db/stellarr.db");
+    assert!(database.is_file());
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(database)
+            .arg(format!(
+                r#"
+    INSERT INTO "PasswordResetTokens" ("Id","UserId","TokenHash","CreatedAt","ExpiresAt")
+    SELECT '{}',"Id",'{hash}',datetime('now'),datetime('now','+15 minutes') FROM "Users" LIMIT 1;
+    "#,
+                new_message_id()
+            ))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let reset = Access::Reset {
+        token: Secret::new(format!("{}/reset-password?token={token}", server.origin)),
+    };
+    assert!(matches!(
+        submit(reset, next.clone()).await,
+        Event::Recovery(Recovery::Reset)
+    ));
+    assert!(matches!(
+        submit(Access::Password, next).await,
+        Event::Bootstrap { .. }
+    ));
+}
