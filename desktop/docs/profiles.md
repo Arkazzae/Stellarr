@@ -12,7 +12,7 @@ An encrypted conversation asks for an unlock first. The card text stays separate
 
 ## Checks on 20 December 2026
 
-The native fixture and a production web build used the same six synthetic identities, three messages and profile details. We compared invite, incoming request and blocked cards at 320 × 700, 680 × 680 and 1280 × 800. The native card adds the dots menu. Avatar sampling, shadows, text metrics and focus treatment differ. The native card shows plain profile text. Rich bio links and custom emoji still need work. These were local captures on macOS. Check touch, IME placement, accessibility and native window scaling on Windows and Linux.
+The native fixture and a production web build used the same six synthetic identities, three messages and profile details. We compared invite, incoming request and blocked cards at 320 × 700, 680 × 680 and 1280 × 800. The native card adds the dots menu. Avatar sampling, shadows, text metrics and focus treatment differ. These earlier captures used plain profile text. See [server emoji and rich bio links](emoji.md) for the later checks. These were local captures on macOS. Check touch, IME placement, accessibility and native window scaling on Windows and Linux.
 
 On Apple M5, macOS 27 arm64, rustc 1.100.0, the code in `efbd67a8` with `ef078164` gave these timings for recording the incoming-request card on CPU in the unoptimized test profile. Each width used ten warm-ups and 100 samples. Measurements include card layout and drawing commands. They exclude the initial banner decode, API requests, rasterization, GPU submission and presentation.
 
