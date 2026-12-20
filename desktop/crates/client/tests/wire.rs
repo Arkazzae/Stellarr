@@ -25,31 +25,39 @@ impl Server {
         Self { socket, origin }
     }
     fn accept(&self) -> TcpStream {
-        // The account badge refresh races independently with channel sync and
-        // reconnect. Route only its exact request here. Every other connection
-        // must still match the next HTTP or WebSocket step in the script.
-        const SOCIAL: &[u8] = b"GET /api/social HTTP/1.1\r\n";
+        // Account preferences and social badges race channel sync. Match
+        // complete request lines so unrelated requests still fail the script.
+        const BACKGROUND: [&str; 3] = ["GET /api/social", "GET /api/me", "GET /api/me/settings"];
         loop {
             let socket = self.socket.accept().unwrap().0;
             socket.set_read_timeout(Some(LIMIT)).unwrap();
             let deadline = Instant::now() + LIMIT;
-            let mut first = [0; SOCIAL.len()];
-            loop {
+            let mut first = [0; 64];
+            let path = loop {
                 let n = socket.peek(&mut first).unwrap();
                 assert!(n > 0 && Instant::now() < deadline);
-                if first[..n] != SOCIAL[..n] {
-                    return socket;
+                if let Some(end) = first[..n].iter().position(|&b| b == b'\n') {
+                    let Some(path) = BACKGROUND
+                        .into_iter()
+                        .find(|path| first[..=end] == *format!("{path} HTTP/1.1\r\n").as_bytes())
+                    else {
+                        return socket;
+                    };
+                    break path;
                 }
                 if n == first.len() {
-                    break;
+                    return socket;
                 }
                 std::thread::yield_now();
-            }
-            self.reply(
-                socket,
-                "GET /api/social",
-                json!({"friends":[],"requests":[],"blocked":[],"conversations":[]}),
-            );
+            };
+            let data = match path {
+                "GET /api/social" => {
+                    json!({"friends":[],"requests":[],"blocked":[],"conversations":[]})
+                }
+                "GET /api/me" => json!({"id":"user","preferences":{"joinLeaveSound":true}}),
+                _ => json!({"voice":{"soundboardVolume":72}}),
+            };
+            self.reply(socket, path, data);
         }
     }
     fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {
@@ -154,6 +162,10 @@ fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) ->
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap();
         match client.try_recv().unwrap() {
+            Event::Voice(stellarr_client::voice::Update::Account(account)) => {
+                assert!(account.arrivals);
+                assert_eq!(account.volume, 72);
+            }
             Event::Social(stellarr_client::social::View::Sync(list)) => {
                 assert!(
                     list.friends.is_empty()
