@@ -24,6 +24,77 @@ pub struct Message {
     pub reply_to: Option<Quote>,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    pub poll: Option<Poll>,
+    pub pinned_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub content_type: String,
+    pub preview_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Embed {
+    pub domain: String,
+    pub title: Option<String>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poll {
+    pub question: String,
+    pub multiple: bool,
+    pub voters: u32,
+    pub answers: Vec<Answer>,
+    pub ends_at: String,
+    pub ended_at: Option<String>,
+    pub mine: Option<Vec<u32>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub id: u32,
+    pub text: String,
+    pub emoji: Option<String>,
+    pub votes: u32,
+}
+
+impl Message {
+    fn weight(&self) -> usize {
+        self.content.len()
+            + self
+                .attachments
+                .iter()
+                .map(|a| {
+                    a.name.len()
+                        + a.id.len()
+                        + a.content_type.len()
+                        + a.preview_url.as_ref().map_or(0, String::len)
+                })
+                .sum::<usize>()
+            + self
+                .embeds
+                .iter()
+                .map(|e| e.url.len() + e.domain.len() + e.title.as_ref().map_or(0, String::len))
+                .sum::<usize>()
+            + self.poll.as_ref().map_or(0, |p| {
+                p.question.len()
+                    + p.answers
+                        .iter()
+                        .map(|a| a.text.len() + a.emoji.as_ref().map_or(0, String::len))
+                        .sum::<usize>()
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +239,16 @@ impl Cache {
             && m.reactions.len() <= 256
             && m.reactions.iter().all(|r| r.emoji.len() <= 256)
             && m.content.len() <= 300_000
+            && m.weight() <= 512_000
+            && m.attachments.len() <= 64
+            && m.embeds.len() <= 64
+            && m.pinned_at.as_ref().is_none_or(|v| v.len() <= 64)
+            && m.poll.as_ref().is_none_or(|p| {
+                p.answers.len() <= 64
+                    && p.ends_at.len() <= 64
+                    && p.ended_at.as_ref().is_none_or(|v| v.len() <= 64)
+                    && p.mine.as_ref().is_none_or(|v| v.len() <= 64)
+            })
     }
 
     /// Bootstrap, live and POST echoes never advance journal progress.
@@ -189,22 +270,52 @@ impl Cache {
             {
                 return false;
             }
-            self.content_bytes -= slot.content.len();
-            self.content_bytes += message.content.len();
+            self.content_bytes -= slot.weight();
+            self.content_bytes += message.weight();
             *slot = Arc::new(message);
         } else {
             let key = (time(&message.created_at).to_owned(), message.id.clone());
-            self.content_bytes += message.content.len();
+            self.content_bytes += message.weight();
             self.keys.insert(message.id.clone(), key.clone());
             self.rows.insert(key, Arc::new(message));
         }
+        self.trim();
+        true
+    }
+
+    fn trim(&mut self) {
         while self.len() > self.capacity || self.content_bytes > MAX_CONTENT_BYTES {
             let ((_, id), row) = self.rows.pop_first().unwrap();
-            self.content_bytes -= row.content.len();
+            self.content_bytes -= row.weight();
             self.keys.remove(&id);
             // The token would skip an evicted row on a later prepend.
             self.older = None;
         }
+    }
+
+    // Pins, poll totals and link previews can change independently of editedAt.
+    pub fn metadata(&mut self, mut m: Message) -> bool {
+        if !self.accepts(&m) {
+            return false;
+        }
+        let Some(slot) = self.keys.get(&m.id).and_then(|k| self.rows.get_mut(k)) else {
+            return false;
+        };
+        if let Some(poll) = &mut m.poll
+            && poll.mine.is_none()
+        {
+            poll.mine = slot.poll.as_ref().and_then(|p| p.mine.clone());
+        }
+        if slot.poll == m.poll && slot.pinned_at == m.pinned_at && slot.embeds == m.embeds {
+            return false;
+        }
+        self.content_bytes -= slot.weight();
+        let row = Arc::make_mut(slot);
+        row.poll = m.poll;
+        row.embeds = m.embeds;
+        row.pinned_at = m.pinned_at;
+        self.content_bytes += row.weight();
+        self.trim();
         true
     }
 
@@ -223,6 +334,17 @@ impl Cache {
                 row.reactions = m.reactions;
                 row.reply_to = m.reply_to;
                 changed = true;
+            }
+            if let Some(existing) = self.get(&m.id)
+                && (existing.poll != m.poll
+                    || existing.embeds != m.embeds
+                    || existing.pinned_at != m.pinned_at)
+            {
+                let mut next = existing.clone();
+                next.poll = m.poll;
+                next.embeds = m.embeds;
+                next.pinned_at = m.pinned_at;
+                changed |= self.metadata(next);
             }
         }
         changed
@@ -275,7 +397,7 @@ impl Cache {
         }
         let mut changed = false;
         if let Some(row) = self.keys.remove(id).and_then(|key| self.rows.remove(&key)) {
-            self.content_bytes -= row.content.len();
+            self.content_bytes -= row.weight();
             changed = true;
         }
         // The deleted original may be outside the cached history window.
@@ -360,7 +482,14 @@ impl Cache {
         }
         for change in page.changes {
             if let Some(m) = change.message {
-                self.upsert(m);
+                if self
+                    .get(&m.id)
+                    .is_some_and(|old| old.edited_at == m.edited_at)
+                {
+                    self.metadata(m);
+                } else {
+                    self.upsert(m);
+                }
             } else {
                 self.delete(&change.message_id);
             }
