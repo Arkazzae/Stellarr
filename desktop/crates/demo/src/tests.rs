@@ -468,3 +468,20 @@ fn voice_pointer_controls_and_compact_drawer() {
     scene.voice_update(Update::Failed(3, "Błąd połączenia"));
     assert!(scene.voice.as_ref().unwrap().current.is_none());
 }
+
+#[test]
+fn covered_transcripts_wait_for_visibility_before_read_receipts() {
+    let mut scene =
+        ChatScene::connected(840, 600, "Home".into(), "Me".into(), vec!["general".into()]);
+    let ids = vec!["1".to_string()];
+    scene.snapshot(0, rows(&ids), false);
+    assert_eq!(scene.read_channel(), Some(0));
+    scene.open_attach();
+    assert_eq!(scene.read_channel(), None);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(scene.read_channel(), Some(0));
+    scene.shell.media_open = true;
+    assert_eq!(scene.read_channel(), None);
+    scene.shell.media_open = false;
+    assert_eq!(scene.read_channel(), Some(0));
+}

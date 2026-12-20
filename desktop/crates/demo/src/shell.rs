@@ -244,6 +244,8 @@ impl ChatScene {
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
         (!self.social.open
+            && !self.shell.media_open
+            && !self.tools.is_open()
             && !self.overlay()
             && !self.shell.drawer
             && !self.shell.search
