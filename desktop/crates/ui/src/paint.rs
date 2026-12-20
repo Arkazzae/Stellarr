@@ -56,6 +56,11 @@ impl Color {
     }
 }
 
+/// Immutable RGBA texture. Keep this separate from the dynamic R8 glyph cache.
+pub const ART_WIDTH: u32 = 504;
+pub const ART_HEIGHT: u32 = 600;
+pub static ART: &[u8; (ART_WIDTH * ART_HEIGHT * 4) as usize] = include_bytes!("art/mascot.rgba");
+
 pub struct Surface {
     width: u32,
     height: u32,
@@ -78,6 +83,25 @@ impl Surface {
             recording: None,
             clip: Rect::new(0, 0, width, height),
         }
+    }
+
+    pub(crate) fn picture(&mut self, rect: Rect, source: Rect) {
+        if self.recording.is_some() {
+            return self.record_picture(rect, source);
+        }
+        let sample = |p: usize, n: u32, d: u32| (2 * p + 1) * n as usize / (2 * d as usize);
+        self.rows(rect, |x, y, row| {
+            let sy = source.y as usize + sample(y, source.height, rect.height);
+            for (dx, pixel) in row.iter_mut().enumerate() {
+                let sx = source.x as usize + sample(x + dx, source.width, rect.width);
+                let i = 4 * (sy * ART_WIDTH as usize + sx);
+                blend(
+                    pixel,
+                    Color::rgba(ART[i], ART[i + 1], ART[i + 2], ART[i + 3]),
+                    255,
+                );
+            }
+        });
     }
 
     pub fn width(&self) -> u32 {

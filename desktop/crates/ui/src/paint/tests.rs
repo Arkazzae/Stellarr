@@ -169,11 +169,14 @@ fn recorded_shapes_retain_clipped_geometry() {
 
 #[test]
 fn recorder_caches_every_baked_glyph_and_matches_masks() {
-    let mut rec = Surface::recorder(3200, 150);
-    let mut cpu = Surface::new(3200, 150);
-    let mut replay = Surface::new(3200, 150);
+    let mut rec = Surface::recorder(4000, 300);
+    let mut cpu = Surface::new(4000, 300);
+    let mut replay = Surface::new(4000, 300);
     let draw = |s: &mut Surface| {
-        for (i, size) in [12, 14, 15, 16, 20].into_iter().enumerate() {
+        for (i, size) in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
+            .into_iter()
+            .enumerate()
+        {
             crate::text::draw(
                 s,
                 -4,

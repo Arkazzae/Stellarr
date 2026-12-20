@@ -10,10 +10,11 @@ pub struct Command {
     pub color: Color,
     pub radius: u32,
     pub stroke: Option<u32>,
+    pub picture: Option<Rect>,
     pub mask: Option<(u32, u32)>,
 }
 
-const SIDE: u32 = 512;
+const SIDE: u32 = 1024;
 
 pub(super) struct Recorder {
     commands: Vec<Command>,
@@ -131,7 +132,22 @@ impl Surface {
                 color,
                 radius,
                 stroke,
+                picture: None,
                 mask,
+            });
+        }
+    }
+
+    pub(super) fn record_picture(&mut self, rect: Rect, source: Rect) {
+        if let Some(clip) = self.clip.intersection(rect) {
+            self.recording.as_mut().unwrap().commands.push(Command {
+                rect,
+                clip,
+                color: Color::default(),
+                radius: 0,
+                stroke: None,
+                mask: None,
+                picture: Some(source),
             });
         }
     }

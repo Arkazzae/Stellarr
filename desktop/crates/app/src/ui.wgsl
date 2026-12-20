@@ -7,6 +7,8 @@ struct Quad {
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 
+@group(0) @binding(1) var art: texture_2d<f32>;
+
 @vertex
 fn vertex(@builtin(vertex_index) i: u32,
           @location(0) rect: vec4f,
@@ -35,6 +37,10 @@ fn coverage(d: vec2f, r: f32) -> f32 {
 @fragment
 fn fragment(q: Quad) -> @location(0) vec4f {
     let p = floor(q.position.xy) - q.rect.xy;
+    if q.shape.x < 0.0 {
+        let source = q.color.xy + floor((p + 0.5) * q.color.zw / q.rect.zw);
+        return textureLoad(art, vec2i(source), 0);
+    }
     var alpha = 1.0;
     if q.shape.z >= 0.0 {
         alpha = textureLoad(atlas, vec2i(p + q.shape.zw), 0).r;

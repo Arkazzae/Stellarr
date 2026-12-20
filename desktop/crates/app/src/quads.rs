@@ -1,5 +1,5 @@
 //! One ordered, instanced triangle strip draw for all shapes and glyphs.
-use stellarr_ui::paint::Surface;
+use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, Surface};
 use wgpu as w;
 
 type Instance = [f32; 18];
@@ -89,15 +89,46 @@ impl Quads {
                 usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
+            let art = device.create_texture(&w::TextureDescriptor {
+                label: Some("Stellarr artwork"),
+                size: w::Extent3d {
+                    width: ART_WIDTH,
+                    height: ART_HEIGHT,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::Rgba8Unorm,
+                usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                art.as_image_copy(),
+                ART,
+                w::TexelCopyBufferLayout {
+                    bytes_per_row: Some(4 * ART_WIDTH),
+                    ..Default::default()
+                },
+                art.size(),
+            );
             let group = device.create_bind_group(&w::BindGroupDescriptor {
                 label: None,
                 layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[w::BindGroupEntry {
-                    binding: 0,
-                    resource: w::BindingResource::TextureView(
-                        &atlas.create_view(&Default::default()),
-                    ),
-                }],
+                entries: &[
+                    w::BindGroupEntry {
+                        binding: 0,
+                        resource: w::BindingResource::TextureView(
+                            &atlas.create_view(&Default::default()),
+                        ),
+                    },
+                    w::BindGroupEntry {
+                        binding: 1,
+                        resource: w::BindingResource::TextureView(
+                            &art.create_view(&Default::default()),
+                        ),
+                    },
+                ],
             });
             (atlas, group, u64::MAX)
         });
@@ -123,6 +154,24 @@ impl Quads {
             };
             let t = cmd.color;
             let (x, y) = cmd.mask.map_or((-1., -1.), |(x, y)| (x as f32, y as f32));
+            // Negative shape.x selects the immutable picture texture. Reuse
+            // the colour slot for its source rectangle, keeping the stride.
+            let (radius, color) = if let Some(src) = cmd.picture {
+                (
+                    -1.,
+                    [
+                        src.x as f32,
+                        src.y as f32,
+                        src.width as f32,
+                        src.height as f32,
+                    ],
+                )
+            } else {
+                (
+                    cmd.radius as f32,
+                    [t.r, t.g, t.b, t.a].map(|v| v as f32 / 255.),
+                )
+            };
             self.instances.push([
                 r.x as f32,
                 r.y as f32,
@@ -132,14 +181,14 @@ impl Quads {
                 c.y as f32,
                 c.width as f32,
                 c.height as f32,
-                cmd.radius as f32,
+                radius,
                 cmd.stroke.unwrap_or(0) as f32,
                 x,
                 y,
-                t.r as f32 / 255.,
-                t.g as f32 / 255.,
-                t.b as f32 / 255.,
-                t.a as f32 / 255.,
+                color[0],
+                color[1],
+                color[2],
+                color[3],
                 sx,
                 sy,
             ]);

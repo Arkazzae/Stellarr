@@ -10,6 +10,12 @@ const CHARACTERS: &str = include_str!("text/characters.txt");
 
 fn atlas(size: u32) -> &'static [u8] {
     match size {
+        13 => include_bytes!("text/13.bin"),
+        18 => include_bytes!("text/18.bin"),
+        19 => include_bytes!("text/19.bin"),
+        25 => include_bytes!("text/25.bin"),
+        28 => include_bytes!("text/28.bin"),
+
         12 => include_bytes!("text/12.bin"),
         15 => include_bytes!("text/15.bin"),
         16 => include_bytes!("text/16.bin"),
@@ -36,8 +42,8 @@ fn advance(record: &[u8]) -> u64 {
     u16::from_le_bytes([record[0], record[1]]).into()
 }
 
-/// Rounded advance in pixels, saturated at u32::MAX. Sizes are 12, 14, 15, 16
-/// and 20 pixels. Other sizes select 14.
+/// Rounded advance in pixels, saturated at u32::MAX. Sizes are 12, 13, 14, 15, 16, 18, 19, 20, 25
+/// and 28 pixels. Other sizes select 14.
 pub fn width(value: &str, size: u32) -> u32 {
     let atlas = atlas(size);
     let mut pen = 32_u64;
@@ -149,7 +155,7 @@ mod tests {
     #[test]
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
-        for size in [12, 14, 15, 16, 20] {
+        for size in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28] {
             let data = atlas(size);
             let mut next = CHARACTERS.chars().count() * 8;
             for ch in CHARACTERS.chars() {

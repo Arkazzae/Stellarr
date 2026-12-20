@@ -19,8 +19,8 @@ async function rasterize(fonts, chars, size) {
     document.fonts.add(await face.load());
   }
   const scale = 4;
-  const side = 40;
-  const origin = 4;
+  const side = 52;
+  const origin = 9;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = side * scale;
   const ctx = canvas.getContext("2d", {willReadFrequently: true});
@@ -63,7 +63,7 @@ async function rasterize(fonts, chars, size) {
 const browser = await launch();
 try {
   const page = await browser.newPage();
-  for (const size of [12, 14, 15, 16, 20]) {
+  for (const size of [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]) {
     const glyphs = await page.call(rasterize, fonts, chars, size);
     const records = Buffer.alloc(glyphs.length * 8);
     const masks = [];
