@@ -93,6 +93,8 @@ pub enum Action {
     Photo(stellarr_client::images::Photo),
     Browse,
     BrowseImage,
+    ImportTheme,
+    ExportTheme,
     Social(stellarr_client::social::Op),
     Chat(usize, stellarr_client::chat_ops::Op),
     Lookup(usize, u64, Option<stellarr_client::chat_ops::Op>),

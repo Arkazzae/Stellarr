@@ -8,6 +8,15 @@ pub(super) enum Target {
     Language(usize),
     Scheme(u8),
     Preset(usize),
+    Own,
+    Edit,
+    Import,
+    Export,
+    Name,
+    Role(usize),
+    Css,
+    Apply,
+    Undo,
     Hex,
     Contrast,
     Shade(i8),
@@ -23,6 +32,17 @@ pub(super) struct Item {
     pub scrolling: bool,
     label: &'static str,
     icon: &'static str,
+}
+impl Item {
+    pub fn input(&self) -> Rect {
+        let r = self.rect;
+        Rect::new(
+            r.x + 8,
+            r.y + 7,
+            r.width.saturating_sub(16),
+            r.height.saturating_sub(14),
+        )
+    }
 }
 pub(super) struct Layout {
     dialog: Rect,
@@ -198,6 +218,83 @@ impl ChatScene {
                 if i == 0 { Hex } else { Contrast }
             },
         );
+        if a.current.custom.is_some() {
+            group(
+                tr!("Moja paleta", "My palette", "Meine Palette"),
+                &[""],
+                1,
+                36,
+                |_| Own,
+            );
+        }
+        group(
+            tr!("Kolory", "Colors", "Farben"),
+            &[
+                if a.board.open {
+                    tr!("Zwiń", "Collapse", "Zuklappen")
+                } else if a.current.own {
+                    tr!("Edytuj", "Edit", "Bearbeiten")
+                } else {
+                    tr!("Kopiuj", "Fork", "Kopieren")
+                },
+                tr!("Import", "Import", "Import"),
+                tr!("Eksport", "Export", "Export"),
+            ],
+            3,
+            36,
+            |i| [Edit, Import, Export][i],
+        );
+        if a.board.open {
+            group(
+                tr!("Nazwa palety", "Palette name", "Palettenname"),
+                &[""],
+                1,
+                38,
+                |_| Name,
+            );
+            let cols = if content < 400 { 2 } else { 3 };
+            group(
+                tr!("Tło", "Backgrounds", "Hintergründe"),
+                &[""; 8],
+                cols,
+                52,
+                Role,
+            );
+            group(tr!("Tekst", "Text", "Text"), &[""; 3], cols, 52, |i| {
+                Role(i + 8)
+            });
+            group(
+                tr!("Obramowania", "Borders", "Rahmen"),
+                &[""; 3],
+                cols,
+                52,
+                |i| Role(i + 11),
+            );
+            group(tr!("Stan", "Status", "Status"), &[""; 4], cols, 52, |i| {
+                Role(i + 14)
+            });
+            group(
+                tr!(
+                    "Kolory CSS · :root",
+                    "CSS colors · :root",
+                    "CSS-Farben · :root"
+                ),
+                &[""],
+                1,
+                if body.height < 190 { 104 } else { 188 },
+                |_| Css,
+            );
+            group(
+                tr!("Deklaracje", "Declarations", "Deklarationen"),
+                &[
+                    tr!("Zastosuj", "Apply", "Anwenden"),
+                    tr!("Cofnij", "Undo", "Verwerfen"),
+                ],
+                2,
+                36,
+                |i| if i == 0 { Apply } else { Undo },
+            );
+        }
         group(
             tr!("Tekst wiadomości", "Message text", "Nachrichtentext"),
             &[
@@ -219,9 +316,13 @@ impl ChatScene {
             36,
             |i| Density(i == 1),
         );
-        if self.images.wallpaper.is_some() {
+        if self.images.wallpaper.is_some() || a.board.preview.is_some() || a.board.local.is_some() {
             group(
-                tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund"),
+                if a.board.preview.is_some() || a.board.local.is_some() {
+                    tr!("Tapeta sesji", "Session wallpaper", "Sitzungshintergrund")
+                } else {
+                    tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund")
+                },
                 &["−", "+", "−", "+"],
                 if content < 500 { 2 } else { 4 },
                 36,
@@ -351,8 +452,16 @@ impl ChatScene {
             );
             for pair in l.items.windows(2) {
                 let text = match (pair[0].target, pair[1].target) {
-                    (Shade(_), Shade(_)) => format!("Cień {}%", t.wallpaper.shade),
-                    (Blur(_), Blur(_)) => format!("Rozmycie {}", t.wallpaper.blur),
+                    (Shade(_), Shade(_)) => format!(
+                        "{} {}%",
+                        tr!("Cień", "Shade", "Schatten"),
+                        t.wallpaper.shade
+                    ),
+                    (Blur(_), Blur(_)) => format!(
+                        "{} {}",
+                        tr!("Rozmycie", "Blur", "Unschärfe"),
+                        t.wallpaper.blur
+                    ),
                     _ => continue,
                 };
                 let left = pair[0].rect;
@@ -381,6 +490,7 @@ impl ChatScene {
                     Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
                     Size(i) => t.size == i,
                     Density(compact) => t.compact == compact,
+                    Own => t.own,
                     Contrast => t.high,
                     Preset(i) => !t.own && t.preset == i,
                     _ => false,
@@ -439,6 +549,57 @@ impl ChatScene {
                         if active { 2 } else { 1 },
                         if active || hot { LILAC } else { LINE },
                     );
+                } else if matches!(item.target, Name | Css) {
+                    s.rounded(rect, 8, FIELD);
+                    let d = if item.target == Name {
+                        &a.board.name
+                    } else {
+                        &a.board.css
+                    };
+                    let area = item.input();
+                    self.paint_draft(s, area, d, "", focus, None);
+                } else if let Role(i) = item.target {
+                    if let Some(c) = t.selected() {
+                        let value = c.hex(i);
+                        let shown = a
+                            .board
+                            .role
+                            .as_ref()
+                            .filter(|(j, _)| *j == i)
+                            .map_or(&value, |(_, s)| s);
+                        s.rounded(rect, 8, fill);
+                        let chip = Rect::new(x + 8, y + 10, 26, 32);
+                        s.rounded(
+                            chip,
+                            6,
+                            color(u32::from_str_radix(&value[..6], 16).unwrap()),
+                        );
+                        s.border(chip, 6, 1, LINE);
+                        draw(s, x + 42, y + 5, role_label(i), 12, BODY);
+                        draw(s, x + 42, y + 24, &format!("#{shown}"), 13, INK);
+                    }
+                } else if item.target == Own {
+                    if let Some(c) = &t.custom {
+                        s.rounded(rect, 8, fill);
+                        s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, color(c.accent));
+                        s.with_clip(rect, |s| {
+                            draw(
+                                s,
+                                x + 39,
+                                y + 8,
+                                if c.name.is_empty() {
+                                    tr!("Własna", "Custom", "Eigene")
+                                } else {
+                                    &c.name
+                                },
+                                14,
+                                INK,
+                            )
+                        });
+                        if active {
+                            s.border(rect, 8, 1, LILAC);
+                        }
+                    }
                 } else if item.target == Hex {
                     s.rounded(rect, 8, FIELD);
                     s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, a.colors[7]);
@@ -486,7 +647,11 @@ impl ChatScene {
                 DIM,
             );
         }
-        if let Some(error) = a.error {
+        if let Some(error) = if a.board.loading() {
+            Some(tr!("Plik…", "File…", "Datei…"))
+        } else {
+            a.error
+        } {
             let err = Rect::new(b.x, b.y + b.height as i32 - 28, b.width, 28);
             s.rounded(err, 6, PANEL);
             center(s, err, error, 13, RED)
@@ -543,4 +708,27 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
             scene.activate_setting(Target::Rail);
         }
     }
+}
+
+fn role_label(i: usize) -> &'static str {
+    [
+        tr!("Najciemniejsze", "Darkest", "Dunkelste"),
+        tr!("Ciemne", "Dark", "Dunkel"),
+        tr!("Główne", "Primary", "Primär"),
+        tr!("Drugie", "Secondary", "Sekundär"),
+        tr!("Trzecie", "Tertiary", "Tertiär"),
+        tr!("Wskazanie", "Hover", "Hover"),
+        tr!("Aktywne", "Active", "Aktiv"),
+        tr!("Pływające", "Floating", "Schwebend"),
+        tr!("Zwykły", "Normal", "Normal"),
+        tr!("Wyciszony", "Muted", "Gedämpft"),
+        tr!("Blady", "Faint", "Blass"),
+        tr!("Subtelne", "Subtle", "Dezent"),
+        tr!("Domyślne", "Default", "Standard"),
+        tr!("Silne", "Strong", "Stark"),
+        tr!("Sukces", "Success", "Erfolg"),
+        tr!("Ostrzeżenie", "Warning", "Warnung"),
+        tr!("Błąd", "Danger", "Gefahr"),
+        "Info",
+    ][i]
 }

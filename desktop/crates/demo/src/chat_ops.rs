@@ -459,6 +459,15 @@ impl ChatScene {
         if self.active != i || !self.tools.busy {
             return;
         }
+        // A delayed appearance acknowledgement must not dismiss a different dialog.
+        if matches!(result, ResultView::Applied(_))
+            && !matches!(
+                self.tools.choices.first(),
+                Some((_, Pick::Run(Op::Appearance(Some(_)))))
+            )
+        {
+            return;
+        }
         if self.tools.rail_move {
             self.tools = Tools::default();
             if let ResultView::Error(e) = result {
@@ -480,7 +489,11 @@ impl ChatScene {
             ResultView::Applied(theme) => {
                 self.tools = Tools::default();
                 self.receive_theme(Some(theme));
-                self.notice("Zapisano wygląd.");
+                self.notice(tr!(
+                    "Zapisano wygląd.",
+                    "Appearance saved.",
+                    "Darstellung gespeichert."
+                ));
             }
             ResultView::Cancelled => {
                 self.tools = Tools::default();

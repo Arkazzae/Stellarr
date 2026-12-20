@@ -298,6 +298,23 @@ impl Session {
                     chat.social_result(stellarr_client::social::View::Error(BUSY));
                 }
             }
+            Action::ImportTheme | Action::ExportTheme => {
+                let export = matches!(action, Action::ExportTheme);
+                let picker = rfd::FileDialog::new().add_filter("Stellarr", &["json"]);
+                let path = if export {
+                    picker
+                        .set_file_name("Palette.stellarr-theme.json")
+                        .save_file()
+                } else {
+                    picker.pick_file()
+                };
+                if let Some(path) = path {
+                    let wake = self.wake.clone();
+                    chat.theme_file(path, export, move || {
+                        let _ = wake.send_event(());
+                    });
+                }
+            }
             Action::BrowseImage => {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_title("Wybierz obraz")
@@ -569,9 +586,13 @@ impl Session {
         login.error(reason);
     }
     pub fn receive(&mut self, now: u64) -> bool {
+        let theme = self
+            .chat
+            .as_mut()
+            .is_some_and(ChatScene::receive_theme_file);
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
         let Some(update) = self.client.as_ref().and_then(Client::try_recv) else {
-            return false;
+            return theme;
         };
         match update {
             Update::Alerts(settings) => self.notices.settings = settings,

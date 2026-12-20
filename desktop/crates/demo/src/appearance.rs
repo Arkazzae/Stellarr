@@ -1,5 +1,8 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
+mod board;
+use std::sync::Arc;
+use stellarr_client::chat_ops::appearance::Custom;
 use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
@@ -128,6 +131,7 @@ pub(super) struct Appearance {
     pub colors: [Color; 16],
     pub style: Type,
     current: Theme,
+    board: board::Board,
     saved: Theme,
     deferred: Option<Theme>,
     system_light: bool,
@@ -155,14 +159,20 @@ impl Appearance {
         }
     }
     pub fn cursor(&self) -> Cursor {
-        if self.focus == Some(Target::Hex) {
+        if matches!(
+            self.focus,
+            Some(Target::Hex | Target::Role(_) | Target::Css | Target::Name)
+        ) {
             Cursor::Text
         } else {
             Cursor::Pointer
         }
     }
     fn dirty(&self) -> bool {
-        self.reset || self.current != self.saved
+        self.reset
+            || self.board.invalid()
+            || self.board.preview.is_some()
+            || self.current != self.saved
     }
 }
 impl ChatScene {
@@ -203,6 +213,13 @@ impl ChatScene {
             self.appearance.deferred = Some(theme);
             return;
         }
+        let a = &mut self.appearance;
+        if let Some((custom, wall)) = a.board.awaiting.take()
+            && theme.selected() == Some(custom.as_ref())
+        {
+            a.board.local = Some((custom, wall));
+        }
+        a.board.sync(&theme);
         self.appearance.deferred = None;
         self.appearance.saved = theme.clone();
         self.apply_theme(theme);
@@ -223,6 +240,7 @@ impl ChatScene {
         );
     }
     pub fn open_appearance(&mut self) {
+        self.appearance.board.cancel();
         self.appearance.open = true;
         self.appearance.scroll = 0;
         self.appearance.focus = None;
@@ -233,8 +251,75 @@ impl ChatScene {
     fn activate_setting(&mut self, target: Target) {
         use Target::*;
         let mut t = self.appearance.current.clone();
+        let a = &mut self.appearance;
+        if a.board.loading() && !matches!(target, Close) {
+            return;
+        }
+        if a.board.invalid()
+            && !matches!(
+                target,
+                Close | Reset | Apply | Undo | Css | Role(_) | Name | Rail | Nav(_)
+            )
+        {
+            a.error = Some(tr!(
+                "Dokończ lub cofnij zmianę",
+                "Finish or undo your edit",
+                "Änderung abschließen"
+            ));
+            return;
+        }
         match target {
+            Import => {
+                self.action = Some(Action::ImportTheme);
+                return;
+            }
+            Export => {
+                self.action = Some(Action::ExportTheme);
+                return;
+            }
+            Own => {
+                t.own = true;
+                t.preset = 0;
+                t.accent = None;
+                a.board.sync(&t);
+            }
+            Edit => {
+                if !t.own {
+                    t.custom = Some(Custom::fork(t.preset).into());
+                    t.own = true;
+                    t.preset = 0;
+                }
+                a.board.open = !a.board.open;
+                a.board.sync(&t);
+                self.apply_theme(t);
+                self.sync_hex();
+                self.scroll_to_board();
+                return;
+            }
+            Apply => {
+                let Some(c) = t
+                    .selected()
+                    .and_then(|c| c.from_declarations(&a.board.css.body))
+                else {
+                    a.error = Some(tr!(
+                        "Sprawdź kolory i składnię CSS",
+                        "Check colors and CSS syntax",
+                        "CSS und Farben prüfen"
+                    ));
+                    return;
+                };
+                t.custom = Some(c.into());
+                t.accent = None;
+                t.system = false;
+                t.light = false;
+                a.board.sync(&t);
+            }
+            Undo => {
+                a.board.sync(&t);
+            }
+            Name | Role(_) | Css => return,
             Close | Nav(_) => {
+                self.appearance.board.cancel();
                 self.appearance.open = false;
                 self.revert_preview();
                 if let Nav(index) = target {
@@ -260,6 +345,15 @@ impl ChatScene {
                     return;
                 }
                 self.appearance.open = false;
+                if let (Some(wall), Some(custom)) =
+                    (self.appearance.board.preview.take(), t.custom.clone())
+                {
+                    if self.live.is_some() && self.appearance.dirty() {
+                        self.appearance.board.awaiting = Some((custom, wall));
+                    } else {
+                        self.appearance.board.local = Some((custom, wall));
+                    }
+                }
                 if self.appearance.dirty() && self.live.is_some() {
                     let change = Change {
                         before: self.appearance.saved.clone(),
@@ -276,6 +370,7 @@ impl ChatScene {
                 return;
             }
             Preset(i) => {
+                a.board.cancel();
                 t.own = false;
                 t.preset = i;
                 t.accent = None
@@ -292,6 +387,7 @@ impl ChatScene {
             Size(i) => t.size = i,
             Density(compact) => t.compact = compact,
             Reset => {
+                self.appearance.board.cancel();
                 self.appearance.reset = true;
                 t = Theme {
                     custom: t.custom,
@@ -305,6 +401,31 @@ impl ChatScene {
         self.sync_hex();
     }
     pub(super) fn appearance_event(&mut self, e: Event) {
+        if self.appearance.board.loading()
+            && !matches!(
+                e,
+                Event::Key(Key::Escape) | Event::Move(..) | Event::Up | Event::Down
+            )
+        {
+            return;
+        }
+        if self.appearance.board.pending
+            && matches!(self.appearance.focus, Some(Target::Role(_) | Target::Hex))
+            && matches!(
+                e,
+                Event::Text(_) | Event::Key(Key::Delete | Key::Backspace | Key::SelectAll)
+            )
+        {
+            self.appearance.error = Some(tr!(
+                "Zastosuj lub cofnij CSS",
+                "Apply or undo CSS",
+                "CSS anwenden oder verwerfen"
+            ));
+            return;
+        }
+        if self.board_key(&e) {
+            return;
+        }
         let layout = self.settings_layout();
         let items = &layout.items;
         let hit = |pos: Option<(i32, i32)>| {
@@ -327,10 +448,24 @@ impl ChatScene {
             }
             Event::Down => {
                 a.pressed = hit(self.pointer);
-                a.focus = a.pressed
+                a.focus = a.pressed;
+                if let Some(target @ (Target::Css | Target::Name)) = a.focus
+                    && let Some(item) = items.iter().find(|it| it.target == target)
+                    && let Some((x, y)) = self.pointer
+                {
+                    let draft = if target == Target::Name {
+                        &mut a.board.name
+                    } else {
+                        &mut a.board.css
+                    };
+                    draft.point_draft(item.input(), x, y);
+                }
             }
             Event::Up => activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer)),
             Event::Key(Key::Escape) => activate = Some(Target::Close),
+            Event::Key(Key::Submit) if a.focus == Some(Target::Css) => {
+                activate = Some(Target::Apply)
+            }
             Event::Key(Key::Enter) => activate = a.focus,
             Event::Scroll(delta) => {
                 a.scroll = (i64::from(layout.offset).saturating_add(delta))
@@ -384,6 +519,9 @@ impl ChatScene {
                     a.error = None;
                     let mut t = a.current.clone();
                     t.accent = Some(value);
+                    if t.own {
+                        a.board.sync(&t);
+                    }
                     self.apply_theme(t);
                 }
             }
@@ -404,7 +542,20 @@ impl ChatScene {
         self.images.wallpaper = wall;
     }
     pub(crate) fn wallpaper(&self, s: &mut Surface, area: Rect) {
-        let Some(wall) = self.images.wallpaper.as_ref() else {
+        let a = &self.appearance;
+        let local = a
+            .board
+            .local
+            .as_ref()
+            .filter(|(custom, _)| a.current.selected() == Some(custom.as_ref()))
+            .map(|(_, wall)| wall);
+        let Some(wall) = a
+            .board
+            .preview
+            .as_ref()
+            .or(local)
+            .or(self.images.wallpaper.as_ref())
+        else {
             return;
         };
         let theme = &self.appearance.current;
@@ -534,6 +685,74 @@ mod tests {
         assert_eq!(c.appearance.colors[6], color(0xc0c6ca));
     }
     #[test]
+    fn edit_roles_apply_tokens_save_and_reset() {
+        for (w, h) in [(320, 320), (320, 620), (1280, 800)] {
+            let mut c = scene(w, h);
+            c.activate_setting(Target::Edit);
+            assert_eq!(c.appearance.focus, Some(Target::Name));
+            c.event(Event::Key(Key::SelectAll), 0);
+            c.event(Event::Text("Laguna".into()), 0);
+            for _ in 0..3 {
+                c.event(Event::Tab { reverse: false }, 0);
+            }
+            assert_eq!(c.appearance.focus, Some(Target::Role(2)));
+            c.event(Event::Text("#124256".into()), 0);
+            assert_eq!(c.appearance.colors[0], color(0x124256));
+            for _ in 0..16 {
+                c.event(Event::Tab { reverse: false }, 0);
+            }
+            assert_eq!(c.appearance.focus, Some(Target::Css));
+            c.event(Event::Key(Key::SelectAll), 0);
+            c.event(Event::Text(":root { --palette-danger: red; }".into()), 0);
+            c.activate_setting(Target::Apply);
+            c.activate_setting(Target::Save);
+            assert!(c.appearance.open && c.take_action().is_none());
+            c.event(Event::Key(Key::SelectAll), 0);
+            c.event(
+                Event::Text(":root { --palette-background-primary: #124; }".into()),
+                0,
+            );
+            c.activate_setting(Target::Apply);
+            assert_eq!(c.appearance.colors[0], color(0x112244));
+            c.activate_setting(Target::Reset);
+            assert!(!c.appearance.current.own);
+            c.activate_setting(Target::Own);
+            c.activate_setting(Target::Save);
+            assert!(
+                matches!(c.take_action(),Some(Action::Chat(_,Op::Appearance(Some(change)))) if change.reset&&change.after.selected().unwrap().name=="Laguna")
+            );
+        }
+    }
+    #[test]
+    #[ignore = "paired synthetic CPU recording benchmark"]
+    fn measure_appearance() {
+        let mut scene = ChatScene::new(1280, 800, 1000);
+        let mut surface = Surface::recorder(1280, 800);
+        let custom = Theme {
+            own: true,
+            custom: Some(Custom::fork(3).into()),
+            ..Default::default()
+        };
+        for i in 0..11 {
+            let mut ns = [0; 2];
+            for index in [i % 2, 1 - i % 2] {
+                scene.receive_theme(Some(if index == 0 {
+                    Theme::default()
+                } else {
+                    custom.clone()
+                }));
+                let start = std::time::Instant::now();
+                for _ in 0..100 {
+                    surface.reset();
+                    scene.draw(&mut surface);
+                    std::hint::black_box(surface.commands());
+                }
+                ns[index] = start.elapsed().as_nanos() / 100;
+            }
+            println!("preset/custom ns {ns:?}");
+        }
+    }
+    #[test]
     fn live_scheme_changes_reflow_only_when_needed() {
         let mut c = ChatScene::new(1280, 800, 250);
         c.receive_theme(Some(Theme {
@@ -566,6 +785,8 @@ mod tests {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
         for (w, h, light, preset, settings) in [
+            (320, 680, false, 1, true),
+            (1280, 800, false, 1, true),
             (320, 680, true, 3, true),
             (1280, 800, false, 4, true),
             (1280, 800, true, 3, false),
@@ -583,6 +804,23 @@ mod tests {
             }));
             let mut s = Surface::new(w, h);
             c.draw(&mut s);
+            if preset == 1 {
+                c.activate_setting(Target::Edit);
+                c.event(Event::Key(Key::SelectAll), 0);
+                c.event(Event::Text("Laguna".into()), 0);
+                for (i, color) in [
+                    (2, "152f39"),
+                    (3, "10232b"),
+                    (4, "0b1c21"),
+                    (5, "24434d"),
+                    (6, "285460"),
+                ] {
+                    c.appearance.focus = Some(Target::Role(i));
+                    c.event(Event::Text(color.into()), 0);
+                }
+                c.appearance.focus = Some(Target::Role(2));
+                c.draw(&mut s);
+            }
             let path = dir.join(format!("appearance-{w}-{preset}.ppm"));
             let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
             write!(out, "P6\n{w} {h}\n255\n").unwrap();

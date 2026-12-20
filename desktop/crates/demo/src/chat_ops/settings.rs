@@ -30,9 +30,16 @@ impl ChatScene {
     }
     pub(crate) fn save_theme(&mut self, change: Change) {
         self.tools.show(
-            "Zapis wyglądu",
+            tr!(
+                "Zapis wyglądu",
+                "Saving appearance",
+                "Darstellung speichern"
+            ),
             "",
-            vec![run("Zapisz na koncie", Op::Appearance(Some(change)))],
+            vec![run(
+                tr!("Zapisz na koncie", "Save to account", "Im Konto speichern"),
+                Op::Appearance(Some(change)),
+            )],
         );
         self.choose(0);
     }

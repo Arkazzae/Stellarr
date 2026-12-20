@@ -1,0 +1,238 @@
+use super::*;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use stellarr_client::{chat_ops::appearance::Imported, images::Wallpaper};
+
+#[derive(Default)]
+pub(super) struct Board {
+    pub open: bool,
+    pub name: Draft,
+    pub css: Draft,
+    pub pending: bool,
+    pub role: Option<(usize, String)>,
+    file: Option<Receiver<Result<Option<Imported>, ()>>>,
+    pub local: Option<(Arc<Custom>, Wallpaper)>,
+    pub preview: Option<Wallpaper>,
+    pub awaiting: Option<(Arc<Custom>, Wallpaper)>,
+}
+impl Board {
+    pub fn invalid(&self) -> bool {
+        self.pending
+            || self
+                .role
+                .as_ref()
+                .is_some_and(|(_, s)| !matches!(s.len(), 6 | 8))
+    }
+    pub fn sync(&mut self, t: &Theme) {
+        self.pending = false;
+        self.role = None;
+        if let Some(c) = t.selected() {
+            self.name = Draft::default();
+            self.name.insert(&c.name);
+            self.css = Draft::default();
+            self.css.insert(&c.declarations(t.accent));
+            self.css.caret = 0;
+        } else {
+            self.open = false;
+        }
+    }
+    pub fn loading(&self) -> bool {
+        self.file.is_some()
+    }
+    pub fn cancel(&mut self) {
+        self.preview = None;
+        self.file = None;
+        self.open = false;
+        self.pending = false;
+        self.role = None;
+    }
+}
+impl ChatScene {
+    pub fn theme_file(
+        &mut self,
+        path: std::path::PathBuf,
+        export: bool,
+        wake: impl FnOnce() + Send + 'static,
+    ) {
+        let a = &mut self.appearance;
+        if !a.open || a.board.loading() {
+            return;
+        }
+        let t = a.current.clone();
+        let (tx, rx) = mpsc::channel();
+        a.board.file = Some(rx);
+        std::thread::spawn(move || {
+            let result = if export {
+                t.export(&path).map(|_| None).map_err(|_| ())
+            } else {
+                Imported::load(&path).map(Some).ok_or(())
+            };
+            if tx.send(result).is_ok() {
+                wake()
+            }
+        });
+    }
+    pub fn receive_theme_file(&mut self) -> bool {
+        let a = &mut self.appearance;
+        let Some(rx) = &a.board.file else {
+            return false;
+        };
+        let result = rx.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return false;
+        }
+        a.board.file = None;
+        match result {
+            Ok(Ok(Some(import))) => {
+                let mut t = a.current.clone();
+                a.board.preview = import.wallpaper.map(|(wall, settings)| {
+                    t.wallpaper = settings;
+                    wall
+                });
+                t.custom = Some(import.custom.into());
+                t.own = true;
+                t.preset = 0;
+                t.light = false;
+                t.system = false;
+                t.accent = None;
+                a.board.open = true;
+                a.error = None;
+                a.board.sync(&t);
+                self.apply_theme(t);
+                self.sync_hex();
+                self.scroll_to_board();
+            }
+            Ok(Ok(None)) => {
+                a.error = Some(tr!(
+                    "Wyeksportowano paletę",
+                    "Palette exported",
+                    "Palette exportiert"
+                ))
+            }
+            _ => {
+                a.error = Some(tr!(
+                    "Błąd pliku lub nazwa zajęta",
+                    "Invalid file or name in use",
+                    "Dateifehler oder Name belegt"
+                ))
+            }
+        }
+        true
+    }
+    pub(super) fn scroll_to_board(&mut self) {
+        let l = self.settings_layout();
+        if let Some(item) = l.items.iter().find(|i| i.target == Target::Name) {
+            self.appearance.scroll = (item.rect.y + l.offset - l.body.y - 30).clamp(0, l.max);
+            self.appearance.focus = Some(Target::Name);
+        }
+    }
+    pub(super) fn board_key(&mut self, e: &Event) -> bool {
+        use Target::*;
+        let a = &mut self.appearance;
+        let Some(focus) = a.focus else { return false };
+        if !matches!(focus, Role(_) | Name | Css) {
+            return false;
+        }
+        if let Role(i) = focus {
+            if !matches!(
+                e,
+                Event::Text(_) | Event::Key(Key::Delete | Key::Backspace | Key::SelectAll)
+            ) {
+                return false;
+            }
+            let Some(c) = &mut a.current.custom else {
+                return false;
+            };
+            let mut s = a
+                .board
+                .role
+                .as_ref()
+                .filter(|(j, _)| *j == i)
+                .map_or_else(|| c.hex(i), |(_, s)| s.clone());
+            match e {
+                Event::Text(value) => {
+                    let v = value.trim().trim_start_matches('#');
+                    if !v.bytes().all(|b| b.is_ascii_hexdigit()) || v.len() > 8 {
+                        return true;
+                    }
+                    if s.len() == 8
+                        || v.len() >= 6
+                        || a.board.role.as_ref().is_none_or(|(j, _)| *j != i)
+                    {
+                        s.clear()
+                    }
+                    if s.len() + v.len() <= 8 {
+                        s.push_str(v)
+                    }
+                }
+                Event::Key(Key::Backspace) => {
+                    s.pop();
+                }
+                _ => s.clear(),
+            }
+            let valid = Arc::make_mut(c).set_hex(i, &s);
+            a.board.role = Some((i, s));
+            if valid {
+                a.error = None;
+                let t = a.current.clone();
+                a.board.css = Draft::default();
+                a.board
+                    .css
+                    .insert(&t.selected().unwrap().declarations(t.accent));
+                a.board.css.caret = 0;
+                self.apply_theme(t);
+            }
+            return true;
+        }
+        let d = if focus == Name {
+            &mut a.board.name
+        } else {
+            &mut a.board.css
+        };
+        let prev = d.body.clone();
+        match e {
+            Event::Key(Key::Copy | Key::Cut) => {
+                let range = d.selection();
+                if !range.is_empty() {
+                    self.action = Some(Action::Copy(d.body[range].to_owned()));
+                    if matches!(e, Event::Key(Key::Cut)) {
+                        d.insert("")
+                    }
+                }
+            }
+            Event::Key(Key::SelectAll) => {
+                d.anchor = Some(0);
+                d.caret = d.body.len();
+            }
+            Event::Key(Key::Enter) if focus == Css => d.insert_limited("\n", 4096),
+            Event::Key(k) | Event::Extend(k)
+                if matches!(
+                    k,
+                    Key::Home | Key::End | Key::Left | Key::Right | Key::Delete | Key::Backspace
+                ) =>
+            {
+                d.move_key(*k, matches!(e, Event::Extend(_)))
+            }
+            Event::Text(text) if focus == Css => {
+                if d.body.len() - d.selection().len() + text.len() > 4096 {
+                    a.error = Some(tr!("Za długi CSS", "CSS is too long", "CSS zu lang"));
+                    return true;
+                }
+                d.insert_limited(text, 4096)
+            }
+            Event::Text(text) => {
+                if !text.chars().any(char::is_control) {
+                    d.insert_limited(text, 256)
+                }
+            }
+            _ => return false,
+        }
+        if prev != d.body {
+            if focus == Css {
+                a.board.pending = true;
+            } else if let Some(c) = &mut a.current.custom {
+                Arc::make_mut(c).rename(&d.body);
+            }
+        }
+        true
+    }
+}

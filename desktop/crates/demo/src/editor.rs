@@ -23,7 +23,7 @@ impl Draft {
     pub(super) fn edit(&mut self, key: Key) {
         self.move_key(key, false);
     }
-    fn move_key(&mut self, key: Key, extend: bool) {
+    pub(super) fn move_key(&mut self, key: Key, extend: bool) {
         let sel = self.selection();
         let left = self.body[..self.caret]
             .grapheme_indices(true)
@@ -58,6 +58,14 @@ impl Draft {
     fn jump(&mut self, pos: usize, extend: bool) {
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
+    }
+    pub(super) fn point_draft(&mut self, r: Rect, x: i32, y: i32) {
+        let l = self.layout(r, true, false);
+        let i =
+            (l.first as i32 + (y - r.y).div_euclid(22)).clamp(0, l.lines.len() as i32 - 1) as usize;
+        let range = &l.lines[i];
+        let pos = range.start + l.caret(&self.body[range.clone()], 15, (x - r.x).max(0) as u32);
+        self.jump(pos, false);
     }
     fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
         let width = if code { mono::width } else { width };
@@ -340,12 +348,23 @@ impl ChatScene {
         draft: &Draft,
         hint: &str,
     ) {
-        let focused = self.focus.focused == Some(c);
+        self.paint_draft(s, r, draft, hint, self.focus.focused == Some(c), Some(c));
+    }
+    pub(super) fn paint_draft(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        draft: &Draft,
+        hint: &str,
+        focused: bool,
+        control: Option<Control>,
+    ) {
+        let c = control.unwrap_or(Control::Input);
         let ime = if focused { self.preedit.as_str() } else { "" };
         let l = draft.layout(
             r,
             c == Control::Input,
-            c == Control::Input && self.room().language().is_some(),
+            control == Some(Control::Input) && self.room().language().is_some(),
         );
         let draw = if l.code { mono::draw } else { draw };
         let sel = draft.selection();
@@ -379,7 +398,7 @@ impl ChatScene {
                         s.fill(Rect::new(x + a, y, (b - a) as u32, 22), BRAND);
                     }
                 }
-                if c == Control::Input
+                if control == Some(Control::Input)
                     && ime.is_empty()
                     && let Some(language) = self.room().language()
                 {
