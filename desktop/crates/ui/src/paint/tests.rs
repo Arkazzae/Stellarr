@@ -219,3 +219,41 @@ fn reset_reclaims_custom_mask_space() {
         assert_eq!(surface.commands()[0].mask, Some((0, 0)));
     }
 }
+
+#[test]
+fn glyph_hits_reuse_only_masks_and_expire_on_repack() {
+    let mut s = Surface::recorder(96, 48);
+    let draw = |s: &mut Surface, ink| {
+        s.with_palette([ink; 16], |s| {
+            crate::text::draw(s, 0, 0, "AA", 16, Color::rgb(20, 30, 40).role(1))
+        });
+    };
+    let blue = Color::rgba(0, 0, 255, 170);
+    let green = Color::rgb(0, 255, 0);
+    draw(&mut s, blue);
+    let first = s.commands()[0];
+    assert_eq!(first.color, blue);
+    assert_eq!(s.commands()[1].mask, first.mask);
+    s.mask(Rect::new(0, 0, 1, 1), &[100], green);
+    s.reset();
+    s.mask(Rect::new(0, 0, 20, 20), &[120; 400], green);
+    draw(&mut s, green);
+    assert_ne!(s.commands()[1].mask, first.mask);
+    assert_eq!(s.commands()[1].color, green);
+    assert_eq!(s.commands()[1].mask, s.commands()[2].mask);
+}
+
+#[test]
+fn same_static_bytes_with_distinct_geometry_collide_but_never_alias() {
+    static MASK: &[u8] = &[0, 40, 130, 255];
+    let mut surface = Surface::recorder(32, 32);
+    let ink = Color::rgb(7, 61, 93);
+    for width in [1, 2, 1, 2] {
+        surface.glyph(Rect::new(0, 0, width, 4 / width), MASK, ink);
+    }
+    let commands = surface.commands();
+    assert_ne!(commands[0].mask, commands[1].mask);
+    assert_eq!(commands[0].mask, commands[2].mask);
+    assert_eq!(commands[1].mask, commands[3].mask);
+    assert_eq!(surface.atlas_revision(), 2);
+}

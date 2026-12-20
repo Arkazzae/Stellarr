@@ -210,7 +210,7 @@ impl Surface {
         }
     }
 
-    /// Replaces pixels inside the current clip, including alpha.
+    /// Scope colour roles to one scene, including partial redraws.
     pub fn with_palette<T>(&mut self, colors: [Color; 16], draw: impl FnOnce(&mut Self) -> T) -> T {
         struct Restore<'a>(&'a mut Surface, Option<[Color; 16]>);
         impl Drop for Restore<'_> {
@@ -222,13 +222,14 @@ impl Surface {
         let guard = Restore(self, old);
         draw(guard.0)
     }
-    fn resolve(&self, color: Color) -> Color {
+    pub(crate) fn resolve(&self, color: Color) -> Color {
         if let (Some(i), Some(p)) = (color.role, &self.palette) {
             p[i as usize]
         } else {
             color
         }
     }
+    /// Replaces pixels inside the current clip, including alpha.
     pub fn clear(&mut self, color: Color) {
         if self.recording.is_some() {
             assert_eq!(color.a, 255, "recorders require opaque clears");

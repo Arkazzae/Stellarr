@@ -261,6 +261,27 @@ fn main() {
             black_box(recorder.commands());
         },
     );
+    // Match the native --benchmark viewport, input and frame count. A
+    // batch spans the same 120-frame scroll on every sample, independent
+    // of GPU driver scheduling, presentation and timer precision.
+    let mut scene = ChatScene::new(1280, 800, 10_000);
+    let mut recorder = Surface::recorder(1280, 800);
+    measure(
+        "scroll + tick + record / 1280x800",
+        120,
+        || (),
+        |_, frame| {
+            if frame == 0 {
+                scene.scroll_by(i64::MAX);
+            }
+            now_ms += 16;
+            scene.event(Event::Scroll(-17), now_ms);
+            black_box(scene.tick(now_ms));
+            recorder.reset();
+            scene.draw(&mut recorder);
+            black_box(recorder.commands());
+        },
+    );
     painting(1280, 720);
     painting(1920, 1080);
 }

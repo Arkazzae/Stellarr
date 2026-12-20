@@ -251,6 +251,7 @@ fn wrap_inner(
 /// font size. Uses the same size fallback as [width].
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
     let atlas = atlas(size);
+    let color = surface.resolve(color);
     let mut pen = 32_u64;
     let draw_glyph = |surface: &mut Surface, pen: u64, ch| {
         let g = glyph(atlas, ch);

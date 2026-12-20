@@ -16,10 +16,17 @@ pub struct Command {
 
 const SIDE: u32 = 1024;
 
+#[derive(Default, Clone, Copy)]
+struct CachedGlyph {
+    key: (usize, u32, u32),
+    at: (u32, u32),
+}
+
 pub(super) struct Recorder {
     pub(super) images: Vec<u8>,
     commands: Vec<Command>,
     atlas: Vec<u8>,
+    hot: [CachedGlyph; 256],
     glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
     x: u32,
     y: u32,
@@ -34,6 +41,7 @@ impl Recorder {
             images: Vec::new(),
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * SIDE) as usize],
+            hot: [CachedGlyph::default(); 256],
             glyphs: HashMap::with_capacity(768),
             x: 0,
             y: 0,
@@ -98,6 +106,7 @@ impl Surface {
         // Repack after these frames to avoid accumulating stale custom masks.
         if rec.has_custom_masks {
             rec.glyphs.clear();
+            rec.hot.fill(CachedGlyph::default());
             rec.x = 0;
             rec.y = 0;
             rec.bottom = 0;
@@ -164,18 +173,42 @@ impl Surface {
         let Some(rec) = self.recording.as_mut() else {
             return self.mask(rect, alpha, color);
         };
-        if color.a == 0 || self.clip.intersection(rect).is_none() {
+        let Some(clip) = self.clip.intersection(rect) else {
+            return;
+        };
+        if color.a == 0 {
             return;
         }
         // Static baked data keeps this address valid across every frame.
         let key = (alpha.as_ptr() as usize, rect.width, rect.height);
-        let at = if let Some(&cached) = rec.glyphs.get(&key) {
-            cached
+        // The small set of common letters repeats across most lines.
+        // Verify the complete key on a hit. Collisions use the authoritative
+        // map so the same mask is never packed twice.
+        let slot = ((key.0 >> 2) ^ (key.0 >> 10)) & 255;
+        let hit = rec.hot[slot];
+        let at = if hit.key == key {
+            hit.at
         } else {
-            let at = rec.insert(rect, alpha);
-            rec.glyphs.insert(key, at);
+            let at = if let Some(&cached) = rec.glyphs.get(&key) {
+                cached
+            } else {
+                let at = rec.insert(rect, alpha);
+                rec.glyphs.insert(key, at);
+                at
+            };
+            rec.hot[slot] = CachedGlyph { key, at };
             at
         };
-        self.record(rect, color, 0, None, Some(at));
+        // The text run already resolved the role and clipping above
+        // rejected invisible glyphs before touching the mask atlas.
+        rec.commands.push(Command {
+            rect,
+            clip,
+            color,
+            radius: 0,
+            stroke: None,
+            picture: None,
+            mask: Some(at),
+        });
     }
 }

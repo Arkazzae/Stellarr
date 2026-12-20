@@ -28,7 +28,7 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     let r = Rect::new(x + offset, y + offset, side, side);
     let mut stamp = |id: usize, c| {
         let start = base + id * count;
-        s.glyph(r, &MASKS[start..start + count], c);
+        s.glyph(r, &MASKS[start..start + count], s.resolve(c));
     };
     if name == "brand" {
         stamp(id, Color::rgb(243, 244, 246));
