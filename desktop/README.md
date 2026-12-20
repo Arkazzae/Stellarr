@@ -4,6 +4,8 @@ Stellarr Desktop is a native Rust client for Stellarr servers. Its Polish interf
 
 See the [0.3.0 release notes](releases/0.3.0.md) for changes since [0.2.0](releases/0.2.0.md) and the [installation guide](packaging/README.md) for Linux x64 and Windows x64 downloads, checksums and packaging.
 
+See the [development handoff dated 20 December 2026](DEVELOPMENT.md) for verified changes on `dev`, remaining gaps and test results (in Polish).
+
 ## Run from source
 
 Use stable Rust and Cargo in `desktop/`. A graphical session and a compatible graphics driver are required for the window. Install a C/C++ toolchain and CMake for native dependencies. On Linux, install pkg-config and the ALSA and Opus development packages (`libasound2-dev` and `libopus-dev` on Ubuntu). On Windows, use the x64 MSVC toolchain and the Windows SDK. If CMake 4 rejects the bundled Opus project's policy version, set `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the build environment.
