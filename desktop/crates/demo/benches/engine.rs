@@ -214,6 +214,54 @@ fn main() {
             author_id: "u",
         })
         .collect::<Vec<_>>();
+    let mixed = [
+        "Tekst **ważny** i *kursywa* • ||podpowiedź do zagadki||",
+        "Przykład\n```rust\nfn main() {\n    let x = 23;\n}\n```\nWynik",
+        "Dokumentacja [tutaj](https://example.org/docs) i ~~stara nazwa~~",
+        body,
+    ];
+    let entries = rows[..1000]
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, mut row)| {
+            row.content = mixed[i % mixed.len()];
+            row
+        })
+        .collect::<Vec<_>>();
+    let prepare = || {
+        let mut scene =
+            ChatScene::connected(1280, 720, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
+        scene.snapshot(0, entries.iter().copied(), true);
+        scene
+    };
+    measure(
+        "prepare 1000 mixed Markdown + code",
+        1,
+        || None,
+        |state, _| *state = Some(prepare()),
+    );
+    let mut scene = prepare();
+    measure(
+        "reflow 1000 mixed / 420px round trip",
+        1,
+        || (),
+        |_, _| {
+            scene.resize(420, 580);
+            scene.resize(1280, 720);
+            black_box(&scene);
+        },
+    );
+    measure(
+        "record mixed transcript / 1280x720",
+        16,
+        || Surface::recorder(1280, 720),
+        |surface, _| {
+            surface.reset();
+            scene.draw(surface);
+            black_box(surface.commands());
+        },
+    );
     measure(
         "merge live snapshot / 10000 + 1",
         1,
