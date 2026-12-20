@@ -350,6 +350,9 @@ impl ChatScene {
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
+        if matches!(view, View::Profile(..)) {
+            return None;
+        }
         // Shaped runs can contain an entire decrypted line or private draft.
         // Evict before early returns, including stale or background key events.
         if matches!(
@@ -523,7 +526,9 @@ impl ChatScene {
         p.transferring = false;
         p.notice = "";
         match view {
-            View::AccountChanged | View::Changed(..) | View::Sync(_) => unreachable!(),
+            View::AccountChanged | View::Changed(..) | View::Sync(_) | View::Profile(..) => {
+                unreachable!()
+            }
             View::Schedule(id, rows) => {
                 if p.current()
                     .is_some_and(|c| c.id == id && c.plain() && !p.history)
@@ -2713,7 +2718,10 @@ mod tests {
                     encryption: None,
                 });
             }
-            list.friends.push(Friend { user: u });
+            list.friends.push(Friend {
+                user: u,
+                since: None,
+            });
         }
         list.conversations.remove(1);
         list.conversations[0].peer = list.friends[0].user.clone();

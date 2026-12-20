@@ -7,7 +7,7 @@ use std::time::Duration;
 
 #[tokio::test]
 async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
-    for encrypted in [false, true] {
+    for (encrypted, file) in [(false, true), (true, true), (true, false)] {
         let f: Value =
             serde_json::from_str(include_str!("../../tests/support/web-epoch.json")).unwrap();
         let keys = &f["keys"];
@@ -43,7 +43,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                     peer: peer.into(),
                     text: "hello".into(),
                     key: key.clone(),
-                    paths: vec![path.clone()],
+                    paths: if file { vec![path.clone()] } else { vec![] },
                 }
             } else {
                 Op::SendFile {
@@ -102,7 +102,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                         if first.is_none(){first=Some(body); continue;}
                         let posted:Value=serde_json::from_slice(&body).unwrap();
                         let original=first.take().unwrap();
-                        assert_eq!(uploads,1);
+                        assert_eq!(uploads,usize::from(file));
                         assert_eq!(original,body);
                         done=true;
                         json!({"channelId":id,"id":posted["clientMessageId"],"author":{"id":me,"displayName":"Me","username":"me"},"content":if encrypted{""}else{"hello"},"encrypted":posted["encrypted"],"attachments":[],"createdAt":"2026-01-01T00:00:00Z"})

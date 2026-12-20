@@ -51,6 +51,7 @@ pub struct Member {
     pub display_name: String,
     pub presence: String,
     pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
     pub custom_status: Option<String>,
     pub pronouns: Option<String>,
     pub bio: Option<String>,

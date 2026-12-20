@@ -36,6 +36,7 @@ pub struct Profile {
 }
 #[derive(Debug, Deserialize)]
 pub struct Friend {
+    pub since: Option<String>,
     pub user: User,
 }
 #[derive(Debug, Deserialize)]
@@ -110,6 +111,7 @@ impl std::fmt::Debug for Secret {
 }
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
+    Profile(String, Option<String>),
     Emoji,
     Plan(String, String, Plan),
     CancelTransfer,
@@ -166,6 +168,7 @@ impl std::fmt::Debug for Op {
 }
 #[derive(Debug)]
 pub enum View {
+    Profile(String, Option<String>, Option<(String, String)>),
     Emoji(Vec<String>),
     Queued(String),
     Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
@@ -221,7 +224,8 @@ impl Op {
                 | Self::Preview(..)
                 | Self::SendFile { .. }
                 | Self::SaveFile(_)
-        ) || matches!(self, Self::Sealed { paths, .. } if !paths.is_empty())
+                | Self::Sealed { .. }
+        )
     }
 }
 
@@ -524,6 +528,31 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         _ => Purpose::Active,
     };
     let request = match op {
+        Op::Profile(user, banner) => {
+            use crate::chat_ops::{admin::Role, moderation::Member};
+            let get =
+                |kind: &str| api.session(client.get(format!("{}/api/admin/{kind}", api.origin)));
+            let facts = async {
+                let (members, roles) = tokio::try_join!(
+                    read::<Vec<Member>>(get("members")),
+                    read::<Vec<Role>>(get("roles"))
+                )?;
+                let member = members
+                    .into_iter()
+                    .find(|m| m.user.id == user)
+                    .ok_or(INVALID)?;
+                let role = roles
+                    .into_iter()
+                    .find(|r| r.id == member.role_id)
+                    .ok_or(INVALID)?;
+                Ok((role.name, member.joined_at))
+            }
+            .await;
+            if matches!(facts, Err(crate::SESSION)) {
+                return Err(crate::SESSION);
+            }
+            return Ok(View::Profile(user, banner, facts.ok()));
+        }
         Op::Emoji => return plan::emoji(api).await,
         Op::Plan(id, peer, plan) => return plan::change(api, vault, &id, &peer, plan).await,
         Op::Preview(..)
@@ -636,32 +665,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 View::Unlocked(id, data)
             });
         }
-        Op::Sealed {
-            paths,
-            conversation,
-            peer,
-            text,
-            key,
-        } => {
-            if !paths.is_empty() {
-                return Err(INVALID);
-            }
-            let sealed = vault
-                .sender()?
-                .seal(api, &conversation, &peer, &text, paths)
-                .await?;
-            return Submission::Message {
-                conversation,
-                peer,
-                text,
-                key,
-                binding: None,
-                encrypted: Some(sealed.0),
-                ids: sealed.1,
-            }
-            .send(api, vault, me)
-            .await;
-        }
+        Op::Sealed { .. } => return Err(INVALID),
         Op::Refresh => return Ok(View::List(state(api).await?)),
         Op::Invite(name) => {
             let result: Value = read(
@@ -695,10 +699,12 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             .await?;
             let id = answer["id"].as_str().ok_or(INVALID)?;
             let list = state(api).await?;
-            if !list
-                .conversations
-                .iter()
-                .any(|c| c.id == id && c.peer.id == user)
+            if user == me
+                || list.blocked.iter().any(|u| u.id == user)
+                || !list
+                    .conversations
+                    .iter()
+                    .any(|c| c.id == id && c.peer.id == user)
             {
                 return Err(INVALID);
             }
@@ -747,11 +753,12 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
 }
 
 pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()> {
-    if state(api)
-        .await?
-        .conversations
-        .iter()
-        .any(|c| c.id == id && c.peer.id == peer && c.plain())
+    let list = state(api).await?;
+    if !list.blocked.iter().any(|u| u.id == peer)
+        && list
+            .conversations
+            .iter()
+            .any(|c| c.id == id && c.peer.id == peer && c.plain())
     {
         Ok(())
     } else {
@@ -819,6 +826,7 @@ impl View {
                     m.queue_previews(queue)
                 }
             }
+            View::Profile(_, Some(path), _) => crate::images::queue(queue, path, false),
             View::Sent(m) => m.queue_previews(queue),
             _ => {}
         }

@@ -36,6 +36,8 @@ pub enum View {
 pub struct Member {
     pub user: Author,
     pub role_id: String,
+    #[serde(default)]
+    pub joined_at: String,
     pub role_ids: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
