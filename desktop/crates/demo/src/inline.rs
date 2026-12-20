@@ -358,12 +358,7 @@ impl Canvas<'_> {
                 let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
                 let end = offset + line.len();
                 let mut x = self.x;
-                let first = p.runs.partition_point(|r| r.range.end <= offset);
-                for run in &p.runs[first..] {
-                    if run.range.start >= end {
-                        break;
-                    }
-                    let value = &p.text[run.range.start.max(offset)..run.range.end.min(end)];
+                let mut paint = |run: &Run, value: &str| {
                     let w = width(value, size);
                     let r = Rect::new(x, self.y, w, leading);
                     let st = run.style;
@@ -405,6 +400,30 @@ impl Canvas<'_> {
                         }
                     }
                     x += w as i32;
+                };
+                let mut segment = |range: Range<usize>, rtl: bool| {
+                    let first = p.runs.partition_point(|r| r.range.end <= range.start);
+                    let last = p.runs.partition_point(|r| r.range.start < range.end);
+                    let mut draw_run = |run: &Run| {
+                        // Never rasterize a whole styled line and clip a spoiler
+                        // afterwards. Only visible substrings reach the surface.
+                        let value =
+                            &p.text[run.range.start.max(range.start)..run.range.end.min(range.end)];
+                        paint(run, value);
+                    };
+                    let runs = &p.runs[first..last];
+                    if rtl {
+                        runs.iter().rev().for_each(&mut draw_run);
+                    } else {
+                        runs.iter().for_each(&mut draw_run);
+                    }
+                };
+                if p.runs.len() > 1 && stellarr_ui::text::bidi::directional(line) {
+                    for (r, rtl) in stellarr_ui::text::bidi::visual_runs(line, size) {
+                        segment(offset + r.start..offset + r.end, rtl);
+                    }
+                } else if offset < end {
+                    segment(offset..end, false);
                 }
             }
             self.y += leading as i32;
@@ -664,6 +683,60 @@ mod tests {
         }
         assert_eq!(rich.revealed, [false]);
     }
+    #[test]
+    fn mixed_rtl_spoilers_use_the_painted_target_without_recording_hidden_text() {
+        let c = scene(
+            800,
+            600,
+            &[
+                "ABC 12 اختبار **مهم** ||[مخفي](https://example.org/a)|| [رابط](https://example.org/b)",
+            ],
+        );
+        let row = &c.room().messages[0];
+        let style = c.appearance.style;
+        let mut s = Surface::recorder(800, 60);
+        row.paint_body(&mut s, 0, 0, 800, style);
+        let mut spoiler = None;
+        let mut link = None;
+        for x in 0..400 {
+            let mut canvas = Canvas {
+                x: 0,
+                y: 0,
+                column: 800,
+                style,
+                surface: None,
+                pointer: Some((x, 4)),
+                hit: None,
+            };
+            canvas.layout(row);
+            match canvas.hit {
+                Some(Hit::Spoiler(0)) => {
+                    spoiler.get_or_insert(x);
+                }
+                Some(Hit::Link(href)) => {
+                    assert_eq!(href, "https://example.org/b");
+                    link.get_or_insert(x);
+                }
+                _ => {}
+            }
+        }
+        let x = spoiler.unwrap();
+        assert!(link.unwrap() < x);
+        assert!(
+            s.commands()
+                .iter()
+                .any(|cmd| cmd.radius > 0 && cmd.rect.contains(x, 4))
+        );
+        let mut hidden = Surface::recorder(800, 60);
+        draw(&mut hidden, 0, 0, "مخفي", style.size, LILAC);
+        assert!(!hidden.sprites().is_empty());
+        assert!(
+            !s.sprites()
+                .windows(hidden.sprites().len())
+                .any(|w| w == hidden.sprites())
+        );
+    }
+
     #[test]
     fn spoiler_click_reveals_link_only_then_requires_confirmation() {
         let mut c = scene(320, 640, &["||[opis](https://example.org/a)||"]);
