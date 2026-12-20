@@ -67,6 +67,7 @@ async fn discover_join_and_create() {
         .json()
         .await
         .unwrap();
+    agenda::notification(&mut reader, &writer, origin, &ids[1], &invite).await;
     let code = invite["url"].as_str().unwrap().rsplit('/').next().unwrap();
     reader.operation(Op::Servers(Request::Discover),|v| matches!(v,ResultView::Servers(View::Public(rows)) if rows.iter().any(|r|r.id==ids[0]) && !rows.iter().any(|r|r.id==ids[1]))).await;
     let crew = std::cell::RefCell::new(None);

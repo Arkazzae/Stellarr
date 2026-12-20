@@ -11,6 +11,8 @@ pub(super) enum Step {
     Invite(String, String),
     Message(Option<Scheduled>),
     Submit(Option<String>),
+    Files(usize),
+    Upload(usize, Vec<PathBuf>),
 
     Confirm(String, Request),
 }
@@ -226,6 +228,26 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             );
             return None;
         }
+        Step::Files(index) => {
+            fields.extend([("Opis", t.edit.body.clone()), ("Termin UTC", utc_after(60))]);
+            for path in &t.files {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                admin::bots::info(&mut actions, &name, width);
+            }
+            actions.push(local(
+                "Zaplanuj z plikami",
+                Step::Upload(index, t.files.clone()),
+            ));
+            "Załączniki · RRRR-MM-DD GG:MM"
+        }
+        Step::Upload(_, files) => {
+            let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
+            return Some(Op::Agenda(Request::Upload(
+                files,
+                fields.next()?,
+                fields.next()?,
+            )));
+        }
         Step::Message(row) => {
             let content = row
                 .as_ref()
@@ -241,6 +263,20 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 Step::Submit(row.as_ref().map(|m| m.id.clone())),
             ));
             if let Some(m) = row {
+                if let Some(failure) = m.failure {
+                    admin::bots::info(
+                        &mut actions,
+                        &format!("Błąd wysyłki · {}", failure.code),
+                        width,
+                    );
+                }
+                for file in m.attachments {
+                    admin::bots::info(
+                        &mut actions,
+                        &format!("{} · {} B", file.name, file.size),
+                        width,
+                    );
+                }
                 for (title, action) in [
                     (
                         "Wyślij zapisaną wersję teraz",
@@ -260,8 +296,8 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 format!("{label}?"),
                 "",
                 vec![
+                    request("Anuluj", Request::Schedule),
                     request("Potwierdź", req),
-                    request("Wróć", Request::Schedule),
                 ],
             );
             return None;
@@ -311,4 +347,29 @@ fn scheduled_editor_submits_and_refreshes() {
         scene.take_action(),
         Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
     ));
+}
+
+#[test]
+fn scheduled_files_keep_caption_and_channel() {
+    let mut scene = ChatScene::connected(
+        320,
+        580,
+        "S".into(),
+        "Me".into(),
+        vec!["general".into(), "other".into()],
+    );
+    scene.event(Event::Drop("test.png".into()), 0);
+    scene.event(Event::Text("Lunch".into()), 0);
+    scene.choose(scene.tools.choices.len() - 2);
+    assert_eq!(scene.tools.form.fields[0].body, "Lunch");
+    let submit = scene.tools.choices.len() - 2;
+    scene.active = 1;
+    scene.choose(submit);
+    assert!(scene.take_action().is_none());
+    scene.active = 0;
+    scene.choose(submit);
+    assert!(
+        matches!(scene.take_action(),Some(Action::Chat(0,Op::Agenda(Request::Upload(paths,text,_)))) if paths==[PathBuf::from("test.png")] && text=="Lunch")
+    );
+    assert!(scene.tools.transferring);
 }

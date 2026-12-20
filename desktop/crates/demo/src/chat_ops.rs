@@ -483,6 +483,12 @@ impl ChatScene {
                 return;
             }
             Pick::Agenda(step) => {
+                if let agenda::Step::Files(target) | agenda::Step::Upload(target, ..) = &*step
+                    && *target != self.active
+                {
+                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    return;
+                }
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
                     return;
                 };
@@ -634,7 +640,12 @@ impl ChatScene {
                 op
             }
         };
-        self.tools.transferring = matches!(op, Op::Upload(..) | Op::Download(..));
+        self.tools.transferring = matches!(
+            op,
+            Op::Upload(..)
+                | Op::Download(..)
+                | Op::Agenda(stellarr_client::chat_ops::agenda::Request::Upload(..))
+        );
         self.tools.busy = true;
         self.tools.error.clear();
         self.action = Some(Action::Chat(self.active, op));

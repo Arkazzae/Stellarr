@@ -41,6 +41,12 @@ impl ChatScene {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             choices.push((format!("Usuń    ·    {name}"), Pick::RemoveFile(i)));
         }
+        if !files.is_empty() {
+            choices.push((
+                format!("Zaplanuj do #{}…", self.channel(self.active)),
+                Pick::Agenda(Box::new(agenda::Step::Files(self.active))),
+            ));
+        }
         self.tools.show(
             format!(
                 "Załączniki {}/{} · do 64 MiB każdy",

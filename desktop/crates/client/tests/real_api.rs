@@ -908,7 +908,7 @@ async fn native_settings() {
     let role = role.into_inner().unwrap();
     assets::exercise(&mut reader, &server).await;
     access::exercise(&mut reader, channel.clone(), role.clone()).await;
-    agenda::exercise(&mut reader).await;
+    agenda::exercise(&mut reader, &server.dir).await;
     reader
         .operation(
             Op::Admin(Request::Role(

@@ -3,7 +3,8 @@ use stellarr_client::chat_ops::{
     Op, ResultView,
     agenda::{Request::*, View, utc_after},
 };
-pub(super) async fn exercise(reader: &mut Reader) {
+pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
+    scheduled_files(reader, dir).await;
     let op = Op::Agenda;
     reader
         .operation(op(Inbox(None)), |r| {
@@ -153,4 +154,104 @@ async fn recurring(reader: &mut Reader) {
             matches!(r, ResultView::Agenda(View::Changed(_, Events)))
         })
         .await;
+}
+
+async fn scheduled_files(reader: &mut Reader, dir: &std::path::Path) {
+    let file = dir.join("later.png");
+    image::RgbImage::new(16, 16).save(&file).unwrap();
+    reader
+        .operation(
+            Op::Agenda(Upload(vec![file], "Caption".into(), utc_after(60))),
+            |r| matches!(r, ResultView::Agenda(View::Changed(_, Schedule))),
+        )
+        .await;
+    let message = std::cell::RefCell::new(None);
+    for edited in [false, true] {
+        if edited {
+            reader
+                .operation(
+                    Op::Agenda(Save(message.take(), "Edited caption".into(), utc_after(90))),
+                    |r| matches!(r, ResultView::Agenda(View::Changed(_, Schedule))),
+                )
+                .await;
+        }
+        reader
+            .operation(Op::Agenda(Schedule), |r| {
+                let ResultView::Agenda(View::Schedule(messages)) = r else {
+                    return false;
+                };
+                let m = &messages[0];
+                message.replace(Some(m.id.clone()));
+                m.attachments.len() == 1
+                    && m.attachments[0].name == "later.png"
+                    && m.content.as_deref()
+                        == Some(if edited { "Edited caption" } else { "Caption" })
+            })
+            .await;
+    }
+    reader
+        .operation(Op::Agenda(SendNow(message.take().unwrap())), |r| {
+            matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
+        })
+        .await;
+}
+
+pub(super) async fn notification(
+    reader: &mut Reader,
+    host: &Http,
+    origin: &str,
+    server: &str,
+    invite: &Value,
+) {
+    let boot: Value = host
+        .get(format!("{origin}/api/bootstrap"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = boot["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["username"] == "owner")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let invite_id = invite["id"].as_str().unwrap();
+    host.post(format!(
+        "{origin}/api/admin/invites/{invite_id}/members/{owner}"
+    ))
+    .header("x-stellarr-server", server)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    let id = std::cell::RefCell::new(None);
+    reader
+        .operation(Op::Agenda(Inbox(None)), |r| {
+            let ResultView::Agenda(View::Inbox(p)) = r else {
+                return false;
+            };
+            id.replace(
+                p.items
+                    .iter()
+                    .find(|n| n.target.as_ref().is_some_and(|t| t.kind == "server-invite"))
+                    .map(|n| n.id.clone()),
+            );
+            id.borrow().is_some()
+        })
+        .await;
+    let id = id.take().unwrap();
+    reader.operation(Op::Agenda(Read(id.clone())),|r|matches!(r,ResultView::Agenda(View::Notification(n)) if n.read_at.is_some() && n.target.as_ref().is_some_and(|t|t.server_name.as_deref()==Some("Private") && t.invite_code.is_some()))).await;
+    reader
+        .operation(Op::Agenda(DeleteNotice(id.clone())), |r| {
+            matches!(r, ResultView::Agenda(View::Changed(_, Inbox(None))))
+        })
+        .await;
+    reader.operation(Op::Agenda(Inbox(None)),|r|matches!(r,ResultView::Agenda(View::Inbox(page)) if page.items.iter().all(|n|n.id!=id))).await;
 }
