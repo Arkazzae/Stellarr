@@ -258,6 +258,8 @@ impl Login {
         self.focus.focused = Some(PASSKEY);
     }
     pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
+        self.shown = false;
+        drop(Secret::new(std::mem::take(&mut self.fields[2]).body));
         self.key_available = false;
         self.methods = methods;
         self.method = 0;
@@ -322,7 +324,7 @@ impl Login {
             PASSKEY => self.key_available,
             0 => self.methods.len() > 1,
             1 => self.methods[self.method].1,
-            2 | TOGGLE | SUBMIT | BROWSER => true,
+            2 | SUBMIT | BROWSER => true,
             _ => false,
         }
     }
@@ -500,7 +502,7 @@ impl Login {
             self.fields[2] = Draft::default();
             return Some(LoginAction::Enroll(Enroll::Passkey));
         }
-        if !self.methods.is_empty() && focused != TOGGLE {
+        if !self.methods.is_empty() {
             self.shown = false;
             self.message.clear();
             let code = std::mem::take(&mut self.fields[2]).body;
@@ -733,7 +735,7 @@ impl Login {
         }
         for &(i, r) in &self.form.controls.0 {
             let mfa = !self.methods.is_empty();
-            if i == PASSKEY && !self.enabled(i) {
+            if (i == PASSKEY && !self.enabled(i)) || (mfa && i == TOGGLE) {
                 continue;
             }
             if let Some(Enrollment::Key(origin)) = &self.enrollment
@@ -1099,13 +1101,18 @@ mod tests {
         click(&mut login, REGISTER);
         assert!(matches!(login.route, Route::Details { .. }));
         click(&mut login, BROWSER);
+        login.shown = true;
+        login.fields[2].body = "previous".into();
         login.challenge(vec![("Email".into(), true), ("Recovery".into(), false)]);
+        assert!(login.fields[2].body.is_empty());
+        assert!(!login.enabled(TOGGLE));
         assert!(matches!(
             click(&mut login, 1),
             Some(LoginAction::SendEmail(0))
         ));
         login.challenge_message("Sent");
         login.event(Event::Text("123456".into()));
+        assert_eq!(login.display(2).0, "••••••");
         click(&mut login, 0);
         assert!(login.fields[2].body.is_empty());
         click(&mut login, 2);

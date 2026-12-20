@@ -117,6 +117,29 @@ async fn exercise(required: bool) {
             v.account.remaining_recovery_codes == 10
         })
         .await;
+    if !required {
+        assert!(reader.client.command(Command::Chat(
+            reader.channel.clone(),
+            Op::Security(Task::Reverify)
+        )));
+        reader
+            .wait(|event, r| match event {
+                Event::Challenge(methods) | Event::ChallengeWithKey(methods) => {
+                    let backup = methods.len() - 1;
+                    assert!(r.client.command(Command::Verify(
+                        backup,
+                        first.get().unwrap().reveal().into()
+                    )));
+                    false
+                }
+                Event::ChallengeMessage(error) | Event::Chat(_, ResultView::Error(error)) => {
+                    panic!("{error}")
+                }
+                Event::Status("Live") => true,
+                _ => false,
+            })
+            .await;
+    }
     assert!(reader.client.command(Command::Chat(
         reader.channel.clone(),
         Op::Security(Task::Regenerate)
@@ -250,4 +273,83 @@ async fn register_and_reset() {
         submit(Access::Password, next).await,
         Event::Bootstrap { .. }
     ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable Testing API and sqlite3 to simulate a mail link and a passwordless account"]
+async fn account_credentials() {
+    use stellarr_client::social::Secret;
+    let (server, code) = server();
+    let password = format!("Qa7!{}", new_message_id());
+    http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut reader = Reader::start(&server, &password).await;
+    reader.operation(Op::Security(Task::Activity),|r|matches!(r,ResultView::Security(v) if v.account.has_password && v.activity.as_ref().is_some_and(|events| !events.is_empty()))).await;
+
+    let next = format!("Qa7!{}", new_message_id());
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Password(
+            Secret::new(password),
+            Secret::new(next.clone())
+        ))
+    )));
+    reader
+        .wait(|event, _| match event {
+            Event::Status("Live") => true,
+            Event::Chat(_, ResultView::Error(e)) => panic!("{e}"),
+            _ => false,
+        })
+        .await;
+    reader.operation(Op::Security(Task::Overview),|r|matches!(r,ResultView::Security(v) if v.sessions.iter().filter(|s|s.current).count()==1)).await;
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Email(
+            Secret::new("new@example.test".into()),
+            Some(Secret::new(next))
+        ))
+    )));
+    reader.wait(|event,_|matches!(event,Event::Chat(_,ResultView::Error(error)) if error.contains("poczty"))).await;
+    let db = server.dir.join("db/stellarr.db");
+    assert!(db.is_file());
+    let seed = |sql: String| {
+        assert!(
+            std::process::Command::new("sqlite3")
+                .arg(&db)
+                .arg(sql)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    let token = new_message_id();
+    let hash = data_encoding::HEXUPPER
+        .encode(ring::digest::digest(&ring::digest::SHA256, token.as_bytes()).as_ref());
+    seed(format!(
+        r#"
+    INSERT INTO "EmailChangeRequests" ("Id","UserId","SessionId","SecurityVersion","NewEmail","NormalizedNewEmail","TokenHash","CreatedAt","ExpiresAt")
+    SELECT '{}',"UserId","Id","SecurityVersion",'new@example.test','NEW@EXAMPLE.TEST','{hash}',datetime('now'),datetime('now','+15 minutes')
+    FROM "UserSessions" WHERE "RevokedAt" IS NULL ORDER BY "CreatedAt" DESC LIMIT 1;
+    "#,
+        new_message_id()
+    ));
+    let link = Secret::new(format!("{}/confirm-email?token={token}", server.origin));
+    reader.operation(Op::Security(Task::ConfirmEmail(link)),|r|matches!(r,ResultView::Security(v) if v.message.is_some_and(|m|m.contains("Potwierdzono")))).await;
+    seed(r#"UPDATE "Users" SET "PasswordHash"=NULL WHERE "Username"='owner';"#.into());
+    reader
+        .operation(
+            Op::Security(Task::Overview),
+            |r| matches!(r,ResultView::Security(v) if !v.account.has_password),
+        )
+        .await;
+    let password = format!("Qa7!{}", new_message_id());
+    reader
+        .operation(
+            Op::Security(Task::FirstPassword(Secret::new(password.clone()))),
+            |r| matches!(r,ResultView::Security(v) if v.account.has_password),
+        )
+        .await;
+    drop(reader);
+    let _reader = Reader::start(&server, &password).await;
 }
