@@ -460,28 +460,23 @@ impl ChatScene {
 }
 
 pub(super) fn localized_stamp(local: &str) -> Option<String> {
+    let year = local.get(..4)?.parse::<i32>().ok()?;
+    let month = local.get(5..7)?.parse::<usize>().ok()?;
+    let day = local.get(8..10)?.parse::<u8>().ok()?;
+    let time = local.get(11..16)?;
+    if !(1..=12).contains(&month) {
+        return None;
+    }
     let months = match language::current() {
         language::Locale::En => [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ],
-        language::Locale::De => [
-            "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
-            "Dez.",
-        ],
+        language::Locale::De => return Some(format!("{day:02}.{month:02}.{year}, {time}")),
         language::Locale::Pl => [
             "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
         ],
     };
-    let year = local.get(..4)?.parse::<i32>().ok()?;
-    let month = local.get(5..7)?.parse::<usize>().ok()?;
-    let month = months.get(month.checked_sub(1)?)?;
-    let day = local.get(8..10)?.parse::<u8>().ok()?;
-    let time = local.get(11..16)?;
-    Some(if language::current() == language::Locale::De {
-        format!("{day}. {month} {year}, {time}")
-    } else {
-        format!("{day} {month} {year}, {time}")
-    })
+    Some(format!("{day} {} {year}, {time}", months[month - 1]))
 }
 
 #[test]
