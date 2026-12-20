@@ -2,12 +2,53 @@ use super::*;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
 
+const PAGES: [&str; 4] = [
+    "Poziomy i głos",
+    "Przetwarzanie",
+    "Odsłuch i jakość",
+    "Korektor głosu",
+];
+const PARAMS: [&str; 16] = [
+    "Mikrofon",
+    "Głośność",
+    "Mówienie",
+    "Opus",
+    "Odszumianie",
+    "Echo · AEC3",
+    "Auto · AGC2",
+    "Bramka",
+    "Czułość",
+    "Profil",
+    "Kompresja",
+    "Wideo",
+    "Bas · 160 Hz",
+    "Dół · 360 Hz",
+    "3,1 kHz",
+    "Góra · 8 kHz",
+];
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
-        let Some(v) = self.voice.as_mut().filter(|v| v.connected) else {
-            return;
-        };
+        let Some(v) = self.voice.as_mut() else { return };
         self.shell.media_focus = None;
+        match c {
+            AudioPage if self.shell.media_open => {
+                self.shell.sound_page = Some(self.shell.sound_page.map_or(0, |p| (p + 1) % 4));
+                return;
+            }
+            Tune(i, up) if self.shell.sound_page.is_some() => {
+                v.tune(i, up);
+                self.shell.media_focus = Some(c);
+                return;
+            }
+            Media if self.shell.sound_page.take().is_some() && v.connected => return,
+            Media if !v.connected => {
+                self.shell.media_open = !self.shell.media_open;
+                self.shell.sound_page = self.shell.media_open.then_some(0);
+                return;
+            }
+            _ if !v.connected => return,
+            _ => {}
+        }
         match c {
             Media => {
                 if self.shell.devices_open {
@@ -71,19 +112,24 @@ impl ChatScene {
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;
-        let watching = !self.shell.devices_open
+        let watching = self.shell.sound_page.is_none()
+            && !self.shell.devices_open
             && self
                 .voice
                 .as_ref()
                 .is_some_and(|v| v.watching().is_some() || v.source() == Some(Source::Camera));
         let w = g.w.saturating_sub(20).min(if watching { 984 } else { 484 });
-        let h = g.h.saturating_sub(20).min(if self.shell.share_warning {
-            224
-        } else if watching {
-            224 + w * 9 / 16
-        } else {
-            224
-        });
+        let h =
+            g.h.saturating_sub(20)
+                .min(if self.shell.sound_page.is_some() {
+                    264
+                } else if self.shell.share_warning {
+                    224
+                } else if watching {
+                    224 + w * 9 / 16
+                } else {
+                    224
+                });
         Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
     }
     pub(super) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
@@ -106,9 +152,27 @@ impl ChatScene {
                 name,
             ))
         };
-        if self.shell.devices_open {
+        if let Some(page) = self.shell.sound_page {
             add(Media, "Wróć", 0, false);
-            add(Hangup, "Rozłącz", 0, true);
+            add(AudioPage, "Następna  ›", 0, true);
+            for row in 0..4 {
+                for up in [false, true] {
+                    let left = bottom - 34 - (4 - row) * 40;
+                    let x = if up {
+                        r.x + r.width as i32 - 46
+                    } else {
+                        r.x + 12
+                    };
+                    buttons.push((
+                        Tune(page * 4 + row as u8, up),
+                        Rect::new(x, left, 34, 34),
+                        if up { "+" } else { "−" },
+                    ));
+                }
+            }
+        } else if self.shell.devices_open {
+            add(Media, "Wróć", 0, false);
+            add(AudioPage, "Dźwięk  ›", 0, true);
             add(InputRoute, "Mikrofon  ›", 3, false);
             add(OutputRoute, "Głośniki  ›", 2, false);
             add(CameraRoute, "Kamera  ›", 1, false);
@@ -223,7 +287,9 @@ impl ChatScene {
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        let title = if self.shell.devices_open {
+        let title = if let Some(p) = self.shell.sound_page {
+            PAGES[p as usize]
+        } else if self.shell.devices_open {
             "Urządzenia"
         } else if self.shell.share_warning {
             v.share_warning()
@@ -240,7 +306,25 @@ impl ChatScene {
             "Dźwięk i obraz"
         };
         label(s, x, r.y + 12, end, title, 18, INK);
-        if self.shell.devices_open {
+        if let Some(page) = self.shell.sound_page {
+            label(
+                s,
+                end - 43,
+                r.y + 15,
+                end,
+                &format!("{} / 4", page + 1),
+                13,
+                DIM,
+            );
+            for row in 0..4 {
+                let id = page * 4 + row;
+                let top = bottom - 198 + row as i32 * 40;
+                let value = v.parameter(id);
+                let vx = end - 42 - width(&value, 13) as i32;
+                label(s, x + 42, top, vx - 3, PARAMS[id as usize], 13, BODY);
+                label(s, vx, top, end - 40, &value, 13, LILAC);
+            }
+        } else if self.shell.devices_open {
             let mid = r.x + r.width as i32 / 2;
             for (i, kind) in [
                 DeviceKind::Microphone,

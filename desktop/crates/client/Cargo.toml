@@ -20,6 +20,7 @@ mime_guess = "2"
 
 cpal = "0.15"
 opus = "0.3"
+sonora = "0.3.0"
 str0m = { version = "0.25", default-features = false, features = ["aws-lc-rs"] }
 audiopus_sys = {version = "0.2.2", features = ["static"]}
 

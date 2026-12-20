@@ -43,6 +43,7 @@ impl Choices {
 pub(super) struct Routes {
     pub selected: [Option<String>; 3],
     pub scan: u64,
+    pub tuning: audio::Tuning,
     pub ptt: bool,
     pub input_epoch: u64,
     pub quality: u8,
@@ -122,4 +123,75 @@ fn changing_input_requires_new_consent() {
     assert!(v.source().is_none());
     v.cycle_device(DeviceKind::Microphone);
     assert_eq!(v.device(DeviceKind::Microphone), "Domyślne");
+}
+
+impl Controller {
+    pub fn parameter(&self, index: u8) -> String {
+        let t = self.routes.tuning;
+        let toggle = |v: bool| if v { "Wł." } else { "Wył." }.to_owned();
+        match index {
+            0 => format!("{:+} dB", t.input_gain_db),
+            1 => format!("{}%", t.output_volume),
+            2 => if self.routes.ptt { "F8" } else { "Głos" }.into(),
+            3 => {
+                if t.opus == 0 {
+                    "Opus Auto".into()
+                } else {
+                    format!("{} kb/s", audio::RATES[t.opus as usize])
+                }
+            }
+            4 => ["Wył.", "6 dB", "12 dB", "18 dB", "21 dB"][t.noise as usize].into(),
+            5 => toggle(t.echo_cancellation),
+            6 => toggle(t.auto_gain_control),
+            7 => toggle(t.input_gate),
+            8 => format!("{}%", t.vad_sensitivity),
+            9 => ["Wył.", "Natural", "Studio", "Broadcast", "Własny"][t.profile as usize].into(),
+            10 => format!("{}%", t.compression),
+            11 => self
+                .quality()
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .into(),
+            12..=15 => format!("{:+.1} dB", t.eq[(index - 12) as usize] as f32 / 2.),
+            _ => String::new(),
+        }
+    }
+    pub fn tune(&mut self, index: u8, up: bool) {
+        let t = &mut self.routes.tuning;
+        let delta = if up { 1i8 } else { -1 };
+        let cycle = |n: u8, total: u8| {
+            if up {
+                (n + 1) % total
+            } else {
+                (n + total - 1) % total
+            }
+        };
+        let level = |n: u8| n.saturating_add_signed(delta * 5).min(100);
+        match index {
+            0 => t.input_gain_db = (t.input_gain_db + delta).clamp(-12, 24),
+            1 => t.output_volume = level(t.output_volume),
+            2 => return self.toggle_talk_mode(),
+            3 => t.opus = cycle(t.opus, 6),
+            4 => t.noise = cycle(t.noise, 5),
+            5 => t.echo_cancellation = !t.echo_cancellation,
+            6 => t.auto_gain_control = !t.auto_gain_control,
+            7 => t.input_gate = !t.input_gate,
+            8 => t.vad_sensitivity = level(t.vad_sensitivity),
+            9 => t.preset(cycle(t.profile.min(3), 4)),
+            10 => {
+                t.profile = 4;
+                t.compression = level(t.compression);
+            }
+            11 => self.routes.quality = cycle(self.routes.quality, 3),
+            12..=15 => {
+                t.profile = 4;
+                let b = &mut t.eq[(index - 12) as usize];
+                *b = (*b + delta).clamp(-24, 24);
+            }
+            _ => return,
+        }
+        debug_assert!(t.valid());
+        self.send();
+    }
 }

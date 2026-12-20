@@ -1,11 +1,13 @@
 //! CPAL streams run only for an active, negotiated channel. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+mod processing;
 mod share;
 use super::{DEVICE, ResultWire};
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+pub(super) use processing::{RATES, Tuning};
 pub(super) use share::Share;
 use std::{
     collections::{HashMap, VecDeque},
@@ -194,28 +196,72 @@ where
     }
     .map_err(|_| DEVICE)
 }
+struct TrackAudio {
+    decoder: opus::Decoder,
+    samples: VecDeque<f32>,
+    eq: processing::Playback,
+}
 pub(super) struct Mixer {
+    tuning: Tuning,
+    capture: processing::Capture,
+    epoch: u64,
     encoder: opus::Encoder,
-    peers: HashMap<String, (opus::Decoder, VecDeque<f32>)>,
+    peers: HashMap<String, TrackAudio>,
 }
 impl Mixer {
     pub fn new() -> ResultWire<Self> {
         Ok(Self {
+            tuning: Tuning::default(),
+            capture: processing::Capture::new(Tuning::default(), false),
+            epoch: u64::MAX,
             encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| DEVICE)?,
             peers: HashMap::new(),
         })
     }
-    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8) {
+    pub fn configure(&mut self, r: &super::devices::Routes) -> ResultWire<()> {
+        if self.tuning != r.tuning || self.epoch != r.input_epoch {
+            self.tuning = r.tuning;
+            self.epoch = r.input_epoch;
+            self.encoder.reset_state().map_err(|_| DEVICE)?;
+            self.encoder
+                .set_bitrate(match RATES[self.tuning.opus as usize] {
+                    0 => opus::Bitrate::Auto,
+                    n => opus::Bitrate::Bits(n * 1000),
+                })
+                .map_err(|_| DEVICE)?;
+            self.capture = processing::Capture::new(self.tuning, r.ptt);
+            for t in self.peers.values_mut() {
+                t.eq = processing::Playback::new(self.tuning);
+            }
+        }
+        Ok(())
+    }
+    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8, screen: bool) {
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
             && let Ok(decoder) = opus::Decoder::new(48000, opus::Channels::Mono)
         {
-            self.peers.insert(mid.into(), (decoder, VecDeque::new()));
+            self.peers.insert(
+                mid.into(),
+                TrackAudio {
+                    decoder,
+                    samples: VecDeque::new(),
+                    eq: processing::Playback::new(self.tuning),
+                },
+            );
         }
-        if let Some((decoder, q)) = self.peers.get_mut(mid) {
+        if let Some(TrackAudio {
+            decoder,
+            samples: q,
+            eq,
+        }) = self.peers.get_mut(mid)
+        {
             let mut pcm = [0.; 5760];
             if let Ok(n) = decoder.decode_float(bytes, &mut pcm, false) {
+                if !screen {
+                    eq.process(&mut pcm[..n]);
+                }
                 let gain = f32::from(level) / 100.;
                 q.extend(pcm[..n].iter().map(|v| v * gain));
                 q.drain(..q.len().saturating_sub(N * 6));
@@ -227,17 +273,23 @@ impl Mixer {
     }
     pub fn play(&mut self, output: &Samples) {
         let mut sum = [0f32; N];
-        if self.peers.values().all(|(_, q)| q.is_empty()) {
-            return;
-        }
-        for (_, q) in self.peers.values_mut() {
+        let silent = self.peers.values().all(|t| t.samples.is_empty());
+        for TrackAudio { samples: q, .. } in self.peers.values_mut() {
             for (p, s) in sum.iter_mut().zip(q.drain(..N.min(q.len()))) {
                 *p += s;
             }
         }
+        let out = sum.map(|x| (x * self.tuning.output_volume as f32 / 100.).clamp(-1., 1.));
         let mut q = output.lock().unwrap();
-        if q.len() <= N * 4 {
-            q.extend(sum.map(|x| x.clamp(-1., 1.)));
+        let delay = 20 + (q.len() / 48) as i32;
+        let sent = !silent && q.len() <= N * 4;
+        if sent {
+            q.extend(out);
+        }
+        drop(q);
+        if self.tuning.echo_cancellation {
+            self.capture
+                .reference(if sent { &out } else { &[0.; N] }, delay);
         }
     }
     pub fn encode(&mut self, input: &Samples) -> Option<Vec<u8>> {
@@ -250,7 +302,10 @@ impl Mixer {
             *dst = q.pop_front()?;
         }
         drop(q);
-        self.encoder.encode_vec_float(&pcm, 1000).ok()
+        if !self.capture.process(&mut pcm) {
+            return None;
+        }
+        self.encoder.encode_vec_float(&pcm, 1275).ok()
     }
 }
 #[test]
@@ -259,7 +314,7 @@ fn silent_opus_round_trip_without_hardware() {
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
     let packet = mix.encode(&input).unwrap();
-    mix.decode("mic", &packet, 100);
+    mix.decode("mic", &packet, 100, false);
     let output = queue();
     mix.play(&output);
     let pcm = output.lock().unwrap();
@@ -282,7 +337,7 @@ fn bench_silent_voice() {
             let start = Instant::now();
             let packet = mix.encode(&input).unwrap();
             for mid in &mids {
-                mix.decode(mid, black_box(&packet), 100);
+                mix.decode(mid, black_box(&packet), 100, false);
             }
             mix.play(&output);
             let elapsed = start.elapsed().as_nanos();

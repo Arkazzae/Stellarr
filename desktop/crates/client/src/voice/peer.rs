@@ -213,6 +213,7 @@ pub(super) async fn run(
     link.signal("offer", offer).await?;
     let mut devices = audio::Devices::default();
     devices.route(&target.routes);
+    peer.mixer.configure(&target.routes)?;
     let mut scan: Option<tokio::task::JoinHandle<devices::Choices>> = None;
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -268,8 +269,16 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    peer.mixer
-                        .decode(&data.mid, packet, gain.get(user).copied().unwrap_or(100));
+                    peer.mixer.decode(
+                        &data.mid,
+                        packet,
+                        gain.get(user).copied().unwrap_or(100),
+                        peer.watching.as_ref().is_some_and(|t| {
+                            t.source == Source::Screen
+                                && &t.user == user
+                                && t.stream == peer.tracks[&*data.mid].1
+                        }),
+                    );
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
@@ -337,6 +346,7 @@ pub(super) async fn run(
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
                 devices.route(&current.routes);
+                peer.mixer.configure(&current.routes)?;
                 if requested!=current.routes.scan && scan.is_none(){
                     scan=Some(tokio::task::spawn_blocking(devices::Choices::scan));
                 }
@@ -610,7 +620,7 @@ mod tests {
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            peer.mixer.decode(&data.mid, &plain, 100);
+                            peer.mixer.decode(&data.mid, &plain, 100, false);
                             let out = Default::default();
                             peer.mixer.play(&out);
                             if peer.tracks[&*data.mid].1 == "screen" {
