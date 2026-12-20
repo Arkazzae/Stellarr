@@ -42,6 +42,7 @@ mod embeds;
 mod fixture;
 mod images;
 mod inline;
+pub use inline::mentions;
 mod roster;
 mod shell;
 mod social;

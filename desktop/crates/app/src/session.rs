@@ -15,6 +15,7 @@ struct Attempt {
 }
 
 pub struct Session {
+    notices: crate::notices::Notices,
     light: bool,
     login: Option<Login>,
     chat: Option<ChatScene>,
@@ -55,6 +56,7 @@ impl Session {
         Self {
             w,
             h,
+            notices: Default::default(),
             light: false,
             wake,
             login: (!demo).then(|| {
@@ -471,6 +473,53 @@ impl Session {
         }
     }
 
+    pub fn notifications(&mut self, window: &winit::window::Window, hidden: bool) {
+        if self.switching || self.signing_out {
+            self.notices = Default::default();
+            return;
+        }
+        let (Some(chat), Some(client)) = (&mut self.chat, &self.client) else {
+            return;
+        };
+        self.notices.hidden = hidden || window.is_minimized() == Some(true);
+        self.notices.away = self.notices.hidden || !window.has_focus();
+        if self.login.is_some() {
+            return;
+        }
+        self.notices.sync(chat, &self.wake);
+        let Some((call, id)) = self.notices.take_click(chat) else {
+            return;
+        };
+        let index = if call {
+            if chat.ringing_channel() != Some(&id) {
+                return;
+            }
+            None
+        } else {
+            let Some(i) = self.ids.iter().position(|c| c == &id) else {
+                return;
+            };
+            Some(i)
+        };
+        window.set_minimized(false);
+        window.focus_window();
+        window.request_redraw();
+        match chat.follow_alert(index) {
+            Some(Action::Select(i)) => {
+                self.live = false;
+                if !client.command(Command::Select(self.ids[i].clone())) {
+                    self.end(BUSY)
+                }
+            }
+            Some(Action::Social(op)) => {
+                if !client.command(Command::Social(op)) {
+                    chat.notice(BUSY)
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn mark_visible(&mut self) {
         if self.switching || !self.live {
             return;
@@ -503,6 +552,7 @@ impl Session {
 
     fn end(&mut self, reason: &str) {
         self.switching = false;
+        self.notices = Default::default();
         self.me.clear();
         self.members.clear();
         self.servers.clear();
@@ -524,6 +574,19 @@ impl Session {
             return false;
         };
         match update {
+            Update::Alerts(settings) => self.notices.settings = settings,
+            Update::Post(post) => {
+                if self.live
+                    && !self.switching
+                    && self.login.is_none()
+                    && let Some(chat) = &mut self.chat
+                    && let Some(me) = self.members.iter().find(|m| m.id == self.me)
+                    && let Some(index) = self.ids.iter().position(|id| id == &post.channel)
+                {
+                    let open = chat.alert_channel_open(index);
+                    self.notices.post(post, me, chat, open, &self.wake)
+                }
+            }
             Update::Ended(msg) => self.end(msg),
             Update::Browser(url) => {
                 if open::that_detached(url).is_err() {
@@ -587,6 +650,7 @@ impl Session {
                 servers,
                 me_id,
             } => {
+                self.notices = Default::default();
                 self.switching = false;
                 self.live = false;
                 let previous = self.chat.take().filter(|chat| {
@@ -863,6 +927,12 @@ impl Session {
                 }
             }
             Update::Status(status) => {
+                if status == "Reconnecting" {
+                    self.notices = Default::default();
+                    if let Some(chat) = &mut self.chat {
+                        chat.clear_ringing()
+                    }
+                }
                 self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
                     if !self.live {

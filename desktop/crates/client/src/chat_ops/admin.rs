@@ -125,8 +125,33 @@ pub struct Account {
     pub custom_status: String,
     pub bio: String,
     pub pronouns: String,
-    #[serde(deserialize_with = "preferences")]
-    pub preferences: BTreeMap<String, bool>,
+    pub preferences: Preferences,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct Preferences {
+    #[serde(flatten)]
+    pub alerts: crate::attention::Settings,
+    #[serde(flatten, deserialize_with = "preferences")]
+    flags: BTreeMap<String, bool>,
+}
+impl Preferences {
+    pub fn get(&self, key: &str) -> Option<&bool> {
+        let alerts = &self.alerts;
+        Some(match key {
+            "desktopNotifications" => &alerts.desktop_notifications,
+            "mentionPopups" => &alerts.mention_popups,
+            "messageSound" => &alerts.message_sound,
+            "mentionsOnly" => &alerts.mentions_only,
+            "callRingtone" => &alerts.call_ringtone,
+            _ => self.flags.get(key)?,
+        })
+    }
+}
+impl std::ops::Index<&str> for Preferences {
+    type Output = bool;
+    fn index(&self, key: &str) -> &bool {
+        self.get(key).unwrap()
+    }
 }
 fn preferences<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, bool>, D::Error> {
     Ok(BTreeMap::<String, Value>::deserialize(d)?

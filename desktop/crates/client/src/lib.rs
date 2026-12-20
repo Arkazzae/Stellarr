@@ -1,5 +1,6 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
+pub mod attention;
 mod auth;
 pub use auth::{Access, Enroll, Enrollment, Recovery};
 pub mod chat_ops;
@@ -105,6 +106,8 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Alerts(attention::Settings),
+    Post(attention::Post),
     Changed(live::Changes),
     Refreshed(Box<(live::Read, ResultWire<live::Page>)>),
     Typing(Typing),

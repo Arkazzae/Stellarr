@@ -4174,7 +4174,9 @@ name = "stellarr-desktop"
 version = "0.3.0"
 dependencies = [
  "arboard",
+ "async-channel",
  "bytemuck",
+ "futures-lite",
  "open",
  "pollster",
  "rfd",
@@ -4182,7 +4184,9 @@ dependencies = [
  "stellarr-demo",
  "stellarr-ui",
  "wgpu",
+ "windows 0.58.0",
  "winit",
+ "zbus",
 ]
 
 [[package]]

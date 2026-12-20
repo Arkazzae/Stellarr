@@ -298,6 +298,26 @@ impl Playback {
     }
 }
 impl Controller {
+    /// Short, non-musical tick through the selected output only. Dropping
+    /// Playback cancels the repeating alert, including during a silent gap.
+    pub fn alert(&self, ring: bool) -> ResultWire<Playback> {
+        self.local_audio(35, move |feed| {
+            let mut tick = [0.; N * 6];
+            for (i, s) in tick.iter_mut().enumerate() {
+                let t = i as f32 / 48000.;
+                *s = (t * 5100.).sin() * (t * 700.).min(1.) * (-44. * t).exp();
+            }
+            loop {
+                feed(&tick)?;
+                if !ring {
+                    return Ok(());
+                }
+                for _ in 0..69 {
+                    feed(&[0.; N])?
+                }
+            }
+        })
+    }
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
         self.local_audio(100, move |feed| decode(&clip.bytes, feed))
     }

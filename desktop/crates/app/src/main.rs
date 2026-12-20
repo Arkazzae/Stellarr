@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod gpu;
 mod input;
+mod notices;
 mod quads;
 mod session;
 use session::Session;
@@ -330,6 +331,9 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if self.mode == Mode::Interactive {
             if let Some(state) = &mut self.state {
+                state
+                    .scene
+                    .notifications(&state.window, state.hidden || !state.drawable);
                 state.sync_stage();
             }
             events.set_control_flow(ControlFlow::Wait);

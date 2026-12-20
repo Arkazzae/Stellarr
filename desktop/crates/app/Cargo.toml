@@ -18,3 +18,11 @@ rfd = "0.15"
 
 [features]
 windows-gui = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+async-channel = "2"
+futures-lite = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }

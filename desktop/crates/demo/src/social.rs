@@ -1561,6 +1561,60 @@ impl ChatScene {
     }
 }
 
+impl ChatScene {
+    /// An unknown voice room is not sufficient proof of an incoming DM.
+    pub fn ringing_channel(&self) -> Option<&str> {
+        let direct = self.voice.as_ref()?.direct();
+        self.social
+            .list
+            .conversations
+            .iter()
+            .find(|c| {
+                direct != Some(&c.id)
+                    && self
+                        .social
+                        .ringing
+                        .get(&c.id)
+                        .is_some_and(|(_, id)| id.as_ref() == Some(&c.peer.id))
+            })
+            .map(|c| c.id.as_str())
+    }
+    pub fn clear_ringing(&mut self) {
+        self.social.ringing.clear();
+    }
+    pub fn alert_channel_open(&self, index: usize) -> bool {
+        !self.social.open && self.active == index
+    }
+    pub fn follow_alert(&mut self, index: Option<usize>) -> Option<Action> {
+        // Don't discard a private draft, unlock prompt or in-flight operation.
+        if self.action.is_some()
+            || self.tools.is_open()
+            || self.appearance.open
+            || self.gallery_open()
+            || self.social.open
+                && (self.social.pending
+                    || self.social.security.is_some()
+                    || self.social.conversation.is_some())
+        {
+            return None;
+        }
+        if let Some(i) = index {
+            if self.live.is_none() || i >= self.rooms.len() {
+                return None;
+            }
+            self.social.open = false;
+            self.focus.focused = Some(Control::Channel(i));
+            self.activate(Control::Channel(i));
+        } else {
+            let channel = self.ringing_channel()?.to_owned();
+            self.open_social();
+            self.action = Some(Action::Social(Op::Read(channel, None)));
+        }
+        self.relayout();
+        self.take_action()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

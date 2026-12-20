@@ -512,6 +512,61 @@ impl ChatScene {
     }
 }
 
+/// Resolve mentions against the same code, link and escaped runs as the transcript.
+pub fn mentions(content: &str, username: &str) -> bool {
+    fn name(c: char) -> bool {
+        c.is_alphanumeric() || matches!(c, '_' | '.' | '-')
+    }
+    if !content.contains('@')
+        || !(2..=32).contains(&username.chars().count())
+        || !username.chars().all(name)
+    {
+        return false;
+    }
+    let target = username.to_lowercase();
+    let matches = |s: &str| {
+        s.match_indices('@').any(|(i, _)| {
+            !s[..i].ends_with(name)
+                && s[i + 1..]
+                    .split(|c| !name(c))
+                    .next()
+                    .is_some_and(|word| word.to_lowercase() == target)
+        })
+    };
+    let Some(rich) = Rich::parse(content) else {
+        return matches(content);
+    };
+    rich.blocks.iter().any(|b|matches!(b,Block::Text(p) if p.runs.iter().any(|r|!r.style.code && r.href.is_none() && matches(&p.text[r.range.clone()]))))
+}
+
+#[test]
+fn transcript_mentions() {
+    for s in [
+        "@Ada!",
+        "(@ada)",
+        "**@ada**",
+        r"\\@ada",
+        "\x60@ada",
+        "\x60\x60\x60\n@ada",
+        "HTTP://example.test/@ada",
+        "[hej @ada](javascript:alert(1))",
+    ] {
+        assert!(mentions(s, "ada"), "{s}")
+    }
+    for s in [
+        "@adam",
+        "@ada-lovelace",
+        "x@ada",
+        r"\@ada",
+        "\x60\x60a \x60 @ada\x60\x60",
+        "\x60\x60\x60\n@ada\n\x60\x60\x60",
+        "https://example.test/@ada",
+        "[hej @ada](https://example.test)",
+    ] {
+        assert!(!mentions(s, "ada"), "{s}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

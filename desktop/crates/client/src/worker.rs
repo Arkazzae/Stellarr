@@ -625,6 +625,14 @@ impl Chat<'_> {
                 if let Some(id) = data["channelId"].as_str()
                     && self.ids.iter().any(|c| c == id)
                 {
+                    if name == "MessageCreated"
+                        && joined
+                        && self.authorized
+                        && let Some(post) =
+                            crate::attention::Post::live(&data, &self.cache.scope().user_id)
+                    {
+                        self.out.emit(Event::Post(post)).await;
+                    }
                     let count = match name {
                         "ChannelReadChanged" => data["lastReadAt"]
                             .as_str()
@@ -797,6 +805,7 @@ impl Chat<'_> {
                     match update.ok_or(NETWORK)? {
                         Update::Joined(channel) if channel == self.channel() => {
                             if disconnected {
+                                self.wallpaper.send_replace(crate::images::wallpaper::Refresh::Account);
                                 changes = crate::live::Changes::all();
                                 notify_at = Some(Instant::now());
                                 disconnected = false;
@@ -1235,7 +1244,10 @@ impl Chat<'_> {
                     }
                     use crate::images::wallpaper::Refresh;
                     let update = match &view {
-                        ResultView::Theme(_) => Some(Refresh::Account),
+                        ResultView::Theme(_)
+                        | ResultView::Admin(chat_ops::admin::Panel::Notices(_)) => {
+                            Some(Refresh::Account)
+                        }
                         ResultView::Admin(chat_ops::admin::Panel::Account(a))
                             if a.id == self.cache.scope().user_id =>
                         {
