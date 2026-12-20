@@ -18,6 +18,7 @@ pub(super) struct Browser {
     serial: u64,
     picker: Option<picker::Picker>,
     sending: Option<usize>,
+    once: Option<String>,
     pending: Option<String>,
     visible: HashMap<String, Clip>,
 }
@@ -97,9 +98,10 @@ impl Browser {
             }
         }
         self.pending = None;
+        self.once = None;
     }
     pub(super) fn reset_media(&mut self) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.once.is_some() {
             self.cancel()
         }
         self.visible.clear();
@@ -130,6 +132,38 @@ impl ChatScene {
             && self.live.is_some()
             && !self.no_text()
             && !matches!(self.room().mode, Some(Mode::Delete(..) | Mode::Edit(..)))
+    }
+    pub(super) fn held_giphy(&self, url: &str) -> bool {
+        self.gifs.privacy() == Some(false)
+            && !self.social.open
+            && !self.gifs.hidden
+            && self
+                .gifs
+                .provider
+                .as_ref()
+                .and_then(|p| p.id(url))
+                .is_some()
+            && self
+                .room()
+                .messages
+                .iter()
+                .any(|r| r.body.contains(url) && !r.body.contains("||"))
+    }
+    pub(super) fn show_giphy_once(&mut self, url: String) {
+        if !self.held_giphy(&url) {
+            return;
+        }
+        let Some(id) = self.gifs.provider.as_ref().and_then(|p| p.id(&url)) else {
+            return;
+        };
+        self.gifs
+            .request(Request::ShowOnce(id.into(), self.images.reduce));
+        self.gifs.once = Some(url);
+        self.notice(tr!(
+            "Wczytywanie GIF-a…",
+            "Loading GIF…",
+            "GIF wird geladen…"
+        ))
     }
     pub(super) fn set_giphy(&mut self, on: bool) {
         if self.gifs.privacy() != Some(!on) {
@@ -186,6 +220,21 @@ impl ChatScene {
                 }
             }
             Update::Media(id, mut picture) if b.serial == id => {
+                if let Some(page) = b.once.take() {
+                    self.notice("");
+                    if self.held_giphy(&page) && !self.tools.is_open() {
+                        if let Some(pic) = picture {
+                            self.memory_gallery("GIPHY".into(), pic, Some(page));
+                        } else {
+                            self.notice(tr!(
+                                "GIF niedostępny",
+                                "GIF unavailable",
+                                "GIF nicht verfügbar"
+                            ))
+                        }
+                    }
+                    return;
+                }
                 if let Some(key) = b.pending.take() {
                     let used: usize = b.visible.values().map(Clip::size).sum();
                     if let Some(p) = &mut picture
@@ -266,6 +315,15 @@ impl ChatScene {
         }
     }
     pub(super) fn tick_gifs(&mut self, now: u64) {
+        if self.gifs.once.is_some()
+            && (self.social.open
+                || self.tools.is_open()
+                || self.appearance.open
+                || self.stage_panel())
+        {
+            self.gifs.close();
+            self.notice("");
+        }
         if self.gifs.hidden || !self.gifs.enabled {
             return;
         }
@@ -539,4 +597,49 @@ mod tests {
         c.fixture_gifs(vec![255; 280 * 168 * 4]);
         measure(&mut c, &mut s);
     }
+}
+
+#[test]
+fn one_off_consent_stays_in_its_channel() {
+    let mut c = ChatScene::connected(
+        320,
+        700,
+        "Room".into(),
+        "Me".into(),
+        vec!["one".into(), "two".into()],
+    );
+    let page = "https://giphy.com/gifs/test-Xy1";
+    let m = std::sync::Arc::new(stellarr_client::Message::default());
+    c.snapshot(
+        0,
+        [Message {
+            raw: Some(&m),
+            id: "1",
+            name: "Name",
+            created_at: "2026-12-19 18:02",
+            content: page,
+            edited: false,
+            own: false,
+            author_id: "u",
+            reply: None,
+            likes: 0,
+            liked: false,
+        }],
+        false,
+    );
+    c.gifs.provider = Some(Provider {
+        name: "GIPHY".into(),
+        template: None,
+        credit: "GIPHY".into(),
+        attribution: None,
+    });
+    c.tick_gifs(0);
+    assert!(!c.gif_offered() && c.gifs.pending.is_none());
+    assert!(!c.held_giphy("https://giphy.com/gifs/else"));
+    assert!(c.held_giphy(page));
+    c.show_giphy_once(page.into());
+    assert!(!c.gif_offered() && c.gifs.once.is_some());
+    c.focus.focused = Some(Control::Channel(1));
+    c.activate_live();
+    assert!(c.gifs.once.is_none() && !c.held_giphy(page));
 }

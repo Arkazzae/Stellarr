@@ -308,7 +308,7 @@ impl ChatScene {
                 .room()
                 .messages
                 .iter()
-                .any(|r| r.cards().iter().any(|c| c.gif.is_some() && c.url == *page))
+                .any(|r| r.body.contains(page) && !r.body.contains("||"))
             {
                 self.images.gallery = None;
             }

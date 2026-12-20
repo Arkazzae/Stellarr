@@ -71,6 +71,7 @@ fn reaction(emoji: &str) -> &str {
 #[derive(Clone)]
 enum Pick {
     Giphy(bool),
+    ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
     FormatTray,
     MessageAction(String, fn(usize) -> Control),
@@ -284,6 +285,17 @@ impl ChatScene {
     pub(super) fn confirm_link(&mut self, url: String) {
         let mut rows = vec![("Anuluj".into(), Pick::Close)];
         admin::bots::info(&mut rows, &url, self.geometry.w);
+        if self.held_giphy(&url) {
+            rows.push((
+                tr!(
+                    "Wczytaj raz z GIPHY",
+                    "Load once from GIPHY",
+                    "Einmal von GIPHY laden"
+                )
+                .into(),
+                Pick::ShowGif(url.clone()),
+            ));
+        }
         rows.push(("Kopiuj adres".into(), Pick::Copy(url.clone())));
         rows.push(("Otwórz w przeglądarce".into(), Pick::OpenWeb(url)));
         self.tools.show("Link zewnętrzny", "", rows);
@@ -623,6 +635,11 @@ impl ChatScene {
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::ShowGif(url) => {
+                self.tools = Tools::default();
+                self.show_giphy_once(url);
+                return;
+            }
             Pick::Giphy(on) => {
                 self.tools = Tools::default();
                 self.set_giphy(on);

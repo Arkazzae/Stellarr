@@ -49,6 +49,8 @@ pub enum Request {
     Search(String, Locale, u32),
     Preview(Item, bool),
     Full(String, bool),
+    /// The member explicitly chose to load this one GIF in the link dialog.
+    ShowOnce(String, bool),
 }
 impl Handle {
     pub fn send(&self, id: u64, req: Request) {
@@ -389,7 +391,7 @@ impl Catalog {
             Request::Preview(i, reduce) => {
                 Update::Media(n, self.picture(api, &i, true, reduce).await)
             }
-            Request::Full(id, reduce) => Update::Media(
+            Request::Full(id, reduce) | Request::ShowOnce(id, reduce) => Update::Media(
                 n,
                 match self.full(api, &id).await {
                     Some(i) => self.picture(api, &i, false, reduce).await,
@@ -428,7 +430,7 @@ pub(crate) async fn serve(api: Api, out: &Output) {
                 rx.mark_changed();
             },
             update=async{
-                if cat.external.is_some() && !matches!(r, Request::Privacy(_)) && !allowed(&api).await {
+                if cat.external.is_some() && !matches!(r, Request::Privacy(_)|Request::ShowOnce(..)) && !allowed(&api).await {
                     return Update::Privacy(Some(false))
                 }
                 cat.execute(&api,id,r).await
@@ -437,10 +439,36 @@ pub(crate) async fn serve(api: Api, out: &Output) {
     }
 }
 
+/// The same inline mark as web's GifBrowser. It needs no request.
+pub fn mark() -> &'static [u8] {
+    static PIXELS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        image::load_from_memory(include_bytes!("images/giphy.png"))
+            .expect("bundled GIPHY mark")
+            .into_rgba8()
+            .into_raw()
+    });
+    &PIXELS
+}
+
+#[cfg(feature = "fixtures")]
+pub fn offline_ready() -> Update {
+    Update::Ready(fixture().0, Handle(watch::channel(None).0), true)
+}
+
 #[cfg(feature = "fixtures")]
 pub fn fixture() -> (Provider, Page) {
-    let c=Catalog::parse(&serde_json::json!({"provider":"custom","custom":{"name":"Orbit","link":"https://orbit.example/g/{id}","attribution":{"text":"Orbit GIFs"}}})).unwrap();
-    let items=(0..24).map(|id|c.item(&serde_json::json!({"id":format!("star-{id}"),"width":280,"height":168,"hasStill":true})).unwrap()).collect();
+    let c=Catalog::parse(&serde_json::json!({
+        "provider":"custom",
+        "custom":{"name":"Orbit","link":"https://orbit.example/g/{id}","attribution":{"text":"Orbit GIFs"}}
+    })).unwrap();
+    let items = (0..24)
+        .map(|id| {
+            c.item(&serde_json::json!({
+                "id":format!("star-{id}"),"width":280,"height":168,"hasStill":true
+            }))
+            .unwrap()
+        })
+        .collect();
     (c.provider, Page { items, next: None })
 }
 
@@ -557,19 +585,55 @@ mod tests {
                 .write_to(&mut png, image::ImageFormat::Png)
                 .unwrap();
             let item = json!({"id":"cat_1-A","width":20,"height":18,"hasStill":true});
-            for(path,data) in [
- ("/api/config/gifs",json!({"provider":"custom","custom":{"name":"Local","link":"https://local.example/page?gif={id}&a=b"}}).to_string().into_bytes()),
- ("/api/gifs/search?offset=24&limit=24&locale=de&q=gr%C3%BCn+%26",json!({"items":[item,{"id":"../x"}],"offset":24,"total":50}).to_string().into_bytes()),
- ("/api/gifs/cat_1-A/still",png.get_ref().clone()),("/api/gifs/cat_1-A",item.to_string().into_bytes()),("/api/gifs/cat_1-A/full",png.into_inner()),("/api/me/settings",br#"{"privacy":{"giphy":false}}"#.to_vec())]{
- let mut s=listener.accept().unwrap().0;
- let mut req=vec![];
- while !req.ends_with(b"\r\n\r\n"){let mut b=[0];s.read_exact(&mut b).unwrap();req.push(b[0])}
- let req=String::from_utf8(req).unwrap();
- assert!(req.starts_with(&format!("GET {path} HTTP/1.1\r\n")),"{req}");
- assert!(req.contains("cookie: sid=loop"));
- write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",data.len()).unwrap();
- s.write_all(&data).unwrap();
- }
+            let config = json!({
+                "provider":"custom",
+                "custom":{"name":"Local","link":"https://local.example/page?gif={id}&a=b"}
+            });
+            let page = json!({"items":[item,{"id":"../x"}],"offset":24,"total":50});
+            let privacy = br#"{"privacy":{"giphy":false,"future":1}}"#;
+            let search = "/api/gifs/search?offset=24&limit=24&locale=de&q=gr%C3%BCn+%26";
+            let script = [
+                ("/api/config/gifs", config.to_string().into_bytes()),
+                (search, page.to_string().into_bytes()),
+                ("/api/gifs/cat_1-A/still", png.get_ref().clone()),
+                ("/api/gifs/cat_1-A", item.to_string().into_bytes()),
+                ("/api/gifs/cat_1-A/full", png.into_inner()),
+                ("/api/me/settings", privacy.to_vec()),
+                ("/api/me/settings", privacy.to_vec()),
+                ("/api/me/settings/privacy", vec![]),
+            ];
+            for (path, data) in script {
+                let mut s = listener.accept().unwrap().0;
+                let mut req = vec![];
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut b = [0];
+                    s.read_exact(&mut b).unwrap();
+                    req.push(b[0])
+                }
+                let req = String::from_utf8(req).unwrap();
+                assert!(req.contains("cookie: sid=loop"));
+                if path.ends_with("/privacy") {
+                    assert!(req.starts_with("PUT /api/me/settings/privacy HTTP/1.1"));
+                    let mut body = [0; br#"{"future":1,"giphy":true}"#.len()];
+                    s.read_exact(&mut body).unwrap();
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&body).unwrap(),
+                        json!({"future":1,"giphy":true})
+                    );
+                } else {
+                    assert!(
+                        req.starts_with(&format!("GET {path} HTTP/1.1\r\n")),
+                        "{req}"
+                    );
+                }
+                write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    data.len()
+                )
+                .unwrap();
+                s.write_all(&data).unwrap();
+            }
         });
         let c = Catalog::parse(&json(local(&api, "/api/config/gifs")).await.unwrap()).unwrap();
         let p = c.search(&api, " grün & ", Locale::De, 24).await.unwrap();
@@ -587,10 +651,12 @@ mod tests {
             Update::Media(3, Some(_))
         ));
         assert!(!allowed(&api).await);
+        assert_eq!(save_privacy(&api, true).await, Some(true));
         thread.join().unwrap()
     }
     #[test]
     fn giphy_only_uses_allowed_origins() {
+        assert_eq!(mark().len(), 200 * 42 * 4);
         let c = Catalog::parse(&json!({"provider":"giphy","giphy":{"apiKey":"test"}})).unwrap();
         for bad in [
             "https://giphy.com.example/gifs/ok",
@@ -600,6 +666,17 @@ mod tests {
             "https://giphy.com/gifs/a?x=1 hello",
         ] {
             assert_eq!(c.provider.id(bad), None)
+        }
+        let external = c
+            .external
+            .as_ref()
+            .unwrap()
+            .0
+            .get("https://api.giphy.com/v1/gifs/trending")
+            .build()
+            .unwrap();
+        for header in ["cookie", "referer", "authorization", "x-stellarr-server"] {
+            assert!(!external.headers().contains_key(header))
         }
         let mut v = json!({"id":"Xy1","url":"https://giphy.com/gifs/happy-Xy1","images":{"fixed_width":{"url":"https://media3.giphy.com/i.gif"},"downsized":{"url":"https://media.giphy.com/o.gif"}}});
         assert_eq!(c.item(&v).unwrap().page, "https://giphy.com/gifs/happy-Xy1");

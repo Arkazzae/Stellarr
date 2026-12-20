@@ -550,6 +550,19 @@ impl ChatScene {
             )
         }
         s.fill(Rect::new(panel.x, g.credit.y, panel.width, 1), LINE);
+        if provider.template.is_none() {
+            let r = Rect::new(
+                panel.x + panel.width as i32 - 112,
+                g.credit.y + (g.credit.height as i32 - 21) / 2,
+                100,
+                21,
+            );
+            s.bitmap(r, 200, 42, stellarr_client::gifs::mark(), false);
+            if active(Target::Credit) {
+                s.border(g.credit, 6, 1, LILAC)
+            }
+            return;
+        }
         let credit = &provider.credit;
         let x = (panel.x + panel.width as i32 - 12 - width(credit, 12) as i32).max(panel.x + 10);
         s.with_clip(g.credit, |s| {
