@@ -493,7 +493,7 @@ fn palette_matches_recorded_primitives_without_recolouring_literals() {
     draw(&mut gpu);
     assert_eq!(gpu.commands().len(), 5);
     for (pixel, command) in cpu.pixels().as_chunks::<4>().0.iter().zip(gpu.commands()) {
-        assert_eq!(pixel, command.color.bytes())
+        assert_eq!(*pixel, command.color.bytes())
     }
     assert_eq!(&cpu.pixels()[12..], &[10, 20, 30, 255, 10, 20, 30, 255]);
 }
