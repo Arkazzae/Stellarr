@@ -95,6 +95,60 @@ fn resolve(value: &str, zone: &TimeZone) -> Result<String> {
     Ok(time.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
+/// Local calendar label for the channel transcript. Re-evaluate the relative
+/// day on paint so leaving a channel open overnight keeps labels current.
+pub fn day_heading(iso: &str) -> Option<String> {
+    let date = iso.parse().ok()?;
+    let today = Timestamp::now().to_zoned(system().clone()).date();
+    Some(heading(date, today))
+}
+fn heading(date: jiff::civil::Date, today: jiff::civil::Date) -> String {
+    if date == today {
+        return "Dziś".into();
+    }
+    if today.yesterday().ok() == Some(date) {
+        return "Wczoraj".into();
+    }
+    let days = [
+        "poniedziałek",
+        "wtorek",
+        "środa",
+        "czwartek",
+        "piątek",
+        "sobota",
+        "niedziela",
+    ];
+    let months = [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ];
+    format!(
+        "{}, {} {}",
+        days[date.weekday().to_monday_zero_offset() as usize],
+        date.day(),
+        months[date.month() as usize - 1]
+    )
+}
+
+#[test]
+fn relative_days_follow_calendar_boundaries() {
+    use jiff::civil::date;
+    let today = date(2026, 1, 1);
+    assert_eq!(heading(today, today), "Dziś");
+    assert_eq!(heading(date(2025, 12, 31), today), "Wczoraj");
+    assert_eq!(heading(date(2025, 12, 30), today), "wtorek, 30 grudnia");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,6 +16,8 @@ pub struct Message<'a> {
     pub liked: bool,
 }
 pub(super) struct Meta {
+    pub day_start: bool,
+    pub stamp: String,
     pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
     pub id: String,
     pub name: String,
@@ -58,12 +60,12 @@ impl Row {
 }
 impl From<Message<'_>> for Row {
     fn from(m: Message<'_>) -> Self {
-        let time = match (m.created_at.get(..10), m.created_at.get(11..16)) {
-            (Some(day), Some(clock)) => format!("{day}  {clock}"),
-            _ => m.created_at.into(),
-        };
+        let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
+        let stamp = polish_stamp(&time).unwrap_or_else(|| time.clone());
         Self {
             remote: Some(Box::new(Meta {
+                day_start: false,
+                stamp,
                 raw: m.raw.cloned(),
                 id: m.id.into(),
                 name: m.name.into(),
@@ -365,9 +367,9 @@ impl ChatScene {
                     (row, h)
                 };
                 let mut row = row;
-                let was = row.grouped;
+                let was = row.head();
                 row.group(room.messages.last());
-                heights.push(if was != row.grouped {
+                heights.push(if was != row.head() {
                     row.height(column, style)
                 } else {
                     height
@@ -436,4 +438,57 @@ impl ChatScene {
             _ => {}
         }
     }
+}
+
+fn polish_stamp(local: &str) -> Option<String> {
+    let months = [
+        "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
+    ];
+    let year = local.get(..4)?.parse::<i32>().ok()?;
+    let month = local.get(5..7)?.parse::<usize>().ok()?;
+    let month = months.get(month.checked_sub(1)?)?;
+    let day = local.get(8..10)?.parse::<u8>().ok()?;
+    let time = local.get(11..16)?;
+    Some(format!("{day} {month} {year}, {time}"))
+}
+
+#[test]
+fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
+    let mut scene =
+        ChatScene::connected(1280, 800, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
+    let row = Message {
+        raw: None,
+        id: "b",
+        name: "Ada",
+        author_id: "ada",
+        created_at: "2026-01-03 14:01",
+        content: "Cześć",
+        reply: None,
+        likes: 0,
+        liked: false,
+        own: false,
+        edited: false,
+    };
+    scene.snapshot(0, [row], false);
+    let height = scene.room().timeline.height(0);
+    let previous = Message {
+        id: "a",
+        created_at: "2026-01-03 13:15",
+        ..row
+    };
+    let tomorrow = Message {
+        id: "c",
+        created_at: "2026-01-04 10:00",
+        ..row
+    };
+    scene.snapshot(0, [previous, row, tomorrow], false);
+    let room = scene.room();
+    assert_eq!(room.timeline.height(1) + 40, height);
+    assert_eq!(room.timeline.height(2), height);
+    assert_eq!(
+        room.messages[1].remote.as_ref().unwrap().stamp,
+        "3 sty 2026, 14:01"
+    );
+    scene.snapshot(0, [row], false);
+    assert_eq!(scene.room().timeline.height(0), height);
 }

@@ -117,13 +117,37 @@ impl ChatScene {
                 }
                 let msg = &room.messages[i];
                 let active = hovered == Some(i);
+                let inset = msg.day_inset();
+                if inset > 0
+                    && let Some(day) = msg
+                        .time
+                        .get(..10)
+                        .and_then(stellarr_client::chat_ops::agenda::clock::day_heading)
+                {
+                    let center = v.x + v.width as i32 / 2;
+                    let len = width(&day, 12) as i32;
+                    let x1 = center - len / 2;
+                    let x2 = x1 + len;
+                    let right = g.end() - g.padding();
+                    s.fill(
+                        Rect::new(left, y + 19, (x1 - left - 12).max(0) as u32, 1),
+                        LINE,
+                    );
+                    s.fill(
+                        Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
+                        LINE,
+                    );
+                    label(s, x1.max(left), y + 11, right, &day, 12, DIM);
+                }
+                let row_top = y + inset as i32;
+                let h = h.saturating_sub(inset);
                 if self.shell.found == Some(i) {
-                    s.fill(Rect::new(v.x, y, v.width, h), SOFT)
+                    s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
                 } else if active {
                     s.rounded(
                         Rect::new(
                             x - 8,
-                            y,
+                            row_top,
                             v.width.saturating_sub(52 + 2 * g.padding() as u32 - 16),
                             h,
                         ),
@@ -131,7 +155,7 @@ impl ChatScene {
                         OVER,
                     )
                 }
-                let mut top = y + 9;
+                let mut top = row_top + 9;
                 if let Some(reply) = &msg.reply {
                     icon(s, "reply", left + 20, top, 16, DIM);
                     label(s, x, top, g.end() - 20, reply, 13, DIM);
@@ -143,7 +167,11 @@ impl ChatScene {
                         .as_ref()
                         .map_or_else(|| msg.name(), |m| m.author_id.as_str());
                     avatar(self, s, left, top + 2, 40, user_id, None);
-                    let span = g.column().saturating_sub(width(&msg.time, 12) + 8);
+                    let stamp = msg
+                        .remote
+                        .as_ref()
+                        .map_or(msg.time.as_str(), |m| m.stamp.as_str());
+                    let span = g.column().saturating_sub(width(stamp, 12) + 8);
                     let end = x + width(msg.name(), 16).min(span) as i32;
                     label(
                         s,
@@ -158,7 +186,7 @@ impl ChatScene {
                             identity(user_id).1
                         },
                     );
-                    draw(s, end + 8, top + 4, &msg.time, 12, DIM);
+                    draw(s, end + 8, top + 4, stamp, 12, DIM);
                 } else if active {
                     label(
                         s,
@@ -179,7 +207,7 @@ impl ChatScene {
                     s,
                     i,
                     x,
-                    y + h as i32 - style.pad as i32 - msg.extra_height(g.column()) as i32,
+                    row_top + h as i32 - style.pad as i32 - msg.extra_height(g.column()) as i32,
                 );
                 if msg.likes > 0 {
                     let r = self.reaction(i);

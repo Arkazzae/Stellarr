@@ -195,8 +195,13 @@ impl ChatScene {
         let left = self.geometry.viewport.x + self.geometry.padding();
         let top = self.row_y(i);
         if !row.grouped
-            && Rect::new(left, top + 11 + 22 * i32::from(row.reply.is_some()), 40, 40)
-                .contains(x, y)
+            && Rect::new(
+                left,
+                top + row.day_inset() as i32 + 11 + 22 * i32::from(row.reply.is_some()),
+                40,
+                40,
+            )
+            .contains(x, y)
             && let Some(url) = self.images.avatars.get(&meta.author_id).cloned()
         {
             self.gallery(vec![(url.clone(), meta.name.clone())], &url);

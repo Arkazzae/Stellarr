@@ -86,6 +86,12 @@ impl Room {
 }
 impl Row {
     pub fn group(&mut self, prev: Option<&Row>) {
+        if let Some(meta) = &mut self.remote {
+            meta.day_start = self
+                .time
+                .get(..10)
+                .is_some_and(|day| prev.and_then(|row| row.time.get(..10)) != Some(day));
+        }
         self.grouped = prev.is_some_and(|p| {
             let same = match (&p.remote, &self.remote) {
                 (Some(a), Some(b)) => a.author_id == b.author_id,
@@ -330,13 +336,13 @@ impl ChatScene {
         if !self.geometry.viewport.contains(x, y) || self.overlay() || self.shell.drawer {
             return None;
         }
-        self.room()
-            .timeline
-            .visible()
-            .find(|&i| y >= self.row_y(i) && y < self.row_y(i + 1))
+        self.room().timeline.visible().find(|&i| {
+            y >= self.row_y(i) + self.room().messages[i].day_inset() as i32 && y < self.row_y(i + 1)
+        })
     }
     pub(super) fn tools(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> {
-        let y = self.row_y(i).max(self.geometry.viewport.y);
+        let y = (self.row_y(i) + self.room().messages[i].day_inset() as i32)
+            .max(self.geometry.viewport.y);
         let right = self.geometry.end() - 16;
         let own = self.room().messages[i].own();
         let n = if own { 5 } else { 3 };

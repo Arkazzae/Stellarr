@@ -69,14 +69,22 @@ struct Row {
 }
 
 impl Row {
-    fn head(&self) -> u32 {
-        if self.grouped {
-            16
-        } else if self.reply.is_some() {
-            54
+    fn day_inset(&self) -> u32 {
+        if self.remote.as_ref().is_some_and(|meta| meta.day_start) {
+            40
         } else {
-            32
+            0
         }
+    }
+    fn head(&self) -> u32 {
+        self.day_inset()
+            + if self.grouped {
+                16
+            } else if self.reply.is_some() {
+                54
+            } else {
+                32
+            }
     }
     fn name(&self) -> &str {
         self.remote
