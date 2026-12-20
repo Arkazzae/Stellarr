@@ -172,20 +172,21 @@ impl ChatScene {
                         .as_ref()
                         .map_or(msg.time.as_str(), |m| m.stamp.as_str());
                     let span = g.column().saturating_sub(width(stamp, 12) + 8);
-                    let end = x + width(msg.name(), 16).min(span) as i32;
-                    label(
-                        s,
-                        x,
-                        top,
-                        end,
-                        msg.name(),
-                        16,
-                        if self.appearance.light() {
-                            LILAC
-                        } else {
-                            identity(user_id).1
-                        },
-                    );
+                    let span = stellarr_ui::text::author_width(msg.name()).min(span);
+                    let end = x + span as i32;
+                    s.with_clip(Rect::new(x, top, span, 23), |s| {
+                        stellarr_ui::text::draw_author(
+                            s,
+                            x,
+                            top,
+                            msg.name(),
+                            if self.appearance.light() {
+                                LILAC
+                            } else {
+                                identity(user_id).1
+                            },
+                        )
+                    });
                     draw(s, end + 8, top + 4, stamp, 12, DIM);
                 } else if active {
                     label(

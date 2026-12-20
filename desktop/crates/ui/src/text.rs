@@ -9,6 +9,15 @@ use unicode_segmentation::UnicodeSegmentation;
 #[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
+const SEMIBOLD: &[u8] = include_bytes!("text/15-semibold.bin");
+/// The channel author uses Outfit 600 at the same size as regular chat.
+pub fn author_width(value: &str) -> u32 {
+    measured(value, 15, SEMIBOLD)
+}
+pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
+    draw_with_atlas(surface, x, y, value, 15, color, SEMIBOLD)
+}
+
 const fn atlas(size: u32) -> &'static [u8] {
     match size {
         13 => include_bytes!("text/13.bin"),
@@ -101,7 +110,9 @@ fn measure(atlas: &[u8], size: u32, unit: &str) -> u64 {
 /// Rounded advance in pixels, saturated at u32::MAX. Sizes are 12, 13, 14, 15, 16, 18, 19, 20, 25
 /// and 28 pixels. Other sizes select 14.
 pub fn width(value: &str, size: u32) -> u32 {
-    let atlas = atlas(size);
+    measured(value, size, atlas(size))
+}
+fn measured(value: &str, size: u32, atlas: &[u8]) -> u32 {
     let mut pen = 32_u64;
     if value.chars().all(bundled) {
         for c in value.chars() {
@@ -251,7 +262,17 @@ fn wrap_inner(
 /// Draws at the top left of a line box four pixels taller than the selected
 /// font size. Uses the same size fallback as [width].
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
-    let atlas = atlas(size);
+    draw_with_atlas(surface, x, y, value, size, color, atlas(size))
+}
+fn draw_with_atlas(
+    surface: &mut Surface,
+    x: i32,
+    y: i32,
+    value: &str,
+    size: u32,
+    color: Color,
+    atlas: &'static [u8],
+) {
     let color = surface.resolve(color);
     let mut pen = 32_u64;
     let draw_glyph = |surface: &mut Surface, pen: u64, ch| {
@@ -365,8 +386,11 @@ mod tests {
     #[test]
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
-        for size in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28] {
-            let data = atlas(size);
+        for (size, data) in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
+            .into_iter()
+            .map(|size| (size, atlas(size)))
+            .chain([(15, SEMIBOLD)])
+        {
             let mut next = CHARACTERS.chars().count() * 8;
             for ch in CHARACTERS.chars() {
                 let g = glyph(data, ch);

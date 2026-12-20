@@ -13,7 +13,7 @@ const fonts = await Promise.all(["latin", "latin-ext"].map((subset) =>
 const ascii = Array.from({length: 95}, (_, i) => String.fromCharCode(i + 32)).join("");
 const chars = ascii + "ĄĆĘŁŃÓŚŹŻąćęłńóśźżäöüÄÖÜß·…–—„”’“‘•";
 
-async function rasterize(fonts, chars, size) {
+async function rasterize(fonts, chars, size, weight) {
   for (const [i, data] of fonts.entries()) {
     const face = new FontFace("Atlas" + i, `url(data:font/woff2;base64,${data})`, {weight: "100 900"});
     document.fonts.add(await face.load());
@@ -25,7 +25,7 @@ async function rasterize(fonts, chars, size) {
   canvas.width = canvas.height = side * scale;
   const ctx = canvas.getContext("2d", {willReadFrequently: true});
   ctx.scale(scale, scale);
-  ctx.font = `${size >= 16 ? 600 : 450} ${size}px Atlas0, Atlas1`;
+  ctx.font = `${weight} ${size}px Atlas0, Atlas1`;
   return Array.from(chars, (char) => {
     ctx.clearRect(0, 0, side, side);
     ctx.fillText(char, origin, origin + 4 + size * 0.77);
@@ -63,8 +63,11 @@ async function rasterize(fonts, chars, size) {
 const browser = await launch();
 try {
   const page = await browser.newPage();
-  for (const size of [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]) {
-    const glyphs = await page.call(rasterize, fonts, chars, size);
+  // Transcript authors and messages share a 15px line box in the web client.
+  for (const name of [12, 13, 14, 15, "15-semibold", 16, 18, 19, 20, 25, 28]) {
+    const size = parseInt(name, 10);
+    const weight = name === "15-semibold" || size >= 16 ? 600 : size === 15 ? 400 : 450;
+    const glyphs = await page.call(rasterize, fonts, chars, size, weight);
     const records = Buffer.alloc(glyphs.length * 8);
     const masks = [];
     glyphs.forEach(({advance, bounds, mask}, i) => {
@@ -73,7 +76,7 @@ try {
       records.set(bounds, i * 8 + 4);
       masks.push(...mask);
     });
-    await writeFile(new URL(`${size}.bin`, target), Buffer.concat([records, Buffer.from(masks)]));
+    await writeFile(new URL(`${name}.bin`, target), Buffer.concat([records, Buffer.from(masks)]));
   }
   await writeFile(new URL("characters.txt", target), chars);
   await writeFile(new URL("OFL.txt", target), await readFile(new URL("OFL.txt", source)));
