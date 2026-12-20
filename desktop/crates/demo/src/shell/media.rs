@@ -1,4 +1,5 @@
 use super::*;
+mod settings;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
 
@@ -31,6 +32,7 @@ const PARAMS: [&str; 17] = [
 ];
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
+        let wide = self.wide_audio();
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
         v.save_notice = "";
@@ -55,11 +57,24 @@ impl ChatScene {
                     20 => v.cycle_device(DeviceKind::Speaker),
                     21 => v.cycle_device(DeviceKind::Camera),
                     22 => v.test_device(up),
+                    30..=32 => self.shell.sound_page = Some(6 + i - 30),
+                    40..=55 => {
+                        if let Some((x, _)) = self.pointer
+                            && let Some(p) = wide.and_then(|w| w.position(i - 40, x))
+                        {
+                            v.set_position(i - 40, p);
+                        }
+                    }
                     _ => {
                         v.tune(i, up);
                         self.shell.media_focus = Some(c);
                     }
                 }
+                return;
+            }
+            Media if self.shell.sound_page.is_some_and(|p| p >= 6) => {
+                self.shell.sound_page = None;
+                self.shell.media_open = false;
                 return;
             }
             Media if self.shell.sound_page.take().is_some() && v.connected => return,
@@ -158,6 +173,9 @@ impl ChatScene {
         let Some(v) = self.voice.as_ref() else {
             return vec![];
         };
+        if let Some(panel) = self.wide_audio() {
+            return panel.buttons(v.current.is_some());
+        }
         let r = self.media_rect();
         let bottom = r.y + r.height as i32 - 12;
         let w = r.width.saturating_sub(32) / 2;
@@ -174,7 +192,7 @@ impl ChatScene {
                 name,
             ))
         };
-        if let Some(page) = self.shell.sound_page {
+        if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
             add(Media, "Wróć", 0, false);
             add(AudioPage, "Następna  ›", 0, true);
             if page == 5 {
@@ -324,10 +342,14 @@ impl ChatScene {
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
             Color::rgba(0, 0, 0, 165),
         );
+        if let Some(panel) = self.wide_audio() {
+            panel.paint(self, s);
+            return;
+        }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         let title = if let Some(p) = self.shell.sound_page {
-            PAGES[p as usize]
+            PAGES[(p % 6) as usize]
         } else if self.shell.devices_open {
             "Urządzenia"
         } else if self.shell.share_warning {
@@ -349,7 +371,7 @@ impl ChatScene {
         } else {
             label(s, x, r.y + 12, end, title, 18, INK);
         }
-        if let Some(page) = self.shell.sound_page {
+        if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
             label(
                 s,
                 end - 43,
@@ -611,6 +633,35 @@ mod tests {
         assert!(!scene.shell.media_open && v.muted && v.current.is_none());
     }
     #[test]
+    fn voice_account_tabs_and_slider_do_not_join_or_test_devices() {
+        let mut scene = call(1100, 680);
+        scene.leave_voice();
+        scene.setting_request(4);
+        assert!(scene.wide_audio().is_some());
+        enter(&mut scene, Tune(31, true));
+        let (_, track, _) = scene
+            .media_buttons()
+            .into_iter()
+            .find(|b| b.0 == Tune(41, true))
+            .unwrap();
+        for event in [
+            Event::Move(track.x + (track.width as i32 + 1) / 2, track.y + 2),
+            Event::Down,
+            Event::Up,
+        ] {
+            scene.event(event, 0);
+        }
+        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "50%");
+        enter(&mut scene, Tune(1, false));
+        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "45%");
+        enter(&mut scene, Tune(32, true));
+        enter(&mut scene, Tune(11, true));
+        assert_eq!(scene.voice.as_ref().unwrap().parameter(11), "720p/15");
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.shell.media_open);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+    }
+    #[test]
     fn voice_talk_releases_on_blur() {
         let mut scene = call(320, 300);
         scene.voice.as_mut().unwrap().toggle_talk_mode();
@@ -710,7 +761,15 @@ mod tests {
                 ("warning", Share),
                 ("sharing", ConfirmShare),
                 ("status", Media),
+                ("stopped", StopVideo),
+                ("wide-mic", Tune(30, true)),
+                ("wide-playback", Tune(31, true)),
+                ("wide-video", Tune(32, true)),
             ] {
+                if name == "wide-mic" {
+                    scene.leave_voice();
+                    scene.setting_request(4);
+                }
                 scene.media_action(action);
                 let mut surface = Surface::new(w, h);
                 scene.draw(&mut surface);

@@ -69,6 +69,8 @@ impl Controller {
             return name;
         }
         match &self.choices {
+            None if self.tx.is_closed() => "Domyślne",
+            None if self.scan.is_none() && !self.connected => "Brak urządzeń",
             None => "Wyszukiwanie…",
             Some(choices) if choices.0[kind as usize].is_empty() => "Brak urządzeń",
             _ => "Domyślne",
@@ -158,7 +160,12 @@ impl Controller {
             ][self.routes.quality as usize]
                 .into(),
             16 => [
-                "540p/12", "720p/15", "360p/8", "720p/15", "1080p/30", "1440p/30",
+                "540p/12",
+                "720p/15",
+                "360p/8",
+                "720p/15 Eco",
+                "1080p/30",
+                "1440p/30",
             ][self.routes.screen_quality as usize]
                 .into(),
             12..=15 => format!("{:+.1} dB", t.eq[(index - 12) as usize] as f32 / 2.),
@@ -201,6 +208,39 @@ impl Controller {
             _ => return,
         }
         debug_assert!(t.valid());
+        self.send();
+    }
+}
+
+impl Controller {
+    pub fn position(&self, id: u8) -> u8 {
+        let t = self.routes.tuning;
+        match id {
+            0 => ((i16::from(t.input_gain_db) + 12) * 100 / 36) as u8,
+            1 => t.output_volume,
+            8 => t.vad_sensitivity,
+            10 => t.compression,
+            12..=15 => ((i16::from(t.eq[(id - 12) as usize]) + 24) * 100 / 48) as u8,
+            _ => 0,
+        }
+    }
+    pub fn set_position(&mut self, id: u8, p: u8) {
+        let t = &mut self.routes.tuning;
+        let p = p.min(100);
+        match id {
+            0 => t.input_gain_db = ((u16::from(p) * 36 + 50) / 100) as i8 - 12,
+            1 => t.output_volume = p,
+            8 => t.vad_sensitivity = p,
+            10 => {
+                t.profile = 4;
+                t.compression = p;
+            }
+            12..=15 => {
+                t.profile = 4;
+                t.eq[(id - 12) as usize] = ((u16::from(p) * 48 + 50) / 100) as i8 - 24;
+            }
+            _ => return,
+        }
         self.send();
     }
 }

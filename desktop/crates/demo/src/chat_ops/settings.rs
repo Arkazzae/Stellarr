@@ -14,7 +14,12 @@ impl ChatScene {
                     }
                     self.shell.media_open = true;
                     self.shell.media_focus = None;
-                    self.shell.sound_page = Some(0);
+                    self.shell.sound_page = Some(6);
+                    if v.connected {
+                        v.discover()
+                    } else {
+                        v.scan_local()
+                    }
                 }
                 return;
             }

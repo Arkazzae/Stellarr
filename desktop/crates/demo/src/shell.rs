@@ -1130,6 +1130,8 @@ impl ChatScene {
             Event::Key(Key::Escape) if panel => Media,
             Event::Tab { reverse } if panel => {
                 let mut buttons = self.media_buttons();
+                // Each pointer track has a pair of focusable step buttons.
+                buttons.retain(|(control, _, _)| !matches!(control, Tune(40..=55, _)));
                 if *reverse {
                     buttons.reverse();
                 }

@@ -2,6 +2,24 @@
 
 The steps below apply to builds from `dev`. See [0.3.0](../releases/0.3.0.md) for the capabilities of the published release. The native client uses the Stellarr SFU over UDP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A change of key or call identity ends the call.
 
+## Sound and image settings
+
+Open **Głos i obraz** in settings. Wide windows show three tabs. The in-call shortcut Ctrl+Shift+U and narrow windows use a compact panel. Use Tab, Shift+Tab and Enter to navigate. Click a level bar or use the − and + buttons. Escape closes the panel or goes back.
+
+* **Mikrofon** selects the input. The local five-second microphone test reports peak level after manual gain. Calls begin muted. In push-to-talk mode hold F8 with the app focused. Releasing F8 or losing focus mutes the microphone. The optional speech gate uses a volume threshold and a 200 ms hold. Higher sensitivity admits quieter sounds. Push-to-talk bypasses the gate.
+* **Odsłuch** selects the output. The speaker test plays a short, low-level noise burst. Both device tests require leaving calls first and run locally. Playback volume controls the mix. Natural, Studio and Broadcast adjust other participants’ voices. Changing any of the four equalizer bands or the compressor sets a custom profile.
+* **Jakość i obraz** selects the camera and separate capture presets for camera and sharing, up to 1080p30 and 1440p30 respectively. Eco uses 1 Mbps for a 720p15 share. The regular 720p15 preset uses 1.6 Mbps. Resolution and frame rate are encoder targets. Changes apply when starting capture. Opus can choose its own bitrate or use a target from 32 to 256 kbps.
+
+Optional Sonora processing includes four noise suppression levels, AGC2 and AEC3. Echo cancellation uses a copy of the call mix and an estimated render delay. Hardware latency and routing can affect results. Start with headphones if you hear echo.
+
+**Zapisz lokalnie** saves device names, processing, quality and push-to-talk preferences in `stellarr/voice-v1.json` under Windows AppData or the Linux configuration directory. These preferences are shared across desktop logins on the same OS account. The file contains no permission to start capture. **Domyślne** resets the current settings. Save again to keep that reset.
+
+## Channel voice messages
+
+Outside a call, open the microphone button with an empty channel draft. Choose **Włącz mikrofon i nagraj** to begin. Stop within ten minutes, review the clip locally and choose **Wyślij do #…** to upload it. Escape or focus loss cancels an active recording. The recorder encodes mono Ogg Opus in memory.
+
+Select a voice message to download and play it through the chosen output. Playback supports Ogg Opus and single-track WebM Opus with unlaced blocks, including Chromium MediaRecorder output. It does not need FFmpeg. The limits are 16 MiB and ten minutes. Recording in direct messages, simultaneous playback during calls, seeking and other codecs are unavailable.
+
 ## Camera and screen controls
 
 Join a voice channel or a direct call, then open **A/V**. Calls start with the microphone muted. Use **Urządzenia** to select a microphone, speaker or camera. Changing microphones mutes the new device. Device discovery runs on demand. A device error may require reconnecting. Use the quality button when idle to cycle through 540p at 12 fps, 720p at 15 fps and 360p at 8 fps.
@@ -37,7 +55,7 @@ The default portal producer is `/usr/bin/gst-launch-1.0`. Set `STELLARR_GST_LAUN
 
 ## Limits and checks
 
-One local camera or screen and one remote video are supported at a time. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. There is no TURN or TCP relay fallback, microphone echo cancellation, automatic level control or noise suppression. Some static portal sources may time out if the compositor stops delivering frames.
+One local camera or screen and one remote video are supported at a time. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. There is no TURN or TCP relay fallback. Some static portal sources may time out if the compositor stops delivering frames.
 
 From `desktop/`, run the hardware-free checks with a recent Node.js for web interop, FFmpeg and the Linux GStreamer packages above.
 
