@@ -33,6 +33,7 @@ const WHITE: Color = rgb(255, 255, 255);
 mod appearance;
 use appearance::{Appearance, Type};
 mod chat_ops;
+mod code;
 mod editor;
 mod fixture;
 mod images;
@@ -106,6 +107,7 @@ struct Draft {
 }
 
 struct Room {
+    code: Option<usize>,
     messages: Vec<Row>,
     timeline: Timeline,
     draft: Draft,
@@ -144,6 +146,7 @@ impl ChatScene {
                     .map(|r| r.height(geometry.column(), Type::default()))
                     .collect();
                 Room {
+                    code: None,
                     messages,
                     timeline: Timeline::new(&heights, geometry.viewport.height),
                     draft: Draft::default(),
@@ -289,6 +292,28 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
+        let event = if self.focus.focused == Some(Input)
+            && self.room().language().is_some()
+            && self.preedit.is_empty()
+        {
+            match event {
+                Event::Key(Key::Enter) => Event::Text("\n".into()),
+                Event::Tab { reverse } => {
+                    self.indent(reverse);
+                    self.relayout();
+                    return true;
+                }
+                Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => return true,
+                other => other,
+            }
+        } else {
+            event
+        };
+        let event = if matches!(event, Event::Key(Key::Submit)) {
+            Event::Key(Key::Enter)
+        } else {
+            event
+        };
         if self.suggestion_event(&event) {
             return true;
         }
@@ -395,7 +420,9 @@ impl ChatScene {
                 }
                 value.retain(|c| !c.is_control() || c == '\n');
                 if !value.is_empty() {
-                    self.editor_mut().insert(&value);
+                    let code = focused == Some(Input) && self.room().language().is_some();
+                    self.editor_mut()
+                        .insert_limited(&value, if code { 300_000 } else { 32768 });
                 }
             }
             Event::Extend(key) if editing => self.edit_key(key, true),

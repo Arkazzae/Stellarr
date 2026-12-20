@@ -1,0 +1,206 @@
+//! Markdown fences follow web's fencedCode. Never execute or load language code.
+use super::*;
+
+pub(super) const LANGUAGES: &[&str] = &[
+    "", "rust", "ts", "js", "python", "json", "sql", "html", "css", "bash", "go", "java", "cpp",
+    "c", "csharp", "swift", "kotlin", "php", "ruby", "yaml", "toml",
+];
+
+pub(super) fn fenced(lang: &str, source: &str) -> String {
+    let used: std::collections::BTreeSet<_> = source
+        .lines()
+        .filter_map(|line| {
+            let run = line.trim_end_matches([' ', '\t']);
+            (run.len() >= 3 && run.bytes().all(|b| b == 96)).then_some(run.len())
+        })
+        .collect();
+    let mut n = 3;
+    while used.contains(&n) {
+        n += 1;
+    }
+    let fence = char::from(96).to_string().repeat(n);
+    format!("{fence}{lang}\n{source}\n{fence}")
+}
+
+impl Room {
+    pub(super) fn language(&self) -> Option<&'static str> {
+        if matches!(self.mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
+            return None;
+        }
+        self.code.map(|i| LANGUAGES[i])
+    }
+    pub(super) fn content(&self) -> String {
+        match self.language() {
+            Some(lang) => fenced(lang, &self.draft.body),
+            None => self.draft.body.clone(),
+        }
+    }
+}
+
+impl ChatScene {
+    pub(super) fn toggle_code(&mut self) {
+        let r = &mut self.rooms[self.active];
+        if matches!(r.mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
+            return;
+        }
+        r.code = if r.code.is_none() { Some(0) } else { None };
+        self.shell.format = false;
+        self.focus.focused = Some(Control::Input);
+        self.complete_at_caret();
+        self.relayout();
+    }
+    pub(super) fn paint_code_header(&self, s: &mut Surface, r: Rect) {
+        let lang = self.room().language().unwrap_or_default();
+        s.rounded(r, 7, SOFT);
+        view::label(
+            s,
+            r.x + 10,
+            r.y + 5,
+            r.x + r.width as i32 - 5,
+            if lang.is_empty() { "Kod  ▾" } else { lang },
+            14,
+            LILAC,
+        );
+        let right = self.geometry.field.x + self.geometry.field.width as i32 - 10;
+        let key = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        view::label(
+            s,
+            r.x + r.width as i32 + 10,
+            r.y + 6,
+            right,
+            &format!("{key} + Enter · Wyślij"),
+            13,
+            DIM,
+        );
+    }
+}
+
+// Bounded, single pass, lossless coloring of visible lines. Unknown languages
+// remain readable. Lexical state deliberately ends at the visual line.
+pub(super) fn highlight(
+    s: &mut Surface,
+    mut x: i32,
+    y: i32,
+    mut line: &str,
+    size: u32,
+    lang: &str,
+) {
+    if lang.is_empty() || line.len() > 4096 {
+        draw(s, x, y, line, size, INK);
+        return;
+    }
+    while !line.is_empty() {
+        let c = line.chars().next().unwrap();
+        let hash = matches!(
+            lang,
+            "python" | "py" | "bash" | "sh" | "ruby" | "rb" | "yaml" | "toml"
+        );
+        let (n, color) = if (hash && c == '#')
+            || (lang == "sql" && line.starts_with("--"))
+            || (!hash && line.starts_with("//"))
+        {
+            (line.len(), DIM)
+        } else if matches!(c, '"' | '\'' | '\u{60}') {
+            let mut end = line.len();
+            let mut escaped = false;
+            for (i, ch) in line.char_indices().skip(1) {
+                if !escaped && ch == c {
+                    end = i + ch.len_utf8();
+                    break;
+                }
+                escaped = !escaped && ch == '\\';
+            }
+            (end, MINT)
+        } else if c.is_alphanumeric() || c == '_' {
+            let n = line
+                .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                .unwrap_or(line.len());
+            let word = &line[..n];
+            let color = match word {
+                "def" | "fn" | "async" | "await" | "pub" | "const" | "let" | "var" | "static"
+                | "class" | "struct" | "enum" | "impl" | "interface" | "if" | "elif" | "else"
+                | "for" | "while" | "loop" | "match" | "case" | "switch" | "in" | "import"
+                | "use" | "from" | "mut" | "return" | "break" | "continue" | "function"
+                | "export" | "new" | "SELECT" | "FROM" | "WHERE" | "JOIN" | "ORDER" | "BY" => LILAC,
+                "true" | "false" | "null" | "True" | "False" | "None" | "nil" => RED,
+                _ if c.is_ascii_digit() => RED,
+                _ if line[n..].starts_with('(') => MINT,
+                _ => INK,
+            };
+            (n, color)
+        } else {
+            (c.len_utf8(), BODY)
+        };
+        draw(s, x, y, &line[..n], size, color);
+        x += width(&line[..n], size) as i32;
+        line = &line[n..];
+    }
+}
+impl ChatScene {
+    pub(super) fn indent(&mut self, reverse: bool) {
+        let d = self.editor_mut();
+        let sel = d.selection();
+        if sel.is_empty() && !reverse {
+            d.insert_limited("    ", 300_000);
+            return;
+        }
+        let start = d.body[..sel.start].rfind('\n').map_or(0, |i| i + 1);
+        let mut out = String::new();
+        for row in d.body[start..sel.end].split_inclusive('\n') {
+            if reverse {
+                let trim = row.bytes().take(4).take_while(|&b| b == b' ').count();
+                out.push_str(&row[trim..]);
+            } else {
+                out.push_str("    ");
+                out.push_str(row);
+            }
+        }
+        if d.body.len() - (sel.end - start) + out.len() <= 300_000 {
+            d.body.replace_range(start..sel.end, &out);
+            d.caret = start + out.len();
+            d.anchor = (!sel.is_empty()).then_some(start);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn code_is_room_scoped_and_uses_a_fence_that_the_source_cannot_close() {
+        let mut scene = ChatScene::connected(
+            320,
+            620,
+            "Serwer".into(),
+            "Ja".into(),
+            vec!["a".into(), "b".into()],
+        );
+        scene.activate(Control::CodeMode);
+        scene.activate(Control::Language);
+        scene.event(Event::Text("@everyone".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        scene.event(Event::Tab { reverse: false }, 0);
+        scene.event(Event::Text("let x = 1;\n".into()), 0);
+        let marker = char::from(96).to_string().repeat(3);
+        scene.event(Event::Text(marker.clone()), 0);
+        assert!(scene.take_action().is_none());
+        assert_eq!(scene.rooms[1].language(), None);
+        scene.event(Event::Key(Key::Submit), 0);
+        let long = char::from(96).to_string().repeat(4);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Send(
+                0,
+                format!("{long}rust\n@everyone\n    let x = 1;\n{marker}\n{long}")
+            ))
+        );
+        scene.event(Event::Text("!".into()), 0);
+        scene.finish_send(0, None);
+        assert!(scene.room().draft.body.ends_with('!'));
+        assert_eq!(scene.room().language(), Some("rust"));
+    }
+}

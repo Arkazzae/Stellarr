@@ -120,6 +120,7 @@ impl ChatScene {
         let mut scene = Self::new(w, h, 0);
         scene.rooms = (0..count)
             .map(|_| Room {
+                code: None,
                 messages: Vec::new(),
                 timeline: Timeline::new(&[], 0),
                 draft: Draft::default(),
@@ -189,6 +190,7 @@ impl ChatScene {
         let Some(l) = &mut self.live else { return };
         if index == self.rooms.len() {
             self.rooms.push(Room {
+                code: None,
                 messages: vec![],
                 timeline: Timeline::new(&[], self.geometry.viewport.height),
                 draft: Draft::default(),
@@ -230,7 +232,10 @@ impl ChatScene {
             return;
         }
         let room = &mut self.rooms[index];
-        if room.draft.body == content {
+        if room.content() == content {
+            if room.language().is_some() {
+                room.code = None;
+            }
             room.draft = Draft::default();
         }
         if !matches!(room.mode, Some(Mode::Edit(..))) {
@@ -406,15 +411,16 @@ impl ChatScene {
                 if l.pending[self.active].is_none() && !room.draft.body.trim().is_empty() =>
             {
                 l.notice.clear();
-                l.pending[self.active] = Some(room.draft.body.clone());
+                let content = room.content();
+                if room.language().is_some() && content.encode_utf16().count() > 100_000 {
+                    l.notice = "Kod przekracza limit 100 000 znaków.".into();
+                    return;
+                }
+                l.pending[self.active] = Some(content.clone());
                 self.action = Some(match &room.mode {
-                    Some(Mode::Reply(id, _)) => {
-                        Action::Reply(self.active, id.clone(), room.draft.body.clone())
-                    }
-                    Some(Mode::Edit(id, ..)) => {
-                        Action::Edit(self.active, id.clone(), room.draft.body.clone())
-                    }
-                    _ => Action::Send(self.active, room.draft.body.clone()),
+                    Some(Mode::Reply(id, _)) => Action::Reply(self.active, id.clone(), content),
+                    Some(Mode::Edit(id, ..)) => Action::Edit(self.active, id.clone(), content),
+                    _ => Action::Send(self.active, content),
                 });
                 self.focus.focused = Some(Control::Input);
             }

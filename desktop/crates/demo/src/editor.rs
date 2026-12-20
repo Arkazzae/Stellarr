@@ -3,13 +3,16 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Draft {
-    fn selection(&self) -> Range<usize> {
+    pub(super) fn selection(&self) -> Range<usize> {
         let a = self.anchor.unwrap_or(self.caret);
         a.min(self.caret)..a.max(self.caret)
     }
     pub(super) fn insert(&mut self, text: &str) {
+        self.insert_limited(text, 32768)
+    }
+    pub(super) fn insert_limited(&mut self, text: &str, limit: usize) {
         let range = self.selection();
-        if self.body.len() - range.len() + text.len() > 32768 {
+        if self.body.len() - range.len() + text.len() > limit.max(self.body.len()) {
             return;
         }
         self.caret = range.start + text.len();
@@ -124,19 +127,29 @@ impl ChatScene {
         }
         false
     }
-    pub(super) fn composer_buttons(&self) -> impl Iterator<Item = Control> {
+    pub(super) fn composer_buttons(&self, field_width: u32) -> impl Iterator<Item = Control> {
         use Control::*;
+        if self.room().language().is_some() {
+            return [Some(CodeMode), None, None, None].into_iter().flatten();
+        }
+        let code = field_width >= 480
+            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
         let record =
             self.live.is_some() && self.room().draft.body.is_empty() && self.recorder_available();
-        [record.then_some(Record), Some(Emoji), Some(Format)]
-            .into_iter()
-            .flatten()
+        [
+            record.then_some(Record),
+            Some(Emoji),
+            code.then_some(CodeMode),
+            Some(Format),
+        ]
+        .into_iter()
+        .flatten()
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
         g.text.width = g
             .text
             .width
-            .saturating_sub(36 * self.composer_buttons().count() as u32);
+            .saturating_sub(36 * self.composer_buttons(g.field.width).count() as u32);
         if self.live.is_some() {
             g.text.x += 32;
             g.text.width = g.text.width.saturating_sub(32);
@@ -146,7 +159,7 @@ impl ChatScene {
             * (count - 1)
                 .min(5)
                 .min(g.viewport.height.saturating_sub(40) / 22);
-        if self.shell.format {
+        if self.shell.format || self.room().language().is_some() {
             g.viewport.height = g.viewport.height.saturating_sub(32);
             g.field.height += 32;
             g.field.y -= 32;
@@ -281,7 +294,15 @@ impl ChatScene {
                         s.fill(Rect::new(x + a, y, (b - a) as u32, 22), BRAND);
                     }
                 }
-                if focused && i == l.current {
+                if c == Control::Input
+                    && ime.is_empty()
+                    && let Some(language) = self.room().language()
+                {
+                    code::highlight(s, x, y + 1, &draft.body[range.clone()], 15, language);
+                    if focused && i == l.current {
+                        s.fill(Rect::new(x + l.x, y, 1, 22), LILAC)
+                    }
+                } else if focused && i == l.current {
                     let (a, b) = draft.body[range.clone()].split_at(draft.caret - range.start);
                     draw(s, x, y + 1, a, 15, INK);
                     draw(s, x + l.x, y + 1, ime, 15, LILAC);

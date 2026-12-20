@@ -11,6 +11,7 @@ pub(super) enum Command {
     Moderate(Task, String),
 }
 enum Pick {
+    Code,
     Mention,
     Command(Command),
     Person(bool),
@@ -129,6 +130,7 @@ impl Suggestions {
             "Wyślij później",
             Pick::Command(Schedule),
         );
+        add("kod", "code", "Włącz edytor kodu", Pick::Code);
         add(
             "przypięte",
             "pinned",
@@ -250,7 +252,8 @@ impl ChatScene {
         self.suggestions.selected = 0;
         let editing = self.focus.focused == Some(Control::Input)
             && self.preedit.is_empty()
-            && !self.no_text();
+            && !self.no_text()
+            && self.room().language().is_none();
         if editing && let Some(query) = self.slash().map(str::to_owned) {
             let p = &mut self.suggestions;
             if p.request.is_none_or(|(i, _)| i != self.active) && self.action.is_none() {
@@ -288,6 +291,7 @@ impl ChatScene {
             }
             self.rooms[self.active].draft = Draft::default();
             match item.pick {
+                Pick::Code => self.toggle_code(),
                 Pick::Command(command) => self.slash_form(command),
                 Pick::Person(ban) => {
                     self.editor_mut()

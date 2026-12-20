@@ -142,6 +142,9 @@ impl Input {
                             _ => return None,
                         })
                     }
+                    WKey::Named(Enter) if command && !self.modifiers.alt_key() => {
+                        Event::Key(Key::Submit)
+                    }
                     WKey::Named(Enter) if self.modifiers.shift_key() => Event::Text("\n".into()),
                     WKey::Named(ArrowLeft) if command => movement(Key::Home),
                     WKey::Named(ArrowRight) if command => movement(Key::End),

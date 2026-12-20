@@ -38,6 +38,8 @@ pub(super) enum Control {
     MicToggle,
     SoundToggle,
     Emoji,
+    CodeMode,
+    Language,
     Mention,
     Record,
     Format,
@@ -529,13 +531,20 @@ impl ChatScene {
             if self.live.is_some() {
                 list.push((Attach, Rect::new(g.field.x + 8, g.send.y, 36, 36)));
             }
-            for (i, key) in self.composer_buttons().enumerate() {
+            for (i, key) in self.composer_buttons(g.field.width).enumerate() {
                 list.push((
                     key,
                     Rect::new(g.send.x - 36 * (i as i32 + 1), g.send.y, 32, 36),
                 ));
             }
-            if self.shell.format {
+            if self.room().language().is_some() {
+                list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
+            } else if self.shell.format {
+                if g.field.width < 480
+                    && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
+                {
+                    list.push((CodeMode, Rect::new(g.field.x + 180, g.field.y + 6, 32, 30)));
+                }
                 list.push((Mention, Rect::new(g.field.x + 146, g.field.y + 6, 32, 30)));
                 for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
                     .into_iter()
@@ -563,6 +572,8 @@ impl ChatScene {
                         | Record
                         | Emoji
                         | Mention
+                        | CodeMode
+                        | Language
                 )
             });
             if !self.shell.drawer && !self.overlay() {
@@ -610,7 +621,12 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
-        list.sort_by_key(|(c, _)| !matches!(c, Format | Style(_) | Record | Emoji | Mention));
+        list.sort_by_key(|(c, _)| {
+            !matches!(
+                c,
+                Format | Style(_) | Record | Emoji | Mention | CodeMode | Language
+            )
+        });
         if reverse {
             list.reverse()
         }
@@ -781,6 +797,13 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
                 }
             }
+            CodeMode => self.toggle_code(),
+            Language => {
+                if let Some(i) = room.code.as_mut() {
+                    *i = (*i + 1) % code::LANGUAGES.len()
+                }
+                self.focus.focused = Some(Input);
+            }
             Mention => {
                 self.focus.focused = Some(Input);
                 let d = self.editor_mut();
@@ -939,7 +962,11 @@ impl ChatScene {
                 if self.live.is_some() {
                     self.activate_live()
                 } else {
-                    let body = std::mem::take(&mut room.draft).body;
+                    let body = room.content();
+                    if room.language().is_some() {
+                        room.code = None;
+                    }
+                    room.draft = Draft::default();
                     if let Some(Mode::Edit(id, _)) = &room.mode {
                         if let Ok(i) = id.parse::<usize>() {
                             let m = &mut room.messages[i];

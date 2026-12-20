@@ -686,7 +686,11 @@ impl ChatScene {
                 Input,
                 g.text,
                 &self.room().draft,
-                &format!("Napisz na #{name}"),
+                &if self.room().language().is_some() {
+                    "Wpisz kod".to_owned()
+                } else {
+                    format!("Napisz na #{name}")
+                },
             );
             let can_send = !pending
                 && !self.room().draft.body.trim().is_empty()
@@ -710,6 +714,8 @@ impl ChatScene {
                         if settings { INK } else { ON_BRAND },
                     );
                 }
+                Language => self.paint_code_header(s, r),
+                CodeMode => self.button(s, c, r, "code"),
                 Emoji => self.button(s, c, r, "smiley"),
                 Mention => self.button(s, c, r, "at"),
                 Record => self.button(s, c, r, "mic"),
