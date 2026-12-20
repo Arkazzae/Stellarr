@@ -345,3 +345,22 @@ fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
         }
     }
 }
+impl ChatScene {
+    pub(super) fn insert_spoiler(&mut self) {
+        self.focus.focused = Some(Control::Input);
+        let d = self.editor_mut();
+        let selection = d.selection();
+        if d.body.len() + 4 > 32768 {
+            return;
+        }
+        let start = selection.start;
+        let empty = selection.is_empty();
+        let text = format!("||{}||", &d.body[selection]);
+        d.insert(&text);
+        d.caret -= 2;
+        if !empty {
+            d.anchor = Some(start + 2)
+        }
+        self.relayout();
+    }
+}

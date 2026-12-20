@@ -66,6 +66,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    OpenWeb(String),
     Memo(memo::Step),
     Credential(security::Step),
     Ownership(Box<admin::ownership::Step>),
@@ -266,6 +267,13 @@ fn results(rows: Vec<Wire>) -> Vec<Choice> {
         .collect()
 }
 impl ChatScene {
+    pub(super) fn confirm_link(&mut self, url: String) {
+        let mut rows = vec![("Anuluj".into(), Pick::Close)];
+        admin::bots::info(&mut rows, &url, self.geometry.w);
+        rows.push(("Kopiuj adres".into(), Pick::Copy(url.clone())));
+        rows.push(("Otwórz w przeglądarce".into(), Pick::OpenWeb(url)));
+        self.tools.show("Link zewnętrzny", "", rows);
+    }
     pub(super) fn open_more(&mut self, i: usize) {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
             self.tools.detail(m, &self.shell.me_id)
@@ -612,6 +620,11 @@ impl ChatScene {
                 return;
             }
             Pick::Run(op) => op,
+            Pick::OpenWeb(url) => {
+                self.tools = Tools::default();
+                self.action = Some(Action::OpenWeb(url));
+                return;
+            }
             Pick::Copy(value) => {
                 self.action = Some(Action::Copy(value));
                 self.tools = Tools::default();

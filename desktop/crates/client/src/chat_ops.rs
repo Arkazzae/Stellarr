@@ -21,6 +21,43 @@ use std::{
 };
 use stellarr_cache::{Attachment, Cache, Poll, Quote};
 
+/// Canonical destination for a user-confirmed external browser action.
+/// The authenticated client never issues requests to message URLs.
+pub fn safe_link(value: &str) -> Option<String> {
+    if value.len() > 2048
+        || !(value.starts_with("https://") || value.starts_with("http://"))
+        || value
+            .contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '\u{202e}' | '\u{202d}'))
+    {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(value).ok()?;
+    if !parsed.has_host() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let canonical = parsed.to_string();
+    (canonical.len() <= 2048).then_some(canonical)
+}
+
+#[test]
+fn external_links_are_web_only_and_have_no_credentials() {
+    for input in [
+        "file:///tmp/x",
+        "javascript:alert(1)",
+        "https://good.example@bad.example",
+        "https://a.example/\n--flag",
+        "data:image/png",
+        "//example.org",
+        "https://a.example/\\x",
+    ] {
+        assert_eq!(safe_link(input), None);
+    }
+    assert_eq!(
+        safe_link("https://EXAMPLE.org/ż").as_deref(),
+        Some("https://example.org/%C5%BC")
+    );
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     SuggestCommands(u64),

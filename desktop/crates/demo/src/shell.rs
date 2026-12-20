@@ -38,6 +38,7 @@ pub(super) enum Control {
     MicToggle,
     SoundToggle,
     Emoji,
+    Spoiler,
     CodeMode,
     Language,
     Mention,
@@ -546,6 +547,7 @@ impl ChatScene {
                 {
                     list.push((CodeMode, Rect::new(g.field.x + 180, g.field.y + 6, 32, 30)));
                 }
+                list.push((Spoiler, Rect::new(g.field.x + 214, g.field.y + 6, 32, 30)));
                 list.push((Mention, Rect::new(g.field.x + 146, g.field.y + 6, 32, 30)));
                 for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
                     .into_iter()
@@ -573,6 +575,7 @@ impl ChatScene {
                         | Record
                         | Emoji
                         | Mention
+                        | Spoiler
                         | CodeMode
                         | Language
                 )
@@ -625,7 +628,7 @@ impl ChatScene {
         list.sort_by_key(|(c, _)| {
             !matches!(
                 c,
-                Format | Style(_) | Record | Emoji | Mention | CodeMode | Language
+                Format | Style(_) | Record | Emoji | Mention | Spoiler | CodeMode | Language
             )
         });
         if reverse {
@@ -798,6 +801,7 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
                 }
             }
+            Spoiler => self.insert_spoiler(),
             CodeMode => self.toggle_code(),
             Language => {
                 if let Some(i) = room.code.as_mut() {
@@ -908,7 +912,7 @@ impl ChatScene {
                 }
             }
             RowAt(i) => {
-                if !self.play_row_memo(i) && !self.channel_gallery(i) {
+                if !self.activate_text(i) && !self.play_row_memo(i) && !self.channel_gallery(i) {
                     self.focus.focused = None;
                 }
             }
@@ -971,6 +975,7 @@ impl ChatScene {
                     if let Some(Mode::Edit(id, _)) = &room.mode {
                         if let Ok(i) = id.parse::<usize>() {
                             let m = &mut room.messages[i];
+                            m.rich = inline::Rich::parse(&body);
                             m.body = body;
                             m.edited = true;
                             room.timeline.set_height(i, m.height(col, style));
@@ -981,6 +986,7 @@ impl ChatScene {
                             _ => None,
                         };
                         let mut row = Row {
+                            rich: inline::Rich::parse(&body),
                             author: 4,
                             remote: None,
                             time: "lokalnie".into(),

@@ -54,6 +54,7 @@ use stellarr_ui::{animation::Fade, input::Focus, layout::Layout, text::caret_at}
 const CHANNELS: [&str; 4] = ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"];
 
 struct Row {
+    rich: Option<Box<inline::Rich>>,
     remote: Option<Box<live::Meta>>,
     author: usize,
     time: String,
@@ -94,7 +95,7 @@ impl Row {
             + self.head()
             + style.pad
             + if self.edited { 18 } else { 0 }
-            + style.leading * wrap(&self.body, style.size, column).count() as u32
+            + self.body_height(column, style)
             + if self.likes > 0 { 30 } else { 0 }
     }
 }

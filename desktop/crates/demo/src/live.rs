@@ -49,7 +49,10 @@ impl Row {
         if !rich_changed && !changed && self.body == msg.content {
             return None;
         }
-        self.body = msg.content.into();
+        if self.body != msg.content {
+            self.rich = inline::Rich::parse(msg.content);
+            self.body = msg.content.into();
+        }
         Some(self.height(column, style))
     }
 }
@@ -69,6 +72,7 @@ impl From<Message<'_>> for Row {
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
+            rich: inline::Rich::parse(m.content),
             body: m.content.into(),
             likes: m.likes,
             liked: m.liked,
@@ -89,6 +93,7 @@ pub enum Action {
     Older(usize),
     Logout,
     Copy(String),
+    OpenWeb(String),
     Server(usize),
     Reply(usize, String, String),
     Edit(usize, String, String),

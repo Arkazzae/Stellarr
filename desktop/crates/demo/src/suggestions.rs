@@ -11,6 +11,7 @@ pub(super) enum Command {
     Moderate(Task, String),
 }
 enum Pick {
+    Spoiler,
     Code,
     Mention,
     Command(Command),
@@ -129,6 +130,12 @@ impl Suggestions {
             "schedule",
             "Wyślij później",
             Pick::Command(Schedule),
+        );
+        add(
+            "spoiler",
+            "spoiler",
+            "Ukryj fragment wiadomości",
+            Pick::Spoiler,
         );
         add("kod", "code", "Włącz edytor kodu", Pick::Code);
         add(
@@ -291,6 +298,7 @@ impl ChatScene {
             }
             self.rooms[self.active].draft = Draft::default();
             match item.pick {
+                Pick::Spoiler => self.insert_spoiler(),
                 Pick::Code => self.toggle_code(),
                 Pick::Command(command) => self.slash_form(command),
                 Pick::Person(ban) => {

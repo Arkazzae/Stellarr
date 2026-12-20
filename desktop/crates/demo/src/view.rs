@@ -167,12 +167,8 @@ impl ChatScene {
                         DIM,
                     )
                 }
-                let mut baseline = y + msg.head() as i32 + 2;
                 let style = self.appearance.style;
-                for line in wrap(&msg.body, style.size, g.column()) {
-                    inline::line(s, x, baseline, line, style.size);
-                    baseline += style.leading as i32;
-                }
+                let baseline = msg.paint_body(s, x, y + msg.head() as i32 + 2, g.column(), style);
                 if msg.edited {
                     draw(s, x, baseline, "(edytowano)", 12, DIM)
                 }
@@ -719,6 +715,7 @@ impl ChatScene {
                     );
                 }
                 Language => self.paint_code_header(s, r),
+                Spoiler => self.button(s, c, r, "spoiler"),
                 CodeMode => self.button(s, c, r, "code"),
                 Emoji => self.button(s, c, r, "smiley"),
                 Mention => self.button(s, c, r, "at"),

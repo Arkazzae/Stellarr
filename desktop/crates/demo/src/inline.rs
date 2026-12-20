@@ -1,71 +1,623 @@
-//! Single-line markup. Keep the unformatted path allocation free and wrap the
-//! original source to keep line breaks stable between editing and display.
+//! Parse markup on content changes. Layout, hit testing and paint all wrap
+//! the same visible text. Plain rows keep the allocation-free wrapping path.
 use super::*;
+use std::ops::Range;
 
-fn span(line: &str) -> Option<(&str, &str, &str, &str)> {
-    for (i, c) in line.match_indices(['*', '_', '~', '`']) {
-        let before = &line[..i];
-        let tail = &line[i..];
-        if before.ends_with('\\') || (c == "_" && before.ends_with(char::is_alphanumeric)) {
-            continue;
-        }
-        let marker = match c {
-            "*" if tail.starts_with("**") => "**",
-            "_" if tail.starts_with("__") => "__",
-            "~" if tail.starts_with("~~") => "~~",
-            "~" => continue,
-            _ => c,
-        };
-        let rest = &tail[marker.len()..];
-        if rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        if let Some((body, after)) = rest.split_once(marker)
-            && !body.is_empty()
-            && !body.ends_with(char::is_whitespace)
-            && !(c == "_" && after.starts_with(char::is_alphanumeric))
-        {
-            return Some((before, marker, body, after));
-        }
-    }
-    None
+#[derive(Default, Clone, Copy)]
+struct Style {
+    strong: bool,
+    italic: bool,
+    strike: bool,
+    code: bool,
+    spoiler: Option<usize>,
+}
+struct Run {
+    range: Range<usize>,
+    style: Style,
+    href: Option<String>,
+}
+#[derive(Default)]
+struct Prose {
+    text: String,
+    runs: Vec<Run>,
 }
 
-pub(super) fn line(s: &mut Surface, mut x: i32, y: i32, mut line: &str, size: u32) {
-    while let Some((before, marker, body, after)) = span(line) {
-        draw(s, x, y, before, size, INK);
-        x += width(before, size) as i32;
-        let w = width(body, size);
-        match marker {
-            "`" => {
-                s.rounded(Rect::new(x - 2, y - 1, w + 4, 21), 4, PANEL);
-                draw(s, x, y, body, size, LILAC);
+enum Block {
+    Text(Prose),
+    Code { lang: String, source: String },
+}
+
+#[derive(Default)]
+pub(super) struct Rich {
+    blocks: Vec<Block>,
+    revealed: Vec<bool>,
+}
+
+enum Hit {
+    Spoiler(usize),
+    Link(String),
+    Copy(String),
+}
+
+fn url(input: &str) -> bool {
+    input.starts_with("https://") || input.starts_with("http://")
+}
+
+impl Prose {
+    fn push(&mut self, text: &str, style: Style, href: Option<String>) {
+        if text.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(text);
+        self.runs.push(Run {
+            range: start..self.text.len(),
+            style,
+            href,
+        });
+    }
+    fn parse(&mut self, text: &str, style: Style, depth: u8, spoilers: &mut Vec<bool>) {
+        if depth == 8 {
+            self.push(text, style, None);
+            return;
+        }
+        let mut start = 0;
+        let mut i = 0;
+        while i < text.len() {
+            let tail = &text[i..];
+            let c = tail.chars().next().unwrap();
+            let step = c.len_utf8();
+            let before = &text[..i];
+            let mut next = style;
+            if c == '\\' && tail.as_bytes().get(1).is_some_and(u8::is_ascii_punctuation) {
+                self.push(&text[start..i], style, None);
+                self.push(&tail[1..2], style, None);
+                i += 2;
+                start = i;
+                continue;
             }
-            "~~" => {
-                draw(s, x, y, body, size, BODY);
-                s.fill(Rect::new(x, y + 10, w, 1), BODY);
+            if c == '[' && !before.ends_with('!') {
+                // A failed label cannot absorb a later opening bracket.
+                let label = &tail[1..];
+                if let Some(j) = label.find(['[', ']', '\n'])
+                    && j > 0
+                    && let Some(href) = label[j..].strip_prefix("](")
+                    && url(href)
+                    && let Some(k) = href.find(|c: char| c == ')' || c.is_whitespace())
+                    && href.as_bytes()[k] == b')'
+                    && let Some(target) = stellarr_client::chat_ops::safe_link(&href[..k])
+                {
+                    self.push(&text[start..i], style, None);
+                    self.push(&label[..j], style, Some(target));
+                    i += 1 + j + 2 + k + 1;
+                    start = i;
+                    continue;
+                }
             }
-            "**" | "__" => {
-                draw(s, x, y, body, size, INK);
-                draw(s, x + 1, y, body, size, INK);
+            if c == 'h' && url(tail) && (i == 0 || before.ends_with([' ', '\n', '\t', '('])) {
+                let raw = tail
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(['.', ',', ';', ':', '!', ')', '?']);
+                if let Some(target) = stellarr_client::chat_ops::safe_link(raw) {
+                    self.push(&text[start..i], style, None);
+                    self.push(raw, style, Some(target));
+                    i += raw.len();
+                    start = i;
+                    continue;
+                }
             }
-            _ => {
-                for strip in 0..4 {
-                    s.with_clip(Rect::new(x - 2, y + 5 * strip, w + 6, 5), |s| {
-                        draw(s, x + 2 - strip, y, body, size, INK)
-                    });
+            let n = match c {
+                '*' if tail.starts_with("***") => {
+                    next.strong = true;
+                    next.italic = true;
+                    3
+                }
+                '*' if tail.starts_with("**") => {
+                    next.strong = true;
+                    2
+                }
+                '_' if before.ends_with(char::is_alphanumeric) => {
+                    i += 1;
+                    continue;
+                }
+                '_' if tail.starts_with("__") => {
+                    next.strong = true;
+                    2
+                }
+                '*' | '_' => {
+                    next.italic = true;
+                    1
+                }
+                '~' if tail.starts_with("~~") => {
+                    next.strike = true;
+                    2
+                }
+                '|' if tail.starts_with("||") => 2,
+                '\u{60}' => {
+                    next.code = true;
+                    tail.bytes().take_while(|&b| b == 96).count()
+                }
+                _ => {
+                    i += step;
+                    continue;
+                }
+            };
+            let marker = &tail[..n];
+            let rest = &tail[n..];
+            if !next.code && rest.starts_with(char::is_whitespace) {
+                i += n;
+                continue;
+            }
+            let Some(end) = rest.find(marker) else {
+                i += n;
+                continue;
+            };
+            let body = &rest[..end];
+            if body.is_empty()
+                || (!next.code && body.ends_with(char::is_whitespace))
+                || (c == '_' && rest[end + n..].starts_with(char::is_alphanumeric))
+            {
+                i += n;
+                continue;
+            }
+            self.push(&text[start..i], style, None);
+            if c == '|' && next.spoiler.is_none() {
+                next.spoiler = Some(spoilers.len());
+                spoilers.push(false);
+            }
+            if next.code {
+                let body =
+                    if body.starts_with(' ') && body.ends_with(' ') && !body.trim().is_empty() {
+                        &body[1..body.len() - 1]
+                    } else {
+                        body
+                    };
+                self.push(body, next, None)
+            } else {
+                self.parse(body, next, depth + 1, spoilers);
+            }
+            i += n + end + n;
+            start = i;
+        }
+        self.push(&text[start..], style, None);
+    }
+}
+
+impl Rich {
+    fn prose(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let mut p = Prose::default();
+        p.parse(text, Style::default(), 0, &mut self.revealed);
+        self.blocks.push(Block::Text(p))
+    }
+    pub(super) fn parse(text: &str) -> Option<Box<Self>> {
+        if !text
+            .as_bytes()
+            .iter()
+            .any(|b| matches!(*b, b'*' | b'_' | b'~' | b'|' | 96 | b':' | b'\\'))
+        {
+            return None;
+        }
+        let mut rich = Self::default();
+        let mut pos = 0;
+        let mut start = 0;
+        let mut lines = text.split_inclusive('\n');
+        while let Some(line) = lines.next() {
+            let header = pos;
+            pos += line.len();
+            let n = line.bytes().take_while(|&b| b == 96).count();
+            if n < 3 || !line.ends_with('\n') {
+                continue;
+            }
+            let source_start = pos;
+            for close in lines.by_ref() {
+                let end = pos;
+                pos += close.len();
+                if close.trim_end_matches([' ', '\t', '\n', '\r']) != &line[..n] {
+                    continue;
+                }
+                rich.prose(text[start..header].trim_end_matches(['\n', '\r']));
+                let source = &text[source_start..end];
+                let source = source.strip_suffix('\n').unwrap_or(source);
+                rich.blocks.push(Block::Code {
+                    lang: line[n..].trim().chars().take(32).collect(),
+                    source: source.into(),
+                });
+                start = pos;
+                break;
+            }
+        }
+        rich.prose(&text[start..]);
+        if matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
+        {
+            return None;
+        }
+        Some(Box::new(rich))
+    }
+}
+
+struct Canvas<'a> {
+    x: i32,
+    y: i32,
+    column: u32,
+    style: Type,
+    surface: Option<&'a mut Surface>,
+    pointer: Option<(i32, i32)>,
+    hit: Option<Hit>,
+}
+impl Canvas<'_> {
+    fn on(&self, r: Rect) -> bool {
+        self.pointer.is_some_and(|(x, y)| r.contains(x, y))
+    }
+    fn visible(&self) -> bool {
+        self.pointer
+            .is_some_and(|(_, y)| y >= self.y && y < self.y + self.style.leading as i32)
+            || self
+                .surface
+                .as_ref()
+                .is_some_and(|s| self.y + 24 >= 0 && self.y < s.height() as i32)
+    }
+    fn prose(&mut self, p: &Prose, revealed: &[bool]) {
+        let Type { size, leading, .. } = self.style;
+        for line in wrap(&p.text, size, self.column) {
+            if self.visible() {
+                let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
+                let end = offset + line.len();
+                let mut x = self.x;
+                let first = p.runs.partition_point(|r| r.range.end <= offset);
+                for run in &p.runs[first..] {
+                    if run.range.start >= end {
+                        break;
+                    }
+                    let value = &p.text[run.range.start.max(offset)..run.range.end.min(end)];
+                    let w = width(value, size);
+                    let r = Rect::new(x, self.y, w, leading);
+                    let st = run.style;
+                    let hidden = st.spoiler.is_some_and(|i| !revealed[i]);
+                    if self.on(r) {
+                        self.hit = if !hidden && let Some(href) = &run.href {
+                            Some(Hit::Link(href.clone()))
+                        } else {
+                            st.spoiler.map(Hit::Spoiler)
+                        };
+                    }
+                    if let Some(s) = self.surface.as_deref_mut() {
+                        if hidden {
+                            s.rounded(r, 4, DIM)
+                        } else {
+                            let link = run.href.is_some();
+                            if st.code || st.spoiler.is_some() {
+                                s.rounded(r, 4, PANEL)
+                            }
+                            let color = if st.code || link { LILAC } else { INK };
+                            if st.italic {
+                                for j in 0..4 {
+                                    s.with_clip(Rect::new(x - 2, self.y + j * 6, w + 6, 6), |s| {
+                                        draw(s, x + 2 - j, self.y, value, size, color)
+                                    });
+                                }
+                            } else {
+                                draw(s, x, self.y, value, size, color)
+                            }
+                            if st.strong {
+                                draw(s, x + 1, self.y, value, size, color)
+                            }
+                            if st.strike {
+                                s.fill(Rect::new(x, self.y + 10, w, 1), BODY)
+                            }
+                            if link {
+                                s.fill(Rect::new(x, self.y + size as i32 + 3, w, 1), color)
+                            }
+                        }
+                    }
+                    x += w as i32;
+                }
+            }
+            self.y += leading as i32;
+        }
+    }
+    fn code(&mut self, lang: &str, source: &str) {
+        let Type { size, leading, .. } = self.style;
+        let header = Rect::new(self.x, self.y, self.column, 30);
+        let copy = Rect::new(self.x + self.column as i32 - 68, self.y, 68, 30);
+        if self.on(copy) {
+            self.hit = Some(Hit::Copy(source.into()))
+        }
+        if let Some(s) = self.surface.as_deref_mut() {
+            s.fill(header, FIELD);
+            view::label(
+                s,
+                self.x + 10,
+                self.y + 5,
+                copy.x - 8,
+                if lang.is_empty() { "Kod" } else { lang },
+                14,
+                BODY,
+            );
+            draw(s, copy.x + 5, self.y + 5, "Kopiuj", 14, LILAC);
+        }
+        self.y += 30;
+        let max = self.column.saturating_sub(20);
+        for row in source.split('\n') {
+            let indent =
+                width(&row[..row.len() - row.trim_start_matches(' ').len()], size).min(max / 2);
+            for line in wrap(row, size, max - indent) {
+                if self.visible()
+                    && let Some(s) = self.surface.as_deref_mut()
+                {
+                    s.fill(Rect::new(self.x, self.y, self.column, leading), PANEL);
+                    code::highlight(s, self.x + 10 + indent as i32, self.y, line, size, lang);
+                }
+                self.y += leading as i32;
+            }
+        }
+        if let Some(s) = self.surface.as_deref_mut() {
+            s.fill(Rect::new(self.x, self.y, self.column, 8), PANEL)
+        }
+        self.y += 12;
+    }
+    fn layout(&mut self, row: &Row) {
+        if let Some(rich) = &row.rich {
+            for block in &rich.blocks {
+                match block {
+                    Block::Text(p) => self.prose(p, &rich.revealed),
+                    Block::Code { lang, source } => self.code(lang, source),
+                }
+            }
+        } else {
+            for line in wrap(&row.body, self.style.size, self.column) {
+                if self.visible()
+                    && let Some(s) = self.surface.as_deref_mut()
+                {
+                    draw(s, self.x, self.y, line, self.style.size, INK)
+                }
+                self.y += self.style.leading as i32;
+            }
+        }
+    }
+}
+
+impl Row {
+    pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
+        if self.rich.is_none() {
+            return style.leading * wrap(&self.body, style.size, column).count() as u32;
+        }
+        let mut c = Canvas {
+            x: 0,
+            y: 0,
+            column,
+            style,
+            surface: None,
+            pointer: None,
+            hit: None,
+        };
+        c.layout(self);
+        c.y as u32
+    }
+    pub(super) fn paint_body(
+        &self,
+        s: &mut Surface,
+        x: i32,
+        y: i32,
+        column: u32,
+        style: Type,
+    ) -> i32 {
+        let mut c = Canvas {
+            x,
+            y,
+            column,
+            style,
+            surface: Some(s),
+            pointer: None,
+            hit: None,
+        };
+        c.layout(self);
+        c.y
+    }
+}
+
+impl ChatScene {
+    pub(super) fn activate_text(&mut self, i: usize) -> bool {
+        let Some(row) = self.room().messages.get(i) else {
+            return false;
+        };
+        if row.rich.is_none() || self.pointer.is_none() {
+            return false;
+        }
+        let g = &self.geometry;
+        let mut c = Canvas {
+            x: g.viewport.x + g.padding() + 52,
+            y: self.row_y(i) + row.head() as i32 + 2,
+            column: g.column(),
+            style: self.appearance.style,
+            surface: None,
+            pointer: self.pointer,
+            hit: None,
+        };
+        c.layout(row);
+        match c.hit {
+            Some(Hit::Spoiler(index)) => {
+                if let Some(r) = &mut self.rooms[self.active].messages[i].rich {
+                    r.revealed[index] = !r.revealed[index]
+                }
+            }
+            Some(Hit::Copy(source)) => self.action = Some(Action::Copy(source)),
+            Some(Hit::Link(url)) => self.confirm_link(url),
+            None => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene(w: u32, h: u32, rows: &[&str]) -> ChatScene {
+        let mut scene = ChatScene::connected(
+            w,
+            h,
+            "Klub Nocny".into(),
+            "Ja".into(),
+            vec!["ogólny".into(), "nocne-wypady".into(), "fotografia".into()],
+        );
+        let ids = ["one", "two", "three", "four", "five"];
+        let people = [
+            "Mira Lis",
+            "Norbert Rak",
+            "Ada Nowak",
+            "Stefan Król",
+            "Emil Polak",
+        ];
+        scene.status("Połączono");
+        scene.snapshot(
+            0,
+            rows.iter().enumerate().map(|(i, content)| Message {
+                raw: None,
+                id: ids[i],
+                name: people[i],
+                created_at: "18:34",
+                content,
+                edited: false,
+                own: false,
+                author_id: ids[i],
+                reply: None,
+                likes: 0,
+                liked: false,
+            }),
+            false,
+        );
+        scene
+    }
+    #[test]
+    fn nested_runs_wrap_without_markers_and_spoilers_stay_hidden_across_lines() {
+        let text = "**Żółć *kot* ✨** ||długa wiadomość o ostatnim odcinku||";
+        let scene = scene(320, 680, &[text]);
+        let row = &scene.room().messages[0];
+        let rich = row.rich.as_ref().unwrap();
+        let Block::Text(p) = &rich.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(p.text, "Żółć kot ✨ długa wiadomość o ostatnim odcinku");
+        assert!(p.runs.iter().any(|r| r.style.strong && r.style.italic));
+        let style = scene.appearance.style;
+        for column in [90, 170, 490] {
+            let height = row.body_height(column, style);
+            assert_eq!(
+                height,
+                wrap(&p.text, style.size, column).count() as u32 * style.leading
+            );
+            assert_eq!(
+                row.paint_body(&mut Surface::new(500, 500), 0, 0, column, style),
+                height as i32
+            );
+        }
+        assert_eq!(rich.revealed, [false]);
+    }
+    #[test]
+    fn spoiler_click_reveals_link_only_then_requires_confirmation() {
+        let mut c = scene(320, 640, &["||[opis](https://example.org/a)||"]);
+        let g = &c.geometry;
+        c.pointer = Some((
+            g.viewport.x + g.padding() + 56,
+            c.row_y(0) + c.room().messages[0].head() as i32 + 8,
+        ));
+        assert!(c.activate_text(0));
+        assert!(!c.tools.is_open());
+        assert_eq!(c.room().messages[0].rich.as_ref().unwrap().revealed, [true]);
+        assert!(c.activate_text(0));
+        assert!(c.tools.is_open());
+        assert!(c.take_action().is_none());
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.take_action().is_none());
+    }
+    #[test]
+    fn code_layout_and_copy_preserve_indentation_and_nested_fences() {
+        let source = "fn main() {\n    let x = 1;\n}\n\u{60}\u{60}\u{60}";
+        let body = format!("Przykład\n{}\nKoniec", code::fenced("rust", source));
+        let mut c = scene(320, 640, &[&body]);
+        let g = &c.geometry;
+        let row = &c.room().messages[0];
+        let top = c.row_y(0) + row.head() as i32 + 2;
+        let height = row.body_height(g.column(), c.appearance.style);
+        assert_eq!(
+            row.paint_body(
+                &mut Surface::new(320, 640),
+                0,
+                0,
+                g.column(),
+                c.appearance.style
+            ),
+            height as i32
+        );
+        c.pointer = Some((
+            g.viewport.x + g.padding() + 52 + g.column() as i32 - 32,
+            top + c.appearance.style.leading as i32 + 10,
+        ));
+        assert!(c.activate_text(0));
+        assert_eq!(c.take_action(), Some(Action::Copy(source.into())));
+    }
+
+    #[test]
+    #[ignore = "writes synthetic transcript previews to STELLARR_PREVIEW_DIR"]
+    fn preview_transcript() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        let snippet = code::fenced(
+            "rust",
+            "fn main() {\n    let n = 3;\n    println!(\"Gwiazdy: {n}\");\n}",
+        );
+        for (w, h) in [(320, 700), (1280, 800)] {
+            for mode in ["kod", "tekst", "polecenia"] {
+                let mut c = scene(
+                    w,
+                    h,
+                    &[
+                        "W końcu widać gwiazdy! **Kto idzie na spacer?**",
+                        "Ja! Spotkajmy się o ~~20:00~~ **20:30** przy zachodniej bramie.",
+                        "Trasa jest [na mapie](https://example.org/trasa). Niespodzianka na końcu to ||pokaz świateł||.",
+                        "Dorzucam kod do licznika gwiazd:",
+                        &snippet,
+                    ],
+                );
+                c.members(
+                    PEOPLE
+                        .iter()
+                        .map(|(name, _, _)| ((*name).into(), (*name).into(), true))
+                        .collect(),
+                );
+                c.composer_permissions(vec![
+                    "mentionEveryone".into(),
+                    "attachFiles".into(),
+                    "createEvents".into(),
+                ]);
+                match mode {
+                    "tekst" => {
+                        c.activate(Control::Format);
+                        c.event(Event::Text("Do zobaczenia!".into()), 0);
+                    }
+                    "kod" => {
+                        c.activate(Control::CodeMode);
+                        c.activate(Control::Language);
+                        c.event(Event::Text("let czas = \"20:30\";".into()), 0);
+                    }
+                    _ => {
+                        c.event(Event::Text("/".into()), 0);
+                    }
+                }
+                let mut surface = Surface::new(w, h);
+                c.draw(&mut surface);
+                let mut out = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("composer-{mode}-{w}.ppm"))).unwrap(),
+                );
+                write!(out, "P6\n{w} {h}\n255\n").unwrap();
+                for p in surface.pixels().as_chunks::<4>().0 {
+                    out.write_all(&p[..3]).unwrap()
                 }
             }
         }
-        line = after;
-        x += w as i32;
     }
-    draw(s, x, y, line, size, INK);
-}
-#[test]
-fn markers() {
-    assert_eq!(span("a **bc** d"), Some(("a ", "**", "bc", " d")));
-    assert_eq!(span("snake_case_name"), None);
-    assert_eq!(span("ż ~~ł~~"), Some(("ż ", "~~", "ł", "")));
-    assert_eq!(span("x * y * z"), None);
 }

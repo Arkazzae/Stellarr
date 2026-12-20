@@ -249,6 +249,13 @@ impl Session {
         };
         match action {
             Action::Copy(_) => unreachable!(),
+            Action::OpenWeb(url) => {
+                if let Some(target) = stellarr_client::chat_ops::safe_link(&url)
+                    && open::that_detached(target).is_err()
+                {
+                    chat.notice("Nie udało się otworzyć przeglądarki.");
+                }
+            }
             Action::Photo(photo) => {
                 let source = photo.source.clone();
                 if !client.command(Command::Photo(photo)) {
