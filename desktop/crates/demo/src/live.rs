@@ -395,7 +395,13 @@ impl ChatScene {
         }
         let anchor = l.anchors[index].take();
         if i == room.messages.len() {
-            room.messages.reserve(rows.size_hint().0);
+            // Leave a little room after initial load so the next live
+            // message does not immediately relocate the entire history.
+            let incoming = rows.size_hint().0;
+            if room.messages.is_empty() && incoming > 0 {
+                room.messages
+                    .reserve(incoming + incoming.div_ceil(16).min(256));
+            }
             for m in rows {
                 let mut row = Row::channel(m, provider);
                 row.group(room.messages.last());
@@ -565,6 +571,45 @@ fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
     assert_eq!(room.messages[1].stamp(), "3 sty 2026, 14:01");
     scene.snapshot(0, [row], false);
     assert_eq!(scene.room().timeline.height(0), height);
+}
+
+#[test]
+fn first_live_append_fits_after_loading_a_page() {
+    let ids = (0..=1000).map(|i| i.to_string()).collect::<Vec<_>>();
+    let rows = ids
+        .iter()
+        .map(|id| Message {
+            raw: None,
+            id,
+            name: "Ada",
+            author_id: "a",
+            created_at: "2026-03-08 10:30",
+            content: "Hello",
+            edited: false,
+            own: false,
+            reply: None,
+            likes: 0,
+            liked: false,
+        })
+        .collect::<Vec<_>>();
+    for n in [50, 1000] {
+        let mut scene =
+            ChatScene::connected(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+        let initial = scene.room().messages.capacity();
+        scene.snapshot(0, [], true);
+        assert_eq!(scene.room().messages.capacity(), initial);
+        scene.snapshot(0, rows[..n].iter().copied(), true);
+        let capacity = scene.room().messages.capacity();
+        let base = scene.room().messages.as_ptr();
+        assert!(capacity > n);
+        for end in [n, n + 1] {
+            scene.snapshot(0, rows[..end].iter().copied(), true);
+            let messages = &scene.room().messages;
+            assert_eq!(messages.len(), end);
+            assert_eq!(messages.capacity(), capacity);
+            assert_eq!(messages.as_ptr(), base);
+        }
+    }
 }
 
 #[test]
