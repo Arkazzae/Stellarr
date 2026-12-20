@@ -510,7 +510,7 @@ fn upload_part(path: &Path) -> ResultWire<(Part, u64)> {
         .map_err(|_| FILE_ERROR)?;
     Ok((part, metadata.len()))
 }
-async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
+pub(crate) async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
     let path = path.to_owned();
     let (part, size) = tokio::task::spawn_blocking(move || upload_part(&path))
         .await
@@ -527,7 +527,7 @@ async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
     Ok(file)
 }
 
-async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
+pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
     if !valid_id(&file.id) || file.size > LIMIT {
         return Err(FILE_ERROR);
     }
