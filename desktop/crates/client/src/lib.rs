@@ -93,6 +93,7 @@ pub enum Event {
     Image(String, u32, u32, Vec<u8>),
     Browser(String),
     Challenge(Vec<(String, bool)>),
+    ChallengeWithKey(Vec<(String, bool)>),
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Voice(voice::Update),

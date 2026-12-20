@@ -1,5 +1,6 @@
 //! No cookie jar. A pre-authentication cookie is confined to the challenge
 //! endpoints, and only the final session is handed to the chat worker.
+pub(super) mod passkey;
 use crate::{Command, Event, INVALID, NETWORK, Output, ResultWire, http, social::Secret};
 use reqwest::{
     Client, Response,
@@ -119,6 +120,8 @@ struct Challenge {
     methods: Vec<Method>,
     #[serde(default)]
     email_code_available: bool,
+    #[serde(default)]
+    passkey_available: bool,
 }
 
 pub(super) async fn challenge(
@@ -138,6 +141,7 @@ pub(super) async fn challenge(
     if challenge.status != "mfa_required" {
         return Err(INVALID);
     }
+    let key = challenge.methods.iter().any(|m| m.r#type == "passkey");
     let methods: Vec<_> = challenge
         .methods
         .into_iter()
@@ -152,12 +156,29 @@ pub(super) async fn challenge(
         })
         .collect();
     choices.push(("Kod zapasowy".into(), false));
-    out.emit(Event::Challenge(choices)).await;
+    out.emit(if key {
+        Event::ChallengeWithKey(choices)
+    } else {
+        Event::Challenge(choices)
+    })
+    .await;
     loop {
         let command = timeout(Duration::from_secs(300), rx.recv())
             .await
             .map_err(|_| crate::SESSION)?;
         let (index, code) = match command {
+            Some(Command::Enroll(Enroll::Passkey)) if key => {
+                let reply = passkey::perform(
+                    client,
+                    origin,
+                    passkey::Kind::Second,
+                    Some((&challenge.challenge_id, &cookie)),
+                    rx,
+                    out,
+                )
+                .await?;
+                return self::cookie(&reply, origin, "session").ok_or(INVALID);
+            }
             Some(Command::Verify(index, code)) if index <= methods.len() => (index, Some(code)),
             Some(Command::SendEmail(index))
                 if methods.get(index).is_some_and(|m| m.r#type == "email") =>
@@ -201,12 +222,15 @@ pub(super) async fn challenge(
 
 #[derive(Debug)]
 pub enum Enrollment {
-    Choose { email: bool },
+    Choose { email: bool, passkey: bool },
+    Key(String),
     Enter(Option<Secret>),
     Save(Vec<Secret>),
 }
 pub enum Enroll {
     Start { email: bool },
+    Passkey,
+    UseKey(Secret),
     Acknowledge,
     Cancel,
 }
@@ -315,6 +339,7 @@ async fn enroll(
     };
     out.emit(Event::Enrollment(Enrollment::Choose {
         email: challenge.email_code_available,
+        passkey: challenge.passkey_available,
     }))
     .await;
     let email = loop {
@@ -322,6 +347,18 @@ async fn enroll(
             .await
             .map_err(|_| crate::SESSION)?
         {
+            Some(Command::Enroll(Enroll::Passkey)) if challenge.passkey_available => {
+                let reply = passkey::perform(
+                    client,
+                    origin,
+                    passkey::Kind::Create,
+                    Some((&challenge.challenge_id, &credentials)),
+                    rx,
+                    out,
+                )
+                .await?;
+                return finish(reply, origin, rx, out).await;
+            }
             Some(Command::Enroll(Enroll::Start { email }))
                 if !email || challenge.email_code_available =>
             {
@@ -372,16 +409,25 @@ async fn enroll(
             continue;
         }
         http::status(reply.status().as_u16())?;
-        let session = cookie(&reply, origin, "session").ok_or(INVALID)?;
-        let answer: Answer = http::decode(reply).await?;
-        if let Some(codes) = answer.recovery_codes.filter(|v| !v.is_empty()) {
-            save_codes(codes, rx, out).await?;
-        }
-        return Ok(Some(session));
+        return finish(reply, origin, rx, out).await;
     }
+}
+async fn finish(
+    reply: Response,
+    origin: &str,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Option<HeaderValue>> {
+    let session = cookie(&reply, origin, "session").ok_or(INVALID)?;
+    let answer: Answer = http::decode(reply).await?;
+    if let Some(codes) = answer.recovery_codes.filter(|v| !v.is_empty()) {
+        save_codes(codes, rx, out).await?;
+    }
+    Ok(Some(session))
 }
 
 pub enum Access {
+    Passkey,
     Password,
     Browser,
     Register {

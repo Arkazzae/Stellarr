@@ -10,17 +10,24 @@ pub(super) fn show(t: &mut Tools, view: View) {
         choices.push(confirm("Zastąp kody zapasowe".into(), Task::Regenerate));
     }
     for method in view.account.methods.iter().filter(|m| !m.pending) {
-        choices.push(if matches!(method.kind.as_str(), "totp" | "email") {
-            confirm(
-                format!("Usuń MFA · {}", method.name),
-                Task::RemoveMethod(method.id.clone()),
-            )
-        } else {
-            run(
-                format!("MFA · {}", method.name),
-                Op::Security(Task::Overview),
-            )
-        });
+        choices.push(
+            if matches!(method.kind.as_str(), "totp" | "email" | "passkey") {
+                confirm(
+                    format!(
+                        "Usuń MFA · {} · {} · {}",
+                        method.kind,
+                        method.id.get(..8).unwrap_or_default(),
+                        method.name
+                    ),
+                    Task::RemoveMethod(method.id.clone()),
+                )
+            } else {
+                run(
+                    format!("MFA · {}", method.name),
+                    Op::Security(Task::Overview),
+                )
+            },
+        );
     }
     if view.sessions.iter().any(|s| !s.current) {
         choices.push(confirm(

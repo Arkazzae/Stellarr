@@ -22,11 +22,12 @@ const FORGOT: usize = 4;
 const SUBMIT: usize = 5;
 const BROWSER: usize = 6;
 const REGISTER: usize = 7;
-const DEMO: usize = 8;
+const PASSKEY: usize = 8;
+const DEMO: usize = 9;
 const LINK: Color = rgb(198, 194, 240);
 
 struct Form {
-    controls: Layout<usize, 9>,
+    controls: Layout<usize, 10>,
     heading: Option<i32>,
     sticker: bool,
     scene: Option<Rect>,
@@ -91,6 +92,7 @@ impl Form {
                 REGISTER,
                 Rect::new(right - 115, field(1).y - label, 115, 18),
             ),
+            (PASSKEY, Rect::new(right - 122, field(0).y - label, 122, 18)),
             (DEMO, Rect::new(right - 76, button.y, 76, button.height)),
         ]);
         Self {
@@ -169,6 +171,7 @@ pub struct Login {
     enrollment: Option<Enrollment>,
     code_page: usize,
     methods: Vec<(String, bool)>,
+    key_available: bool,
     method: usize,
     message: String,
     shown: bool,
@@ -193,6 +196,7 @@ impl Login {
             enrollment: None,
             code_page: 0,
             methods: vec![],
+            key_available: false,
             method: 0,
             message: String::new(),
             shown: false,
@@ -245,7 +249,13 @@ impl Login {
         self.code_page = 0;
         self.enrollment = Some(state);
     }
+    pub fn challenge_with_key(&mut self, methods: Vec<(String, bool)>) {
+        self.challenge(methods);
+        self.key_available = true;
+        self.focus.focused = Some(PASSKEY);
+    }
     pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
+        self.key_available = false;
         self.methods = methods;
         self.method = 0;
         self.challenge_message("");
@@ -259,8 +269,12 @@ impl Login {
         };
     }
     pub fn error(&mut self, msg: &str) {
+        if matches!(self.enrollment, Some(Enrollment::Key(_))) {
+            drop(Secret::new(std::mem::take(&mut self.fields[2]).body));
+        }
         self.browser = false;
         self.methods.clear();
+        self.key_available = false;
         self.enrollment = None;
         self.fields[2] = Draft::default();
         self.shown = false;
@@ -278,8 +292,13 @@ impl Login {
         if matches!(self.enrollment, Some(Enrollment::Save(_))) {
             return !self.busy && i == SUBMIT;
         }
-        if let Some(Enrollment::Choose { email }) = self.enrollment {
-            return !self.busy && (matches!(i, SUBMIT | BROWSER) || (email && i == 1));
+        if matches!(self.enrollment, Some(Enrollment::Key(_))) {
+            return !self.busy
+                && (matches!(i, SUBMIT | BROWSER) || (cfg!(target_os = "linux") && i == 2));
+        }
+        if let Some(Enrollment::Choose { email, passkey }) = self.enrollment {
+            return !self.busy
+                && (matches!(i, SUBMIT | BROWSER) || (email && i == 1) || (passkey && i == 2));
         }
         if self.busy {
             return i == BROWSER;
@@ -297,6 +316,7 @@ impl Login {
             return true;
         }
         match i {
+            PASSKEY => self.key_available,
             0 => self.methods.len() > 1,
             1 => self.methods[self.method].1,
             2 | TOGGLE | SUBMIT | BROWSER => true,
@@ -352,7 +372,10 @@ impl Login {
             self.shown = false;
             return None;
         }
-        if self.enrollment.is_some() && self.busy {
+        if self.enrollment.is_some()
+            && self.busy
+            && !matches!(self.enrollment, Some(Enrollment::Key(_)))
+        {
             return None;
         }
         if matches!(self.enrollment, Some(Enrollment::Save(_)))
@@ -379,7 +402,11 @@ impl Login {
                 }
             }
             Event::Up => {
-                if self.focus.release()? >= TOGGLE || !self.methods.is_empty() {
+                let i = self.focus.release()?;
+                if i == 2 && matches!(self.enrollment, Some(Enrollment::Key(_))) {
+                    return None;
+                }
+                if i >= TOGGLE || !self.methods.is_empty() {
                     return self.activate();
                 }
             }
@@ -437,6 +464,10 @@ impl Login {
         }
         if let Some(enrollment) = &self.enrollment {
             let command = match enrollment {
+                Enrollment::Key(_) => Some(Enroll::UseKey(Secret::new(
+                    std::mem::take(&mut self.fields[2]).body,
+                ))),
+                Enrollment::Choose { passkey: true, .. } if focused == 2 => Some(Enroll::Passkey),
                 Enrollment::Choose { .. } => Some(Enroll::Start {
                     email: focused == 1,
                 }),
@@ -451,6 +482,12 @@ impl Login {
                 self.busy = true;
                 return Some(LoginAction::Enroll(command));
             }
+        }
+        if focused == PASSKEY && self.key_available {
+            self.busy = true;
+            self.shown = false;
+            self.fields[2] = Draft::default();
+            return Some(LoginAction::Enroll(Enroll::Passkey));
         }
         if !self.methods.is_empty() && focused != TOGGLE {
             self.shown = false;
@@ -520,6 +557,19 @@ impl Login {
             self.message = "Podaj adres instancji.".into();
             self.focus.focused = Some(0);
             return None;
+        }
+        if focused == PASSKEY {
+            self.busy = true;
+            self.shown = false;
+            self.fields[2] = Draft::default();
+            self.focus = Focus::default();
+            self.message.clear();
+            return Some(LoginAction::Connect {
+                access: Access::Passkey,
+                origin,
+                username: String::new(),
+                password: String::new(),
+            });
         }
         if focused == BROWSER {
             self.busy = true;
@@ -672,6 +722,21 @@ impl Login {
         }
         for &(i, r) in &self.form.controls.0 {
             let mfa = !self.methods.is_empty();
+            if i == PASSKEY && !self.enabled(i) {
+                continue;
+            }
+            if let Some(Enrollment::Key(origin)) = &self.enrollment
+                && !matches!(i, SUBMIT | BROWSER)
+                && !(i == 2 && cfg!(target_os = "linux"))
+            {
+                if i == 0 {
+                    draw(s, x, r.y, "Klucz dostępu", 15, INK);
+                }
+                if i == 1 {
+                    s.with_clip(r, |s| draw(s, x, r.y, origin, 14, LINK));
+                }
+                continue;
+            }
             if !mfa
                 && !matches!(self.route, Route::Login)
                 && (matches!(i, FORGOT | DEMO)
@@ -694,11 +759,15 @@ impl Login {
             let focus = self.focus.focused == Some(i) && self.enabled(i);
             let hover = self.focus.hovered == Some(i) && self.enabled(i);
             let active = hover && self.focus.pressed == Some(i);
-            if let Some(Enrollment::Choose { email }) = &self.enrollment
+            if let Some(Enrollment::Choose { email, passkey }) = &self.enrollment
                 && !matches!(i, SUBMIT | BROWSER)
             {
                 if i == 0 {
                     draw(s, x, r.y, "Włącz weryfikację dwuetapową", 15, INK);
+                }
+                if i == 2 && *passkey {
+                    s.rounded(r, 8, FIELD);
+                    draw(s, x + 10, r.y + 8, "Dodaj klucz dostępu", 14, LINK);
                 }
                 if i == 1 && *email {
                     s.rounded(r, 8, FIELD);
@@ -763,7 +832,9 @@ impl Login {
                     s,
                     r.x,
                     label_y,
-                    if mfa {
+                    if matches!(self.enrollment, Some(Enrollment::Key(_))) {
+                        "PIN klucza (puste dla biometrii)"
+                    } else if mfa {
                         "Kod weryfikacyjny"
                     } else {
                         self.route.labels()[i]
@@ -814,6 +885,14 @@ impl Login {
                         "Pokaż"
                     }
                 }
+                PASSKEY => "Klucz dostępu",
+                SUBMIT if matches!(self.enrollment, Some(Enrollment::Key(_))) => {
+                    if self.busy {
+                        "Potwierdź na kluczu…"
+                    } else {
+                        "Użyj klucza"
+                    }
+                }
                 FORGOT => "Nie pamiętam hasła",
                 REGISTER => match self.route {
                     Route::Details { founder: true, .. } => "Zaproszenie",
@@ -844,13 +923,13 @@ impl Login {
                 _ => "SSO w przeglądarce",
             };
             let size = match i {
-                TOGGLE | FORGOT | REGISTER => 13,
+                TOGGLE | FORGOT | REGISTER | PASSKEY => 13,
                 SUBMIT => 16,
                 _ => 14,
             };
             let color = if self.busy && i != BROWSER {
                 DIM
-            } else if matches!(i, FORGOT | REGISTER) && !hover {
+            } else if matches!(i, FORGOT | REGISTER | PASSKEY) && !hover {
                 LINK
             } else if i == TOGGLE && !hover {
                 BODY
@@ -858,7 +937,7 @@ impl Login {
                 INK
             };
             let mut y = r.y;
-            if i >= SUBMIT && i != REGISTER {
+            if i >= SUBMIT && !matches!(i, REGISTER | PASSKEY) {
                 let primary = i == SUBMIT;
                 let edge = if primary {
                     rgb(74, 65, 161)
@@ -884,7 +963,7 @@ impl Login {
             if focus {
                 s.border(
                     Rect { y, ..r },
-                    if matches!(i, FORGOT | REGISTER) {
+                    if matches!(i, FORGOT | REGISTER | PASSKEY) {
                         4
                     } else {
                         10
@@ -895,7 +974,7 @@ impl Login {
             }
             let tw = width(label, size) as i32;
             let left = r.x
-                + if matches!(i, FORGOT | REGISTER) {
+                + if matches!(i, FORGOT | REGISTER | PASSKEY) {
                     r.width as i32 - tw
                 } else {
                     (r.width as i32 - tw) / 2
@@ -941,7 +1020,10 @@ mod tests {
     fn enrollment_requires_explicit_choice_and_backup_acknowledgment() {
         use stellarr_client::social::Secret;
         let mut login = Login::new(320, 300, String::new());
-        login.enrollment(Enrollment::Choose { email: true });
+        login.enrollment(Enrollment::Choose {
+            email: true,
+            passkey: true,
+        });
         assert!(matches!(
             click(&mut login, 1),
             Some(LoginAction::Enroll(Enroll::Start { email: true }))
@@ -1023,6 +1105,37 @@ mod tests {
         assert!(login.methods.is_empty());
     }
     #[test]
+    fn native_passkey_prompts_are_explicit_and_never_send_passwords() {
+        let origin = "https://chat.example";
+        let mut login = Login::new(320, 300, origin.into());
+        click(&mut login, 2);
+        login.event(Event::Text("unused".into()));
+        assert!(
+            matches!(click(&mut login,PASSKEY),Some(LoginAction::Connect{access:Access::Passkey,password,..}) if password.is_empty())
+        );
+        assert!(login.fields[2].body.is_empty());
+        login.enrollment(Enrollment::Choose {
+            email: false,
+            passkey: true,
+        });
+        assert!(matches!(
+            click(&mut login, 2),
+            Some(LoginAction::Enroll(Enroll::Passkey))
+        ));
+        login.enrollment(Enrollment::Key(origin.into()));
+        assert!(!login.enabled(TOGGLE));
+        assert!(matches!(
+            click(&mut login, SUBMIT),
+            Some(LoginAction::Enroll(Enroll::UseKey(_)))
+        ));
+        let mut login = Login::new(320, 300, origin.into());
+        login.challenge_with_key(vec![("Kod zapasowy".into(), false)]);
+        assert!(matches!(
+            click(&mut login, PASSKEY),
+            Some(LoginAction::Enroll(Enroll::Passkey))
+        ));
+    }
+    #[test]
     fn keyboard_demo_and_password_visibility() {
         let mut login = Login::new(420, 680, String::new());
         login.event(Event::Tab { reverse: true });
@@ -1079,7 +1192,10 @@ mod tests {
             for page in ["login", "enroll", "key", "codes", "register", "forgot"] {
                 let mut login = Login::new(w, h, "https://example.test".into());
                 match page {
-                    "enroll" => login.enrollment(Enrollment::Choose { email: true }),
+                    "enroll" => login.enrollment(Enrollment::Choose {
+                        email: true,
+                        passkey: true,
+                    }),
                     "key" => login.enrollment(Enrollment::Enter(Some(Secret::new(
                         "DEMOEXAMPLEONLYX".repeat(2),
                     )))),

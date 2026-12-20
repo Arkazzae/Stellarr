@@ -1,0 +1,315 @@
+//! Native WebAuthn client. Only server options cross HTTP. The PIN is local
+//! to libfido2, and the private credential never enters the client.
+#![cfg_attr(not(any(test, windows, target_os = "linux")), allow(dead_code))]
+use super::*;
+use data_encoding::BASE64URL_NOPAD as B64;
+use ring::digest::{SHA256, digest};
+use serde_json::Value;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+mod windows;
+
+const REJECTED: &str = "Nie udało się potwierdzić klucza dostępu.";
+const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
+const UNAVAILABLE: &str = "Klucze dostępu są niedostępne na tej instancji.";
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Login,
+    Second,
+    Create,
+}
+
+struct User {
+    id: Vec<u8>,
+    name: String,
+    display: String,
+}
+struct Options {
+    rp: String,
+    client: Vec<u8>,
+    ids: Vec<Vec<u8>>,
+    user: Option<User>,
+    timeout: u32,
+}
+
+fn field<'a>(v: &'a Value, k: &str) -> ResultWire<&'a str> {
+    v[k].as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control))
+        .ok_or(INVALID)
+}
+fn bytes(v: &Value, key: &str, max: usize) -> ResultWire<Vec<u8>> {
+    let b = B64.decode(field(v, key)?.as_bytes()).map_err(|_| INVALID)?;
+    if b.is_empty() || b.len() > max {
+        return Err(INVALID);
+    }
+    Ok(b)
+}
+fn domain(origin: &str) -> ResultWire<String> {
+    let url = url::Url::parse(origin).map_err(|_| ORIGIN)?;
+    let host = url.domain().ok_or(ORIGIN)?;
+    if url.origin().ascii_serialization() != origin
+        || (url.scheme() != "https"
+            && !(cfg!(test) && host == "localhost" && url.scheme() == "http"))
+        || host.len() > 253
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return Err(ORIGIN);
+    }
+    Ok(host.into())
+}
+impl Options {
+    fn parse(origin: &str, kind: Kind, v: Value) -> ResultWire<Self> {
+        let rp = domain(origin)?;
+        let create = kind == Kind::Create;
+        let (site, selection, list) = if create {
+            (
+                &v["rp"]["id"],
+                &v["authenticatorSelection"],
+                "excludeCredentials",
+            )
+        } else {
+            (&v["rpId"], &v, "allowCredentials")
+        };
+        if site != &rp {
+            return Err(ORIGIN);
+        }
+        if selection["userVerification"] != "required" || !v["extensions"].is_null() {
+            return Err(INVALID);
+        }
+        let timeout = v["timeout"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(INVALID)?
+            .min(120_000) as u32;
+        let challenge = bytes(&v, "challenge", 32)?;
+        if challenge.len() != 32 {
+            return Err(INVALID);
+        }
+        let descriptors = v[list]
+            .as_array()
+            .filter(|d| d.len() <= 128)
+            .ok_or(INVALID)?;
+        if !create && ((kind == Kind::Login) != descriptors.is_empty()) {
+            return Err(INVALID);
+        }
+        let mut ids = Vec::new();
+        for d in descriptors {
+            if d["type"] != "public-key" {
+                return Err(INVALID);
+            }
+            ids.push(bytes(d, "id", 1023)?);
+        }
+        let user = if create {
+            if v["attestation"] != "none"
+                || !v["pubKeyCredParams"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|e| e["type"] == "public-key" && e["alg"] == -7)
+                })
+            {
+                return Err(INVALID);
+            }
+            let u = &v["user"];
+            Some(User {
+                id: bytes(u, "id", 64)?,
+                name: field(u, "name")?.into(),
+                display: field(u, "displayName")?.into(),
+            })
+        } else {
+            None
+        };
+        let action = if create {
+            "webauthn.create"
+        } else {
+            "webauthn.get"
+        };
+        let client=serde_json::to_vec(&json!({"type":action,"origin":origin,"challenge":B64.encode(&challenge),"crossOrigin":false})).map_err(|_|INVALID)?;
+        Ok(Self {
+            rp,
+            client,
+            ids,
+            user,
+            timeout,
+        })
+    }
+    fn response(
+        &self,
+        id: &[u8],
+        auth: &[u8],
+        signature: &[u8],
+        handle: &[u8],
+    ) -> ResultWire<Value> {
+        if id.is_empty()
+            || id.len() > 1023
+            || auth.len() < 37
+            || auth.len() > 65535
+            || auth[..32] != *digest(&SHA256, self.rp.as_bytes()).as_ref()
+            || auth[32] & 5 != 5
+        {
+            return Err(REJECTED);
+        }
+        let mut response = json!({"clientDataJSON":B64.encode(&self.client)});
+        let listed = self.ids.iter().any(|v| v == id);
+        if self.user.is_some() {
+            if listed
+                || auth[32] & 64 == 0
+                || auth.len() <= 55 + id.len()
+                || u16::from_be_bytes([auth[53], auth[54]]) as usize != id.len()
+                || &auth[55..55 + id.len()] != id
+            {
+                return Err(REJECTED);
+            }
+            // WebAuthn "none": strip identifying attestation and AAGUID.
+            let mut object = b"\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData".to_vec();
+            if auth.len() <= 255 {
+                object.extend_from_slice(&[0x58, auth.len() as u8]);
+            } else {
+                object.push(0x59);
+                object.extend_from_slice(&(auth.len() as u16).to_be_bytes());
+            }
+            object.extend_from_slice(&auth[..37]);
+            object.extend_from_slice(&[0; 16]);
+            object.extend_from_slice(&auth[53..]);
+            response["attestationObject"] = json!(B64.encode(&object));
+            response["transports"] = json!([]);
+        } else {
+            if (!self.ids.is_empty() && !listed)
+                || (self.ids.is_empty() && handle.is_empty())
+                || handle.len() > 64
+                || signature.is_empty()
+                || signature.len() > 4096
+                || auth[32] & 64 != 0
+            {
+                return Err(REJECTED);
+            }
+            response["authenticatorData"] = json!(B64.encode(auth));
+            response["signature"] = json!(B64.encode(signature));
+            response["userHandle"] = json!((!handle.is_empty()).then(|| B64.encode(handle)));
+        }
+        let id = B64.encode(id);
+        Ok(
+            json!({"id":id,"rawId":id,"type":"public-key","response":response,"clientExtensionResults":{}}),
+        )
+    }
+}
+#[cfg(any(windows, target_os = "linux"))]
+unsafe fn buffer<'a>(ptr: *const u8, len: usize) -> ResultWire<&'a [u8]> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() || len > 65535 {
+        return Err(REJECTED);
+    }
+    // SAFETY: caller keeps the owning native response alive until encoding.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+fn native(options: Options, pin: Secret) -> ResultWire<Value> {
+    #[cfg(test)]
+    if options.rp == "localhost" {
+        return tests::answer(options);
+    }
+    #[cfg(windows)]
+    {
+        drop(pin);
+        windows::perform(options)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::perform(options, pin)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (options, pin);
+        Err(UNAVAILABLE)
+    }
+}
+
+pub(crate) async fn perform(
+    client: &Client,
+    origin: &str,
+    kind: Kind,
+    challenge: Option<(&str, &HeaderValue)>,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Response> {
+    domain(origin)?;
+    let (path, begin, end) = match kind {
+        Kind::Login => ("passkey", "options", "login"),
+        Kind::Second => ("mfa/passkey", "options", "verify"),
+        Kind::Create => ("mfa/enroll/passkey", "start", "confirm"),
+    };
+    let post = |step: &str| client.post(format!("{origin}/api/auth/{path}/{step}"));
+    let mut body = json!({});
+    let mut request = post(begin);
+    if let Some((id, cookie)) = challenge {
+        body["challengeId"] = json!(id);
+        request = request.header(COOKIE, cookie.clone());
+    }
+    let options = request.json(&body).send().await.map_err(|_| NETWORK)?;
+    if matches!(options.status().as_u16(), 404 | 409 | 503) {
+        return Err(UNAVAILABLE);
+    }
+    http::status(options.status().as_u16())?;
+    let token = match challenge {
+        Some((_, token)) => token.clone(),
+        None => cookie(&options, origin, "passkey").ok_or(INVALID)?,
+    };
+    let options = Options::parse(origin, kind, http::decode(options).await?)?;
+    let deadline = Duration::from_millis(options.timeout as u64);
+    let response = timeout(deadline, async {
+        out.emit(Event::Enrollment(Enrollment::Key(origin.into())))
+            .await;
+        let pin = loop {
+            match rx.recv().await {
+                Some(Command::Enroll(Enroll::UseKey(pin))) => break pin,
+                None | Some(Command::Enroll(Enroll::Cancel)) => return Err(REJECTED),
+                _ => continue,
+            }
+        };
+        let mut job = tokio::task::spawn_blocking(move || native(options, pin));
+        // Closing the native dialog is platform-specific. On local cancel,
+        // discard even an already queued result before committing to HTTP.
+        loop {
+            tokio::select! {
+                biased;
+                command=rx.recv()=>if matches!(command,None|Some(Command::Enroll(Enroll::Cancel))){
+                    job.abort();
+                    return Err(REJECTED);
+                },
+                result=&mut job=>return result.map_err(|_|REJECTED)?,
+            }
+        }
+    })
+    .await
+    .map_err(|_| REJECTED)??;
+    body["response"] = response;
+    if kind == Kind::Create {
+        body["name"] = json!("Stellarr Desktop");
+    }
+    if kind == Kind::Login {
+        body["keepSignedIn"] = json!(false);
+    }
+    let result = post(end)
+        .header(COOKIE, token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    if matches!(result.status().as_u16(), 400 | 401 | 403) {
+        return Err(REJECTED);
+    }
+    http::status(result.status().as_u16())?;
+    Ok(result)
+}

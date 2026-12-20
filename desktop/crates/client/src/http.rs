@@ -123,12 +123,18 @@ impl Api {
         let session = |response: &reqwest::Response| {
             crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
         };
-        let cookie = if matches!(access, Access::Browser) {
+        let cookie = if matches!(access, Access::Passkey) {
+            use crate::auth::passkey;
+            drop(creds.password);
+            session(
+                &passkey::perform(&client, &origin, passkey::Kind::Login, None, rx, out).await?,
+            )?
+        } else if matches!(access, Access::Browser) {
             session(&crate::auth::browser(&client, &origin, out).await?)?
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
             let (request, reason) = match access {
-                Access::Browser => unreachable!(),
+                Access::Browser | Access::Passkey => unreachable!(),
                 Access::Forgot { email } => {
                     checked(post("password/forgot").json(&json!({"email":email}))).await?;
                     out.emit(Event::Recovery(Recovery::Requested)).await;

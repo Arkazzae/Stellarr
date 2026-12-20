@@ -455,6 +455,11 @@ impl Session {
                     self.login = None;
                 }
             }
+            Update::ChallengeWithKey(methods) => {
+                if let Some(login) = &mut self.login {
+                    login.challenge_with_key(methods)
+                }
+            }
             Update::Challenge(methods) => {
                 if let Some(login) = &mut self.login {
                     login.challenge(methods)
