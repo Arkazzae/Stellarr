@@ -97,9 +97,21 @@ Choose **Serwery · znajdź lub utwórz** in settings or the channel **+** menu 
 
 The server's permissions determine which administration controls appear. You can edit the server name and description, create and edit text or voice channels, manage roles, create and copy invite links, revoke invitations, remove members, ban with an optional reason and lift bans. Check invite destinations before sharing. Role assignment replaces the member's role selection. Confirm the displayed target or choose **Anuluj**. Access can change while a dialog is open, and the server may require fresh authentication.
 
-Deleting a channel reloads the server. Finish sends and clear drafts first. A newly created voice channel may require reloading the server. The settings panel also offers a paged audit trail and permission overrides for channels and sections. Select a channel or section under **Uprawnienia**. Choose a role or open **Uprawnienia osób** and select a member by username. Check the target in the editor title. Cycle each permission through inherit, allow and deny, then choose **Zapisz**. Saving with every permission inherited clears that override. The server checks role hierarchy and can require fresh authentication. Use the web app for bot installation and running activities.
+Deleting a channel reloads the server. Finish sends and clear drafts first. A newly created voice channel may require reloading the server. The settings panel also offers a paged audit trail and permission overrides for channels and sections. Select a channel or section under **Uprawnienia**. Choose a role or open **Uprawnienia osób** and select a member by username. Check the target in the editor title. Cycle each permission through inherit, allow and deny, then choose **Zapisz**. Saving with every permission inherited clears that override. The server checks role hierarchy and can require fresh authentication. Use the web app to run activities.
 
 In settings, choose **+ Nowa sekcja** to create a section. Select an existing section to rename it or move it above or below the named neighbor. If the list changes, reopen settings before trying again. Only empty sections can be deleted. Choose **Usuń pustą sekcję…**, check the section name and confirm. Reload the server to refresh the channel list.
+
+- **Kolejność i sekcje kanałów** moves a channel within its group or to the end of another section. Review inherited access before confirming a section change.
+- **Uczestnicy rozmów** lists other participants. Confirm the person and room to disconnect someone or move them to another voice channel.
+- **Aktywne zaproszenia → Zaproś znajomych…** sends an inbox invitation to a friend. Existing members are marked.
+- **Ikona i emoji serwera** accepts PNG, JPEG, GIF and WebP files. Icons can be up to 4 MiB and emoji up to 512 KiB. Check the filename before sharing the image with members.
+- **Domyślne powiadomienia serwera** changes the server defaults. For personal channel mutes, choose **Mój profil i preferencje → Moje wyciszenia kanałów**.
+
+### Server owner
+
+Open **Właściciel · boty i webhooki** to review installations, bot versions, operators and text channel grants. The [bot and webhook guide](docs/bots.md) covers installation and removal. Incoming webhook URLs are available for one explicit copy immediately after creation or rotation. Stop sharing your screen first. Anyone with the URL can post to the channel. Clear your clipboard history after use.
+
+Ownership transfer grants control to another member. On the instance server this includes control of the instance. Deleting a server permanently removes its contents. The API protects the instance server from deletion. Finish pending sends, send or clear channel drafts and leave calls first. Check the server and member IDs, type the exact phrase shown and confirm separately. Both operations clear the local server transcript cache and reload the available channels. You may need to sign in again with MFA.
 
 ## History, synchronization and privacy
 
