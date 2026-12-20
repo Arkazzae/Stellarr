@@ -286,6 +286,12 @@ impl ChatScene {
                 },
             ));
         }
+        if self.live.is_some() && card.id != self.shell.me_id {
+            out.push((
+                Rect::new(r.x + r.width as i32 - 78, r.y + 6, 36, 36),
+                self.person_icon(&card.id),
+            ));
+        }
         out
     }
     pub(super) fn card_event(&mut self, event: &Event) -> bool {
@@ -310,8 +316,9 @@ impl ChatScene {
                 self.pointer = None;
                 None
             }
-            Event::Tab { .. } => {
-                card.active = (card.active + 1) % buttons.len();
+            Event::Tab { reverse } => {
+                card.active =
+                    (card.active + if reverse { buttons.len() - 1 } else { 1 }) % buttons.len();
                 None
             }
             Event::Down if self.pointer.is_some_and(|(x, y)| !rect.contains(x, y)) => Some(0),
@@ -328,16 +335,17 @@ impl ChatScene {
             let id = card.id.clone();
             self.shell.card = None;
             self.focus.pressed = None;
-            if i == 1 {
+            if i > 0 {
                 if self.overlay() {
                     self.shell.roster = Some(false);
                     self.relayout();
                 }
-                if id == self.shell.me_id {
+                if i == 2 {
+                    self.person_actions(id);
+                } else if id == self.shell.me_id {
                     self.open_account_card();
                 } else {
-                    self.activate(Control::Social);
-                    self.action = Some(Action::Social(stellarr_client::social::Op::Open(id)));
+                    self.relationship(id.clone(), stellarr_client::social::Op::Open(id));
                 }
             }
         }
@@ -390,7 +398,7 @@ impl ChatScene {
                 }
             }
             for (i, (b, name)) in self.card_buttons(card).into_iter().enumerate() {
-                if i == 0 {
+                if i != 1 {
                     s.rounded(b, 16, Color::rgba(0, 0, 0, 160));
                     icon(s, name, b.x + 8, b.y + 8, 16, WHITE);
                 } else {

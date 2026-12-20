@@ -14,7 +14,7 @@ pub(super) struct Panel {
     extra: composer::Composer,
     pub unread: bool,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
-    list: State,
+    pub(super) list: State,
     conversation: Option<(String, Page)>,
     field: Draft,
     unlocked: bool,
@@ -314,6 +314,7 @@ impl ChatScene {
             p.unread = list.conversations.iter().any(|c| c.unread > 0)
                 || list.requests.iter().any(|r| r.direction == "incoming");
             if !p.open {
+                p.list = list;
                 return None;
             }
             // This refresh updates the directory, never the active trust state,

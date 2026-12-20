@@ -9,6 +9,7 @@ mod form;
 mod integration;
 mod memo;
 mod moderation;
+mod person;
 mod security;
 mod servers;
 mod settings;
@@ -68,6 +69,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Relationship(String, Box<stellarr_client::social::Op>),
     FormatTray,
     IntegrationLink(String),
     SignOut,
@@ -572,6 +574,10 @@ impl ChatScene {
             }
             Pick::IntegrationLink(url) => {
                 self.confirm_link(url);
+                return;
+            }
+            Pick::Relationship(id, op) => {
+                self.relationship(id, *op);
                 return;
             }
             Pick::SignOut => {
