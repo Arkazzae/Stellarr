@@ -249,6 +249,7 @@ impl ChatScene {
         let t = &self.room().timeline;
         (!self.social.open
             && !self.shell.media_open
+            && !self.appearance.open
             && !self.tools.is_open()
             && !self.overlay()
             && !self.shell.drawer
@@ -328,7 +329,8 @@ impl ChatScene {
         Rect::new(
             self.geometry.viewport.x + self.geometry.padding() + 52,
             self.row_y(i + 1)
-                - 37
+                - 23
+                - self.appearance.style.pad as i32
                 - self.room().messages[i].extra_height(self.geometry.column()) as i32,
             54,
             24,
@@ -600,6 +602,7 @@ impl ChatScene {
     }
     pub fn dismissible(&self) -> bool {
         self.shell.format
+            || self.appearance.open
             || self.tools.is_open()
             || self.shell.drawer
             || self.overlay()
@@ -661,6 +664,7 @@ impl ChatScene {
     pub(super) fn activate(&mut self, c: Control) {
         let a = self.active;
         let col = self.geometry.column();
+        let style = self.appearance.style;
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
@@ -718,7 +722,7 @@ impl ChatScene {
             }
             Admin => {
                 self.shell.drawer = false;
-                self.open_admin();
+                self.open_appearance();
             }
             Attach => self.open_attach(),
             More(i) => self.open_more(i),
@@ -787,7 +791,8 @@ impl ChatScene {
                             let (before, after) = room.messages.split_at_mut(i);
                             after[0].group(before.last());
                         }
-                        let heights: Vec<_> = room.messages.iter().map(|m| m.height(col)).collect();
+                        let heights: Vec<_> =
+                            room.messages.iter().map(|m| m.height(col, style)).collect();
                         let offset = room.timeline.offset();
                         let end = room.timeline.row_y(room.timeline.len())
                             <= self.geometry.viewport.height as i64;
@@ -814,7 +819,7 @@ impl ChatScene {
                     } else {
                         m.liked = !m.liked;
                         m.likes = m.likes.saturating_add_signed(if m.liked { 1 } else { -1 });
-                        room.timeline.set_height(i, m.height(col));
+                        room.timeline.set_height(i, m.height(col, style));
                     }
                 }
             }
@@ -857,7 +862,7 @@ impl ChatScene {
                             let m = &mut room.messages[i];
                             m.body = body;
                             m.edited = true;
-                            room.timeline.set_height(i, m.height(col));
+                            room.timeline.set_height(i, m.height(col, style));
                         }
                     } else {
                         let reply = match &room.mode {
@@ -876,7 +881,7 @@ impl ChatScene {
                             grouped: false,
                         };
                         row.group(room.messages.last());
-                        room.timeline.append(&[row.height(col)]);
+                        room.timeline.append(&[row.height(col, style)]);
                         room.messages.push(row);
                         room.timeline.scroll_to_end();
                     }
@@ -942,7 +947,7 @@ impl ChatScene {
         let g = &self.geometry;
         let y = if self.social.open {
             g.h.saturating_sub(h)
-        } else if self.tools.is_open() {
+        } else if self.appearance.open || self.tools.is_open() {
             0
         } else if self.shell.drawer || self.overlay() {
             g.h.saturating_sub(h)

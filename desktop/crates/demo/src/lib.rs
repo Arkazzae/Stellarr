@@ -9,21 +9,29 @@ use stellarr_ui::{
 const SIDE: i32 = 316;
 const TOP: i32 = 52;
 const FOOTER: i32 = 78;
-const ROOM: Color = rgb(34, 35, 39);
-const PANEL: Color = rgb(24, 24, 27);
-const FIELD: Color = rgb(30, 31, 35);
-const LINE: Color = rgb(41, 46, 57);
-const INK: Color = rgb(243, 244, 246);
-const BODY: Color = rgb(185, 190, 201);
-const DIM: Color = rgb(154, 160, 173);
-const BRAND: Color = rgb(111, 101, 209);
-const LILAC: Color = rgb(184, 176, 255);
-const MINT: Color = rgb(61, 214, 140);
+const ROOM: Color = rgb(34, 35, 39).role(0);
+const PANEL: Color = rgb(24, 24, 27).role(1);
+const FIELD: Color = rgb(30, 31, 35).role(2);
+const LINE: Color = rgb(41, 46, 57).role(3);
+const INK: Color = rgb(243, 244, 246).role(4);
+const BODY: Color = rgb(185, 190, 201).role(5);
+const DIM: Color = rgb(154, 160, 173).role(6);
+const BRAND: Color = rgb(111, 101, 209).role(7);
+const LILAC: Color = rgb(184, 176, 255).role(8);
+const MINT: Color = rgb(61, 214, 140).role(9);
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::rgb(r, g, b)
 }
 
+const OVER: Color = rgb(39, 39, 42).role(10);
+const SOFT: Color = rgb(46, 43, 69).role(11);
+const RED: Color = rgb(255, 131, 136).role(12);
+const CANVAS: Color = rgb(9, 9, 11).role(13);
+const ON_BRAND: Color = rgb(255, 255, 255).role(14);
+const WHITE: Color = rgb(255, 255, 255);
+mod appearance;
+use appearance::{Appearance, Type};
 mod chat_ops;
 mod editor;
 mod fixture;
@@ -79,12 +87,12 @@ impl Row {
             .map_or_else(|| i.to_string(), |m| m.id.clone())
     }
 
-    fn height(&self, column: u32) -> u32 {
+    fn height(&self, column: u32, style: Type) -> u32 {
         self.extra_height(column)
             + self.head()
-            + 14
+            + style.pad
             + if self.edited { 18 } else { 0 }
-            + 24 * wrap(&self.body, 15, column).count() as u32
+            + style.leading * wrap(&self.body, style.size, column).count() as u32
             + if self.likes > 0 { 30 } else { 0 }
     }
 }
@@ -104,6 +112,7 @@ struct Room {
 }
 
 pub struct ChatScene {
+    appearance: Appearance,
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
     tools: chat_ops::Tools,
@@ -129,7 +138,7 @@ impl ChatScene {
                 let messages = fixture::messages(id, rows);
                 let heights: Vec<_> = messages
                     .iter()
-                    .map(|r| r.height(geometry.column()))
+                    .map(|r| r.height(geometry.column(), Type::default()))
                     .collect();
                 Room {
                     messages,
@@ -140,6 +149,7 @@ impl ChatScene {
             })
             .collect();
         Self {
+            appearance: Appearance::initial(),
             live: None,
             voice: None,
             social: Default::default(),
@@ -189,7 +199,7 @@ impl ChatScene {
                 let heights: Vec<_> = room
                     .messages
                     .iter()
-                    .map(|r| r.height(next.column()))
+                    .map(|r| r.height(next.column(), self.appearance.style))
                     .collect();
                 room.timeline.reflow(&heights, next.viewport.height);
             } else {
@@ -217,6 +227,9 @@ impl ChatScene {
         if self.voice_overlay_hit().is_some() {
             return Cursor::Pointer;
         }
+        if self.appearance.open {
+            return self.appearance.cursor();
+        }
         if self.social.open {
             return self.social.cursor();
         }
@@ -232,6 +245,10 @@ impl ChatScene {
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
         if self.voice_event(&event) {
+            return true;
+        }
+        if self.appearance.open {
+            self.appearance_event(event);
             return true;
         }
         if self.social.open {

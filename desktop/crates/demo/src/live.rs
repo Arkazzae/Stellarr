@@ -23,7 +23,7 @@ pub(super) struct Meta {
     pub author_id: String,
 }
 impl Row {
-    fn update(&mut self, msg: Message<'_>, column: u32) -> Option<u32> {
+    fn update(&mut self, msg: Message<'_>, column: u32, style: Type) -> Option<u32> {
         let meta = self.remote.as_mut()?;
         let rich_changed = match (&meta.raw, msg.raw) {
             (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
@@ -50,7 +50,7 @@ impl Row {
             return None;
         }
         self.body = msg.content.into();
-        Some(self.height(column))
+        Some(self.height(column, style))
     }
 }
 impl From<Message<'_>> for Row {
@@ -260,6 +260,7 @@ impl ChatScene {
     fn merge_rows<'a>(&mut self, index: usize, rows: impl IntoIterator<Item = Message<'a>>) {
         let l = self.live.as_mut().unwrap();
         let column = self.geometry.column();
+        let style = self.appearance.style;
         let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[index];
         let mut rows = rows.into_iter().peekable();
@@ -270,7 +271,7 @@ impl ChatScene {
                 .peek()
                 .is_some_and(|m| room.messages[i].remote.as_ref().unwrap().id == m.id)
         {
-            if let Some(height) = room.messages[i].update(rows.next().unwrap(), column) {
+            if let Some(height) = room.messages[i].update(rows.next().unwrap(), column, style) {
                 room.timeline.set_height(i, height);
             }
             i += 1;
@@ -280,7 +281,7 @@ impl ChatScene {
             for m in rows {
                 let mut row = Row::from(m);
                 row.group(room.messages.last());
-                room.timeline.append(&[row.height(column)]);
+                room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
             }
             if anchor.is_none() {
@@ -303,18 +304,18 @@ impl ChatScene {
                 let (row, height) = if let Some((id, (mut row, height))) = prior.remove_entry(m.id)
                 {
                     row.remote.as_mut().unwrap().id = id;
-                    let h = row.update(m, column).unwrap_or(height);
+                    let h = row.update(m, column, style).unwrap_or(height);
                     (row, h)
                 } else {
                     let row = Row::from(m);
-                    let h = row.height(column);
+                    let h = row.height(column, style);
                     (row, h)
                 };
                 let mut row = row;
                 let was = row.grouped;
                 row.group(room.messages.last());
                 heights.push(if was != row.grouped {
-                    row.height(column)
+                    row.height(column, style)
                 } else {
                     height
                 });

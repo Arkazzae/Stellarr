@@ -31,28 +31,28 @@ fn span(line: &str) -> Option<(&str, &str, &str, &str)> {
     None
 }
 
-pub(super) fn line(s: &mut Surface, mut x: i32, y: i32, mut line: &str) {
+pub(super) fn line(s: &mut Surface, mut x: i32, y: i32, mut line: &str, size: u32) {
     while let Some((before, marker, body, after)) = span(line) {
-        draw(s, x, y, before, 15, INK);
-        x += width(before, 15) as i32;
-        let w = width(body, 15);
+        draw(s, x, y, before, size, INK);
+        x += width(before, size) as i32;
+        let w = width(body, size);
         match marker {
             "`" => {
                 s.rounded(Rect::new(x - 2, y - 1, w + 4, 21), 4, PANEL);
-                draw(s, x, y, body, 15, LILAC);
+                draw(s, x, y, body, size, LILAC);
             }
             "~~" => {
-                draw(s, x, y, body, 15, BODY);
+                draw(s, x, y, body, size, BODY);
                 s.fill(Rect::new(x, y + 10, w, 1), BODY);
             }
             "**" | "__" => {
-                draw(s, x, y, body, 15, INK);
-                draw(s, x + 1, y, body, 15, INK);
+                draw(s, x, y, body, size, INK);
+                draw(s, x + 1, y, body, size, INK);
             }
             _ => {
                 for strip in 0..4 {
                     s.with_clip(Rect::new(x - 2, y + 5 * strip, w + 6, 5), |s| {
-                        draw(s, x + 2 - strip, y, body, 15, INK)
+                        draw(s, x + 2 - strip, y, body, size, INK)
                     });
                 }
             }
@@ -60,7 +60,7 @@ pub(super) fn line(s: &mut Surface, mut x: i32, y: i32, mut line: &str) {
         line = after;
         x += w as i32;
     }
-    draw(s, x, y, line, 15, INK);
+    draw(s, x, y, line, size, INK);
 }
 #[test]
 fn markers() {

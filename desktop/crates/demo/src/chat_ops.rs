@@ -7,6 +7,7 @@ mod form;
 mod moderation;
 mod security;
 mod servers;
+mod settings;
 use std::{path::PathBuf, sync::Arc};
 use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
@@ -290,6 +291,10 @@ impl ChatScene {
         )
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
+        if let ResultView::Theme(theme) = result {
+            self.receive_theme(theme);
+            return;
+        }
         if self.active != i || !self.tools.busy {
             return;
         }
@@ -300,7 +305,12 @@ impl ChatScene {
         }
         self.tools.busy = false;
         match result {
-            ResultView::Posting => unreachable!(),
+            ResultView::Posting | ResultView::Theme(_) => unreachable!(),
+            ResultView::Applied(theme) => {
+                self.tools = Tools::default();
+                self.receive_theme(Some(theme));
+                self.notice("Zapisano wygląd.");
+            }
             ResultView::Cancelled => {
                 self.tools = Tools::default();
                 self.notice("Przerwano transfer pliku.")
@@ -812,7 +822,14 @@ impl ChatScene {
                 if active {
                     s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
                 }
-                draw(s, x + 10, y + 9, name, 15, if active { INK } else { BODY });
+                draw(
+                    s,
+                    x + 10,
+                    y + 9,
+                    name,
+                    15,
+                    if active { ON_BRAND } else { BODY },
+                );
             }
             let hint = if t.busy {
                 "Wysyłanie żądania…".to_string()

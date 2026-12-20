@@ -15,6 +15,7 @@ struct Attempt {
 }
 
 pub struct Session {
+    light: bool,
     login: Option<Login>,
     chat: Option<ChatScene>,
     client: Option<Client>,
@@ -42,6 +43,7 @@ impl Session {
         Self {
             w,
             h,
+            light: false,
             wake,
             login: (!demo).then(|| {
                 if smoke {
@@ -93,6 +95,12 @@ impl Session {
             login.ime_position()
         } else {
             self.chat.as_ref()?.ime_position()
+        }
+    }
+    pub fn scheme(&mut self, light: bool) {
+        self.light = light;
+        if let Some(chat) = &mut self.chat {
+            chat.system_scheme(light);
         }
     }
     pub fn draw(&self, s: &mut Surface) {
@@ -537,6 +545,13 @@ impl Session {
                     .unwrap_or_default();
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
+                chat.system_scheme(self.light);
+                if let Some(client) = &self.client {
+                    client.command(Command::Chat(
+                        self.ids[0].clone(),
+                        stellarr_client::chat_ops::Op::Appearance(None),
+                    ));
+                }
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
                 chat.servers(names, current);

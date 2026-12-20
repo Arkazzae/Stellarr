@@ -1,9 +1,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
-const OVER: Color = rgb(39, 39, 42);
-const SOFT: Color = rgb(46, 43, 69);
-const RED: Color = rgb(255, 131, 136);
+
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
 fn identity(id: &str) -> (Color, Color) {
@@ -74,12 +72,19 @@ pub(super) fn label(
 }
 impl ChatScene {
     pub fn draw_messages(&self, s: &mut Surface) {
-        self.paint_region(s, self.geometry.viewport)
+        s.with_palette(self.appearance.colors, |s| {
+            self.paint_region(s, self.geometry.viewport)
+        })
     }
     pub fn scroll_and_draw(&mut self, s: &mut Surface, delta: i64) {
         let before = self.room().timeline.offset();
         self.scroll_by(delta);
-        if self.pointer.is_some() || self.live.is_some() || self.overlay() || self.shell.drawer {
+        if self.appearance.open
+            || self.pointer.is_some()
+            || self.live.is_some()
+            || self.overlay()
+            || self.shell.drawer
+        {
             self.draw(s);
             return;
         }
@@ -88,7 +93,7 @@ impl ChatScene {
         if let Some(strip) =
             s.scroll_y(self.geometry.viewport, movement.clamp(-limit, limit) as i32)
         {
-            self.paint_region(s, strip);
+            s.with_palette(self.appearance.colors, |s| self.paint_region(s, strip));
         }
     }
     fn paint_region(&self, s: &mut Surface, region: Rect) {
@@ -119,7 +124,7 @@ impl ChatScene {
                             h,
                         ),
                         6,
-                        rgb(41, 42, 47),
+                        OVER,
                     )
                 }
                 let mut top = y + 9;
@@ -136,7 +141,19 @@ impl ChatScene {
                     avatar(self, s, left, top + 2, 40, user_id, None);
                     let span = g.column().saturating_sub(width(&msg.time, 12) + 8);
                     let end = x + width(msg.name(), 16).min(span) as i32;
-                    label(s, x, top, end, msg.name(), 16, identity(user_id).1);
+                    label(
+                        s,
+                        x,
+                        top,
+                        end,
+                        msg.name(),
+                        16,
+                        if self.appearance.light() {
+                            LILAC
+                        } else {
+                            identity(user_id).1
+                        },
+                    );
                     draw(s, end + 8, top + 4, &msg.time, 12, DIM);
                 } else if active {
                     label(
@@ -150,9 +167,10 @@ impl ChatScene {
                     )
                 }
                 let mut baseline = y + msg.head() as i32 + 2;
-                for line in wrap(&msg.body, 15, g.column()) {
-                    inline::line(s, x, baseline, line);
-                    baseline += 24;
+                let style = self.appearance.style;
+                for line in wrap(&msg.body, style.size, g.column()) {
+                    inline::line(s, x, baseline, line, style.size);
+                    baseline += style.leading as i32;
                 }
                 if msg.edited {
                     draw(s, x, baseline, "(edytowano)", 12, DIM)
@@ -161,7 +179,7 @@ impl ChatScene {
                     s,
                     i,
                     x,
-                    y + h as i32 - 14 - msg.extra_height(g.column()) as i32,
+                    y + h as i32 - style.pad as i32 - msg.extra_height(g.column()) as i32,
                 );
                 if msg.likes > 0 {
                     let r = self.reaction(i);
@@ -227,7 +245,7 @@ impl ChatScene {
             } else {
                 0
             };
-        s.fill(Rect::new(0, 0, x as u32, g.h), rgb(9, 9, 11));
+        s.fill(Rect::new(0, 0, x as u32, g.h), CANVAS);
         s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
         s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
@@ -350,7 +368,14 @@ impl ChatScene {
                     if unread > 0 {
                         let n = unread.min(99).to_string();
                         s.rounded(Rect::new(end - 40, r.y + 7, 24, 18), 9, BRAND);
-                        draw(s, end - 28 - width(&n, 12) as i32 / 2, r.y + 8, &n, 12, INK)
+                        draw(
+                            s,
+                            end - 28 - width(&n, 12) as i32 / 2,
+                            r.y + 8,
+                            &n,
+                            12,
+                            ON_BRAND,
+                        )
                     }
                 }),
                 Voice(i) => s.with_clip(rail, |s| {
@@ -520,6 +545,9 @@ impl ChatScene {
         });
     }
     pub fn draw(&self, s: &mut Surface) {
+        s.with_palette(self.appearance.colors, |s| self.paint_scene(s))
+    }
+    fn paint_scene(&self, s: &mut Surface) {
         if self.social.open {
             self.draw_social(s);
             self.paint_voice_overlay(s);
@@ -621,7 +649,7 @@ impl ChatScene {
             if self.focus.focused == Some(Input) {
                 BRAND
             } else {
-                rgb(44, 45, 48)
+                LINE
             },
         );
         self.paint_edit(
@@ -719,7 +747,7 @@ impl ChatScene {
                 Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),
                 Confirm => {
                     s.rounded(r, 6, rgb(142, 47, 51));
-                    draw(s, r.x + 16, r.y + 6, "Usuń", 13, INK)
+                    draw(s, r.x + 16, r.y + 6, "Usuń", 13, WHITE)
                 }
                 Send => self.button(
                     s,
@@ -747,6 +775,9 @@ impl ChatScene {
             self.paint_roster(s)
         }
         self.draw_tools(s);
+        if self.appearance.open {
+            self.draw_appearance(s);
+        }
         self.paint_voice_overlay(s);
     }
 }

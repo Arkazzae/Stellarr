@@ -72,6 +72,9 @@ impl State {
             frames: 0,
             times: Vec::new(),
         };
+        state
+            .scene
+            .scheme(state.window.theme() == Some(winit::window::Theme::Light));
         state.resize()?;
         Ok(state)
     }
@@ -95,6 +98,10 @@ impl State {
     fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent, mode: Mode) -> Result<()> {
         let now = self.start.elapsed().as_millis() as u64;
         match event {
+            WindowEvent::ThemeChanged(theme) => {
+                self.scene.scheme(theme == winit::window::Theme::Light);
+                self.window.request_redraw();
+            }
             WindowEvent::Focused(true) => self.window.request_redraw(),
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resize()?,

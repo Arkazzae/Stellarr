@@ -1,0 +1,352 @@
+use super::*;
+use stellarr_ui::icons::draw as icon;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Rail,
+    Nav(usize),
+    Close,
+    Scheme(u8),
+    Preset(usize),
+    Hex,
+    Contrast,
+    Size(i8),
+    Density(bool),
+    Reset,
+    Save,
+}
+pub(super) struct Item {
+    pub rect: Rect,
+    pub target: Target,
+    pub scrolling: bool,
+    label: &'static str,
+    icon: &'static str,
+}
+pub(super) struct Layout {
+    dialog: Rect,
+    rail: u32,
+    pub body: Rect,
+    pub items: Vec<Item>,
+    pub max: i32,
+    pub offset: i32,
+    titles: Vec<(&'static str, i32)>,
+}
+fn center(s: &mut Surface, r: Rect, text: &str, size: u32, c: Color) {
+    let w = width(text, size);
+    draw(
+        s,
+        r.x + r.width.saturating_sub(w) as i32 / 2,
+        r.y + (r.height.saturating_sub(size + 3) / 2) as i32,
+        text,
+        size,
+        c,
+    )
+}
+impl ChatScene {
+    pub(super) fn settings_layout(&self) -> Layout {
+        use Target::*;
+        let g = &self.geometry;
+        let a = &self.appearance;
+        let inset = self.voice_inset();
+        let w = g.w.saturating_sub(16).min(904);
+        let h = g.h.saturating_sub(inset + 16).min(734);
+        let r = Rect::new(
+            ((g.w - w) / 2) as i32,
+            ((g.h.saturating_sub(h) + inset) / 2) as i32,
+            w,
+            h,
+        );
+        let narrow = w < 680;
+        let rail = if narrow {
+            0
+        } else if a.collapsed {
+            62
+        } else {
+            208
+        };
+        let padding = if narrow { 14 } else { 24 };
+        let x = r.x + (rail + padding) as i32;
+        let content = w.saturating_sub(rail + 2 * padding);
+        let mut items = vec![];
+        let mut add = |rect, target, label, icon| {
+            items.push(Item {
+                rect,
+                target,
+                label,
+                icon,
+                scrolling: false,
+            })
+        };
+        if !narrow {
+            add(Rect::new(r.x + 12, r.y + 12, 36, 36), Rail, "", "sidebar")
+        }
+        if self.live.is_some() {
+            for (i, (label, icon)) in [
+                ("Konto", "at"),
+                ("Bezpieczeństwo", "lock"),
+                ("Powiadomienia", "bell"),
+                ("Serwer", "server"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let rect = if narrow {
+                    Rect::new(r.x + 10 + i as i32 * 42, r.y + 50, 38, 34)
+                } else {
+                    Rect::new(r.x + 12, r.y + [84, 126, 262, 304][i], rail - 24, 38)
+                };
+                add(rect, Nav(i), if rail > 100 { label } else { "" }, icon)
+            }
+        }
+        add(
+            Rect::new(r.x + w as i32 - 46, r.y + 8, 36, 36),
+            Close,
+            "",
+            "x",
+        );
+        let top = if narrow && self.live.is_some() {
+            90
+        } else {
+            56
+        };
+        let body = Rect::new(x, r.y + top as i32, content, h.saturating_sub(top + 64));
+        let y = r.y + h as i32 - 51;
+        add(Rect::new(x, y, 108, 36), Reset, "Domyślne", "");
+        add(
+            Rect::new(x + content as i32 - 116, y, 116, 36),
+            Save,
+            "Zapisz",
+            "",
+        );
+        let mut titles = vec![];
+        let mut y = body.y + 10;
+        let mut group =
+            |name, labels: &[&'static str], n: u32, height: u32, kind: fn(usize) -> Target| {
+                titles.push((name, y));
+                y += 26;
+                let width = (content.saturating_sub((n - 1) * 8)) / n;
+                for (i, label) in labels.iter().enumerate() {
+                    let rect = Rect::new(
+                        x + ((i as u32 % n) * (width + 8)) as i32,
+                        y + ((i as u32 / n) * (height + 8)) as i32,
+                        width,
+                        height,
+                    );
+                    items.push(Item {
+                        rect,
+                        target: kind(i),
+                        scrolling: true,
+                        label,
+                        icon: "",
+                    });
+                }
+                y += ((labels.len() as u32).div_ceil(n) * (height + 8)) as i32 + 10;
+            };
+        group("Tryb", &["Ciemny", "Jasny", "System"], 3, 34, |i| {
+            Scheme(i as u8)
+        });
+        group(
+            "Paleta",
+            &PRESETS.each_ref().map(|p| p.label),
+            if content < 400 { 2 } else { 3 },
+            60,
+            Preset,
+        );
+        group("Akcent i kontrast", &["", "Wysoki kontrast"], 2, 36, |i| {
+            if i == 0 { Hex } else { Contrast }
+        });
+        group(
+            "Tekst wiadomości",
+            &["Mały", "Średni", "Duży"],
+            3,
+            36,
+            |i| Size(i as i8 - 1),
+        );
+        group("Odstępy", &["Wygodne", "Zwarte"], 2, 36, |i| {
+            Density(i == 1)
+        });
+        let max = (y - body.y - body.height as i32).max(0);
+        let offset = a.scroll.clamp(0, max);
+        for i in &mut items {
+            if i.scrolling {
+                i.rect.y -= offset
+            }
+        }
+        Layout {
+            dialog: r,
+            rail,
+            body,
+            items,
+            max,
+            offset,
+            titles,
+        }
+    }
+    pub(crate) fn draw_appearance(&self, s: &mut Surface) {
+        use Target::*;
+        let l = self.settings_layout();
+        let r = l.dialog;
+        let b = l.body;
+        let a = &self.appearance;
+        let t = a.current;
+        let hover = |rect: Rect| self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
+        s.fill(
+            Rect::new(0, 0, self.geometry.w, self.geometry.h),
+            Color::rgba(0, 0, 0, 164),
+        );
+        s.rounded(r, 16, ROOM);
+        if l.rail > 0 {
+            s.rounded(Rect::new(r.x, r.y, l.rail, r.height), 16, PANEL);
+            s.fill(
+                Rect::new(r.x + l.rail as i32 - 16, r.y, 16, r.height),
+                PANEL,
+            );
+            if l.rail > 100 {
+                draw(s, r.x + 54, r.y + 20, "Ustawienia", 16, INK);
+                if self.live.is_some() {
+                    draw(s, r.x + 22, r.y + 62, "MOJE KONTO", 12, DIM);
+                }
+                draw(s, r.x + 22, r.y + 193, "APLIKACJA", 12, DIM);
+            }
+            let row = Rect::new(r.x + 12, r.y + 220, l.rail - 24, 38);
+            s.rounded(row, 8, SOFT);
+            icon(s, "palette", row.x + 10, row.y + 10, 18, LILAC);
+            if l.rail > 100 {
+                draw(s, row.x + 39, row.y + 9, "Wygląd", 15, LILAC);
+            }
+        }
+        s.border(r, 16, 1, LINE);
+        draw(s, b.x, r.y + 14, "Wygląd", 19, INK);
+        s.fill(Rect::new(b.x, b.y - 1, b.width, 1), LINE);
+        s.fill(Rect::new(b.x, b.y + b.height as i32, b.width, 1), LINE);
+        s.with_clip(b, |s| {
+            for &(name, y) in &l.titles {
+                draw(s, b.x, y - l.offset, name, 14, BODY)
+            }
+        });
+        for item in &l.items {
+            let rect = item.rect;
+            let x = rect.x;
+            let y = rect.y;
+            let focus = a.focus == Some(item.target);
+            let hot = hover(rect) && (!item.scrolling || hover(b));
+            s.with_clip(if item.scrolling { b } else { r }, |s| {
+                let active = match item.target {
+                    Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
+                    Size(i) => t.size == i,
+                    Density(compact) => t.compact == compact,
+                    Contrast => t.high,
+                    Preset(i) => t.preset == i,
+                    _ => false,
+                };
+                let fill = if active {
+                    SOFT
+                } else if hot {
+                    OVER
+                } else {
+                    FIELD
+                };
+                if !item.icon.is_empty() {
+                    if hot {
+                        s.rounded(rect, 8, OVER);
+                    }
+                    icon(
+                        s,
+                        item.icon,
+                        x + 10,
+                        y + 9,
+                        18,
+                        if hot { INK } else { BODY },
+                    );
+                    if !item.label.is_empty() {
+                        draw(s, x + 39, y + 9, item.label, 15, BODY)
+                    }
+                } else if let Preset(i) = item.target {
+                    let p = &PRESETS[i];
+                    let ramp = if a.light() { p.light } else { p.dark };
+                    s.rounded(rect, 9, color(ramp[0]));
+                    s.rounded(Rect::new(x + 10, y + 9, 20, 20), 10, color(p.accent));
+                    s.rounded(
+                        Rect::new(x + 36, y + 11, rect.width / 3, 5),
+                        2,
+                        color(ramp[4]),
+                    );
+                    s.rounded(
+                        Rect::new(x + 36, y + 21, rect.width / 2, 4),
+                        2,
+                        color(ramp[6]),
+                    );
+                    draw(s, x + 10, y + 34, item.label, 14, color(ramp[4]));
+                    if active {
+                        icon(
+                            s,
+                            "check",
+                            x + rect.width as i32 - 26,
+                            y + 34,
+                            16,
+                            color(ramp[4]),
+                        );
+                    }
+                    s.border(
+                        rect,
+                        9,
+                        if active { 2 } else { 1 },
+                        if active || hot { LILAC } else { LINE },
+                    );
+                } else if item.target == Hex {
+                    s.rounded(rect, 8, FIELD);
+                    s.rounded(
+                        Rect::new(x + 9, y + 8, 20, 20),
+                        6,
+                        color(t.accent.unwrap_or(PRESETS[t.preset].accent)),
+                    );
+                    draw(s, x + 37, y + 9, &format!("#{}", a.hex), 14, INK);
+                } else {
+                    let save = item.target == Save;
+                    s.rounded(rect, 8, if save { BRAND } else { fill });
+                    if active {
+                        s.border(rect, 8, 1, LILAC);
+                    }
+                    center(
+                        s,
+                        rect,
+                        item.label,
+                        if let Size(i) = item.target {
+                            (15 + i) as u32
+                        } else {
+                            14
+                        },
+                        if save {
+                            ON_BRAND
+                        } else if active {
+                            LILAC
+                        } else {
+                            INK
+                        },
+                    );
+                }
+                if focus {
+                    s.border(rect, 8, 2, INK);
+                }
+            });
+        }
+        if l.max > 0 {
+            let h = b.height as i32;
+            let track = (h * h / (h + l.max)).max(12);
+            s.rounded(
+                Rect::new(
+                    b.x + b.width as i32 + 5,
+                    b.y + l.offset * (h - track) / l.max,
+                    3,
+                    track as u32,
+                ),
+                1,
+                DIM,
+            );
+        }
+        if let Some(error) = a.error {
+            let err = Rect::new(b.x, b.y + b.height as i32 - 28, b.width, 28);
+            s.rounded(err, 6, PANEL);
+            center(s, err, error, 13, RED)
+        }
+    }
+}

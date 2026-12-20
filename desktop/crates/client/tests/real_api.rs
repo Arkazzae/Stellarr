@@ -809,6 +809,32 @@ async fn native_settings() {
       .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
       .send().await.unwrap().error_for_status().unwrap();
     let mut reader = Reader::start(&server, &password).await;
+    use stellarr_client::chat_ops::appearance::{Change, Theme};
+    let after = Theme {
+        preset: 4,
+        accent: Some(0x15817f),
+        system: true,
+        compact: true,
+        size: 1,
+        high: true,
+        ..Default::default()
+    };
+    reader
+        .operation(
+            Op::Appearance(Some(Change {
+                before: Theme::default(),
+                after,
+                reset: false,
+            })),
+            |r| matches!(r,ResultView::Applied(theme) if *theme==after),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Appearance(None),
+            |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==after),
+        )
+        .await;
     reader.operation(Op::Admin(Request::Menu),|r|matches!(r,ResultView::Admin(Panel::Menu(m)) if m.permissions.iter().any(|k|k=="manageChannels"))).await;
     reader
         .operation(

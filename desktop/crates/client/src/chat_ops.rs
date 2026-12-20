@@ -3,6 +3,7 @@
 pub mod activities;
 pub mod admin;
 pub mod agenda;
+pub mod appearance;
 pub mod moderation;
 pub mod security;
 pub mod servers;
@@ -21,6 +22,7 @@ use stellarr_cache::{Attachment, Cache, Poll, Quote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    Appearance(Option<appearance::Change>),
     Security(security::Op),
     Servers(servers::Request),
     Moderate(moderation::Task),
@@ -64,6 +66,8 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    Theme(Option<appearance::Theme>),
+    Applied(appearance::Theme),
     Security(security::View),
     Servers(servers::View),
     Moderated(moderation::View),
@@ -219,6 +223,16 @@ pub(crate) async fn run(
         _ => None,
     };
     let body = match op {
+        Op::Appearance(change) => {
+            let loading = change.is_none();
+            let result = appearance::execute(api, change).await;
+            return if loading && !matches!(result, Err(crate::SESSION)) {
+                Ok(ResultView::Theme(result.ok()))
+            } else {
+                result.map(ResultView::Applied)
+            };
+        }
+
         Op::Servers(req) => return servers::execute(api, req).await.map(ResultView::Servers),
         Op::Security(task) => return security::execute(api, task).await.map(ResultView::Security),
         Op::Moderate(task) => {
