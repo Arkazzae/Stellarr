@@ -472,7 +472,7 @@ impl Canvas<'_> {
 impl Row {
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
         if self.rich.is_none() {
-            return style.leading * wrap(&self.body, style.size, column).count() as u32;
+            return style.leading * stellarr_ui::text::line_count(&self.body, style.size, column);
         }
         let mut c = Canvas {
             x: 0,

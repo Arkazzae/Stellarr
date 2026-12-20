@@ -160,6 +160,26 @@ fn advances(size: u32) -> &'static [u16; 384] {
     }
 }
 
+/// Count wrapped lines without computing break positions for short Latin messages.
+pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
+    // Avoid scanning long paragraphs twice when wrapping is likely.
+    if value.len() <= 1024 && value.len() as u64 * u64::from(size) <= 3 * u64::from(max_width) {
+        let widths = advances(size);
+        let mut pen = 32u32;
+        for c in value.chars() {
+            let advance = widths.get(c as usize).copied().unwrap_or_default();
+            if advance == 0 || matches!(c, '\r' | '\n') {
+                return wrap(value, size, max_width).count() as u32;
+            }
+            pen += u32::from(advance);
+        }
+        if pen / 64 <= max_width {
+            return 1;
+        }
+    }
+    wrap(value, size, max_width).count() as u32
+}
+
 /// Greedily wraps by rounded pixel advance, returning borrowed lines.
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
@@ -361,6 +381,33 @@ mod tests {
                     wrap(text, 15, limit).eq(wrap_inner(text, 15, limit, false)),
                     "{text} at {limit}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn line_count_matches_wrap_at_width_and_fallback_boundaries() {
+        for size in [12, 15, 20, 28, 40] {
+            for text in [
+                "",
+                "a",
+                "     ",
+                "Zażółć gęślą jaźń",
+                "banana   ",
+                "a\r\nb",
+                "a\n",
+                "a\u{301} x 👩‍💻",
+                "東京",
+                &"i".repeat(1024),
+                &"W".repeat(1025),
+            ] {
+                let w = width(text, size);
+                for limit in [0, 1, w.saturating_sub(1), w, w + 1, u32::MAX] {
+                    assert_eq!(
+                        line_count(text, size, limit),
+                        wrap(text, size, limit).count() as u32
+                    );
+                }
             }
         }
     }
