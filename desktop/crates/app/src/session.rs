@@ -3,6 +3,7 @@ use stellarr_client::tr;
 use stellarr_client::{
     Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id,
 };
+use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
 use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction};
 use stellarr_ui::paint::Surface;
@@ -30,7 +31,7 @@ pub struct Session {
     client: Option<Client>,
     ids: Vec<String>,
     attempts: Vec<Option<Attempt>>,
-    wake: EventLoopProxy<()>,
+    wake: EventLoopProxy<crate::Wake>,
     w: u32,
     h: u32,
     signing_out: bool,
@@ -47,6 +48,17 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn snapshot(&self, scale: f64, visible: bool) -> Snapshot {
+        if !visible || self.signing_out || self.switching {
+            return Snapshot::new(scale, None, None);
+        }
+        Snapshot::new(scale, self.login.as_ref(), self.chat.as_ref())
+    }
+
+    pub fn focus_item(&mut self, item: &Item) -> bool {
+        item.focus(self.login.as_mut(), self.chat.as_mut())
+    }
+
     pub fn shortcut_scene(&mut self) -> Option<&mut ChatScene> {
         if self.login.is_some() {
             return None;
@@ -54,7 +66,7 @@ impl Session {
         self.chat.as_mut()
     }
 
-    pub fn new(wake: EventLoopProxy<()>, demo: bool, smoke: bool) -> Self {
+    pub fn new(wake: EventLoopProxy<crate::Wake>, demo: bool, smoke: bool) -> Self {
         let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
             .into_iter()
             .find_map(|name| stellarr_demo::language::Locale::parse(&env::var(name).ok()?))
@@ -214,7 +226,7 @@ impl Session {
                                 .map(Into::into),
                         },
                         move || {
-                            let _ = wake.send_event(());
+                            let _ = wake.send_event(crate::Wake::Client);
                         },
                     ) {
                         Ok(client) => self.client = Some(client),
@@ -240,7 +252,7 @@ impl Session {
                     };
                     let wake = self.wake.clone();
                     match Client::connect(credentials, access, move || {
-                        let _ = wake.send_event(());
+                        let _ = wake.send_event(crate::Wake::Client);
                     }) {
                         Ok(client) => self.client = Some(client),
                         Err(error) => login.error(worker_message(error)),
@@ -343,7 +355,7 @@ impl Session {
                 if let Some(path) = path {
                     let wake = self.wake.clone();
                     chat.theme_file(path, export, move || {
-                        let _ = wake.send_event(());
+                        let _ = wake.send_event(crate::Wake::Client);
                     });
                 }
             }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
+mod accessibility;
 mod gpu;
 mod input;
 mod notices;
@@ -30,13 +31,26 @@ enum Mode {
     Benchmark,
 }
 
+enum Wake {
+    Client,
+    Accessibility(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for Wake {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Accessibility(event)
+    }
+}
+
 struct App {
-    wake: EventLoopProxy<()>,
+    wake: EventLoopProxy<crate::Wake>,
     mode: Mode,
     state: Option<State>,
     error: Option<Box<dyn std::error::Error>>,
 }
 struct State {
+    adapter: accesskit_winit::Adapter,
+    access: accessibility::Bridge,
     window: Arc<Window>,
     gpu: gpu::Gpu,
     scene: Session,
@@ -52,18 +66,28 @@ struct State {
 }
 
 impl State {
-    fn new(events: &ActiveEventLoop, mode: Mode, wake: EventLoopProxy<()>) -> Result<Self> {
+    fn new(
+        events: &ActiveEventLoop,
+        mode: Mode,
+        wake: EventLoopProxy<crate::Wake>,
+    ) -> Result<Self> {
         let window = Arc::new(
             events.create_window(
                 Window::default_attributes()
+                    .with_visible(false)
                     .with_title("Stellarr")
                     .with_active(mode == Mode::Interactive)
                     .with_inner_size(LogicalSize::new(1280, 800))
                     .with_min_inner_size(LogicalSize::new(320, 300)),
             )?,
         );
+        let adapter =
+            accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
+        window.set_visible(true);
         let gpu = pollster::block_on(gpu::Gpu::new(window.clone()))?;
         let mut state = Self {
+            adapter,
+            access: Default::default(),
             window,
             gpu,
             scene: Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke),
@@ -84,6 +108,15 @@ impl State {
         Ok(state)
     }
 
+    fn sync_access(&mut self) {
+        if let Some(update) = self.access.update(|| {
+            self.scene
+                .snapshot(self.window.scale_factor(), self.drawable && !self.hidden)
+        }) {
+            self.adapter.update_if_active(|| update);
+        }
+    }
+
     fn resize(&mut self) -> Result<()> {
         let size = self.window.inner_size();
         self.drawable = size.width > 0 && size.height > 0;
@@ -97,11 +130,15 @@ impl State {
             }
             self.window.request_redraw();
         }
+        if !self.drawable {
+            self.sync_access();
+        }
         Ok(())
     }
 
     fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent, mode: Mode) -> Result<()> {
         let now = self.start.elapsed().as_millis() as u64;
+        self.adapter.process_event(&self.window, &event);
         match event {
             WindowEvent::ThemeChanged(theme) => {
                 self.scene.scheme(theme == winit::window::Theme::Light);
@@ -109,6 +146,7 @@ impl State {
             }
             WindowEvent::Occluded(hidden) => {
                 self.hidden = hidden;
+                self.sync_access();
                 if !hidden {
                     self.window.request_redraw();
                 }
@@ -222,6 +260,7 @@ impl State {
         self.window.pre_present_notify();
         frame.present();
         self.frames += 1;
+        self.sync_access();
         if mode == Mode::Smoke {
             let mut reference = Surface::new(self.canvas.width(), self.canvas.height());
             self.scene.draw(&mut reference);
@@ -291,7 +330,7 @@ impl State {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.state.is_some() {
             return;
@@ -312,11 +351,34 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        if let Some(s) = &mut self.state
-            && s.scene.receive(s.start.elapsed().as_millis() as u64)
-        {
-            s.window.request_redraw();
+    fn user_event(&mut self, _: &ActiveEventLoop, event: Wake) {
+        let Some(s) = &mut self.state else { return };
+        let now = s.start.elapsed().as_millis() as u64;
+        match event {
+            Wake::Client => {
+                if s.scene.receive(now) {
+                    s.window.request_redraw();
+                }
+            }
+            Wake::Accessibility(e) if e.window_id == s.window.id() => {
+                if let Some(request) = s.access.event(e.window_event)
+                    && self.mode == Mode::Interactive
+                    && s.drawable
+                    && !s.hidden
+                    && s.window.has_focus()
+                    && let Some(item) = s
+                        .access
+                        .resolve(&request, &s.scene.snapshot(s.window.scale_factor(), true))
+                    && s.scene.focus_item(item)
+                {
+                    if request.action == accesskit::Action::Click {
+                        s.scene.event(Event::Key(stellarr_demo::Key::Enter), now);
+                    }
+                    s.window.request_redraw();
+                }
+                s.sync_access();
+            }
+            _ => {}
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -372,7 +434,7 @@ fn main() -> Result<()> {
         [arg] if arg == "--benchmark" => Mode::Benchmark,
         _ => return Err("Usage: stellarr-desktop [--smoke-test | --benchmark]".into()),
     };
-    let events = EventLoop::new()?;
+    let events = EventLoop::<Wake>::with_user_event().build()?;
     events.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         wake: events.create_proxy(),

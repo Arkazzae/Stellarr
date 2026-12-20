@@ -26,13 +26,13 @@ mod platform {
     }
 }
 struct Reply {
-    wake: EventLoopProxy<()>,
+    wake: EventLoopProxy<crate::Wake>,
     sender: mpsc::SyncSender<bool>,
 }
 impl Reply {
     fn send(&self, clicked: bool) {
         if self.sender.try_send(clicked).is_ok() {
-            let _ = self.wake.send_event(());
+            let _ = self.wake.send_event(crate::Wake::Client);
         }
     }
 }
@@ -52,7 +52,7 @@ fn label(call: bool) -> &'static str {
     }
 }
 impl Popup {
-    fn show(channel: String, call: bool, wake: &EventLoopProxy<()>) -> Option<Self> {
+    fn show(channel: String, call: bool, wake: &EventLoopProxy<crate::Wake>) -> Option<Self> {
         let (sender, result) = mpsc::sync_channel(1);
         let handle = platform::show(
             label(call),
@@ -111,7 +111,7 @@ impl Notices {
         me: &Member,
         chat: &mut ChatScene,
         open: bool,
-        wake: &EventLoopProxy<()>,
+        wake: &EventLoopProxy<crate::Wake>,
     ) {
         if self.recent.contains(&p.id) {
             return;
@@ -136,7 +136,7 @@ impl Notices {
             }
         }
     }
-    pub fn sync(&mut self, chat: &mut ChatScene, wake: &EventLoopProxy<()>) {
+    pub fn sync(&mut self, chat: &mut ChatScene, wake: &EventLoopProxy<crate::Wake>) {
         if !self.settings.mention_popups
             || self.mention.as_ref().is_some_and(|p| {
                 self.settings
