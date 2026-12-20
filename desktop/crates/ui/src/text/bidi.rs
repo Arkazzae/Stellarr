@@ -1,0 +1,322 @@
+//! Keep joining, visual order and hit geometry together for RTL prose.
+//! Logical strings, byte offsets and the monospace source grid stay intact.
+use super::{Color, Surface, fallback, units, width};
+use std::ops::Range;
+
+/// The shaping engine determines the actual bidi levels. This gate keeps
+/// ordinary Latin labels and single emoji on the existing atlas path.
+pub fn directional(value: &str) -> bool {
+    value.chars().any(|c| {
+        matches!(c as u32,
+        0x590..=0x8ff | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069 |
+        0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1eeff)
+    }) && !value.contains(['\n', '\r'])
+}
+
+// Bound each shaping job independently of input length. Never cut a
+// grapheme in half. The fallback handles an individual oversized cluster.
+fn chunk(text: &str) -> &str {
+    if text.len() <= fallback::MAX_BYTES {
+        return text;
+    }
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(
+        text.floor_char_boundary(fallback::MAX_BYTES),
+        text.len(),
+        true,
+    );
+    let end = cursor
+        .prev_boundary(text, 0)
+        .expect("entire string provided")
+        .filter(|&i| i > 0)
+        .unwrap_or_else(|| units(text).next().unwrap().1.len());
+    &text[..end]
+}
+
+pub(super) fn render(
+    mut text: &str,
+    size: u32,
+    mut target: Option<(&mut Surface, i32, i32, Color)>,
+) -> u32 {
+    let mut pen = 32u64;
+    while !text.is_empty() {
+        let run = chunk(text);
+        let at = target.as_mut().map(|(s, x, y, color)| {
+            (
+                &mut **s,
+                x.saturating_add((pen / 64).min(i32::MAX as u64) as i32),
+                *y,
+                *color,
+            )
+        });
+        pen = pen.saturating_add(fallback::directional(run, size, at, |_| {}));
+        text = &text[run.len()..];
+    }
+    (pen / 64).min(u32::MAX.into()) as u32
+}
+
+/// Largest fitting prefix approximated on grapheme boundaries, measured
+/// with the same contextual shaping used for drawing. Always make progress.
+pub fn fitting_prefix(value: &str, size: u32, limit: u32) -> usize {
+    if value.len() <= fallback::MAX_BYTES
+        && value.len() as u64 * u64::from(size) <= 5 * u64::from(limit)
+        && !value.contains(['\r', '\n'])
+        && width(value, size) <= limit
+    {
+        return value.len();
+    }
+    let mut consumed = 0;
+    let mut remaining = limit;
+    while consumed < value.len() {
+        let piece = chunk(&value[consumed..]);
+        let run = piece.split(['\r', '\n']).next().unwrap();
+        let mut ends = vec![0];
+        let mut low = 0;
+        for (i, g) in units(run) {
+            ends.push(i + g.len());
+            let n = ends.len() - 1;
+            if !n.is_power_of_two() && ends[n] != run.len() {
+                continue;
+            }
+            let pixels = width(&run[..ends[n]], size);
+            if pixels > remaining {
+                let mut high = n;
+                while high > low + 1 {
+                    let mid = (low + high) / 2;
+                    if width(&run[..ends[mid]], size) <= remaining {
+                        low = mid
+                    } else {
+                        high = mid
+                    }
+                }
+                return consumed + ends[low.max(usize::from(consumed == 0))];
+            }
+            low = n;
+            if ends[n] == run.len() {
+                remaining -= pixels
+            }
+        }
+        consumed += run.len();
+        if run.len() != piece.len() {
+            break;
+        }
+    }
+    consumed
+}
+
+pub(super) fn wrapped(line: &str, size: u32, limit: u32) -> Option<(&str, Option<&str>)> {
+    let prefix = &line[..line.floor_char_boundary(fallback::MAX_BYTES)];
+    let head = prefix.split(['\r', '\n']).next()?;
+    if !directional(head) {
+        return None;
+    }
+    let end = fitting_prefix(line, size, limit);
+    if end == line.len() || line[end..].starts_with(['\r', '\n']) {
+        let rest = &line[end..];
+        let tail = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix(['\r', '\n']));
+        return Some((line[..end].trim_end_matches(' '), tail));
+    }
+    let split = if line[end..].starts_with(' ') {
+        end
+    } else {
+        line[..end].rfind(' ').unwrap_or(end)
+    };
+    let tail = line[split..].trim_start_matches(' ');
+    let tail = if tail.starts_with(['\r', '\n']) {
+        tail.strip_prefix("\r\n")
+            .or_else(|| tail.strip_prefix(['\r', '\n']))
+    } else {
+        (!tail.is_empty()).then_some(tail)
+    };
+    Some((line[..split].trim_end_matches(' '), tail))
+}
+
+// A shaped glyph can cover several graphemes (e.g. lam-alef), or several
+// glyphs can belong to one grapheme. Keep only legal editing boundaries.
+fn cells(text: &str, size: u32, mut visit: impl FnMut(Range<usize>, u32, u32)) {
+    let mut offset = 0;
+    let mut pen = 0u64;
+    while offset < text.len() {
+        let run = chunk(&text[offset..]);
+        let mut starts: Vec<_> = units(run).map(|(i, _)| i).collect();
+        starts.push(run.len());
+        let mut spans = vec![None::<(f32, f32, bool)>; starts.len() - 1];
+        let advance = fallback::directional(run, size, None, |buf| {
+            let Some(line) = buf.layout_runs().next() else {
+                return;
+            };
+            for g in line.glyphs {
+                let start = g.start.saturating_sub(fallback::LTR.len());
+                let end = g.end.saturating_sub(fallback::LTR.len());
+                if start >= end {
+                    continue;
+                }
+                let a = starts.partition_point(|&i| i <= start) - 1;
+                let b = starts.partition_point(|&i| i < end).min(spans.len());
+                let step = g.w / (b - a) as f32;
+                let rtl = g.level.is_rtl();
+                for (i, slot) in spans.iter_mut().enumerate().take(b).skip(a) {
+                    let x = g.x + step * if rtl { b - 1 - i } else { i - a } as f32;
+                    let span = slot.get_or_insert((x, x + step, rtl));
+                    span.0 = span.0.min(x);
+                    span.1 = span.1.max(x + step);
+                }
+            }
+        });
+        let px = |v: f32| ((pen + (v * 64.).round() as u64 + 32) / 64).min(u32::MAX.into()) as u32;
+        for (i, span) in spans.into_iter().enumerate() {
+            if let Some((a, b, rtl)) = span {
+                let (x, y) = if rtl { (px(b), px(a)) } else { (px(a), px(b)) };
+                visit(offset + starts[i]..offset + starts[i + 1], x, y);
+            }
+        }
+        pen += advance;
+        offset += run.len();
+    }
+}
+
+pub(super) fn hit(text: &str, size: u32, x: u32) -> usize {
+    let mut best = (u32::MAX, 0);
+    cells(text, size, |range, a, b| {
+        for (pos, px) in [(range.start, a), (range.end, b)] {
+            if x.abs_diff(px) < best.0 {
+                best = (x.abs_diff(px), pos)
+            }
+        }
+    });
+    best.1
+}
+
+pub fn caret_x(text: &str, size: u32, index: usize) -> u32 {
+    let mut pos = 0;
+    cells(text, size, |r, a, b| {
+        if r.start == index {
+            pos = a
+        } else if r.end == index {
+            pos = b
+        }
+    });
+    pos
+}
+
+pub fn selection(text: &str, size: u32, range: Range<usize>, mut paint: impl FnMut(Range<u32>)) {
+    cells(text, size, |r, a, b| {
+        if range.start < r.end && range.end > r.start && a != b {
+            paint(a.min(b)..a.max(b))
+        }
+    })
+}
+
+/// Resolve logical byte ranges in left-to-right screen order. A caller can
+/// split each range into styles, walking RTL styles from last to first.
+/// Each resulting substring still contains its original logical text.
+pub fn visual_runs(text: &str, size: u32) -> Vec<(Range<usize>, bool)> {
+    let mut runs: Vec<(u32, Range<usize>, bool)> = Vec::new();
+    cells(text, size, |range, a, b| {
+        let rtl = a > b;
+        if let Some((x, prev, dir)) = runs.last_mut()
+            && *dir == rtl
+            && prev.end == range.start
+        {
+            prev.end = range.end;
+            *x = (*x).min(a.min(b));
+        } else {
+            runs.push((a.min(b), range, rtl));
+        }
+    });
+    runs.sort_by_key(|r| r.0);
+    runs.into_iter()
+        .map(|(_, range, dir)| (range, dir))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::{caret_at, draw, wrap};
+
+    #[test]
+    fn hebrew_carets_and_mixed_numbers_follow_visual_order() {
+        let text = "שלום";
+        assert_eq!(caret_x(text, 18, text.len()), 0);
+        assert!(caret_x(text, 18, 0) > caret_x(text, 18, 2));
+        for (i, _) in units(text) {
+            assert_eq!(caret_at(text, 18, caret_x(text, 18, i)), i);
+        }
+        let mixed = "abc שלום 123";
+        let runs = visual_runs(mixed, 18);
+        let numbers = runs
+            .iter()
+            .position(|(r, rtl)| !rtl && mixed[r.clone()].contains("123"))
+            .unwrap();
+        let hebrew = runs
+            .iter()
+            .position(|(r, rtl)| *rtl && mixed[r.clone()].contains("שלום"))
+            .unwrap();
+        assert!(numbers < hebrew);
+        let marks = "שָׁלוֹם لَا 👩‍💻";
+        for x in 0..=width(marks, 16) {
+            let at = caret_at(marks, 16, x);
+            assert!(at == marks.len() || units(marks).any(|(i, _)| i == at));
+        }
+    }
+
+    #[test]
+    fn wrap_handles_hard_breaks_long_clusters_and_controls() {
+        assert_eq!(
+            wrap("שלום   \r\nمرحبا\n", 15, 500).collect::<Vec<_>>(),
+            ["שלום", "مرحبا", ""]
+        );
+        for source in [
+            "مرحباً بكم في النادي، كيف حالكم اليوم؟",
+            "שלום 123 · abc",
+            "a\u{2067}א\u{202e}123\u{2069}",
+            "لا".repeat(1400).as_str(),
+        ] {
+            for w in [0, 13, 135, 220] {
+                let mut joined = String::new();
+                for line in wrap(source, 15, w) {
+                    assert!(
+                        width(line, 15) <= w || units(line).count() == 1,
+                        "{line:?} at {w}"
+                    );
+                    joined.push_str(line);
+                }
+                assert_eq!(joined.replace(' ', ""), source.replace(' ', ""));
+            }
+        }
+        let oversized = format!("א{}ב", "\u{05b0}".repeat(8192));
+        assert_eq!(wrap(&oversized, 15, 0).count(), 2);
+    }
+
+    #[test]
+    fn clipped_and_tiled_rgba_matches_recording() {
+        for value in [
+            "السلام عليكم".to_string(),
+            "עברית 123 mixed".into(),
+            "ش".repeat(400),
+        ] {
+            let mut cpu = Surface::new(2800, 32);
+            let mut recorded = Surface::recorder(2800, 32);
+            let mut replay = Surface::new(2800, 32);
+            for s in [&mut cpu, &mut recorded] {
+                draw(s, -3, 1, &value, 18, Color::rgb(235, 236, 237));
+            }
+            assert!(cpu.pixels().iter().any(|&v| v != 0));
+            for cmd in recorded.commands() {
+                let src = cmd.picture.unwrap();
+                let start = 4 * (src.x as usize + 2048 * src.y as usize);
+                let bytes = (src.width * src.height * 4) as usize;
+                assert!(replay.bitmap(
+                    cmd.rect,
+                    src.width,
+                    src.height,
+                    &recorded.sprites()[start..start + bytes],
+                    false
+                ));
+            }
+            assert!(cpu.pixels() == replay.pixels());
+        }
+    }
+}

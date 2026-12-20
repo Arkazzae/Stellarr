@@ -31,6 +31,46 @@ pub(super) fn render_family(
     target: Option<(&mut Surface, i32, i32, Color)>,
     mono: bool,
 ) -> u64 {
+    with_run(value, size, mono, false, |run, system, cache, h| {
+        if let Some((s, x, y, color)) = target {
+            run.paint(s, x, y, color, (system, cache), h);
+        }
+        run.advance
+    })
+}
+
+pub(super) fn directional(
+    value: &str,
+    size: u32,
+    target: Option<(&mut Surface, i32, i32, Color)>,
+    inspect: impl FnOnce(&Buffer),
+) -> u64 {
+    with_run(value, size, false, true, |run, system, cache, h| {
+        inspect(&run.buffer);
+        if let Some((s, x, y, color)) = target {
+            run.paint(s, x, y, color, (system, cache), h);
+        }
+        run.advance
+    })
+}
+
+// LTR isolation matches the web message container, including lines whose
+// first strong character is Arabic followed by a Latin name or number.
+pub(super) const LTR: &str = "\u{200e}";
+pub(super) const MAX_BYTES: usize = 1024;
+fn with_run<T>(
+    value: &str,
+    size: u32,
+    mono: bool,
+    directional: bool,
+    f: impl FnOnce(&mut Run, &mut FontSystem, &mut SwashCache, u32) -> T,
+) -> T {
+    // Pathological single clusters must not become unbounded cache keys.
+    let value = if value.len() > MAX_BYTES {
+        "�"
+    } else {
+        value
+    };
     let size = match size {
         12..=16 | 18..=20 | 25 | 28 => size,
         _ => 14,
@@ -48,7 +88,9 @@ pub(super) fn render_family(
             *cache = SwashCache::new();
             *count = 0;
         }
-        let map = runs.entry(size + u32::from(mono) * 256).or_default();
+        let map = runs
+            .entry(size + u32::from(mono) * 256 + u32::from(directional) * 512)
+            .or_default();
         if !map.contains_key(value) {
             let mut buffer = Buffer::new(system, Metrics::new(size as f32, h as f32));
             let attrs = if mono {
@@ -56,7 +98,14 @@ pub(super) fn render_family(
             } else {
                 Attrs::new()
             };
-            buffer.set_text(system, value, &attrs, Shaping::Advanced);
+            let marked;
+            let source = if directional {
+                marked = format!("{LTR}{value}");
+                &marked
+            } else {
+                value
+            };
+            buffer.set_text(system, source, &attrs, Shaping::Advanced);
             let advance = buffer
                 .layout_runs()
                 .next()
@@ -69,31 +118,53 @@ pub(super) fn render_family(
                     image: None,
                 },
             );
-            *count += 1;
+            // Charge for shaped text and potential RGBA coverage. Cap the
+            // combined cache even when every line contains different text.
+            *count += 1 + value.len() / 16 + (advance.div_ceil(64) as usize * h as usize) / 1024;
         }
-        let run = map.get_mut(value).unwrap();
-        if let Some((s, x, y, color)) = target {
-            let w = run.advance.div_ceil(64).min(2044) as u32 + 4;
-            if run.image.as_ref().is_none_or(|(c, _)| *c != color) {
+        f(map.get_mut(value).unwrap(), system, cache, h)
+    })
+}
+impl Run {
+    fn paint(
+        &mut self,
+        s: &mut Surface,
+        x: i32,
+        y: i32,
+        color: Color,
+        fonts: (&mut FontSystem, &mut SwashCache),
+        h: u32,
+    ) {
+        let (system, cache) = fonts;
+        let width = self.advance.div_ceil(64) as u32 + 4;
+        for start in (0..width).step_by(2048) {
+            let w = (width - start).min(2048);
+            let left = x.saturating_sub(2).saturating_add(start as i32);
+            if left >= s.width() as i32 {
+                break;
+            }
+            if left.saturating_add(w as i32) <= 0 {
+                continue;
+            }
+            if width > 2048 || self.image.as_ref().is_none_or(|(c, _)| *c != color) {
                 let mut data = vec![0; (w * h * 4) as usize];
                 let ink = cosmic_text::Color::rgba(color.r, color.g, color.b, color.a);
-                run.buffer.draw(system, cache, ink, |dx, dy, _, _, c| {
-                    let px = (dx + 2) as u32;
+                self.buffer.draw(system, cache, ink, |dx, dy, _, _, c| {
+                    let px = (dx + 2 - start as i32) as u32;
                     if px < w && (dy as u32) < h && c.a() != 0 {
                         let i = 4 * (dy as usize * w as usize + px as usize);
                         data[i..i + 4].copy_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
                     }
                 });
-                run.image = Some((color, data));
+                self.image = Some((color, data));
             }
             s.bitmap(
-                Rect::new(x.saturating_sub(2), y, w, h),
+                Rect::new(left, y, w, h),
                 w,
                 h,
-                &run.image.as_ref().unwrap().1,
+                &self.image.as_ref().unwrap().1,
                 false,
             );
         }
-        run.advance
-    })
+    }
 }
