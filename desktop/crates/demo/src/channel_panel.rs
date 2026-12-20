@@ -1,0 +1,735 @@
+//! Channel index and thread navigation. Detached rows are addressed by their
+//! channel and server IDs. Never splice search hits into the ordered cache.
+use super::*;
+use std::sync::Arc;
+use stellarr_client::{
+    Message as Wire,
+    chat_ops::{Op, ResultView},
+};
+use stellarr_ui::icons::draw as icon;
+use view::label;
+
+const TABS: [(&str, &str); 5] = [
+    ("Wyszukaj", "search"),
+    ("Przypięte", "pin"),
+    ("Multimedia", "image"),
+    ("Linki", "link"),
+    ("Wątki", "thread"),
+];
+const PANEL_WIDTH: u32 = 320;
+const CARD: i32 = 86;
+
+struct Card {
+    id: String,
+    author: String,
+    preview: String,
+    raw: Option<Arc<Wire>>,
+}
+impl Card {
+    fn message(m: Wire) -> Self {
+        let text = if !m.content.is_empty() {
+            m.content.as_str()
+        } else if let Some(p) = &m.poll {
+            &p.question
+        } else if let Some(a) = m.attachments.first() {
+            &a.name
+        } else {
+            "Załącznik"
+        };
+        Self {
+            id: m.id.clone(),
+            author: m.author.display_name.clone(),
+            preview: snippet(text),
+            raw: Some(Arc::new(m)),
+        }
+    }
+}
+
+fn snippet(text: &str) -> String {
+    // Do not leak concealed text in the shorter, non-interactive preview.
+    if text.contains("||") {
+        return "Wiadomość ze spoilerem".into();
+    }
+    text.chars()
+        .take(240)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Close,
+    Tab(usize),
+    Query,
+    Submit,
+    Entry(usize),
+    Detail(usize),
+    More,
+    Reply,
+}
+
+#[derive(Default)]
+pub(super) struct ChannelPanel {
+    pub open: bool,
+    focused: bool,
+    token: u64,
+    busy: bool,
+    tab: usize,
+    query: Draft,
+    rows: Vec<Card>,
+    root: Option<String>,
+    next: Option<Op>,
+    jump: Option<(String, u8)>,
+    error: Option<&'static str>,
+    selected: Option<usize>,
+    first: usize,
+    pressed: Option<Hit>,
+    pointer: Option<(i32, i32)>,
+}
+impl ChannelPanel {
+    pub(super) fn constrain(&self, g: &mut Geometry) {
+        if self.open && g.w >= 1280 {
+            g.viewport.width -= PANEL_WIDTH;
+            g.text.width -= PANEL_WIDTH;
+            g.field.width -= PANEL_WIDTH;
+            g.query.width -= PANEL_WIDTH;
+            g.send.x -= PANEL_WIDTH as i32;
+        }
+    }
+    fn request(&mut self, active: usize, op: Option<Op>) -> Action {
+        self.token = self.token.wrapping_add(1);
+        self.busy = true;
+        self.error = None;
+        self.pressed = None;
+        Action::Lookup(active, self.token, op)
+    }
+    fn load(&mut self, active: usize, tab: usize) -> Action {
+        self.tab = tab;
+        self.first = 0;
+        self.selected = None;
+        self.jump = None;
+        self.rows.clear();
+        self.next = None;
+        self.root = None;
+        let op = match tab {
+            1 => Op::Pins,
+            4 => Op::Threads,
+            _ => Op::Index {
+                kind: match tab {
+                    2 => "media",
+                    3 => "links",
+                    _ => "all",
+                },
+                query: if tab == 0 {
+                    self.query.body.trim().into()
+                } else {
+                    String::new()
+                },
+                cursor: None,
+            },
+        };
+        self.request(active, Some(op))
+    }
+    fn clear(&mut self) {
+        let token = self.token;
+        *self = Self {
+            token,
+            ..Self::default()
+        };
+    }
+    fn visible(&self, r: Rect) -> usize {
+        (r.height.saturating_sub(184) / CARD as u32).max(1) as usize
+    }
+    fn hit(&self, r: Rect) -> Option<Hit> {
+        let (px, py) = self.pointer?;
+        if !r.contains(px, py) {
+            return None;
+        }
+        let (x, y) = (px - r.x, py - r.y);
+        let width = r.width as i32;
+        if y < 42 {
+            return (x >= width - 42).then_some(Hit::Close);
+        }
+        if y < 84 {
+            return Some(Hit::Tab((x * 5 / width) as usize));
+        }
+        if y < 130 {
+            return if self.tab == 0 && x < width - 52 {
+                Some(Hit::Query)
+            } else {
+                Some(Hit::Submit)
+            };
+        }
+        if y >= r.height as i32 - 46 {
+            return if self.root.is_some() {
+                Some(Hit::Reply)
+            } else if self.next.is_some() {
+                Some(Hit::More)
+            } else {
+                None
+            };
+        }
+        let offset = ((y - 130) / CARD) as usize;
+        let i = self.first + offset;
+        if offset >= self.visible(r) || i >= self.rows.len() {
+            return None;
+        }
+        Some(if x >= width - 46 && self.rows[i].raw.is_some() {
+            Hit::Detail(i)
+        } else {
+            Hit::Entry(i)
+        })
+    }
+}
+impl ChatScene {
+    fn panel_rect(&self) -> Rect {
+        let g = &self.geometry;
+        let y = TOP + self.voice_inset() as i32;
+        let w = PANEL_WIDTH.min(g.viewport.width);
+        let end = if g.w >= 1280 {
+            g.end() + PANEL_WIDTH as i32
+        } else {
+            g.end()
+        };
+        Rect::new(end - w as i32, y, w, g.h.saturating_sub(y as u32))
+    }
+    pub(super) fn open_channel_panel(&mut self, tab: usize) {
+        if self.no_text() || self.live.is_none() {
+            return;
+        }
+        self.shell.search = false;
+        self.shell.found = None;
+        self.focus = Focus::default();
+        self.preedit.clear();
+        self.panel.open = true;
+        self.panel.focused = true;
+        self.action = Some(self.panel.load(self.active, tab));
+        self.relayout();
+    }
+    pub(super) fn close_channel_panel(&mut self) {
+        self.panel.clear();
+        self.relayout()
+    }
+    fn jump_to(&mut self, id: String, remaining: u8) {
+        if self
+            .room()
+            .messages
+            .iter()
+            .any(|r| r.remote.as_ref().is_some_and(|m| m.id == id))
+        {
+            self.close_channel_panel();
+            let index = self
+                .room()
+                .messages
+                .iter()
+                .position(|r| r.remote.as_ref().is_some_and(|m| m.id == id))
+                .unwrap();
+            self.shell.found = Some(index);
+            let room = &mut self.rooms[self.active];
+            room.timeline
+                .scroll_by(room.timeline.row_y(index) - self.geometry.viewport.height as i64 / 3);
+            self.refresh();
+        } else if remaining > 0 && self.live.as_ref().is_some_and(|l| l.older) {
+            self.panel.jump = Some((id, remaining - 1));
+            self.action = Some(self.panel.request(self.active, None));
+        } else {
+            self.panel.error = Some(if remaining == 0 {
+                "Wczytano 5 stron. Wybierz wpis ponownie."
+            } else {
+                "Wiadomość poza dostępną historią."
+            });
+        }
+    }
+    pub fn next_history_page(&mut self) -> Option<(usize, u64)> {
+        if let Some(Action::Lookup(i, token, None)) = &self.action {
+            let result = (*i, *token);
+            self.action = None;
+            Some(result)
+        } else {
+            None
+        }
+    }
+    pub fn lookup_result(&mut self, i: usize, token: u64, result: ResultView) {
+        let p = &mut self.panel;
+        if !p.open || !p.busy || i != self.active || token != p.token {
+            return;
+        }
+        p.busy = false;
+        p.pressed = None;
+        match result {
+            ResultView::Rows(rows, next) => {
+                p.rows.extend(rows.into_iter().map(Card::message));
+                p.next = next;
+            }
+            ResultView::Threads(threads) => {
+                p.rows = threads
+                    .into_iter()
+                    .map(|t| Card {
+                        id: t.root.id,
+                        author: format!("{} · {}", t.root.author_name, t.reply_count),
+                        preview: snippet(&t.root.preview),
+                        raw: None,
+                    })
+                    .collect()
+            }
+            ResultView::Thread(id, rows) => {
+                p.root = Some(id);
+                p.first = 0;
+                p.selected = None;
+                p.rows = rows.into_iter().map(Card::message).collect()
+            }
+            ResultView::Error(message) => p.error = Some(message),
+            ResultView::Done => {
+                if let Some((id, left)) = p.jump.take() {
+                    self.jump_to(id, left)
+                }
+            }
+            _ => p.error = Some("Nieprawidłowa odpowiedź serwera."),
+        }
+    }
+
+    fn panel_hit(&mut self, hit: Hit) {
+        let p = &mut self.panel;
+        match hit {
+            Hit::Close => self.close_channel_panel(),
+            Hit::Tab(tab) => self.action = Some(p.load(self.active, tab)),
+            Hit::Query => p.selected = None,
+            Hit::Submit => self.action = Some(p.load(self.active, p.tab)),
+            _ if p.busy => {}
+            Hit::More => {
+                if let Some(op) = p.next.clone() {
+                    self.action = Some(p.request(self.active, Some(op)))
+                }
+            }
+            Hit::Reply => {
+                if let Some(id) = p.root.clone() {
+                    self.panel_reply(id)
+                }
+            }
+            Hit::Detail(i) => {
+                if let Some(m) = p.rows.get(i).and_then(|r| r.raw.clone()) {
+                    self.tools.detail(m, &self.shell.me_id)
+                }
+            }
+            Hit::Entry(i) => {
+                let Some(row) = p.rows.get(i) else { return };
+                let id = row.id.clone();
+                if row.raw.is_none() {
+                    self.action = Some(p.request(self.active, Some(Op::Thread(id))));
+                    return;
+                }
+                self.jump_to(id, 5)
+            }
+        }
+    }
+}
+impl ChatScene {
+    pub(super) fn channel_panel_event(&mut self, e: &Event) -> bool {
+        if !self.panel.open {
+            return false;
+        }
+        let r = self.panel_rect();
+        let p = &mut self.panel;
+        if let Event::Move(x, y) = e {
+            p.pointer = Some((*x, *y));
+        }
+        let inside = p.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let compact = self.geometry.w < 1280;
+        let mut action = None;
+        match e {
+            Event::Leave | Event::Blur => {
+                p.pointer = None;
+                p.pressed = None;
+                return false;
+            }
+            Event::Move(..) => {
+                if !inside && !compact {
+                    return false;
+                }
+                self.pointer = None;
+                self.focus.hovered = None;
+            }
+            Event::Down if !inside => {
+                p.focused = false;
+                if compact {
+                    self.close_channel_panel();
+                    return true;
+                }
+                return false;
+            }
+            Event::Down => {
+                p.focused = true;
+                self.focus = Focus::default();
+                p.pressed = p.hit(r)
+            }
+            Event::Up => {
+                let pressed = p.pressed.take();
+                if !inside && pressed.is_none() {
+                    return compact;
+                }
+                if pressed == p.hit(r) {
+                    action = pressed
+                }
+            }
+            Event::Scroll(d) => {
+                if !inside && !compact {
+                    return false;
+                }
+                let max = p.rows.len().saturating_sub(p.visible(r));
+                p.first = p.first.saturating_add_signed(d.signum() as isize).min(max);
+            }
+            Event::Key(Key::Escape) => action = Some(Hit::Close),
+            _ if !p.focused => return false,
+            Event::Tab { reverse } => {
+                action = Some(Hit::Tab((p.tab + if *reverse { 4 } else { 1 }) % 5))
+            }
+            Event::Key(Key::Right | Key::Left) if p.tab != 0 || p.selected.is_some() => {
+                action = Some(Hit::Tab(
+                    (p.tab
+                        + if matches!(e, Event::Key(Key::Right)) {
+                            1
+                        } else {
+                            4
+                        })
+                        % 5,
+                ))
+            }
+            Event::Key(Key::Enter) => {
+                action = Some(match p.selected {
+                    Some(i) if i < p.rows.len() => Hit::Entry(i),
+                    Some(_) if p.root.is_some() => Hit::Reply,
+                    Some(_) => Hit::More,
+                    None => Hit::Submit,
+                })
+            }
+            Event::Key(Key::Up | Key::Down) => {
+                let count = p.rows.len() + usize::from(p.next.is_some() || p.root.is_some());
+                if count > 0 {
+                    p.selected = if matches!(e, Event::Key(Key::Up)) {
+                        p.selected.and_then(|i| i.checked_sub(1))
+                    } else {
+                        Some(p.selected.map_or(0, |i| (i + 1).min(count - 1)))
+                    };
+                    let i = p
+                        .selected
+                        .unwrap_or_default()
+                        .min(p.rows.len().saturating_sub(1));
+                    p.first = p.first.min(i).max((i + 1).saturating_sub(p.visible(r)));
+                }
+            }
+            Event::Key(Key::SelectAll) if p.tab == 0 => {
+                p.query.anchor = Some(0);
+                p.query.caret = p.query.body.len();
+            }
+            Event::Key(key) if p.tab == 0 => {
+                p.query.edit(*key);
+                p.selected = None;
+            }
+            Event::Text(text) if p.tab == 0 => {
+                let input = text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect::<String>();
+                if p.query.body.len() - p.query.selection().len() + input.len() <= 512 {
+                    p.query.insert(&input)
+                }
+                p.selected = None;
+            }
+            _ => {}
+        }
+        if let Some(hit) = action {
+            self.panel_hit(hit)
+        }
+        true
+    }
+    pub(super) fn paint_channel_panel(&self, s: &mut Surface) {
+        if !self.panel.open {
+            return;
+        }
+        let p = &self.panel;
+        let r = self.panel_rect();
+        if self.geometry.w < 1280 {
+            let v = self.geometry.viewport;
+            s.fill(
+                Rect::new(v.x, r.y, v.width, r.height),
+                Color::rgba(0, 0, 0, 100),
+            )
+        }
+        let x = r.x;
+        let end = x + r.width as i32;
+        let y = r.y;
+        let hover = p.hit(r);
+        s.with_clip(r, |s| {
+            s.fill(r, PANEL);
+            s.fill(Rect::new(x, y, 1, r.height), LINE);
+            label(
+                s,
+                x + 16,
+                y + 11,
+                end - 48,
+                if p.root.is_some() {
+                    "Wątek"
+                } else {
+                    TABS[p.tab].0
+                },
+                16,
+                INK,
+            );
+            icon(
+                s,
+                "x",
+                end - 30,
+                y + 12,
+                18,
+                if hover == Some(Hit::Close) {
+                    LILAC
+                } else {
+                    BODY
+                },
+            );
+            for (i, (_, name)) in TABS.iter().enumerate() {
+                let at = x + (r.width as i32 * i as i32) / 5;
+                let w = r.width / 5;
+                if p.tab == i || hover == Some(Hit::Tab(i)) {
+                    s.rounded(Rect::new(at + 4, y + 43, w.saturating_sub(8), 34), 8, SOFT)
+                }
+                icon(
+                    s,
+                    name,
+                    at + w as i32 / 2 - 9,
+                    y + 51,
+                    18,
+                    if p.tab == i { LILAC } else { BODY },
+                )
+            }
+            let field = Rect::new(x + 10, y + 86, r.width.saturating_sub(20), 34);
+            s.rounded(field, 9, FIELD);
+            if p.tab == 0 {
+                let b = Rect::new(x + 20, y + 92, r.width.saturating_sub(78), 23);
+                s.with_clip(b, |s| {
+                    let pen = width(&p.query.body[..p.query.caret], 15) as i32;
+                    let origin = b.x - (pen - b.width as i32 + 3).max(0);
+                    if p.query.body.is_empty() {
+                        draw(s, b.x, b.y, "Szukaj w kanale", 15, DIM)
+                    } else {
+                        draw(s, origin, b.y, &p.query.body, 15, INK)
+                    }
+                    if p.focused && p.selected.is_none() {
+                        s.fill(Rect::new(origin + pen, b.y, 1, 20), LILAC)
+                    }
+                });
+                icon(s, "search", end - 38, y + 94, 17, LILAC);
+            } else {
+                label(
+                    s,
+                    x + 20,
+                    y + 93,
+                    end - 18,
+                    if p.root.is_some() {
+                        "← Wszystkie wątki"
+                    } else {
+                        "Odśwież listę"
+                    },
+                    14,
+                    LILAC,
+                )
+            }
+            for (offset, card) in p.rows.iter().skip(p.first).take(p.visible(r)).enumerate() {
+                let at = y + 130 + offset as i32 * CARD;
+                let i = p.first + offset;
+                let active = p.selected == Some(i)
+                    || matches!(hover,Some(Hit::Entry(j)|Hit::Detail(j)) if j==i);
+                let b = Rect::new(x + 9, at, r.width.saturating_sub(18), CARD as u32 - 6);
+                s.rounded(b, 9, if active { SOFT } else { FIELD });
+                label(s, x + 19, at + 8, end - 48, &card.author, 14, LILAC);
+                if card.raw.is_some() {
+                    icon(s, "dots", end - 34, at + 9, 16, BODY)
+                }
+                for (line, value) in wrap(&card.preview, 14, r.width.saturating_sub(64))
+                    .take(2)
+                    .enumerate()
+                {
+                    label(
+                        s,
+                        x + 19,
+                        at + 30 + line as i32 * 20,
+                        end - 43,
+                        value,
+                        14,
+                        INK,
+                    )
+                }
+            }
+            let bottom = r.y + r.height as i32 - 36;
+            let info = if p.busy {
+                "Wczytywanie…"
+            } else if let Some(e) = p.error {
+                e
+            } else if p.root.is_some() {
+                "Odpowiedz w wątku"
+            } else if p.next.is_some() {
+                "Wczytaj więcej"
+            } else if p.rows.is_empty() {
+                "Brak wyników"
+            } else {
+                "Enter · Pokaż wiadomość"
+            };
+            if p.selected == Some(p.rows.len()) {
+                s.rounded(
+                    Rect::new(x + 9, bottom - 5, r.width.saturating_sub(18), 30),
+                    7,
+                    SOFT,
+                )
+            }
+            label(
+                s,
+                x + 15,
+                bottom,
+                end - 12,
+                info,
+                13,
+                if p.error.is_some() { RED } else { BODY },
+            );
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene(w: u32, h: u32) -> ChatScene {
+        ChatScene::connected(
+            w,
+            h,
+            "Klub Nocny".into(),
+            "Ja".into(),
+            vec!["ogólny".into(), "wypady".into()],
+        )
+    }
+    fn hit(id: &str, text: &str) -> Wire {
+        let mut m = Wire {
+            id: id.into(),
+            content: text.into(),
+            ..Wire::default()
+        };
+        m.author.display_name = "Mira Lis".into();
+        m
+    }
+    fn token(c: &mut ChatScene) -> u64 {
+        let Some(Action::Lookup(0, token, _)) = c.take_action() else {
+            panic!()
+        };
+        token
+    }
+    #[test]
+    fn panel_reflows_at_desktop_width_ignores_stale_requests_and_keeps_drafts() {
+        for width in [320, 980, 1279, 1280, 1440] {
+            let mut c = scene(width, 720);
+            let before = c.geometry.viewport.width;
+            c.event(Event::Text("Szkic".into()), 0);
+            c.activate(Control::History);
+            assert_eq!(
+                c.geometry.viewport.width + if width >= 1280 { 320 } else { 0 },
+                before
+            );
+            let first = token(&mut c);
+            c.event(Event::Tab { reverse: false }, 0);
+            let pins = token(&mut c);
+            c.lookup_result(0, first, ResultView::Rows(vec![hit("wrong", "Nie")], None));
+            assert!(c.panel.rows.is_empty());
+            c.lookup_result(0, pins, ResultView::Rows(vec![hit("a", "Tak")], None));
+            assert_eq!(c.panel.rows[0].id, "a");
+            c.draw(&mut Surface::new(width, 720));
+            c.event(Event::Key(Key::Escape), 0);
+            assert_eq!(c.geometry.viewport.width, before);
+            assert_eq!(c.room().draft.body, "Szkic");
+        }
+    }
+    #[test]
+    fn jump_is_id_based_bounded_and_cancelled_when_switching() {
+        let mut c = scene(1280, 720);
+        c.live.as_mut().unwrap().older = true;
+        c.open_channel_panel(1);
+        let t = token(&mut c);
+        c.lookup_result(0, t, ResultView::Rows(vec![hit("old", "Dawno temu")], None));
+        c.panel_hit(Hit::Entry(0));
+        for _ in 0..5 {
+            let (_, n) = c.next_history_page().unwrap();
+            c.lookup_result(0, n, ResultView::Done);
+        }
+        assert!(c.panel.error.is_some());
+        assert!(c.next_history_page().is_none());
+        c.panel_hit(Hit::Entry(0));
+        let (_, n) = c.next_history_page().unwrap();
+        c.snapshot(
+            0,
+            [Message {
+                raw: None,
+                id: "old",
+                name: "Jan",
+                author_id: "jan",
+                created_at: "12:00",
+                content: "Dawno temu",
+                edited: false,
+                own: false,
+                reply: None,
+                likes: 0,
+                liked: false,
+            }],
+            false,
+        );
+        c.lookup_result(0, n, ResultView::Done);
+        assert_eq!(c.shell.found, Some(0));
+        assert!(!c.panel.open);
+        c.open_channel_panel(0);
+        let old = token(&mut c);
+        c.activate(Control::Channel(1));
+        c.lookup_result(0, old, ResultView::Rows(vec![hit("wrong", "Nie")], None));
+        assert!(!c.panel.open);
+        assert!(c.panel.rows.is_empty());
+    }
+    #[test]
+    #[ignore = "writes synthetic panel previews to STELLARR_PREVIEW_DIR"]
+    fn preview_panel() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(320, 640), (1280, 800)] {
+            let mut c = scene(w, h);
+            c.status("Połączono");
+            c.rooms[0].messages = fixture::messages(1, 10);
+            let heights = c.rooms[0]
+                .messages
+                .iter()
+                .map(|r| r.height(c.geometry.column(), c.appearance.style))
+                .collect::<Vec<_>>();
+            c.rooms[0].timeline = Timeline::new(&heights, c.geometry.viewport.height);
+            c.open_channel_panel(0);
+            c.event(Event::Text("spacer".into()), 0);
+            let t = token(&mut c);
+            c.lookup_result(
+                0,
+                t,
+                ResultView::Rows(
+                    vec![
+                        hit(
+                            "a",
+                            "W końcu widać gwiazdy! Kto idzie dziś na nocny spacer?",
+                        ),
+                        hit("b", "Spotkajmy się o 20:30, potem spacer do obserwatorium."),
+                    ],
+                    None,
+                ),
+            );
+            c.event(Event::Key(Key::Down), 0);
+            let mut surface = Surface::new(w, h);
+            c.draw(&mut surface);
+            let mut out = std::io::BufWriter::new(
+                std::fs::File::create(dir.join(format!("channel-panel-{w}.ppm"))).unwrap(),
+            );
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+        }
+    }
+}

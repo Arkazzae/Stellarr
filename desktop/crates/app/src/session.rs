@@ -300,6 +300,19 @@ impl Session {
                     }
                 }
             }
+            Action::Lookup(i, token, op) => {
+                if !self
+                    .ids
+                    .get(i)
+                    .is_some_and(|id| client.command(Command::Lookup(id.clone(), token, op)))
+                {
+                    chat.lookup_result(
+                        i,
+                        token,
+                        stellarr_client::chat_ops::ResultView::Error(BUSY),
+                    );
+                }
+            }
             Action::Chat(i, op) => {
                 if let stellarr_client::chat_ops::Op::Security(task) = &op
                     && task.restarts_session()
@@ -630,6 +643,25 @@ impl Session {
                         order.push((index, section));
                     }
                     chat.channel_order(order, voice)
+                }
+            }
+            Update::Lookup(channel, token, result) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.lookup_result(i, token, result);
+                    if let Some((index, next)) = chat.next_history_page()
+                        && index == i
+                        && !self.client.as_ref().is_some_and(|client| {
+                            client.command(Command::Lookup(channel, next, None))
+                        })
+                    {
+                        chat.lookup_result(
+                            i,
+                            next,
+                            stellarr_client::chat_ops::ResultView::Error(BUSY),
+                        );
+                    }
                 }
             }
             Update::Chat(channel, mut result) => {

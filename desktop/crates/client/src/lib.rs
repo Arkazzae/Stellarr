@@ -69,6 +69,8 @@ pub enum Command {
     Verify(usize, String),
     SendEmail(usize),
     Chat(String, chat_ops::Op),
+    /// Read-only channel panel request. None loads one older transcript page.
+    Lookup(String, u64, Option<chat_ops::Op>),
     Server(String),
     Read(String),
     Delete(String, String),
@@ -105,6 +107,7 @@ pub enum Event {
     ChallengeWithKey(Vec<(String, bool)>),
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
+    Lookup(String, u64, chat_ops::ResultView),
     Voice(voice::Update),
     Bootstrap {
         voice: Box<voice::Controller>,

@@ -90,7 +90,6 @@ enum Pick {
     Submit(Box<admin::Edit>),
     Permission(&'static str, &'static str),
     Run(Op),
-    Search(&'static str),
     Poll,
     Field(usize),
     Add,
@@ -162,7 +161,7 @@ impl Tools {
             ..Self::default()
         }
     }
-    fn detail(&mut self, m: Arc<Wire>, me: &str) {
+    pub(super) fn detail(&mut self, m: Arc<Wire>, me: &str) {
         let id = m.id.clone();
         let mut items = vec![];
         if let Some(p) = &m.poll
@@ -312,18 +311,12 @@ impl ChatScene {
             .collect(),
         )
     }
-    pub(super) fn open_search(&mut self) {
+    pub(super) fn panel_reply(&mut self, id: String) {
         self.tools.show(
-            "Wyszukaj na kanale",
-            "Wpisz tekst lub przeglądaj historię",
-            vec![
-                ("Wszystkie wiadomości".into(), Pick::Search("all")),
-                ("Multimedia".into(), Pick::Search("media")),
-                ("Linki".into(), Pick::Search("links")),
-                run("Wątki", Op::Threads),
-                run("Przypięte wiadomości", Op::Pins),
-            ],
-        )
+            "Wątek",
+            "Odpowiedz w wątku",
+            vec![("Wyślij odpowiedź".into(), Pick::Reply(id))],
+        );
     }
     pub(super) fn slash_form(&mut self, command: suggestions::Command) {
         use stellarr_client::chat_ops::{
@@ -354,7 +347,10 @@ impl ChatScene {
                 return;
             }
             Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Edit(None))),
-            Pinned => Op::Pins,
+            Pinned => {
+                self.open_channel_panel(1);
+                return;
+            }
             Status => Op::Admin(Request::Account),
             Moderate(task, name) => {
                 self.tools.confirmation(name, task, self.geometry.w);
@@ -638,6 +634,11 @@ impl ChatScene {
                 self.tools.error = warning.into();
                 return;
             }
+            Pick::Run(op @ (Op::Pins | Op::Threads)) => {
+                self.tools = Tools::default();
+                self.open_channel_panel(if matches!(op, Op::Pins) { 1 } else { 4 });
+                return;
+            }
             Pick::Run(op) => op,
             Pick::OpenWeb(url) => {
                 self.tools = Tools::default();
@@ -649,11 +650,6 @@ impl ChatScene {
                 self.tools = Tools::default();
                 return;
             }
-            Pick::Search(kind) => Op::Index {
-                kind,
-                query: text.into(),
-                cursor: None,
-            },
             Pick::Upload => {
                 if self.tools.upload_target != Some(self.active) {
                     self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
@@ -1257,11 +1253,12 @@ mod tests {
             matches!(scene.take_action(),Some(Action::Chat(0,Op::Poll{answers,multiple:true,duration:"3d",..})) if answers==["A","B"])
         );
         scene.chat_result(0, ResultView::Done);
-        scene.open_search();
+        scene.open_channel_panel(0);
+        scene.take_action();
         scene.event(Event::Text("Żółć".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(scene.take_action(),Some(Action::Chat(0,Op::Index{query,..})) if query=="Żółć")
+            matches!(scene.take_action(),Some(Action::Lookup(0,_,Some(Op::Index{query,..}))) if query=="Żółć")
         );
     }
 }

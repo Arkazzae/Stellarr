@@ -32,6 +32,7 @@ const ON_BRAND: Color = rgb(255, 255, 255).role(14);
 const WHITE: Color = rgb(255, 255, 255);
 mod appearance;
 use appearance::{Appearance, Type};
+mod channel_panel;
 mod chat_ops;
 mod code;
 mod editor;
@@ -119,6 +120,7 @@ struct Room {
 pub struct ChatScene {
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
+    panel: channel_panel::ChannelPanel,
     emoji: social::EmojiPicker,
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
@@ -159,6 +161,7 @@ impl ChatScene {
         Self {
             appearance: Appearance::initial(),
             suggestions: Default::default(),
+            panel: Default::default(),
             emoji: Default::default(),
             live: None,
             voice: None,
@@ -203,6 +206,7 @@ impl ChatScene {
             next.rail.height = next.rail.height.saturating_sub(inset);
             next.servers.height = next.servers.height.saturating_sub(inset);
         }
+        self.panel.constrain(&mut next);
         self.grow_field(&mut next);
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
@@ -298,6 +302,9 @@ impl ChatScene {
             return true;
         }
         if self.tools_event(&event) {
+            return true;
+        }
+        if self.channel_panel_event(&event) {
             return true;
         }
         let event = if self.focus.focused == Some(Input)

@@ -89,6 +89,7 @@ pub enum Action {
     BrowseImage,
     Social(stellarr_client::social::Op),
     Chat(usize, stellarr_client::chat_ops::Op),
+    Lookup(usize, u64, Option<stellarr_client::chat_ops::Op>),
     Select(usize),
     Older(usize),
     Logout,

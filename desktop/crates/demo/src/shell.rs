@@ -266,6 +266,7 @@ impl ChatScene {
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
         (!self.no_text()
+            && !self.panel.open
             && !self.gallery_open()
             && !self.emoji.is_open()
             && !self.suggesting()
@@ -690,6 +691,7 @@ impl ChatScene {
     pub fn dismissible(&self) -> bool {
         self.shell.card.is_some()
             || self.suggesting()
+            || self.panel.open
             || self.emoji.is_open()
             || self.shell.format
             || self.appearance.open
@@ -752,6 +754,9 @@ impl ChatScene {
 }
 impl ChatScene {
     pub(super) fn activate(&mut self, c: Control) {
+        if self.panel.open && matches!(c, Channel(_) | Server(_) | Social | Search | Admin) {
+            self.close_channel_panel()
+        }
         let a = self.active;
         let col = self.geometry.column();
         let style = self.appearance.style;
@@ -858,7 +863,13 @@ impl ChatScene {
             }
             Attach => self.open_attach(),
             More(i) => self.open_more(i),
-            History => self.open_search(),
+            History => {
+                if self.panel.open {
+                    self.close_channel_panel()
+                } else {
+                    self.open_channel_panel(0)
+                }
+            }
             Search => {
                 self.shell.search = !self.shell.search;
                 self.shell.found = None;

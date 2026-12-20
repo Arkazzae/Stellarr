@@ -898,6 +898,37 @@ impl Chat<'_> {
                         }
                     }
                 }
+                Some(Command::Lookup(id, token, op)) => {
+                    let result = if self.authorized && id == self.channel() && !id.is_empty() {
+                        match op {
+                            None => {
+                                let before = self.cache.older_cursor().map(str::to_owned);
+                                self.older().await?;
+                                if self.cache.older_cursor() == before.as_deref() {
+                                    Err("Brak starszych wiadomości.")
+                                } else {
+                                    Ok(ResultView::Done)
+                                }
+                            }
+                            Some(
+                                read @ (Op::Index { .. } | Op::Threads | Op::Thread(_) | Op::Pins),
+                            ) => {
+                                chat_ops::run(&self.api, &mut self.cache, read, activity.clone())
+                                    .await
+                            }
+                            _ => Err(ACCESS),
+                        }
+                    } else {
+                        Err(ACCESS)
+                    };
+                    let view = match result {
+                        Err(SESSION) => return Err(SESSION),
+                        Err(ACCESS) => ResultView::Error("Brak dostępu do kanału."),
+                        Err(error) => ResultView::Error(error),
+                        Ok(view) => view,
+                    };
+                    self.out.emit(Event::Lookup(id, token, view)).await;
+                }
                 Some(Command::Chat(id, op)) => {
                     if matches!(op, Op::CancelTransfer) {
                         if id == self.channel() && transfer.take().is_some() {

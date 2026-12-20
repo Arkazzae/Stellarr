@@ -772,6 +772,7 @@ impl ChatScene {
         if g.roster.width > 0 {
             self.paint_roster(s)
         }
+        self.paint_channel_panel(s);
         self.paint_suggestions(s);
         self.paint_card(s);
         self.emoji.draw(s, self.picker_area());

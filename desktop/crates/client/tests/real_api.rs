@@ -341,6 +341,28 @@ async fn real_api() {
             |r| matches!(r,ResultView::Rows(rows,_) if rows.iter().any(|m|m.id==parent)),
         )
         .await;
+    // A read-only panel request must neither mutate the chat nor leak the
+    // current channel's rows to an outdated target.
+    for (token, target, op) in [
+        (41, "previous-channel".into(), Op::Pins),
+        (42, reader.channel.clone(), Op::Pin(parent.clone(), false)),
+        (43, reader.channel.clone(), Op::Pins),
+    ] {
+        assert!(
+            reader
+                .client
+                .command(Command::Lookup(target.clone(), token, Some(op)))
+        );
+        reader.wait(|event,_|match event {
+            Event::Lookup(id,returned,view)=>{
+                assert_eq!((*returned,id),(token,&target));
+                if token==43 {assert!(matches!(view,ResultView::Rows(rows,_) if rows.iter().any(|m|m.id==parent)))}
+                else {assert!(matches!(view,ResultView::Error(_)))}
+                true
+            }
+            _=>false
+        }).await;
+    }
     reader
         .operation(Op::Pin(parent.clone(), false), |r| {
             matches!(r, ResultView::Done)

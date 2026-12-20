@@ -1744,7 +1744,7 @@ mod tests {
     #[test]
     fn voice_safety_controls_preempt_busy_tools() {
         let mut scene = live_voice(420, 640);
-        scene.open_search();
+        scene.panel_reply("thread".into());
         scene.event(Event::Text("tekst".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(scene.take_action(), Some(Action::Chat(..))));
