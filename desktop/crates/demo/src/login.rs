@@ -1188,10 +1188,13 @@ mod tests {
     fn preview_account() {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-        for (w, h) in [(320, 300), (1280, 800)] {
-            for page in ["login", "enroll", "key", "codes", "register", "forgot"] {
+        for (w, h) in [(320, 300), (1280, 720)] {
+            for page in [
+                "login", "passkey", "enroll", "key", "codes", "register", "forgot",
+            ] {
                 let mut login = Login::new(w, h, "https://example.test".into());
                 match page {
+                    "passkey" => login.enrollment(Enrollment::Key("https://example.test".into())),
                     "enroll" => login.enrollment(Enrollment::Choose {
                         email: true,
                         passkey: true,
