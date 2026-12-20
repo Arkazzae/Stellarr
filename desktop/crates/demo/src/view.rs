@@ -226,7 +226,15 @@ impl ChatScene {
             .map_or(("Klub Nocny", PEOPLE[4].0, "Demo · Esc: wróć"), |l| {
                 (l.server.as_str(), l.me.as_str(), l.status.as_str())
             });
-        label(s, x + 14, 13, end - 12, server, 20, INK);
+        label(
+            s,
+            x + 14,
+            13,
+            end - if self.live.is_some() { 50 } else { 12 },
+            server,
+            20,
+            INK,
+        );
         s.fill(Rect::new(x, 51, rail.width, 1), LINE);
         s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
         avatar(
@@ -328,6 +336,7 @@ impl ChatScene {
                         draw(s, end - 28 - width(&n, 12) as i32 / 2, r.y + 8, &n, 12, INK)
                     }
                 }),
+                Admin => self.button(s, c, r, "gear"),
                 Logout => self.button(s, c, r, "signout"),
                 _ => continue,
             }

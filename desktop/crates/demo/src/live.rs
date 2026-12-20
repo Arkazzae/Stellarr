@@ -143,6 +143,28 @@ impl ChatScene {
         scene
     }
 
+    pub fn update_text_channel(&mut self, index: usize, name: String, topic: String) {
+        let Some(l) = &mut self.live else { return };
+        if index == self.rooms.len() {
+            self.rooms.push(Room {
+                messages: vec![],
+                timeline: Timeline::new(&[], self.geometry.viewport.height),
+                draft: Draft::default(),
+                mode: None,
+            });
+            l.names.push(name);
+            l.pending.push(None);
+            l.anchors.push(None);
+            self.shell.channels.push((topic, String::new()));
+            self.shell.unread.push(0);
+        } else if let Some(label) = l.names.get_mut(index) {
+            *label = name;
+            if let Some(detail) = self.shell.channels.get_mut(index) {
+                detail.0 = topic
+            }
+        }
+        self.relayout();
+    }
     pub fn take_action(&mut self) -> Option<Action> {
         self.action.take()
     }

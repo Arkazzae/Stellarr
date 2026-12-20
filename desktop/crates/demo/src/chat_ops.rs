@@ -1,5 +1,7 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
+mod admin;
+mod form;
 use std::{path::PathBuf, sync::Arc};
 use stellarr_client::{
     Message as Wire,
@@ -55,10 +57,18 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Edit(Box<admin::Edit>),
+    Submit(Box<admin::Edit>),
+    Permission(&'static str, &'static str),
     Run(Op),
     Search(&'static str),
     Poll,
-    Create(bool),
+    Field(usize),
+    Add,
+    Remove,
+    Duration,
+    Multiple,
+    Create,
     Upload(PathBuf),
     Reply(String),
     Detail(Arc<Wire>),
@@ -87,6 +97,8 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    permissions: Vec<String>,
+    form: form::Form,
     title: String,
     hint: String,
     choices: Vec<Choice>,
@@ -101,7 +113,7 @@ pub(super) struct Tools {
 }
 impl Tools {
     pub(super) fn is_open(&self) -> bool {
-        !self.title.is_empty()
+        !self.choices.is_empty()
     }
     fn show(&mut self, title: impl Into<String>, hint: &str, mut choices: Vec<Choice>) {
         choices.push(("Zamknij".into(), Pick::Close));
@@ -116,32 +128,32 @@ impl Tools {
     fn detail(&mut self, m: Arc<Wire>, me: &str) {
         let id = m.id.clone();
         let mut items = vec![];
-        if let Some(p) = &m.poll {
-            if p.ended_at.is_none() {
-                for a in &p.answers {
-                    let mut votes = p.mine.clone().unwrap_or_default();
-                    let selected = votes.contains(&a.id);
-                    if selected {
-                        votes.retain(|v| *v != a.id)
-                    } else {
-                        if !p.multiple {
-                            votes.clear()
-                        }
-                        votes.push(a.id)
+        if let Some(p) = &m.poll
+            && p.ended_at.is_none()
+        {
+            for a in &p.answers {
+                let mut votes = p.mine.clone().unwrap_or_default();
+                let selected = votes.contains(&a.id);
+                if selected {
+                    votes.retain(|v| *v != a.id)
+                } else {
+                    if !p.multiple {
+                        votes.clear()
                     }
-                    items.push(run(
-                        format!(
-                            "{}   {}   ·   {}",
-                            if selected { "Cofnij głos" } else { "Głosuj" },
-                            a.text,
-                            a.votes
-                        ),
-                        Op::Vote(id.clone(), votes),
-                    ))
+                    votes.push(a.id)
                 }
-                if m.author.id == me {
-                    items.push(run("Zakończ ankietę", Op::End(id.clone())))
-                }
+                items.push(run(
+                    format!(
+                        "{}   {}   ·   {}",
+                        if selected { "Cofnij głos" } else { "Głosuj" },
+                        a.text,
+                        a.votes
+                    ),
+                    Op::Vote(id.clone(), votes),
+                ))
+            }
+            if m.author.id == me {
+                items.push(run("Zakończ ankietę", Op::End(id.clone())))
             }
         }
         for f in &m.attachments {
@@ -225,6 +237,10 @@ impl ChatScene {
             "",
             vec![
                 ("Utwórz ankietę".into(), Pick::Poll),
+                run(
+                    "/  Polecenia botów",
+                    Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
+                ),
                 run("Wątki", Op::Threads),
                 run("Przypięte wiadomości", Op::Pins),
             ],
@@ -249,6 +265,7 @@ impl ChatScene {
         }
         self.tools.busy = false;
         match result {
+            ResultView::Admin(panel) => self.admin_result(panel),
             ResultView::Error(e) => self.tools.error = e.into(),
             ResultView::Done => {
                 self.tools = Tools::default();
@@ -375,34 +392,59 @@ impl ChatScene {
                 };
                 op
             }
-            Pick::Poll => {
-                self.tools.show(
-                    "Nowa ankieta   ·   24 godziny",
-                    "Pytanie | odpowiedź 1 | odpowiedź 2",
-                    vec![
-                        ("Utwórz   ·   jeden wybór".into(), Pick::Create(false)),
-                        ("Utwórz   ·   wiele wyborów".into(), Pick::Create(true)),
-                    ],
-                );
+            Pick::Edit(edit) => {
+                self.tools.editor_form(edit);
                 return;
             }
-            Pick::Create(multiple) => {
-                let mut parts = text.split('|').map(str::trim);
-                let question = parts.next().unwrap_or_default().to_owned();
-                let answers = parts.map(str::to_owned).collect::<Vec<_>>();
-                if question.is_empty() || answers.len() < 2 || answers.iter().any(String::is_empty)
-                {
-                    self.tools.error =
-                        "Oddziel pytanie i co najmniej dwie odpowiedzi znakiem |.".into();
+            Pick::Permission(key, label) => {
+                self.tools.permission(i, key, label);
+                return;
+            }
+            Pick::Submit(edit) => match self.tools.request(&edit) {
+                Ok(r) => Op::Admin(r),
+                Err(e) => {
+                    self.tools.error = e.into();
                     return;
                 }
-                Op::Poll {
-                    question,
-                    answers,
-                    multiple,
-                    duration: "1d",
-                    nonce,
+            },
+            Pick::Field(_) => {
+                self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
+                return;
+            }
+            Pick::Poll => {
+                self.tools.poll(0);
+                return;
+            }
+            Pick::Add => {
+                let pos = self.tools.form.fields.len();
+                if pos < 11 {
+                    self.tools.form.fields.push(Draft::default());
                 }
+                self.tools.poll(pos);
+                return;
+            }
+            Pick::Remove => {
+                if self.tools.form.fields.len() > 3 {
+                    self.tools.form.fields.pop();
+                }
+                self.tools.poll(0);
+                return;
+            }
+            Pick::Duration => {
+                self.tools.form.duration = (self.tools.form.duration + 1) % 6;
+                self.tools.poll(i);
+                return;
+            }
+            Pick::Multiple => {
+                self.tools.form.multiple = !self.tools.form.multiple;
+                self.tools.poll(i);
+                return;
+            }
+            Pick::Create => {
+                let Some(op) = self.tools.poll_op() else {
+                    return;
+                };
+                op
             }
         };
         self.tools.busy = true;
@@ -460,6 +502,14 @@ impl ChatScene {
         }
         let (r, top, count) = self.tools_rect();
         let t = &mut self.tools;
+        if t.field_input(e) {
+            return true;
+        }
+        t.first = t
+            .first
+            .min(t.choices.len() - count)
+            .min(t.selected)
+            .max((t.selected + 1).saturating_sub(count));
         let hit = |pos: Option<(i32, i32)>| {
             let (x, y) = pos?;
             let n = y - r.y - top;
@@ -469,7 +519,9 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if let Some(i) = hit(self.pointer) {
+                if t.form.fields.is_empty()
+                    && let Some(i) = hit(self.pointer)
+                {
                     t.selected = i
                 }
             }
@@ -480,7 +532,11 @@ impl ChatScene {
             Event::Down => t.down = hit(self.pointer),
             Event::Up => {
                 if let Some(i) = t.down.take().filter(|&i| Some(i) == hit(self.pointer)) {
-                    self.choose(i)
+                    if matches!(t.choices.get(i), Some((_, Pick::Field(_)))) {
+                        t.selected = i;
+                    } else {
+                        self.choose(i)
+                    }
                 }
                 return true;
             }
@@ -557,10 +613,18 @@ impl ChatScene {
                     s.fill(Rect::new(left + caret as i32, r.y + 64, 1, 20), LILAC)
                 }
             }
-            let start = t.first.min(t.choices.len() - count);
-            for (j, (name, _)) in t.choices.iter().skip(start).take(count).enumerate() {
+            let start = t
+                .first
+                .min(t.choices.len() - count)
+                .min(t.selected)
+                .max((t.selected + 1).saturating_sub(count));
+            for (j, (name, pick)) in t.choices.iter().skip(start).take(count).enumerate() {
                 let y = r.y + top + j as i32 * 40;
                 let active = start + j == t.selected;
+                if let Pick::Field(index) = pick {
+                    t.field(s, Rect::new(x, y, w, 36), *index, name, active);
+                    continue;
+                }
                 if active {
                     s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
                 }
@@ -727,11 +791,28 @@ mod tests {
         let mut scene = scene();
         scene.open_attach();
         scene.event(Event::Key(Key::Enter), 0);
-        scene.event(Event::Text("Pytanie | A | B".into()), 0);
+        for value in ["Pytanie", "A", "B"] {
+            scene.event(Event::Text(value.into()), 0);
+            scene.event(Event::Key(Key::Enter), 0);
+        }
+        scene.event(Event::Key(Key::Enter), 0);
+        scene.event(Event::Text("C".into()), 0);
+        let index = |scene: &ChatScene, predicate: fn(&Pick) -> bool| {
+            scene
+                .tools
+                .choices
+                .iter()
+                .position(|(_, p)| predicate(p))
+                .unwrap()
+        };
+        scene.choose(index(&scene, |p| matches!(p, Pick::Remove)));
+        scene.choose(index(&scene, |p| matches!(p, Pick::Duration)));
+        scene.choose(index(&scene, |p| matches!(p, Pick::Multiple)));
+        scene.tools.selected = index(&scene, |p| matches!(p, Pick::Create));
         scene.draw(&mut Surface::new(840, 600));
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(scene.take_action(),Some(Action::Chat(0,Op::Poll{answers,..})) if answers==["A","B"])
+            matches!(scene.take_action(),Some(Action::Chat(0,Op::Poll{answers,multiple:true,duration:"3d",..})) if answers==["A","B"])
         );
         scene.chat_result(0, ResultView::Done);
         scene.open_search();

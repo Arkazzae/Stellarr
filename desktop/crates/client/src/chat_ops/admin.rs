@@ -1,0 +1,279 @@
+//! Scope every command and settings request to the authenticated session.
+//! The client presents the server's permissions. The API enforces them again
+//! at write time, including role hierarchy and fresh authentication.
+use super::*;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use stellarr_cache::Scope;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    Menu,
+    Account,
+    Roles,
+    Commands,
+    Profile {
+        display_name: String,
+        status: String,
+        bio: String,
+        pronouns: String,
+    },
+    Preference(&'static str, bool),
+    Server(String, String),
+    CreateChannel(String, &'static str),
+    EditChannel(String, String, String),
+    Role(Option<String>, String, String, Vec<String>),
+    Invoke {
+        installation: String,
+        name: String,
+        args: BTreeMap<String, Argument>,
+        nonce: String,
+    },
+    Status(String),
+}
+#[derive(Debug)]
+pub enum Panel {
+    Menu(Menu),
+    Account(Account),
+    Roles(Vec<Role>),
+    Commands(Vec<BotCommand>),
+    Interaction(String, String),
+    UpdatedServer(Server),
+    UpdatedChannel(Room),
+    UpdatedRole(Role),
+    UpdatedProfile(Account),
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Argument {
+    Number(i64),
+    Flag(bool),
+    Text(String),
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Menu {
+    pub server: Server,
+    pub channels: Vec<Room>,
+    pub permissions: Vec<String>,
+    user: Identity,
+}
+#[derive(Debug, Deserialize)]
+struct Identity {
+    id: String,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct Room {
+    pub id: String,
+    pub name: String,
+    pub topic: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub display_name: String,
+    pub custom_status: String,
+    pub bio: String,
+    pub pronouns: String,
+    #[serde(deserialize_with = "preferences")]
+    pub preferences: BTreeMap<String, bool>,
+}
+fn preferences<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, bool>, D::Error> {
+    Ok(BTreeMap::<String, Value>::deserialize(d)?
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v.as_bool()?)))
+        .collect())
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Role {
+    pub id: String,
+    pub name: String,
+    pub permissions: Vec<String>,
+    pub color: String,
+    pub is_owner: bool,
+    pub is_system: bool,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BotCommand {
+    pub installation_id: String,
+    pub name: String,
+    pub description: String,
+    pub bot: Bot,
+    pub options: Vec<Field>,
+}
+#[derive(Debug, Deserialize, Clone)]
+pub struct Bot {
+    pub name: String,
+}
+#[derive(Debug, Deserialize, Clone)]
+pub struct Field {
+    pub name: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub required: bool,
+}
+
+impl BotCommand {
+    pub fn invoke(&self, values: &[String], nonce: String) -> ResultWire<Request> {
+        if self.options.len() != values.len() {
+            return Err(INVALID);
+        }
+        let mut args = BTreeMap::new();
+        for (f, v) in self.options.iter().zip(values) {
+            let text = v.trim();
+            if text.is_empty() {
+                if f.required {
+                    return Err("Wypełnij pola z gwiazdką.");
+                }
+                continue;
+            }
+            let arg = match f.kind.as_str() {
+                "integer" => Argument::Number(text.parse().map_err(|_| "Podaj liczbę całkowitą.")?),
+                "boolean" => Argument::Flag(match text {
+                    "tak" | "true" => true,
+                    "nie" | "false" => false,
+                    _ => return Err("Użyj wartości tak lub nie."),
+                }),
+                "string" => Argument::Text(text.into()),
+                _ => return Err(INVALID),
+            };
+            args.insert(f.name.clone(), arg);
+        }
+        Ok(Request::Invoke {
+            installation: self.installation_id.clone(),
+            name: self.name.clone(),
+            args,
+            nonce,
+        })
+    }
+}
+pub const PREFS: [(&str, &str); 13] = [
+    ("allowDirectMessages", "Wiadomości prywatne"),
+    ("allowFriendRequests", "Zaproszenia do znajomych"),
+    ("showPresence", "Pokaż obecność"),
+    ("desktopNotifications", "Powiadomienia na komputerze"),
+    ("emailNotifications", "E-mail"),
+    ("pushNotifications", "Powiadomienia push"),
+    ("mentionsOnly", "Tylko wzmianki"),
+    ("mentionPopups", "Wyskakujące wzmianki"),
+    ("messageSound", "Dźwięk wiadomości"),
+    ("joinLeaveSound", "Dźwięk dołączenia i wyjścia"),
+    ("callRingtone", "Dzwonek połączenia"),
+    ("developerMode", "Tryb programisty"),
+    ("reducedMotion", "Ogranicz ruch"),
+];
+
+fn id(value: &str) -> ResultWire<&str> {
+    valid_id(value).then_some(value).ok_or(INVALID)
+}
+fn interaction(value: Value, channel: &str, requested: Option<&str>) -> ResultWire<Panel> {
+    let interaction = id(value["interactionId"].as_str().ok_or(INVALID)?)?;
+    if requested.is_some_and(|r| r != interaction || value["channelId"] != channel) {
+        return Err(INVALID);
+    }
+    let state = value[if requested.is_some() {
+        "outcome"
+    } else {
+        "state"
+    }]
+    .as_str()
+    .ok_or(INVALID)?;
+    if !matches!(
+        state,
+        "pending" | "answered" | "declined" | "timeout" | "invalid"
+    ) {
+        return Err(INVALID);
+    }
+    Ok(Panel::Interaction(interaction.into(), state.into()))
+}
+pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> ResultWire<Panel> {
+    use Request::*;
+    let url = |suffix: &str| format!("{}/api/{suffix}", api.origin);
+    let get = |suffix: &str| api.session(api.client.get(url(suffix)));
+    let patch = |suffix: &str, body: Value| api.session(api.client.patch(url(suffix)).json(&body));
+    let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
+    let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
+    let result=match request{
+        Menu=>{
+            let m:self::Menu=read(get("bootstrap")).await?;
+            if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}
+            Panel::Menu(m)
+        }
+        Account=>Panel::Account(read(get("me")).await?),
+        Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns}))).await?),
+        Preference(key,enabled)=>{
+            if !PREFS.iter().any(|p|p.0==key){return Err(INVALID)}
+            let data:Value=read(patch("me/preferences",json!({(key):enabled}))).await?;
+            if data[key]!=enabled{return Err(INVALID)}
+            Panel::Account(read(get("me")).await?)
+        }
+        Server(name,description)=>{
+            let s:self::Server=read(patch("admin/server",json!({"name":name,"description":description}))).await?;
+            if s.id!=scope.server_id{return Err(INVALID)}
+            Panel::UpdatedServer(s)
+        }
+        CreateChannel(name,kind)=>Panel::UpdatedChannel(read(post("admin/channels",json!({"name":name,"kind":kind}))).await?),
+        EditChannel(room,name,topic)=>{
+            let r:Room=read(patch(&format!("admin/channels/{}",id(&room)?),json!({"name":name,"topic":topic}))).await?;
+            if r.id!=room{return Err(INVALID)}
+            Panel::UpdatedChannel(r)
+        }
+        Roles=>Panel::Roles(read(get("admin/roles")).await?),
+        Role(role,name,color,permissions)=>{
+            let body=json!({"name":name,"color":color,"permissions":permissions});
+            let req=match &role{Some(r)=>patch(&format!("admin/roles/{}",id(r)?),body),None=>post("admin/roles",body)};
+            let r:self::Role=read(req).await?;
+            if role.is_some_and(|expected|r.id!=expected)|| !valid_id(&r.id){return Err(INVALID)}
+            Panel::UpdatedRole(r)
+        }
+        Commands=>{
+            #[derive(Deserialize)]struct List{commands:Vec<BotCommand>}
+            let list:List=read(get(&commands)).await?;
+            Panel::Commands(list.commands.into_iter().filter(|c|valid_id(&c.installation_id) && c.options.iter().all(|f|matches!(f.kind.as_str(),"integer"|"string"|"boolean"))).collect())
+        }
+        Invoke{installation,name,args,nonce}=>{
+            let body=json!({"installationId":id(&installation)?,"name":name,"args":args,"requestId":id(&nonce)?});
+            interaction(read(post(&commands,body)).await?,&scope.channel_id,None)?
+        }
+        Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,&scope.channel_id,Some(&key))?,
+    };
+    match &result {
+        Panel::Account(a) | Panel::UpdatedProfile(a) if a.id != scope.user_id => Err(INVALID),
+        Panel::UpdatedChannel(r) if !valid_id(&r.id) => Err(INVALID),
+        _ => Ok(result),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn typed_command_and_scoped_result() {
+        let cmd:BotCommand=serde_json::from_value(json!({"installationId":"abc","name":"choose","bot":{"name":"Sample"},"description":"choose","options":[{"name":"n","type":"integer","description":"value","required":true},{"name":"ok","type":"boolean","description":"enabled","required":false}]})).unwrap();
+        assert!(cmd.invoke(&["".into(), "tak".into()], "x".into()).is_err());
+        let Request::Invoke { args, .. } = cmd
+            .invoke(&["42".into(), "tak".into()], "x".into())
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(json!(args), json!({"n":42,"ok":true}));
+        let answer = json!({"channelId":"ch","outcome":"answered","interactionId":"a"});
+        assert!(interaction(answer.clone(), "ch", Some("a")).is_ok());
+        assert!(interaction(answer, "other", Some("a")).is_err());
+    }
+}

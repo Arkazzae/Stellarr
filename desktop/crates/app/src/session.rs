@@ -428,6 +428,24 @@ impl Session {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat
                 {
+                    use stellarr_client::chat_ops::{ResultView, admin::Panel};
+                    if let ResultView::Admin(Panel::UpdatedChannel(room)) = &result
+                        && room.kind == "text"
+                    {
+                        let index =
+                            self.ids
+                                .iter()
+                                .position(|v| v == &room.id)
+                                .unwrap_or_else(|| {
+                                    self.ids.push(room.id.clone());
+                                    self.latest.push(None);
+                                    self.read.push(None);
+                                    self.unread.push(0);
+                                    self.attempts.push(None);
+                                    self.ids.len() - 1
+                                });
+                        chat.update_text_channel(index, room.name.clone(), room.topic.clone());
+                    }
                     chat.chat_result(i, result)
                 }
             }

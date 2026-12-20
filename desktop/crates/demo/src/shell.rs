@@ -10,6 +10,7 @@ pub(super) enum Control {
     Logout,
     Menu,
     Attach,
+    Admin,
     Format,
     Style(Key),
     More(usize),
@@ -398,6 +399,10 @@ impl ChatScene {
             }
             if self.live.is_some() {
                 list.push((
+                    Admin,
+                    Rect::new(g.rail.x + g.rail.width as i32 - 46, 10, 32, 32),
+                ));
+                list.push((
                     Logout,
                     Rect::new(g.rail.x + g.rail.width as i32 - 50, g.h as i32 - 56, 34, 34),
                 ))
@@ -576,6 +581,10 @@ impl ChatScene {
             Style(key) => {
                 self.focus.focused = Some(Input);
                 self.edit_key(key, false);
+            }
+            Admin => {
+                self.shell.drawer = false;
+                self.open_admin();
             }
             Attach => self.open_attach(),
             More(i) => self.open_more(i),

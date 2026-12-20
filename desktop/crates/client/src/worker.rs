@@ -590,6 +590,12 @@ impl Chat<'_> {
                     if matches!(view, ResultView::Done) {
                         self.changed().await;
                     }
+                    if let ResultView::Admin(chat_ops::admin::Panel::UpdatedChannel(room)) = &view
+                        && room.kind == "text"
+                        && !self.ids.contains(&room.id)
+                    {
+                        self.ids.push(room.id.clone());
+                    }
                     self.out.emit(Event::Chat(id, view)).await;
                 }
                 Some(Command::Read(id)) if self.authorized && id == self.channel() => {

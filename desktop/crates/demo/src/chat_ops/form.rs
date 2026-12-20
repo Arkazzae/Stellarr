@@ -13,7 +13,7 @@ const DURATIONS: [(&str, &str); 6] = [
 pub(super) struct Form {
     pub fields: Vec<Draft>,
     pub multiple: bool,
-    duration: usize,
+    pub duration: usize,
 }
 
 impl Tools {

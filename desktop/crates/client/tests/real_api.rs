@@ -223,6 +223,21 @@ impl Reader {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
 async fn real_api() {
+    // Exercise the real Downloads path without ever writing into a developer's
+    // profile. Set HOME only in a dedicated child test, never process-wide.
+    #[cfg(unix)]
+    if std::env::var_os("STELLARR_TEST_HOME").is_none() {
+        let home = std::env::temp_dir().join(format!("stellarr-home-{}", new_message_id()));
+        fs::create_dir(&home).unwrap();
+        let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("HOME", &home)
+            .env("STELLARR_TEST_HOME", &home)
+            .args(["--exact", "real_api", "--ignored", "--nocapture"])
+            .status();
+        fs::remove_dir_all(home).unwrap();
+        assert!(outcome.unwrap().success());
+        return;
+    }
     let (server, code) = server();
     let origin = &server.origin;
     let password = format!("Qa7!{}", new_message_id());
@@ -456,6 +471,26 @@ async fn real_api() {
             .iter()
             .any(|r| r.content == "sample" && r.attachments.len() == 1)
     );
+    #[cfg(unix)]
+    {
+        let dir = PathBuf::from(std::env::var_os("STELLARR_TEST_HOME").unwrap());
+        assert_eq!(std::env::home_dir().as_ref(), Some(&dir));
+        let m = reader.rows.iter().find(|m| m.content == "sample").unwrap();
+        let op = Op::Download(m.id.clone(), m.attachments[0].id.clone());
+        reader
+            .operation(op, |v| match v {
+                ResultView::Saved(path) => {
+                    assert_eq!(path.parent(), Some(dir.join("Downloads").as_path()));
+                    assert_eq!(
+                        fs::read(path).unwrap(),
+                        fs::read(server.dir.join("sample.png")).unwrap()
+                    );
+                    true
+                }
+                _ => false,
+            })
+            .await;
+    }
     let reply = reader
         .rows
         .iter()
@@ -811,4 +846,103 @@ async fn password_challenges() {
         .await
         .expect("challenge timed out");
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn native_settings() {
+    use stellarr_client::chat_ops::{
+        Op, ResultView,
+        admin::{Panel, Request},
+    };
+    let (server, code) = server();
+    let password = format!("Qa7!{}", new_message_id());
+    http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
+      .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+      .send().await.unwrap().error_for_status().unwrap();
+    let mut reader = Reader::start(&server, &password).await;
+    reader.operation(Op::Admin(Request::Menu),|r|matches!(r,ResultView::Admin(Panel::Menu(m)) if m.permissions.iter().any(|k|k=="manageChannels"))).await;
+    reader
+        .operation(
+            Op::Admin(Request::Account),
+            |r| matches!(r,ResultView::Admin(Panel::Account(a)) if a.display_name=="Owner"),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Preference("reducedMotion", true)),
+            |r| matches!(r,ResultView::Admin(Panel::Account(a)) if a.preferences["reducedMotion"]),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Profile {
+                display_name: "Owner".into(),
+                status: "Available".into(),
+                bio: "Testing".into(),
+                pronouns: String::new(),
+            }),
+            |r| matches!(r,ResultView::Admin(Panel::UpdatedProfile(a)) if a.bio=="Testing"),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Server("Test Space".into(), "Example".into())),
+            |r| matches!(r,ResultView::Admin(Panel::UpdatedServer(s)) if s.name=="Test Space"),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Commands),
+            |r| matches!(r,ResultView::Admin(Panel::Commands(list)) if list.is_empty()),
+        )
+        .await;
+    let channel = std::cell::RefCell::new(None);
+    reader
+        .operation(
+            Op::Admin(Request::CreateChannel("native".into(), "text")),
+            |r| match r {
+                ResultView::Admin(Panel::UpdatedChannel(room)) => {
+                    channel.replace(Some(room.id.clone()));
+                    true
+                }
+                _ => false,
+            },
+        )
+        .await;
+    let channel = channel.into_inner().unwrap();
+    reader.operation(Op::Admin(Request::EditChannel(channel.clone(),"updated".into(),"topic".into())),|r|matches!(r,ResultView::Admin(Panel::UpdatedChannel(room)) if room.name=="updated"&&room.topic=="topic")).await;
+    let role = std::cell::RefCell::new(None);
+    reader
+        .operation(
+            Op::Admin(Request::Role(
+                None,
+                "Reviewers".into(),
+                "#ff00aa".into(),
+                vec!["viewChannel".into()],
+            )),
+            |r| match r {
+                ResultView::Admin(Panel::UpdatedRole(item)) => {
+                    role.replace(Some(item.id.clone()));
+                    true
+                }
+                _ => false,
+            },
+        )
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Role(
+                role.into_inner(),
+                "Editors".into(),
+                "#ff00aa".into(),
+                vec!["viewChannel".into()],
+            )),
+            |r| matches!(r,ResultView::Admin(Panel::UpdatedRole(item)) if item.name=="Editors"),
+        )
+        .await;
+    reader.operation(Op::Admin(Request::Roles),|r|matches!(r,ResultView::Admin(Panel::Roles(roles)) if roles.iter().any(|role|role.name=="Editors"))).await;
+    assert!(reader.client.command(Command::Select(channel.clone())));
+    reader.channel = channel;
+    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
 }
