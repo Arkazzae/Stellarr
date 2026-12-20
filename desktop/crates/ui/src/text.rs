@@ -5,6 +5,7 @@ mod fallback;
 use crate::paint::{Color, Rect, Surface};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
 fn atlas(size: u32) -> &'static [u8] {
@@ -29,10 +30,7 @@ fn glyph(atlas: &[u8], ch: char) -> &[u8] {
     let index = if (' '..='~').contains(&ch) {
         ch as usize - 32
     } else {
-        CHARACTERS[95..]
-            .chars()
-            .position(|c| c == ch)
-            .map_or('?' as usize - 32, |i| i + 95)
+        extended_index(ch).unwrap_or('?' as usize - 32)
     };
     &atlas[index * 8..][..8]
 }
@@ -41,45 +39,49 @@ fn advance(record: &[u8]) -> u64 {
     u16::from_le_bytes([record[0], record[1]]).into()
 }
 
+// Indices follow the atlas bake order, checked against CHARACTERS in tests.
+fn extended_index(c: char) -> Option<usize> {
+    Some(match c {
+        'Ą' => 95,
+        'Ć' => 96,
+        'Ę' => 97,
+        'Ł' => 98,
+        'Ń' => 99,
+        'Ó' => 100,
+        'Ś' => 101,
+        'Ź' => 102,
+        'Ż' => 103,
+        'ą' => 104,
+        'ć' => 105,
+        'ę' => 106,
+        'ł' => 107,
+        'ń' => 108,
+        'ó' => 109,
+        'ś' => 110,
+        'ź' => 111,
+        'ż' => 112,
+        'ä' => 113,
+        'ö' => 114,
+        'ü' => 115,
+        'Ä' => 116,
+        'Ö' => 117,
+        'Ü' => 118,
+        'ß' => 119,
+        '·' => 120,
+        '…' => 121,
+        '–' => 122,
+        '—' => 123,
+        '„' => 124,
+        '”' => 125,
+        '’' => 126,
+        '“' => 127,
+        '‘' => 128,
+        '•' => 129,
+        _ => return None,
+    })
+}
 fn bundled(c: char) -> bool {
-    c.is_ascii()
-        || matches!(
-            c,
-            'Ą' | 'Ć'
-                | 'Ę'
-                | 'Ł'
-                | 'Ń'
-                | 'Ó'
-                | 'Ś'
-                | 'Ź'
-                | 'Ż'
-                | 'ą'
-                | 'ć'
-                | 'ę'
-                | 'ł'
-                | 'ń'
-                | 'ó'
-                | 'ś'
-                | 'ź'
-                | 'ż'
-                | 'ä'
-                | 'ö'
-                | 'ü'
-                | 'Ä'
-                | 'Ö'
-                | 'Ü'
-                | 'ß'
-                | '·'
-                | '…'
-                | '–'
-                | '—'
-                | '„'
-                | '”'
-                | '’'
-                | '“'
-                | '‘'
-                | '•'
-        )
+    c.is_ascii() || extended_index(c).is_some()
 }
 fn units(value: &str) -> impl Iterator<Item = (usize, &str)> {
     value.grapheme_indices(true)
@@ -226,6 +228,18 @@ pub fn caret_at(value: &str, size: u32, x: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_indices_match_the_atlas() {
+        for (i, c) in CHARACTERS.chars().enumerate().skip(95) {
+            assert_eq!(extended_index(c), Some(i));
+        }
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            if let Some(i) = extended_index(c) {
+                assert_eq!(CHARACTERS.chars().nth(i), Some(c));
+            }
+        }
+    }
 
     #[test]
     fn wraps_at_spaces_and_preserves_hard_breaks() {
