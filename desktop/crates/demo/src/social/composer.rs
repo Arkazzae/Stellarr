@@ -148,11 +148,11 @@ impl Composer {
                         format!(
                             "{}{at}  ·  {}",
                             if m.failure.is_some() {
-                                "Błąd · "
+                                tr!("Błąd · ", "Error · ", "Fehler · ")
                             } else {
                                 ""
                             },
-                            m.content.as_deref().unwrap_or("Załącznik")
+                            m.content.as_deref().unwrap_or(web!("dm.attachment"))
                         ),
                     )
                 })
@@ -173,20 +173,32 @@ impl Composer {
         }
     }
     pub fn buttons(&self, a: &BoxArea) -> Vec<(Button, Rect, &'static str)> {
-        let mut list = vec![(Button::Back, Rect::new(a.x, 12, 65, 32), "Wróć")];
+        let mut list = vec![(
+            Button::Back,
+            Rect::new(a.x, 12, 65, 32),
+            web!("activities.back"),
+        )];
         match self.mode {
             Mode::Edit(i) => {
                 list.push((Button::Input, Rect::new(a.x, 76, a.width, 34), ""));
                 list.push((Button::Time, Rect::new(a.x, 128, a.width, 34), ""));
                 let y = a.bottom + 5;
-                list.push((Button::Submit, Rect::new(a.x, y, 88, 34), "Zapisz"));
+                list.push((
+                    Button::Submit,
+                    Rect::new(a.x, y, 88, 34),
+                    web!("settings.save"),
+                ));
                 if i.is_some() {
                     list.push((
                         Button::Deliver,
                         Rect::new(a.x + 94, y, 107, 34),
-                        "Wyślij teraz",
+                        web!("scheduled.sendNow"),
                     ));
-                    list.push((Button::Cancel, Rect::new(a.x + 207, y, 76, 34), "Usuń"));
+                    list.push((
+                        Button::Cancel,
+                        Rect::new(a.x + 207, y, 76, 34),
+                        web!("common.remove"),
+                    ));
                 }
             }
             Mode::List | Mode::Emoji => {
@@ -196,7 +208,11 @@ impl Composer {
                     (
                         Button::New,
                         Rect::new(a.x, 56, a.width, 34),
-                        "+ Zaplanuj bieżący szkic",
+                        tr!(
+                            "+ Zaplanuj bieżący szkic",
+                            "+ Schedule current draft",
+                            "+ Aktuellen Entwurf planen"
+                        ),
                     )
                 });
                 let emoji = matches!(self.mode, Mode::Emoji);
@@ -364,7 +380,11 @@ impl ChatScene {
             }
             Button::New if plain => {
                 if p.field.body.trim().is_empty() && p.files.is_empty() {
-                    p.notice = "Najpierw wpisz wiadomość lub dodaj plik.";
+                    p.notice = tr!(
+                        "Najpierw wpisz wiadomość lub dodaj plik.",
+                        "Enter a message or attach a file first.",
+                        "Erst Nachricht schreiben oder Datei anhängen."
+                    );
                     return;
                 }
                 tool.edit(None, &p.field.body);
@@ -414,7 +434,11 @@ impl ChatScene {
                 };
                 if tool.confirm.as_ref() != Some(&b) {
                     tool.confirm = Some(b);
-                    p.notice = "Potwierdź ponownie dla zapisanej wersji.";
+                    p.notice = tr!(
+                        "Potwierdź ponownie dla zapisanej wersji.",
+                        "Confirm again for the saved version.",
+                        "Gespeicherte Version erneut bestätigen."
+                    );
                     return;
                 }
                 let key = tool.rows[i].id.clone();
@@ -441,8 +465,13 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
     let items = tool.items();
     let title = match tool.mode {
         Mode::Emoji => "Emoji".into(),
-        Mode::Edit(_) => format!("Termin · {}", clock::name()),
-        Mode::List => format!("Kolejka · {}", clock::name()),
+        Mode::Edit(_) => tr_fmt!("Termin · {}", "Time · {}", "Zeit · {}", clock::name()),
+        Mode::List => tr_fmt!(
+            "Kolejka · {}",
+            "Queue · {}",
+            "Warteschlange · {}",
+            clock::name()
+        ),
         Mode::Closed => return,
     };
     label(s, a.x + 78, top + 18, a.end, &title, 14, INK);
@@ -464,21 +493,47 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
                     .collect::<Vec<_>>()
                     .join(", ")
             });
-        label(s, a.x, 54, a.end, &format!("Wiadomość  {file}"), 13, DIM);
-        draw(s, a.x, 111, "RRRR-MM-DD GG:MM", 12, DIM);
+        label(
+            s,
+            a.x,
+            54,
+            a.end,
+            &tr_fmt!("Wiadomość  {file}", "Message  {file}", "Nachricht  {file}"),
+            13,
+            DIM,
+        );
+        draw(
+            s,
+            a.x,
+            111,
+            tr!("RRRR-MM-DD GG:MM", "YYYY-MM-DD HH:MM", "JJJJ-MM-TT HH:MM"),
+            12,
+            DIM,
+        );
         if a.bottom >= 242 {
             label(
                 s,
                 a.x,
                 179,
                 a.end,
-                "Bez E2EE · serwer odczyta treść i pliki.",
+                tr!(
+                    "Bez E2EE · serwer odczyta treść i pliki.",
+                    "No E2EE · server can read text and files.",
+                    "Ohne E2EE · Server liest Text und Dateien."
+                ),
                 14,
                 LILAC,
             );
         }
     } else if items.is_empty() {
-        draw(s, a.x, top + 136, "Brak pozycji", 14, DIM)
+        draw(
+            s,
+            a.x,
+            top + 136,
+            tr!("Brak pozycji", "No items", "Keine Einträge"),
+            14,
+            DIM,
+        )
     }
     for (b, mut r, t) in tool.buttons(&a) {
         r.y += top;
@@ -512,7 +567,7 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
             }
             s.with_clip(r, |s| {
                 if f.body.is_empty() && matches!(tool.mode, Mode::Emoji) {
-                    draw(s, x, r.y + 7, "Szukaj emoji", 14, DIM)
+                    draw(s, x, r.y + 7, web!("emoji.search"), 14, DIM)
                 }
                 draw(s, x, r.y + 7, &f.body, 14, INK);
                 if active {
@@ -558,9 +613,13 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
         top + a.bottom + 45,
         a.end,
         if p.transferring {
-            "Planowanie… Esc · przerwij"
+            tr!(
+                "Planowanie… Esc · przerwij",
+                "Scheduling… Esc to cancel",
+                "Planung… Esc zum Abbruch"
+            )
         } else if p.pending {
-            "Łączenie…"
+            tr!("Łączenie…", "Connecting…", "Verbinde…")
         } else {
             p.notice
         },

@@ -36,9 +36,9 @@ fn status(u: &User) -> &str {
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(match u.presence.as_str() {
-            "online" => "Dostępny",
-            "idle" => "Zaraz wracam",
-            "dnd" => "Nie przeszkadzać",
+            "online" => tr!("Dostępny", "Available", "Verfügbar"),
+            "idle" => web!("account.presence.idleLabel"),
+            "dnd" => web!("account.presence.dndLabel"),
             _ => "Offline",
         })
 }
@@ -225,7 +225,11 @@ impl ChatScene {
             }
         }
         if p.conversation.is_none() {
-            out.push((Button::Renew, Rect::new(78, h - 45, 135, 34), "Kopia E2EE"))
+            out.push((
+                Button::Renew,
+                Rect::new(78, h - 45, 135, 34),
+                tr!("Kopia E2EE", "E2EE backup", "E2EE-Sicherung"),
+            ))
         }
         out.push((
             Button::ExitRail,
@@ -253,7 +257,7 @@ impl ChatScene {
                 out.push((
                     Button::Run(Op::Remove(u.id.clone())),
                     Rect::new(x, y, 112, 32),
-                    "Usuń znaj.",
+                    tr!("Usuń znaj.", "Unfriend", "Entfernen"),
                 ));
             }
             let blocked = p.list.blocked.iter().any(|b| b.id == u.id);
@@ -264,7 +268,11 @@ impl ChatScene {
                     Op::Block(u.id.clone())
                 }),
                 Rect::new(x + 120, y, 100, 32),
-                if blocked { "Odblokuj" } else { "Blokuj" },
+                if blocked {
+                    web!("common.unblock")
+                } else {
+                    tr!("Blokuj", "Block", "Sperren")
+                },
             ));
         }
     }
@@ -327,10 +335,10 @@ impl ChatScene {
         let mut left = x;
         for (tab, name, short, size) in [
             (Tab::Online, "Online", "Online", 80),
-            (Tab::All, "Wszyscy", "Wszyscy", 86),
-            (Tab::Pending, "Oczekujące", "clock", 112),
-            (Tab::Blocked, "Zablokowani", "ban", 114),
-            (Tab::Add, "Dodaj znajomego", "userAdd", 148),
+            (Tab::All, web!("friends.tabAll"), web!("friends.tabAll"), 86),
+            (Tab::Pending, web!("friends.tabPending"), "clock", 112),
+            (Tab::Blocked, web!("friends.tabBlocked"), "ban", 114),
+            (Tab::Add, web!("friends.addFriend"), "userAdd", 148),
         ] {
             let size = if small {
                 if tab == Tab::All {
@@ -352,7 +360,11 @@ impl ChatScene {
         }
         if p.home.tab == Tab::Add {
             out.push((Button::Input, Rect::new(x, 148, w - 94, 40), ""));
-            out.push((Button::Submit, Rect::new(end - 88, 148, 88, 40), "Zaproś"));
+            out.push((
+                Button::Submit,
+                Rect::new(end - 88, 148, 88, 40),
+                web!("invite.button"),
+            ));
         } else {
             out.push((Button::Input, Rect::new(x, 102, w, 32), ""));
             for (i, row) in p.people().into_iter().enumerate() {
@@ -468,11 +480,11 @@ impl ChatScene {
                             x,
                             y,
                             if *b == Button::Find {
-                                "Znajdź rozmowę"
+                                web!("shell.findConversation")
                             } else if search {
-                                "Szukaj znajomych"
+                                tr!("Szukaj znajomych", "Search friends", "Freunde suchen")
                             } else {
-                                "Nazwa użytkownika"
+                                web!("friends.username")
                             },
                             14,
                             DIM,
@@ -500,11 +512,11 @@ impl ChatScene {
                         Rect::new(r.x, r.y, r.width - 40, 44),
                         user,
                         if ringing {
-                            "Dzwoni…"
+                            tr!("Dzwoni…", "Ringing…", "Klingelt…")
                         } else if c.plain() {
                             status(user)
                         } else {
-                            "Rozmowa E2EE"
+                            tr!("Rozmowa E2EE", "E2EE chat", "E2EE-Chat")
                         },
                     );
                     if c.unread > 0 {
@@ -517,16 +529,20 @@ impl ChatScene {
             Button::Profile(id) if t.is_empty() => {
                 if let Some(u) = p.user(id) {
                     let detail = match p.home.tab {
-                        Tab::Blocked => "Zablokowano",
+                        Tab::Blocked => tr!("Zablokowano", "Blocked", "Blockiert"),
                         Tab::Pending => {
                             if p.list
                                 .requests
                                 .iter()
                                 .any(|r| &r.user.id == id && r.direction == "incoming")
                             {
-                                "Otrzymane zaproszenie"
+                                tr!(
+                                    "Otrzymane zaproszenie",
+                                    "Request received",
+                                    "Anfrage erhalten"
+                                )
                             } else {
-                                "Wysłano zaproszenie"
+                                tr!("Wysłano zaproszenie", "Request sent", "Anfrage gesendet")
                             }
                         }
                         _ => status(u),
@@ -537,7 +553,7 @@ impl ChatScene {
             }
             _ if t == "users" => {
                 icon(s, "users", r.x + 10, r.y + 9, 20, color);
-                draw(s, r.x + 42, r.y + 8, "Znajomi", 15, INK);
+                draw(s, r.x + 42, r.y + 8, web!("friends.title"), 15, INK);
                 badge(s, right - 8, r.y + 9, p.badge() as u64);
             }
             _ if matches!(
@@ -595,9 +611,23 @@ impl ChatScene {
         if !self.floating() && (self.side_width() > 0 || self.rail_only()) {
             s.fill(Rect::new(0, 0, 68, h), CANVAS);
             s.fill(Rect::new(68, 0, 248, h), PANEL);
-            draw(s, 84, 108, "OSTATNIE ROZMOWY", 11, DIM);
+            draw(
+                s,
+                84,
+                108,
+                tr!("OSTATNIE ROZMOWY", "RECENT CHATS", "LETZTE CHATS"),
+                11,
+                DIM,
+            );
             if p.recent().is_empty() {
-                draw(s, 84, 144, "Brak rozmów", 13, DIM)
+                draw(
+                    s,
+                    84,
+                    144,
+                    tr!("Brak rozmów", "No chats", "Keine Chats"),
+                    13,
+                    DIM,
+                )
             }
         }
         if !self.rail_only() && (self.profile_width() > 0 || self.floating()) {
@@ -627,7 +657,7 @@ impl ChatScene {
                     },
                 )
             } else {
-                draw(s, x + 16, 20, "Aktywni teraz", 17, INK);
+                draw(s, x + 16, 20, web!("friends.activeNow"), 17, INK);
                 let mut y = 68;
                 for u in p.list.friends.iter().map(|f| &f.user).filter(|u| online(u)) {
                     if y + 44 > h as i32 {
@@ -637,7 +667,18 @@ impl ChatScene {
                     y += 50;
                 }
                 if y == 68 {
-                    draw(s, x + 16, 74, "Nikt nie jest teraz online.", 13, DIM)
+                    draw(
+                        s,
+                        x + 16,
+                        74,
+                        tr!(
+                            "Nikt nie jest teraz online.",
+                            "Nobody is online right now.",
+                            "Niemand ist gerade online."
+                        ),
+                        13,
+                        DIM,
+                    )
                 }
             }
         }
@@ -647,7 +688,7 @@ impl ChatScene {
         if !self.floating() && !self.rail_only() {
             let left = x + if self.side_width() == 0 { 43 } else { 6 };
             icon(s, "users", left, 16, 20, LILAC);
-            label(s, left + 29, 14, end - 115, "Znajomi", 17, INK);
+            label(s, left + 29, 14, end - 115, web!("friends.title"), 17, INK);
             badge(
                 s,
                 end - if self.side_width() == 0 { 120 } else { 52 },
@@ -660,16 +701,20 @@ impl ChatScene {
                     x,
                     107,
                     end,
-                    "Wpisz nazwę użytkownika, aby wysłać zaproszenie.",
+                    tr!(
+                        "Wpisz nazwę użytkownika, aby wysłać zaproszenie.",
+                        "Enter a username to send a request.",
+                        "Für eine Anfrage Benutzernamen eingeben."
+                    ),
                     14,
                     BODY,
                 );
             } else {
                 let count = p.people().len();
                 let title = match p.home.tab {
-                    Tab::Pending => "ZAPROSZENIA",
-                    Tab::Blocked => "ZABLOKOWANI",
-                    Tab::All => "WSZYSCY",
+                    Tab::Pending => tr!("ZAPROSZENIA", "REQUESTS", "ANFRAGEN"),
+                    Tab::Blocked => tr!("ZABLOKOWANI", "BLOCKED", "BLOCKIERT"),
+                    Tab::All => tr!("WSZYSCY", "ALL", "ALLE"),
                     _ => "ONLINE",
                 };
                 draw(s, x + 2, 142, &format!("{title}  ·  {count}"), 11, DIM);
@@ -697,13 +742,33 @@ impl ChatScene {
                         );
                     }
                     let msg = if !p.home.query.body.is_empty() {
-                        "Brak wyników wyszukiwania"
+                        tr!(
+                            "Brak wyników wyszukiwania",
+                            "No search results",
+                            "Keine Suchergebnisse"
+                        )
                     } else {
                         match p.home.tab {
-                            Tab::Pending => "Brak oczekujących zaproszeń",
-                            Tab::Blocked => "Nie masz zablokowanych osób",
-                            Tab::Online if !p.list.friends.is_empty() => "Znajomi są teraz offline",
-                            _ => "Zaproś znajomych, aby zacząć",
+                            Tab::Pending => tr!(
+                                "Brak oczekujących zaproszeń",
+                                "No pending requests",
+                                "Keine offenen Anfragen"
+                            ),
+                            Tab::Blocked => tr!(
+                                "Nie masz zablokowanych osób",
+                                "Nobody blocked",
+                                "Niemand blockiert"
+                            ),
+                            Tab::Online if !p.list.friends.is_empty() => tr!(
+                                "Znajomi są teraz offline",
+                                "Your friends are offline",
+                                "Deine Freunde sind offline"
+                            ),
+                            _ => tr!(
+                                "Zaproś znajomych, aby zacząć",
+                                "Invite friends to get started",
+                                "Lade zuerst Freunde ein"
+                            ),
                         }
                     };
                     draw(
@@ -720,7 +785,11 @@ impl ChatScene {
         for (b, r, t) in self.social_buttons() {
             self.nav_button(s, &b, r, t);
         }
-        let msg = if p.pending { "Łączenie…" } else { p.notice };
+        let msg = if p.pending {
+            tr!("Łączenie…", "Connecting…", "Verbinde…")
+        } else {
+            p.notice
+        };
         if !msg.is_empty() {
             let x = if self.floating() || self.rail_only() {
                 10
@@ -868,7 +937,11 @@ impl ChatScene {
         ) && p.conversation.is_some()
             && (!p.field.body.is_empty() || !p.files.is_empty())
         {
-            p.notice = "Najpierw wyczyść szkic.";
+            p.notice = tr!(
+                "Najpierw wyczyść szkic.",
+                "Clear the draft first.",
+                "Erst den Entwurf löschen."
+            );
             return true;
         }
         p.home.find = false;
