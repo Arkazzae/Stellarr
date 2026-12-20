@@ -1,7 +1,7 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
 mod auth;
-pub use auth::{Enroll, Enrollment};
+pub use auth::{Access, Enroll, Enrollment, Recovery};
 pub mod chat_ops;
 mod e2ee;
 mod http;
@@ -85,6 +85,7 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Recovery(Recovery),
     Enrollment(Enrollment),
     EnrollmentCancelled,
     Social(social::View),
@@ -150,19 +151,19 @@ impl Client {
         credentials: Credentials,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
-        Self::connect(credentials, false, wake)
+        Self::connect(credentials, Access::Password, wake)
     }
 
     pub fn start_browser(
         credentials: Credentials,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
-        Self::connect(credentials, true, wake)
+        Self::connect(credentials, Access::Browser, wake)
     }
 
-    fn connect(
+    pub fn connect(
         credentials: Credentials,
-        browser: bool,
+        access: Access,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
         let (commands, rx) = mpsc::channel(16);
@@ -187,7 +188,7 @@ impl Client {
                 runtime.block_on(async {
                     tokio::select! {
                         _ = out.events.closed() => {},
-                        result = worker::run(credentials, browser, rx, &out) => if let Err(error) = result {
+                        result = worker::run(credentials, access, rx, &out) => if let Err(error) = result {
                             out.emit(Event::Ended(error)).await;
                         }
                     }

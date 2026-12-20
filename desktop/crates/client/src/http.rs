@@ -104,10 +104,11 @@ pub(crate) async fn decode<T: DeserializeOwned>(mut response: reqwest::Response)
 impl Api {
     pub(super) async fn login(
         creds: Credentials,
-        browser: bool,
+        access: crate::Access,
         rx: &mut tokio::sync::mpsc::Receiver<crate::Command>,
         out: &crate::Output,
-    ) -> ResultWire<Self> {
+    ) -> ResultWire<Option<Self>> {
+        use crate::{Access, Event, Recovery};
         let origin = origin(&creds.origin)?;
         let mut headers = header::HeaderMap::new();
         headers.insert(header::ORIGIN, origin.parse().map_err(|_| BAD_ORIGIN)?);
@@ -122,29 +123,54 @@ impl Api {
         let session = |response: &reqwest::Response| {
             crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
         };
-        let cookie = if browser {
+        let cookie = if matches!(access, Access::Browser) {
             session(&crate::auth::browser(&client, &origin, out).await?)?
         } else {
-            let request = client.post(format!("{origin}/api/auth/login")).json(
-                &json!({"username":creds.username,"password":creds.password,"keepSignedIn":false}),
-            );
+            let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
+            let (request,reason)=match access{
+                Access::Browser=>unreachable!(),
+                Access::Forgot{email}=>{
+                    checked(post("password/forgot").json(&json!({"email":email}))).await?;
+                    out.emit(Event::Recovery(Recovery::Requested)).await;
+                    return Ok(None)
+                }
+                Access::Reset{token}=>{
+                    let token=crate::auth::token(&origin,token.reveal())?;
+                    checked(post("password/reset").json(&json!({"token":token.reveal(),"newPassword":creds.password}))).await?;
+                    out.emit(Event::Recovery(Recovery::Reset)).await;
+                    return Ok(None)
+                }
+                Access::Register{email,display_name,code,founder}=>{
+                    let mut body=json!({"email":email,"username":creds.username,"displayName":display_name,"password":creds.password});
+                    let code=code.reveal().trim();
+                    let code=if !founder && code.contains('/') {
+                        let url=Url::parse(code).map_err(|_|INVALID)?;
+                        if url.origin().ascii_serialization()!=origin || !url.path().starts_with("/invite/"){return Err("Zaproszenie musi pochodzić z tej instancji.")}
+                        url.path()[8..].to_string()
+                    }else{code.to_string()};
+                    body[if founder{"setupCode"}else{"inviteCode"}]=json!(code);
+                    (post("register").json(&body),"Sprawdź dane, hasło i kod rejestracji.")
+                }
+                Access::Password=>(post("login").json(&json!({"username":creds.username,"password":creds.password,"keepSignedIn":false})),"Nie udało się zalogować. Sprawdź konto i hasło.")
+            };
             drop(creds.password);
-            let response = checked(request).await.map_err(|err| match err {
-                SESSION | ACCESS => "Nie udało się zalogować. Sprawdź konto i hasło.",
-                _ => err,
-            })?;
+            let response = request.send().await.map_err(|_| NETWORK)?;
+            if matches!(response.status().as_u16(), 400 | 401 | 403 | 409) {
+                return Err(reason);
+            }
+            status(response.status().as_u16())?;
             if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
                 crate::auth::challenge(&client, &origin, preauth, response, rx, out).await?
             } else {
                 session(&response)?
             }
         };
-        Ok(Self {
+        Ok(Some(Self {
             origin,
             client,
             cookie,
             server: creds.server_id.unwrap_or_default(),
-        })
+        }))
     }
 
     pub(crate) fn session(&self, request: RequestBuilder) -> RequestBuilder {

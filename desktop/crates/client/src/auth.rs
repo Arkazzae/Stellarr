@@ -382,3 +382,71 @@ async fn enroll(
         return Ok(Some(session));
     }
 }
+
+pub enum Access {
+    Password,
+    Browser,
+    Register {
+        email: String,
+        display_name: String,
+        code: Secret,
+        founder: bool,
+    },
+    Forgot {
+        email: String,
+    },
+    Reset {
+        token: Secret,
+    },
+}
+#[derive(Debug)]
+pub enum Recovery {
+    Requested,
+    Reset,
+}
+
+/// Accept a pasted token or an exact same-origin mail link. No URL is fetched.
+pub(super) fn token(origin: &str, input: &str) -> ResultWire<Secret> {
+    let input = input.trim();
+    let error = "Wklej prawidłowy link z tej instancji lub sam token.";
+    if input.is_empty() {
+        return Err(error);
+    }
+    if !input.contains(['/', ':', '?']) {
+        return Ok(Secret::new(input.into()));
+    }
+    let url = reqwest::Url::parse(input).map_err(|_| error)?;
+    if url.origin().ascii_serialization() != origin
+        || url.path() != "/reset-password"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(error);
+    }
+    let mut tokens = url.query_pairs().filter(|(k, _)| k == "token");
+    let (_, value) = tokens.next().ok_or(error)?;
+    if tokens.next().is_some() || value.is_empty() {
+        return Err(error);
+    }
+    Ok(Secret::new(value.into_owned()))
+}
+
+#[cfg(test)]
+#[test]
+fn reset_links_belong_to_the_chosen_instance() {
+    let origin = "https://example.test";
+    assert_eq!(
+        token(origin, "https://example.test/reset-password?token=a%2Bb")
+            .unwrap()
+            .reveal(),
+        "a+b"
+    );
+    for url in [
+        "https://other.test/reset-password?token=x",
+        "https://example.test/reset-password?token=x&token=y",
+        "https://example.test/other?token=x",
+    ] {
+        assert!(token(origin, url).is_err());
+    }
+}

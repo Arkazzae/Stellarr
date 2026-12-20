@@ -22,13 +22,15 @@ const DISK_ERROR: &str = "Błąd lokalnej pamięci wiadomości.";
 
 pub async fn run(
     mut credentials: Credentials,
-    browser: bool,
+    access: crate::Access,
     mut rx: mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<()> {
     out.emit(Event::Status("Connecting")).await;
     let dir = credentials.cache_dir.take();
-    let mut api = Api::login(credentials, browser, &mut rx, out).await?;
+    let Some(mut api) = Api::login(credentials, access, &mut rx, out).await? else {
+        return Ok(());
+    };
     let mut data = api.bootstrap().await?;
     loop {
         let details = data
