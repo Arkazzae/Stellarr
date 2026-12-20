@@ -137,7 +137,7 @@ impl Prose {
                 '|' if tail.starts_with("||") => 2,
                 '\u{60}' => {
                     next.code = true;
-                    tail.bytes().take_while(|&b| b == 96).count()
+                    tail.bytes().take_while(|&b| b == b'`').count()
                 }
                 _ => {
                     i += step;
@@ -195,11 +195,19 @@ impl Rich {
         self.blocks.push(Block::Text(p))
     }
     pub(super) fn parse(text: &str) -> Option<Box<Self>> {
-        if !text
-            .as_bytes()
-            .iter()
-            .any(|b| matches!(*b, b'*' | b'_' | b'~' | b'|' | 96 | b':' | b'\\'))
-        {
+        // A non-short-circuit reduction lets LLVM inspect a vector of bytes
+        // at once. Most rows need none of the delimiter or URL work below.
+        let markup = text.bytes().fold(0u8, |flags, b| {
+            flags
+                | u8::from(b == b'*')
+                | u8::from(b == b':')
+                | u8::from(b == b'|')
+                | u8::from(b == b'~')
+                | u8::from(b == b'\\')
+                | u8::from(b == b'`')
+                | u8::from(b == b'_')
+        });
+        if markup == 0 {
             return None;
         }
         let mut rich = Self::default();
@@ -209,7 +217,7 @@ impl Rich {
         while let Some(line) = lines.next() {
             let header = pos;
             pos += line.len();
-            let n = line.bytes().take_while(|&b| b == 96).count();
+            let n = line.bytes().take_while(|&b| b == b'`').count();
             if n < 3 || !line.ends_with('\n') {
                 continue;
             }

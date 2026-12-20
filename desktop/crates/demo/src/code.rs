@@ -11,14 +11,14 @@ pub(super) fn fenced(lang: &str, source: &str) -> String {
         .lines()
         .filter_map(|line| {
             let run = line.trim_end_matches([' ', '\t']);
-            (run.len() >= 3 && run.bytes().all(|b| b == 96)).then_some(run.len())
+            (run.len() >= 3 && run.bytes().all(|b| b == b'`')).then_some(run.len())
         })
         .collect();
     let mut n = 3;
     while used.contains(&n) {
         n += 1;
     }
-    let fence = char::from(96).to_string().repeat(n);
+    let fence = "`".repeat(n);
     format!("{fence}{lang}\n{source}\n{fence}")
 }
 
@@ -186,12 +186,12 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         scene.event(Event::Tab { reverse: false }, 0);
         scene.event(Event::Text("let x = 1;\n".into()), 0);
-        let marker = char::from(96).to_string().repeat(3);
+        let marker = "`".repeat(3);
         scene.event(Event::Text(marker.clone()), 0);
         assert!(scene.take_action().is_none());
         assert_eq!(scene.rooms[1].language(), None);
         scene.event(Event::Key(Key::Submit), 0);
-        let long = char::from(96).to_string().repeat(4);
+        let long = "`".repeat(4);
         assert_eq!(
             scene.take_action(),
             Some(Action::Send(
