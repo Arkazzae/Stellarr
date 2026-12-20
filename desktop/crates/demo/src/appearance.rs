@@ -355,7 +355,7 @@ impl ChatScene {
 impl ChatScene {
     #[cfg(test)]
     pub(crate) fn wallpaper_controls_preview(&mut self) {
-        self.appearance.scroll = 10000;
+        self.appearance.scroll = self.settings_layout().max.saturating_sub(42);
         self.appearance.current.wallpaper.shade = 25;
     }
     pub fn set_wallpaper(&mut self, wall: Option<stellarr_client::images::Wallpaper>) {

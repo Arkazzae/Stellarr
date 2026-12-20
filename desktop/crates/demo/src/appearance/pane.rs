@@ -171,7 +171,7 @@ impl ChatScene {
         if self.images.wallpaper.is_some() {
             group(
                 "Tapeta konta",
-                &["", "", "", ""],
+                &["−", "+", "−", "+"],
                 if content < 500 { 2 } else { 4 },
                 36,
                 |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
@@ -182,7 +182,13 @@ impl ChatScene {
         let offset = a.scroll.clamp(0, max);
         for i in &mut items {
             if i.scrolling {
-                i.rect.y -= offset
+                i.rect.y -= offset;
+                if let Shade(d) | Blur(d) = i.target {
+                    if d > 0 {
+                        i.rect.x += i.rect.width.saturating_sub(38) as i32;
+                    }
+                    i.rect.width = 38;
+                }
             }
         }
         Layout {
@@ -250,6 +256,22 @@ impl ChatScene {
                 a.style.size,
                 INK,
             );
+            for pair in l.items.windows(2) {
+                let text = match (pair[0].target, pair[1].target) {
+                    (Shade(_), Shade(_)) => format!("Cień {}%", t.wallpaper.shade),
+                    (Blur(_), Blur(_)) => format!("Rozmycie {}", t.wallpaper.blur),
+                    _ => continue,
+                };
+                let left = pair[0].rect;
+                let start = left.x + left.width as i32;
+                let area = Rect::new(
+                    start,
+                    left.y,
+                    (pair[1].rect.x - start).max(0) as u32,
+                    left.height,
+                );
+                center(s, area, &text, 14, BODY);
+            }
             for &(name, y) in &l.titles {
                 draw(s, b.x, y - l.offset, name, 14, BODY)
             }
@@ -340,19 +362,7 @@ impl ChatScene {
                     center(
                         s,
                         rect,
-                        &match item.target {
-                            Shade(d) => format!(
-                                "{} Cień {}%",
-                                if d < 0 { "−" } else { "+" },
-                                t.wallpaper.shade
-                            ),
-                            Blur(d) => format!(
-                                "{} Rozmycie {}",
-                                if d < 0 { "−" } else { "+" },
-                                t.wallpaper.blur
-                            ),
-                            _ => item.label.to_string(),
-                        },
+                        item.label,
                         if let Size(i) = item.target {
                             (15 + i) as u32
                         } else {
@@ -398,6 +408,9 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
     for (w, h) in [(320, 300), (320, 660), (696, 450), (1280, 300), (1280, 800)] {
         let mut scene =
             ChatScene::connected(w, h, "test".into(), "me".into(), vec!["general".into()]);
+        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
+            layers: Vec::new(),
+        }));
         scene.open_appearance();
         for _ in 0..2 {
             let l = scene.settings_layout();
