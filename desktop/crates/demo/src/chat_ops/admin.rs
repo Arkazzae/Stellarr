@@ -139,11 +139,44 @@ impl ChatScene {
                 }
                 t.show("Ustawienia", "", choices)
             }
+            Panel::Startup(on) => {
+                let label = if on {
+                    tr!(
+                        "Wyłącz autostart",
+                        "Disable startup",
+                        "Autostart deaktivieren"
+                    )
+                } else {
+                    tr!("Włącz autostart", "Enable startup", "Autostart aktivieren")
+                };
+                t.show(
+                    tr!(
+                        "Uruchamiaj po zalogowaniu",
+                        "Start at sign-in",
+                        "Beim Anmelden starten"
+                    ),
+                    "",
+                    vec![
+                        request(label, Request::Startup(Some(!on))),
+                        request(tr!("Wróć", "Back", "Zurück"), Request::Account),
+                    ],
+                )
+            }
             Panel::Account(a) => {
                 let mut choices = vec![
                     edit("Edytuj profil", Edit::Profile(a.clone())),
                     notices::personal(),
                 ];
+                if cfg!(any(windows, target_os = "linux")) {
+                    choices.push(request(
+                        tr!(
+                            "Autostart na tym urządzeniu",
+                            "Startup on this device",
+                            "Autostart auf diesem Gerät"
+                        ),
+                        Request::Startup(None),
+                    ));
+                }
                 assets::pictures(&mut choices, &a);
                 for (key, label) in PREFS {
                     if let Some(value) = a.preferences.get(key) {

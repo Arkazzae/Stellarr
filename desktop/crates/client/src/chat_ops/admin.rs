@@ -7,6 +7,7 @@ pub mod bots;
 pub mod notices;
 pub mod order;
 pub mod ownership;
+mod startup;
 pub mod voice_members;
 pub mod webhooks;
 use super::*;
@@ -16,6 +17,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Startup(Option<bool>),
     Picture(assets::Picture, Option<String>, Option<PathBuf>),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
@@ -50,6 +52,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Startup(bool),
     Ownership(ownership::View),
     Assets(assets::View),
     Notices(notices::View),
@@ -256,6 +259,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = || id(&scope.channel_id).map(|id| format!("channels/{id}/commands"));
     let result=match request{
+        Startup(value)=>Panel::Startup(startup::change(value).await?),
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
         Notices(source,edit)=>Panel::Notices(notices::execute(api,scope,source,edit).await?),
         Assets(action)=>Panel::Assets(assets::execute(api,scope,action).await?),
