@@ -11,6 +11,8 @@ pub enum Request {
     DeleteNotice(String),
     Voters(String, u32, Option<String>),
     Schedule,
+    Upload(Vec<PathBuf>, String, String),
+    Queue(Box<Prepared>),
     Save(Option<String>, String, String),
     Cancel(String),
     SendNow(String),
@@ -74,6 +76,9 @@ pub struct Voters {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Scheduled {
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    pub failure: Option<Failure>,
     pub id: String,
     pub content: Option<String>,
     pub send_at: String,
@@ -113,6 +118,46 @@ pub struct Place {
     #[serde(rename = "channelId")]
     pub channel_id: Option<String>,
     pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Failure {
+    pub code: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    scope: stellarr_cache::Scope,
+    content: String,
+    at: String,
+    attachments: Vec<String>,
+}
+pub(super) fn transfer(
+    api: Api,
+    scope: stellarr_cache::Scope,
+    paths: Vec<PathBuf>,
+    content: String,
+    time: String,
+) -> ResultWire<Transfer> {
+    if !valid_batch(&paths) {
+        return Err(INVALID);
+    }
+    let at = utc(&time)?;
+    Ok(Box::pin(async move {
+        let mut attachments = Vec::with_capacity(paths.len());
+        for path in paths {
+            let file = upload(&api, &path).await?;
+            if !valid_id(&file.id) || attachments.contains(&file.id) {
+                return Err(INVALID);
+            }
+            attachments.push(file.id);
+        }
+        Ok(Finished::Scheduled(Box::new(Prepared {
+            scope,
+            content,
+            at,
+            attachments,
+        })))
+    }))
 }
 
 pub fn utc_after(minutes: i64) -> String {
@@ -220,6 +265,23 @@ pub(super) async fn execute(
         ReadAll => {
             checked(post("notifications/read-all")).await?;
             View::Changed("Oznaczono jako przeczytane", Inbox(None))
+        }
+        Upload(..) => return Err(INVALID),
+        Queue(prepared) => {
+            if prepared.scope != *scope {
+                return Err(INVALID);
+            }
+            let saved:Scheduled=read(post(&format!("channels/{channel}/scheduled")).json(&json!({"content":prepared.content,"sendAt":prepared.at,"attachmentIds":prepared.attachments}))).await?;
+            if !here(&saved)
+                || saved.attachments.len() != prepared.attachments.len()
+                || saved
+                    .attachments
+                    .iter()
+                    .any(|a| !prepared.attachments.contains(&a.id))
+            {
+                return Err(INVALID);
+            }
+            View::Changed("Zaplanowano wiadomość z załącznikami", Schedule)
         }
         Schedule => {
             let msgs: Vec<Scheduled> = read(get("scheduled")).await?;

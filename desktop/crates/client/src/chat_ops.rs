@@ -136,6 +136,7 @@ fn validate_scope(api: &Api, cache: &Cache) -> ResultWire<stellarr_cache::Scope>
 // The final POST runs separately and cannot be cancelled as a file transfer.
 pub(crate) enum Finished {
     Uploaded(Box<UploadedPost>),
+    Scheduled(Box<agenda::Prepared>),
     Saved(PathBuf),
 }
 pub(crate) type Transfer =
@@ -144,6 +145,9 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     let scope = validate_scope(api, cache)?;
     let api = api.clone();
     match op {
+        Op::Agenda(agenda::Request::Upload(paths, content, time)) => {
+            agenda::transfer(api, scope, paths, content, time)
+        }
         Op::Upload(paths, content, nonce) => {
             if !valid_id(&nonce) || !valid_batch(&paths) {
                 return Err(INVALID);

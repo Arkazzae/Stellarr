@@ -681,6 +681,10 @@ impl Chat<'_> {
                             self.out.emit(Event::Chat(id.clone(), ResultView::Posting)).await;
                             Some(Command::Chat(id, Op::RetryUpload(post)))
                         }
+                        Ok(Finished::Scheduled(post)) => {
+                            self.out.emit(Event::Chat(id.clone(), ResultView::Posting)).await;
+                            Some(Command::Chat(id, Op::Agenda(chat_ops::agenda::Request::Queue(post))))
+                        }
                         Ok(Finished::Saved(path)) => {
                             self.out.emit(Event::Chat(id, ResultView::Saved(path))).await;
                             continue;
@@ -808,7 +812,12 @@ impl Chat<'_> {
                         continue;
                     }
                     let result = if self.authorized && id == self.channel() {
-                        if matches!(op, Op::Upload(..) | Op::Download(..)) {
+                        if matches!(
+                            op,
+                            Op::Upload(..)
+                                | Op::Download(..)
+                                | Op::Agenda(chat_ops::agenda::Request::Upload(..))
+                        ) {
                             if transfer.is_some() {
                                 Err("Trwa już transfer pliku.")
                             } else {
