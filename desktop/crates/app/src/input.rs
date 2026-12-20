@@ -87,6 +87,22 @@ impl Input {
             }
             WindowEvent::KeyboardInput {
                 event,
+                is_synthetic,
+                ..
+            } if event.physical_key == winit::keyboard::KeyCode::F8 => {
+                let pressed = event.state.is_pressed();
+                if pressed
+                    && (is_synthetic
+                        || event.repeat
+                        || !self.modifiers.is_empty()
+                        || self.composing)
+                {
+                    return None;
+                }
+                Event::Key(Key::Talk(pressed))
+            }
+            WindowEvent::KeyboardInput {
+                event,
                 is_synthetic: false,
                 ..
             } if event.state.is_pressed() => {

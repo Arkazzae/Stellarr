@@ -133,7 +133,7 @@ impl ChatScene {
         } else {
             add(Media, "Zamknij", 0, false);
             add(Hangup, "Rozłącz", 0, true);
-            if !v.deaf {
+            if !v.deaf && !v.push_to_talk() {
                 add(
                     MicToggle,
                     if v.muted {
@@ -322,6 +322,21 @@ impl ChatScene {
                     DIM,
                 );
             }
+            if v.push_to_talk() && !v.deaf {
+                label(
+                    s,
+                    x,
+                    bottom - 158,
+                    mid,
+                    if v.muted {
+                        "Przytrzymaj F8"
+                    } else {
+                        "● Nadajesz"
+                    },
+                    13,
+                    MINT,
+                );
+            }
             if v.source().is_none() && !v.can_share_screen() {
                 label(
                     s,
@@ -404,6 +419,20 @@ mod tests {
             }
         }
         panic!("missing {control:?}");
+    }
+    #[test]
+    fn voice_talk_releases_on_blur() {
+        let mut scene = call(320, 300);
+        scene.voice.as_mut().unwrap().toggle_talk_mode();
+        scene.event(Event::Key(Key::Talk(true)), 0);
+        assert!(!scene.voice.as_ref().unwrap().muted);
+        scene.event(Event::Blur, 1);
+        let v = scene.voice.as_mut().unwrap();
+        v.mute();
+        assert!(v.muted);
+        v.deafen();
+        v.talk(true);
+        assert!(v.muted);
     }
     #[test]
     fn voice_consent_keyboard_and_stop() {

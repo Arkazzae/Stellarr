@@ -17,6 +17,7 @@ pub enum Event {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
     Enter,
+    Talk(bool),
     VoiceMute,
     VoiceDeafen,
     VoiceLeave,

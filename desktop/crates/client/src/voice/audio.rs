@@ -24,6 +24,7 @@ fn queue() -> Samples {
 pub(super) struct Devices {
     // Drop capture first on cancellation or loss of the voice seat.
     routes: [Option<String>; 2],
+    input_epoch: u64,
     microphone: Option<Stream>,
     speaker: Option<Stream>,
     failed: Flag,
@@ -36,6 +37,7 @@ impl Default for Devices {
             speaker: None,
             routes: Default::default(),
             microphone: None,
+            input_epoch: 0,
             failed: Flag::default(),
             playback: queue(),
             capture: queue(),
@@ -44,7 +46,8 @@ impl Default for Devices {
 }
 impl Devices {
     pub fn route(&mut self, routes: &super::devices::Routes) {
-        if self.routes[0] != routes.selected[0] {
+        if self.routes[0] != routes.selected[0] || self.input_epoch != routes.input_epoch {
+            self.input_epoch = routes.input_epoch;
             self.microphone = None;
             self.capture.lock().unwrap().clear();
             self.routes[0].clone_from(&routes.selected[0]);

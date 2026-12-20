@@ -1024,6 +1024,16 @@ impl ChatScene {
             .map(|(c, _)| c)
     }
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
+        if let Some(v) = &mut self.voice {
+            match event {
+                Event::Key(Key::Talk(down)) => {
+                    v.talk(*down);
+                    return true;
+                }
+                Event::Blur => v.talk(false),
+                _ => {}
+            }
+        }
         let panel = self.shell.media_open;
         let action = match event {
             Event::Key(Key::Escape) if panel => Media,

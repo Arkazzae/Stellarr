@@ -269,8 +269,25 @@ impl Controller {
         self.connected = false;
         self.send();
     }
+    pub fn push_to_talk(&self) -> bool {
+        self.routes.ptt
+    }
+    pub fn toggle_talk_mode(&mut self) {
+        self.routes.ptt = !self.routes.ptt;
+        self.routes.input_epoch += 1;
+        self.muted = true;
+        self.send();
+    }
+    pub fn talk(&mut self, down: bool) {
+        if self.connected && self.routes.ptt && !self.deaf && self.muted == down {
+            self.routes.input_epoch += 1;
+            self.muted = !down;
+            self.send();
+        }
+    }
     pub fn mute(&mut self) {
-        if self.connected && !self.deaf {
+        if self.connected && !self.deaf && !(self.routes.ptt && self.muted) {
+            self.routes.input_epoch += 1;
             self.muted = !self.muted;
             self.send();
         }

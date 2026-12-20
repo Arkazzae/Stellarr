@@ -43,6 +43,8 @@ impl Choices {
 pub(super) struct Routes {
     pub selected: [Option<String>; 3],
     pub scan: u64,
+    pub ptt: bool,
+    pub input_epoch: u64,
     pub quality: u8,
     pub screen: video::Screen,
     pub monitor: bool,
