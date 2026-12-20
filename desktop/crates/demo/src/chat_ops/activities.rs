@@ -24,14 +24,26 @@ fn list(label: impl Into<String>, place: String) -> Choice {
     run(label, Op::Activity(Request::List(place)))
 }
 pub(super) fn menu(scene: &ChatScene) -> Vec<Choice> {
-    let mut rows = vec![list("Aktywności   ·   dla mnie", "personal".into())];
+    let mut rows = vec![list(
+        tr!(
+            "Aktywności   ·   dla mnie",
+            "Activities   ·   for me",
+            "Aktivitäten   ·   für mich"
+        ),
+        "personal".into(),
+    )];
     if let Some(v) = &scene.voice
         && v.connected
         && v.direct().is_none()
         && let Some(room) = v.current.and_then(|i| v.rooms.get(i))
     {
         rows.push(list(
-            format!("Aktywności   ·   {}", room.name),
+            tr_fmt!(
+                "Aktywności   ·   {}",
+                "Activities   ·   {}",
+                "Aktivitäten   ·   {}",
+                room.name
+            ),
             room.id.clone(),
         ));
     }
@@ -45,20 +57,25 @@ fn text(body: &str, width: u32) -> Vec<Choice> {
 }
 fn category(key: &str) -> &str {
     match key {
-        "games" => "Gry",
-        "party" => "Towarzyskie",
-        "drawing" => "Rysowanie",
-        "quiz" => "Quizy",
-        "tools" => "Narzędzia",
-        "media" => "Multimedia",
-        _ => "Pozostałe",
+        "games" => web!("activities.category.games"),
+        "party" => tr!("Towarzyskie", "Party", "Gesellschaft"),
+        "drawing" => web!("activities.category.drawing"),
+        "quiz" => web!("activities.category.quiz"),
+        "tools" => web!("activities.category.tools"),
+        "media" => web!("room.tabMedia"),
+        _ => tr!("Pozostałe", "Other", "Sonstige"),
     }
 }
 pub(super) fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32) {
     let mut rows = vec![];
     if let Some(live) = &l.live {
         rows.extend(text(
-            &format!("Trwa gra   ·   {} os.", live.participants.len()),
+            &tr_fmt!(
+                "Trwa gra   ·   {} os.",
+                "Playing now   ·   {}",
+                "Im Spiel   ·   {}",
+                live.participants.len()
+            ),
             width,
         ));
     }
@@ -66,11 +83,11 @@ pub(super) fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32
         .sort_by_key(|a| (!a.running, !a.native(), a.name.clone()));
     for entry in l.activities {
         let status = if !entry.native() {
-            "brak obsługi"
+            tr!("brak obsługi", "unsupported", "nicht unterstützt")
         } else if entry.running {
-            "trwa"
+            tr!("trwa", "in progress", "läuft")
         } else {
-            "graj"
+            tr!("graj", "play", "spielen")
         };
         let group = category(
             entry
@@ -89,23 +106,42 @@ pub(super) fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32
         ));
     }
     if rows.is_empty() {
-        rows.extend(text("Brak zainstalowanych aktywności w tym trybie.", width))
+        rows.extend(text(
+            tr!(
+                "Brak zainstalowanych aktywności w tym trybie.",
+                "No activities installed for this mode.",
+                "Für diesen Modus sind keine Aktivitäten installiert."
+            ),
+            width,
+        ))
     }
     for name in l.voice_only {
         rows.extend(text(
-            &format!("{name}   ·   tylko na kanale głosowym"),
+            &tr_fmt!(
+                "{name}   ·   tylko na kanale głosowym",
+                "{name}   ·   voice channel only",
+                "{name}   ·   nur im Sprachkanal"
+            ),
             width,
         ))
     }
     if let Some(owner) = l.owner {
-        rows.extend(text(&format!("Aktywności instaluje {}", owner.name), width))
+        rows.extend(text(
+            &tr_fmt!(
+                "Aktywności instaluje {}",
+                "Activities installed by {}",
+                "Aktivitäten installiert von {}",
+                owner.name
+            ),
+            width,
+        ))
     }
     let title = if place == "personal" {
-        "Dla mnie"
+        tr!("Dla mnie", "For me", "Für mich")
     } else {
-        "Na kanale głosowym"
+        tr!("Na kanale głosowym", "In voice channel", "Im Sprachkanal")
     };
-    rows.push(list("Odśwież katalog", place.clone()));
+    rows.push(list(refresh_label(), place.clone()));
     t.show(title, "", rows);
     if place != "personal" {
         t.watch = Some(stellarr_client::live::Target::Activities(place));
@@ -115,9 +151,13 @@ fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u3
     let mut rows = vec![];
     if entry.native() && available {
         let label = if entry.running {
-            "Dołącz ponownie lub przejmij własne miejsce"
+            tr!(
+                "Dołącz ponownie lub przejmij własne miejsce",
+                "Rejoin or reclaim your seat",
+                "Erneut beitreten oder Platz übernehmen"
+            )
         } else {
-            "Rozpocznij quiz"
+            tr!("Rozpocznij quiz", "Start quiz", "Quiz starten")
         };
         rows.push(run(
             label,
@@ -126,11 +166,23 @@ fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u3
     } else {
         rows.extend(text(
             if !entry.supported {
-                "Ta gra nie obsługuje komputerów."
+                tr!(
+                    "Ta gra nie obsługuje komputerów.",
+                    "This game does not support desktop.",
+                    "Dieses Spiel unterstützt keine Computer."
+                )
             } else if !entry.native() {
-                "Brak zgodnej wersji natywnej."
+                tr!(
+                    "Brak zgodnej wersji natywnej.",
+                    "No compatible native version.",
+                    "Keine kompatible native Version."
+                )
             } else {
-                "Na kanale trwa inna aktywność."
+                tr!(
+                    "Na kanale trwa inna aktywność.",
+                    "Another activity is running in this channel.",
+                    "Im Kanal läuft eine andere Aktivität."
+                )
             },
             width,
         ));
@@ -139,13 +191,23 @@ fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u3
         entry.description.trim_start_matches("[native:quiz-v1] "),
         width,
     ));
-    let count = entry.seats.map_or("bez limitu".into(), |s| s.to_string());
+    let count = entry
+        .seats
+        .map_or(tr!("bez limitu", "unlimited", "unbegrenzt").into(), |s| {
+            s.to_string()
+        });
     rows.extend(text(
-        &format!(
+        &tr_fmt!(
             "Od {} os.   ·   miejsc {}   ·   {}",
+            "Minimum {}   ·   seats {}   ·   {}",
+            "Ab {}   ·   Plätze {}   ·   {}",
             entry.min_players.unwrap_or(1),
             count,
-            if entry.solo { "solo i głos" } else { "głos" }
+            if entry.solo {
+                tr!("solo i głos", "solo and voice", "allein und im Sprachkanal")
+            } else {
+                tr!("głos", "voice", "Sprachkanal")
+            }
         ),
         width,
     ));
@@ -160,31 +222,65 @@ fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u3
         ))
     }
     if let Some(a) = entry.author {
-        rows.extend(text(&format!("Autor   ·   {}", a.name), width))
+        rows.extend(text(
+            &tr_fmt!(
+                "Autor   ·   {}",
+                "Author   ·   {}",
+                "Autor   ·   {}",
+                a.name
+            ),
+            width,
+        ))
     }
     if let Some(devices) = entry.devices {
         rows.extend(text(
-            &format!("Urządzenia   ·   {}", devices.join(", ")),
+            &tr_fmt!(
+                "Urządzenia   ·   {}",
+                "Devices   ·   {}",
+                "Geräte   ·   {}",
+                devices.join(", ")
+            ),
             width,
         ))
     }
     if !entry.permissions.is_empty() {
         rows.extend(text(
-            &format!("Uprawnienia   ·   {}", entry.permissions.join(", ")),
+            &tr_fmt!(
+                "Uprawnienia   ·   {}",
+                "Permissions   ·   {}",
+                "Rechte   ·   {}",
+                entry.permissions.join(", ")
+            ),
             width,
         ))
     }
-    rows.push(list("Wróć do katalogu", place));
+    rows.push(list(
+        tr!(
+            "Wróć do katalogu",
+            "Back to directory",
+            "Zurück zum Katalog"
+        ),
+        place,
+    ));
     t.show(format!("{}   ·   {}", entry.name, entry.version), "", rows)
 }
 fn board_rows(b: &Board, width: u32) -> Vec<Choice> {
     let mut rows = vec![];
     if b.finished() {
         rows.extend(text(
-            &format!("Koniec rundy   ·   wynik {}/{}", b.score, b.total),
+            &tr_fmt!(
+                "Koniec rundy   ·   wynik {}/{}",
+                "Round over   ·   score {}/{}",
+                "Runde vorbei   ·   Punkte {}/{}",
+                b.score,
+                b.total
+            ),
             width,
         ));
-        rows.push(local("Zagraj ponownie", Step::Restart(b.revision)));
+        rows.push(local(
+            tr!("Zagraj ponownie", "Play again", "Noch einmal"),
+            Step::Restart(b.revision),
+        ));
     } else {
         rows.extend(text(&b.prompt, width));
         for (index, answer) in b.choices.iter().enumerate() {
@@ -195,16 +291,37 @@ fn board_rows(b: &Board, width: u32) -> Vec<Choice> {
         }
     }
     rows.extend(text(
-        &format!("Punkty   {}     ·     Mój rekord   {}", b.score, b.best),
+        &tr_fmt!(
+            "Punkty   {}     ·     Mój rekord   {}",
+            "Score   {}     ·     Best   {}",
+            "Punkte   {}     ·     Rekord   {}",
+            b.score,
+            b.best
+        ),
         width,
     ));
     rows.extend(text(
-        &format!("Grają   ·   {}", b.players.join(", ")),
+        &tr_fmt!(
+            "Grają   ·   {}",
+            "Players   ·   {}",
+            "Spieler   ·   {}",
+            b.players.join(", ")
+        ),
         width,
     ));
-    rows.push(local("Opuść aktywność", Step::Leave));
+    rows.push(local(
+        tr!("Opuść aktywność", "Leave activity", "Aktivität verlassen"),
+        Step::Leave,
+    ));
     if b.host {
-        rows.push(local("Zakończ dla wszystkich…", Step::Confirm))
+        rows.push(local(
+            tr!(
+                "Zakończ dla wszystkich…",
+                "End for everyone…",
+                "Für alle beenden…"
+            ),
+            Step::Confirm,
+        ))
     }
     rows
 }
@@ -214,9 +331,9 @@ fn show_board(t: &mut Tools, place: &str, b: &Board, width: u32) {
         (b.answers.len() + 1).min(b.total),
         b.total,
         if place == "personal" {
-            "Quiz solo"
+            tr!("Quiz solo", "Solo quiz", "Soloquiz")
         } else {
-            "Quiz drużynowy"
+            tr!("Quiz drużynowy", "Team quiz", "Teamquiz")
         }
     );
     let rows = board_rows(b, width);
@@ -226,7 +343,7 @@ fn show_board(t: &mut Tools, place: &str, b: &Board, width: u32) {
     t.show(title, "", rows);
     t.choices.pop();
     t.selected = first;
-    t.error = b.warning.unwrap_or_default().into();
+    t.error = language::worker_message(b.warning.unwrap_or_default()).into();
 }
 fn play(t: &mut Tools, g: Game, width: u32) {
     show_board(t, &g.place, &g.board, width);
@@ -251,7 +368,18 @@ pub(super) fn receive(t: &mut Tools, v: View, width: u32) {
         }
         View::Closed(id, reason) if t.game.as_ref().is_some_and(|g| g.handle.id == id) => {
             let place = t.game.take().unwrap().place;
-            t.show(reason, "", vec![list("Wróć do katalogu", place)])
+            t.show(
+                language::worker_message(reason),
+                "",
+                vec![list(
+                    tr!(
+                        "Wróć do katalogu",
+                        "Back to directory",
+                        "Zurück zum Katalog"
+                    ),
+                    place,
+                )],
+            )
         }
         _ => {}
     }
@@ -269,11 +397,15 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) {
         Step::Confirm => {
             let game = t.game.take();
             t.show(
-                "Zakończyć grę dla wszystkich?",
+                tr!(
+                    "Zakończyć grę dla wszystkich?",
+                    "End game for everyone?",
+                    "Spiel für alle beenden?"
+                ),
                 "",
                 vec![
-                    local("Wróć", Step::Back),
-                    local("Zakończ dla wszystkich", Step::End),
+                    local(web!("activities.back"), Step::Back),
+                    local(web!("activities.endForAll"), Step::End),
                 ],
             );
             t.game = game;
@@ -288,7 +420,12 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) {
         if g.handle.submit(cmd) {
             t.busy = true
         } else {
-            t.error = "Sesja niedostępna. Zamknij okno i dołącz ponownie.".into()
+            t.error = tr!(
+                "Sesja niedostępna. Zamknij okno i dołącz ponownie.",
+                "Session unavailable. Close and rejoin.",
+                "Sitzung nicht verfügbar. Schließen und erneut beitreten."
+            )
+            .into()
         }
     }
 }
@@ -352,8 +489,19 @@ impl ChatScene {
         v.monitor(false);
         self.shell.media_open = false;
         self.shell.stage_full = false;
-        self.tools
-            .show("Aktywności", "", vec![list("Odśwież katalog", room)]);
+        self.tools.show(
+            web!("activities.title"),
+            "",
+            vec![list(refresh_label(), room)],
+        );
         self.choose(0);
     }
+}
+
+fn refresh_label() -> &'static str {
+    tr!(
+        "Odśwież katalog",
+        "Refresh catalog",
+        "Katalog aktualisieren"
+    )
 }

@@ -10,13 +10,23 @@ const FIELDS: [&str; 5] = [
     "disconnect",
     "pushToTalk",
 ];
-pub const LABELS: [&str; 5] = [
-    "Mikrofon",
-    "Dźwięk",
-    "Kamera · podgląd / stop",
-    "Rozłącz",
-    "Przytrzymaj, aby mówić",
-];
+pub fn labels() -> [&'static str; 5] {
+    [
+        crate::tr!("Mikrofon", "Microphone", "Mikrofon"),
+        crate::tr!("Dźwięk", "Audio", "Ton"),
+        crate::tr!(
+            "Kamera · podgląd / stop",
+            "Camera · preview / stop",
+            "Kamera · Vorschau / Stopp"
+        ),
+        crate::tr!("Rozłącz", "Disconnect", "Auflegen"),
+        crate::tr!(
+            "Przytrzymaj, aby mówić",
+            "Push to talk",
+            "Zum Sprechen drücken"
+        ),
+    ]
+}
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Chord {
     pub code: String,
@@ -119,7 +129,7 @@ impl Bindings {
     pub fn label(&self, i: usize) -> String {
         self.0[i]
             .as_ref()
-            .map_or_else(|| "Brak".into(), Chord::label)
+            .map_or_else(|| crate::tr!("Brak", "None", "Keine").into(), Chord::label)
     }
     pub fn assign(&mut self, i: usize, key: Option<Chord>) -> ResultWire<()> {
         if i >= FIELDS.len() || key.as_ref().is_some_and(|c| !c.valid()) {

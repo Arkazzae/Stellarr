@@ -167,7 +167,8 @@ fn first_frame_reserves_space_for_actions_and_wrapped_hints() {
 }
 
 /// Cardinal numbers in Polish distinguish 2–4 (except 12–14) from other plurals.
-pub(super) fn counted(n: u32, pl: [&str; 3], en: [&str; 2], de: [&str; 2]) -> String {
+pub(super) fn counted(n: impl Into<u64>, pl: [&str; 3], en: [&str; 2], de: [&str; 2]) -> String {
+    let n = n.into();
     let word = match current() {
         Locale::Pl if n == 1 => pl[0],
         Locale::Pl if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => pl[1],
@@ -179,7 +180,7 @@ pub(super) fn counted(n: u32, pl: [&str; 3], en: [&str; 2], de: [&str; 2]) -> St
 }
 #[test]
 fn cardinal_forms() {
-    let count = |n| {
+    let count = |n: u32| {
         counted(
             n,
             ["głos", "głosy", "głosów"],

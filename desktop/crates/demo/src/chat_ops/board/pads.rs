@@ -340,7 +340,15 @@ impl ChatScene {
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        label(s, x, r.y + 13, right - 96, "Tablica dźwięków", 17, INK);
+        label(
+            s,
+            x,
+            r.y + 13,
+            right - 96,
+            tr!("Tablica dźwięków", "Soundboard", "Soundboard"),
+            17,
+            INK,
+        );
         icon(s, "speaker", x, r.y + 92, 18, BODY);
         let level = p.level.unwrap_or_else(|| v.board_volume());
         draw(s, right - 44, r.y + 91, &format!("{level}%"), 14, BODY);
@@ -356,7 +364,7 @@ impl ChatScene {
                     s.rounded(rect, 8, ROOM);
                     icon(s, "search", rect.x + 8, rect.y + 8, 18, DIM);
                     let text = if p.search.body.is_empty() {
-                        "Szukaj dźwięku…"
+                        tr!("Szukaj dźwięku…", "Search sounds…", "Ton suchen…")
                     } else {
                         &p.search.body
                     };
@@ -438,8 +446,8 @@ impl ChatScene {
                     let name = match hit {
                         Close => "×",
                         Stop => "Stop",
-                        Arrival => "Wejście",
-                        Options => "Opcje",
+                        Arrival => tr!("Wejście", "Join", "Beitritt"),
+                        Options => tr!("Opcje", "Options", "Optionen"),
                         Previous => "↑",
                         Next => "↓",
                         _ => unreachable!(),
@@ -466,24 +474,42 @@ impl ChatScene {
                 r.y + 127,
                 right,
                 if b.sounds.is_empty() {
-                    "Brak dźwięków na serwerze."
+                    tr!(
+                        "Brak dźwięków na serwerze.",
+                        "No sounds on server.",
+                        "Keine Töne auf dem Server."
+                    )
                 } else {
-                    "Brak wyników."
+                    tr!("Brak wyników.", "No results.", "Keine Treffer.")
                 },
                 14,
                 DIM,
             );
         }
         let status = if self.tools.busy {
-            "Zapisywanie…".to_string()
+            web!("common.saving").to_string()
         } else if !self.tools.error.is_empty() {
             self.tools.error.clone()
         } else if cooldown > 0 {
-            format!("Kolejny dźwięk za {cooldown} s")
+            tr_fmt!(
+                "Kolejny dźwięk za {cooldown} s",
+                "Next sound in {cooldown} s",
+                "Nächster Ton in {cooldown} s"
+            )
         } else if can {
-            "Graj na kanale · ⋯ opcje".into()
+            tr!(
+                "Graj na kanale · ⋯ opcje",
+                "Play in channel · ⋯ options",
+                "Im Kanal spielen · ⋯ Optionen"
+            )
+            .into()
         } else {
-            "Wybierz, aby odsłuchać.".into()
+            tr!(
+                "Wybierz, aby odsłuchać.",
+                "Select to preview.",
+                "Für Vorschau auswählen."
+            )
+            .into()
         };
         label(
             s,

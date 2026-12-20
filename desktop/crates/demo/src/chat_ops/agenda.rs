@@ -30,16 +30,29 @@ fn request(label: impl Into<String>, req: Request) -> Choice {
 }
 pub(super) fn menu() -> [Choice; 3] {
     [
-        request("Powiadomienia", Request::Inbox(None)),
-        request("Zaplanowane wiadomości", Request::Schedule),
-        request("Wydarzenia", Request::Events),
+        request(web!("channel.notifications"), Request::Inbox(None)),
+        request(
+            tr!(
+                "Zaplanowane wiadomości",
+                "Scheduled messages",
+                "Geplante Nachrichten"
+            ),
+            Request::Schedule,
+        ),
+        request(web!("event.list"), Request::Events),
     ]
 }
 pub(super) fn voters(items: &mut Vec<Choice>, message: &Wire) {
     if let Some(poll) = &message.poll {
         for a in &poll.answers {
             items.push(request(
-                format!("Głosy · {} · {}", a.votes, a.text),
+                tr_fmt!(
+                    "Głosy · {} · {}",
+                    "Votes · {} · {}",
+                    "Stimmen · {} · {}",
+                    a.votes,
+                    a.text
+                ),
                 Request::Voters(message.id.clone(), a.id, None),
             ));
         }
@@ -69,11 +82,11 @@ fn place(row: &Scheduled, social: &State) -> String {
             t.server_name
                 .as_deref()
                 .or(t.server_id.as_deref())
-                .unwrap_or("Serwer"),
+                .unwrap_or(web!("srv.audit.kind.server")),
             t.channel_name
                 .as_deref()
                 .or(t.channel_id.as_deref())
-                .unwrap_or("Kanał")
+                .unwrap_or(web!("srv.audit.f.channel"))
         )
     };
     label
@@ -84,14 +97,28 @@ fn place(row: &Scheduled, social: &State) -> String {
         .collect()
 }
 pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
-    let inbox = request("Wróć do powiadomień", Request::Inbox(None));
-    let events = request("Wszystkie wydarzenia", Request::Events);
+    let inbox = request(
+        tr!(
+            "Wróć do powiadomień",
+            "Back to notifications",
+            "Zurück zu Mitteilungen"
+        ),
+        Request::Inbox(None),
+    );
+    let events = request(
+        tr!("Wszystkie wydarzenia", "All events", "Alle Veranstaltungen"),
+        Request::Events,
+    );
     let mut items = vec![];
     let title = match view {
         View::Inbox(page) => {
             if page.unread_count > 0 {
                 items.push(request(
-                    "Oznacz wszystkie jako przeczytane",
+                    tr!(
+                        "Oznacz wszystkie jako przeczytane",
+                        "Mark all as read",
+                        "Alle als gelesen markieren"
+                    ),
                     Request::ReadAll,
                 ));
             }
@@ -106,14 +133,33 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                 ));
             }
             if let Some(next) = page.next_before_sequence {
-                items.push(request("Starsze powiadomienia", Request::Inbox(Some(next))))
+                items.push(request(
+                    tr!(
+                        "Starsze powiadomienia",
+                        "Older notifications",
+                        "Ältere Mitteilungen"
+                    ),
+                    Request::Inbox(Some(next)),
+                ))
             }
-            items.push(request("Odśwież", Request::Inbox(None)));
             items.push(request(
-                "Wszystkie zaplanowane wiadomości",
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::Inbox(None),
+            ));
+            items.push(request(
+                tr!(
+                    "Wszystkie zaplanowane wiadomości",
+                    "All scheduled messages",
+                    "Alle geplanten Nachrichten"
+                ),
                 Request::AccountQueue,
             ));
-            format!("Powiadomienia · {} nowych", page.unread_count)
+            tr_fmt!(
+                "Powiadomienia · nowe: {}",
+                "Notifications · unread: {}",
+                "Mitteilungen · ungelesen: {}",
+                page.unread_count
+            )
         }
         View::Notification(n) => {
             items.extend(copy(&n.body, width));
@@ -122,20 +168,23 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                     "event" => {
                         if let Some(id) = target.event_id {
                             items.push(request(
-                                "Otwórz wydarzenie",
+                                tr!("Otwórz wydarzenie", "Open event", "Veranstaltung öffnen"),
                                 Request::Calendar(Calendar::Get(id)),
                             ))
                         }
                     }
                     "channel" => {
                         if let Some(index) = n.channel_index {
-                            items.push(local("Otwórz kanał", Step::Channel(index)))
+                            items.push(local(
+                                tr!("Otwórz kanał", "Open channel", "Kanal öffnen"),
+                                Step::Channel(index),
+                            ))
                         }
                     }
                     "server-invite" => {
                         if let (Some(code), Some(name)) = (target.invite_code, target.server_name) {
                             items.push(local(
-                                format!("Dołącz do {name}…"),
+                                tr_fmt!("Dołącz do {name}…", "Join {name}…", "{name} beitreten…"),
                                 Step::Invite(code, name),
                             ))
                         }
@@ -144,7 +193,14 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                 }
             }
             items.push(inbox);
-            items.push(local("Usuń powiadomienie…", Step::Delete(n.id)));
+            items.push(local(
+                tr!(
+                    "Usuń powiadomienie…",
+                    "Delete notification…",
+                    "Mitteilung löschen…"
+                ),
+                Step::Delete(n.id),
+            ));
             n.title
         }
         View::Voters(id, answer, page) => {
@@ -152,24 +208,35 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                 items.push((user.display_name, Pick::Info));
             }
             if items.is_empty() {
-                items.push(("Brak głosów".into(), Pick::Info));
+                items.push((
+                    tr!("Brak głosów", "No votes", "Keine Stimmen").into(),
+                    Pick::Info,
+                ));
             }
             if let Some(cursor) = page.next_cursor {
                 items.push(request(
-                    "Następne osoby",
+                    tr!("Następne osoby", "More people", "Weitere Personen"),
                     Request::Voters(id, answer, Some(cursor)),
                 ))
             }
-            "Głosujący".into()
+            tr!("Głosujący", "Voters", "Abstimmende").into()
         }
         View::AccountQueue(rows) => {
             if rows.is_empty() {
-                items.push(("Brak zaplanowanych wiadomości".into(), Pick::Info));
+                items.push((
+                    tr!(
+                        "Brak zaplanowanych wiadomości",
+                        "No scheduled messages",
+                        "Keine geplanten Nachrichten"
+                    )
+                    .into(),
+                    Pick::Info,
+                ));
             }
             for row in rows {
                 let target = place(&row, social);
                 let failed = if row.state == "failed" {
-                    "Błąd · "
+                    tr!("Błąd · ", "Error · ", "Fehler · ")
                 } else {
                     ""
                 };
@@ -178,23 +245,42 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                         "{failed}{} · {} · {}",
                         stamp(&row.send_at),
                         target,
-                        row.content.as_deref().unwrap_or("Załącznik")
+                        row.content.as_deref().unwrap_or(web!("dm.attachment"))
                     ),
                     Step::Manage(Box::new(row), target),
                 ));
             }
-            items.push(request("Odśwież", Request::AccountQueue));
-            format!("Zaplanowane na koncie · {}", clock::name())
+            items.push(request(
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::AccountQueue,
+            ));
+            tr_fmt!(
+                "Zaplanowane na koncie · {}",
+                "Scheduled on account · {}",
+                "Im Konto geplant · {}",
+                clock::name()
+            )
         }
         View::Schedule(rows) => {
-            items.push(local("+ Zaplanuj wiadomość", Step::Message(None)));
+            items.push(local(
+                tr!(
+                    "+ Zaplanuj wiadomość",
+                    "+ Schedule message",
+                    "+ Nachricht planen"
+                ),
+                Step::Message(None),
+            ));
             items.push(request(
-                "Wszystkie serwery i rozmowy",
+                tr!(
+                    "Wszystkie serwery i rozmowy",
+                    "All servers and chats",
+                    "Alle Server und Chats"
+                ),
                 Request::AccountQueue,
             ));
             for row in rows {
                 let status = if row.state == "failed" {
-                    "Błąd · "
+                    tr!("Błąd · ", "Error · ", "Fehler · ")
                 } else {
                     ""
                 };
@@ -202,17 +288,29 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                     format!(
                         "{status}{} · {}",
                         stamp(&row.send_at),
-                        row.content.as_deref().unwrap_or("Załącznik")
+                        row.content.as_deref().unwrap_or(web!("dm.attachment"))
                     ),
                     Step::Message(Some(row)),
                 ));
             }
-            items.push(request("Odśwież", Request::Schedule));
-            format!("Na tym kanale · {}", clock::name())
+            items.push(request(
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::Schedule,
+            ));
+            tr_fmt!(
+                "Na tym kanale · {}",
+                "In this channel · {}",
+                "In diesem Kanal · {}",
+                clock::name()
+            )
         }
         View::Events(rows) => {
             items.push(request(
-                "+ Utwórz wydarzenie",
+                tr!(
+                    "+ Utwórz wydarzenie",
+                    "+ Create event",
+                    "+ Veranstaltung erstellen"
+                ),
                 Request::Calendar(Calendar::Edit(None)),
             ));
             for e in rows {
@@ -221,30 +319,53 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                     Request::Calendar(Calendar::Get(e.id)),
                 ))
             }
-            items.push(request("Odśwież", Request::Events));
-            format!("Wydarzenia · {}", clock::name())
+            items.push(request(
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::Events,
+            ));
+            tr_fmt!(
+                "Wydarzenia · {}",
+                "Events · {}",
+                "Veranstaltungen · {}",
+                clock::name()
+            )
         }
         View::Editor(editor) => return events::editor(t, *editor),
         View::People(page) => return events::people(t, page),
         View::Meeting(e) => {
             let mine = e.mine.as_deref().unwrap_or("none");
             let state = match mine {
-                "signed" => "Zapisano",
-                "waiting" => "Lista oczekujących",
-                _ => "Bez zapisu",
+                "signed" => tr!("Zapisano", "Signed up", "Angemeldet"),
+                "waiting" => tr!("Lista oczekujących", "Waiting list", "Warteliste"),
+                _ => tr!("Bez zapisu", "Not signed up", "Nicht angemeldet"),
             };
             items.extend(copy(
                 &format!(
-                    "{} {}\n{}\n{}\n{}\n{state} · {} osób · {} czeka",
+                    "{} {}\n{}\n{}\n{}\n{state} · {} · {} {}",
                     stamp(&e.starts_at),
                     clock::name(),
                     e.ends_at
                         .as_deref()
-                        .map(|s| format!("Do {} {}", stamp(s), clock::name()))
+                        .map(|s| tr_fmt!(
+                            "Do {} {}",
+                            "Until {} {}",
+                            "Bis {} {}",
+                            stamp(s),
+                            clock::name()
+                        ))
                         .unwrap_or_default(),
-                    e.place.text.as_deref().unwrap_or("Kanał głosowy"),
+                    e.place
+                        .text
+                        .as_deref()
+                        .unwrap_or(web!("voice.mediaSessionChannel")),
                     e.description.as_deref().unwrap_or(""),
-                    e.signed_up,
+                    language::counted(
+                        e.signed_up,
+                        ["osoba", "osoby", "osób"],
+                        ["person", "people"],
+                        ["Person", "Personen"]
+                    ),
+                    tr!("Czeka:", "Waiting:", "Warteliste:"),
                     e.waiting
                 ),
                 width,
@@ -253,9 +374,9 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
             if !matches!(e.state.as_str(), "ended" | "cancelled") {
                 items.push(request(
                     if mine == "none" {
-                        "Zapisz się"
+                        web!("event.signUp")
                     } else {
-                        "Wypisz się"
+                        web!("event.signOut")
                     },
                     Request::Attend(e.id, e.occurrence_id, mine == "none"),
                 ));
@@ -264,8 +385,11 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
             e.name
         }
         View::Changed(label, req) => {
-            items.push(request("Odśwież listę", req));
-            label.into()
+            items.push(request(
+                tr!("Odśwież listę", "Refresh list", "Liste aktualisieren"),
+                req,
+            ));
+            language::worker_message(label).into()
         }
     };
     t.show(title, "", items)
@@ -276,37 +400,60 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
     let title = match step {
         Step::Channel(_) => return None,
         Step::Invite(code, name) => {
-            let mut rows = vec![request("Anuluj", Request::Inbox(None))];
-            admin::bots::info(&mut rows, &format!("Dołączyć do serwera „{name}”?"), width);
+            let mut rows = vec![request(web!("friends.cancel"), Request::Inbox(None))];
+            admin::bots::info(
+                &mut rows,
+                &tr_fmt!(
+                    "Dołączyć do serwera „{name}”?",
+                    "Join server “{name}”?",
+                    "Server „{name}“ beitreten?"
+                ),
+                width,
+            );
             rows.push(run(
-                "Dołącz",
+                web!("shell.joinServer"),
                 Op::Servers(stellarr_client::chat_ops::servers::Request::Invite(code)),
             ));
-            t.show("Zaproszenie", "", rows);
+            t.show(web!("auth.setup.stepInvite"), "", rows);
             return None;
         }
         Step::Delete(id) => {
             t.show(
-                "Usunąć powiadomienie?",
+                tr!(
+                    "Usunąć powiadomienie?",
+                    "Delete notification?",
+                    "Mitteilung löschen?"
+                ),
                 "",
                 vec![
-                    request("Anuluj", Request::Read(id.clone())),
-                    request("Usuń", Request::DeleteNotice(id)),
+                    request(web!("friends.cancel"), Request::Read(id.clone())),
+                    request(web!("common.remove"), Request::DeleteNotice(id)),
                 ],
             );
             return None;
         }
         Step::Files(index) => {
-            fields.extend([("Opis", t.edit.body.clone()), ("Termin", clock::after(60))]);
+            fields.extend([
+                (web!("srv.audit.f.description"), t.edit.body.clone()),
+                (tr!("Termin", "Time", "Zeit"), clock::after(60)),
+            ]);
             for path in &t.files {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 admin::bots::info(&mut actions, &name, width);
             }
             actions.push(local(
-                "Zaplanuj z plikami",
+                tr!(
+                    "Zaplanuj z plikami",
+                    "Schedule with files",
+                    "Mit Dateien planen"
+                ),
                 Step::Upload(index, t.files.clone()),
             ));
-            "Załączniki · RRRR-MM-DD GG:MM"
+            tr!(
+                "Załączniki · RRRR-MM-DD GG:MM",
+                "Attachments · YYYY-MM-DD HH:MM",
+                "Anhänge · JJJJ-MM-TT HH:MM"
+            )
         }
         Step::Upload(_, files) => {
             let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
@@ -314,7 +461,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 files,
                 fields.next()?,
                 clock::to_utc(&fields.next()?)
-                    .map_err(|e| t.error = e.into())
+                    .map_err(|e| t.error = language::worker_message(e).into())
                     .ok()?,
             )));
         }
@@ -323,10 +470,24 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             let at = stamp(&row.send_at);
             let content = row.content.unwrap_or_default();
             if row.state == "pending" {
-                fields.extend([("Wiadomość", content), ("Termin", at)]);
-                actions.push(local("Zapisz termin", Step::EditAccount(version.clone())));
+                fields.extend([
+                    (web!("composer.commands.group.message"), content),
+                    (tr!("Termin", "Time", "Zeit"), at),
+                ]);
+                actions.push(local(
+                    tr!("Zapisz termin", "Save time", "Zeit speichern"),
+                    Step::EditAccount(version.clone()),
+                ));
             } else {
-                admin::bots::info(&mut actions, &format!("Błąd wysyłki · {at}"), width);
+                admin::bots::info(
+                    &mut actions,
+                    &tr_fmt!(
+                        "Błąd wysyłki · {at}",
+                        "Send failed · {at}",
+                        "Versandfehler · {at}"
+                    ),
+                    width,
+                );
                 actions.extend(copy(&content, width));
             }
             admin::bots::info(&mut actions, &target, width);
@@ -341,8 +502,22 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 );
             }
             for (title, action) in [
-                ("Wyślij zapisaną wersję teraz", Change::Deliver),
-                ("Usuń z kolejki", Change::Cancel),
+                (
+                    tr!(
+                        "Wyślij zapisaną wersję teraz",
+                        "Send saved version now",
+                        "Gespeicherte Version jetzt senden"
+                    ),
+                    Change::Deliver,
+                ),
+                (
+                    tr!(
+                        "Usuń z kolejki",
+                        "Remove from queue",
+                        "Aus Warteschlange entfernen"
+                    ),
+                    Change::Cancel,
+                ),
             ] {
                 actions.push(local(
                     title,
@@ -352,8 +527,15 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                     ),
                 ));
             }
-            actions.push(request("Powrót", Request::AccountQueue));
-            "Zaplanowane na koncie"
+            actions.push(request(
+                tr!("Powrót", "Back", "Zurück"),
+                Request::AccountQueue,
+            ));
+            tr!(
+                "Zaplanowane na koncie",
+                "Scheduled on account",
+                "Im Konto geplant"
+            )
         }
         Step::EditAccount(version) => {
             let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
@@ -362,7 +544,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 Change::Edit(
                     fields.next()?,
                     clock::to_utc(&fields.next()?)
-                        .map_err(|e| t.error = e.into())
+                        .map_err(|e| t.error = language::worker_message(e).into())
                         .ok()?,
                 ),
             )));
@@ -376,16 +558,24 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 .as_ref()
                 .map(|m| stamp(&m.send_at))
                 .unwrap_or_else(|| clock::after(60));
-            fields.extend([("Wiadomość", content), ("Termin", at)]);
+            fields.extend([
+                (web!("composer.commands.group.message"), content),
+                (tr!("Termin", "Time", "Zeit"), at),
+            ]);
             actions.push(local(
-                "Zapisz termin",
+                tr!("Zapisz termin", "Save time", "Zeit speichern"),
                 Step::Submit(row.as_ref().map(|m| m.id.clone())),
             ));
             if let Some(m) = row {
                 if let Some(failure) = m.failure {
                     admin::bots::info(
                         &mut actions,
-                        &format!("Błąd wysyłki · {}", failure.code),
+                        &tr_fmt!(
+                            "Błąd wysyłki · {}",
+                            "Send failed · {}",
+                            "Versandfehler · {}",
+                            failure.code
+                        ),
                         width,
                     );
                 }
@@ -398,16 +588,31 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 }
                 for (title, action) in [
                     (
-                        "Wyślij zapisaną wersję teraz",
+                        tr!(
+                            "Wyślij zapisaną wersję teraz",
+                            "Send saved version now",
+                            "Gespeicherte Version jetzt senden"
+                        ),
                         Request::SendNow(m.id.clone()),
                     ),
-                    ("Usuń z kolejki", Request::Cancel(m.id)),
+                    (
+                        tr!(
+                            "Usuń z kolejki",
+                            "Remove from queue",
+                            "Aus Warteschlange entfernen"
+                        ),
+                        Request::Cancel(m.id),
+                    ),
                 ] {
                     actions.push(local(title, Step::Confirm(title.into(), action)));
                 }
             }
-            actions.push(request("Powrót", Request::Schedule));
-            "Zaplanuj · RRRR-MM-DD GG:MM"
+            actions.push(request(tr!("Powrót", "Back", "Zurück"), Request::Schedule));
+            tr!(
+                "Zaplanuj · RRRR-MM-DD GG:MM",
+                "Schedule · YYYY-MM-DD HH:MM",
+                "Planen · JJJJ-MM-TT HH:MM"
+            )
         }
         Step::Calendar(step) => return events::choose(t, *step, width),
         Step::Confirm(label, req) => {
@@ -416,14 +621,14 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 "",
                 vec![
                     request(
-                        "Anuluj",
+                        web!("friends.cancel"),
                         if matches!(req, Request::Manage(..)) {
                             Request::AccountQueue
                         } else {
                             Request::Schedule
                         },
                     ),
-                    request("Potwierdź", req),
+                    request(web!("e2ee.card.confirm"), req),
                 ],
             );
             return None;
@@ -434,7 +639,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 id,
                 fields.next()?,
                 clock::to_utc(&fields.next()?)
-                    .map_err(|e| t.error = e.into())
+                    .map_err(|e| t.error = language::worker_message(e).into())
                     .ok()?,
             )));
         }
@@ -444,8 +649,8 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
         .enumerate()
         .map(|(i, (key, _))| {
             (
-                if *key == "Termin" {
-                    format!("Termin · {}", clock::name())
+                if i == 1 {
+                    tr_fmt!("Termin · {}", "Time · {}", "Zeit · {}", clock::name())
                 } else {
                     (*key).into()
                 },

@@ -410,7 +410,7 @@ impl ChatScene {
                 let at = match clock::to_utc(&tool.time.body) {
                     Ok(at) => at,
                     Err(e) => {
-                        p.notice = e;
+                        p.notice = crate::language::worker_message(e);
                         return;
                     }
                 };

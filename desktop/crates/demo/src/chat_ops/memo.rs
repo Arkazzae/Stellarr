@@ -85,7 +85,7 @@ impl ChatScene {
                         self.tools.memo.target = Some(self.active);
                         self.tools.memo.recording = Some(recording);
                     }
-                    Err(e) => self.tools.error = e.into(),
+                    Err(e) => self.tools.error = language::worker_message(e).into(),
                 }
             }
             Step::Stop => self.tools.memo.recording.as_ref()?.stop(),
@@ -164,7 +164,7 @@ impl ChatScene {
                 );
                 self.tools.memo = memo;
             }
-            Err(e) => self.tools.error = e.into(),
+            Err(e) => self.tools.error = language::worker_message(e).into(),
         }
     }
     pub(super) fn receive_memo(&mut self, clip: Clip) {
@@ -220,7 +220,7 @@ impl ChatScene {
             m.playback = None;
             self.memo_review();
             if let Err(e) = result {
-                self.tools.error = e.into();
+                self.tools.error = language::worker_message(e).into();
             }
             return false;
         }
