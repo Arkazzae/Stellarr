@@ -1,0 +1,107 @@
+use super::*;
+use stellarr_client::{
+    Enroll, Enrollment,
+    chat_ops::{Op, ResultView, security::Op as Task},
+};
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn enrollment_and_sessions() {
+    exercise(false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API and sqlite3 to set the local MFA policy"]
+async fn required_enrollment() {
+    exercise(true).await
+}
+
+async fn exercise(required: bool) {
+    let (server, code) = server();
+    let password = format!("Qa7!{}", new_message_id());
+    http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut reader = if required {
+        // Change only the disposable server's policy before a fresh login.
+        let database = server.dir.join("db/stellarr.db");
+        assert!(database.is_file());
+        assert!(std::process::Command::new("sqlite3").arg(database).arg(r#"
+        INSERT OR IGNORE INTO "OperationsSettings" ("ServerId","PublicUrl","TimeZone","MailingEnabled","MailFromAddress","InviteMailEnabled","RecoveryMailEnabled","AlertMailEnabled","BackupRetentionDays","LogRetentionDays","OrphanObjectRetentionDays","AutomaticCleanupEnabled","UpdatedAt","MfaRequirement")
+        SELECT "Id",'','UTC',0,'',0,0,0,7,7,7,0,datetime('now'),'everyone' FROM "Servers" LIMIT 1;
+        UPDATE "OperationsSettings" SET "MfaRequirement"='everyone';
+        "#).status().unwrap().success());
+        let wake = Arc::new(Notify::new());
+        let signal = wake.clone();
+        let client = Client::start(
+            Credentials {
+                origin: server.origin.clone(),
+                username: "owner".into(),
+                password,
+                server_id: None,
+                cache_dir: None,
+            },
+            move || signal.notify_one(),
+        )
+        .unwrap();
+        Reader {
+            client,
+            wake,
+            rows: vec![],
+            channel: String::new(),
+            older: false,
+        }
+    } else {
+        let mut reader = Reader::start(&server, &password).await;
+        reader
+            .operation(
+                Op::Security(Task::Overview),
+                |r| matches!(r,ResultView::Security(v) if v.sessions.len()>=2),
+            )
+            .await;
+        reader
+        .operation(
+            Op::Security(Task::RevokeOthers),
+            |r| matches!(r,ResultView::Security(v) if v.sessions.len()==1 && v.sessions[0].current),
+        )
+        .await;
+        assert!(reader.client.command(Command::Chat(
+            reader.channel.clone(),
+            Op::Security(Task::Enroll)
+        )));
+        reader
+    };
+    reader
+        .wait(|event, r| match event {
+            Event::Enrollment(Enrollment::Choose { .. }) => {
+                assert!(
+                    r.client
+                        .command(Command::Enroll(Enroll::Start { email: false }))
+                );
+                false
+            }
+            Event::Enrollment(Enrollment::Enter(Some(secret))) => {
+                assert!(!format!("{event:?}").contains(secret.reveal()));
+                assert!(
+                    r.client
+                        .command(Command::Verify(0, authenticator(secret.reveal(), 0)))
+                );
+                false
+            }
+            Event::Enrollment(Enrollment::Save(codes)) => {
+                assert_eq!(codes.len(), 10);
+                assert!(!format!("{event:?}").contains(codes[0].reveal()));
+                assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
+                true
+            }
+            Event::ChallengeMessage(error) | Event::Chat(_, ResultView::Error(error)) => {
+                panic!("{error}")
+            }
+            _ => false,
+        })
+        .await;
+    reader
+        .wait(|event, _| matches!(event, Event::Status("Live")))
+        .await;
+    reader.operation(Op::Security(Task::Overview),|r| matches!(r,ResultView::Security(v) if v.account.methods.len()==1 && v.account.remaining_recovery_codes==10)).await;
+}

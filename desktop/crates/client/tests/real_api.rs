@@ -1028,3 +1028,6 @@ async fn native_settings() {
     reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
     assert_ne!(reader.channel, channel);
 }
+
+#[path = "support/security.rs"]
+mod security;

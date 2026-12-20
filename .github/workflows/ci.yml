@@ -134,7 +134,7 @@ jobs:
             api
             desktop
       - run: cargo build --manifest-path ../api/Cargo.toml --locked -p stellarr-api --bin stellarr-api
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev sqlite3
       # The encryption round-trip runs the web client's TypeScript in Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:

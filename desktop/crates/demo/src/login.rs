@@ -124,6 +124,7 @@ pub struct Login {
     busy: bool,
     browser: bool,
     enrollment: Option<Enrollment>,
+    code_page: usize,
     methods: Vec<(String, bool)>,
     method: usize,
     message: String,
@@ -146,6 +147,7 @@ impl Login {
             busy: false,
             browser: false,
             enrollment: None,
+            code_page: 0,
             methods: vec![],
             method: 0,
             message: String::new(),
@@ -166,6 +168,7 @@ impl Login {
             Enrollment::Enter(_) => 2,
             _ => SUBMIT,
         });
+        self.code_page = 0;
         self.enrollment = Some(state);
     }
     pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
@@ -265,6 +268,9 @@ impl Login {
             self.shown = false;
             return None;
         }
+        if self.enrollment.is_some() && self.busy {
+            return None;
+        }
         if matches!(self.enrollment, Some(Enrollment::Save(_)))
             && matches!(event, Event::Key(Key::Escape))
         {
@@ -349,6 +355,10 @@ impl Login {
                 Enrollment::Choose { .. } => Some(Enroll::Start {
                     email: focused == 1,
                 }),
+                Enrollment::Save(codes) if self.code_page + 5 < codes.len() => {
+                    self.code_page += 5;
+                    return None;
+                }
                 Enrollment::Save(_) => Some(Enroll::Acknowledge),
                 _ => None,
             };
@@ -436,11 +446,33 @@ impl Login {
             let r = self.form.rect(SUBMIT);
             let y = (r.y - 166).max(0);
             draw(s, x, y, "Zapisz kody zapasowe MFA", 15, INK);
-            for (i, code) in codes.iter().enumerate() {
-                draw(s, x, y + 21 + i as i32 * 14, code.reveal(), 12, LINK);
+            for (i, code) in codes.iter().skip(self.code_page).take(5).enumerate() {
+                let top = y + 20 + i as i32 * 29;
+                draw(s, x, top, &format!("{}.", self.code_page + i + 1), 12, BODY);
+                for (line, chunk) in code.reveal().as_bytes().chunks(16).enumerate() {
+                    draw(
+                        s,
+                        x + 25,
+                        top + line as i32 * 13,
+                        std::str::from_utf8(chunk).unwrap_or_default(),
+                        12,
+                        LINK,
+                    );
+                }
             }
             s.rounded(r, 8, BRAND);
-            draw(s, x + 10, r.y + 8, "Zapisano wszystkie kody", 14, INK);
+            draw(
+                s,
+                x + 10,
+                r.y + 8,
+                if self.code_page + 5 < codes.len() {
+                    "Dalej · kolejne kody"
+                } else {
+                    "Zapisano wszystkie kody"
+                },
+                14,
+                INK,
+            );
             return;
         }
         if let Some(scene) = self.form.scene {
@@ -716,6 +748,33 @@ mod tests {
         login.event(Event::Move(r.x + 1, r.y + 2));
         login.event(Event::Down);
         login.event(Event::Up)
+    }
+    #[test]
+    fn enrollment_requires_explicit_choice_and_backup_acknowledgment() {
+        use stellarr_client::social::Secret;
+        let mut login = Login::new(320, 300, String::new());
+        login.enrollment(Enrollment::Choose { email: true });
+        assert!(matches!(
+            click(&mut login, 1),
+            Some(LoginAction::Enroll(Enroll::Start { email: true }))
+        ));
+        login.enrollment(Enrollment::Enter(None));
+        login.event(Event::Text("123456".into()));
+        assert!(
+            matches!(login.event(Event::Key(Key::Enter)),Some(LoginAction::Verify(0,code)) if code=="123456")
+        );
+        login.enrollment(Enrollment::Save(vec![Secret::new("A".repeat(31)); 10]));
+        assert!(login.event(Event::Key(Key::Escape)).is_none());
+        let mut surface = Surface::new(320, 300);
+        login.draw(&mut surface);
+        assert!(click(&mut login, SUBMIT).is_none());
+        login.draw(&mut surface);
+        assert!(matches!(
+            click(&mut login, SUBMIT),
+            Some(LoginAction::Enroll(Enroll::Acknowledge))
+        ));
+        login.error("");
+        assert!(login.enrollment.is_none());
     }
     #[test]
     fn layout_keeps_actions_in_bounds_and_retains_draft() {
