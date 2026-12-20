@@ -171,3 +171,31 @@ pub(super) async fn open(api: &Api) -> ResultWire<Hub> {
     }
     Ok(socket)
 }
+
+/// An independent connection avoids interleaving call ids with channel joins.
+pub(super) async fn decline(api: &Api, id: &str) -> ResultWire<()> {
+    timeout(Duration::from_secs(8), async {
+        let mut ws = open(api).await?;
+        let mut sent = false;
+        while let Some(Ok(message)) = ws.next().await {
+            if let Message::Text(data) = message {
+                match serde_json::from_str::<Frame>(&data).map_err(|_| INVALID)? {
+                    Frame::Ready if !sent => {
+                        let cmd =
+                            json!({"type":"call","id":1,"method":"DeclineDirectCall","args":[id]});
+                        ws.send(Message::text(cmd.to_string()))
+                            .await
+                            .map_err(|_| NETWORK)?;
+                        sent = true;
+                    }
+                    Frame::Result { id: 1 } if sent => return Ok(()),
+                    Frame::Error { id: 1 } => return Err(ACCESS),
+                    _ => {}
+                }
+            }
+        }
+        Err(NETWORK)
+    })
+    .await
+    .map_err(|_| NETWORK)?
+}

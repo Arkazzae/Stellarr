@@ -1,15 +1,19 @@
 use super::*;
-use stellarr_client::social::{Conversation, Message, Op, Page, State, View};
+use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use view::label;
 
 #[derive(Default)]
 pub(super) struct Panel {
     pub open: bool,
     pub unread: bool,
+    ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     list: State,
     conversation: Option<(String, Page)>,
     field: Draft,
     unlocked: bool,
+    rotate: bool,
+    security: Option<Security>,
+    verified: Option<String>,
     pending: bool,
     retry: Option<String>,
     notice: &'static str,
@@ -18,9 +22,17 @@ pub(super) struct Panel {
     hover: Option<Button>,
     confirm: Option<Op>,
 }
+enum Security {
+    Backup(Secret),
+    Enable,
+    Compare(String),
+}
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
     Back,
+    Call,
+    Rotate,
+    Confirm,
     Refresh,
     Submit,
     Input,
@@ -47,9 +59,12 @@ impl Panel {
             && self
                 .current()
                 .and_then(|c| c.encryption.as_ref())
-                .is_some_and(|e| e.state == "on" && e.current_epoch_id.is_some())
+                .is_some_and(|e| e.state == "on")
     }
     fn editable(&self) -> bool {
+        if self.security.is_some() {
+            return false;
+        }
         if self.code() || self.unlocked {
             return true;
         }
@@ -80,7 +95,17 @@ impl Panel {
             })
         }
         for c in self.list.conversations.iter().rev() {
-            let status = if c.plain() { "DM" } else { "E2EE" };
+            let status = if self
+                .ringing
+                .get(&c.id)
+                .is_some_and(|(_, user)| user.as_ref() == Some(&c.peer.id))
+            {
+                "Dzwoni"
+            } else if c.plain() {
+                "DM"
+            } else {
+                "E2EE"
+            };
             let badge = if c.unread > 0 {
                 format!(" · {}", c.unread)
             } else {
@@ -178,10 +203,45 @@ impl Panel {
 }
 
 impl ChatScene {
+    pub(super) fn incoming_call(&mut self, update: &stellarr_client::voice::Update) {
+        let stellarr_client::voice::Update::Roster(roster) = update else {
+            return;
+        };
+        if self.voice.as_ref().is_some_and(|v| {
+            v.rooms.iter().any(|r| r.id == roster.channel_id)
+                && v.direct() != Some(&roster.channel_id)
+        }) {
+            return;
+        }
+        let p = &mut self.social;
+        if p.ringing
+            .get(&roster.channel_id)
+            .is_some_and(|(seq, _)| *seq >= roster.sequence)
+        {
+            return;
+        }
+        let caller = match roster.participants.as_slice() {
+            [peer] if peer.user_id != self.shell.me_id => Some(peer.user_id.clone()),
+            _ => None,
+        };
+        let alert = caller.is_some()
+            && self
+                .voice
+                .as_ref()
+                .is_none_or(|v| v.direct() != Some(&roster.channel_id));
+        p.ringing
+            .insert(roster.channel_id.clone(), (roster.sequence, caller));
+        if alert {
+            p.unread = true;
+            p.notice = "Połączenie przychodzące · otwórz DM";
+            self.notice("Połączenie przychodzące · otwórz DM");
+        }
+    }
     pub(super) fn open_social(&mut self) {
         self.shell.drawer = false;
         self.focus = Focus::default();
         self.social = Panel {
+            ringing: std::mem::take(&mut self.social.ringing),
             open: true,
             pending: true,
             ..Default::default()
@@ -198,13 +258,37 @@ impl ChatScene {
         if !p.open {
             return None;
         }
+        if let View::Changed(id, encryption) = view {
+            if let Some(c) = p.list.conversations.iter_mut().find(|c| c.id == id) {
+                c.encryption = encryption;
+            }
+            if p.current().is_some_and(|c| c.id == id) {
+                p.field = Draft::default();
+                p.security = None;
+                p.retry = None;
+                p.unlocked = false;
+                p.rotate = false;
+                p.notice = "Zmiana zabezpieczeń rozmowy.";
+            }
+            return None;
+        }
         p.pending = false;
         p.notice = "";
         match view {
+            View::Changed(..) => unreachable!(),
+            View::Declined(id) => {
+                p.ringing.remove(&id);
+                p.notice = "Połączenie odrzucone.";
+            }
+            View::Prepared(code) => {
+                p.security = Some(code.map_or(Security::Enable, Security::Backup))
+            }
+            View::Safety(code) => p.security = Some(Security::Compare(code)),
             View::Error(msg) => p.notice = msg,
             View::Unlocked(id, page) => {
                 if p.current().is_some_and(|c| c.id == id) {
                     p.unlocked = true;
+                    p.rotate = false;
                     p.scroll = 0;
                     let mark = page
                         .messages
@@ -218,6 +302,8 @@ impl ChatScene {
             }
             View::List(list) => {
                 p.unlocked = false;
+                p.security = None;
+                p.rotate = false;
                 p.list = list;
                 p.conversation = None;
                 p.scroll = 0;
@@ -227,6 +313,8 @@ impl ChatScene {
             }
             View::Conversation(list, id, page) => {
                 p.unlocked = false;
+                p.security = None;
+                p.rotate = false;
                 p.field = Draft::default();
                 p.retry = None;
                 p.list = list;
@@ -281,6 +369,53 @@ impl ChatScene {
             (Button::Back, Rect::new(x, 14, 66, 34), "Wróć"),
             (Button::Refresh, Rect::new(end - 76, 14, 76, 34), "Odśwież"),
         ];
+        if let Some(security) = &p.security {
+            controls.truncate(1);
+            let text = match security {
+                Security::Backup(_) => "Zapisano kod",
+                Security::Enable if p.current().is_some_and(Conversation::plain) => "Poproś o E2EE",
+                Security::Enable => "Akceptuj E2EE",
+                Security::Compare(_) => "Kody zgodne",
+            };
+            controls.push((Button::Confirm, Rect::new(x, bottom + 15, 148, 42), text));
+            return controls;
+        }
+        if let Some(c) = p.current() {
+            let mut add = |button, text, offset| {
+                controls.push((button, Rect::new(x + offset, 56, 78, 28), text))
+            };
+            if c.plain() {
+                add(Button::Run(Op::Prepare), "E2EE", 0);
+                if self.voice.as_ref().is_some_and(|v| v.current.is_none()) {
+                    if p.ringing
+                        .get(&c.id)
+                        .is_some_and(|(_, u)| u.as_ref() == Some(&c.peer.id))
+                    {
+                        controls.pop();
+                        controls.push((Button::Call, Rect::new(x, 56, 78, 28), "Odbierz"));
+                        controls.push((
+                            Button::Run(Op::Decline(c.id.clone())),
+                            Rect::new(x + 84, 56, 78, 28),
+                            "Odrzuć",
+                        ));
+                    } else {
+                        add(Button::Call, "Zadzwoń", 84);
+                    }
+                }
+            } else if c.encryption.as_ref().is_some_and(|e| {
+                e.state == "requested" && e.requested_by_id.as_ref() == Some(&c.peer.id)
+            }) {
+                add(Button::Run(Op::Prepare), "Akceptuj", 0);
+            } else if p.unlocked {
+                add(Button::Run(Op::Safety(c.id.clone())), "Kod E2EE", 0);
+            } else if p.code() {
+                add(
+                    Button::Rotate,
+                    if p.rotate { "Anuluj" } else { "Zmień klucz" },
+                    0,
+                );
+            }
+        }
         if p.editable() {
             controls.push((
                 Button::Input,
@@ -387,13 +522,49 @@ impl ChatScene {
             return;
         }
         let op = match action {
+            Button::Back if p.security.is_some() => {
+                p.security = None;
+                p.notice = "";
+                return;
+            }
+            Button::Confirm => match &p.security {
+                Some(Security::Backup(code)) => Op::Setup(code.clone()),
+                Some(Security::Enable) => {
+                    let Some(c) = p.current() else { return };
+                    Op::Enable(c.id.clone(), !c.plain())
+                }
+                Some(Security::Compare(code)) => {
+                    p.verified = Some(code.clone());
+                    p.security = None;
+                    p.notice = "Kod zgodny · do końca sesji";
+                    return;
+                }
+                None => return,
+            },
+            Button::Call => {
+                if let Some(c) = p.current().filter(|c| c.plain())
+                    && let Some(v) = &mut self.voice
+                    && v.current.is_none()
+                {
+                    v.call(&c.id, &c.peer.display_name, &c.peer.id);
+                }
+                return;
+            }
+            Button::Rotate => {
+                p.rotate = !p.rotate;
+                return;
+            }
+
             Button::Back if p.confirm.is_some() => {
                 p.confirm = None;
                 p.notice = "";
                 return;
             }
             Button::Back if p.conversation.is_none() => {
-                self.social = Panel::default();
+                self.social = Panel {
+                    ringing: std::mem::take(&mut p.ringing),
+                    ..Default::default()
+                };
                 self.focus.focused = Some(Control::Input);
                 return;
             }
@@ -422,7 +593,7 @@ impl ChatScene {
                     let conversation = c.id.clone();
                     let peer = c.peer.id.clone();
                     if p.code() {
-                        Op::Unlock(
+                        (if p.rotate { Op::Rotate } else { Op::Unlock })(
                             conversation,
                             peer,
                             stellarr_client::social::Secret::new(text),
@@ -474,19 +645,65 @@ impl ChatScene {
         label(s, x + 78, 20, end - 81, title, 17, INK);
         let caption = match p.current() {
             Some(c) if c.plain() => "Rozmowa bez E2EE",
+            Some(c)
+                if c.encryption
+                    .as_ref()
+                    .is_some_and(|e| e.state == "requested") =>
+            {
+                "Prośba o E2EE"
+            }
             Some(_) if p.unlocked => "E2EE · aktywne",
             Some(_) if p.code() => "E2EE · zablokowane",
             Some(_) => "E2EE · tylko podgląd",
             None => "Wiadomości i zaproszenia",
         };
         let color = if p.unlocked { MINT } else { LILAC };
-        s.rounded(Rect::new(x, 67, 8, 8), 4, color);
-        label(s, x + 16, 61, end - 86, caption, 14, color);
+        let offset = if p.current().is_some_and(Conversation::plain) {
+            168
+        } else if p.current().is_some() {
+            84
+        } else {
+            0
+        };
+        if w as i32 > offset + 180 {
+            s.rounded(Rect::new(x + offset, 67, 8, 8), 4, color);
+            label(s, x + offset + 16, 61, end - 86, caption, 14, color);
+        }
         s.fill(Rect::new(x, 88, w, 1), LINE);
         let visible = (bottom - 117).max(1);
         let clip = Rect::new(x, 95, w, visible as u32);
         s.with_clip(clip, |s| {
-            if p.conversation.is_some() {
+            if let Some(security) = &p.security {
+                let (title, details, value) = match security {
+                    Security::Backup(code) => (
+                        "Kod odzyskiwania",
+                        "Zapisz go bezpiecznie przed kontynuacją.",
+                        code.reveal(),
+                    ),
+                    Security::Enable => ("Szyfrowanie E2EE", "Obie osoby muszą wyrazić zgodę.", ""),
+                    Security::Compare(code) => (
+                        if p.verified.as_ref() == Some(code) {
+                            "Kod potwierdzony"
+                        } else {
+                            "Kod bezpieczeństwa"
+                        },
+                        "Porównaj cyfry z rozmówcą innym kanałem.",
+                        code.as_str(),
+                    ),
+                };
+                label(s, x, 100, end, title, 17, INK);
+                label(s, x, 128, end, details, 13, BODY);
+                for (i, line) in value.as_bytes().chunks(24).enumerate() {
+                    draw(
+                        s,
+                        x,
+                        156 + i as i32 * 24,
+                        std::str::from_utf8(line).unwrap_or_default(),
+                        15,
+                        MINT,
+                    )
+                }
+            } else if p.conversation.is_some() {
                 let lines = p.lines(w);
                 let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (text, color, user)) in lines.iter().enumerate() {
@@ -531,13 +748,13 @@ impl ChatScene {
                 }
             }
         });
-        if !p.editable() {
+        if !p.editable() && p.security.is_none() {
             label(
                 s,
                 x,
                 bottom + 20,
                 end,
-                "Użyj urządzenia z kluczami E2EE.",
+                "Oczekiwanie na potwierdzenie E2EE.",
                 14,
                 BODY,
             );
@@ -549,6 +766,8 @@ impl ChatScene {
             end,
             if p.pending {
                 "Łączenie…"
+            } else if p.rotate && p.notice.is_empty() {
+                "Nowy klucz rozmowy · wpisz kod odzyskiwania"
             } else if p.code() && p.notice.is_empty() {
                 "Kod odzyskiwania E2EE · limit prób"
             } else {
@@ -642,6 +861,7 @@ mod tests {
                 unread: 2,
                 encryption: Some(Encryption {
                     state: "on".into(),
+                    requested_by_id: None,
                     enabled_at: Some("2026".into()),
                     current_epoch_id: Some("epoch".into()),
                 }),

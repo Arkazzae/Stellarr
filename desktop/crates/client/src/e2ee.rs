@@ -1,5 +1,6 @@
-//! Existing account epochs only. Recovery keys and account private keys live
-//! just long enough to open the current epoch. A session never rotates keys.
+//! Native v2 account backups and conversation epochs. Private account keys
+//! are discarded after opening the conversation.
+mod setup;
 use crate::{
     INVALID, NETWORK, ResultWire,
     http::{self, Api},
@@ -13,10 +14,11 @@ use ring::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+pub(crate) use setup::{prepare, setup};
+use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
-const LOCKED: &str = "Potrzebne aktualne klucze. Otwórz rozmowę w aplikacji webowej.";
+const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
 const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 type Bytes = Zeroizing<Vec<u8>>;
@@ -109,6 +111,25 @@ fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
     ))
 }
 
+// RFC 8410 PKCS#8 emitted by WebCrypto for X25519 (OID 1.3.101.110).
+const DER: &[u8] = &[
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20,
+];
+
+fn seal(key: &[u8], plain: &[u8], aad: &[u8]) -> ResultWire<Value> {
+    let mut iv = [0; 12];
+    SystemRandom::new().fill(&mut iv).map_err(|_| INVALID)?;
+    let mut body = Zeroizing::new(Vec::with_capacity(plain.len() + 16));
+    body.extend_from_slice(plain);
+    aes(key)?
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key(iv),
+            aead::Aad::from(aad),
+            &mut *body,
+        )
+        .map_err(|_| INVALID)?;
+    Ok(json!({"iv":BASE64.encode(&iv),"ciphertext":BASE64.encode(&body)}))
+}
 fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<PrivateKey> {
     #[derive(Deserialize)]
     struct Backup<'a> {
@@ -121,11 +142,6 @@ fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<PrivateKey
     }
     let plain = open(enc, answer, b"")?;
     let backup: Backup = serde_json::from_slice(&plain).map_err(|_| BACKUP)?;
-    // RFC 8410 PKCS#8 emitted by WebCrypto for X25519 (OID 1.3.101.110).
-    const DER: &[u8] = &[
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04,
-        0x20,
-    ];
     let der = decode(backup.key)?;
     let private = PrivateKey::from_private_key(&X25519, der.strip_prefix(DER).ok_or(BACKUP)?)
         .map_err(|_| BACKUP)?;
@@ -242,21 +258,14 @@ impl Epoch {
         Ok(body.text)
     }
     fn encrypt(&self, text: &str) -> ResultWire<Value> {
-        let mut iv = [0; 12];
-        SystemRandom::new().fill(&mut iv).map_err(|_| INVALID)?;
         let aad = format!("{}|{}|{}", self.conversation, self.id, self.me);
-        let mut body = Zeroizing::new(
+        let plain = Zeroizing::new(
             serde_json::to_vec(&json!({"v":1,"text":text,"attachments":[]}))
                 .map_err(|_| INVALID)?,
         );
-        aes(&self.key)?
-            .seal_in_place_append_tag(
-                aead::Nonce::assume_unique_for_key(iv),
-                aead::Aad::from(aad.as_bytes()),
-                &mut *body,
-            )
-            .map_err(|_| INVALID)?;
-        Ok(json!({"epochId":self.id,"iv":BASE64.encode(&iv),"ciphertext":BASE64.encode(&body)}))
+        let mut result = seal(&self.key, &plain, aad.as_bytes())?;
+        result["epochId"] = json!(self.id);
+        Ok(result)
     }
 }
 async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
@@ -273,17 +282,28 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
 #[derive(Default)]
 pub(crate) struct Vault {
     active: Option<Epoch>,
+    older: HashMap<String, Epoch>,
+    pins: HashMap<String, String>,
     protected: HashSet<String>,
 }
 impl Vault {
     pub fn lock(&mut self) {
         self.active = None;
+        self.older.clear();
     }
     pub fn plain(&self, id: &str) -> bool {
         !self.protected.contains(id)
     }
     pub fn protect(&mut self, id: &str) {
         self.protected.insert(id.into());
+    }
+    pub fn safety(&self, id: &str) -> ResultWire<String> {
+        let epoch = self
+            .active
+            .as_ref()
+            .filter(|e| e.conversation == id)
+            .ok_or(LOCKED)?;
+        setup::safety(&epoch.directory)
     }
     pub async fn unlock(
         &mut self,
@@ -292,6 +312,7 @@ impl Vault {
         id: &str,
         peer: &str,
         code: &str,
+        rotate: bool,
     ) -> ResultWire<()> {
         self.lock();
         self.protect(id);
@@ -300,9 +321,13 @@ impl Vault {
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || keys["encryption"]["state"] != "on"
-            || keys["currentEpoch"]["version"] != 2
+            || me == peer
         {
             return Err(LOCKED);
+        }
+        let pin = setup::safety(&keys)?;
+        if self.pins.get(peer).is_some_and(|known| known != &pin) {
+            return Err("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.");
         }
         let base = format!("{}/api/me/encryption", api.origin);
         let params: Value =
@@ -323,13 +348,24 @@ impl Vault {
         }
         let answer: Value = http::decode(response).await?;
         let private = account_key(&enc, &answer, &keys["self"]["accountKey"])?;
-        self.active = Some(Epoch::load(&private, keys, me, peer, id)?);
+        let keys = if rotate || keys["encryption"]["currentEpochId"].is_null() {
+            setup::rotate(api, &keys).await?
+        } else {
+            keys
+        };
+        let active = Epoch::load(&private, keys, me, peer, id)?;
+        self.older = setup::history(api, &private, &active).await?;
+        self.pins.insert(peer.into(), pin);
+        self.active = Some(active);
         Ok(())
     }
     pub fn present(&self, message: &mut Message) {
         if let Some(epoch) = &self.active
             && message.channel_id == epoch.conversation
             && let Some(data) = &message.encrypted
+            && let Some(epoch) = data["epochId"]
+                .as_str()
+                .map(|id| self.older.get(id).unwrap_or(epoch))
             && let Ok(text) = epoch.decrypt(&message.author.id, data)
         {
             message.content = text;

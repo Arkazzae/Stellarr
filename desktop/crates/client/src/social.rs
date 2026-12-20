@@ -34,6 +34,7 @@ pub struct Conversation {
 #[serde(rename_all = "camelCase")]
 pub struct Encryption {
     pub state: String,
+    pub requested_by_id: Option<String>,
     pub enabled_at: Option<String>,
     pub current_epoch_id: Option<String>,
 }
@@ -74,6 +75,9 @@ pub struct Page {
 #[derive(PartialEq, Eq, Clone)]
 pub struct Secret(zeroize::Zeroizing<String>);
 impl Secret {
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
     pub fn new(code: String) -> Self {
         Self(zeroize::Zeroizing::new(code))
     }
@@ -85,6 +89,12 @@ impl std::fmt::Debug for Secret {
 }
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
+    Decline(String),
+    Prepare,
+    Setup(Secret),
+    Enable(String, bool),
+    Safety(String),
+    Rotate(String, String, Secret),
     Unlock(String, String, Secret),
     Sealed {
         conversation: String,
@@ -116,6 +126,10 @@ impl std::fmt::Debug for Op {
 }
 #[derive(Debug)]
 pub enum View {
+    Changed(String, Option<Encryption>),
+    Declined(String),
+    Prepared(Option<Secret>),
+    Safety(String),
     Unlocked(String, Page),
     List(State),
     Conversation(State, String, Page),
@@ -177,9 +191,34 @@ pub(crate) async fn run(
 async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) -> ResultWire<View> {
     let url = format!("{}/api/social", api.origin);
     let client = &api.client;
+    let rotate = matches!(op, Op::Rotate(..));
     let request = match op {
-        Op::Unlock(id, peer, code) => {
-            vault.unlock(api, me, &id, &peer, &code.0).await?;
+        Op::Decline(id) => {
+            crate::socket::decline(api, identifier(&id)?).await?;
+            return Ok(View::Declined(id));
+        }
+        Op::Prepare => return Ok(View::Prepared(crate::e2ee::prepare(api).await?)),
+        Op::Setup(code) => {
+            crate::e2ee::setup(api, &code.0).await?;
+            return Ok(View::Prepared(None));
+        }
+        Op::Safety(id) => return Ok(View::Safety(vault.safety(&id)?)),
+        Op::Enable(id, confirm) => {
+            let action = if confirm { "confirm" } else { "request" };
+            checked(api.session(client.post(format!(
+                "{url}/conversations/{}/encryption/{action}",
+                identifier(&id)?
+            ))))
+            .await?;
+            vault.protect(&id);
+            return Ok(View::Conversation(
+                state(api).await?,
+                id.clone(),
+                page(api, &id, None).await?,
+            ));
+        }
+        Op::Unlock(id, peer, code) | Op::Rotate(id, peer, code) => {
+            vault.unlock(api, me, &id, &peer, &code.0, rotate).await?;
             let data = page(api, &id, None).await?;
             return Ok(View::Unlocked(id, data));
         }
@@ -305,4 +344,17 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     };
     checked(api.session(request)).await?;
     Ok(View::List(state(api).await?))
+}
+
+pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()> {
+    if state(api)
+        .await?
+        .conversations
+        .iter()
+        .any(|c| c.id == id && c.peer.id == peer && c.plain())
+    {
+        Ok(())
+    } else {
+        Err("Połączenie wymaga rozmowy bez E2EE.")
+    }
 }

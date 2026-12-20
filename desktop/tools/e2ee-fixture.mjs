@@ -52,6 +52,19 @@ if (live) {
   const reply=await receive();
   const plain=await messages.decryptPayload(key,{conversationId,epochId,authorId:self.userId},bytes.fromBase64(reply.iv),bytes.fromBase64(reply.ciphertext));
   if (plain.text!=='Rust → web' || plain.attachments.length!==0) throw new Error('Invalid desktop payload');
+  const rotated=await receive();
+  const {safetyCode}=await load('safetyCode');
+  if ((await safetyCode(self,peer)).join(' ')!==rotated.safety) throw new Error('Safety code differs');
+  const envelope2=rotated.epoch.envelopes.find(e=>e.recipientKeyId===peer.keyId);
+  const context={conversationId,epochId:rotated.epoch.id};
+  const material=await epoch.unwrapEpochMaterial({
+    recipientKeyId:peer.keyId, ephemeralPublicKey:bytes.fromBase64(envelope2.ephemeralPublicKey),
+    iv:bytes.fromBase64(envelope2.iv), ciphertext:bytes.fromBase64(envelope2.ciphertext)
+  },peer.privateKey,context);
+  if (b64(material.slice(32))!==b64(self.publicKey)) throw new Error('Invalid peer');
+  const opened=await epoch.deriveAccountEpoch(material.slice(0,32),peer,self,conversationId,context.epochId);
+  const second=await messages.decryptPayload(opened.key,{...context,authorId:self.userId},bytes.fromBase64(rotated.reply.iv),bytes.fromBase64(rotated.reply.ciphertext));
+  if (second.text!=='rotated') throw new Error('Rotated message invalid');
   process.exitCode=0;
 } else {
 const person=({userId,keyId,publicKey})=>({userId,accountKey:{keyId,algorithm:'x25519',publicKey:b64(publicKey)}});

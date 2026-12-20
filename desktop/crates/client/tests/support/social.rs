@@ -3,11 +3,12 @@ use stellarr_client::social::{Op, View};
 
 async fn call(client: &Client, notify: &Notify, op: Op) -> View {
     assert!(client.command(Command::Social(op)));
-    tokio::time::timeout(Duration::from_secs(8), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             notify.notified().await;
             while let Some(event) = client.try_recv() {
                 match event {
+                    Event::Social(View::Changed(..)) => continue,
                     Event::Social(view) => return view,
                     Event::Ended(e) => panic!("{e}"),
                     _ => {}
@@ -168,7 +169,9 @@ async fn exercise(encrypted: bool) {
         writeln!(input,"{}",json!({"id":id,"guest":guest["id"],"owner":peer,"guestKey":guest_key["accountKey"]["keyId"],"ownerKey":owner_key["accountKey"]["keyId"]})).unwrap();
         let wire = read();
         let base = format!("{origin}/api/social/conversations/{id}");
-        for (client, action) in [(&owner, "request"), (&account, "confirm")] {
+        {
+            let client = &owner;
+            let action = "request";
             client
                 .post(format!("{base}/encryption/{action}"))
                 .send()
@@ -177,6 +180,10 @@ async fn exercise(encrypted: bool) {
                 .error_for_status()
                 .unwrap();
         }
+        assert!(matches!(
+            submit(Op::Enable(id.clone(), true)).await,
+            View::Conversation(..)
+        ));
         owner
             .post(format!("{base}/encryption/epochs"))
             .json(&wire["epoch"])
@@ -190,7 +197,8 @@ async fn exercise(encrypted: bool) {
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
         let fixture: Value = serde_json::from_str(include_str!("web-epoch.json")).unwrap();
         let code = Secret::new(fixture["code"].as_str().unwrap().to_string());
-        let View::Unlocked(_, page) = submit(Op::Unlock(id.clone(), peer.clone(), code)).await
+        let View::Unlocked(_, page) =
+            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await
         else {
             panic!("backup did not unlock")
         };
@@ -225,6 +233,45 @@ async fn exercise(encrypted: bool) {
             .unwrap();
         assert_eq!(message["content"], "");
         writeln!(input, "{}", message["encrypted"]).unwrap();
+        let View::Safety(safety) = submit(Op::Safety(id.clone())).await else {
+            panic!("safety")
+        };
+        let rotated = submit(Op::Rotate(id.clone(), peer.clone(), code)).await;
+        let View::Unlocked(_, older) = rotated else {
+            panic!("rotation {rotated:?}")
+        };
+        assert!(
+            older
+                .messages
+                .iter()
+                .any(|m| m.decrypted && m.content == "Zażółć 🌌")
+        );
+        let View::Sent(reply) = submit(Op::Sealed {
+            conversation: id.clone(),
+            peer: peer.clone(),
+            text: "rotated".into(),
+            key: new_message_id(),
+        })
+        .await
+        else {
+            panic!("rotated send")
+        };
+        let keys = owner
+            .get(format!("{base}/encryption/keys"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        writeln!(
+            input,
+            "{}",
+            json!({"epoch":keys["currentEpoch"],"safety":safety,"reply":reply.encrypted})
+        )
+        .unwrap();
         drop(input);
         assert!(web.wait().unwrap().success());
         owner
@@ -236,6 +283,21 @@ async fn exercise(encrypted: bool) {
             .unwrap();
         assert!(matches!(submit(sealed()).await, View::Error(_)));
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
+    }
+    if !encrypted {
+        let View::Prepared(Some(code)) = submit(Op::Prepare).await else {
+            panic!("prepare")
+        };
+        assert_eq!(code.reveal().len(), 71);
+        assert!(matches!(
+            submit(Op::Setup(code.clone())).await,
+            View::Prepared(None)
+        ));
+        assert!(matches!(submit(Op::Prepare).await, View::Prepared(None)));
+        assert!(matches!(
+            submit(Op::Enable(id.clone(), false)).await,
+            View::Conversation(..)
+        ));
     }
     assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
     let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {

@@ -450,6 +450,23 @@ impl Chat<'_> {
             return Ok(());
         }
         match name {
+            "DirectEncryptionChanged" => {
+                if let Some(id) = data["conversationId"].as_str() {
+                    self.vault.protect(id);
+                    let encryption = serde_json::from_value::<crate::social::Encryption>(
+                        data["encryption"].clone(),
+                    )
+                    .ok()
+                    .filter(|e| e.state != "off");
+                    self.out
+                        .emit(Event::Social(crate::social::View::Changed(
+                            id.to_owned(),
+                            encryption,
+                        )))
+                        .await;
+                }
+                return Ok(());
+            }
             "DirectMessageCreated" => {
                 if let Ok(mut message) = serde_json::from_value::<crate::social::Message>(data) {
                     if message.encrypted.is_some() {
