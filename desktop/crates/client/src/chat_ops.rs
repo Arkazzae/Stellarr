@@ -1,5 +1,6 @@
 //! Channel-scoped message operations. Search and thread results stay outside
 //! the sequential transcript so they can't create gaps in history pagination.
+pub mod activities;
 pub mod admin;
 pub mod agenda;
 pub mod moderation;
@@ -24,6 +25,7 @@ pub enum Op {
     Servers(servers::Request),
     Moderate(moderation::Task),
     Admin(admin::Request),
+    Activity(activities::Request),
     Agenda(agenda::Request),
     Index {
         query: String,
@@ -66,6 +68,7 @@ pub enum ResultView {
     Servers(servers::View),
     Moderated(moderation::View),
     Admin(admin::Panel),
+    Activity(Box<activities::View>),
     Agenda(agenda::View),
     Rows(Vec<Message>, Option<Op>),
     Thread(String, Vec<Message>),
@@ -183,7 +186,12 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     }
 }
 
-pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<ResultView> {
+pub(crate) async fn run(
+    api: &Api,
+    cache: &mut Cache,
+    op: Op,
+    activity_updates: tokio::sync::mpsc::Sender<crate::Event>,
+) -> ResultWire<ResultView> {
     let scope = validate_scope(api, cache)?;
     let channel = &scope.channel_id;
     let base = format!("{}/api/channels/{channel}", api.origin);
@@ -217,6 +225,11 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
             return moderation::execute(api, &scope, task)
                 .await
                 .map(ResultView::Moderated);
+        }
+        Op::Activity(request) => {
+            return activities::execute(api, &scope, request, activity_updates)
+                .await
+                .map(|view| ResultView::Activity(Box::new(view)));
         }
         Op::Agenda(request) => {
             return agenda::execute(api, &scope, request)

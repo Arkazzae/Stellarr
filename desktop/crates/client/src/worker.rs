@@ -603,6 +603,7 @@ impl Chat<'_> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
         use crate::social::{self, View};
         let mut direct: Option<social::Transfer> = None;
+        let (activity, mut activity_events) = mpsc::channel(4);
         let mut transfer: Option<chat_ops::Transfer> = None;
         let (select, mut updates) = socket::start(self.api.clone(), self.channel().into());
         let mut rehydrate = !self.cache.is_empty();
@@ -647,6 +648,10 @@ impl Chat<'_> {
                         Update::Event(name,data)=>self.event(&name,data,joined).await?,
                         _ => {}
                     }
+                    continue;
+                }
+                Some(event) = activity_events.recv() => {
+                    self.out.emit(event).await;
                     continue;
                 }
                 command = commands.recv() => command,
@@ -816,7 +821,7 @@ impl Chat<'_> {
                                 }
                             }
                         } else {
-                            chat_ops::run(&self.api, &mut self.cache, op).await
+                            chat_ops::run(&self.api, &mut self.cache, op, activity.clone()).await
                         }
                     } else {
                         Err(ACCESS)
