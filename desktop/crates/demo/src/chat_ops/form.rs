@@ -1,13 +1,15 @@
 //! Editable controls shared by poll, profile, role and command forms.
 use super::*;
-const DURATIONS: [(&str, &str); 6] = [
-    ("1h", "1 godzina"),
-    ("4h", "4 godziny"),
-    ("8h", "8 godzin"),
-    ("1d", "1 dzień"),
-    ("3d", "3 dni"),
-    ("1w", "1 tydzień"),
-];
+fn durations() -> [(&'static str, &'static str); 6] {
+    [
+        ("1h", web!("channel.slowMode.3600")),
+        ("4h", tr!("4 godziny", "4 hours", "4 Stunden")),
+        ("8h", tr!("8 godzin", "8 hours", "8 Stunden")),
+        ("1d", web!("composer.poll.duration.1d")),
+        ("3d", web!("composer.poll.duration.3d")),
+        ("1w", tr!("1 tydzień", "1 week", "1 Woche")),
+    ]
+}
 
 #[derive(Default)]
 pub(super) struct Form {
@@ -23,30 +25,58 @@ impl Tools {
             self.form.fields = (0..3).map(|_| Draft::default()).collect();
             self.form.duration = 3;
         }
-        let mut choices = vec![("Pytanie".into(), Pick::Field(0))];
+        let mut choices = vec![(web!("composer.poll.question").into(), Pick::Field(0))];
         for i in 1..self.form.fields.len() {
-            choices.push((format!("Odpowiedź {i}"), Pick::Field(i)));
+            choices.push((
+                tr_fmt!("Odpowiedź {i}", "Answer {i}", "Antwort {i}"),
+                Pick::Field(i),
+            ));
         }
         if self.form.fields.len() < 11 {
-            choices.push(("+ Dodaj odpowiedź".into(), Pick::Add))
+            choices.push((
+                tr!("+ Dodaj odpowiedź", "+ Add answer", "+ Antwort hinzufügen").into(),
+                Pick::Add,
+            ))
         }
         if self.form.fields.len() > 3 {
-            choices.push(("Usuń ostatnią odpowiedź".into(), Pick::Remove))
+            choices.push((
+                tr!(
+                    "Usuń ostatnią odpowiedź",
+                    "Remove last answer",
+                    "Letzte Antwort entfernen"
+                )
+                .into(),
+                Pick::Remove,
+            ))
         }
         choices.push((
-            format!("Czas trwania    ·    {}", DURATIONS[self.form.duration].1),
+            tr_fmt!(
+                "Czas trwania    ·    {}",
+                "Duration    ·    {}",
+                "Dauer    ·    {}",
+                durations()[self.form.duration].1
+            ),
             Pick::Duration,
         ));
         choices.push((
-            format!(
+            tr_fmt!(
                 "Wiele odpowiedzi    ·    {}",
-                if self.form.multiple { "tak" } else { "nie" }
+                "Multiple answers    ·    {}",
+                "Mehrfachauswahl    ·    {}",
+                if self.form.multiple {
+                    tr!("tak", "yes", "ja")
+                } else {
+                    tr!("nie", "no", "nein")
+                }
             ),
             Pick::Multiple,
         ));
-        choices.push(("Opublikuj ankietę".into(), Pick::Create));
+        choices.push((
+            tr!("Opublikuj ankietę", "Post poll", "Umfrage veröffentlichen").into(),
+            Pick::Create,
+        ));
         let form = std::mem::take(&mut self.form);
-        self.show("Nowa ankieta", "", choices);
+        self.show(web!("composer.poll.title"), "", choices);
         self.form = form;
         self.selected = focus.min(self.choices.len() - 1);
     }
@@ -55,7 +85,12 @@ impl Tools {
         let question = values.next()?;
         let answers: Vec<_> = values.collect();
         if !(1..=300).contains(&question.encode_utf16().count()) {
-            self.error = "Pytanie musi zawierać 1–300 znaków.".into();
+            self.error = tr!(
+                "Pytanie musi zawierać 1–300 znaków.",
+                "Question must be 1–300 characters.",
+                "Frage muss 1–300 Zeichen haben."
+            )
+            .into();
             self.selected = 0;
             return None;
         }
@@ -63,7 +98,12 @@ impl Tools {
             .iter()
             .position(|v| !(1..=55).contains(&v.encode_utf16().count()))
         {
-            self.error = "Wpisz odpowiedź (1–55 znaków).".into();
+            self.error = tr!(
+                "Wpisz odpowiedź (1–55 znaków).",
+                "Enter an answer (1–55 characters).",
+                "Antwort eingeben (1–55 Zeichen)."
+            )
+            .into();
             self.selected = i + 1;
             return None;
         }
@@ -71,7 +111,7 @@ impl Tools {
             question,
             answers,
             multiple: self.form.multiple,
-            duration: DURATIONS[self.form.duration].0,
+            duration: durations()[self.form.duration].0,
             nonce: self.nonce.clone(),
         })
     }

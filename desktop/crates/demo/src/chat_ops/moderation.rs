@@ -46,97 +46,170 @@ impl Tools {
                     .collect();
                 self.show(
                     if choices.is_empty() {
-                        "Brak innych członków"
+                        tr!(
+                            "Brak innych członków",
+                            "No other members",
+                            "Keine weiteren Mitglieder"
+                        )
                     } else {
-                        "Członkowie"
+                        web!("srv.audit.kind.members")
                     },
                     "",
                     choices,
                 )
             }
             View::Friends(invite, server, people) => {
-                let mut choices = vec![task("Wróć do zaproszeń", Task::Invites)];
+                let mut choices = vec![task(
+                    tr!(
+                        "Wróć do zaproszeń",
+                        "Back to invites",
+                        "Zurück zu Einladungen"
+                    ),
+                    Task::Invites,
+                )];
                 if people.is_empty() {
-                    choices.push(("Brak znajomych".into(), Pick::Info))
+                    choices.push((
+                        tr!("Brak znajomych", "No friends", "Keine Freunde").into(),
+                        Pick::Info,
+                    ))
                 }
                 for (user, joined) in people {
                     let person = format!("@{} · {}", user.username, user.display_name);
                     if joined {
-                        choices.push((format!("Już na serwerze · {person}"), Pick::Info));
+                        choices.push((
+                            tr_fmt!(
+                                "Już na serwerze · {person}",
+                                "Already a member · {person}",
+                                "Schon Mitglied · {person}"
+                            ),
+                            Pick::Info,
+                        ));
                     } else {
                         choices.push(confirm(
-                            format!("Zaproś @{} na serwer {server}", user.username),
+                            tr_fmt!(
+                                "Zaproś @{} na serwer {server}",
+                                "Invite @{} to {server}",
+                                "@{} auf {server} einladen",
+                                user.username
+                            ),
                             Task::SendInvite(invite.clone(), user.id),
                         ));
                         choices.push((user.display_name, Pick::Info));
                     }
                 }
-                self.show("Zaproś znajomych", "", choices)
+                self.show(web!("common.inviteFriends"), "", choices)
             }
             View::Invites(invites) => {
                 let mut choices = vec![];
                 for item in invites {
                     let tag: String = item.id.chars().take(8).collect();
                     choices.push((
-                        format!(
+                        tr_fmt!(
                             "Kopiuj · {tag} · {} · użycia {}",
-                            item.created_by_name, item.uses
+                            "Copy · {tag} · {} · uses {}",
+                            "Kopieren · {tag} · {} · genutzt {}",
+                            item.created_by_name,
+                            item.uses
                         ),
                         Pick::Copy(item.url.clone()),
                     ));
                     choices.push(task(
-                        format!("Zaproś znajomych… · {tag}"),
+                        tr_fmt!(
+                            "Zaproś znajomych… · {tag}",
+                            "Invite friends… · {tag}",
+                            "Freunde einladen… · {tag}"
+                        ),
                         Task::InviteFriends(item.id.clone()),
                     ));
                     choices.push(confirm(
-                        format!(
+                        tr_fmt!(
                             "Unieważnij · {tag} · {} · użycia {}",
-                            item.created_by_name, item.uses
+                            "Revoke · {tag} · {} · uses {}",
+                            "Widerrufen · {tag} · {} · genutzt {}",
+                            item.created_by_name,
+                            item.uses
                         ),
                         Task::Revoke(item.id),
                     ));
                 }
                 self.show(
                     if choices.is_empty() {
-                        "Brak aktywnych zaproszeń"
+                        tr!(
+                            "Brak aktywnych zaproszeń",
+                            "No active invites",
+                            "Keine aktiven Einladungen"
+                        )
                     } else {
-                        "Zaproszenia"
+                        web!("srv.audit.kind.invites")
                     },
                     "",
                     choices,
                 )
             }
             View::Created(invite) => self.show(
-                "Utworzono zaproszenie",
+                tr!(
+                    "Utworzono zaproszenie",
+                    "Invite created",
+                    "Einladung erstellt"
+                ),
                 "",
-                vec![("Kopiuj link do zaproszenia".into(), Pick::Copy(invite.url))],
+                vec![(
+                    tr!(
+                        "Kopiuj link do zaproszenia",
+                        "Copy invite link",
+                        "Einladungslink kopieren"
+                    )
+                    .into(),
+                    Pick::Copy(invite.url),
+                )],
             ),
             View::Bans(bans) => {
                 let choices: Vec<_> = bans
                     .into_iter()
                     .map(|b| {
                         confirm(
-                            format!("Odblokuj {}   ·   {}", b.display_name, b.reason),
+                            tr_fmt!(
+                                "Odblokuj {}   ·   {}",
+                                "Unban {}   ·   {}",
+                                "{} entsperren   ·   {}",
+                                b.display_name,
+                                b.reason
+                            ),
                             Task::Unban(b.user_id),
                         )
                     })
                     .collect();
                 self.show(
                     if choices.is_empty() {
-                        "Brak blokad"
+                        tr!("Brak blokad", "No bans", "Keine Sperren")
                     } else {
-                        "Zablokowani członkowie"
+                        tr!(
+                            "Zablokowani członkowie",
+                            "Banned members",
+                            "Gesperrte Mitglieder"
+                        )
                     },
                     "",
                     choices,
                 )
             }
             View::Done => self.show(
-                "Zapisano zmiany",
+                tr!("Zapisano zmiany", "Changes saved", "Änderungen gespeichert"),
                 "",
-                vec![run("Wróć do ustawień", Op::Admin(Request::Menu))],
+                vec![run(
+                    tr!(
+                        "Wróć do ustawień",
+                        "Back to settings",
+                        "Zurück zu Einstellungen"
+                    ),
+                    Op::Admin(Request::Menu),
+                )],
             ),
-            View::ChannelDeleted => self.show("Usunięto kanał", "", vec![]),
+            View::ChannelDeleted => self.show(
+                tr!("Usunięto kanał", "Channel deleted", "Kanal gelöscht"),
+                "",
+                vec![],
+            ),
         }
     }
     pub(super) fn member(&mut self, t: Target) {
@@ -149,20 +222,36 @@ impl Tools {
                 .filter(|r| !r.is_owner && r.id != t.member.role_id)
             {
                 choices.push(confirm(
-                    format!("Zastąp role: {} → {}", user.display_name, role.name),
+                    tr_fmt!(
+                        "Zastąp role: {} → {}",
+                        "Replace roles: {} → {}",
+                        "Rollen ersetzen: {} → {}",
+                        user.display_name,
+                        role.name
+                    ),
                     Task::Assign(user.id.clone(), role.id.clone()),
                 ));
             }
         }
         if t.kick {
             choices.push(confirm(
-                format!("Usuń z serwera · {}", user.display_name),
+                tr_fmt!(
+                    "Usuń z serwera · {}",
+                    "Kick from server · {}",
+                    "Vom Server entfernen · {}",
+                    user.display_name
+                ),
                 Task::Kick(user.id.clone()),
             ))
         }
         if t.ban {
             choices.push(confirm(
-                format!("Zablokuj · {}", user.display_name),
+                tr_fmt!(
+                    "Zablokuj · {}",
+                    "Ban · {}",
+                    "Sperren · {}",
+                    user.display_name
+                ),
                 Task::Ban(user.id, String::new()),
             ))
         }
@@ -170,14 +259,22 @@ impl Tools {
     }
     pub(super) fn confirmation(&mut self, title: String, task: Task, width: u32) {
         if matches!(task, Task::SendInvite(..)) {
-            let mut rows = vec![("Anuluj".into(), Pick::Close)];
+            let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
             admin::bots::info(&mut rows, &title, width);
-            rows.push(("Wyślij zaproszenie".into(), Pick::Apply(task)));
-            self.show("Wysłać zaproszenie?", "", rows);
+            rows.push((web!("profile.inviteTitle").into(), Pick::Apply(task)));
+            self.show(
+                tr!("Wysłać zaproszenie?", "Send invite?", "Einladung senden?"),
+                "",
+                rows,
+            );
             return;
         }
         let hint = if matches!(task, Task::Ban(..)) {
-            "Powód blokady (opcjonalnie)"
+            tr!(
+                "Powód blokady (opcjonalnie)",
+                "Ban reason (optional)",
+                "Sperrgrund (optional)"
+            )
         } else {
             ""
         };
@@ -185,8 +282,8 @@ impl Tools {
             title,
             hint,
             vec![
-                ("Anuluj".into(), Pick::Close),
-                ("Potwierdź".into(), Pick::Apply(task)),
+                (web!("friends.cancel").into(), Pick::Close),
+                (web!("e2ee.card.confirm").into(), Pick::Apply(task)),
             ],
         );
         self.choices.pop();

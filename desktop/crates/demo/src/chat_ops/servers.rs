@@ -12,15 +12,26 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Servers(step))
 }
 pub(super) fn menu() -> Choice {
-    local("Serwery · znajdź lub utwórz", Step::Menu)
+    local(
+        tr!(
+            "Serwery · znajdź lub utwórz",
+            "Find or create servers",
+            "Server suchen oder erstellen"
+        ),
+        Step::Menu,
+    )
 }
 pub(super) fn show(t: &mut Tools, view: View) {
     match view {
         View::Public(servers) => {
             let title = if servers.is_empty() {
-                "Brak nowych serwerów"
+                tr!(
+                    "Brak nowych serwerów",
+                    "No new servers",
+                    "Keine neuen Server"
+                )
             } else {
-                "Publiczne serwery"
+                web!("shell.publicServers")
             };
             let mut rows: Vec<_> = servers
                 .into_iter()
@@ -30,11 +41,20 @@ pub(super) fn show(t: &mut Tools, view: View) {
             t.show(title, "", rows)
         }
         View::Joined(s) => t.show(
-            "Serwer na liście",
+            tr!(
+                "Serwer na liście",
+                "Server already listed",
+                "Server bereits gelistet"
+            ),
             "",
             vec![
                 (
-                    format!("{} · wybierz na pasku serwerów", s.name),
+                    tr_fmt!(
+                        "{} · wybierz na pasku serwerów",
+                        "{} · select in server bar",
+                        "{} · in Serverleiste wählen",
+                        s.name
+                    ),
                     Pick::Close,
                 ),
                 menu(),
@@ -46,12 +66,33 @@ pub(super) fn choose(t: &mut Tools, step: Step) {
     let (label, req) = match step {
         Step::Menu => {
             t.show(
-                "Serwery",
+                tr!("Serwery", "Servers", "Server"),
                 "",
                 vec![
-                    run("Odkryj publiczne serwery", Op::Servers(Request::Discover)),
-                    local("Dołącz z zaproszeniem", Step::Invite),
-                    local("Utwórz prywatny serwer", Step::Create),
+                    run(
+                        tr!(
+                            "Odkryj publiczne serwery",
+                            "Explore public servers",
+                            "Öffentliche Server finden"
+                        ),
+                        Op::Servers(Request::Discover),
+                    ),
+                    local(
+                        tr!(
+                            "Dołącz z zaproszeniem",
+                            "Join with an invite",
+                            "Mit Einladung beitreten"
+                        ),
+                        Step::Invite,
+                    ),
+                    local(
+                        tr!(
+                            "Utwórz prywatny serwer",
+                            "Create private server",
+                            "Privaten Server erstellen"
+                        ),
+                        Step::Create,
+                    ),
                 ],
             );
             return;
@@ -59,43 +100,71 @@ pub(super) fn choose(t: &mut Tools, step: Step) {
         Step::Invite | Step::Create => {
             let create = matches!(step, Step::Create);
             let (title, hint) = if create {
-                ("Prywatny serwer", "Nazwa serwera")
+                (
+                    tr!("Prywatny serwer", "Private server", "Privater Server"),
+                    web!("shell.searchServersPlaceholder"),
+                )
             } else {
-                ("Dołącz z zaproszeniem", "Kod zaproszenia")
+                (
+                    tr!(
+                        "Dołącz z zaproszeniem",
+                        "Join with an invite",
+                        "Mit Einladung beitreten"
+                    ),
+                    web!("stage.previewCode"),
+                )
             };
             t.show(
                 title,
                 hint,
-                vec![local("Dalej", Step::Check(create)), menu()],
+                vec![
+                    local(web!("shell.createServerNext"), Step::Check(create)),
+                    menu(),
+                ],
             );
             return;
         }
         Step::Check(create) => {
             let text = t.edit.body.trim();
             if text.is_empty() {
-                t.error = "Uzupełnij pole.".into();
+                t.error = tr!("Uzupełnij pole.", "Fill in the field.", "Feld ausfüllen.").into();
                 return;
             }
             if create {
                 (
-                    format!("Utworzyć prywatny serwer „{text}”?"),
+                    tr_fmt!(
+                        "Utworzyć prywatny serwer „{text}”?",
+                        "Create private server “{text}”?",
+                        "Privaten Server „{text}“ erstellen?"
+                    ),
                     Request::Create(text.into()),
                 )
             } else {
                 (
-                    format!("Dołączyć z kodem {text}?"),
+                    tr_fmt!(
+                        "Dołączyć z kodem {text}?",
+                        "Join with code {text}?",
+                        "Mit Code {text} beitreten?"
+                    ),
                     Request::Invite(text.into()),
                 )
             }
         }
-        Step::Join(id, name) => (format!("Dołączyć do „{name}”?"), Request::Join(id)),
+        Step::Join(id, name) => (
+            tr_fmt!(
+                "Dołączyć do „{name}”?",
+                "Join “{name}”?",
+                "„{name}“ beitreten?"
+            ),
+            Request::Join(id),
+        ),
     };
     t.show(
         label,
         "",
         vec![
-            local("Anuluj", Step::Menu),
-            run("Potwierdź", Op::Servers(req)),
+            local(web!("friends.cancel"), Step::Menu),
+            run(web!("e2ee.card.confirm"), Op::Servers(req)),
         ],
     )
 }

@@ -29,19 +29,34 @@ impl ChatScene {
             return;
         }
         self.tools.show(
-            "Wiadomość głosowa",
-            &format!(
+            web!("attachment.voiceMessageLabel"),
+            &tr_fmt!(
                 "Do #{} · do 10 min. Przed wysłaniem możesz odsłuchać nagranie.",
+                "To #{} · up to 10 min. Listen before sending.",
+                "An #{} · bis 10 Min. Vor dem Senden anhören.",
                 self.channel(self.active)
             ),
-            vec![("Włącz mikrofon i nagraj".into(), Pick::Memo(Step::Start))],
+            vec![(
+                tr!(
+                    "Włącz mikrofon i nagraj",
+                    "Enable mic and record",
+                    "Mikrofon an und aufnehmen"
+                )
+                .into(),
+                Pick::Memo(Step::Start),
+            )],
         );
         self.tools.memo.target = Some(self.active);
     }
     pub(super) fn memo_choose(&mut self, step: Step) -> Option<Op> {
         let v = self.voice.as_ref()?;
         if v.current.is_some() {
-            self.tools.error = "Zakończ rozmowę przed nagraniem lub odsłuchem.".into();
+            self.tools.error = tr!(
+                "Zakończ rozmowę przed nagraniem lub odsłuchem.",
+                "End the call before recording or listening.",
+                "Vor Aufnahme oder Wiedergabe auflegen."
+            )
+            .into();
             return None;
         }
         match step {
@@ -51,9 +66,21 @@ impl ChatScene {
                 match v.record() {
                     Ok(recording) => {
                         self.tools.show(
-                            "● Nagrywanie",
-                            "Mikrofon aktywny · Esc anuluje",
-                            vec![("Zatrzymaj i sprawdź".into(), Pick::Memo(Step::Stop))],
+                            tr!("● Nagrywanie", "● Recording", "● Aufnahme"),
+                            tr!(
+                                "Mikrofon aktywny · Esc anuluje",
+                                "Mic active · Esc cancels",
+                                "Mikrofon aktiv · Esc bricht ab"
+                            ),
+                            vec![(
+                                tr!(
+                                    "Zatrzymaj i sprawdź",
+                                    "Stop and review",
+                                    "Stoppen und prüfen"
+                                )
+                                .into(),
+                                Pick::Memo(Step::Stop),
+                            )],
                         );
                         self.tools.memo.target = Some(self.active);
                         self.tools.memo.recording = Some(recording);
@@ -75,29 +102,47 @@ impl ChatScene {
                     self.tools.nonce.clone(),
                 ));
             }
-            _ => self.tools.error = "Zmieniono kanał lub szkic.".into(),
+            _ => {
+                self.tools.error = tr!(
+                    "Zmieniono kanał lub szkic.",
+                    "Channel or draft changed.",
+                    "Kanal oder Entwurf geändert."
+                )
+                .into()
+            }
         }
         None
     }
     fn memo_review(&mut self) {
         let memo = std::mem::take(&mut self.tools.memo);
-        let mut choices = vec![("Odsłuchaj".into(), Pick::Memo(Step::Preview))];
+        let mut choices = vec![(
+            tr!("Odsłuchaj", "Listen", "Anhören").into(),
+            Pick::Memo(Step::Preview),
+        )];
         let hint = if let Some(i) = memo.target {
             if i != self.active {
                 return;
             }
             choices.push((
-                format!("Wyślij do #{}", self.channel(i)),
+                tr_fmt!(
+                    "Wyślij do #{}",
+                    "Send to #{}",
+                    "An #{} senden",
+                    self.channel(i)
+                ),
                 Pick::Memo(Step::Send),
             ));
-            format!(
+            tr_fmt!(
                 "{:.1} s · nagranie lokalne",
+                "{:.1} s · local recording",
+                "{:.1} s · lokale Aufnahme",
                 memo.clip.as_ref().unwrap().seconds()
             )
         } else {
-            "Wiadomość głosowa".into()
+            web!("attachment.voiceMessageLabel").into()
         };
-        self.tools.show("Odsłuch", &hint, choices);
+        self.tools
+            .show(tr!("Odsłuch", "Playback", "Wiedergabe"), &hint, choices);
         self.tools.memo = memo;
     }
     pub(super) fn memo_play(&mut self) {
@@ -110,9 +155,12 @@ impl ChatScene {
                 let mut memo = std::mem::take(&mut self.tools.memo);
                 memo.playback = Some(playback);
                 self.tools.show(
-                    "Odtwarzanie",
+                    web!("srv.sounds.playback"),
                     "",
-                    vec![("Zatrzymaj".into(), Pick::Memo(Step::Pause))],
+                    vec![(
+                        web!("settings.soundPreviewStop").into(),
+                        Pick::Memo(Step::Pause),
+                    )],
                 );
                 self.tools.memo = memo;
             }
@@ -139,7 +187,13 @@ impl ChatScene {
         }
         if let Some(recording) = &mut m.recording {
             let time = recording.elapsed();
-            self.tools.title = format!("● Nagrywanie  {:02}:{:02}", time / 60, time % 60);
+            self.tools.title = tr_fmt!(
+                "● Nagrywanie  {:02}:{:02}",
+                "● Recording  {:02}:{:02}",
+                "● Aufnahme  {:02}:{:02}",
+                time / 60,
+                time % 60
+            );
             if let Some(result) = recording.poll() {
                 m.recording = None;
                 match result {
@@ -147,7 +201,15 @@ impl ChatScene {
                         m.clip = Some(clip);
                         self.memo_review();
                     }
-                    Err(e) => self.tools.show("Nagranie przerwane", e, vec![]),
+                    Err(e) => self.tools.show(
+                        tr!(
+                            "Nagranie przerwane",
+                            "Recording interrupted",
+                            "Aufnahme unterbrochen"
+                        ),
+                        e,
+                        vec![],
+                    ),
                 }
                 return false;
             }
@@ -183,12 +245,23 @@ impl ChatScene {
             return false;
         }
         if self.voice.as_ref().is_none_or(|v| v.current.is_some()) {
-            self.notice("Zakończ rozmowę przed odsłuchem.");
+            self.notice(tr!(
+                "Zakończ rozmowę przed odsłuchem.",
+                "End the call before playback.",
+                "Vor Wiedergabe auflegen."
+            ));
             return true;
         }
         let op = Op::Listen(m.id.clone(), file.id.clone());
-        self.tools
-            .show("Pobieranie nagrania", "", vec![run("Odtwórz", op)]);
+        self.tools.show(
+            tr!(
+                "Pobieranie nagrania",
+                "Downloading recording",
+                "Aufnahme wird geladen"
+            ),
+            "",
+            vec![run(tr!("Odtwórz", "Play", "Abspielen"), op)],
+        );
         self.choose(0);
         true
     }

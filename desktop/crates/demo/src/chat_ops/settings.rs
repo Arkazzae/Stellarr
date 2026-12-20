@@ -3,13 +3,17 @@ use stellarr_client::chat_ops::{admin::Request, appearance::Change};
 impl ChatScene {
     pub(crate) fn setting_request(&mut self, index: usize) {
         let pick = match index {
-            0 => admin::request("Konto", Request::Account),
+            0 => admin::request(web!("settings.group.account"), Request::Account),
             1 => security::overview(),
             2 => admin::notices::personal(),
             4 => {
                 if let Some(v) = &mut self.voice {
                     if v.source().is_some() {
-                        self.notice("Najpierw zatrzymaj obraz.");
+                        self.notice(tr!(
+                            "Najpierw zatrzymaj obraz.",
+                            "Stop video first.",
+                            "Zuerst Video stoppen."
+                        ));
                         return;
                     }
                     self.shell.media_open = true;

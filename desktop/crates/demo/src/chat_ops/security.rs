@@ -1,13 +1,23 @@
 use super::*;
 use stellarr_client::chat_ops::security::{Op as Task, View};
 pub(super) fn overview() -> Choice {
-    run("Bezpieczeństwo i sesje", Op::Security(Task::Overview))
+    run(
+        tr!(
+            "Bezpieczeństwo i sesje",
+            "Security and sessions",
+            "Sicherheit und Sitzungen"
+        ),
+        Op::Security(Task::Overview),
+    )
 }
 pub(super) fn show(t: &mut Tools, view: View, w: u32) {
     if let Some(events) = view.activity {
         let mut rows = vec![overview()];
         if events.is_empty() {
-            rows.push(("Brak zdarzeń".into(), Pick::Info))
+            rows.push((
+                tr!("Brak zdarzeń", "No events", "Keine Ereignisse").into(),
+                Pick::Info,
+            ))
         }
         for event in events {
             admin::bots::info(
@@ -19,43 +29,94 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
                 w,
             );
         }
-        t.show("Historia zabezpieczeń", "", rows);
+        t.show(
+            tr!(
+                "Historia zabezpieczeń",
+                "Security history",
+                "Sicherheitsverlauf"
+            ),
+            "",
+            rows,
+        );
         return;
     }
     if let Some(message) = view.message {
         let mut rows = vec![overview()];
         admin::bots::info(&mut rows, message, w);
-        t.show("Bezpieczeństwo", "", rows);
+        t.show(tr!("Bezpieczeństwo", "Security", "Sicherheit"), "", rows);
         return;
     }
-    let mut choices = vec![run("Dodaj metodę MFA", Op::Security(Task::Enroll))];
+    let mut choices = vec![run(
+        tr!(
+            "Dodaj metodę MFA",
+            "Add MFA method",
+            "MFA-Methode hinzufügen"
+        ),
+        Op::Security(Task::Enroll),
+    )];
     let has_password = view.account.has_password;
-    choices.push(run("Historia zabezpieczeń", Op::Security(Task::Activity)));
+    choices.push(run(
+        tr!(
+            "Historia zabezpieczeń",
+            "Security history",
+            "Sicherheitsverlauf"
+        ),
+        Op::Security(Task::Activity),
+    ));
     if view.account.methods.iter().any(|m| !m.pending) {
-        choices.push(run("Ponownie potwierdź MFA", Op::Security(Task::Reverify)));
+        choices.push(run(
+            tr!(
+                "Ponownie potwierdź MFA",
+                "Verify MFA again",
+                "MFA erneut bestätigen"
+            ),
+            Op::Security(Task::Reverify),
+        ));
     }
     let open = |s: &str, form| (s.into(), Pick::Credential(Step::Open(form)));
     choices.push(open(
         if has_password {
-            "Zmień hasło…"
+            tr!("Zmień hasło…", "Change password…", "Passwort ändern…")
         } else {
-            "Ustaw pierwsze hasło…"
+            tr!(
+                "Ustaw pierwsze hasło…",
+                "Set your first password…",
+                "Erstes Passwort festlegen…"
+            )
         },
         Kind::Password(has_password),
     ));
-    choices.push(open("Zmień e-mail…", Kind::Email(has_password)));
-    choices.push(open("Potwierdź link z poczty…", Kind::Confirm));
+    choices.push(open(
+        tr!("Zmień e-mail…", "Change email…", "E-Mail ändern…"),
+        Kind::Email(has_password),
+    ));
+    choices.push(open(
+        tr!(
+            "Potwierdź link z poczty…",
+            "Confirm email link…",
+            "E-Mail-Link bestätigen…"
+        ),
+        Kind::Confirm,
+    ));
     for id in view.account.identities {
         let label = format!("{} · {}", id.name, id.created_at);
         choices.push(open(
-            &format!("Odłącz · {label}…"),
+            &tr_fmt!(
+                "Odłącz · {label}…",
+                "Disconnect · {label}…",
+                "Trennen · {label}…"
+            ),
             Kind::Unlink(id.id, label, has_password),
         ));
     }
     if !view.account.identity_providers.is_empty() {
         admin::bots::info(
             &mut choices,
-            "Łączenie kont i ponowne logowanie przez dostawcę wymagają sesji przeglądarki.",
+            tr!(
+                "Łączenie kont i ponowne logowanie przez dostawcę wymagają sesji przeglądarki.",
+                "Linking accounts and signing in again through a provider require a browser session.",
+                "Zum Verknüpfen und erneuten Anmelden über einen Anbieter ist eine Browsersitzung nötig."
+            ),
             w,
         );
         for p in view.account.identity_providers {
@@ -64,14 +125,24 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
     }
     let confirm = |label: String, task| (label, Pick::Security(task));
     if view.account.methods.iter().any(|m| !m.pending) {
-        choices.push(confirm("Zastąp kody zapasowe".into(), Task::Regenerate));
+        choices.push(confirm(
+            tr!(
+                "Zastąp kody zapasowe",
+                "Replace backup codes",
+                "Ersatzcodes erneuern"
+            )
+            .into(),
+            Task::Regenerate,
+        ));
     }
     for method in view.account.methods.iter().filter(|m| !m.pending) {
         choices.push(
             if matches!(method.kind.as_str(), "totp" | "email" | "passkey") {
                 confirm(
-                    format!(
+                    tr_fmt!(
                         "Usuń MFA · {} · {} · {}",
+                        "Remove MFA · {} · {} · {}",
+                        "MFA entfernen · {} · {} · {}",
                         method.kind,
                         method.id.get(..8).unwrap_or_default(),
                         method.name
@@ -88,7 +159,12 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
     }
     if view.sessions.iter().any(|s| !s.current) {
         choices.push(confirm(
-            "Wyloguj pozostałe sesje".into(),
+            tr!(
+                "Wyloguj pozostałe sesje",
+                "Sign out other sessions",
+                "Andere Sitzungen abmelden"
+            )
+            .into(),
             Task::RevokeOthers,
         ));
     }
@@ -100,20 +176,37 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
             .replace('T', " ");
         let label = format!("{} · {} · {}", s.device, s.ip_address, date);
         choices.push(if s.current {
-            run(format!("Teraz · {label}"), Op::Security(Task::Overview))
+            run(
+                tr_fmt!("Teraz · {label}", "Current · {label}", "Aktuell · {label}"),
+                Op::Security(Task::Overview),
+            )
         } else {
-            confirm(format!("Wyloguj · {label}"), Task::Revoke(s.id))
+            confirm(
+                tr_fmt!(
+                    "Wyloguj · {label}",
+                    "Sign out · {label}",
+                    "Abmelden · {label}"
+                ),
+                Task::Revoke(s.id),
+            )
         });
     }
     for trusted in view.account.trusted_devices {
         choices.push(confirm(
-            format!("Usuń zaufane urządzenie · {}", trusted.name),
+            tr_fmt!(
+                "Usuń zaufane urządzenie · {}",
+                "Remove trusted device · {}",
+                "Vertrauenswürdiges Gerät entfernen · {}",
+                trusted.name
+            ),
             Task::Untrust(trusted.id),
         ));
     }
     t.show(
-        format!(
+        tr_fmt!(
             "MFA   ·   kody zapasowe: {}",
+            "MFA   ·   backup codes: {}",
+            "MFA   ·   Ersatzcodes: {}",
             view.account.remaining_recovery_codes
         ),
         "",
@@ -139,49 +232,52 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
         Step::Open(kind) => {
             let (title, mut fields, button, warning) = match &kind {
                 Kind::Password(has) => {
-                    let mut fields = vec!["Nowe hasło", "Powtórz"];
+                    let mut fields = vec![web!("account.newPassword"), tr!("Powtórz", "Repeat", "Wiederholen")];
                     if *has {
-                        fields.insert(0, "Stare hasło")
+                        fields.insert(0, tr!("Stare hasło", "Old password", "Altes Passwort"))
                     }
                     (
-                        "Hasło",
+                        web!("account.password"),
                         fields,
                         if *has {
-                            "Zmień hasło"
+                            web!("account.changePassword")
                         } else {
-                            "Ustaw hasło"
+                            web!("account.setPassword")
                         },
                         if *has {
-                            "Pozostałe sesje wygasną.".to_owned()
+                            tr!("Pozostałe sesje wygasną.", "Other sessions will expire.", "Andere Sitzungen laufen ab.").to_owned()
                         } else {
-                            "Wymagane jest niedawne logowanie lub MFA.".to_owned()
+                            tr!("Wymagane jest niedawne logowanie lub MFA.", "Recent sign-in or MFA required.", "Kürzliche Anmeldung oder MFA nötig.").to_owned()
                         },
                     )
                 }
                 Kind::Email(has) => (
-                    "Nowy e-mail",
+                    tr!("Nowy e-mail", "New email", "Neue E-Mail"),
                     if *has {
-                        vec!["E-mail", "Powtórz", "Hasło"]
+                        vec![web!("auth.enroll.emailName"), tr!("Powtórz", "Repeat", "Wiederholen"), web!("account.password")]
                     } else {
-                        vec!["E-mail", "Powtórz"]
+                        vec![web!("auth.enroll.emailName"), tr!("Powtórz", "Repeat", "Wiederholen")]
                     },
-                    "Wyślij link",
-                    "Powtórz nowy adres. Pozostań zalogowany do potwierdzenia zmiany.".into(),
+                    web!("account.sendEmailLink"),
+                    tr!("Powtórz nowy adres. Pozostań zalogowany do potwierdzenia zmiany.", "Repeat the new address. Stay signed in until you confirm the change.", "Neue Adresse wiederholen. Bis zur Bestätigung angemeldet bleiben.").into(),
                 ),
                 Kind::Confirm => (
-                    "Zmiana adresu",
+                    tr!("Zmiana adresu", "Change email", "E-Mail ändern"),
                     vec!["Link"],
-                    "Potwierdź zmianę",
-                    "Wklej pełny link z własnej poczty. Nie wklejaj linku innej osoby.".into(),
+                    tr!("Potwierdź zmianę", "Confirm change", "Änderung bestätigen"),
+                    tr!("Wklej pełny link z własnej poczty. Nie wklejaj linku innej osoby.", "Paste the full link from your own email. Never use another person's link.", "Vollständigen Link aus deiner eigenen E-Mail einfügen. Keine fremden Links verwenden.").into(),
                 ),
                 Kind::Unlink(_, label, has) => (
-                    "Odłączenie",
-                    if *has { vec!["Hasło"] } else { vec![] },
-                    "Odłącz konto",
-                    format!("Usunąć powiązanie z {label}? Zachowaj inną metodę logowania."),
+                    tr!("Odłączenie", "Unlink account", "Verknüpfung aufheben"),
+                    if *has { vec![web!("account.password")] } else { vec![] },
+                    tr!("Odłącz konto", "Unlink account", "Konto trennen"),
+                    tr_fmt!("Usunąć powiązanie z {label}? Zachowaj inną metodę logowania.", "Unlink {label}? Keep another sign-in method.", "{label} trennen? Behalte eine andere Anmeldemethode."),
                 ),
             };
-            let mut rows = vec![("Anuluj".into(), Pick::Run(Op::Security(Task::Overview)))];
+            let mut rows = vec![(
+                web!("friends.cancel").into(),
+                Pick::Run(Op::Security(Task::Overview)),
+            )];
             let count = fields.len();
             for (i, label) in fields.drain(..).enumerate() {
                 rows.push((label.into(), Pick::Field(i)))
@@ -203,7 +299,12 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
                 .collect::<Vec<_>>()
                 .into_iter();
             if values.as_slice().iter().any(|s| s.reveal().is_empty()) {
-                t.error = "Uzupełnij wszystkie pola ponownie.".into();
+                t.error = tr!(
+                    "Uzupełnij wszystkie pola ponownie.",
+                    "Fill in all fields again.",
+                    "Alle Felder erneut ausfüllen."
+                )
+                .into();
                 return None;
             }
             let task = match kind {
@@ -211,7 +312,12 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
                     let old = if has { Some(values.next()?) } else { None };
                     let new = values.next()?;
                     if new != values.next()? {
-                        t.error = "Hasła różnią się. Wpisz je ponownie.".into();
+                        t.error = tr!(
+                            "Hasła różnią się. Wpisz je ponownie.",
+                            "Passwords differ. Enter them again.",
+                            "Passwörter stimmen nicht überein. Erneut eingeben."
+                        )
+                        .into();
                         return None;
                     }
                     match old {
@@ -222,7 +328,12 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
                 Kind::Email(_) => {
                     let address = values.next()?;
                     if address != values.next()? || !address.reveal().contains('@') {
-                        t.error = "Sprawdź adresy i wpisz dane ponownie.".into();
+                        t.error = tr!(
+                            "Sprawdź adresy i wpisz dane ponownie.",
+                            "Check the addresses and enter the details again.",
+                            "Adressen prüfen und Daten erneut eingeben."
+                        )
+                        .into();
                         return None;
                     }
                     Task::Email(address, values.next())
@@ -230,7 +341,11 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
                 Kind::Confirm => Task::ConfirmEmail(values.next()?),
                 Kind::Unlink(id, _, _) => Task::Unlink(id, values.next()),
             };
-            t.show("Bezpieczeństwo", "", vec![overview()]);
+            t.show(
+                tr!("Bezpieczeństwo", "Security", "Sicherheit"),
+                "",
+                vec![overview()],
+            );
             Some(task)
         }
     }

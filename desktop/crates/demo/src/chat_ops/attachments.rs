@@ -12,11 +12,26 @@ impl ChatScene {
             return false;
         }
         if t.upload_target.is_some_and(|target| target != self.active) {
-            t.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+            t.error = tr!(
+                "Zmieniono kanał. Wybierz pliki ponownie.",
+                "Channel changed. Choose files again.",
+                "Kanal gewechselt. Dateien neu wählen."
+            )
+            .into();
         } else if t.files.iter().any(|p| p == path) {
-            t.error = "Ten plik jest już na liście.".into();
+            t.error = tr!(
+                "Ten plik jest już na liście.",
+                "File already added.",
+                "Datei bereits hinzugefügt."
+            )
+            .into();
         } else if t.files.len() == MAX_ATTACHMENTS {
-            t.error = "Maksymalnie 10 plików. Pominięto kolejny plik.".into();
+            t.error = tr!(
+                "Maksymalnie 10 plików. Pominięto kolejny plik.",
+                "Limit of 10 files. Extra file skipped.",
+                "Höchstens 10 Dateien. Weitere Datei übersprungen."
+            )
+            .into();
         } else {
             t.files.push(path.to_path_buf());
             self.file_list();
@@ -30,30 +45,56 @@ impl ChatScene {
         let mut choices = vec![];
         if !files.is_empty() {
             choices.push((
-                format!("Wyślij do #{}", self.channel(self.active)),
+                tr_fmt!(
+                    "Wyślij do #{}",
+                    "Send to #{}",
+                    "An #{} senden",
+                    self.channel(self.active)
+                ),
                 Pick::Upload,
             ));
         }
         if files.len() < MAX_ATTACHMENTS {
-            choices.push(("+ Dodaj pliki".into(), Pick::Browse));
+            choices.push((
+                tr!("+ Dodaj pliki", "+ Add files", "+ Dateien hinzufügen").into(),
+                Pick::Browse,
+            ));
         }
         for (i, path) in files.iter().enumerate() {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            choices.push((format!("Usuń    ·    {name}"), Pick::RemoveFile(i)));
+            choices.push((
+                tr_fmt!(
+                    "Usuń    ·    {name}",
+                    "Remove    ·    {name}",
+                    "Entfernen    ·    {name}"
+                ),
+                Pick::RemoveFile(i),
+            ));
         }
         if !files.is_empty() {
             choices.push((
-                format!("Zaplanuj do #{}…", self.channel(self.active)),
+                tr_fmt!(
+                    "Zaplanuj do #{}…",
+                    "Schedule for #{}…",
+                    "Für #{} planen…",
+                    self.channel(self.active)
+                ),
                 Pick::Agenda(Box::new(agenda::Step::Files(self.active))),
             ));
         }
         self.tools.show(
-            format!(
+            tr_fmt!(
                 "Załączniki {}/{} · do 64 MiB każdy",
+                "Attachments {}/{} · up to 64 MiB each",
+                "Anhänge {}/{} · je bis 64 MiB",
                 files.len(),
                 MAX_ATTACHMENTS
             ),
-            "Opcjonalny opis",
+            tr!(
+                "Opcjonalny opis",
+                "Optional caption",
+                "Optionale Beschreibung"
+            ),
             choices,
         );
         self.tools.edit = caption;

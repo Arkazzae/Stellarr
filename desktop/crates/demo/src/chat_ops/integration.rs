@@ -40,7 +40,10 @@ impl ChatScene {
             self.tools.show(
                 format!("{tag} · {}", meta.name),
                 "",
-                vec![run("Odśwież", Op::Integration(meta.id.clone()))],
+                vec![run(
+                    tr!("Odśwież", "Refresh", "Aktualisieren"),
+                    Op::Integration(meta.id.clone()),
+                )],
             );
             self.choose(0);
             return true;
@@ -68,7 +71,12 @@ impl ChatScene {
             .filter_map(Row::wire)
             .any(|m| m.id == *id && m.author.id == card.id && m.integration == Some(card.kind))
         {
-            self.tools.error = "Wiadomość jest już niedostępna.".into();
+            self.tools.error = tr!(
+                "Wiadomość jest już niedostępna.",
+                "Message no longer available.",
+                "Nachricht nicht mehr verfügbar."
+            )
+            .into();
             return;
         }
         let mut rows = Vec::new();
@@ -77,20 +85,48 @@ impl ChatScene {
         info(
             &mut rows,
             match card.kind {
-                Integration::Bot => "Bot odpowiada na polecenia. Ich treść trafia do operatora.",
-                Integration::Webhook => "Wiadomości publikuje zewnętrzna usługa.",
+                Integration::Bot => tr!(
+                    "Bot odpowiada na polecenia. Ich treść trafia do operatora.",
+                    "The bot replies to commands. Its operator receives their content.",
+                    "Der Bot beantwortet Befehle. Der Betreiber erhält ihren Inhalt."
+                ),
+                Integration::Webhook => tr!(
+                    "Wiadomości publikuje zewnętrzna usługa.",
+                    "An external service posts these messages.",
+                    "Ein externer Dienst sendet die Nachrichten."
+                ),
             },
             w,
         );
         if !card.active {
-            info(&mut rows, "Integracja nieaktywna", w);
+            info(
+                &mut rows,
+                tr!(
+                    "Integracja nieaktywna",
+                    "Integration inactive",
+                    "Integration inaktiv"
+                ),
+                w,
+            );
         }
         if card.kind == Integration::Bot {
             if let Some(slug) = card.slug {
-                info(&mut rows, &format!("Katalog · {slug}"), w);
+                info(
+                    &mut rows,
+                    &tr_fmt!(
+                        "Katalog · {slug}",
+                        "Directory · {slug}",
+                        "Verzeichnis · {slug}"
+                    ),
+                    w,
+                );
             }
             if let Some(op) = card.operator {
-                info(&mut rows, &format!("Operator · {}", op.name), w);
+                info(
+                    &mut rows,
+                    &tr_fmt!("Operator · {}", "Operator · {}", "Betreiber · {}", op.name),
+                    w,
+                );
                 if let Some(url) = stellarr_client::chat_ops::safe_link(&op.url) {
                     rows.push((url.clone(), Pick::IntegrationLink(url)));
                 } else {

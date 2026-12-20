@@ -166,9 +166,13 @@ impl ChatScene {
         let items = emoji.iter().map(|e| react(&m, e)).collect();
         self.tools.show(
             if emoji.is_empty() {
-                "Brak emoji serwera"
+                tr!(
+                    "Brak emoji serwera",
+                    "No server emoji",
+                    "Keine Server-Emoji"
+                )
             } else {
-                "Emoji serwera"
+                web!("emoji.server")
             },
             "",
             items,
