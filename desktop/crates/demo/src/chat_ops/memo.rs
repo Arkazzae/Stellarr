@@ -21,8 +21,8 @@ impl ChatScene {
         self.live.is_some()
             && self.voice.as_ref().is_some_and(|v| v.current.is_none())
             && !self.no_text()
-            && self.room().mode.is_none()
-            && self.room().draft.body.is_empty()
+            && (self.panel.reply_target().is_some()
+                || self.room().mode.is_none() && self.room().draft.body.is_empty())
     }
     pub(crate) fn open_recorder(&mut self) {
         if !self.recorder_available() {
@@ -124,12 +124,16 @@ impl ChatScene {
                 return;
             }
             choices.push((
-                tr_fmt!(
-                    "Wyślij do #{}",
-                    "Send to #{}",
-                    "An #{} senden",
-                    self.channel(i)
-                ),
+                if self.tools.thread.is_some() {
+                    tr!("Wyślij w wątku", "Send in thread", "Im Thread senden").into()
+                } else {
+                    tr_fmt!(
+                        "Wyślij do #{}",
+                        "Send to #{}",
+                        "An #{} senden",
+                        self.channel(i)
+                    )
+                },
                 Pick::Memo(Step::Send),
             ));
             tr_fmt!(
@@ -265,4 +269,46 @@ impl ChatScene {
         self.choose(0);
         true
     }
+}
+
+#[test]
+fn thread_recording_review_keeps_target_without_recording_audio() {
+    let mut scene = ChatScene::connected(680, 700, "Room".into(), "Me".into(), vec!["one".into()]);
+    scene.voice = Some(stellarr_client::voice::fixture());
+    scene.rooms[0].draft.insert("channel draft");
+    scene.open_thread(0, "root".into(), true);
+    let Some(Action::Lookup(0, token, _)) = scene.take_action() else {
+        panic!()
+    };
+    scene.lookup_result(
+        0,
+        token,
+        ResultView::Thread(
+            "root".into(),
+            vec![Wire {
+                id: "root".into(),
+                content: "topic".into(),
+                ..Default::default()
+            }],
+        ),
+    );
+    scene.thread_menu();
+    let index = scene
+        .tools
+        .choices
+        .iter()
+        .position(|(_, p)| matches!(p, Pick::ThreadVoice))
+        .unwrap();
+    scene.choose(index);
+    scene.tools.memo.clip = Some(stellarr_client::voice::memo::synthetic_voice_message());
+    scene.memo_review();
+    scene.choose(1);
+    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = scene.take_action() else {
+        panic!()
+    };
+    assert_eq!(root, "root");
+    assert!(matches!(*op, Op::Voice(..)));
+    scene.chat_result(0, ResultView::Done);
+    assert_eq!(scene.room().draft.body, "channel draft");
+    assert!(scene.panel.reading());
 }

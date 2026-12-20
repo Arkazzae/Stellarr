@@ -12,6 +12,7 @@ enum Target {
 }
 #[derive(Default)]
 pub(super) struct Picker {
+    thread: Option<(usize, String)>,
     pub(super) query: Draft,
     pub(super) due: Option<u64>,
     pub(super) items: Vec<Item>,
@@ -106,7 +107,13 @@ impl ChatScene {
         } else {
             let bottom = g.field.y + 5;
             let h = (bottom - 6).clamp(0, 520);
-            Rect::new((g.end() - 509).max(0), bottom - h, 468, h as u32)
+            let end = if self.panel.reading() {
+                let r = self.panel_rect();
+                r.x + r.width as i32 - 6
+            } else {
+                g.end() - 41
+            };
+            Rect::new((end - 468).max(0), bottom - h, 468, h as u32)
         };
         let side = if small || self.shell.coarse { 44 } else { 38 };
         let footer = if side == 44 { 44 } else { 34 };
@@ -159,6 +166,7 @@ impl ChatScene {
         self.focus = Focus::default();
         self.gifs.close();
         self.gifs.picker = Some(Picker {
+            thread: self.panel.reply_target(),
             due: Some(0),
             ..Default::default()
         });
@@ -323,6 +331,12 @@ impl ChatScene {
                 let Some(item) = p.items.get(i) else {
                     return true;
                 };
+                if p.thread != self.panel.reply_target()
+                    || p.thread.as_ref().is_some_and(|(i, _)| *i != self.active)
+                    || (self.panel.reading() && p.thread.is_none())
+                {
+                    return true;
+                }
                 let page = item.page.clone();
                 if b.provider.as_ref().unwrap().id(&page) != Some(&item.id) {
                     return true;
@@ -336,6 +350,11 @@ impl ChatScene {
                 b.sending = Some(self.active);
                 l.pending[self.active] = Some(page.clone());
                 l.notice.clear();
+                if let Some((i, id)) = &p.thread {
+                    self.threads.sending_gif(*i, id.clone());
+                    self.action = Some(Action::Reply(*i, id.clone(), page));
+                    return true;
+                }
                 self.action = Some(match &self.rooms[self.active].mode {
                     Some(Mode::Reply(id, _)) => Action::Reply(self.active, id.clone(), page),
                     _ => Action::Send(self.active, page),
@@ -647,4 +666,55 @@ fn click_targets_page_and_motion_lifecycle() {
             Some(Action::Send(0, "https://orbit.example/g/star-1".into()))
         );
     }
+}
+
+#[test]
+fn thread_gif_is_a_reply_and_preserves_both_drafts() {
+    use stellarr_client::{chat_ops::ResultView, gifs::Update};
+    let mut c = ChatScene::connected(1440, 800, "Room".into(), "Me".into(), vec!["one".into()]);
+    let (provider, page) = stellarr_client::gifs::fixture();
+    c.gifs.provider = Some(provider);
+    c.gifs.enabled = true;
+    c.rooms[0].draft.insert("channel");
+    c.open_thread(0, "root".into(), false);
+    let Some(Action::Lookup(0, token, _)) = c.take_action() else {
+        panic!()
+    };
+    c.lookup_result(
+        0,
+        token,
+        ResultView::Thread(
+            "root".into(),
+            vec![stellarr_client::Message {
+                id: "root".into(),
+                content: "topic".into(),
+                ..Default::default()
+            }],
+        ),
+    );
+    c.event(Event::Text("private".into()), 0);
+    c.open_gifs();
+    c.tick_gifs(0);
+    c.gif_update(Update::Results(c.gifs.serial, Some(page)));
+    let grid = c.gif_grid();
+    let tile = grid.tile(1, c.gifs.picker.as_ref().unwrap());
+    for e in [
+        Event::Move(tile.x + 10, tile.y + 10),
+        Event::Down,
+        Event::Up,
+    ] {
+        c.event(e, 0);
+    }
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Reply(
+            0,
+            "root".into(),
+            "https://orbit.example/g/star-1".into()
+        ))
+    );
+    c.finish_send(0, None);
+    assert_eq!(c.thread_caption(), "private");
+    assert_eq!(c.room().draft.body, "channel");
+    assert!(!c.gifs.open())
 }

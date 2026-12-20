@@ -35,17 +35,24 @@ pub(super) struct Reader {
 }
 
 impl ChannelPanel {
+    pub(crate) fn reply_target(&self) -> Option<(usize, String)> {
+        self.reader
+            .as_ref()
+            .filter(|r| !r.rows.is_empty())
+            .map(|r| r.target.clone())
+    }
     pub(super) fn docked(&self, w: u32) -> bool {
         self.open && w >= 1280 && self.reader.as_ref().is_none_or(|t| !t.expanded)
     }
 }
 impl Card {
     fn summary(root: stellarr_client::Quote, count: u32) -> Self {
-        let replies = if count == 1 {
-            tr!("1 odpowiedź", "1 reply", "1 Antwort").into()
-        } else {
-            tr_fmt!("{count} odpowiedzi", "{count} replies", "{count} Antworten")
-        };
+        let replies = language::counted(
+            count,
+            ["odpowiedź", "odpowiedzi", "odpowiedzi"],
+            ["reply", "replies"],
+            ["Antwort", "Antworten"],
+        );
         Self {
             id: root.id,
             author: format!("{} · {replies}", root.author_name),
@@ -96,6 +103,9 @@ impl Threads {
         }
     }
 
+    pub(crate) fn sending_gif(&mut self, i: usize, id: String) {
+        self.pending.insert(i, id);
+    }
     pub(crate) fn has_drafts(&self) -> bool {
         self.drafts.values().any(|d| !d.body.is_empty())
     }
@@ -396,17 +406,59 @@ impl ChatScene {
             r.timeline = Timeline::new(&heights, b.height)
         }
     }
+    pub(crate) fn thread_caption(&self) -> &str {
+        self.panel
+            .reader
+            .as_ref()
+            .and_then(|r| self.threads.drafts.get(&r.target))
+            .map_or("", |d| d.body.as_str())
+    }
+    pub(crate) fn thread_code(&mut self, language: usize) {
+        let Some(target) = self.panel.reply_target() else {
+            return;
+        };
+        let d = self.threads.drafts.entry(target).or_default();
+        let selection = d.selection();
+        let range = if selection.is_empty() {
+            0..d.body.len()
+        } else {
+            selection
+        };
+        let block = code::fenced(code::LANGUAGES[language], &d.body[range.clone()]);
+        if d.body.len() - range.len() + block.len() > 32768 {
+            return;
+        }
+        d.anchor = Some(range.start);
+        d.caret = range.end;
+        d.insert(&block);
+        if range.is_empty() {
+            d.caret = block.find('\n').unwrap() + 1;
+        }
+    }
+    pub(crate) fn confirm_thread_post(&mut self, key: (usize, String), sent: Option<&str>) {
+        if sent.is_some_and(|text| {
+            self.threads
+                .drafts
+                .get(&key)
+                .is_some_and(|d| d.body.trim() == text)
+        }) {
+            self.threads.drafts.remove(&key);
+        }
+        self.invalidate_threads(Some(key.0), None)
+    }
     pub(crate) fn finish_thread(&mut self, i: usize, content: &str, error: Option<&str>) -> bool {
         let Some(id) = self.threads.pending.remove(&i) else {
             return false;
         };
         let key = (i, id);
+        let gif = self.gifs.finish(i, error.is_some());
         if error.is_none() {
-            if self
-                .threads
-                .drafts
-                .get(&key)
-                .is_some_and(|d| d.body.trim() == content)
+            if !gif
+                && self
+                    .threads
+                    .drafts
+                    .get(&key)
+                    .is_some_and(|d| d.body == content)
             {
                 self.threads.drafts.remove(&key);
             }
@@ -439,7 +491,7 @@ impl ChatScene {
         }
         r.error = None;
         let content = d.body.trim().to_owned();
-        *pending = Some(content.clone());
+        *pending = Some(d.body.clone());
         self.threads.pending.insert(self.active, r.target.1.clone());
         self.action = Some(Action::Reply(self.active, r.target.1.clone(), content))
     }

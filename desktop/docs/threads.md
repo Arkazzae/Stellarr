@@ -10,13 +10,20 @@ Ikona wątku przy nazwie kanału pobiera listę także dla nieaktywnego kanału.
 - Klient pobiera cały wątek osobno, również poza oknem historii. Otwarcie czytnika wstrzymuje automatyczne potwierdzanie odczytu kanału. Odpowiedzi HTTP są przypisane do kanału i konkretnego otwarcia. Zdarzenie usunięcia zamyka wątek, jeśli zniknął jego początek. Po powrocie połączenia klient odświeża otwarte widoki.
 - Szkice są przechowywane w pamięci, oddzielnie dla kanału i początku wątku. Gdy wątek nie ma jeszcze odpowiedzi albo zniknął, lista pozwala wrócić do **Niewysłanej odpowiedzi**. W razie błędu pobierania można skopiować tekst albo dwukrotnie potwierdzić usunięcie szkicu. Po utracie dostępu do kanału jego szkice są usuwane.
 
+## Pliki i pozostałe narzędzia
+
+Wybierz **+** w edytorze wątku. Możesz dołączyć do dziesięciu plików, utworzyć ankietę, zaplanować wiadomość lub wstawić blok kodu. GIF wymaga włączonego dostawcy. Nagranie głosowe jest dostępne poza rozmową głosową. Kod ma postać zwykłego bloku Markdown. Shift+Enter wstawia nową linię. Menu plików pozwala zaplanować wysyłkę wraz z załącznikami.
+
+Potwierdzenie plików i formularz terminu pobierają kopię szkicu. Jeśli treść zmienisz tylko w formularzu, oryginał pozostanie w edytorze. Wybór GIF-a, nagrania lub ankiety zachowuje szkic. Wysyłka i ręczne ponowienie zapamiętują identyfikator początku wątku. Usunięcie go nie powinno spowodować wysłania odpowiedzi jako niezależnej wiadomości. W razie braku potwierdzenia najpierw sprawdź, czy wpis pojawił się w rozmowie.
+
 ## Próby lokalne
 
 Uruchom z katalogu desktop na jednorazowych danych. Test z lokalnym serwerem wymaga zbudowania stellarr-api. Test podglądu zapisuje obrazy PPM we wskazanym katalogu. Zestaw fixtures używa syntetycznego nagrania.
 
 ```sh
 cargo test --locked -p stellarr-client --lib thread_
-cargo test --locked -p stellarr-demo --lib channel_panel
+cargo test --locked -p stellarr-demo --lib thread
+cargo test --locked -p stellarr-client --test wire
 STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --locked -p stellarr-client --features fixtures --test real_api -- --ignored --exact real_api
 THREAD_OUT="$(mktemp -d)"
 export THREAD_OUT

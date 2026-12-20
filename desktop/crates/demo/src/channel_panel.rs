@@ -124,6 +124,7 @@ enum Hit {
     Expand,
     Discard,
     Format,
+    Extras,
     Emoji,
     Style(Key),
     Send,
@@ -302,6 +303,8 @@ impl ChatScene {
     pub(super) fn close_channel_panel(&mut self) {
         if self.panel.reader.is_some() {
             self.threads.keep_drafts();
+            self.close_thread_tools();
+            self.gifs.close();
             self.emoji = Default::default();
             self.preedit.clear()
         }
@@ -418,7 +421,13 @@ impl ChatScene {
                     self.action = Some(p.request(self.active, Some(op)))
                 }
             }
-            Hit::Discard | Hit::Expand | Hit::Send | Hit::Format | Hit::Emoji | Hit::Style(_) => {
+            Hit::Extras
+            | Hit::Discard
+            | Hit::Expand
+            | Hit::Send
+            | Hit::Format
+            | Hit::Emoji
+            | Hit::Style(_) => {
                 unreachable!()
             }
             Hit::Detail(i) => {

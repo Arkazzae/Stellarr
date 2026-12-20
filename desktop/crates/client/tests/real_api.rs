@@ -499,6 +499,70 @@ async fn real_api() {
     image::RgbImage::new(8, 8).save(&path).unwrap();
     let second_file = server.dir.join("second_file.png");
     image::RgbImage::new(16, 16).save(&second_file).unwrap();
+    // The form already has a root and a file when the author removes the
+    // root. Even a delayed upload command must never become a channel post.
+    let deleted: Value = post("temporary thread")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let deleted_id = deleted["id"].as_str().unwrap();
+    let delayed = Op::ThreadPost(
+        deleted_id.into(),
+        Box::new(Op::Upload(
+            vec![path.clone()],
+            "do not detach".into(),
+            new_message_id(),
+        )),
+    );
+    writer
+        .delete(format!("{origin}/api/messages/{deleted_id}"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.wait(|event,_|matches!(event,Event::ThreadChanged(id,Some(removed)) if id==channel && removed==deleted_id)).await;
+    assert!(
+        reader
+            .client
+            .command(Command::Chat(channel.into(), delayed))
+    );
+    reader
+        .wait(|event, _| match event {
+            Event::Chat(_, ResultView::Posting) => false,
+            Event::Chat(id, result) => {
+                assert_eq!(id, channel);
+                assert!(matches!(
+                    result,
+                    ResultView::Error(_) | ResultView::UploadPending(..)
+                ));
+                true
+            }
+            _ => false,
+        })
+        .await;
+    let history: Value = writer
+        .get(&url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        history["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["content"] != "do not detach")
+    );
     {
         use stellarr_client::chat_ops::agenda::{Request, View, utc_after};
         for request in [

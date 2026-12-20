@@ -79,6 +79,9 @@ enum Pick {
     ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
     FormatTray,
+    ThreadVoice,
+    ThreadGif,
+    ThreadCode(Option<usize>),
     MessageAction(String, fn(usize) -> Control),
     IntegrationLink(String),
     SignOut,
@@ -151,6 +154,8 @@ pub(super) struct Tools {
     permissions: Vec<String>,
     files: Vec<PathBuf>,
     upload_target: Option<usize>,
+    thread: Option<(usize, String)>,
+    submitted: Option<String>,
     form: form::Form,
     title: String,
     hint: String,
@@ -173,8 +178,16 @@ impl Tools {
     }
     fn show(&mut self, title: impl Into<String>, hint: &str, mut choices: Vec<Choice>) {
         choices.push((web!("e2ee.safety.close").into(), Pick::Close));
+        let thread = self.thread.take();
+        let title = title.into();
+        let title = if thread.is_some() {
+            format!("{} · {title}", web!("room.thread"))
+        } else {
+            title
+        };
         *self = Self {
-            title: title.into(),
+            thread,
+            title,
             hint: hint.into(),
             choices,
             nonce: new_message_id(),
@@ -414,6 +427,49 @@ impl ChatScene {
         );
         self.choose(0);
     }
+    // Keep an explicit destination through each dialog transition, including
+    // file selection, recorder review and scheduling. RetryUpload already owns
+    // an immutable scope, root, uploaded IDs, caption and nonce.
+    pub(crate) fn close_thread_tools(&mut self) {
+        if self.tools.thread.is_some() {
+            self.tools = Tools::default()
+        }
+    }
+    pub(crate) fn thread_menu(&mut self) {
+        let Some(key) = self.panel.reply_target() else {
+            return;
+        };
+        let mut choices = vec![
+            (
+                tr!("Wybierz pliki", "Choose files", "Dateien wählen").into(),
+                Pick::Browse,
+            ),
+            (
+                tr!("Utwórz ankietę", "Create poll", "Umfrage erstellen").into(),
+                Pick::Poll,
+            ),
+            (
+                tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen").into(),
+                Pick::Agenda(Box::new(agenda::Step::Message(None))),
+            ),
+            (
+                tr!("Blok kodu", "Code block", "Codeblock").into(),
+                Pick::ThreadCode(None),
+            ),
+        ];
+        if self.gif_offered() {
+            choices.push(("GIF".into(), Pick::ThreadGif))
+        }
+        if self.recorder_available() {
+            choices.push((
+                web!("attachment.voiceMessageLabel").into(),
+                Pick::ThreadVoice,
+            ))
+        }
+        self.tools.thread = Some(key);
+        self.tools
+            .show(format!("#{}", self.channel(self.active)), "", choices)
+    }
     pub(super) fn open_attach(&mut self) {
         let compact = (self.compact_composer(&self.geometry) && self.room().language().is_none())
             .then(|| {
@@ -585,6 +641,19 @@ impl ChatScene {
             return;
         }
         self.tools.busy = false;
+        if let Some(key) = self.tools.thread.clone()
+            && matches!(
+                result,
+                ResultView::Done
+                    | ResultView::Agenda(stellarr_client::chat_ops::agenda::View::Changed(..))
+            )
+        {
+            let sent = self.tools.submitted.take();
+            self.confirm_thread_post(key, sent.as_deref());
+            self.tools = Tools::default();
+            self.notice("");
+            return;
+        }
         match result {
             ResultView::Suggested(..) | ResultView::Posting | ResultView::Theme(_) => {
                 unreachable!()
@@ -652,6 +721,7 @@ impl ChatScene {
             }
             ResultView::Admin(panel) => self.admin_result(panel),
             ResultView::UploadPending(post, error) => {
+                let submitted = self.tools.submitted.take();
                 // The server may have committed the original caption. Until
                 // acknowledged, only allow replay of that exact submission.
                 self.tools.show(
@@ -670,6 +740,7 @@ impl ChatScene {
                         Op::RetryUpload(post),
                     )],
                 );
+                self.tools.submitted = submitted;
                 self.tools.error = language::worker_message(error).into();
             }
             ResultView::Board(view) => self.board_view(*view),
@@ -772,9 +843,52 @@ impl ChatScene {
         let Some((_, pick)) = self.tools.choices.get(i).cloned() else {
             return;
         };
+        if let Some(target) = &self.tools.thread
+            && (self.panel.reply_target().as_ref() != Some(target) || self.active != target.0)
+            && !matches!(pick, Pick::Close)
+        {
+            self.tools.error = tr!(
+                "Wątek niedostępny.",
+                "Thread unavailable.",
+                "Thread nicht verfügbar."
+            )
+            .into();
+            return;
+        }
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::ThreadCode(Some(n)) => {
+                self.tools = Tools::default();
+                self.thread_code(n);
+                return;
+            }
+            Pick::ThreadCode(None) => {
+                let choices = code::LANGUAGES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let label = if name.is_empty() {
+                            tr!("Bez języka", "Plain text", "Klartext")
+                        } else {
+                            name
+                        };
+                        (label.into(), Pick::ThreadCode(Some(i)))
+                    })
+                    .collect();
+                self.tools
+                    .show(tr!("Język kodu", "Language", "Sprache"), "", choices);
+                return;
+            }
+            Pick::ThreadGif => {
+                self.tools = Tools::default();
+                self.open_gifs();
+                return;
+            }
+            Pick::ThreadVoice => {
+                self.open_recorder();
+                return;
+            }
             Pick::ShowGif(url) => {
                 self.tools = Tools::default();
                 self.show_giphy_once(url);
@@ -859,6 +973,9 @@ impl ChatScene {
                     && self.live.is_some()
                 {
                     self.tools = Tools::default();
+                    if self.panel.open {
+                        self.close_channel_panel()
+                    }
                     self.focus.focused = Some(Control::Channel(index));
                     self.activate_live();
                 }
@@ -876,7 +993,15 @@ impl ChatScene {
                     .into();
                     return;
                 }
+                let new_thread_schedule =
+                    self.tools.thread.is_some() && matches!(*step, agenda::Step::Message(None));
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
+                    if new_thread_schedule {
+                        let text = self.thread_caption().to_owned();
+                        if let Some(d) = self.tools.form.fields.first_mut() {
+                            d.insert(&text)
+                        }
+                    }
                     return;
                 };
                 op
@@ -1142,14 +1267,27 @@ impl ChatScene {
             }
             _ => None,
         };
-        self.tools.transferring = matches!(
-            op,
-            Op::Voice(..)
-                | Op::Listen(..)
-                | Op::Upload(..)
-                | Op::Download(..)
-                | Op::Agenda(stellarr_client::chat_ops::agenda::Request::Upload(..))
-        );
+        let op = if let Some((_, root)) = &self.tools.thread {
+            match &op {
+                Op::Upload(_, text, _)
+                | Op::Agenda(Request::Upload(_, text, _) | Request::Save(None, text, _)) => {
+                    self.tools.submitted = Some(text.clone())
+                }
+                Op::Voice(..) | Op::Poll { .. } | Op::RetryUpload(..) => {}
+                _ => {
+                    self.tools = Tools::default();
+                    return;
+                }
+            }
+            if matches!(op, Op::RetryUpload(..)) {
+                op
+            } else {
+                Op::ThreadPost(root.clone(), Box::new(op))
+            }
+        } else {
+            op
+        };
+        self.tools.transferring = op.transferring();
         self.tools.busy = true;
         self.tools.error.clear();
         self.action = Some(Action::Chat(self.active, op));

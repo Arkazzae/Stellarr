@@ -15,7 +15,7 @@ pub(super) fn field(r: Rect) -> Rect {
     Rect::new(
         r.x + 58,
         r.y + r.height as i32 - 64,
-        r.width.saturating_sub(166),
+        r.width.saturating_sub(208),
         44,
     )
 }
@@ -78,8 +78,10 @@ impl ChatScene {
                 Some(Hit::Send)
             } else if x >= end - 102 {
                 Some(Hit::Emoji)
-            } else if x < r.x + 56 {
+            } else if x >= end - 144 {
                 Some(Hit::Format)
+            } else if x < r.x + 56 {
+                Some(Hit::Extras)
             } else {
                 None
             }
@@ -130,6 +132,10 @@ impl ChatScene {
                             self.close_channel_panel();
                         }
                         Some(Hit::Discard) => current.confirming = true,
+                        Some(Hit::Extras) => {
+                            current.format = false;
+                            self.thread_menu()
+                        }
                         Some(Hit::Format) => current.format = !current.format,
                         Some(Hit::Emoji) => {
                             current.format = false;
@@ -307,10 +313,11 @@ impl ChatScene {
                 13,
                 FIELD,
             );
+            icon(s, "plus", x + 26, f.y + 12, 20, BODY);
             icon(
                 s,
                 "textFormat",
-                x + 26,
+                end - 132,
                 f.y + 12,
                 20,
                 if t.format { LILAC } else { BODY },
@@ -326,7 +333,11 @@ impl ChatScene {
                     f
                 },
                 draft,
-                tr!("Napisz w wątku", "Reply in thread", "Im Thread antworten"),
+                if f.width < 150 {
+                    tr!("Odpowiedz", "Reply", "Antwort")
+                } else {
+                    tr!("Napisz w wątku", "Reply in thread", "Im Thread antworten")
+                },
                 self.panel.focused,
                 None,
             );

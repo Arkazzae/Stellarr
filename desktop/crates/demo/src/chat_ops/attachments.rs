@@ -4,6 +4,22 @@ use stellarr_client::chat_ops::MAX_ATTACHMENTS;
 
 impl ChatScene {
     pub(super) fn add_file(&mut self, path: &Path) -> bool {
+        if self.panel.reading()
+            && (!self.tools.is_open()
+                || self.tools.thread.is_some()
+                    && self
+                        .tools
+                        .choices
+                        .iter()
+                        .any(|(_, p)| matches!(p, Pick::Poll)))
+        {
+            let Some(target) = self.panel.reply_target() else {
+                return true;
+            };
+            let caption = self.thread_caption().to_owned();
+            self.tools.thread = Some(target);
+            self.tools.edit.insert(&caption);
+        }
         let t = &mut self.tools;
         if t.is_open()
             && t.upload_target.is_none()
@@ -45,12 +61,16 @@ impl ChatScene {
         let mut choices = vec![];
         if !files.is_empty() {
             choices.push((
-                tr_fmt!(
-                    "Wyślij do #{}",
-                    "Send to #{}",
-                    "An #{} senden",
-                    self.channel(self.active)
-                ),
+                if self.tools.thread.is_some() {
+                    tr!("Wyślij w wątku", "Send in thread", "Im Thread senden").into()
+                } else {
+                    tr_fmt!(
+                        "Wyślij do #{}",
+                        "Send to #{}",
+                        "An #{} senden",
+                        self.channel(self.active)
+                    )
+                },
                 Pick::Upload,
             ));
         }
@@ -73,12 +93,21 @@ impl ChatScene {
         }
         if !files.is_empty() {
             choices.push((
-                tr_fmt!(
-                    "Zaplanuj do #{}…",
-                    "Schedule for #{}…",
-                    "Für #{} planen…",
-                    self.channel(self.active)
-                ),
+                if self.tools.thread.is_some() {
+                    tr!(
+                        "Zaplanuj w wątku…",
+                        "Schedule in thread…",
+                        "Im Thread planen…"
+                    )
+                    .into()
+                } else {
+                    tr_fmt!(
+                        "Zaplanuj do #{}…",
+                        "Schedule for #{}…",
+                        "Für #{} planen…",
+                        self.channel(self.active)
+                    )
+                },
                 Pick::Agenda(Box::new(agenda::Step::Files(self.active))),
             ));
         }

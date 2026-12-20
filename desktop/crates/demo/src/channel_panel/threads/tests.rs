@@ -273,7 +273,7 @@ fn picker_and_formatting_route_only_to_the_reader() {
         let f = field(r);
         c.event(Event::Text("text".into()), 0);
         c.event(Event::Key(Key::SelectAll), 0);
-        click(&mut c, r.x + 35, f.y + 20);
+        click(&mut c, r.x + r.width as i32 - 122, f.y + 20);
         click(&mut c, r.x + 35, f.y - 26);
         assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**");
         c.event(Event::Key(Key::End), 0);
@@ -339,4 +339,128 @@ fn reading_obscures_channel_even_at_bottom() {
         c.close_channel_panel();
         assert_eq!(c.read_channel(), Some(0));
     }
+}
+
+fn select(c: &mut ChatScene, n: usize) {
+    for _ in 0..n {
+        c.event(Event::Key(Key::Down), 0);
+    }
+    c.event(Event::Key(Key::Enter), 0);
+}
+
+#[test]
+fn thread_files_schedule_code_and_cancel_keep_their_destination() {
+    use stellarr_client::chat_ops::agenda::Request;
+    let mut c = scene(320, 700);
+    c.rooms[0].draft.insert("channel");
+    load(&mut c, true, 3);
+    c.event(Event::Text("sample".into()), 0);
+    click(&mut c, 36, 655);
+    select(&mut c, 0);
+    assert_eq!(c.take_action(), Some(Action::Browse));
+    for name in ["one.png", "two.png"] {
+        c.event(Event::Drop(name.into()), 0);
+    }
+    select(&mut c, 0);
+    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
+        panic!()
+    };
+    assert_eq!(root, "0");
+    assert!(matches!(*op,Op::Upload(files,content,_) if files.len()==2&&content=="sample"));
+    c.chat_result(0, ResultView::Error("offline"));
+    assert_eq!(c.thread_caption(), "sample");
+    c.event(Event::Key(Key::Escape), 0);
+    click(&mut c, 36, 655);
+    select(&mut c, 2);
+    select(&mut c, 2);
+    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
+        panic!()
+    };
+    assert_eq!(root, "0");
+    assert!(matches!(*op,Op::Agenda(Request::Save(None,body,_)) if body=="sample"));
+    c.chat_result(0, ResultView::Error("offline"));
+    c.event(Event::Key(Key::Escape), 0);
+    click(&mut c, 36, 655);
+    select(&mut c, 3);
+    select(&mut c, 1);
+    assert_eq!(c.thread_caption(), code::fenced("rust", "sample"));
+    c.event(Event::Drop("file.png".into()), 0);
+    c.invalidate_threads(Some(0), Some("0"));
+    assert!(!c.tools.is_open() && !c.panel.open);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.take_action().is_none());
+    assert_eq!(c.room().draft.body, "channel");
+}
+
+#[test]
+fn poll_form_and_scheduled_upload_keep_root() {
+    use stellarr_client::chat_ops::agenda::Request;
+    let mut c = scene(680, 700);
+    load(&mut c, true, 3);
+    c.event(Event::Text("caption".into()), 0);
+    c.thread_menu();
+    select(&mut c, 1);
+    for value in ["Question", "A", "B"] {
+        c.event(Event::Text(value.into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+    }
+    select(&mut c, 3);
+    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
+        panic!()
+    };
+    assert_eq!(root, "0");
+    assert!(matches!(*op, Op::Poll { .. }));
+    c.chat_result(0, ResultView::Done);
+    assert_eq!(c.thread_caption(), "caption");
+    c.event(Event::Drop("file.png".into()), 0);
+    select(&mut c, 3);
+    select(&mut c, 3);
+    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
+        panic!()
+    };
+    assert_eq!(root, "0");
+    assert!(
+        matches!(*op,Op::Agenda(Request::Upload(files,body,_)) if files.len()==1 && body=="caption")
+    );
+}
+
+#[test]
+fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
+    let mut scene = scene(1440, 900);
+    let point = |s: &ChatScene, target| {
+        let (_, rect) = s
+            .controls()
+            .into_iter()
+            .find(|(c, _)| *c == target)
+            .unwrap();
+        (rect.x + 10, rect.y + 10)
+    };
+    let (x, y) = point(&scene, ThreadList(0));
+    click(&mut scene, x, y);
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Lookup(0, _, Some(Op::Threads)))
+    ));
+    scene
+        .threads
+        .rows
+        .push(Card::summary(rows(2)[1].reply_to.clone().unwrap(), 1));
+    let (x, y) = point(&scene, ThreadRow(0, 0));
+    click(&mut scene, x, y);
+    let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = scene.take_action() else {
+        panic!()
+    };
+    scene.lookup_result(0, token, ResultView::Thread(id, rows(2)));
+    assert!(scene.panel.reader.as_ref().unwrap().expanded);
+    scene.event(Event::Text("secret".into()), 0);
+    scene.event(Event::Drop("file.png".into()), 0);
+    scene.active = 1;
+    select(&mut scene, 0);
+    assert!(scene.take_action().is_none());
+    scene.active = 0;
+    scene.shell.order = vec![1];
+    scene.retain_threads();
+    assert!(!scene.has_drafts() && !scene.tools.is_open() && !scene.panel.open);
+    scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));
+    assert!(scene.panel.reader.is_none());
 }
