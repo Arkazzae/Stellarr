@@ -57,7 +57,11 @@ impl ChatScene {
             r.x + 10,
             r.y + 5,
             r.x + r.width as i32 - 5,
-            if lang.is_empty() { "Kod  ▾" } else { lang },
+            if lang.is_empty() {
+                tr!("Kod  ▾", "Code  ▾", "Code  ▾")
+            } else {
+                lang
+            },
             14,
             LILAC,
         );
@@ -72,7 +76,11 @@ impl ChatScene {
             r.x + r.width as i32 + 10,
             r.y + 6,
             right,
-            &format!("{key} + Enter · Wyślij"),
+            &tr_fmt!(
+                "{key} + Enter · Wyślij",
+                "{key} + Enter · Send",
+                "{key} + Enter · Senden"
+            ),
             13,
             DIM,
         );

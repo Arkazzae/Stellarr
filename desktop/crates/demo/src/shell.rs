@@ -409,7 +409,7 @@ impl ChatScene {
             .get(i)
             .map(|p| p.1.as_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("Tekstowe")
+            .unwrap_or(web!("shell.textChannels"))
     }
     pub(super) fn server_clip(&self) -> Rect {
         let mut r = self.geometry.servers;

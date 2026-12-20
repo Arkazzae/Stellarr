@@ -395,11 +395,15 @@ impl Canvas<'_> {
                 self.x + 10,
                 self.y + 5,
                 copy.x - 8,
-                if lang.is_empty() { "Kod" } else { lang },
+                if lang.is_empty() {
+                    web!("composer.command.code.label")
+                } else {
+                    lang
+                },
                 14,
                 BODY,
             );
-            draw(s, copy.x + 5, self.y + 5, "Kopiuj", 14, LILAC);
+            draw(s, copy.x + 5, self.y + 5, web!("common.copy"), 14, LILAC);
         }
         self.y += 30;
         let max = self.column.saturating_sub(20);

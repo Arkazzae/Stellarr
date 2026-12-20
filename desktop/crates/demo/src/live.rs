@@ -436,7 +436,12 @@ impl ChatScene {
                 l.notice.clear();
                 let content = room.content();
                 if room.language().is_some() && content.encode_utf16().count() > 100_000 {
-                    l.notice = "Kod przekracza limit 100 000 znaków.".into();
+                    l.notice = tr!(
+                        "Kod przekracza limit 100 000 znaków.",
+                        "Code exceeds 100,000 characters.",
+                        "Code überschreitet 100.000 Zeichen."
+                    )
+                    .into();
                     return;
                 }
                 l.pending[self.active] = Some(content.clone());

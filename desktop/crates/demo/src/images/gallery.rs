@@ -57,7 +57,7 @@ impl Gallery {
             line.push((Play, if self.next.is_some() { "Ⅱ" } else { "▶" }.into(), 32))
         }
         if matches!(self.picture, Some((_, Some(_)))) {
-            line.push((Save, "Zapisz".into(), 60))
+            line.push((Save, web!("settings.save").into(), 60))
         }
         let width = line.iter().map(|(_, _, d)| d + 4).sum::<u32>();
         let mut x = (w - width as i32 + 4) / 2;
@@ -91,7 +91,7 @@ impl Gallery {
         self.picture = None;
         self.zoom = 0;
         self.pan = (0, 0);
-        self.note = "Wczytywanie…";
+        self.note = web!("common.loading");
         Action::Photo(Photo {
             source: self.source().into(),
             save: None,
@@ -108,7 +108,7 @@ impl ChatScene {
                 && picture.frames.len() > 1
             {
                 picture.frames.truncate(1);
-                g.note = "Ograniczony ruch";
+                g.note = tr!("Ograniczony ruch", "Reduced motion", "Weniger Bewegung");
             }
         }
     }
@@ -160,7 +160,11 @@ impl ChatScene {
         self.images.gallery = Some(Gallery {
             items: vec![(String::new(), name)],
             note: if picture.poster_only {
-                "Tylko pierwsza klatka"
+                tr!(
+                    "Tylko pierwsza klatka",
+                    "First frame only",
+                    "Nur erstes Bild"
+                )
             } else {
                 "E2EE"
             },
@@ -183,22 +187,36 @@ impl ChatScene {
             {
                 g.note = if self.images.reduce && picture.frames.len() > 1 {
                     picture.frames.truncate(1);
-                    "Ograniczony ruch"
+                    tr!("Ograniczony ruch", "Reduced motion", "Weniger Bewegung")
                 } else if picture.poster_only {
-                    "Tylko pierwsza klatka"
+                    tr!(
+                        "Tylko pierwsza klatka",
+                        "First frame only",
+                        "Nur erstes Bild"
+                    )
                 } else {
                     ""
                 };
                 g.picture = Some((picture, Some(hash)))
             }
             PhotoResult::Loaded(..) => return,
-            PhotoResult::Saved if g.saving => g.note = "Zapisano w Downloads",
+            PhotoResult::Saved if g.saving => {
+                g.note = tr!(
+                    "Zapisano w Downloads",
+                    "Saved to Downloads",
+                    "In Downloads gespeichert"
+                )
+            }
             PhotoResult::Saved => return,
             PhotoResult::Failed => {
                 g.note = if g.saving {
-                    "Błąd zapisu"
+                    tr!("Błąd zapisu", "Save failed", "Speichern fehlgeschlagen")
                 } else {
-                    "Obraz niedostępny"
+                    tr!(
+                        "Obraz niedostępny",
+                        "Image unavailable",
+                        "Bild nicht verfügbar"
+                    )
                 }
             }
         }
@@ -403,7 +421,7 @@ impl ChatScene {
                         save: Some((g.items[g.index].1.clone(), *hash)),
                     }));
                     g.saving = true;
-                    g.note = "Zapisywanie…";
+                    g.note = web!("common.saving");
                 }
             }
             _ => {}

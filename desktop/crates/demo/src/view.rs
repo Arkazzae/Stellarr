@@ -207,7 +207,7 @@ impl ChatScene {
                 let style = self.appearance.style;
                 let baseline = msg.paint_body(s, x, y + msg.head() as i32 + 2, g.column(), style);
                 if msg.edited {
-                    draw(s, x, baseline, "(edytowano)", 12, DIM)
+                    draw(s, x, baseline, web!("message.edited"), 12, DIM)
                 }
                 self.draw_extra(
                     s,
@@ -290,12 +290,18 @@ impl ChatScene {
             icon(s, "brand", (x - 32) / 2, 19, 32, INK);
         }
         s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
-        let (server, me, status) = self
-            .live
-            .as_ref()
-            .map_or(("Klub Nocny", PEOPLE[4].0, "Demo · Esc: wróć"), |l| {
-                (l.server.as_str(), l.me.as_str(), l.status.as_str())
-            });
+        let (server, me, status) = self.live.as_ref().map_or(
+            (
+                "Klub Nocny",
+                PEOPLE[4].0,
+                tr!(
+                    "Demo · Esc: wróć",
+                    "Demo · Esc to return",
+                    "Demo · Esc zurück"
+                ),
+            ),
+            |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
+        );
         label(
             s,
             x + 10,
@@ -334,7 +340,7 @@ impl ChatScene {
                 },
                 Some(self.live.is_none() || status.contains("Połączono")),
             );
-            status
+            language::connection(status)
         };
         let limit = end - if self.live.is_some() { 50 } else { 12 };
         label(s, x + 50, h - 56, limit, me, 13, INK);
@@ -409,7 +415,7 @@ impl ChatScene {
                             r.x + 8,
                             r.y + 30,
                             end - 16,
-                            "Ta sekcja jest jeszcze pusta.",
+                            web!("section.empty"),
                             12,
                             DIM,
                         );
@@ -417,7 +423,7 @@ impl ChatScene {
                     let (title, folded) = if let Group(i) = c {
                         (self.group(i), self.shell.collapsed.contains(&i))
                     } else {
-                        ("Głosowe", self.shell.voice_folded)
+                        (web!("shell.voiceChannels"), self.shell.voice_folded)
                     };
                     icon(
                         s,
@@ -640,7 +646,7 @@ impl ChatScene {
         s.clear(ROOM);
         let left = v.x + if compact { 48 } else { 20 };
         let name = if self.no_text() {
-            "Serwer"
+            web!("srv.audit.kind.server")
         } else {
             self.channel(self.active)
         };
@@ -681,7 +687,11 @@ impl ChatScene {
                 Query,
                 g.query,
                 &self.shell.query,
-                "Szukaj w historii kanału",
+                tr!(
+                    "Szukaj w historii kanału",
+                    "Search channel history",
+                    "Kanal durchsuchen"
+                ),
             );
             if self.shell.found.is_none() && !self.shell.query.body.is_empty() {
                 icon(s, "warning", end - 125, 62, 18, RED)
@@ -704,9 +714,31 @@ impl ChatScene {
             let y = g.field.y - 42;
             s.rounded(Rect::new(g.field.x, y, g.field.width, 36), 10, PANEL);
             let (text, right) = match mode {
-                Mode::Edit(..) => ("Edytujesz wiadomość".into(), end - 62),
-                Mode::Reply(_, text) => (format!("Odpowiadasz · {text}"), end - 62),
-                Mode::Delete(_, text) => (format!("Usunąć wiadomość? {text}"), end - 128),
+                Mode::Edit(..) => (
+                    tr!(
+                        "Edytujesz wiadomość",
+                        "Editing message",
+                        "Nachricht bearbeiten"
+                    )
+                    .into(),
+                    end - 62,
+                ),
+                Mode::Reply(_, text) => (
+                    tr_fmt!(
+                        "Odpowiadasz · {text}",
+                        "Replying · {text}",
+                        "Antwort · {text}"
+                    ),
+                    end - 62,
+                ),
+                Mode::Delete(_, text) => (
+                    tr_fmt!(
+                        "Usunąć wiadomość? {text}",
+                        "Delete message? {text}",
+                        "Nachricht löschen? {text}"
+                    ),
+                    end - 128,
+                ),
             };
             label(s, g.field.x + 12, y + 9, right, &text, 13, BODY)
         }
@@ -718,9 +750,9 @@ impl ChatScene {
             && (!l.notice.is_empty() || pending || compact && l.status != "Połączono")
         {
             let text = if pending {
-                "Wysyłanie…"
+                tr!("Wysyłanie…", "Sending…", "Sende…")
             } else if l.notice.is_empty() {
-                &l.status
+                language::connection(&l.status)
             } else {
                 &l.notice
             };
@@ -740,8 +772,26 @@ impl ChatScene {
             let y = self.welcome_y();
             let center = v.x + v.width as i32 / 2;
             for (dy, label, size, c) in [
-                (0, "Brak kanałów tekstowych", 18, INK),
-                (31, "Nie masz tu dostępu do czatu.", 14, BODY),
+                (
+                    0,
+                    tr!(
+                        "Brak kanałów tekstowych",
+                        "No text channels",
+                        "Keine Textkanäle"
+                    ),
+                    18,
+                    INK,
+                ),
+                (
+                    31,
+                    tr!(
+                        "Nie masz tu dostępu do czatu.",
+                        "You cannot chat here.",
+                        "Du hast hier keinen Chat-Zugriff."
+                    ),
+                    14,
+                    BODY,
+                ),
             ] {
                 draw(
                     s,
@@ -762,9 +812,13 @@ impl ChatScene {
                 g.text,
                 &self.room().draft,
                 &if self.room().language().is_some() {
-                    "Wpisz kod".to_owned()
+                    tr!("Wpisz kod", "Enter code", "Code eingeben").to_owned()
                 } else {
-                    format!("Napisz na #{name}")
+                    tr_fmt!(
+                        "Napisz na #{name}",
+                        "Message #{name}",
+                        "Nachricht an #{name}"
+                    )
                 },
             );
             let can_send = !pending
@@ -786,7 +840,11 @@ impl ChatScene {
         for &(c, r) in &list {
             match c {
                 Welcome(settings) => {
-                    let label = if settings { "Serwer" } else { "Znajomi" };
+                    let label = if settings {
+                        web!("srv.audit.kind.server")
+                    } else {
+                        web!("friends.title")
+                    };
                     s.rounded(r, 10, if settings { FIELD } else { BRAND });
                     if self.focus.hovered == Some(c) || self.focus.focused == Some(c) {
                         s.border(r, 10, 2, LILAC);
@@ -877,7 +935,14 @@ impl ChatScene {
                 Search => self.button(s, c, r, "search"),
                 Older => {
                     s.rounded(r, 6, OVER);
-                    draw(s, r.x + 10, r.y + 7, "Starsze", 13, BODY)
+                    draw(
+                        s,
+                        r.x + 10,
+                        r.y + 7,
+                        tr!("Starsze", "Older", "Ältere"),
+                        13,
+                        BODY,
+                    )
                 }
                 Roster if g.roster.width == 0 => self.button(s, c, r, "users"),
                 Prev => self.button(s, c, r, "arrowUp"),
@@ -885,7 +950,7 @@ impl ChatScene {
                 Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),
                 Confirm => {
                     s.rounded(r, 6, rgb(142, 47, 51));
-                    draw(s, r.x + 16, r.y + 6, "Usuń", 13, WHITE)
+                    draw(s, r.x + 16, r.y + 6, web!("common.remove"), 13, WHITE)
                 }
                 Send => self.button(
                     s,
@@ -929,13 +994,13 @@ impl ChatScene {
         let Some(v) = &self.voice else { return };
         let Some(i) = v.current else { return };
         let status = if !v.connected {
-            "Łączenie…"
+            tr!("Łączenie…", "Connecting…", "Verbinde…")
         } else if v.deaf {
-            "Dźwięk wyłączony"
+            tr!("Dźwięk wyłączony", "Deafened", "Ton aus")
         } else if v.muted {
-            "Mikrofon wyłączony"
+            web!("shell.micOff")
         } else {
-            "Mikrofon włączony"
+            tr!("Mikrofon włączony", "Mic on", "Mikrofon an")
         };
         let color = if v.muted { BODY } else { MINT };
         s.fill(r, PANEL);
@@ -948,15 +1013,28 @@ impl ChatScene {
             color,
         );
         let (name, accent) = match v.source() {
-            Some(stellarr_client::voice::Source::Camera) => ("Kamera", RED),
-            Some(stellarr_client::voice::Source::Screen) if v.camera() && v.sharing_audio() => {
-                ("Kamera + ekran + audio", RED)
+            Some(stellarr_client::voice::Source::Camera) => {
+                (web!("voiceBar.cameraDrawerTitle"), RED)
             }
-            Some(stellarr_client::voice::Source::Screen) if v.camera() => ("Kamera + ekran", RED),
-            Some(stellarr_client::voice::Source::Screen) if v.sharing_audio() => {
-                ("Ekran + audio", RED)
+            Some(stellarr_client::voice::Source::Screen) if v.camera() && v.sharing_audio() => (
+                tr!(
+                    "Kamera + ekran + audio",
+                    "Camera + screen + audio",
+                    "Kamera + Bildschirm + Ton"
+                ),
+                RED,
+            ),
+            Some(stellarr_client::voice::Source::Screen) if v.camera() => (
+                tr!("Kamera + ekran", "Camera + screen", "Kamera + Bildschirm"),
+                RED,
+            ),
+            Some(stellarr_client::voice::Source::Screen) if v.sharing_audio() => (
+                tr!("Ekran + audio", "Screen + audio", "Bildschirm + Ton"),
+                RED,
+            ),
+            Some(stellarr_client::voice::Source::Screen) => {
+                (tr!("Ekran", "Screen", "Bildschirm"), RED)
             }
-            Some(stellarr_client::voice::Source::Screen) => ("Ekran", RED),
             None => (v.rooms[i].name.as_str(), color),
         };
         let space = (right - r.x - 36).max(0) as u32;
@@ -989,9 +1067,9 @@ impl ChatScene {
             } else if c == StopVideo {
                 ("STOP", rgb(160, 44, 55))
             } else if c == Mute {
-                ("Wycisz", SOFT)
+                (tr!("Wycisz", "Mute", "Stumm"), SOFT)
             } else {
-                ("Rozłącz", rgb(142, 47, 51))
+                (tr!("Rozłącz", "Leave", "Ende"), rgb(142, 47, 51))
             };
             s.rounded(b, 9, bg);
             if self.voice_overlay_hit() == Some(c) {

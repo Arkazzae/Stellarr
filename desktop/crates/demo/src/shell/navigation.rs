@@ -22,7 +22,11 @@ enum SectionKey {
 }
 impl Navigation {
     pub(super) fn title(&self, i: usize) -> &str {
-        self.groups.get(i).map_or("", |s| &s.title)
+        self.groups.get(i).map_or("", |s| match s.key {
+            SectionKey::Text => web!("shell.textChannels"),
+            SectionKey::Voice => web!("shell.voiceChannels"),
+            SectionKey::Section(_) => &s.title,
+        })
     }
 }
 impl ChatScene {
@@ -59,12 +63,12 @@ impl ChatScene {
         let mut groups = vec![
             Section {
                 key: SectionKey::Text,
-                title: "Tekstowe".into(),
+                title: String::new(),
                 rows: vec![],
             },
             Section {
                 key: SectionKey::Voice,
-                title: "Głosowe".into(),
+                title: String::new(),
                 rows: vec![],
             },
         ];

@@ -9,13 +9,15 @@ use stellarr_client::{
 use stellarr_ui::icons::draw as icon;
 use view::label;
 
-const TABS: [(&str, &str); 5] = [
-    ("Wyszukaj", "search"),
-    ("Przypięte", "pin"),
-    ("Multimedia", "image"),
-    ("Linki", "link"),
-    ("Wątki", "thread"),
-];
+fn tabs() -> [(&'static str, &'static str); 5] {
+    [
+        (tr!("Wyszukaj", "Search", "Suche"), "search"),
+        (web!("room.tabPinned"), "pin"),
+        (web!("room.tabMedia"), "image"),
+        (web!("room.tabLinks"), "link"),
+        (tr!("Wątki", "Threads", "Threads"), "thread"),
+    ]
+}
 const PANEL_WIDTH: u32 = 320;
 const CARD: i32 = 86;
 
@@ -36,7 +38,7 @@ impl Card {
         } else if let Some(a) = m.attachments.first() {
             &a.name
         } else {
-            "Załącznik"
+            web!("dm.attachment")
         };
         let local = stellarr_client::chat_ops::agenda::clock::stamp(&m.created_at);
         let (preview, highlight) = excerpt(text, query);
@@ -94,7 +96,12 @@ fn excerpt(text: &str, query: &str) -> (String, std::ops::Range<usize>) {
 fn snippet(text: &str) -> String {
     // Do not leak concealed text in the shorter, non-interactive preview.
     if text.contains("||") {
-        return "Wiadomość ze spoilerem".into();
+        return tr!(
+            "Wiadomość ze spoilerem",
+            "Spoiler message",
+            "Nachricht mit Spoiler"
+        )
+        .into();
     }
     text.chars()
         .take(240)
@@ -296,9 +303,17 @@ impl ChatScene {
             self.action = Some(self.panel.request(self.active, None));
         } else {
             self.panel.error = Some(if remaining == 0 {
-                "Wczytano 5 stron. Wybierz wpis ponownie."
+                tr!(
+                    "Wczytano 5 stron. Wybierz wpis ponownie.",
+                    "5 pages loaded. Select the post again.",
+                    "5 Seiten geladen. Beitrag erneut wählen."
+                )
             } else {
-                "Wiadomość poza dostępną historią."
+                tr!(
+                    "Wiadomość poza dostępną historią.",
+                    "Message outside available history.",
+                    "Nachricht außerhalb des Verlaufs."
+                )
             });
         }
     }
@@ -357,7 +372,13 @@ impl ChatScene {
                     self.jump_to(id, left)
                 }
             }
-            _ => p.error = Some("Nieprawidłowa odpowiedź serwera."),
+            _ => {
+                p.error = Some(tr!(
+                    "Nieprawidłowa odpowiedź serwera.",
+                    "Invalid server response.",
+                    "Ungültige Serverantwort."
+                ))
+            }
         }
     }
 
@@ -542,9 +563,9 @@ impl ChatScene {
                 y + 11,
                 end - 48,
                 if p.root.is_some() {
-                    "Wątek"
+                    web!("room.thread")
                 } else {
-                    TABS[p.tab].0
+                    tabs()[p.tab].0
                 },
                 16,
                 INK,
@@ -561,7 +582,7 @@ impl ChatScene {
                     BODY
                 },
             );
-            for (i, (_, name)) in TABS.iter().enumerate() {
+            for (i, (_, name)) in tabs().iter().enumerate() {
                 let at = x + (r.width as i32 * i as i32) / 5;
                 let w = r.width / 5;
                 if p.tab == i || hover == Some(Hit::Tab(i)) {
@@ -584,7 +605,14 @@ impl ChatScene {
                     let pen = width(&p.query.body[..p.query.caret], 15) as i32;
                     let origin = b.x - (pen - b.width as i32 + 3).max(0);
                     if p.query.body.is_empty() {
-                        draw(s, b.x, b.y, "Szukaj w kanale", 15, DIM)
+                        draw(
+                            s,
+                            b.x,
+                            b.y,
+                            tr!("Szukaj w kanale", "Search channel", "Im Kanal suchen"),
+                            15,
+                            DIM,
+                        )
                     } else {
                         draw(s, origin, b.y, &p.query.body, 15, INK)
                     }
@@ -600,9 +628,9 @@ impl ChatScene {
                     y + 93,
                     end - 18,
                     if p.root.is_some() {
-                        "← Wszystkie wątki"
+                        tr!("← Wszystkie wątki", "← All threads", "← Alle Threads")
                     } else {
-                        "Odśwież listę"
+                        tr!("Odśwież listę", "Refresh list", "Liste aktualisieren")
                     },
                     14,
                     LILAC,
@@ -647,17 +675,25 @@ impl ChatScene {
             }
             let bottom = r.y + r.height as i32 - 36;
             let info = if p.busy {
-                "Wczytywanie…"
+                web!("common.loading")
             } else if let Some(e) = p.error {
                 e
             } else if p.root.is_some() {
-                "Odpowiedz w wątku"
+                tr!(
+                    "Odpowiedz w wątku",
+                    "Reply in thread",
+                    "Im Thread antworten"
+                )
             } else if p.next.is_some() {
-                "Wczytaj więcej"
+                tr!("Wczytaj więcej", "Load more", "Mehr laden")
             } else if p.rows.is_empty() {
-                "Brak wyników"
+                web!("friends.queryEmptyTitle")
             } else {
-                "Enter · Pokaż wiadomość"
+                tr!(
+                    "Enter · Pokaż wiadomość",
+                    "Enter · Show message",
+                    "Enter · Nachricht zeigen"
+                )
             };
             if p.selected == Some(p.rows.len()) {
                 s.rounded(

@@ -17,8 +17,8 @@ fn online(m: &Member) -> bool {
 }
 pub(super) fn state(m: &Member) -> &'static str {
     match m.presence.as_str() {
-        "idle" => "Zaraz wracam",
-        "dnd" => "Nie przeszkadzać",
+        "idle" => web!("account.presence.idleLabel"),
+        "dnd" => web!("account.presence.dndLabel"),
         _ if online(m) => "Online",
         _ => "Offline",
     }
@@ -75,7 +75,10 @@ impl ChatScene {
         let r = self.geometry.roster;
         let mini = r.width == 60;
         let mut y = if mini { 48 } else { 64 } - self.shell.roster_y;
-        for (on, title) in [(true, "W SIECI"), (false, "POZA SIECIĄ")] {
+        for (on, title) in [
+            (true, tr!("W SIECI", "ONLINE", "ONLINE")),
+            (false, tr!("POZA SIECIĄ", "OFFLINE", "OFFLINE")),
+        ] {
             let rows = self
                 .shell
                 .members
@@ -156,7 +159,7 @@ impl ChatScene {
         if !mini {
             s.fill(Rect::new(r.x, 51, r.width, 1), LINE);
             icon(s, "users", r.x + 16, 16, 20, BODY);
-            draw(s, r.x + 46, 14, "Osoby", 18, INK);
+            draw(s, r.x + 46, 14, web!("roster.people"), 18, INK);
         }
         let b = self.roster_toggle();
         if self.focus.hovered == Some(Control::Roster)
@@ -177,7 +180,7 @@ impl ChatScene {
             Rect::new(r.x, top, r.width, g.h.saturating_sub(top as u32)),
             |s| {
                 if !mini && self.shell.members.is_empty() {
-                    draw(s, r.x + 20, 64, "Nikogo tu nie ma.", 13, DIM);
+                    draw(s, r.x + 20, 64, web!("roster.empty"), 13, DIM);
                 }
                 self.roster_layout(|i, row, title| {
                     let Some(i) = i else {
@@ -280,9 +283,13 @@ impl ChatScene {
                     44,
                 ),
                 if card.id == self.shell.me_id {
-                    "Mój profil i preferencje"
+                    tr!(
+                        "Mój profil i preferencje",
+                        "My profile and preferences",
+                        "Profil und Einstellungen"
+                    )
                 } else {
-                    "Wyślij wiadomość"
+                    web!("common.message")
                 },
             ));
         }

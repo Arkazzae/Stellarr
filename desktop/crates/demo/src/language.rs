@@ -29,6 +29,29 @@ macro_rules! tr {
     };
 }
 
+include!("language/web.rs");
+
+// Select before formatting. Rust checks every translation's arguments.
+macro_rules! tr_fmt {
+    ($pl:literal, $en:literal, $de:literal $(, $arg:expr)* $(,)?) => {
+        match $crate::language::current() {
+            $crate::language::Locale::Pl => format!($pl $(, $arg)*),
+            $crate::language::Locale::En => format!($en $(, $arg)*),
+            $crate::language::Locale::De => format!($de $(, $arg)*),
+        }
+    };
+}
+
+pub(super) fn connection(value: &str) -> &str {
+    match value {
+        "Połączono" => tr!("Połączono", "Connected", "Verbunden"),
+        "Łączenie…" => tr!("Łączenie…", "Connecting…", "Verbinde…"),
+        "Ponowne łączenie…" => tr!("Ponowne łączenie…", "Reconnecting…", "Verbinde erneut…"),
+        "Synchronizacja…" => tr!("Synchronizacja…", "Syncing…", "Synchronisiere…"),
+        _ => value,
+    }
+}
+
 impl ChatScene {
     fn apply_locale(&mut self, locale: Locale) {
         if ACTIVE.replace(locale) == locale {
@@ -84,4 +107,42 @@ fn late_account_read_never_undoes_a_pick_or_leaks_into_login() {
     reset();
     assert_eq!(current(), Locale::De);
     sign_in(Locale::Pl);
+}
+
+#[test]
+fn language_changes_existing_rows_without_rewriting_content() {
+    let mut scene = ChatScene::connected(
+        800,
+        600,
+        "Głosowe".into(),
+        "Ja".into(),
+        vec!["Serwer".into()],
+    );
+    let row = Message {
+        raw: None,
+        id: "a",
+        name: "Osoby",
+        author_id: "u",
+        created_at: "2026-03-08 10:30",
+        content: "Usuń",
+        edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+    };
+    scene.snapshot(0, [row], false);
+    for (locale, label, month) in [
+        (Locale::En, "Delete", "Mar"),
+        (Locale::De, "Löschen", "März"),
+        (Locale::Pl, "Usuń", "mar"),
+    ] {
+        scene.apply_locale(locale);
+        assert_eq!(web!("common.remove"), label);
+        let row = &scene.room().messages[0];
+        let meta = row.remote.as_ref().unwrap();
+        assert_eq!(meta.name, "Osoby");
+        assert_eq!(row.body, "Usuń");
+        assert!(meta.stamp.contains(month));
+    }
 }

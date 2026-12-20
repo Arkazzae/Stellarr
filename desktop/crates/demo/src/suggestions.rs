@@ -20,10 +20,24 @@ enum Pick {
 
 use view::label;
 
-const GROUPS: [(&str, &str, &str); 2] = [
-    ("everyone", "wszyscy", "Wszyscy na kanale"),
-    ("here", "obecni", "Osoby online"),
-];
+fn groups() -> [(&'static str, &'static str, &'static str); 2] {
+    [
+        (
+            "everyone",
+            "wszyscy",
+            tr!(
+                "Wszyscy na kanale",
+                "Everyone in the channel",
+                "Alle im Kanal"
+            ),
+        ),
+        (
+            "here",
+            "obecni",
+            tr!("Osoby online", "People online", "Alle online"),
+        ),
+    ]
+}
 
 struct Member {
     id: String,
@@ -76,10 +90,11 @@ impl Suggestions {
         use Command::*;
         let query = query.to_lowercase();
         let (word, person) = query.split_once(' ').unwrap_or((&query, ""));
-        let ban = word == "ban" || word == "zbanuj";
+        let ban = matches!(word, "ban" | "zbanuj" | "sperren");
         if query.contains(' ') {
             if !((ban && self.allowed("manageBans"))
-                || (matches!(word, "kick" | "wyrzuć") && self.allowed("moderateMembers")))
+                || (matches!(word, "kick" | "wyrzuć" | "entfernen")
+                    && self.allowed("moderateMembers")))
             {
                 return;
             }
@@ -91,9 +106,12 @@ impl Suggestions {
                 .take(8)
             {
                 let (task, verb) = if ban {
-                    (Task::Ban(m.id.clone(), String::new()), "Zablokuj")
+                    (Task::Ban(m.id.clone(), String::new()), web!("common.block"))
                 } else {
-                    (Task::Kick(m.id.clone()), "Usuń z serwera")
+                    (
+                        Task::Kick(m.id.clone()),
+                        tr!("Usuń z serwera", "Kick from server", "Vom Server entfernen"),
+                    )
                 };
                 self.choices.push(Choice {
                     title: format!("@{}", m.username),
@@ -103,10 +121,10 @@ impl Suggestions {
             }
             return;
         }
-        let mut add = |pl: &str, en: &str, detail: &str, pick: Pick| {
-            if pl.starts_with(word) || en.starts_with(word) {
+        let mut add = |local: &str, en: &str, detail: &str, pick: Pick| {
+            if local.starts_with(word) || en.starts_with(word) {
                 self.choices.push(Choice {
-                    title: format!("/{pl}"),
+                    title: format!("/{local}"),
                     detail: detail.into(),
                     pick,
                 });
@@ -114,52 +132,92 @@ impl Suggestions {
         };
         let allowed = |key: &str| self.permissions.iter().any(|k| k == key);
         if allowed("attachFiles") {
-            add("plik", "file", "Wybierz załączniki", Pick::Command(File));
+            add(
+                web!("composer.command.file.name"),
+                "file",
+                tr!("Wybierz załączniki", "Choose attachments", "Anhänge wählen"),
+                Pick::Command(File),
+            );
         }
-        add("ankieta", "poll", "Utwórz ankietę", Pick::Command(Poll));
+        add(
+            web!("composer.command.poll.name"),
+            "poll",
+            tr!("Utwórz ankietę", "Create a poll", "Umfrage erstellen"),
+            Pick::Command(Poll),
+        );
         if allowed("createEvents") {
             add(
-                "wydarzenie",
+                web!("composer.command.event.name"),
                 "event",
-                "Nowe wydarzenie",
+                web!("composer.event.title"),
                 Pick::Command(Event),
             );
         }
         add(
-            "zaplanuj",
+            web!("composer.command.schedule.name"),
             "schedule",
-            "Wyślij później",
+            web!("composer.schedule.menu"),
             Pick::Command(Schedule),
         );
         add(
             "spoiler",
             "spoiler",
-            "Ukryj fragment wiadomości",
+            tr!(
+                "Ukryj fragment wiadomości",
+                "Hide part of a message",
+                "Nachricht teilweise verbergen"
+            ),
             Pick::Spoiler,
         );
-        add("kod", "code", "Włącz edytor kodu", Pick::Code);
         add(
-            "przypięte",
+            web!("composer.command.code.name"),
+            "code",
+            tr!(
+                "Włącz edytor kodu",
+                "Open code editor",
+                "Code-Editor öffnen"
+            ),
+            Pick::Code,
+        );
+        add(
+            web!("composer.command.pinned.name"),
             "pinned",
-            "Przypięte wiadomości",
+            tr!(
+                "Przypięte wiadomości",
+                "Pinned messages",
+                "Angeheftete Nachrichten"
+            ),
             Pick::Command(Pinned),
         );
         add(
             "status",
             "status",
-            "Zmień status profilu",
+            tr!(
+                "Zmień status profilu",
+                "Change profile status",
+                "Profilstatus ändern"
+            ),
             Pick::Command(Status),
         );
         if allowed("moderateMembers") {
             add(
-                "wyrzuć",
+                web!("composer.command.kick.name"),
                 "kick",
-                "Usuń osobę z serwera",
+                tr!(
+                    "Usuń osobę z serwera",
+                    "Kick a member",
+                    "Mitglied entfernen"
+                ),
                 Pick::Person(false),
             );
         }
         if allowed("manageBans") {
-            add("zbanuj", "ban", "Zablokuj osobę", Pick::Person(true));
+            add(
+                web!("composer.command.ban.name"),
+                "ban",
+                tr!("Zablokuj osobę", "Ban a member", "Mitglied sperren"),
+                Pick::Person(true),
+            );
         }
         for cmd in &self.bots {
             if cmd.name.to_lowercase().starts_with(word) {
@@ -173,11 +231,18 @@ impl Suggestions {
     }
     fn matches(&mut self, query: &str) {
         if self.allowed("mentionEveryone") {
-            for (en, pl, detail) in GROUPS {
+            for (en, pl, detail) in groups() {
                 if en.starts_with(query) || pl.starts_with(query) {
                     self.choices.push(Choice {
                         pick: Pick::Mention,
-                        title: format!("@{pl}"),
+                        title: format!(
+                            "@{}",
+                            if language::current() == language::Locale::Pl {
+                                pl
+                            } else {
+                                en
+                            }
+                        ),
                         detail: detail.into(),
                     })
                 }
@@ -212,7 +277,7 @@ impl ChatScene {
             .iter()
             .filter_map(|m| {
                 let key = m.username.to_lowercase();
-                if key.is_empty() || GROUPS.iter().any(|(en, pl, _)| key == *en || key == *pl) {
+                if key.is_empty() || groups().iter().any(|(en, pl, _)| key == *en || key == *pl) {
                     return None;
                 }
                 Some(Member {
@@ -302,8 +367,11 @@ impl ChatScene {
                 Pick::Code => self.toggle_code(),
                 Pick::Command(command) => self.slash_form(command),
                 Pick::Person(ban) => {
-                    self.editor_mut()
-                        .insert(if ban { "/zbanuj @" } else { "/wyrzuć @" });
+                    self.editor_mut().insert(if ban {
+                        tr!("/zbanuj @", "/ban @", "/sperren @")
+                    } else {
+                        tr!("/wyrzuć @", "/kick @", "/entfernen @")
+                    });
                     self.complete_at_caret()
                 }
                 Pick::Mention => unreachable!(),
