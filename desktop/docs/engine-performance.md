@@ -39,7 +39,26 @@ Six pairs per comparison used the 10,000-row fixture. Each percentage compares w
 
 Recording, demo preparation and reflow improved in all six optimized pairs. Paint results varied in both directions. For example, 1080p full paint ranged from −21.6% to +50.1% across pairs. Background work affected scheduling. An independent native smoke test on the shared checkout matched Metal readback to CPU pixels on all eight frames before the clock change.
 
-### Connected workload
+### Connected workload after caption and snapshot changes
+
+The follow-up used `d8c8bc62` plus `a6eacbce` and `770f4af3`. Each baseline ran in eight alternating pairs with the same optimized executable and wire projection. The table gives median p50 times from the 0.3.0 comparison. Both percentage columns use within-pair changes. Host load differed from the earlier ten-pair series below.
+
+| 1,000 messages | 0.3.0 p50 | Follow-up p50 | vs 0.3.0 | vs d8c8bc62 |
+| --- | ---: | ---: | ---: | ---: |
+| Plain initial load | 270 µs | 194 µs | −25.7% | −38.2% |
+| Plain unchanged | 12.2 µs | 11.3 µs | −9.0% | −22.2% |
+| Plain one edit | 12.2 µs | 11.3 µs | −9.3% | −20.8% |
+| Plain scroll, tick and record | 12.3 µs | 8.0 µs | −37.4% | +3.6% |
+| Links initial load | 269 µs | 242 µs | −10.5% | −39.0% |
+| Links unchanged | 12.4 µs | 11.3 µs | −9.0% | −17.7% |
+| Links one edit | 12.5 µs | 11.7 µs | −6.2% | −17.5% |
+| Links scroll, tick and record | 11.7 µs | 7.8 µs | −36.1% | +1.2% |
+
+Each initial load improved in all eight pairs against `d8c8bc62`. Against 0.3.0 plain load improved in eight pairs and links in six. Every repeated snapshot case in the table improved in seven pairs against 0.3.0. Plain unchanged p95 rose from 13.6 to 20.7 µs and plain one-edit p95 from 16.7 to 21.3 µs. The plain tick alone rose from 0.7 to 4.2 ns. Recorded scroll results against `d8c8bc62` varied from −18.6% to +8.6% for plain text and −27.8% to +24.1% for links.
+
+Initial load now defers localized author captions until the row is drawn. Local time conversion, day boundaries and grouping remain eager. Repeated snapshots skip text comparisons only when both projections use the same immutable client message and its own display name and content. In the 0.3.0 series, enabling the offline provider on ordinary links took 11.0 µs unchanged and 11.8 µs with one edit. The corresponding figures were 11.3 and 13.0 µs with cards, 12.6 and 12.8 µs with matching GIF URLs. These feature cases have no 0.3.0 equivalent.
+
+### Connected workload before caption and snapshot changes
 
 Ten pairs per comparison (four followed by six) used the live projection from `d8270a89`. The same optimized binary ran against both baselines. These figures measure the UI after the wire messages have arrived.
 
