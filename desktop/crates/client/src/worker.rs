@@ -1085,6 +1085,11 @@ impl Chat<'_> {
                         Err(ACCESS) => View::Error("Brak dostępu do tej rozmowy."),
                         Err(error) => View::Error(error),
                     };
+                    // Explicit picker open advances the catalog independently of
+                    // the private composer, search query or chosen shortcode.
+                    if matches!(view, View::Emoji(_)) {
+                        emoji.send_replace(());
+                    }
                     view.queue_images(&self.images);
                     self.out.emit(Event::Social(view)).await;
                 }

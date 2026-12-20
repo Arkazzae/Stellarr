@@ -746,6 +746,15 @@ impl ChatScene {
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
+        if self.social.extra.picking() {
+            return self.dm_grid_buttons();
+        }
+        if self.social.extra.open() {
+            return self.social.extra.buttons(&self.social_area());
+        }
+        self.social_base_buttons()
+    }
+    fn social_base_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
         let p = &self.social;
         let BoxArea {
             x,
@@ -753,9 +762,7 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
-        if p.extra.open() {
-            return p.extra.buttons(&self.social_area());
-        }
+
         let mut controls = vec![
             (
                 Button::Back,
@@ -1001,6 +1008,10 @@ impl ChatScene {
         controls
     }
     pub(super) fn social_event(&mut self, event: Event) {
+        if self.social.extra.picking() {
+            self.dm_picker_event(&event);
+            return;
+        }
         let area = self.social_area();
         let controls = self.social_buttons();
         let event = match self.composer_event(event, &controls) {
@@ -1428,7 +1439,7 @@ impl ChatScene {
             bottom,
         } = self.social_area();
         s.clear(ROOM);
-        if p.extra.open() {
+        if p.extra.open() && !p.extra.picking() {
             self.draw_composer_tool(s);
             return;
         }
@@ -1794,7 +1805,7 @@ impl ChatScene {
             13,
             LILAC,
         );
-        for (button, r, text) in self.social_buttons() {
+        for (button, r, text) in self.social_base_buttons() {
             if self.nav_button(s, &button, r, text) {
                 continue;
             }
@@ -1887,6 +1898,9 @@ impl ChatScene {
                     if p.pending { DIM } else { INK },
                 );
             }
+        }
+        if p.extra.picking() {
+            self.draw_composer_tool(s);
         }
     }
 }
