@@ -51,7 +51,8 @@ pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
     let sealed = seal(&enc, body.as_bytes(), b"")?;
     backup["iv"] = sealed["iv"].clone();
     backup["ciphertext"] = sealed["ciphertext"].clone();
-    backup["authKey"] = json!(BASE64.encode(&proof));
+    backup["verifier"] =
+        json!(BASE64.encode(ring::digest::digest(&ring::digest::SHA256, &proof).as_ref()));
     let answer: Value = http::read(
         api.session(
             api.client
