@@ -1,7 +1,7 @@
 mod access;
 pub(super) mod assets;
 pub(super) mod bots;
-mod notices;
+pub(super) mod notices;
 pub(super) mod order;
 pub(super) mod ownership;
 pub(super) mod voice_members;
@@ -24,7 +24,7 @@ pub(super) enum Edit {
     Invoke(BotCommand),
 }
 
-fn request(name: impl Into<String>, r: Request) -> Choice {
+pub(super) fn request(name: impl Into<String>, r: Request) -> Choice {
     run(name, Op::Admin(r))
 }
 fn edit(name: impl Into<String>, item: Edit) -> Choice {

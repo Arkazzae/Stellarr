@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::chat_ops::admin::notices::{Edit, Source, View};
-pub(super) fn personal() -> Choice {
+pub(in crate::chat_ops) fn personal() -> Choice {
     request(
         "Moje wyciszenia kanałów",
         Request::Notices(Source::Personal, None),
