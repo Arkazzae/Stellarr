@@ -60,6 +60,7 @@ impl ChatScene {
             Camera if self.shell.media_open => v.preview_camera(),
             PublishCamera if self.shell.media_open => v.publish_camera(),
             Watch if self.shell.media_open => v.next_stream(),
+            ListenShare if self.shell.media_open => v.toggle_screen_sound(),
             MicToggle => v.mute(),
             SoundToggle => v.deafen(),
             _ => {}
@@ -139,8 +140,23 @@ impl ChatScene {
                 3,
                 true,
             );
+            let screen = v.watching().is_some_and(|t| t.source == Source::Screen);
+            if screen {
+                add(
+                    ListenShare,
+                    if v.listening() {
+                        "Wycisz ekran"
+                    } else {
+                        "Dźwięk ekranu"
+                    },
+                    1,
+                    false,
+                );
+            }
             if v.source().is_none() {
-                add(Devices, "Urządzenia", 1, false);
+                if !screen {
+                    add(Devices, "Urządzenia", 1, false);
+                }
                 add(Camera, "Podgląd kamery", 2, false);
                 if v.can_share_screen() && !self.social.private_fields() {
                     add(Share, "Pokaż ekran…", 2, true);
@@ -273,7 +289,7 @@ impl ChatScene {
                 "Dostępny obraz"
             };
             let mid = r.x + r.width as i32 / 2;
-            if v.source().is_some() {
+            if v.source().is_some() && v.watching().is_none_or(|t| t.source != Source::Screen) {
                 label(
                     s,
                     x,

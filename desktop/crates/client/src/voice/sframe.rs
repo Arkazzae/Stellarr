@@ -149,7 +149,7 @@ pub(crate) struct Session {
     peer: String,
     pub(super) local_id: String,
     bindings: HashMap<String, (String, String)>,
-    send: [Sender; 3],
+    send: [Sender; 4],
     recv: HashMap<u64, ReceiveKey>,
     remaining: u8,
     refill: Instant,
@@ -185,7 +185,7 @@ impl Session {
                 counter: 0,
             })
         };
-        let send = [fresh()?, fresh()?, fresh()?];
+        let send = [fresh()?, fresh()?, fresh()?, fresh()?];
         Ok(Self {
             ctx,
             peer: peer.into(),

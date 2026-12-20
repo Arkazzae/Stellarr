@@ -192,7 +192,21 @@ impl Controller {
         self.cancel_share();
         self.send();
     }
+    pub fn listening(&self) -> bool {
+        self.routes.listen
+    }
+    pub fn toggle_screen_sound(&mut self) {
+        if self
+            .watching
+            .as_ref()
+            .is_some_and(|t| t.source == Source::Screen)
+        {
+            self.routes.listen = !self.routes.listen;
+            self.send();
+        }
+    }
     pub fn watch(&mut self, track: Option<Track>) {
+        self.routes.listen = false;
         self.watching = track.filter(|t| self.sources.contains(t));
         self.picture = None;
         self.video_epoch += 1;
@@ -231,6 +245,7 @@ impl Controller {
         self.watching = None;
         self.preview = None;
         self.routes.monitor = false;
+        self.routes.listen = false;
         self.sources.clear();
         self.screens.clear();
         self.routes.screen = Default::default();

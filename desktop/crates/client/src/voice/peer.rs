@@ -16,6 +16,8 @@ struct Peer {
     rtc: Rtc,
     crypto: Option<sframe::Session>,
     mic: Mid,
+    sound: Mid,
+    listen: bool,
     camera: Mid,
     screen: Mid,
     sources: Vec<Track>,
@@ -42,6 +44,13 @@ impl Peer {
             None,
             None,
         );
+        let sound = changes.add_media(
+            MediaKind::Audio,
+            Direction::SendOnly,
+            Some(Source::Screen.stream().into()),
+            None,
+            None,
+        );
         let camera = changes.add_media(
             MediaKind::Video,
             Direction::SendOnly,
@@ -62,6 +71,8 @@ impl Peer {
                 rtc,
                 crypto: None,
                 mic,
+                sound,
+                listen: false,
                 camera,
                 screen,
                 sources: vec![],
@@ -75,7 +86,6 @@ impl Peer {
         ))
     }
     fn refresh(&mut self, directory: &Directory) -> bool {
-        let active = directory.microphones(&self.entries);
         let sources = directory.video(&self.entries);
         let changed = sources != self.sources;
         self.sources = sources;
@@ -86,6 +96,10 @@ impl Peer {
         {
             self.watching = None;
         }
+        let active = directory.playback(
+            &self.entries,
+            self.watching.as_ref().filter(|_| self.listen),
+        );
         if self.tracks == active {
             return changed;
         }
@@ -154,12 +168,15 @@ impl Peer {
             .write(pt, now, MediaTime::from_millis(ms), data)
             .map_err(|_| video::ERROR)
     }
-    fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>) -> ResultWire<()> {
+    fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>, sound: bool) -> ResultWire<()> {
         let packet = match &mut self.crypto {
-            Some(session) => session.seal(0, Codec::Opus, packet)?,
+            Some(session) => session.seal(if sound { 3 } else { 0 }, Codec::Opus, packet)?,
             None => packet,
         };
-        let writer = self.rtc.writer(self.mic).ok_or(CONNECT)?;
+        let writer = self
+            .rtc
+            .writer(if sound { self.sound } else { self.mic })
+            .ok_or(CONNECT)?;
         let pt = writer
             .payload_params()
             .find(|p| p.spec().codec == Codec::Opus)
@@ -299,6 +316,9 @@ pub(super) async fn run(
             source = None;
             decoder = None;
             peer.watching = None;
+            peer.listen = false;
+            peer.refresh(&link.directory);
+            devices.playback.lock().unwrap().clear();
             link.state(muted, None, None).await?;
             link.signal("subscriptions", peer.subscriptions()).await?;
             out.emit(Event::Voice(Update::VideoError(
@@ -330,8 +350,13 @@ pub(super) async fn run(
                     capture=None;source=None;changed=true;
                 }
                 let watch=current.watching.clone().filter(|t|peer.sources.contains(t));
-                if watch!=peer.watching{
-                    peer.watching=watch;decoder=None;watching_since=Instant::now();
+                if watch!=peer.watching || peer.listen!=current.routes.listen {
+                    if peer.watching!=watch{
+                        peer.watching=watch;decoder=None;watching_since=Instant::now();
+                    }
+                    peer.listen=current.routes.listen;
+                    peer.refresh(&link.directory);
+                    devices.playback.lock().unwrap().clear();
                     link.signal("subscriptions",peer.subscriptions()).await?;
                     changed=true;
                 }
@@ -381,7 +406,7 @@ pub(super) async fn run(
                     devices.update(muted,deaf)?;
                     if !deaf {peer.mixer.play(&devices.playback);}
                     if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
-                        peer.send(media_ms,Instant::now(),data)?;
+                        peer.send(media_ms,Instant::now(),data,false)?;
                     }
                     if let Some((kind,permit))=current.capture.as_ref(){
                         if capture.is_none(){
@@ -449,6 +474,8 @@ mod tests {
     }
     fn exchange(video: Option<(Source, Vec<u8>)>, encrypted: bool) {
         let mut received = std::collections::HashSet::new();
+        let mut sounds = std::collections::HashSet::new();
+        let with_sound = matches!(video, Some((Source::Screen, _)));
         let server = "192.0.2.1:49000".parse().unwrap();
         let mut core = Core::new(
             CoreConfig {
@@ -502,6 +529,8 @@ mod tests {
                         && let Some((source, _)) = &video
                     {
                         peer.watching = peer.sources.iter().find(|t| t.source == *source).cloned();
+                        peer.listen = with_sound;
+                        peer.refresh(&directory);
                         data = peer.subscriptions();
                     }
                     match kind {
@@ -534,7 +563,10 @@ mod tests {
                         std::collections::VecDeque::from([0.; audio::N]),
                     ));
                     let packet = peer.mixer.encode(&samples).unwrap();
-                    peer.send(ms, now, packet).unwrap();
+                    if with_sound {
+                        peer.send(ms, now, packet.clone(), true).unwrap();
+                    }
+                    peer.send(ms, now, packet, false).unwrap();
                     if let Some((source, frame)) = &video
                         && ms % 100 == 0
                     {
@@ -574,7 +606,12 @@ mod tests {
                             peer.mixer.decode(&data.mid, &plain, 100);
                             let out = Default::default();
                             peer.mixer.play(&out);
-                            *got = out.lock().unwrap().len() == audio::N;
+                            if peer.tracks[&*data.mid].1 == "screen" {
+                                assert!(with_sound);
+                                sounds.insert(*addr);
+                            } else {
+                                *got = out.lock().unwrap().len() == audio::N;
+                            }
                         }
                         _ => {}
                     }
@@ -585,7 +622,10 @@ mod tests {
                 let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
                 peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
             }
-            if peers.iter().all(|p| p.3) && (video.is_none() || received.len() == 2) {
+            if peers.iter().all(|p| p.3)
+                && (video.is_none() || received.len() == 2)
+                && (!with_sound || sounds.len() == 2)
+            {
                 return;
             }
         }

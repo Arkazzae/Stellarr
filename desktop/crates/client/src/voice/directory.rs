@@ -121,7 +121,11 @@ impl Directory {
             })
             .collect()
     }
-    pub fn microphones(&self, tracks: &[Value]) -> HashMap<String, (String, String)> {
+    pub fn playback(
+        &self,
+        tracks: &[Value],
+        screen: Option<&Track>,
+    ) -> HashMap<String, (String, String)> {
         if self.encrypted && !self.ready() {
             return HashMap::new();
         }
@@ -139,18 +143,35 @@ impl Directory {
             ) else {
                 continue;
             };
-            if self.seated.get(user) != Some(&false) || stream.is_empty() {
+            let Some(muted) = self.seated.get(user) else {
+                continue;
+            };
+            if stream.is_empty() {
                 continue;
             }
             let role = self.roles.get(user);
-            if role.is_some_and(|r| {
-                r.encrypted.unwrap_or(false) != self.encrypted
-                    || r.screen_stream_id.as_deref() == Some(stream)
-            }) {
+            if role.is_some_and(|r| r.encrypted.unwrap_or(false) != self.encrypted) {
                 continue;
             }
-            if video.contains(&(Some(user), Some(stream)))
-                && role.and_then(|r| r.camera_stream_id.as_deref()) != Some(stream)
+            if role.and_then(|r| r.screen_stream_id.as_deref()) == Some(stream) {
+                // Screen audio has its own mute state. Only subscribe after the
+                // exact seated owner and active video stream were selected.
+                if !screen.is_some_and(|t| {
+                    t.source == Source::Screen
+                        && t.user == user
+                        && t.stream == stream
+                        && tracks.iter().any(|entry| {
+                            entry["kind"] == "video"
+                                && entry["userId"] == user
+                                && entry["streamId"] == stream
+                                && entry["mid"] == t.mid
+                        })
+                }) {
+                    continue;
+                }
+            } else if *muted
+                || (video.contains(&(Some(user), Some(stream)))
+                    && role.and_then(|r| r.camera_stream_id.as_deref()) != Some(stream))
             {
                 continue;
             }
@@ -173,16 +194,28 @@ fn camera_mic_screen_audio_and_revocation() {
     let snapshot = |seq, members: Value| json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":seq,"participants":members}});
     let joined = snapshot(2, json!([{"userId":"a","displayName":"A","muted":false}]));
     directory.receive(&state).unwrap();
-    assert!(directory.microphones(&tracks).is_empty());
+    assert!(directory.playback(&tracks, None).is_empty());
     directory.receive(&joined).unwrap();
-    let playing = directory.microphones(&tracks);
+    let playing = directory.playback(&tracks, None);
     assert_eq!(playing.len(), 1);
     assert!(playing.contains_key("a"));
+    let mut screen = directory
+        .video(&tracks)
+        .into_iter()
+        .find(|t| t.source == Source::Screen)
+        .unwrap();
+    assert!(directory.playback(&tracks, Some(&screen)).contains_key("b"));
+    screen.user = "other".into();
+    assert!(!directory.playback(&tracks, Some(&screen)).contains_key("b"));
+    screen.user = "a".into();
+    directory.seated.insert("a".into(), true);
+    let muted = directory.playback(&tracks, Some(&screen));
+    assert!(muted.contains_key("b") && !muted.contains_key("a"));
     directory.receive(&snapshot(3, json!([]))).unwrap();
     directory.receive(&joined).unwrap();
-    assert!(directory.microphones(&tracks).is_empty());
+    assert!(directory.playback(&tracks, None).is_empty());
     directory
         .receive(&snapshot(4, joined["data"]["participants"].clone()))
         .unwrap();
-    assert!(directory.microphones(&tracks).is_empty());
+    assert!(directory.playback(&tracks, None).is_empty());
 }

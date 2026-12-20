@@ -276,11 +276,11 @@ fn encrypted_seat_requires_exact_participants_and_stable_mids() {
     let track = json!({"userId":"remote","kind":"audio","mid":"1","streamId":"voice"});
     let tracks = [track.clone()];
     d.receive(&joined).unwrap();
-    assert!(d.microphones(&tracks).is_empty());
+    assert!(d.playback(&tracks, None).is_empty());
     d.receive(&state(true)).unwrap();
-    assert!(d.ready() && !d.mismatch() && d.microphones(&tracks).contains_key("1"));
+    assert!(d.ready() && !d.mismatch() && d.playback(&tracks, None).contains_key("1"));
     d.receive(&state(false)).unwrap();
-    assert!(!d.ready() && d.mismatch() && d.microphones(&tracks).is_empty());
+    assert!(!d.ready() && d.mismatch() && d.playback(&tracks, None).is_empty());
     let mut session = sframe::fixture("me", "remote");
     session.bind(&tracks).unwrap();
     session.bind(&[]).unwrap();
