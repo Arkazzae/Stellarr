@@ -26,7 +26,7 @@ pub(super) async fn exercise(reader: &mut Reader, channel: String, role: String)
             |r| matches!(r,ResultView::Admin(Panel::Access(View::Section(s))) if s.name=="Archive"),
         )
         .await;
-    for target in [Target::Section(section), Target::Channel(channel)] {
+    for target in [Target::Section(section.clone()), Target::Channel(channel)] {
         for enabled in [true, false] {
             let rule = Rule {
                 subject: Subject::Role {
@@ -63,6 +63,55 @@ pub(super) async fn exercise(reader: &mut Reader, channel: String, role: String)
                 .await;
         }
     }
+    let other = std::cell::RefCell::new(None);
+    reader
+        .operation(op(Action::Section(None, "Second".into())), |v| {
+            let ResultView::Admin(Panel::Access(View::Section(s))) = v else {
+                return false;
+            };
+            other.replace(Some(s.clone()));
+            true
+        })
+        .await;
+    let other = other.into_inner().unwrap();
+    let layout = std::cell::RefCell::new(None);
+    reader
+        .operation(op(Action::Arrange(other.clone())), |v| {
+            let ResultView::Admin(Panel::Access(View::Layout(rows, i))) = v else {
+                return false;
+            };
+            layout.replace(Some((rows.clone(), *i)));
+            *i > 0 && rows[*i - 1].id == section
+        })
+        .await;
+    let (rows, index) = layout.into_inner().unwrap();
+    reader
+        .operation(op(Action::Shift(rows, index, true)), |v| {
+            let ResultView::Admin(Panel::Access(View::Layout(rows, i))) = v else {
+                return false;
+            };
+            *i == index - 1 && rows[*i] == other
+        })
+        .await;
+    reader
+        .operation(op(Action::Arrange(other.clone())), |v| {
+            let ResultView::Admin(Panel::Access(View::Layout(rows, i))) = v else {
+                return false;
+            };
+            *i == index - 1 && rows[index].id == section
+        })
+        .await;
+    reader
+        .operation(op(Action::Delete(other.clone())), |v| {
+            matches!(v, ResultView::Admin(Panel::Access(View::Deleted)))
+        })
+        .await;
+    reader
+        .operation(
+            Op::Admin(Request::Menu),
+            |v| matches!(v,ResultView::Admin(Panel::Menu(m)) if !m.sections.contains(&other)),
+        )
+        .await;
     reader
         .operation(
             op(Action::Audit(None)),

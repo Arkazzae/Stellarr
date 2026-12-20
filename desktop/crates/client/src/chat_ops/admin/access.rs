@@ -49,6 +49,10 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Section(Option<String>, String),
+    Arrange(Section),
+    Shift(Vec<Section>, usize, bool),
+    ConfirmDelete(Section),
+    Delete(Section),
     List(Target),
     Members(Target),
     Save(Target, Rule),
@@ -57,6 +61,9 @@ pub enum Action {
 #[derive(Debug)]
 pub enum View {
     Section(Section),
+    Layout(Vec<Section>, usize),
+    ConfirmDelete(Section),
+    Deleted,
     Rules(Target, String, Vec<Role>, Vec<Rule>),
     Members(Target, String, Vec<(crate::social::User, Rule)>),
     Saved(Target, Subject),
@@ -118,10 +125,69 @@ async fn members(api: &Api, scope: &Scope, roles: &[Role]) -> ResultWire<Vec<cra
     Ok(users)
 }
 
+const STALE: &str = "Lista sekcji zmieniła się. Otwórz ustawienia ponownie.";
+fn reordered(
+    current: &[Section],
+    seen: &[Section],
+    index: usize,
+    up: bool,
+) -> ResultWire<(Vec<Section>, usize)> {
+    let mut ids = std::collections::HashSet::new();
+    if current != seen
+        || !current.iter().all(|s| valid_id(&s.id) && ids.insert(&s.id))
+        || index >= current.len()
+    {
+        return Err(STALE);
+    }
+    let next = if up {
+        index.checked_sub(1)
+    } else {
+        index.checked_add(1)
+    }
+    .filter(|i| *i < current.len())
+    .ok_or(STALE)?;
+    let mut sections = current.to_vec();
+    sections.swap(index, next);
+    Ok((sections, next))
+}
+
 pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultWire<View> {
     let url = |suffix: &str| format!("{}/api/{suffix}", api.origin);
     let get = |suffix: &str| api.session(api.client.get(url(suffix)));
     Ok(match action {
+        Action::Arrange(section) => {
+            let sections = menu(api, scope).await?.sections;
+            let index = sections.iter().position(|s| s == &section).ok_or(STALE)?;
+            View::Layout(sections, index)
+        }
+        Action::Shift(seen, index, up) => {
+            let current = menu(api, scope).await?.sections;
+            let (sections, next) = reordered(&current, &seen, index, up)?;
+            let ids: Vec<_> = sections.iter().map(|s| &s.id).collect();
+            checked(
+                api.session(api.client.put(url("admin/sections/order")))
+                    .json(&json!({"sectionIds":ids})),
+            )
+            .await?;
+            View::Layout(sections, next)
+        }
+        Action::ConfirmDelete(section) => View::ConfirmDelete(section),
+        Action::Delete(section) => {
+            if !menu(api, scope).await?.sections.contains(&section) {
+                return Err(STALE);
+            }
+            let path = format!("admin/sections/{}", id(&section.id)?);
+            let result = api
+                .session(api.client.delete(url(&path)))
+                .send()
+                .await
+                .map_err(|_| NETWORK)?;
+            if result.status().as_u16() == 409 {
+                return Err("Można usunąć tylko pustą sekcję.");
+            }
+            crate::http::status(result.status().as_u16())?;
+            View::Deleted
+        }
         Action::Section(key, name) => {
             let req = match &key {
                 Some(k) => api.client.patch(url(&format!("admin/sections/{}", id(k)?))),
@@ -235,4 +301,20 @@ fn rejects_ambiguous_subjects() {
     ] {
         assert!(serde_json::from_value::<Rule>(data).is_err());
     }
+}
+
+#[test]
+fn section_moves_require_current_unique_lists_and_valid_neighbors() {
+    let sections = ["a", "b"].map(|s| Section {
+        id: s.into(),
+        name: s.into(),
+    });
+    let (shifted, index) = reordered(&sections, &sections, 0, false).unwrap();
+    assert_eq!(index, 1);
+    assert_eq!(shifted[1], sections[0]);
+    assert!(reordered(&sections, &shifted, 1, true).is_err());
+    assert!(reordered(&sections, &sections, 0, true).is_err());
+    assert!(reordered(&sections, &sections, 1, false).is_err());
+    let dup = vec![sections[0].clone(); 2];
+    assert!(reordered(&dup, &dup, 0, false).is_err());
 }

@@ -16,9 +16,9 @@ pub(super) fn choices(
     if allowed("manageChannels") {
         items.push(edit("+ Nowa sekcja", Edit::Section(None)));
         for s in &menu.sections {
-            items.push(edit(
-                format!("Edytuj sekcję    ·    {}", s.name),
-                Edit::Section(Some(s.clone())),
+            items.push(access(
+                format!("Sekcja    ·    {}", s.name),
+                Action::Arrange(s.clone()),
             ));
         }
     }
@@ -41,6 +41,45 @@ pub(super) fn choices(
 pub(super) fn show(t: &mut Tools, view: View) {
     let back = request("Wróć do ustawień", Request::Menu);
     match view {
+        View::Layout(sections, index) => {
+            let Some(section) = sections.get(index) else {
+                return;
+            };
+            let mut items = vec![edit("Zmień nazwę", Edit::Section(Some(section.clone())))];
+            if index > 0 {
+                items.push(access(
+                    format!("Przenieś nad · {}", sections[index - 1].name),
+                    Action::Shift(sections.clone(), index, true),
+                ));
+            }
+            if let Some(next) = sections.get(index + 1) {
+                items.push(access(
+                    format!("Przenieś pod · {}", next.name),
+                    Action::Shift(sections.clone(), index, false),
+                ));
+            }
+            items.push(access(
+                "Usuń pustą sekcję…",
+                Action::ConfirmDelete(section.clone()),
+            ));
+            items.push(back);
+            t.show(
+                format!("{} / {} · {}", index + 1, sections.len(), section.name),
+                "",
+                items,
+            );
+        }
+        View::ConfirmDelete(section) => {
+            t.show(
+                format!("Usunąć sekcję „{}”?", section.name),
+                "",
+                vec![
+                    access("Anuluj", Action::Arrange(section.clone())),
+                    access(format!("Usuń · {}", section.name), Action::Delete(section)),
+                ],
+            );
+        }
+        View::Deleted => t.show("Usunięto sekcję", "", vec![back]),
         View::Section(s) => t.show(format!("Zapisano sekcję {}", s.name), "", vec![back]),
         View::Saved(target, subject) => t.show(
             "Zapisano uprawnienia",
@@ -207,4 +246,20 @@ fn member_editor_preserves_subject_and_target() {
     assert_eq!(rule.subject, subject);
     assert_eq!(rule.deny, ["viewChannel"]);
     assert!(rule.allow.is_empty());
+}
+
+#[test]
+fn section_delete_defaults_to_cancel() {
+    let mut tools = Tools::default();
+    let section = stellarr_client::chat_ops::admin::access::Section {
+        id: "s".into(),
+        name: "News".into(),
+    };
+    show(&mut tools, View::ConfirmDelete(section.clone()));
+    assert!(
+        matches!(&tools.choices[tools.selected].1,Pick::Run(Op::Admin(Request::Access(Action::Arrange(s)))) if s==&section)
+    );
+    assert!(
+        matches!(&tools.choices[1].1,Pick::Run(Op::Admin(Request::Access(Action::Delete(s)))) if s==&section)
+    );
 }
