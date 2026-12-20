@@ -61,6 +61,7 @@ enum End {
     Leave,
     Switch,
     Locked,
+    AccountChanged,
 }
 
 #[allow(clippy::result_large_err)]
@@ -78,7 +79,7 @@ async fn exercise(end: End) {
         events,
         wake: Box::new(|| {}),
     };
-    if matches!(end, End::Locked) {
+    if matches!(end, End::Locked | End::AccountChanged) {
         ui.call("dm", "Mira", "peer", true);
     } else {
         ui.select(Some(0));
@@ -95,6 +96,18 @@ async fn exercise(end: End) {
         })
         .await
         .unwrap();
+        if matches!(end, End::AccountChanged) {
+            ws.send(Message::text(
+                r#"{"type":"event","name":"EncryptionAccountChanged","data":{}}"#,
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(
+                updates.recv().await,
+                Some(Event::Voice(Update::Failed(1, LOST)))
+            ));
+            return;
+        }
         ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
         if matches!(end, End::Locked) {
             // No current epoch. The worker must not attempt a plain seat or
@@ -249,6 +262,7 @@ async fn hub_wire_and_cleanup() {
         End::Leave,
         End::Switch,
         End::Locked,
+        End::AccountChanged,
     ] {
         exercise(mode).await
     }

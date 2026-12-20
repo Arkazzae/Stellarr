@@ -539,7 +539,12 @@ impl Link {
                     let v: Value = serde_json::from_str(&t).map_err(|_| INVALID)?;
                     if v["type"] == "event" {
                         let name = v["name"].as_str();
+                        // This socket can receive revocation while chat is
+                        // blocked on HTTP. Stop media before any revalidation.
                         if name == Some("SessionEnded")
+                            || (self.direct
+                                && self.encrypted
+                                && name == Some("EncryptionAccountChanged"))
                             || (matches!(
                                 name,
                                 Some(
