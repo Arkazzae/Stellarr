@@ -24,7 +24,7 @@ monitor="$(dirname "$binary")/stellarr-monitor"
 if [[ -f $monitor ]]; then
     install -m 755 "$monitor" "$app/usr/bin/stellarr-monitor"
 fi
-cp packaging/PULSE.txt packaging/SONORA.txt packaging/OGG.txt packaging/OPUS.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
+cp packaging/PULSE.txt packaging/SONORA.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
 cp ../web/public/pwa/icon-512.png "$app/stellarr.png"
 ln -s stellarr.png "$app/.DirIcon"
 ln -s usr/bin/stellarr-desktop "$app/AppRun"

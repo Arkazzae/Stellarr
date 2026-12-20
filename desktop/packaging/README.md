@@ -88,8 +88,8 @@ Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use th
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 cargo build --locked --release -p stellarr-desktop --features windows-gui
 New-Item -ItemType Directory -Force target/dist
-Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/SONORA.txt,packaging/OGG.txt target/dist
-Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/SONORA.txt,target/dist/OGG.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
+Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/SONORA.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
+Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/SONORA.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
 & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
 ```
 
