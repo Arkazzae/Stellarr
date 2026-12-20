@@ -96,7 +96,7 @@ jobs:
           check desktop '^(desktop/|media/|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
-          check chat_api '^(web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
+          check chat_api '^(locales/|desktop/(tools/bake-labels\.mjs$|crates/demo/src/)|web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
           check init '^(init/|\.github/workflows/ci\.yml$)'
           # website/ is the project site, its own npm project outside the root
           # workspaces. It shares the shared Outfit files and serves install.sh.
@@ -140,6 +140,8 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      - name: Check embedded desktop labels against the web catalogs
+        run: node tools/bake-labels.mjs --check
       - name: Check SFrame in both directions with the browser implementation
         run: cargo test --release --locked -p stellarr-client --lib web_sframe_interop -- --ignored
       - name: Check native passkey ceremonies against a fresh loopback instance

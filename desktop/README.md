@@ -1,6 +1,6 @@
 # Stellarr Desktop
 
-Stellarr Desktop is a native Rust client for Stellarr servers. Its Polish interface uses the same scene code for the desktop window, snapshots and rendering benchmarks. The window uses winit and wgpu. There is no embedded browser.
+Stellarr Desktop is a native Rust client for Stellarr servers. Its interface uses the same scene code for the desktop window, snapshots and rendering benchmarks. The window uses winit and wgpu. There is no embedded browser.
 
 See the [0.3.0 release notes](releases/0.3.0.md) for changes since [0.2.0](releases/0.2.0.md) and the [installation guide](packaging/README.md) for Linux x64 and Windows x64 downloads, checksums and packaging.
 
@@ -208,6 +208,8 @@ The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same
 
 - [Layout](crates/ui/src/layout.rs), [input](crates/ui/src/input.rs), [animation](crates/ui/src/animation.rs) and [timeline](crates/ui/src/timeline.rs) handle hit testing, focus, transitions and visible rows.
 - [Paint](crates/ui/src/paint.rs) implements clipping, compositing, masks, rounded rectangles and scrolling. The [recorder](crates/ui/src/paint/record.rs) shares geometry with the CPU renderer and caches glyphs in a 1024 × 1024 coverage texture. A separate 504 × 600 RGBA texture holds the mascot scenes and default avatars.
+- [Language](crates/demo/src/language.rs) supports Polish, English and German. Cycle languages at sign-in or choose a language in appearance settings. Account changes save immediately. On logout the original sign-in language returns. Some tools and errors still use Polish. Set `STELLARR_LANG=en`, `de` or `pl` to choose a startup language.
+- Shared static labels use `web!("room.tabLinks")`. Run `node tools/bake-labels.mjs` from this directory after changing keys or catalogs and commit the generated Rust file. CI runs `node tools/bake-labels.mjs --check`. Rust builds and the native client use only the generated code. Use `tr!` and `tr_fmt!` for native wording and parameterized labels, keeping user input and identifiers in arguments.
 - [Text](crates/ui/src/text.rs) uses embedded Outfit masks and [system font fallback](crates/ui/src/text/fallback.rs) for additional grapheme clusters. See the [character list](crates/ui/src/text/characters.txt) and [license](crates/ui/src/text/OFL.txt). Run `node tools/bake-font.mjs` to rebuild the masks from the web client’s Outfit files.
 - [Icons and art](crates/ui/src/icons.rs) use the broken stroke variant from `packages/stellarr-icons`, the mark from `website/src/images/logo/small.svg`, and the login illustration, welcome sticker and 20 default avatars from `web/public/`. Run `node tools/bake-art.mjs` to rebuild them. Both generators work with Node 24+ and local Chrome. The compiled application embeds the generated files and needs neither tool at runtime. Friends empty states also embed WebP images from `web/public/mascot` at build time. Run `node tools/bake-emoji.mjs` to refresh the curated DM emoji and search terms from the web table.
 - [Chat scene](crates/demo/src/lib.rs) and [view](crates/demo/src/view.rs) serve the [native shell](crates/app/src/main.rs), [image exporter](crates/demo/examples/chat.rs) and [engine benchmark](crates/demo/benches/engine.rs).
