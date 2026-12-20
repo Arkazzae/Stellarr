@@ -1049,10 +1049,10 @@ impl ChatScene {
         self.paint_card(s);
         self.emoji.draw(s, self.picker_area(), &self.images.emoji);
         self.draw_gifs(s);
-        self.draw_tools(s);
         if self.appearance.open {
             self.draw_appearance(s);
         }
+        self.draw_tools(s);
         self.paint_voice_overlay(s);
     }
 }

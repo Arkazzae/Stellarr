@@ -1023,7 +1023,7 @@ impl ChatScene {
             }
             Admin => {
                 self.shell.drawer = false;
-                self.open_appearance();
+                self.open_user_settings();
             }
             Attach => self.open_attach(),
             More(i) => self.open_more(i),

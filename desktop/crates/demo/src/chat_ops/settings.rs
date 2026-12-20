@@ -6,6 +6,10 @@ impl ChatScene {
             0 => admin::request(web!("settings.group.account"), Request::Account),
             1 => security::overview(),
             2 => admin::notices::personal(),
+            5 => run(
+                web!("settings.sessions.title"),
+                Op::Security(stellarr_client::chat_ops::security::Op::Activity),
+            ),
             4 => {
                 if let Some(v) = &mut self.voice {
                     if v.source().is_some() {

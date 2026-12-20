@@ -286,7 +286,7 @@ impl ChatScene {
         if self.gifs.open() {
             return Cursor::Pointer;
         }
-        if self.appearance.open {
+        if self.appearance.open && !self.tools.is_open() && !self.social.open {
             return self.appearance.cursor();
         }
         if self.social.open {
@@ -325,7 +325,7 @@ impl ChatScene {
         if self.gif_event(&event, now_ms) {
             return true;
         }
-        if self.appearance.open {
+        if self.appearance.open && !self.tools.is_open() && !self.social.open {
             self.appearance_event(event);
             return true;
         }

@@ -6,7 +6,9 @@ use stellarr_client::chat_ops::appearance::Custom;
 use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
+mod pages;
 mod pane;
+use pages::{Link, Page};
 use pane::Target;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,8 @@ pub(super) struct Appearance {
     deferred: Option<Theme>,
     system_light: bool,
     collapsed: bool,
+    page: Page,
+    nav_scroll: i32,
     focus: Option<Target>,
     pressed: Option<Target>,
     scroll: i32,
@@ -239,14 +243,37 @@ impl ChatScene {
                 .unwrap_or_else(|| t.selected().map_or(PRESETS[t.preset].accent, |c| c.accent))
         );
     }
-    pub fn open_appearance(&mut self) {
-        self.appearance.board.cancel();
-        self.appearance.open = true;
-        self.appearance.scroll = 0;
-        self.appearance.focus = None;
-        self.appearance.pressed = None;
-        self.appearance.reset = false;
+    /// The gear beside the account opens the pane the web opens.
+    pub(super) fn open_user_settings(&mut self) {
+        self.open_settings(None)
+    }
+    fn open_settings(&mut self, page: Option<Page>) {
+        let a = &mut self.appearance;
+        a.board.cancel();
+        a.open = true;
+        a.page = page.unwrap_or(Page::Appearance);
+        a.nav_scroll = 0;
+        a.scroll = 0;
+        a.focus = None;
+        a.pressed = None;
+        a.reset = false;
+        a.error = None;
         self.sync_hex();
+        // A narrow strip starts scrolled to the selected tab.
+        let l = self.settings_layout();
+        if let Some(tab) = l
+            .items
+            .iter()
+            .find(|i| i.target == Target::Nav(self.appearance.page))
+        {
+            self.appearance.nav_scroll = l.reveal(tab.rect);
+        }
+    }
+    /// Closing cancels an unsaved appearance preview, as Escape always has.
+    pub(super) fn close_settings(&mut self) {
+        self.appearance.board.cancel();
+        self.appearance.open = false;
+        self.revert_preview();
     }
     fn activate_setting(&mut self, target: Target) {
         use Target::*;
@@ -318,13 +345,38 @@ impl ChatScene {
                 a.board.sync(&t);
             }
             Name | Role(_) | Css => return,
-            Close | Nav(_) => {
-                self.appearance.board.cancel();
-                self.appearance.open = false;
-                self.revert_preview();
-                if let Nav(index) = target {
-                    self.setting_request(index);
-                }
+            Nav(page) if a.page == page => return,
+            // An unsaved preview keeps the pane until it is saved, or until
+            // Escape throws it away together with the sheet.
+            Nav(_) | Logout | Launch(_) if a.dirty() || a.hex.len() != 6 => {
+                a.error = Some(tr!(
+                    "Najpierw zapisz albo naciśnij Esc",
+                    "Save first or press Escape",
+                    "Erst speichern oder Esc drücken"
+                ));
+                return;
+            }
+            Launch(link) => {
+                a.error = None;
+                self.open_link(link);
+                return;
+            }
+            Nav(page) => {
+                a.board.cancel();
+                a.page = page;
+                a.focus = Some(target);
+                a.pressed = None;
+                a.scroll = 0;
+                a.error = None;
+                return;
+            }
+            Close => {
+                self.close_settings();
+                return;
+            }
+            Logout => {
+                self.close_settings();
+                self.action = Some(Action::Logout);
                 return;
             }
             Language(i) => {
@@ -432,9 +484,7 @@ impl ChatScene {
             pos.and_then(|(x, y)| {
                 items
                     .iter()
-                    .find(|it| {
-                        it.rect.contains(x, y) && (!it.scrolling || layout.body.contains(x, y))
-                    })
+                    .find(|it| it.rect.contains(x, y) && layout.clip(it).contains(x, y))
                     .map(|it| it.target)
             })
         };
@@ -468,6 +518,13 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) => activate = a.focus,
             Event::Scroll(delta) => {
+                if self.pointer.is_some_and(|(x, y)| layout.nav.contains(x, y)) {
+                    a.nav_scroll = i64::from(layout.nav_offset)
+                        .saturating_add(delta)
+                        .clamp(0, layout.nav_max as i64) as i32;
+                    a.pressed = None;
+                    return;
+                }
                 a.scroll = (i64::from(layout.offset).saturating_add(delta))
                     .clamp(0, layout.max as i64) as i32;
                 a.pressed = None
@@ -486,12 +543,11 @@ impl ChatScene {
                     });
                 let item = &items[i];
                 a.focus = Some(item.target);
+                if matches!(item.target, Target::Nav(_)) {
+                    a.nav_scroll = layout.reveal(item.rect);
+                }
                 if item.scrolling {
-                    let r = item.rect;
-                    let top = layout.body.y;
-                    let end = top + layout.body.height as i32;
-                    let dy = (r.y - top).min(0) + (r.y + r.height as i32 - end).max(0);
-                    a.scroll = (layout.offset + dy).clamp(0, layout.max)
+                    a.scroll = layout.bring(item.rect)
                 }
             }
             Event::Text(_) | Event::Key(Key::Backspace | Key::Delete | Key::SelectAll)
@@ -533,6 +589,10 @@ impl ChatScene {
     }
 }
 impl ChatScene {
+    #[cfg(test)]
+    pub(crate) fn open_appearance(&mut self) {
+        self.open_settings(Some(Page::Appearance))
+    }
     #[cfg(test)]
     pub(crate) fn wallpaper_controls_preview(&mut self) {
         self.appearance.scroll = self.settings_layout().max.saturating_sub(42);
@@ -609,6 +669,7 @@ mod tests {
             vec!["ogólny".into()],
         );
         chat.activate(Control::Admin);
+        chat.open_settings(Some(Page::Appearance));
         chat
     }
     #[test]
@@ -659,7 +720,7 @@ mod tests {
         c.event(Event::Key(Key::Escape), 0);
         assert_eq!(c.appearance.current, Theme::default());
         assert!(c.take_action().is_none());
-        c.open_appearance();
+        c.open_settings(Some(Page::Appearance));
         c.activate_setting(Target::Preset(4));
         c.activate_setting(Target::Size(1));
         c.activate_setting(Target::Density(true));
@@ -703,7 +764,7 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
             if cancel {
                 c.activate_setting(Target::Close);
-                c.open_appearance();
+                c.open_settings(Some(Page::Appearance));
                 assert!(!c.receive_theme_file());
                 assert_eq!(c.appearance.current, Theme::default());
             } else {
@@ -808,6 +869,178 @@ mod tests {
                     row.height(c.geometry.column(), c.appearance.style),
                     c.room().timeline.height(i)
                 )
+            }
+        }
+    }
+    fn navs(c: &ChatScene) -> Vec<Page> {
+        c.settings_layout()
+            .items
+            .iter()
+            .filter_map(|i| match i.target {
+                Target::Nav(p) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn settings_follow_the_web_groups_and_frames() {
+        let order: Vec<_> = Page::GROUPS
+            .iter()
+            .flat_map(|g| g.1.iter().copied())
+            .collect();
+        assert_eq!(order.len(), 12);
+        for (w, h, rail) in [
+            (320, 700, 0),
+            (680, 680, 0),
+            (900, 700, 220),
+            (1280, 800, 252),
+        ] {
+            let mut c = scene(w, h);
+            assert_eq!(navs(&c), order);
+            let l = c.settings_layout();
+            assert_eq!(l.rail, rail);
+            assert!(l.items.iter().any(|i| i.target == Target::Logout));
+            match w {
+                1280 => assert_eq!((l.dialog.width, l.dialog.height), (1120, 752)),
+                900 => assert_eq!((l.dialog.width, l.dialog.height), (868, 668)),
+                _ => assert_eq!(l.dialog, Rect::new(0, 0, w, h)),
+            }
+            for page in order.iter().copied() {
+                c.activate_setting(Target::Nav(page));
+                assert_eq!(c.appearance.page, page);
+                let l = c.settings_layout();
+                let tab = l
+                    .items
+                    .iter()
+                    .find(|i| i.target == Target::Nav(page))
+                    .unwrap();
+                c.appearance.nav_scroll = l.reveal(tab.rect);
+                let l = c.settings_layout();
+                let tab = l
+                    .items
+                    .iter()
+                    .find(|i| i.target == Target::Nav(page))
+                    .unwrap();
+                assert_eq!(
+                    tab.rect.intersection(l.nav),
+                    Some(tab.rect),
+                    "{page:?} at {w}"
+                );
+                let mut s = Surface::recorder(w, h);
+                c.draw(&mut s);
+            }
+            c.activate_setting(Target::Close);
+            c.open_settings(Some(Page::Shortcuts));
+            let l = c.settings_layout();
+            let tab = l
+                .items
+                .iter()
+                .find(|i| i.target == Target::Nav(Page::Shortcuts))
+                .unwrap();
+            assert_eq!(tab.rect.intersection(l.nav), Some(tab.rect));
+        }
+        let mut demo = ChatScene::new(1280, 800, 10);
+        demo.open_settings(None);
+        assert_eq!(navs(&demo), [Page::Appearance, Page::Language]);
+        assert!(
+            !demo
+                .settings_layout()
+                .items
+                .iter()
+                .any(|i| i.target == Target::Logout)
+        );
+    }
+    #[test]
+    fn unsaved_appearance_holds_navigation_and_logout_until_escape() {
+        let mut c = scene(1280, 800);
+        c.activate_setting(Target::Preset(4));
+        for target in [Target::Nav(Page::Language), Target::Logout] {
+            c.activate_setting(target);
+            assert_eq!(c.appearance.page, Page::Appearance);
+            assert!(c.appearance.open && c.appearance.error.is_some());
+            assert!(c.take_action().is_none());
+        }
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.appearance.open);
+        assert_eq!(c.appearance.current, Theme::default());
+        c.open_settings(Some(Page::Appearance));
+        c.activate_setting(Target::Nav(Page::Language));
+        assert_eq!(c.appearance.page, Page::Language);
+        c.activate_setting(Target::Logout);
+        assert!(!c.appearance.open);
+        assert_eq!(c.take_action(), Some(Action::Logout));
+    }
+    #[test]
+    fn language_pane_picks_by_pointer_and_keyboard() {
+        let mut c = scene(680, 680);
+        c.activate_setting(Target::Nav(Page::Language));
+        let l = c.settings_layout();
+        let row = l
+            .items
+            .iter()
+            .find(|i| i.target == Target::Language(1))
+            .unwrap()
+            .rect;
+        for e in [Event::Move(row.x + 30, row.y + 20), Event::Down, Event::Up] {
+            c.event(e, 0);
+        }
+        assert_eq!(language::current(), language::Locale::En);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Language(language::Locale::En))
+        ));
+        c.appearance.focus = Some(Target::Language(1));
+        c.event(Event::Key(Key::Down), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(language::current(), language::Locale::De);
+        c.event(Event::Key(Key::Up), 0);
+        c.event(Event::Key(Key::Up), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(language::current(), language::Locale::Pl);
+    }
+    #[test]
+    fn launched_dialogs_sit_above_the_sheet() {
+        let mut c = scene(1280, 800);
+        c.activate_setting(Target::Nav(Page::Notifications));
+        c.activate_setting(Target::Launch(Link::Notices));
+        assert!(c.tools.is_open() && c.appearance.open);
+        assert!(matches!(c.take_action(), Some(Action::Chat(..))));
+        c.chat_result(c.active, stellarr_client::chat_ops::ResultView::Error("x"));
+        // The dialog takes the keys while it is open, and Escape returns.
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open() && c.appearance.open);
+        c.activate_setting(Target::Nav(Page::Voice));
+        c.activate_setting(Target::Launch(Link::Media));
+        assert!(c.appearance.error.is_some() && !c.tools.is_open());
+        c.activate_setting(Target::Nav(Page::Encryption));
+        c.activate_setting(Target::Launch(Link::Direct));
+        assert!(!c.appearance.open && c.social.open);
+    }
+    /// Writes the panes beside the web captures (320 × 700, 680 × 680, 1280 × 800).
+    #[test]
+    #[ignore = "writes synthetic settings previews to STELLARR_PREVIEW_DIR"]
+    fn preview_settings() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(320, 700), (680, 680), (900, 700), (1280, 800)] {
+            for page in Page::GROUPS.iter().flat_map(|g| g.1.iter().copied()) {
+                let mut c = ChatScene::connected(
+                    w,
+                    h,
+                    "Klub Nocny".into(),
+                    "Ada Nowak".into(),
+                    vec!["ogólny".into()],
+                );
+                c.open_settings(Some(page));
+                let mut s = Surface::new(w, h);
+                c.draw(&mut s);
+                let path = dir.join(format!("settings-{page:?}-{w}.ppm").to_lowercase());
+                let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                write!(out, "P6\n{w} {h}\n255\n").unwrap();
+                for p in s.pixels().as_chunks::<4>().0 {
+                    out.write_all(&p[..3]).unwrap()
+                }
+                out.flush().unwrap()
             }
         }
     }
