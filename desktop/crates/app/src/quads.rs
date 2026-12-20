@@ -1,0 +1,179 @@
+//! One ordered, instanced triangle strip draw for all shapes and glyphs.
+use stellarr_ui::paint::Surface;
+use wgpu as w;
+
+type Instance = [f32; 18];
+
+pub struct Quads {
+    pipeline: w::RenderPipeline,
+    atlas: Option<(w::Texture, w::BindGroup, u64)>,
+    instances: Vec<Instance>,
+    buffer: w::Buffer,
+}
+
+impl Quads {
+    pub fn new(device: &w::Device) -> Self {
+        let shader = device.create_shader_module(w::include_wgsl!("ui.wgsl"));
+        let attributes = w::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4,
+            3 => Float32x4,
+            4 => Float32x2,
+        ];
+        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some("Stellarr UI"),
+            layout: None,
+            vertex: w::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[w::VertexBufferLayout {
+                    array_stride: size_of::<Instance>() as u64,
+                    step_mode: w::VertexStepMode::Instance,
+                    attributes: &attributes,
+                }],
+            },
+            primitive: w::PrimitiveState {
+                topology: w::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(w::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(w::ColorTargetState {
+                    format: w::TextureFormat::Rgba8Unorm,
+                    blend: Some(w::BlendState::ALPHA_BLENDING),
+                    write_mask: w::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            atlas: None,
+            instances: Vec::new(),
+            buffer: vertex_buffer(device, 65536),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.atlas = None;
+    }
+
+    pub fn draw(
+        &mut self,
+        device: &w::Device,
+        queue: &w::Queue,
+        encoder: &mut w::CommandEncoder,
+        target: &w::TextureView,
+        list: &Surface,
+    ) {
+        let (data, width, height) = list.atlas();
+        let (atlas, group, revision) = self.atlas.get_or_insert_with(|| {
+            let atlas = device.create_texture(&w::TextureDescriptor {
+                label: Some("Glyph atlas"),
+                size: w::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::R8Unorm,
+                usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let group = device.create_bind_group(&w::BindGroupDescriptor {
+                label: None,
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[w::BindGroupEntry {
+                    binding: 0,
+                    resource: w::BindingResource::TextureView(
+                        &atlas.create_view(&Default::default()),
+                    ),
+                }],
+            });
+            (atlas, group, u64::MAX)
+        });
+        if *revision != list.atlas_revision() {
+            queue.write_texture(
+                atlas.as_image_copy(),
+                data,
+                w::TexelCopyBufferLayout {
+                    bytes_per_row: Some(width),
+                    ..Default::default()
+                },
+                atlas.size(),
+            );
+            *revision = list.atlas_revision();
+        }
+        self.instances.clear();
+        let sx = 2. / list.width() as f32;
+        let sy = -2. / list.height() as f32;
+        for cmd in list.commands() {
+            let r = cmd.rect;
+            let Some(c) = r.intersection(cmd.clip) else {
+                continue;
+            };
+            let t = cmd.color;
+            let (x, y) = cmd.mask.map_or((-1., -1.), |(x, y)| (x as f32, y as f32));
+            self.instances.push([
+                r.x as f32,
+                r.y as f32,
+                r.width as f32,
+                r.height as f32,
+                c.x as f32,
+                c.y as f32,
+                c.width as f32,
+                c.height as f32,
+                cmd.radius as f32,
+                cmd.stroke.unwrap_or(0) as f32,
+                x,
+                y,
+                t.r as f32 / 255.,
+                t.g as f32 / 255.,
+                t.b as f32 / 255.,
+                t.a as f32 / 255.,
+                sx,
+                sy,
+            ]);
+        }
+        let bytes = bytemuck::cast_slice(&self.instances);
+        if bytes.len() as u64 > self.buffer.size() {
+            self.buffer = vertex_buffer(device, bytes.len().next_power_of_two() as u64);
+        }
+        queue.write_buffer(&self.buffer, 0, bytes);
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some("Chat"),
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: w::Operations {
+                    load: w::LoadOp::Clear(w::Color::BLACK),
+                    store: w::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &*group, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        pass.draw(0..4, 0..self.instances.len() as u32);
+    }
+}
+
+fn vertex_buffer(device: &w::Device, size: u64) -> w::Buffer {
+    device.create_buffer(&w::BufferDescriptor {
+        label: Some("UI instances"),
+        size,
+        usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}

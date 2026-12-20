@@ -1,0 +1,237 @@
+#![forbid(unsafe_code)]
+
+use std::hint::black_box;
+use std::time::Instant;
+use stellarr_demo::{ChatScene, Event};
+use stellarr_ui::{paint::Surface, text::wrap, timeline::Timeline};
+
+const WARMUP: usize = 20;
+const SAMPLES: usize = 201;
+
+fn measure<T>(
+    name: &str,
+    batch: usize,
+    mut setup: impl FnMut() -> T,
+    mut run: impl FnMut(&mut T, usize),
+) {
+    let mut samples = Vec::with_capacity(SAMPLES);
+    for sample in 0..WARMUP + SAMPLES {
+        let mut state = setup();
+        let start = Instant::now();
+        for i in 0..batch {
+            run(black_box(&mut state), i);
+        }
+        black_box(&state);
+        let ns = start.elapsed().as_nanos() as f64 / batch as f64;
+        if sample >= WARMUP {
+            samples.push(ns);
+        }
+    }
+    samples.sort_unstable_by(f64::total_cmp);
+    let [p50, p95, p99] = [50, 95, 99].map(|p| samples[(SAMPLES * p).div_ceil(100) - 1]);
+    if std::env::var_os("STELLARR_JSON").is_some() {
+        println!(
+            r#"{{"case":"{name}","unit":"ns/op","samples":{SAMPLES},"warmup":{WARMUP},"batch":{batch},"p50":{p50:.2},"p95":{p95:.2},"p99":{p99:.2}}}"#
+        );
+    } else {
+        println!("{name:38} {batch:6} {p50:12.1} {p95:12.1} {p99:12.1}");
+    }
+}
+
+fn timeline(rows: usize) {
+    let heights: Vec<_> = (0..rows).map(|i| 52 + (i * 13 % 6) as u32 * 18).collect();
+    let setup = || {
+        let mut t = Timeline::new(&heights, 800);
+        t.scroll_to(t.offset() / 2);
+        t
+    };
+    let mut check = setup();
+    let anchor = check.visible().start;
+    let y = check.row_y(anchor);
+    check.set_height(0, 100);
+    check.append(&[70]);
+    check.prepend(&[80; 16]);
+    assert_eq!(check.len(), rows + 17);
+    assert_eq!(check.row_y(anchor + 16), y);
+    assert_eq!(check.visible().start, anchor + 16);
+
+    measure(&format!("scroll + visible / {rows}"), 256, setup, |t, _| {
+        t.scroll_by(37);
+        let range = t.visible();
+        black_box((t.row_y(range.start), range));
+    });
+    measure(&format!("height edit / {rows}"), 256, setup, |t, i| {
+        let row = i * 379 % rows;
+        t.set_height(row, t.height(row) + 18);
+    });
+    measure(
+        &format!("append 1 + prepend 16 / {rows}"),
+        1,
+        setup,
+        |t, _| {
+            t.append(black_box(&[76]));
+            t.prepend(black_box(&heights[..16]));
+        },
+    );
+    measure(
+        &format!("append 1 + prepend 200 / {rows}"),
+        1,
+        setup,
+        |t, _| {
+            t.append(black_box(&[76]));
+            t.prepend(black_box(&heights[..200]));
+        },
+    );
+}
+
+fn painting(width: u32, height: u32) {
+    let mut surface = Surface::new(width, height);
+    let mut reference = Surface::new(width, height);
+    let mut chat = ChatScene::new(width, height, 10_000);
+    chat.draw(&mut surface);
+    let before = surface.pixels().to_vec();
+    for delta in [-37, 12, -1, 50, 0, -2000, 111, -2_000_000, 20, 2_000_000] {
+        chat.scroll_and_draw(&mut surface, delta);
+        if delta == -37 {
+            assert_ne!(before, surface.pixels(), "scroll should change pixels");
+        }
+        chat.draw(&mut reference);
+        assert!(
+            reference.pixels() == surface.pixels(),
+            "scroll mismatch at {delta}"
+        );
+    }
+
+    for kind in ["full", "messages", "incremental"] {
+        let mut scene = ChatScene::new(width, height, 10_000);
+        scene.draw(&mut surface);
+        measure(
+            &format!("scroll + {kind} / {width}x{height}"),
+            1,
+            || (),
+            |_, _| {
+                if kind == "incremental" {
+                    scene.scroll_and_draw(&mut surface, -17);
+                } else {
+                    scene.scroll_by(-17);
+                    if kind == "full" {
+                        scene.draw(&mut surface);
+                    } else {
+                        scene.draw_messages(&mut surface);
+                    }
+                }
+                black_box(surface.pixels());
+            },
+        );
+        scene.draw(&mut reference);
+        assert!(
+            reference.pixels() == surface.pixels(),
+            "{kind} repaint mismatch"
+        );
+    }
+}
+
+fn main() {
+    if std::env::var_os("STELLARR_JSON").is_none() {
+        println!(
+            "Wall time in ns/op | {WARMUP} warmups, {SAMPLES} samples | percentiles of batch means"
+        );
+        println!(
+            "{:38} {:>6} {:>12} {:>12} {:>12}",
+            "Case", "Batch", "p50", "p95", "p99"
+        );
+    }
+    for rows in [1_000, 10_000] {
+        timeline(rows);
+    }
+    let body = "Spotkajmy się o 20:30 przy zachodniej bramie. Stamtąd pójdziemy na wzgórze obok starego obserwatorium. Pamiętajcie o latarkach i ciepłych ubraniach!";
+    assert!(wrap(body, 15, 420).count() >= 2);
+    measure(
+        "wrap body / 420px",
+        64,
+        || (),
+        |_, _| {
+            for line in wrap(black_box(body), 15, 420) {
+                black_box(line);
+            }
+        },
+    );
+    measure(
+        "prepare 10000 rows / 1280x720",
+        1,
+        || None,
+        |state, _| {
+            *state = Some(ChatScene::new(1280, 720, black_box(10_000)));
+        },
+    );
+    let ids = (0..10_001).map(|i| i.to_string()).collect::<Vec<_>>();
+    let rows = ids
+        .iter()
+        .map(|id| stellarr_demo::Message {
+            id,
+            name: "Jan",
+            created_at: "2026-01-01T10:00:00Z",
+            content: body,
+            edited: false,
+        })
+        .collect::<Vec<_>>();
+    measure(
+        "merge live snapshot / 10000 + 1",
+        1,
+        || {
+            let mut scene = ChatScene::connected(
+                1280,
+                720,
+                "Klub".into(),
+                "Lena".into(),
+                vec!["ogólny".into()],
+            );
+            scene.snapshot(0, rows[..10000].iter().copied(), true);
+            scene
+        },
+        |scene, _| scene.snapshot(0, rows.iter().copied(), true),
+    );
+    let mut scene = ChatScene::new(1280, 720, 10_000);
+    let mut now_ms = 0;
+    measure(
+        "idle tick",
+        256,
+        || (),
+        |_, _| {
+            now_ms += 1;
+            black_box(black_box(&mut scene).tick(now_ms));
+        },
+    );
+    measure(
+        "pointer crossing",
+        256,
+        || (),
+        |_, i| {
+            now_ms += 1;
+            black_box(scene.event(Event::Move(40, 140 + 44 * (i as i32 % 4)), now_ms));
+        },
+    );
+    let mut recorder = Surface::recorder(1280, 720);
+    measure(
+        "record draw list / 1280x720",
+        1,
+        || (),
+        |_, _| {
+            recorder.reset();
+            scene.draw(&mut recorder);
+            black_box(recorder.commands());
+        },
+    );
+    measure(
+        "reflow 10000 rows / 420px round trip",
+        1,
+        || (),
+        |_, _| {
+            scene.resize(420, 580);
+            scene.resize(1280, 720);
+            black_box(&scene);
+        },
+    );
+    painting(1280, 720);
+    painting(1920, 1080);
+}

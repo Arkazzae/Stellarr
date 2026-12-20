@@ -1,0 +1,151 @@
+use stellarr_demo::{Event, Key};
+use winit::{
+    event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
+    keyboard::{Key as WKey, ModifiersState, NamedKey},
+};
+
+#[derive(Default)]
+pub struct Input {
+    modifiers: ModifiersState,
+    remainder: f64,
+    composing: bool,
+}
+
+impl Input {
+    pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
+        Some(match event {
+            WindowEvent::Focused(false) => {
+                *self = Self::default();
+                Event::Blur
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = position.to_logical::<f64>(scale);
+                Event::Move(p.x.floor() as i32, p.y.floor() as i32)
+            }
+            WindowEvent::CursorLeft { .. } => Event::Leave,
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state,
+                ..
+            } => {
+                if state.is_pressed() {
+                    Event::Down
+                } else {
+                    Event::Up
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.remainder -= match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 42.,
+                    MouseScrollDelta::PixelDelta(p) => p.y / scale,
+                };
+                let delta = self.remainder as i64;
+                self.remainder -= delta as f64;
+                if delta == 0 {
+                    return None;
+                }
+                Event::Scroll(delta)
+            }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.modifiers = mods.state();
+                return None;
+            }
+            WindowEvent::Ime(Ime::Preedit(text, _)) => {
+                self.composing = !text.is_empty();
+                Event::Preedit(text)
+            }
+            WindowEvent::Ime(Ime::Disabled) => {
+                self.composing = false;
+                Event::Preedit(String::new())
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                self.composing = false;
+                Event::Text(text)
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state.is_pressed() && !self.composing => {
+                use NamedKey::*;
+                match event.logical_key {
+                    WKey::Named(Tab) => Event::Tab {
+                        reverse: self.modifiers.shift_key(),
+                    },
+                    WKey::Named(Enter) => Event::Key(Key::Enter),
+                    WKey::Named(Backspace) => Event::Key(Key::Backspace),
+                    WKey::Named(Delete) => Event::Key(Key::Delete),
+                    WKey::Named(ArrowLeft) => Event::Key(Key::Left),
+                    WKey::Named(ArrowRight) => Event::Key(Key::Right),
+                    WKey::Named(ArrowUp) => Event::Key(Key::Up),
+                    WKey::Named(ArrowDown) => Event::Key(Key::Down),
+                    WKey::Named(Home) => Event::Key(Key::Home),
+                    WKey::Named(End) => Event::Key(Key::End),
+                    WKey::Named(PageUp) => Event::Key(Key::PageUp),
+                    WKey::Named(PageDown) => Event::Key(Key::PageDown),
+                    WKey::Named(Escape) => Event::Key(Key::Escape),
+                    _ if !self.modifiers.super_key()
+                        && (!self.modifiers.control_key() || self.modifiers.alt_key()) =>
+                    {
+                        let text = event.text?;
+                        if text.chars().any(char::is_control) {
+                            return None;
+                        }
+                        Event::Text(text.to_string())
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{DeviceId, TouchPhase},
+    };
+
+    #[test]
+    fn hidpi_motion_and_fractional_scroll_use_logical_pixels() {
+        let mut input = Input::default();
+        let device_id = DeviceId::dummy();
+        let motion = WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(23.5, 20.),
+        };
+        assert!(matches!(
+            input.translate(motion, 2.),
+            Some(Event::Move(11, 10))
+        ));
+        let wheel = WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., 1.)),
+            phase: TouchPhase::Moved,
+        };
+        assert!(input.translate(wheel.clone(), 2.).is_none());
+        assert!(matches!(
+            input.translate(wheel, 2.),
+            Some(Event::Scroll(-1))
+        ));
+    }
+
+    #[test]
+    fn ime_composition_clears_on_focus_loss() {
+        let mut input = Input::default();
+        let preedit = WindowEvent::Ime(Ime::Preedit("ź".into(), None));
+        assert!(matches!(
+            input.translate(preedit, 1.),
+            Some(Event::Preedit(_))
+        ));
+        assert!(input.composing);
+        assert!(matches!(
+            input.translate(WindowEvent::Focused(false), 1.),
+            Some(Event::Blur)
+        ));
+        assert!(!input.composing);
+    }
+}

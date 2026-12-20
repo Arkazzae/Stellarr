@@ -1,0 +1,205 @@
+use std::sync::Arc;
+use stellarr_ui::paint::Surface;
+use wgpu::{self as w, util::TextureBlitterBuilder};
+use winit::{dpi::PhysicalSize, window::Window};
+
+use crate::Result;
+
+pub struct Gpu {
+    surface: w::Surface<'static>,
+    config: w::SurfaceConfiguration,
+    device: w::Device,
+    queue: w::Queue,
+    quads: crate::quads::Quads,
+    blitter: w::util::TextureBlitter,
+    image: w::Texture,
+    view: w::TextureView,
+}
+
+impl Gpu {
+    pub async fn new(window: Arc<Window>) -> Result<Self> {
+        let instance = w::Instance::new(&w::InstanceDescriptor::from_env_or_default());
+        let surface = instance.create_surface(window)?;
+        let adapter = instance
+            .request_adapter(&w::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await?;
+        let info = adapter.get_info();
+        println!(
+            "{} {} • {} {:?} {:?}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            info.name,
+            info.backend,
+            info.device_type
+        );
+        let (device, queue) = adapter
+            .request_device(&w::DeviceDescriptor {
+                required_limits: w::Limits::downlevel_webgl2_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await?;
+        let mut config = surface
+            .get_default_config(&adapter, 1, 1)
+            .ok_or("Unsupported display surface")?;
+        // GLES can present unorm surfaces but may not support sRGB view aliases.
+        if config.format.is_srgb()
+            && !adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(w::DownlevelFlags::VIEW_FORMATS)
+        {
+            config.format = surface
+                .get_capabilities(&adapter)
+                .formats
+                .into_iter()
+                .find(|f| {
+                    matches!(
+                        f,
+                        w::TextureFormat::Bgra8Unorm | w::TextureFormat::Rgba8Unorm
+                    )
+                })
+                .ok_or("Adapter lacks compatible RGBA8 display views")?;
+        }
+        let blitter = TextureBlitterBuilder::new(&device, config.format)
+            .sample_type(w::FilterMode::Linear)
+            .build();
+        let (image, view) = canvas(&device, config.format, 1, 1);
+        Ok(Self {
+            quads: crate::quads::Quads::new(&device),
+            surface,
+            config,
+            device,
+            queue,
+            blitter,
+            image,
+            view,
+        })
+    }
+
+    pub fn resize(&mut self, size: PhysicalSize<u32>, width: u32, height: u32) -> Result<()> {
+        if size.width.max(size.height).max(width).max(height)
+            > self.device.limits().max_texture_dimension_2d
+        {
+            return Err("Window exceeds GPU texture limit".into());
+        }
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.device, &self.config);
+        if (width, height) != (self.image.width(), self.image.height()) {
+            self.quads.reset();
+            (self.image, self.view) = canvas(&self.device, self.config.format, width, height);
+        }
+        Ok(())
+    }
+
+    pub fn acquire(&self) -> Result<Option<w::SurfaceTexture>> {
+        match self.surface.get_current_texture() {
+            Ok(frame) => Ok(Some(frame)),
+            Err(w::SurfaceError::Lost | w::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                Ok(None)
+            }
+            Err(w::SurfaceError::Timeout) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn submit(&mut self, frame: &w::SurfaceTexture, list: &Surface) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let target = self.image.create_view(&Default::default());
+        self.quads
+            .draw(&self.device, &self.queue, &mut encoder, &target, list);
+        let output = frame.texture.create_view(&Default::default());
+        self.blitter
+            .copy(&self.device, &mut encoder, &self.view, &output);
+        self.queue.submit([encoder.finish()]);
+    }
+
+    pub fn wait(&self) -> Result<()> {
+        self.device.poll(w::PollType::Wait)?;
+        Ok(())
+    }
+
+    pub fn verify(&self, reference: &Surface) -> Result<()> {
+        let row = reference.width() * 4;
+        let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&w::BufferDescriptor {
+            label: Some("Smoke test readback"),
+            size: u64::from(stride) * u64::from(reference.height()),
+            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.image.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: w::TexelCopyBufferLayout {
+                    bytes_per_row: Some(stride),
+                    ..Default::default()
+                },
+            },
+            self.image.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(w::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        self.wait()?;
+        rx.recv()??;
+        let bytes = slice.get_mapped_range();
+        let max_delta = bytes
+            .chunks_exact(stride as usize)
+            .flat_map(|line| &line[..row as usize])
+            .zip(reference.pixels())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or_default();
+        println!("RGBA readback max channel delta = {max_delta}");
+        if max_delta > 2 {
+            return Err("GPU image differs from CPU reference".into());
+        }
+        Ok(())
+    }
+}
+
+fn canvas(
+    device: &w::Device,
+    format: w::TextureFormat,
+    width: u32,
+    height: u32,
+) -> (w::Texture, w::TextureView) {
+    // Match the surface's transfer function while keeping UI blending in RGBA8.
+    let srgb = w::TextureFormat::Rgba8UnormSrgb;
+    let image = device.create_texture(&w::TextureDescriptor {
+        label: Some("Chat canvas"),
+        size: w::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: w::TextureFormat::Rgba8Unorm,
+        usage: w::TextureUsages::TEXTURE_BINDING
+            | w::TextureUsages::COPY_SRC
+            | w::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: if format.is_srgb() {
+            std::slice::from_ref(&srgb)
+        } else {
+            &[]
+        },
+    });
+    let view = image.create_view(&w::TextureViewDescriptor {
+        format: format.is_srgb().then_some(srgb),
+        ..Default::default()
+    });
+    (image, view)
+}

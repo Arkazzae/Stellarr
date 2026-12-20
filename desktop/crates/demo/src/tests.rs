@@ -1,0 +1,262 @@
+use super::*;
+
+fn click(scene: &mut ChatScene, rect: Rect) {
+    scene.event(Event::Move(rect.x + 1, rect.y + 1), 0);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Up, 0);
+}
+
+#[test]
+fn edit_polish_text_and_commit_once() {
+    let mut scene = ChatScene::new(420, 580, 10);
+    let text = scene.geometry.text;
+    click(&mut scene, text);
+    scene.event(Event::Text("żółć".into()), 0);
+    click(&mut scene, text);
+    assert_eq!(scene.room().messages.len(), 10);
+    assert_eq!(scene.room().draft.caret, 0);
+    for key in [Key::Right, Key::Delete, Key::Backspace] {
+        scene.event(Event::Key(key), 0);
+    }
+    assert_eq!(scene.room().draft.body, "łć");
+    scene.event(Event::Preedit("Ż".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.room().messages.len(), 10);
+    scene.event(Event::Text("Żó".into()), 0);
+    scene.event(Event::Key(Key::End), 0);
+    scene.event(Event::Text("!".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.room().messages[10].body, "Żółć!");
+    assert_eq!(scene.room().messages.len(), 11);
+    assert!(scene.room().draft.body.is_empty());
+}
+
+#[test]
+fn tab_switch_send_and_restore() {
+    let mut scene = ChatScene::new(1280, 800, 100);
+    scene.event(Event::Tab { reverse: true }, 0);
+    scene.event(Event::Tab { reverse: true }, 0);
+    assert!(scene.ime_position().is_some());
+    scene.event(Event::Text("szkic".into()), 0);
+    scene.event(Event::Key(Key::PageUp), 0);
+    let offset = scene.room().timeline.offset();
+    scene.event(Event::Tab { reverse: true }, 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.active, 3);
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert!(scene.room().draft.body.is_empty());
+    scene.event(Event::Text("Cześć!".into()), 0);
+    let send = scene.geometry.send;
+    click(&mut scene, send);
+    assert_eq!(scene.room().messages.last().unwrap().body, "Cześć!");
+    for i in [1, 3, 1] {
+        let r = scene.geometry.channels[i];
+        click(&mut scene, r);
+        assert_eq!(scene.active, i);
+    }
+    assert_eq!(scene.room().draft.body, "szkic");
+    assert_eq!(scene.room().timeline.offset(), offset);
+    assert_eq!(scene.rooms[3].messages.len(), 4);
+}
+
+#[test]
+fn hover_interruption_and_drag_cancel() {
+    let mut scene = ChatScene::new(420, 580, 1);
+    assert!(!scene.tick(0));
+    assert!(scene.event(Event::Move(10, 60), 10));
+    assert!(scene.tick(75));
+    assert!(!scene.event(Event::Move(11, 60), 76));
+    scene.event(Event::Down, 80);
+    scene.event(Event::Leave, 90);
+    scene.event(Event::Up, 100);
+    assert_eq!(scene.active, 1);
+    assert!(scene.tick(120));
+    assert!(!scene.tick(230));
+    scene.event(Event::Blur, 240);
+    assert!(scene.focus.focused.is_none());
+}
+
+#[test]
+fn reflow_anchors_scrolled_rows_and_follows_end() {
+    let mut scene = ChatScene::new(1280, 800, 100);
+    scene.event(Event::Scroll(-2800), 0);
+    let anchor = scene.room().timeline.visible().start;
+    let y = scene.room().timeline.row_y(anchor);
+    scene.resize(320, 300);
+    assert_eq!(scene.room().timeline.visible().start, anchor);
+    assert_eq!(scene.room().timeline.row_y(anchor), y);
+    scene.event(Event::Key(Key::End), 0);
+    scene.resize(900, 600);
+    assert!(!scene.event(Event::Scroll(10), 0));
+    assert_eq!(scene.room().timeline.visible().end, 100);
+}
+
+#[test]
+fn tiny_draw_and_incremental_match() {
+    let mut scene = ChatScene::new(320, 300, 30);
+    for (w, h) in [
+        (0, 0),
+        (1, 1),
+        (320, 300),
+        (719, 410),
+        (720, 410),
+        (1280, 800),
+    ] {
+        scene.resize(w, h);
+        let mut a = Surface::new(w, h);
+        let mut b = Surface::new(w, h);
+        scene.draw(&mut a);
+        scene.scroll_and_draw(&mut a, -23);
+        scene.draw(&mut b);
+        assert!(a.pixels() == b.pixels());
+    }
+}
+
+fn live_chat() -> ChatScene {
+    ChatScene::connected(
+        1280,
+        800,
+        "Serwer".into(),
+        "Lena".into(),
+        (0..6).map(|i| i.to_string()).collect(),
+    )
+}
+fn rows(ids: &[String]) -> impl Iterator<Item = Message<'_>> {
+    ids.iter().map(|id| Message {
+        id,
+        name: "Zofia",
+        created_at: "2026-07-14T16:30:00Z",
+        content: "Witaj!",
+        edited: false,
+    })
+}
+
+#[test]
+fn live_snapshots_reuse_heights_and_anchor_across_pages_edits_and_switches() {
+    let ids = (0..100).map(|i| i.to_string()).collect::<Vec<_>>();
+    let mut scene = live_chat();
+    scene.snapshot(0, rows(&ids[20..90]), true);
+    scene.scroll_by(-1825);
+    let at = scene.room().timeline.visible().start;
+    let y = scene.room().timeline.row_y(at);
+    scene.snapshot(0, rows(&ids[20..]), true);
+    assert_eq!(scene.room().timeline.row_y(at), y);
+    scene.snapshot(0, rows(&ids), false);
+    assert_eq!(scene.room().timeline.row_y(at + 20), y);
+    let long = "długi tekst ".repeat(120);
+    scene.snapshot(
+        0,
+        rows(&ids).enumerate().map(|(i, mut m)| {
+            if i == 2 {
+                m.content = &long;
+                m.edited = true;
+            }
+            m
+        }),
+        false,
+    );
+    assert_eq!(scene.room().timeline.row_y(at + 20), y);
+    assert!(scene.room().timeline.height(2) > 72);
+    scene.snapshot(0, rows(&ids[1..]), false);
+    assert_eq!(scene.room().timeline.row_y(at + 19), y);
+    for i in [1, 0] {
+        let r = scene.geometry.channels[i];
+        click(&mut scene, r);
+        assert!(scene.room().messages.is_empty());
+        scene.snapshot(i, rows(&ids[1..]), false);
+    }
+    assert_eq!(scene.room().timeline.row_y(at + 19), y);
+}
+
+#[test]
+fn live_more_than_four_channels_after_resize() {
+    let ids = (0..30).map(|i| i.to_string()).collect::<Vec<_>>();
+    let mut scene = live_chat();
+    scene.resize(420, 580);
+    let next = scene.controls().0[7].1;
+    click(&mut scene, next);
+    for i in 4..6 {
+        let r = scene.geometry.channels[i - 4];
+        click(&mut scene, r);
+        assert_eq!(scene.take_action(), Some(Action::Select(i)));
+        scene.snapshot(0, rows(&ids), true);
+        assert!(scene.room().timeline.is_empty());
+        scene.snapshot(i, rows(&ids), true);
+        assert_eq!(
+            scene.room().timeline.row_y(ids.len()),
+            i64::from(scene.geometry.viewport.height)
+        );
+        let older = scene.controls().0[8].1;
+        click(&mut scene, older);
+        assert_eq!(scene.take_action(), Some(Action::Older(i)));
+        for (w, h) in [(320, 300), (420, 580), (720, 410), (1280, 800)] {
+            scene.resize(w, h);
+            scene.draw(&mut Surface::new(w, h));
+        }
+    }
+    let logout = scene.controls().0[9].1;
+    click(&mut scene, logout);
+    assert_eq!(scene.take_action(), Some(Action::Logout));
+}
+
+#[test]
+fn server_ack_only_clears_the_submitted_text() {
+    let mut scene = live_chat();
+    scene.event(Event::Text("żółć".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), Some(Action::Send(0, "żółć".into())));
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), None);
+    assert!(scene.room().messages.is_empty());
+    scene.finish_send(0, Some("Błąd"));
+    assert_eq!(scene.room().draft.body, "żółć");
+    scene.event(Event::Key(Key::Enter), 0);
+    scene.event(Event::Text("!".into()), 0);
+    scene.finish_send(0, None);
+    assert_eq!(scene.room().draft.body, "żółć!");
+    scene.event(Event::Key(Key::Enter), 0);
+    scene.finish_send(0, None);
+    assert!(scene.room().draft.body.is_empty());
+}
+
+#[test]
+fn login_masks_and_drops_password_on_submission() {
+    let mut login = Login::new(320, 300, "https://localhost".into());
+    login.event(Event::Text("Lena".into()));
+    login.event(Event::Tab { reverse: false });
+    assert!(login.ime_position().is_none());
+    login.event(Event::Text("aą".into()));
+    login.event(Event::Key(Key::Backspace));
+    let mut a = Surface::new(320, 300);
+    let mut b = Surface::new(320, 300);
+    login.draw(&mut a);
+    login.event(Event::Key(Key::Backspace));
+    login.event(Event::Text("ź".into()));
+    login.draw(&mut b);
+    assert!(a.pixels() == b.pixels());
+    let Some(LoginAction::Connect {
+        password, username, ..
+    }) = login.event(Event::Key(Key::Enter))
+    else {
+        panic!()
+    };
+    assert_eq!(username, "Lena");
+    assert_eq!(password, "ź");
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+    login.error("Spróbuj ponownie");
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+}
+
+#[test]
+fn deleted_anchor_advances_to_the_next_message() {
+    let ids = (0..60).map(|i| i.to_string()).collect::<Vec<_>>();
+    let mut scene = live_chat();
+    scene.snapshot(0, rows(&ids), false);
+    scene.scroll_by(-1200);
+    let at = scene.room().timeline.visible().start;
+    assert!(at > 0);
+    scene.snapshot(0, rows(&ids[..at]).chain(rows(&ids[at + 1..])), false);
+    assert_eq!(scene.room().timeline.visible().start, at);
+    assert_eq!(scene.room().timeline.row_y(at), 0);
+}

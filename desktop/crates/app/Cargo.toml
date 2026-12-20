@@ -1,0 +1,17 @@
+[package]
+name = "stellarr-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+stellarr-ui = { path = "../ui" }
+pollster = "0.4"
+wgpu = { version = "26", default-features = false, features = ["std", "metal", "dx12", "vulkan", "gles", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita", "x11"] }
+stellarr-demo = { path = "../demo" }
+stellarr-client = { path = "../client" }
+bytemuck = "1"
+
+[features]
+windows-gui = []
