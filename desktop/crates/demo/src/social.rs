@@ -1,4 +1,5 @@
 mod composer;
+mod emoji;
 mod home;
 use super::*;
 use home::{Home, Tab};
@@ -60,6 +61,7 @@ enum Button {
     Call,
     Browse,
     Emoji,
+    Category(usize),
     Queue,
     New,
     Cancel,
@@ -1817,7 +1819,7 @@ mod tests {
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Emoji)));
         scene.social_result(View::Emoji(vec![":wave:".into()]));
         scene.event(Event::Text("wave".into()), 0);
-        press(&mut scene, Button::Item(24));
+        press(&mut scene, Button::Item(emoji::EMOJI.len()));
         assert_eq!(scene.social.field.body, ":wave:");
         let mut list = state();
         list.conversations[0].encryption = Some(Encryption {

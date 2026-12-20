@@ -1,38 +1,32 @@
+use super::emoji::EMOJI;
 use super::*;
 use stellarr_client::{
     chat_ops::agenda::{Scheduled, utc_after},
     social::Plan,
 };
-const EMOJI: [(&str, &str); 24] = [
-    ("😀", "Uśmiech"),
-    ("😂", "Śmiech"),
-    ("😍", "Zachwyt"),
-    ("😊", "Radość"),
-    ("😉", "Mrugnięcie"),
-    ("🥳", "Impreza"),
-    ("😮", "Wow"),
-    ("😢", "Smutek"),
-    ("😅", "Uff"),
-    ("😎", "Super"),
-    ("🤔", "Myślę"),
-    ("😴", "Śpię"),
-    ("👍", "Tak"),
-    ("👎", "Nie"),
-    ("👏", "Brawo"),
-    ("👋", "Cześć"),
-    ("🙏", "Dzięki"),
-    ("🤝", "Zgoda"),
-    ("❤️", "Serce"),
-    ("🔥", "Ogień"),
-    ("🎉", "Święto"),
-    ("👀", "Patrzę"),
-    ("🚀", "Start"),
-    ("✨", "Iskry"),
-];
-
+const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍎", "⚽", "🚗", "💡", "❤️", "🏳️"];
+fn fold(s: &str) -> String {
+    s.trim()
+        .trim_matches(':')
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'ą' => 'a',
+            'ć' => 'c',
+            'ę' => 'e',
+            'ł' => 'l',
+            'ń' => 'n',
+            'ó' => 'o',
+            'ś' => 's',
+            'ź' | 'ż' => 'z',
+            other => other,
+        })
+        .collect()
+}
 #[derive(Default)]
 pub(super) struct Composer {
     mode: Mode,
+    group: usize,
     emoji: Vec<String>,
     rows: Vec<Scheduled>,
     scroll: usize,
@@ -61,6 +55,7 @@ impl Composer {
         !matches!(self.mode, Mode::Closed)
     }
     pub fn emoji(&mut self, values: Vec<String>) {
+        self.group = usize::from(values.is_empty());
         self.emoji = values;
         self.mode = Mode::Emoji;
         self.scroll = 0;
@@ -97,19 +92,48 @@ impl Composer {
     fn items(&self) -> Vec<(usize, String)> {
         match self.mode {
             Mode::Emoji => {
-                let q = self.text.body.trim().to_lowercase();
-                EMOJI
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (value, label))| (i, format!("{value}  {label}")))
-                    .chain(
-                        self.emoji
+                let q = fold(&self.text.body);
+                if q.is_empty() {
+                    if self.group == 0 {
+                        return self
+                            .emoji
                             .iter()
                             .enumerate()
-                            .map(|(i, name)| (EMOJI.len() + i, name.clone())),
-                    )
-                    .filter(|(_, name)| name.to_lowercase().contains(&q))
-                    .collect()
+                            .map(|(i, name)| (EMOJI.len() + i, name.clone()))
+                            .collect();
+                    }
+                    return EMOJI
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.3 == self.group)
+                        .map(|(i, r)| (i, r.0.into()))
+                        .collect();
+                }
+                let mut hits = Vec::new();
+                let mut add = |i, value: &str, code: &str, terms: &str| {
+                    let name = fold(code);
+                    let all = format!("{name} {terms} {value}");
+                    if let Some(at) = all.find(&q) {
+                        let rank = if name == q {
+                            0
+                        } else if at == 0 {
+                            1
+                        } else if all[..at].ends_with(' ') {
+                            2
+                        } else {
+                            3
+                        };
+                        hits.push((rank, i, value.to_owned()));
+                    }
+                };
+                for (i, name) in self.emoji.iter().enumerate() {
+                    add(EMOJI.len() + i, name, name, "")
+                }
+                for (i, (value, code, terms, _)) in EMOJI.iter().enumerate() {
+                    add(i, value, code, terms)
+                }
+                hits.sort_by_key(|r| r.0);
+                hits.into_iter().take(120).map(|(_, i, v)| (i, v)).collect()
             }
             Mode::List => self
                 .rows
@@ -134,8 +158,17 @@ impl Composer {
             _ => vec![],
         }
     }
-    fn visible(area: &BoxArea) -> usize {
-        ((area.bottom - 63) / 38).max(1) as usize
+    fn grid(&self, a: &BoxArea) -> (usize, usize) {
+        if matches!(self.mode, Mode::Emoji) {
+            let cols = if self.group == 0 || !self.text.body.is_empty() {
+                (a.width / 118).clamp(2, 6)
+            } else {
+                (a.width / 35).clamp(7, 12)
+            };
+            (cols as usize, ((a.bottom - 96) / 38).max(1) as usize)
+        } else {
+            (1, ((a.bottom - 63) / 38).max(1) as usize)
+        }
     }
     pub fn buttons(&self, a: &BoxArea) -> Vec<(Button, Rect, &'static str)> {
         let mut list = vec![(Button::Back, Rect::new(a.x, 12, 65, 32), "Wróć")];
@@ -164,16 +197,34 @@ impl Composer {
                         "+ Zaplanuj bieżący szkic",
                     )
                 });
+                let emoji = matches!(self.mode, Mode::Emoji);
+                if emoji {
+                    let step = (a.width / 10).min(55);
+                    for (g, t) in GROUPS.iter().enumerate() {
+                        list.push((
+                            Button::Category(g),
+                            Rect::new(a.x + (step * g as u32) as i32, 95, step - 2, 30),
+                            t,
+                        ));
+                    }
+                }
+                let (cols, rows) = self.grid(a);
+                let cell = a.width / cols as u32;
                 for (n, (i, _)) in self
                     .items()
                     .into_iter()
-                    .skip(self.scroll)
-                    .take(Self::visible(a))
+                    .skip(self.scroll * cols)
+                    .take(cols * rows)
                     .enumerate()
                 {
                     list.push((
                         Button::Item(i),
-                        Rect::new(a.x, 99 + n as i32 * 38, a.width, 34),
+                        Rect::new(
+                            a.x + (n % cols) as i32 * cell as i32,
+                            if emoji { 132 } else { 99 } + (n / cols) as i32 * 38,
+                            cell - 2,
+                            34,
+                        ),
                         "",
                     ))
                 }
@@ -196,8 +247,19 @@ impl ChatScene {
         }
         let tool = &mut p.extra;
         match e {
+            Event::Key(Key::Enter)
+                if matches!(tool.mode, Mode::Emoji) && p.home.focus.is_none() =>
+            {
+                p.home.focus = controls
+                    .iter()
+                    .find(|(b, ..)| matches!(b, Button::Item(_)))
+                    .map(|(b, ..)| b.clone());
+                p.home.focus.as_ref()?;
+                Some(e)
+            }
             Event::Scroll(d) if !p.pending => {
-                let max = tool.items().len().saturating_sub(Composer::visible(&a));
+                let (cols, rows) = tool.grid(&a);
+                let max = tool.items().len().div_ceil(cols).saturating_sub(rows);
                 tool.scroll = tool
                     .scroll
                     .saturating_add_signed(d.signum() as isize)
@@ -250,6 +312,12 @@ impl ChatScene {
         p.home.focus = None;
         let plan = |plan| Op::Plan(id, peer, plan);
         let op = match b {
+            Button::Category(g) => {
+                tool.group = g;
+                tool.text = Draft::default();
+                tool.scroll = 0;
+                return;
+            }
             Button::Emoji if allowed => Op::Emoji,
             Button::Queue if plain => plan(Plan::List),
             Button::Back => {
@@ -369,14 +437,17 @@ impl ChatScene {
                 );
             }
         } else if items.is_empty() {
-            draw(s, a.x, 105, "Brak pozycji", 14, DIM)
+            draw(s, a.x, 136, "Brak pozycji", 14, DIM)
         }
         for (b, r, t) in tool.buttons(&a) {
             let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
             s.rounded(
                 r,
                 8,
-                if b == Button::Submit || b == Button::New {
+                if b == Button::Submit
+                    || b == Button::New
+                    || (b == Button::Category(tool.group) && tool.text.body.is_empty())
+                {
                     BRAND
                 } else {
                     FIELD
@@ -408,7 +479,21 @@ impl ChatScene {
                 });
             } else if let Button::Item(i) = b {
                 if let Some((_, name)) = items.iter().find(|(k, _)| *k == i) {
-                    label(s, r.x + 10, r.y + 7, a.end - 8, name, 14, INK)
+                    if matches!(tool.mode, Mode::Emoji) && i < EMOJI.len() {
+                        draw(
+                            s,
+                            r.x + (r.width as i32 - width(name, 20) as i32) / 2,
+                            r.y + 4,
+                            name,
+                            20,
+                            INK,
+                        );
+                        if hot {
+                            label(s, a.x, a.bottom + 18, a.end, EMOJI[i].1, 13, LILAC)
+                        }
+                    } else {
+                        label(s, r.x + 6, r.y + 7, r.x + r.width as i32 - 4, name, 14, INK)
+                    }
                 }
             } else {
                 draw(
