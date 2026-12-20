@@ -1,5 +1,6 @@
 mod access;
 pub(super) mod bots;
+mod notices;
 pub(super) mod order;
 pub(super) mod voice_members;
 pub(super) mod webhooks;
@@ -62,6 +63,7 @@ impl ChatScene {
         match p {
             Panel::Order(layout) => order::show(t, order::Step::List(layout), self.geometry.w),
             Panel::VoiceMembers(roster) => voice_members::list(t, roster),
+            Panel::Notices(view) => notices::show(t, view),
             Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
@@ -92,6 +94,7 @@ impl ChatScene {
                 }
                 access::choices(&menu, allowed, &mut choices);
                 if allowed("manageServer") {
+                    choices.push(notices::defaults());
                     choices.push(bots::menu());
                     choices.push(webhooks::menu());
                     choices.push(task("Aktywne zaproszenia", Task::Invites));
@@ -114,7 +117,10 @@ impl ChatScene {
                 t.show("Ustawienia", "", choices)
             }
             Panel::Account(a) => {
-                let mut choices = vec![edit("Edytuj profil", Edit::Profile(a.clone()))];
+                let mut choices = vec![
+                    edit("Edytuj profil", Edit::Profile(a.clone())),
+                    notices::personal(),
+                ];
                 for (key, label) in PREFS {
                     if let Some(value) = a.preferences.get(key) {
                         choices.push(request(

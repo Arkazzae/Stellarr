@@ -26,6 +26,7 @@ pub(super) async fn exercise(reader: &mut Reader, channel: String, role: String)
             |r| matches!(r,ResultView::Admin(Panel::Access(View::Section(s))) if s.name=="Archive"),
         )
         .await;
+    notifications(reader, &channel).await;
     move_channel(reader, &channel, &section).await;
     for target in [Target::Section(section.clone()), Target::Channel(channel)] {
         for enabled in [true, false] {
@@ -247,4 +248,16 @@ async fn move_channel(reader: &mut Reader, channel: &str, section: &str) {
     reader.operation(Op::Admin(Request::Order(Some(Change{seen,index,target:Target::Up}))),|r|{
         matches!(r,ResultView::Admin(Panel::Order(rows)) if rows.rooms[expected].id==channel)
     }).await;
+}
+
+async fn notifications(reader: &mut Reader, channel: &str) {
+    use stellarr_client::chat_ops::admin::notices::{Edit, Source};
+    for source in [Source::Personal, Source::Defaults] {
+        for on in [true, false] {
+            reader.operation(Op::Admin(Request::Notices(source,Some(Edit::Mute(channel.into(),on)))),|r| matches!(r,ResultView::Admin(Panel::Notices(v)) if v.channels.iter().any(|(room,muted)|room.id==channel&&*muted==on))).await;
+        }
+    }
+    for edit in [Some(Edit::ServerMuted(true)), None] {
+        reader.operation(Op::Admin(Request::Notices(Source::Defaults,edit)),|r|matches!(r,ResultView::Admin(Panel::Notices(v)) if v.defaults.as_ref().unwrap().server_muted)).await;
+    }
 }

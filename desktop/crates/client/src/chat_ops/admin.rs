@@ -3,6 +3,7 @@
 //! at write time, including role hierarchy and fresh authentication.
 pub mod access;
 pub mod bots;
+pub mod notices;
 pub mod order;
 pub mod voice_members;
 pub mod webhooks;
@@ -13,6 +14,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Notices(notices::Source, Option<notices::Edit>),
     VoiceMembers(Option<Box<voice_members::Change>>),
     Order(Option<order::Change>),
     Webhooks(webhooks::Action),
@@ -43,6 +45,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Notices(notices::View),
     VoiceMembers(voice_members::Roster),
     Order(std::sync::Arc<order::Layout>),
     Webhooks(webhooks::View),
@@ -241,6 +244,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
+        Notices(source,edit)=>Panel::Notices(notices::execute(api,scope,source,edit).await?),
         Order(change)=>Panel::Order(order::execute(api,scope,change).await?),
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),
