@@ -4,6 +4,8 @@ use std::collections::{HashMap, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Images {
+    pub(super) wallpaper: Option<stellarr_client::images::Wallpaper>,
+    reduce: bool,
     pub(super) gallery: Option<gallery::Gallery>,
     avatars: HashMap<String, String>,
     entries: VecDeque<(String, u32, u32, Vec<u8>)>,

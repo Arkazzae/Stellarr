@@ -1144,6 +1144,9 @@ impl ChatScene {
             self.draw_composer_tool(s);
             return;
         }
+        if p.security.is_none() && !p.code() {
+            self.wallpaper(s, Rect::new(x - 8, 90, w + 16, (bottom - 90).max(0) as u32));
+        }
         if p.security.is_none() && self.draw_home(s) {
             return;
         }

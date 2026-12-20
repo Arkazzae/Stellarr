@@ -80,6 +80,8 @@ impl ChatScene {
         let before = self.room().timeline.offset();
         self.scroll_by(delta);
         if self.appearance.open
+            || self.images.wallpaper.is_some()
+            || self.gallery_open()
             || self.suggesting()
             || self.pointer.is_some()
             || self.live.is_some()
@@ -106,6 +108,7 @@ impl ChatScene {
         let hovered = self.hover_row();
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
+            self.wallpaper(s, v);
             for i in room.timeline.visible() {
                 let y = self.row_y(i);
                 let h = room.timeline.height(i);

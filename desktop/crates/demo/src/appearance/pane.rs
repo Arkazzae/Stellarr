@@ -9,6 +9,8 @@ pub(super) enum Target {
     Preset(usize),
     Hex,
     Contrast,
+    Shade(i8),
+    Blur(i8),
     Size(i8),
     Density(bool),
     Reset,
@@ -166,6 +168,15 @@ impl ChatScene {
         group("Odstępy", &["Wygodne", "Zwarte"], 2, 36, |i| {
             Density(i == 1)
         });
+        if self.images.wallpaper.is_some() {
+            group(
+                "Tapeta konta",
+                &["", "", "", ""],
+                if content < 500 { 2 } else { 4 },
+                36,
+                |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
+            );
+        }
         let sample = y;
         let max = (y + 102 - body.y - body.height as i32).max(0);
         let offset = a.scroll.clamp(0, max);
@@ -225,6 +236,7 @@ impl ChatScene {
         s.with_clip(b, |s| {
             let y = l.sample - l.offset;
             s.rounded(Rect::new(b.x, y, b.width, 88), 12, PANEL);
+            self.wallpaper(s, Rect::new(b.x + 3, y + 3, b.width - 6, 82));
             let x = b.x + 56;
             stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
             draw(s, x, y + 10, "Alicja", 15, LILAC);
@@ -328,7 +340,19 @@ impl ChatScene {
                     center(
                         s,
                         rect,
-                        item.label,
+                        &match item.target {
+                            Shade(d) => format!(
+                                "{} Cień {}%",
+                                if d < 0 { "−" } else { "+" },
+                                t.wallpaper.shade
+                            ),
+                            Blur(d) => format!(
+                                "{} Rozmycie {}",
+                                if d < 0 { "−" } else { "+" },
+                                t.wallpaper.blur
+                            ),
+                            _ => item.label.to_string(),
+                        },
                         if let Size(i) = item.target {
                             (15 + i) as u32
                         } else {

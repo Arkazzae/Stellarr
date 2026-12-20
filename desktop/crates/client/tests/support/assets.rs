@@ -24,7 +24,35 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
                 },
             )
             .await;
+        if kind == Picture::Wallpaper {
+            reader.wait(|event,_|matches!(event,Event::Wallpaper(Some(w)) if w.layers.len()==7 && w.layers[0].width==32)).await;
+            use stellarr_client::chat_ops::appearance::{Backdrop, Change, Theme};
+            let before = Theme::default();
+            let after = Theme {
+                wallpaper: Backdrop {
+                    shade: 50,
+                    blur: 12,
+                },
+                ..before
+            };
+            reader
+                .operation(
+                    Op::Appearance(Some(Change {
+                        before,
+                        after,
+                        reset: false,
+                    })),
+                    |v| matches!(v,ResultView::Applied(theme) if theme.wallpaper==after.wallpaper),
+                )
+                .await;
+            reader.operation(Op::Appearance(None),|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.preset==4)).await;
+        }
         reader.operation(Op::Admin(Request::Picture(kind,url.take(),None)),|v|matches!(v,ResultView::Admin(Panel::Account(account)) if kind.url(account).is_none())).await;
+        if kind == Picture::Wallpaper {
+            reader
+                .wait(|event, _| matches!(event, Event::Wallpaper(None)))
+                .await;
+        }
     }
     let op = |action| Op::Admin(Request::Assets(action));
     let icon = std::cell::RefCell::new(None);
@@ -56,5 +84,14 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             },
         )
         .await;
+    assert!(
+        reader
+            .client
+            .command(Command::Photo(stellarr_client::images::Photo {
+                source: ":native:".into(),
+                save: None
+            }))
+    );
+    reader.wait(|event,_|matches!(event,Event::Photo(_,stellarr_client::images::PhotoResult::Loaded(p,_)) if p.frames[0].width==32)).await;
     reader.operation(op(Action::DeleteEmoji(emoji.take().unwrap())),|v| matches!(v,ResultView::Admin(Panel::Assets(view)) if view.emoji.iter().all(|e|e.shortcode!=":native:"))).await;
 }

@@ -9,8 +9,19 @@ pub const PRESETS: [&str; 6] = [
     "amethyst",
     "ink",
 ];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backdrop {
+    pub shade: u8,
+    pub blur: u8,
+}
+impl Default for Backdrop {
+    fn default() -> Self {
+        Self { shade: 80, blur: 0 }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Theme {
+    pub wallpaper: Backdrop,
     pub preset: usize,
     pub accent: Option<u32>,
     pub system: bool,
@@ -35,6 +46,16 @@ impl Theme {
             .filter(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
             .and_then(|s| u32::from_str_radix(s, 16).ok());
         Self {
+            wallpaper: Backdrop {
+                shade: v["wallpaper"]["shade"]
+                    .as_u64()
+                    .filter(|n| *n <= 100)
+                    .unwrap_or(80) as u8,
+                blur: v["wallpaper"]["blur"]
+                    .as_u64()
+                    .filter(|n| *n <= 24)
+                    .unwrap_or(0) as u8,
+            },
             preset,
             accent,
             system: v["scheme"] == "system",
@@ -92,6 +113,20 @@ impl Change {
         }
         if self.reset || a.high != b.high {
             v["contrast"] = json!(if b.high { "high" } else { "normal" })
+        }
+        if self.reset || a.wallpaper != b.wallpaper {
+            if v["wallpaper"].is_null() {
+                v["wallpaper"] = json!({})
+            }
+            if !v["wallpaper"].is_object() || b.wallpaper.shade > 100 || b.wallpaper.blur > 24 {
+                return Err(INVALID);
+            }
+            if self.reset || a.wallpaper.shade != b.wallpaper.shade {
+                v["wallpaper"]["shade"] = json!(b.wallpaper.shade)
+            }
+            if self.reset || a.wallpaper.blur != b.wallpaper.blur {
+                v["wallpaper"]["blur"] = json!(b.wallpaper.blur)
+            }
         }
         Ok(Theme::parse(v))
     }

@@ -91,6 +91,8 @@ pub enum Event {
     Recovery(Recovery),
     Enrollment(Enrollment),
     EnrollmentCancelled,
+    ReducedMotion(bool),
+    Wallpaper(Option<images::Wallpaper>),
     Photo(String, images::PhotoResult),
     Social(social::View),
     Direct(social::Message),

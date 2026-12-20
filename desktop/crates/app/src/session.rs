@@ -666,6 +666,16 @@ impl Session {
                     chat.chat_result(i, result)
                 }
             }
+            Update::Wallpaper(wallpaper) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.set_wallpaper(wallpaper)
+                }
+            }
+            Update::ReducedMotion(value) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.set_reduced_motion(value)
+                }
+            }
             Update::Photo(source, result) => {
                 if let Some(chat) = &mut self.chat {
                     chat.photo_result(&source, result)

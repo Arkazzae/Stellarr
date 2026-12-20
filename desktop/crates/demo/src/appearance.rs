@@ -246,6 +246,10 @@ impl ChatScene {
                 t.light = i == 1
             }
             Contrast => t.high = !t.high,
+            Shade(delta) => {
+                t.wallpaper.shade = t.wallpaper.shade.saturating_add_signed(delta).min(100)
+            }
+            Blur(delta) => t.wallpaper.blur = t.wallpaper.blur.saturating_add_signed(delta).min(24),
             Size(i) => t.size = i,
             Density(compact) => t.compact = compact,
             Reset => {
@@ -348,6 +352,57 @@ impl ChatScene {
         }
     }
 }
+impl ChatScene {
+    #[cfg(test)]
+    pub(crate) fn wallpaper_controls_preview(&mut self) {
+        self.appearance.scroll = 10000;
+        self.appearance.current.wallpaper.shade = 25;
+    }
+    pub fn set_wallpaper(&mut self, wall: Option<stellarr_client::images::Wallpaper>) {
+        self.images.wallpaper = wall;
+    }
+    pub(crate) fn wallpaper(&self, s: &mut Surface, area: Rect) {
+        let Some(wall) = self.images.wallpaper.as_ref() else {
+            return;
+        };
+        let theme = self.appearance.current;
+        if theme.high
+            || theme.wallpaper.shade == 100
+            || area.width == 0
+            || area.height == 0
+            || self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
+        {
+            return;
+        }
+        let Some(f) = wall.layers.get(theme.wallpaper.blur.div_ceil(4) as usize) else {
+            return;
+        };
+        if f.width == 0 || f.height == 0 {
+            return;
+        }
+        let scale = (area.width as f64 / f.width as f64).max(area.height as f64 / f.height as f64);
+        let w = (f.width as f64 * scale).ceil() as u32;
+        let h = (f.height as f64 * scale).ceil() as u32;
+        let r = Rect::new(
+            area.x - (w - area.width) as i32 / 2,
+            area.y - (h - area.height) as i32 / 2,
+            w,
+            h,
+        );
+        let base = self.appearance.colors[0];
+        // Layer the shade over a translucent reading surface, like the web view.
+        let alpha = 168 + (87 * u32::from(theme.wallpaper.shade) / 100) as u8;
+        s.with_clip(area, |s| {
+            if s.bitmap(r, f.width, f.height, &f.rgba, false) {
+                s.fill(area, Color::rgba(base.r, base.g, base.b, alpha))
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

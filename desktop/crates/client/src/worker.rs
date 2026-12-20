@@ -110,9 +110,13 @@ pub async fn run(
         for (room, n) in initial {
             out.emit(Event::Unread(room, n)).await;
         }
+        let wallpaper_user = scope.user_id.clone();
+        let (wallpaper, refresh) =
+            tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
         let (photos, requests) = mpsc::channel(1);
         let mut chat = Chat {
             photos,
+            wallpaper,
             marks,
             vault: Default::default(),
             images,
@@ -133,11 +137,13 @@ pub async fn run(
         }
         let voice_api = chat.api.clone();
         let call_keys = chat.vault.calls.subscribe();
+        let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
             result=chat.listen(&mut rx)=>result,
+            _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
@@ -175,6 +181,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 struct Chat<'a> {
     marks: unread::Marks,
     vault: crate::e2ee::Vault,
+    wallpaper: tokio::sync::watch::Sender<crate::images::wallpaper::Refresh>,
     photos: mpsc::Sender<crate::images::Photo>,
     images: crate::images::Sender,
     api: Arc<Api>,
@@ -1001,7 +1008,20 @@ impl Chat<'_> {
                         self.out.emit(Event::Chat(id, view)).await;
                         return Ok(Some(updated));
                     }
+                    use crate::images::wallpaper::Refresh;
+                    let update = match &view {
+                        ResultView::Theme(_) => Some(Refresh::Account),
+                        ResultView::Admin(chat_ops::admin::Panel::Account(a))
+                            if a.id == self.cache.scope().user_id =>
+                        {
+                            Some(Refresh::account(a))
+                        }
+                        _ => None,
+                    };
                     self.out.emit(Event::Chat(id, view)).await;
+                    if let Some(update) = update {
+                        self.wallpaper.send_replace(update);
+                    }
                 }
                 Some(Command::Read(id))
                     if self.authorized && !id.is_empty() && id == self.channel() =>

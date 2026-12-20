@@ -98,6 +98,19 @@ impl Gallery {
     }
 }
 impl ChatScene {
+    pub fn set_reduced_motion(&mut self, reduce: bool) {
+        self.images.reduce = reduce;
+        if reduce && let Some(g) = self.images.gallery.as_mut() {
+            g.next = None;
+            g.frame = 0;
+            if let Some((picture, _)) = g.picture.as_mut()
+                && picture.frames.len() > 1
+            {
+                picture.frames.truncate(1);
+                g.note = "Ograniczony ruch";
+            }
+        }
+    }
     pub fn gallery_open(&self) -> bool {
         self.images.gallery.is_some()
     }
@@ -136,10 +149,13 @@ impl ChatScene {
             return;
         };
         match result {
-            PhotoResult::Loaded(picture, hash)
+            PhotoResult::Loaded(mut picture, hash)
                 if !picture.frames.is_empty() && g.picture.is_none() =>
             {
-                g.note = if picture.poster_only {
+                g.note = if self.images.reduce && picture.frames.len() > 1 {
+                    picture.frames.truncate(1);
+                    "Ograniczony ruch"
+                } else if picture.poster_only {
                     "Tylko pierwsza klatka"
                 } else {
                     ""
@@ -378,5 +394,187 @@ impl ChatScene {
             );
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(phase: u32) -> Frame {
+        let width = 640;
+        let height = 360;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let dx = x as i32 - 447 - (phase * 3) as i32;
+                let dy = y as i32 - 144;
+                let ridge = |offset: f32| {
+                    (20. * (x as f32 / 64. + offset).sin() + 15. * (x as f32 / 38. - offset).cos())
+                        as i32
+                };
+                let color = if y as i32 > 250 + ridge(0.7) {
+                    [28, 32, 63]
+                } else if y as i32 > 213 + ridge(2.4) {
+                    [72, 61, 104]
+                } else if y as i32 > 169 + ridge(3.2) {
+                    [146, 92, 139]
+                } else if dx * dx + dy * dy < 2401 {
+                    [255, 234, 184]
+                } else {
+                    [
+                        (79 + y * 3 / 4).min(255) as u8,
+                        (58 + y / 3) as u8,
+                        (168 - y / 9) as u8,
+                    ]
+                };
+                rgba.extend(color);
+                rgba.push(255);
+            }
+        }
+        Frame {
+            width,
+            height,
+            rgba,
+            delay_ms: 100,
+        }
+    }
+    fn viewer(w: u32, h: u32) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.gallery(
+            vec![
+                ("/assets/a".into(), "Wieczór w górach.gif".into()),
+                ("/assets/b".into(), "Dolina.png".into()),
+            ],
+            "/assets/a",
+        );
+        assert!(matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.save.is_none()));
+        scene.photo_result(
+            "/assets/a",
+            PhotoResult::Loaded(
+                Picture {
+                    frames: vec![frame(0), frame(1)],
+                    poster_only: false,
+                },
+                [1; 32],
+            ),
+        );
+        scene
+    }
+    #[test]
+    fn wallpaper_stays_fixed_while_scrolling_and_can_be_removed() {
+        let mut scene = ChatScene::new(440, 360, 100);
+        let mut out = Surface::new(440, 360);
+        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
+            layers: vec![frame(0)],
+        }));
+        scene.draw(&mut out);
+        scene.scroll_and_draw(&mut out, -50);
+        let mut reference = Surface::new(440, 360);
+        scene.draw(&mut reference);
+        assert!(reference.pixels() == out.pixels());
+        scene.set_wallpaper(None);
+        scene.draw(&mut reference);
+        assert!(reference.pixels() != out.pixels());
+    }
+    #[test]
+    fn viewer_is_modal_paused_and_revocable() {
+        let mut scene = viewer(320, 300);
+        assert!(scene.next_frame().is_none());
+        let area = scene.gallery_area();
+        for (_, rect, _) in scene.images.gallery.as_ref().unwrap().controls(area) {
+            assert_eq!(rect.intersection(Rect::new(0, 0, 320, 300)), Some(rect))
+        }
+        scene.event(Event::Key(Key::Enter), 50);
+        assert_eq!(scene.next_frame(), Some(150));
+        scene.tick(149);
+        assert_eq!(scene.images.gallery.as_ref().unwrap().frame, 0);
+        scene.tick(150);
+        assert_eq!(scene.images.gallery.as_ref().unwrap().frame, 1);
+        scene.event(Event::Blur, 151);
+        assert!(scene.next_frame().is_none());
+        scene.set_reduced_motion(true);
+        scene.event(Event::Key(Key::Enter), 200);
+        assert!(scene.next_frame().is_none());
+        for event in [
+            Event::Key(Key::Up),
+            Event::Move(150, 160),
+            Event::Down,
+            Event::Move(176, 157),
+            Event::Up,
+        ] {
+            scene.event(event, 200);
+        }
+        assert_ne!(scene.images.gallery.as_ref().unwrap().pan, (0, 0));
+        scene.event(Event::Key(Key::Home), 201);
+        assert_eq!(scene.images.gallery.as_ref().unwrap().pan, (0, 0));
+        scene.event(Event::Key(Key::Right), 202);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.source=="/assets/b")
+        );
+        scene.photo_result(
+            "/assets/a",
+            PhotoResult::Loaded(
+                Picture {
+                    frames: vec![frame(0)],
+                    poster_only: false,
+                },
+                [1; 32],
+            ),
+        );
+        assert!(scene.images.gallery.as_ref().unwrap().picture.is_none());
+        scene.event(Event::Key(Key::Escape), 203);
+        assert!(!scene.gallery_open());
+    }
+    #[test]
+    #[ignore = "synthetic previews and recording cost, requires STELLARR_PREVIEW_DIR"]
+    fn preview_gallery() {
+        use std::{io::Write, time::Instant};
+        let root = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h) in [(1280, 720), (390, 844), (320, 300)] {
+            let mut scene = viewer(w, h);
+            for name in ["gallery", "wallpaper", "shade"] {
+                if name == "wallpaper" {
+                    scene.event(Event::Key(Key::Escape), 0);
+                    scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
+                        layers: vec![frame(0)],
+                    }));
+                }
+                if name == "shade" {
+                    scene.open_appearance();
+                    scene.wallpaper_controls_preview();
+                }
+                let mut s = Surface::new(w, h);
+                scene.draw(&mut s);
+                let mut out = std::io::BufWriter::new(
+                    std::fs::File::create(root.join(format!("dev-{name}-{w}.ppm"))).unwrap(),
+                );
+                write!(out, "P6\n{w} {h}\n255\n").unwrap();
+                for px in s.pixels().as_chunks::<4>().0 {
+                    out.write_all(&px[..3]).unwrap()
+                }
+                if w == 1280 {
+                    let mut rec = Surface::recorder(w, h);
+                    let mut times = vec![];
+                    if name == "gallery" {
+                        scene.event(Event::Key(Key::Enter), 0);
+                    }
+                    for i in 1..=201 {
+                        let start = Instant::now();
+                        rec.reset();
+                        scene.tick(i * 100);
+                        scene.draw(&mut rec);
+                        std::hint::black_box(rec.sprites().len());
+                        times.push(start.elapsed().as_micros())
+                    }
+                    times.sort_unstable();
+                    println!(
+                        "{name}: CPU scene and texture recording median {} us, p95 {} us; {} bytes per frame",
+                        times[100],
+                        times[190],
+                        rec.sprites().len()
+                    );
+                }
+            }
+        }
     }
 }

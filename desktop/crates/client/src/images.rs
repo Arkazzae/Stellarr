@@ -1,10 +1,12 @@
 //! Asset requests stay on the selected server. Scope the queue and cache to one login/server.
 pub(crate) mod gallery;
+pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
 pub use gallery::{Frame, Photo, PhotoResult, Picture};
 use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
 use tokio::sync::mpsc;
+pub use wallpaper::Wallpaper;
 
 const LIMIT: usize = 4 * 1024 * 1024;
 type Request = (String, bool);
