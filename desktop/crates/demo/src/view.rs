@@ -849,6 +849,22 @@ impl ChatScene {
                 Language => self.paint_code_header(s, r),
                 Spoiler => self.button(s, c, r, "spoiler"),
                 CodeMode => self.button(s, c, r, "code"),
+                Gif => {
+                    let active = self.gifs.open()
+                        || self.focus.hovered == Some(c)
+                        || self.focus.focused == Some(c);
+                    if active {
+                        s.rounded(r, 8, OVER)
+                    }
+                    draw(
+                        s,
+                        r.x + (r.width as i32 - 20) / 2,
+                        r.y + (r.height as i32 - 14) / 2,
+                        "GIF",
+                        12,
+                        if active { INK } else { DIM },
+                    )
+                }
                 Emoji => self.button(s, c, r, "smiley"),
                 Mention => self.button(s, c, r, "at"),
                 Record => self.button(s, c, r, "mic"),
@@ -969,6 +985,7 @@ impl ChatScene {
         self.paint_suggestions(s);
         self.paint_card(s);
         self.emoji.draw(s, self.picker_area());
+        self.draw_gifs(s);
         self.draw_tools(s);
         if self.appearance.open {
             self.draw_appearance(s);

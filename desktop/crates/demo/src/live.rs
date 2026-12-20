@@ -242,12 +242,13 @@ impl ChatScene {
         let Some(content) = l.pending[index].take() else {
             return;
         };
+        let gif = self.gifs.finish(index, error.is_some());
         if let Some(msg) = error {
             l.notice = msg.into();
             return;
         }
         let room = &mut self.rooms[index];
-        if room.content() == content {
+        if !gif && room.content() == content {
             if room.language().is_some() {
                 room.code = None;
             }
@@ -258,6 +259,9 @@ impl ChatScene {
         }
         room.cancel();
         if index == self.active {
+            if gif {
+                self.focus.focused = Some(Control::Input)
+            }
             self.relayout();
         }
     }
@@ -317,6 +321,7 @@ impl ChatScene {
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
         self.merge_rows(index, rows);
+        self.apply_gif_cards(index);
         self.retain_gallery();
         self.shell.found = found.and_then(|id| {
             self.rooms[index]
@@ -424,6 +429,7 @@ impl ChatScene {
                 room.messages = Vec::new();
                 room.timeline = Timeline::new(&[], height);
                 self.typing.clear();
+                self.gifs.close();
                 self.active = i;
                 l.older = false;
                 l.notice.clear();

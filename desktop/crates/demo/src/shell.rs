@@ -45,6 +45,7 @@ pub(super) enum Control {
     ListenShare,
     MicToggle,
     SoundToggle,
+    Gif,
     Emoji,
     Spoiler,
     CodeMode,
@@ -669,6 +670,7 @@ impl ChatScene {
                         | Format
                         | Style(_)
                         | Record
+                        | Gif
                         | Emoji
                         | Mention
                         | Spoiler
@@ -744,7 +746,7 @@ impl ChatScene {
         list.sort_by_key(|(c, _)| {
             !matches!(
                 c,
-                Format | Style(_) | Record | Emoji | Mention | Spoiler | CodeMode | Language
+                Format | Style(_) | Record | Gif | Emoji | Mention | Spoiler | CodeMode | Language
             )
         });
         if reverse {
@@ -914,6 +916,7 @@ impl ChatScene {
                     self.open_recorder()
                 }
             }
+            Gif => self.open_gifs(),
             Emoji => {
                 self.focus.focused = Some(Input);
                 self.emoji.open();
@@ -1058,7 +1061,9 @@ impl ChatScene {
             Preview(i, n) => {
                 if let Some(card) = room.messages.get(i).and_then(|row| row.cards().get(n)) {
                     let url = card.url.clone();
-                    self.confirm_link(url);
+                    if !self.open_gif_card(&url) {
+                        self.confirm_link(url);
+                    }
                 }
             }
             RowAt(i) => {

@@ -27,6 +27,7 @@ pub(crate) struct Gallery {
     note: &'static str,
     saving: bool,
     channel: bool,
+    gif: Option<String>,
 }
 impl Gallery {
     fn source(&self) -> &str {
@@ -100,6 +101,9 @@ impl Gallery {
 }
 impl ChatScene {
     pub fn set_reduced_motion(&mut self, reduce: bool) {
+        if self.images.reduce != reduce {
+            self.gifs.reset_media()
+        }
         self.images.reduce = reduce;
         if reduce && let Some(g) = self.images.gallery.as_mut() {
             g.next = None;
@@ -121,6 +125,7 @@ impl ChatScene {
             .as_ref()
             .and_then(|g| g.next)
             .into_iter()
+            .chain(self.gifs.deadline())
             .chain(self.board_frame())
             .chain(self.typing.deadline())
             .min()
@@ -149,7 +154,15 @@ impl ChatScene {
     }
     // Decrypted frames never enter the asset queue. Saving requires the
     // separate authenticated download action in the conversation.
-    pub(crate) fn private_gallery(&mut self, name: String, mut picture: Picture) {
+    pub(crate) fn private_gallery(&mut self, name: String, picture: Picture) {
+        self.memory_gallery(name, picture, None);
+    }
+    pub(crate) fn memory_gallery(
+        &mut self,
+        name: String,
+        mut picture: Picture,
+        gif: Option<String>,
+    ) {
         if picture.frames.is_empty() {
             return;
         }
@@ -165,9 +178,13 @@ impl ChatScene {
                     "First frame only",
                     "Nur erstes Bild"
                 )
+            } else if gif.is_some() {
+                "GIF"
             } else {
                 "E2EE"
             },
+            next: (gif.is_some() && picture.frames.len() > 1).then_some(0),
+            gif,
             picture: Some((picture, None)),
             ..Default::default()
         });
@@ -286,6 +303,17 @@ impl ChatScene {
     }
     /// Drop images which disappeared on deletion, eviction or a visibility reset.
     pub(crate) fn retain_gallery(&mut self) {
+        if let Some(page) = self.images.gallery.as_ref().and_then(|g| g.gif.as_ref()) {
+            if !self
+                .room()
+                .messages
+                .iter()
+                .any(|r| r.cards().iter().any(|c| c.gif.is_some() && c.url == *page))
+            {
+                self.images.gallery = None;
+            }
+            return;
+        }
         if !self.images.gallery.as_ref().is_some_and(|g| g.channel) {
             return;
         }

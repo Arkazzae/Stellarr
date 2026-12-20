@@ -177,6 +177,14 @@ impl ChatScene {
                         Request::Startup(None),
                     ));
                 }
+                if let Some(on) = self.gifs.privacy() {
+                    let label = if on {
+                        tr!("Wyłącz GIPHY", "Disable GIPHY", "GIPHY deaktivieren")
+                    } else {
+                        tr!("Włącz GIPHY", "Enable GIPHY", "GIPHY aktivieren")
+                    };
+                    choices.insert(2, (label.into(), Pick::Giphy(!on)));
+                }
                 assets::pictures(&mut choices, &a);
                 for (key, label) in PREFS {
                     if let Some(value) = a.preferences.get(key) {

@@ -1,5 +1,5 @@
-//! Server-built previews. Only the authenticated thumbnail queue fetches
-//! images. External links always go through the native confirmation dialog.
+//! Server-built previews and native GIF cards. External links always go
+//! through the native confirmation dialog.
 use super::*;
 use std::cell::Cell;
 use stellarr_client::{
@@ -18,6 +18,7 @@ struct Layout {
 }
 pub(super) struct Card {
     pub(super) url: String,
+    pub(super) gif: Option<String>,
     host: String,
     title: String,
     description: String,
@@ -50,6 +51,19 @@ fn fit(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color, tr
     draw(s, x + width(first, 12) as i32, y, "…", 12, color)
 }
 impl Card {
+    pub(super) fn gif(url: &str, id: &str, name: &str) -> Self {
+        Self {
+            url: url.into(),
+            gif: Some(id.into()),
+            host: clean(name, 60),
+            title: String::new(),
+            description: String::new(),
+            thumb: None,
+            full: true,
+            video: false,
+            layout: Cell::default(),
+        }
+    }
     pub(super) fn new(e: &Embed) -> Option<Self> {
         let (url, host) = preview_destination(&e.url)?;
         let video = e.kind == "video" && e.provider_id.is_some();
@@ -72,6 +86,7 @@ impl Card {
                     || matches!(host.as_str(), "TENOR.COM" | "KLIPY.COM")
                     || e.animation_url.is_some());
         Some(Self {
+            gif: None,
             title: clean(e.title.as_deref().unwrap_or(&host), 256),
             description: clean(e.description.as_deref().unwrap_or(""), 512),
             url,
@@ -125,6 +140,9 @@ impl Card {
         };
         if art.width > 0 && art.height > 0 {
             s.fill(art, CANVAS);
+            if let Some(id) = &self.gif {
+                c.draw_gif_card(s, id, art)
+            }
             if let Some(path) = &self.thumb {
                 c.draw_preview_image(s, path, art, self.full);
             }
@@ -440,12 +458,18 @@ mod tests {
                     rgba.push(255)
                 }
             }
-            c.image("/assets/thumbnail".into(), 280, 168, rgba);
+            c.image("/assets/thumbnail".into(), 280, 168, rgba.clone());
             sync(&mut c, &rows);
+            let name = if std::env::var_os("STELLARR_GIF_PREVIEW").is_some() {
+                c.fixture_gifs(rgba);
+                "gifs"
+            } else {
+                "embeds"
+            };
             let mut s = Surface::new(w, h);
             c.draw(&mut s);
             let mut file = std::io::BufWriter::new(
-                std::fs::File::create(dir.join(format!("embeds-native-{w}.ppm"))).unwrap(),
+                std::fs::File::create(dir.join(format!("{name}-native-{w}.ppm"))).unwrap(),
             );
             write!(file, "P6\n{w} {h}\n255\n").unwrap();
             for p in s.pixels().as_chunks::<4>().0 {

@@ -54,12 +54,17 @@ fn bounds() -> Limits {
     limits.max_alloc = Some(96 * 1024 * 1024);
     limits
 }
-fn still(data: &[u8], format: ImageFormat) -> Option<Picture> {
+fn still(data: &[u8], format: ImageFormat, side: u32) -> Option<Picture> {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(bounds());
     let image = reader.decode().ok()?;
-    let image = if image.width() > 1920 || image.height() > 1600 {
-        image.thumbnail(1920, 1600)
+    let (w, h) = if side == 768 {
+        (1920, 1600)
+    } else {
+        (side, side)
+    };
+    let image = if image.width() > w || image.height() > h {
+        image.thumbnail(w, h)
     } else {
         image
     }
@@ -74,7 +79,11 @@ fn still(data: &[u8], format: ImageFormat) -> Option<Picture> {
         poster_only: false,
     })
 }
-fn animation<'a>(mut decoder: impl AnimationDecoder<'a> + ImageDecoder) -> Option<Picture> {
+fn animation<'a>(
+    mut decoder: impl AnimationDecoder<'a> + ImageDecoder,
+    side: u32,
+    budget: usize,
+) -> Option<Picture> {
     decoder.set_limits(bounds()).ok()?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
@@ -100,15 +109,15 @@ fn animation<'a>(mut decoder: impl AnimationDecoder<'a> + ImageDecoder) -> Optio
         if bitmap.dimensions() != (w, h) {
             return None;
         }
-        let bitmap = if w.max(h) > 768 {
+        let bitmap = if w.max(h) > side {
             image::DynamicImage::ImageRgba8(bitmap)
-                .thumbnail(768, 768)
+                .thumbnail(side, side)
                 .into_rgba8()
         } else {
             bitmap
         };
         bytes += bitmap.len();
-        if bytes > MAX_RGBA {
+        if bytes > budget {
             frames.truncate(1);
             return Some(Picture {
                 frames,
@@ -135,23 +144,43 @@ pub(crate) fn private_picture(data: &[u8]) -> Option<Picture> {
 }
 
 fn picture(data: &[u8], format: ImageFormat) -> Option<Picture> {
+    sized(data, format, 768, MAX_RGBA, false)
+}
+pub(crate) fn gif_picture(data: &[u8], preview: bool, reduce: bool) -> Option<Picture> {
+    let (side, budget) = if preview {
+        (160, 2 * 1024 * 1024)
+    } else {
+        (480, MAX_RGBA)
+    };
+    sized(data, image::guess_format(data).ok()?, side, budget, reduce)
+}
+fn sized(
+    data: &[u8],
+    format: ImageFormat,
+    side: u32,
+    budget: usize,
+    reduce: bool,
+) -> Option<Picture> {
     let (w, h) = ImageReader::with_format(Cursor::new(data), format)
         .into_dimensions()
         .ok()?;
     if w == 0 || h == 0 || w > 8192 || h > 8192 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
+    if reduce {
+        return still(data, format, side);
+    }
     match format {
-        ImageFormat::Gif => animation(GifDecoder::new(Cursor::new(data)).ok()?),
+        ImageFormat::Gif => animation(GifDecoder::new(Cursor::new(data)).ok()?, side, budget),
         ImageFormat::WebP => {
             let decoder = WebPDecoder::new(Cursor::new(data)).ok()?;
             if decoder.has_animation() {
-                animation(decoder)
+                animation(decoder, side, budget)
             } else {
-                still(data, format)
+                still(data, format, side)
             }
         }
-        ImageFormat::Png | ImageFormat::Jpeg => still(data, format),
+        ImageFormat::Png | ImageFormat::Jpeg => still(data, format, side),
         _ => None,
     }
 }

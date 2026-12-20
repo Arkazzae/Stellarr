@@ -143,6 +143,7 @@ impl State {
         let full = scene.as_ref().is_some_and(|s| s.stage_fullscreen());
         if let Some(chat) = scene {
             chat.stage_visibility(self.hidden || !self.drawable);
+            chat.gif_visibility(!self.hidden && self.drawable && self.window.has_focus());
         }
         if self.stage_full != full {
             self.stage_full = full;

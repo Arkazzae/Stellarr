@@ -204,7 +204,9 @@ impl ChatScene {
     pub(super) fn composer_buttons(&self, g: &Geometry) -> impl Iterator<Item = Control> {
         use Control::*;
         if self.room().language().is_some() {
-            return [Some(CodeMode), None, None, None].into_iter().flatten();
+            return [Some(CodeMode), None, None, None, None]
+                .into_iter()
+                .flatten();
         }
         let code = !self.compact_composer(g)
             && g.field.width >= 480
@@ -214,6 +216,7 @@ impl ChatScene {
         [
             record.then_some(Record),
             Some(Emoji),
+            self.gif_offered().then_some(Gif),
             code.then_some(CodeMode),
             (!self.compact_composer(g)).then_some(Format),
         ]
@@ -272,6 +275,9 @@ impl ChatScene {
         g.viewport.height = g.viewport.height.saturating_sub(dy);
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
+        if self.gifs.open() {
+            return Some(self.gif_ime());
+        }
         if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
             return None;
         }

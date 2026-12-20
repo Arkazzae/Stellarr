@@ -1,0 +1,527 @@
+//! Foreground-only GIFs. Picker and transcript share one download slot.
+//! Keep decoded frames only while their tiles are visible.
+use super::*;
+use std::collections::HashMap;
+use stellarr_client::{
+    gifs::{Handle, Item, Provider, Request, Update},
+    images::Picture,
+};
+mod picker;
+
+#[derive(Default)]
+pub(super) struct Browser {
+    provider: Option<Provider>,
+    handle: Option<Handle>,
+    hidden: bool,
+    enabled: bool,
+    saving: bool,
+    serial: u64,
+    picker: Option<picker::Picker>,
+    sending: Option<usize>,
+    pending: Option<String>,
+    visible: HashMap<String, Clip>,
+}
+#[derive(Default)]
+struct Clip {
+    picture: Option<Picture>,
+    index: usize,
+    next: Option<u64>,
+}
+impl Clip {
+    fn draw(&self, s: &mut Surface, r: Rect, crop: bool) {
+        let Some(f) = self.picture.as_ref().and_then(|p| p.frames.get(self.index)) else {
+            return;
+        };
+        let a = r.width as f64 / f.width as f64;
+        let b = r.height as f64 / f.height as f64;
+        let scale = if crop { a.max(b) } else { a.min(b) };
+        let w = (f.width as f64 * scale).round() as u32;
+        let h = (f.height as f64 * scale).round() as u32;
+        let dst = Rect::new(
+            r.x + (r.width as i32 - w as i32) / 2,
+            r.y + (r.height as i32 - h as i32) / 2,
+            w,
+            h,
+        );
+        s.with_clip(r, |s| {
+            s.bitmap(dst, f.width, f.height, &f.rgba, false);
+        });
+    }
+    fn size(&self) -> usize {
+        self.picture
+            .iter()
+            .flat_map(|p| &p.frames)
+            .map(|f| f.rgba.len())
+            .sum()
+    }
+    fn tick(&mut self, now: u64) {
+        if let Some(p) = &self.picture
+            && p.frames.len() > 1
+            && self.next.is_none_or(|t| t <= now)
+        {
+            if self.next.is_some() {
+                self.index = (self.index + 1) % p.frames.len()
+            }
+            self.next = Some(now + u64::from(p.frames[self.index].delay_ms.max(67)));
+        }
+    }
+}
+impl Browser {
+    pub(super) fn open(&self) -> bool {
+        self.picker.is_some()
+    }
+    pub(super) fn privacy(&self) -> Option<bool> {
+        (self.provider.as_ref()?.template.is_none() && !self.saving).then_some(self.enabled)
+    }
+    pub(super) fn deadline(&self) -> Option<u64> {
+        self.visible
+            .values()
+            .filter_map(|v| v.next)
+            .chain(self.picker.as_ref().and_then(|p| p.due))
+            .min()
+    }
+    fn request(&mut self, r: Request) {
+        self.serial += 1;
+        if let Some(h) = &self.handle {
+            h.send(self.serial, r)
+        }
+    }
+    fn cancel(&mut self) {
+        if !self.saving {
+            self.serial += 1;
+            if let Some(h) = &self.handle {
+                h.cancel()
+            }
+        }
+        self.pending = None;
+    }
+    pub(super) fn reset_media(&mut self) {
+        if self.pending.is_some() {
+            self.cancel()
+        }
+        self.visible.clear();
+    }
+    pub(super) fn close(&mut self) {
+        self.picker = None;
+        self.cancel();
+        self.visible.clear();
+    }
+    pub(super) fn finish(&mut self, index: usize, failed: bool) -> bool {
+        if self.sending != Some(index) {
+            return false;
+        }
+        self.sending = None;
+        if failed {
+            if let Some(p) = self.picker.as_mut() {
+                p.send_error = true
+            }
+        } else {
+            self.close()
+        }
+        true
+    }
+}
+impl ChatScene {
+    pub(super) fn gif_offered(&self) -> bool {
+        self.gifs.enabled
+            && self.live.is_some()
+            && !self.no_text()
+            && !matches!(self.room().mode, Some(Mode::Delete(..) | Mode::Edit(..)))
+    }
+    pub(super) fn set_giphy(&mut self, on: bool) {
+        if self.gifs.privacy() != Some(!on) {
+            return;
+        }
+        self.gifs.close();
+        self.gifs.enabled = false;
+        self.gifs.saving = true;
+        self.gifs.request(Request::Privacy(on));
+        self.apply_gif_cards(self.active);
+        self.relayout();
+    }
+    pub fn gif_update(&mut self, update: Update) {
+        let b = &mut self.gifs;
+        match update {
+            Update::Ready(provider, h, on) => {
+                b.provider = Some(provider);
+                b.handle = Some(h);
+                b.enabled = on;
+                self.apply_gif_cards(self.active);
+                self.relayout();
+            }
+            Update::Privacy(result) => {
+                b.close();
+                b.enabled = result.unwrap_or(false);
+                let saving = std::mem::take(&mut b.saving);
+                if saving {
+                    self.notice(match result {
+                        None => tr!(
+                            "Nie zapisano ustawienia GIPHY",
+                            "Could not save GIPHY setting",
+                            "GIPHY-Einstellung nicht gespeichert"
+                        ),
+                        Some(true) => tr!("Włączono GIPHY", "GIPHY enabled", "GIPHY aktiviert"),
+                        Some(false) => {
+                            tr!("Wyłączono GIPHY", "GIPHY disabled", "GIPHY deaktiviert")
+                        }
+                    })
+                }
+                self.apply_gif_cards(self.active);
+                self.relayout()
+            }
+            Update::Results(id, page) if id == b.serial => {
+                let Some(p) = b.picker.as_mut() else { return };
+                p.loading = false;
+                p.failed = page.is_none();
+                if let Some(page) = page {
+                    for i in page.items {
+                        if !p.items.iter().any(|a| a.id == i.id) {
+                            p.items.push(i)
+                        }
+                    }
+                    p.more = page.next;
+                }
+            }
+            Update::Media(id, mut picture) if b.serial == id => {
+                if let Some(key) = b.pending.take() {
+                    let used: usize = b.visible.values().map(Clip::size).sum();
+                    if let Some(p) = &mut picture {
+                        let bytes: usize = p.frames.iter().map(|f| f.rgba.len()).sum();
+                        if used + bytes > 32 * 1024 * 1024 {
+                            p.frames.truncate(1)
+                        }
+                        if used + p.frames[0].rgba.len() > 36 * 1024 * 1024 {
+                            picture = None
+                        }
+                    }
+                    b.visible.insert(
+                        key,
+                        Clip {
+                            picture,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    // Only standalone canonical URLs of public channel messages qualify.
+    // Edited URLs and spoilers fall back to the regular markup renderer.
+    pub(super) fn apply_gif_cards(&mut self, index: usize) {
+        let Some(provider) = self.gifs.provider.as_ref() else {
+            return;
+        };
+        let room = &mut self.rooms[index];
+        for (i, row) in room.messages.iter_mut().enumerate() {
+            let was = row.cards().first().is_some_and(|c| c.gif.is_some());
+            if self.gifs.enabled {
+                if was || !row.body.starts_with("https://") {
+                    continue;
+                }
+                let Some(id) = provider.id(&row.body) else {
+                    continue;
+                };
+                let mut rich = Box::<inline::Rich>::default();
+                rich.cards
+                    .push(embeds::Card::gif(&row.body, id, &provider.name));
+                row.rich = Some(rich)
+            } else if was {
+                row.rich = inline::Rich::parse(&row.body)
+            } else {
+                continue;
+            }
+            room.timeline
+                .set_height(i, row.height(self.geometry.column(), self.appearance.style))
+        }
+    }
+    pub(super) fn open_gif_card(&mut self, page: &str) -> bool {
+        let Some(provider) = self.gifs.provider.as_ref() else {
+            return false;
+        };
+        let Some(id) = provider.id(page) else {
+            return false;
+        };
+        let Some(picture) = self.gifs.visible.remove(id).and_then(|c| c.picture) else {
+            return false;
+        };
+        self.memory_gallery(provider.name.clone(), picture, Some(page.into()));
+        true
+    }
+    pub(super) fn draw_gif_card(&self, s: &mut Surface, id: &str, r: Rect) {
+        if let Some(clip) = self.gifs.visible.get(id).filter(|c| c.picture.is_some()) {
+            clip.draw(s, r, false)
+        } else {
+            draw(
+                s,
+                r.x + 10,
+                r.y + 10,
+                if self.gifs.visible.contains_key(id) {
+                    tr!("Otwórz link", "Open link", "Link öffnen")
+                } else {
+                    "GIF…"
+                },
+                13,
+                DIM,
+            )
+        }
+    }
+    pub fn gif_visibility(&mut self, visible: bool) {
+        if self.gifs.hidden == visible {
+            self.gifs.hidden = !visible;
+            if !visible {
+                self.gifs.close()
+            }
+        }
+    }
+    pub(super) fn tick_gifs(&mut self, now: u64) {
+        if self.gifs.hidden || !self.gifs.enabled {
+            return;
+        }
+        if self.social.open
+            || self.appearance.open
+            || self.gallery_open()
+            || self.stage_panel()
+            || self.no_text()
+        {
+            self.gifs.close();
+            return;
+        }
+        let grid = self.gif_grid();
+        let b = &mut self.gifs;
+        let ids: Vec<_> = if let Some(p) = &mut b.picker {
+            if p.due.is_some_and(|t| t <= now) {
+                p.due = None;
+                p.loading = true;
+                let req = Request::Search(p.query.body.clone(), language::current(), 0);
+                b.request(req);
+                return;
+            }
+            p.scroll = p.scroll.min(grid.max_scroll(p));
+            grid.visible(p)
+                .map(|i| p.items[i].id.as_str())
+                .collect::<Vec<_>>()
+        } else {
+            let room = &self.rooms[self.active];
+            room.timeline
+                .visible()
+                .filter_map(|i| room.messages[i].cards().first()?.gif.as_deref())
+                .collect()
+        };
+        b.visible.retain(|id, _| ids.contains(&id.as_str()));
+        for clip in b.visible.values_mut() {
+            clip.tick(now)
+        }
+        let cancel = b
+            .pending
+            .as_ref()
+            .is_some_and(|key| !ids.contains(&key.as_str()));
+        let next = ids
+            .into_iter()
+            .find(|id| !b.visible.contains_key(*id))
+            .map(str::to_owned);
+        if cancel {
+            b.cancel()
+        }
+        if b.pending.is_some()
+            || b.picker
+                .as_ref()
+                .is_some_and(|p| p.loading || p.due.is_some())
+        {
+            return;
+        }
+        if let Some(id) = next {
+            let req = if let Some(p) = &b.picker {
+                let item = p.items.iter().find(|i| i.id == id).unwrap();
+                Request::Preview(item.clone(), self.images.reduce)
+            } else {
+                Request::Full(id.clone(), self.images.reduce)
+            };
+            b.pending = Some(id);
+            b.request(req);
+        }
+    }
+}
+
+#[cfg(test)]
+impl ChatScene {
+    fn fixture_open(&mut self) {
+        let (provider, page) = stellarr_client::gifs::fixture();
+        self.gifs.provider = Some(provider);
+        self.gifs.enabled = true;
+        self.relayout();
+        self.activate(Control::Gif);
+        self.tick_gifs(0);
+        self.gif_update(Update::Results(self.gifs.serial, Some(page)));
+    }
+    pub(super) fn fixture_gifs(&mut self, rgba: Vec<u8>) {
+        self.fixture_open();
+        for item in &self.gifs.picker.as_ref().unwrap().items {
+            self.gifs.visible.insert(
+                item.id.clone(),
+                Clip {
+                    picture: Some(Picture {
+                        frames: vec![stellarr_client::images::Frame {
+                            width: 280,
+                            height: 168,
+                            rgba: rgba.clone(),
+                            delay_ms: 0,
+                        }],
+                        poster_only: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        self.tick_gifs(1)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene(w: u32) -> ChatScene {
+        ChatScene::connected(
+            w,
+            700,
+            "Room".into(),
+            "Me".into(),
+            vec!["one".into(), "two".into()],
+        )
+    }
+    #[test]
+    fn keyboard_send_and_retry_preserve_identical_draft_and_reply() {
+        let mut c = scene(320);
+        let page = "https://orbit.example/g/star-1";
+        c.rooms[0].draft.insert(page);
+        c.rooms[0].mode = Some(Mode::Reply("id".into(), "message".into()));
+        c.fixture_open();
+        assert!(c.geometry.text.width >= 64);
+        for k in [Key::Down, Key::Right, Key::Enter] {
+            c.event(Event::Key(k), 0);
+        }
+        for err in [Some("failed"), None] {
+            assert_eq!(
+                c.take_action(),
+                Some(Action::Reply(0, "id".into(), page.into()))
+            );
+            c.event(Event::Key(Key::Enter), 0);
+            assert_eq!(c.take_action(), None);
+            c.finish_send(0, err);
+            assert_eq!(c.room().draft.body, page);
+            assert_eq!(c.gifs.open(), err.is_some());
+            assert_eq!(c.room().mode.is_some(), err.is_some());
+            if err.is_some() {
+                c.event(Event::Key(Key::Enter), 1);
+            }
+        }
+    }
+    #[test]
+    fn search_debounce_switch_and_hidden_cancel() {
+        let mut c = scene(1280);
+        c.fixture_open();
+        c.event(Event::Text("ł".repeat(75)), 100);
+        assert_eq!(
+            c.gifs.picker.as_ref().unwrap().query.body.chars().count(),
+            50
+        );
+        let serial = c.gifs.serial;
+        c.tick_gifs(379);
+        assert_eq!(c.gifs.serial, serial);
+        c.tick_gifs(380);
+        assert_ne!(c.gifs.serial, serial);
+        c.gif_update(Update::Results(
+            serial,
+            Some(stellarr_client::gifs::fixture().1),
+        ));
+        assert!(c.gifs.picker.as_ref().unwrap().items.is_empty());
+        c.gif_update(Update::Results(c.gifs.serial, None));
+        assert!(c.gifs.picker.as_ref().unwrap().failed);
+        c.focus.focused = Some(Control::Channel(1));
+        c.activate(Control::Channel(1));
+        assert!(!c.gifs.open());
+        c.fixture_open();
+        c.tick_gifs(381);
+        assert!(c.gifs.pending.is_some());
+        c.gif_visibility(false);
+        c.tick_gifs(382);
+        assert!(c.gifs.deadline().is_none() && c.gifs.pending.is_none());
+    }
+    #[test]
+    fn channel_links_keep_anchor_and_never_resolve_spoilers() {
+        let mut c = scene(320);
+        let rows: Vec<_> = (0..35).map(|i| i.to_string()).collect();
+        let sync = |c: &mut ChatScene| {
+            c.snapshot(
+                0,
+                rows.iter().enumerate().map(|(i, id)| Message {
+                    raw: None,
+                    id,
+                    name: "Test",
+                    created_at: "2026-12-19 18:02",
+                    content: match i {
+                        0 => "https://orbit.example/g/star-1",
+                        1 => "||https://orbit.example/g/star-2||",
+                        _ => "Hello",
+                    },
+                    edited: false,
+                    own: false,
+                    author_id: id,
+                    reply: None,
+                    likes: 0,
+                    liked: false,
+                }),
+                false,
+            )
+        };
+        sync(&mut c);
+        c.scroll_by(-300);
+        let row = c.room().timeline.visible().start;
+        let y = c.row_y(row);
+        c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
+        c.gifs.enabled = true;
+        c.apply_gif_cards(0);
+        assert_eq!(
+            c.room().messages[0].cards()[0].gif.as_deref(),
+            Some("star-1")
+        );
+        assert!(c.room().messages[1].cards().is_empty());
+        assert_eq!(y, c.row_y(row));
+        c.tick_gifs(0);
+        assert!(c.gifs.pending.is_none());
+    }
+    #[test]
+    #[ignore = "benchmark synthetic GIF scene"]
+    fn gif_cost() {
+        use std::time::Instant;
+        let mut c = ChatScene::new(1280, 800, 10000);
+        let mut s = Surface::recorder(1280, 800);
+        let measure = |c: &mut ChatScene, s: &mut Surface| {
+            let mut samples = Vec::new();
+            for i in 0..110 {
+                let t = Instant::now();
+                c.tick_gifs(i);
+                s.reset();
+                c.draw(s);
+                if i >= 10 {
+                    samples.push(t.elapsed().as_nanos())
+                }
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "p50 {} ns p95 {} ns, {} clips, {} RGBA bytes",
+                samples[49],
+                samples[94],
+                c.gifs.visible.len(),
+                c.gifs.visible.values().map(Clip::size).sum::<usize>()
+            )
+        };
+        measure(&mut c, &mut s);
+        c.gifs.enabled = true;
+        c.gifs.provider = Some(stellarr_client::gifs::fixture().0);
+        measure(&mut c, &mut s);
+        let mut c = scene(1280);
+        c.resize(1280, 800);
+        c.fixture_gifs(vec![255; 280 * 168 * 4]);
+        measure(&mut c, &mut s);
+    }
+}

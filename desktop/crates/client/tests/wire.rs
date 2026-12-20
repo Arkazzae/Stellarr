@@ -30,7 +30,12 @@ impl Server {
     fn accept_foreground(&self, expect_social: bool) -> TcpStream {
         // Account preferences and social badges race channel sync. Match
         // complete request lines so unrelated requests still fail the script.
-        const BACKGROUND: [&str; 3] = ["GET /api/social", "GET /api/me", "GET /api/me/settings"];
+        const BACKGROUND: [&str; 4] = [
+            "GET /api/config/gifs",
+            "GET /api/social",
+            "GET /api/me",
+            "GET /api/me/settings",
+        ];
         loop {
             let socket = self.socket.accept().unwrap().0;
             socket.set_read_timeout(Some(LIMIT)).unwrap();

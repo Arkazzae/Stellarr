@@ -843,6 +843,11 @@ impl Session {
                     chat.set_reduced_motion(value)
                 }
             }
+            Update::Gif(update) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.gif_update(update)
+                }
+            }
             Update::Photo(source, result) => {
                 if let Some(chat) = &mut self.chat {
                     chat.photo_result(&source, result)

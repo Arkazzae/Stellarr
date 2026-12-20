@@ -156,8 +156,10 @@ pub async fn run(
         let call_keys = chat.vault.calls.subscribe();
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
+        let gif_api = (*chat.api).clone();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
+            _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
             result=chat.listen(&mut rx)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),

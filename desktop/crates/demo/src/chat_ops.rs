@@ -70,6 +70,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Giphy(bool),
     Relationship(String, Box<stellarr_client::social::Op>),
     FormatTray,
     MessageAction(String, fn(usize) -> Control),
@@ -622,6 +623,11 @@ impl ChatScene {
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::Giphy(on) => {
+                self.tools = Tools::default();
+                self.set_giphy(on);
+                return;
+            }
             Pick::Board(step) => {
                 let Some(req) = self.board_pick(*step) else {
                     return;

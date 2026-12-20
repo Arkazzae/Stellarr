@@ -5,6 +5,7 @@ mod auth;
 pub use auth::{Access, Enroll, Enrollment, Recovery};
 pub mod chat_ops;
 mod e2ee;
+pub mod gifs;
 mod http;
 pub mod images;
 pub mod language;
@@ -106,6 +107,7 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Gif(gifs::Update),
     Alerts(attention::Settings),
     Post(attention::Post),
     Changed(live::Changes),

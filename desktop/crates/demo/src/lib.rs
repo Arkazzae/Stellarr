@@ -41,6 +41,7 @@ mod code;
 mod editor;
 mod embeds;
 mod fixture;
+mod gifs;
 mod images;
 mod inline;
 pub use inline::mentions;
@@ -143,6 +144,7 @@ pub struct ChatScene {
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
     tools: chat_ops::Tools,
+    gifs: gifs::Browser,
     images: images::Images,
     rooms: Vec<Room>,
     live: Option<live::Session>,
@@ -189,6 +191,7 @@ impl ChatScene {
             voice: None,
             social: Default::default(),
             tools: Default::default(),
+            gifs: Default::default(),
             images: Default::default(),
             rooms,
             geometry,
@@ -265,6 +268,9 @@ impl ChatScene {
         if self.banner_hover() || self.gallery_open() || self.voice_overlay_hit().is_some() {
             return Cursor::Pointer;
         }
+        if self.gifs.open() {
+            return Cursor::Pointer;
+        }
         if self.appearance.open {
             return self.appearance.cursor();
         }
@@ -296,6 +302,9 @@ impl ChatScene {
             || self.voice_event(&event)
             || self.gallery_event(&event, now_ms)
         {
+            return true;
+        }
+        if self.gif_event(&event, now_ms) {
             return true;
         }
         if self.appearance.open {
@@ -526,6 +535,7 @@ impl ChatScene {
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
+        self.tick_gifs(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms) || busy
     }
