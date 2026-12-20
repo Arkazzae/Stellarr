@@ -17,7 +17,7 @@ pub struct Message<'a> {
 }
 pub(super) struct Meta {
     pub day_start: bool,
-    pub stamp: String,
+    pub stamp: std::cell::OnceCell<String>,
     pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
     pub id: String,
     pub name: String,
@@ -25,6 +25,15 @@ pub(super) struct Meta {
     pub author_id: String,
 }
 impl Row {
+    // Grouping and day headings need local time immediately. Only visible
+    // author headers need the localized caption.
+    pub(super) fn stamp(&self) -> &str {
+        self.remote.as_ref().map_or(&self.time, |meta| {
+            meta.stamp
+                .get_or_init(|| localized_stamp(&self.time).unwrap_or_else(|| self.time.clone()))
+        })
+    }
+
     #[inline]
     fn update(
         &mut self,
@@ -71,11 +80,10 @@ impl Row {
 impl Row {
     fn channel(m: Message<'_>, provider: Option<&stellarr_client::gifs::Provider>) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
-        let stamp = localized_stamp(&time).unwrap_or_else(|| time.clone());
         Self {
             remote: Some(Box::new(Meta {
                 day_start: false,
-                stamp,
+                stamp: Default::default(),
                 raw: m.raw.cloned(),
                 id: m.id.into(),
                 name: m.name.into(),
@@ -363,6 +371,7 @@ impl ChatScene {
         }
         let anchor = l.anchors[index].take();
         if i == room.messages.len() {
+            room.messages.reserve(rows.size_hint().0);
             for m in rows {
                 let mut row = Row::channel(m, provider);
                 row.group(room.messages.last());
@@ -529,10 +538,43 @@ fn prepending_history_moves_the_day_heading_without_changing_message_layout() {
     let room = scene.room();
     assert_eq!(room.timeline.height(1) + 40, height);
     assert_eq!(room.timeline.height(2), height);
-    assert_eq!(
-        room.messages[1].remote.as_ref().unwrap().stamp,
-        "3 sty 2026, 14:01"
-    );
+    assert_eq!(room.messages[1].stamp(), "3 sty 2026, 14:01");
     scene.snapshot(0, [row], false);
     assert_eq!(scene.room().timeline.height(0), height);
+}
+
+#[test]
+fn drawing_formats_only_visible_headers_and_preserves_day_grouping() {
+    let mut scene = ChatScene::connected(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+    let ids = (0..100).map(|i| i.to_string()).collect::<Vec<_>>();
+    scene.snapshot(
+        0,
+        ids.iter().map(|id| Message {
+            raw: None,
+            id,
+            name: "Ada",
+            author_id: id,
+            created_at: "2026-03-08 10:30",
+            content: "Hello",
+            edited: false,
+            own: false,
+            reply: None,
+            likes: 0,
+            liked: false,
+        }),
+        false,
+    );
+    let cached = |r: &Row| r.remote.as_ref().unwrap().stamp.get().is_some();
+    assert!(scene.room().messages.iter().all(|m| !cached(m)));
+    let mut recorder = Surface::recorder(800, 600);
+    scene.draw(&mut recorder);
+    let room = scene.room();
+    assert!(!cached(&room.messages[0]));
+    assert!(cached(&room.messages[99]));
+    assert!(room.messages[0].remote.as_ref().unwrap().day_start);
+    assert!(!room.messages[99].remote.as_ref().unwrap().day_start);
+    scene.scroll_by(i64::MIN);
+    recorder.reset();
+    scene.draw(&mut recorder);
+    assert!(cached(&scene.room().messages[0]));
 }

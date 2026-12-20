@@ -193,9 +193,13 @@ impl Rich {
         provider: Option<&stellarr_client::gifs::Provider>,
     ) -> Option<Box<Self>> {
         let parsed = Self::parse(content);
-        let Some(raw) = raw.filter(|_| !content.contains("||")) else {
+        let Some(raw) = raw else { return parsed };
+        if raw.embeds.is_empty() && (provider.is_none() || parsed.is_none()) {
             return parsed;
-        };
+        }
+        if content.contains("||") {
+            return parsed;
+        }
         let mut cards: Vec<_> = raw.embeds.iter().filter_map(embeds::Card::new).collect();
         if let Some(provider) = provider
             && let Some(rich) = parsed.as_ref()

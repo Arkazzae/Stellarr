@@ -49,8 +49,7 @@ impl ChatScene {
         for room in &mut self.rooms {
             for row in &mut room.messages {
                 if let Some(meta) = &mut row.remote {
-                    meta.stamp =
-                        live::localized_stamp(&row.time).unwrap_or_else(|| row.time.clone());
+                    meta.stamp.take();
                 }
             }
         }
@@ -133,7 +132,8 @@ fn language_changes_existing_rows_without_rewriting_content() {
         let meta = row.remote.as_ref().unwrap();
         assert_eq!(meta.name, "Osoby");
         assert_eq!(row.body, "Usuń");
-        assert!(meta.stamp.contains(month));
+        assert!(meta.stamp.get().is_none());
+        assert!(row.stamp().contains(month));
     }
 }
 

@@ -169,10 +169,7 @@ impl ChatScene {
                         .as_ref()
                         .map_or_else(|| msg.name(), |m| m.author_id.as_str());
                     avatar(self, s, left, top + 2, 40, user_id, None);
-                    let stamp = msg
-                        .remote
-                        .as_ref()
-                        .map_or(msg.time.as_str(), |m| m.stamp.as_str());
+                    let stamp = msg.stamp();
                     let badge = msg.tag().map_or(0, |name| width(name, 12) + 20);
                     let span = g.column().saturating_sub(width(stamp, 12) + 8 + badge);
                     let span = stellarr_ui::text::author_width(msg.name()).min(span);
