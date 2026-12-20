@@ -96,7 +96,7 @@ pub enum Event {
     Chat(String, chat_ops::ResultView),
     Voice(voice::Update),
     Bootstrap {
-        voice: voice::Controller,
+        voice: Box<voice::Controller>,
         server: Channel,
         me: String,
         channels: Vec<Channel>,

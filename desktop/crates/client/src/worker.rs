@@ -86,7 +86,7 @@ pub async fn run(
             }
         }
         out.emit(Event::Bootstrap {
-            voice,
+            voice: Box::new(voice),
             me_id: scope.user_id.clone(),
             members: data.members,
             details,

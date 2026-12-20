@@ -483,7 +483,7 @@ impl Session {
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
                 chat.me_id(self.me.clone());
-                chat.voice = Some(voice);
+                chat.voice = Some(*voice);
                 chat.servers(names, current);
                 chat.channels(details);
                 chat.unread(self.unread.clone());
