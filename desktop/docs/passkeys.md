@@ -1,0 +1,36 @@
+# Native passkeys on Windows and Linux
+
+Use the instance’s public HTTPS origin, including its nonstandard port if any. The server must have that address configured for WebAuthn. The client checks that the relying party ID exactly matches the instance hostname and binds the signature to the full origin. IP addresses, HTTP and relying party IDs on a parent or sibling domain are refused. The local test binary has a separate localhost exception for an in-memory test authenticator.
+
+## Sign in
+
+1. Enter the instance address. Select **Klucz dostępu** above the address to sign in without a password, or select it when offered after entering your username and password.
+2. Check the instance address. On Windows choose **Użyj klucza** and complete the system prompt. On Linux, connect one FIDO2 security key. Enter its PIN in the masked field or leave it blank for a key with built-in user verification, then choose **Użyj klucza** and follow the device prompt.
+3. If you cancel or the prompt expires, restart sign-in. No password or alternate method is submitted automatically. An active device prompt may take time to close. Repeated wrong PINs can lock a security key.
+
+## Add or remove a credential
+
+When the server asks you to enroll, choose **Dodaj klucz dostępu**. From a signed-in account use **Bezpieczeństwo i sesje → Dodaj metodę MFA** first. A recent sign-in may be required. Finish sends, clear drafts and leave calls and screen sharing before changing MFA. Save any single-use backup codes securely and acknowledge both pages.
+
+The client requests a discoverable ES256 credential. A device without storage for discoverable credentials may refuse enrollment. To remove an existing method, check its type, ID prefix and name, choose **Usuń MFA**, then confirm. Removal ends other sessions and revokes remembered devices. Server policy can disallow removing the last method. The credential may still exist in the device’s storage. Manage that copy with the operating system or key vendor’s tools.
+
+## Platform requirements and limits
+
+- **Windows x64** requires a Windows release with the [native WebAuthn API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/). Keep Stellarr in the foreground. Windows handles credential selection, Windows Hello and supported security key prompts.
+- **Linux x64** requires [libfido2](https://developers.yubico.com/libfido2/Manuals/) 1.10 or later and permission to access the device. Ubuntu 22.04 users can install the runtime with `sudo apt-get install libfido2-1`. The client loads the system library on demand. A PIN is passed only to libfido2, never to the server. Linux requires exactly one attached key and a single matching account. If several credentials match, use password sign-in and the account-specific second step. Desktop password manager stores and QR-based phone handoff are unavailable in this Linux implementation.
+- Both platforms require user presence and verification. The server checks the challenge, credential, signature and account. The application stores no credential private keys. System prompts may stay open after Escape. A completed enrollment request can already have changed server state. Check the account’s methods before retrying.
+- The standalone client does not offer a native macOS backend.
+
+## Verification
+
+Run the following from `desktop/` with the API binary built and with the desktop development dependencies installed.
+
+```sh
+cargo test --locked -p stellarr-client --lib auth::passkey
+cargo test --locked -p stellarr-demo --lib login::
+STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --locked -p stellarr-client --lib passkey_loopback -- --ignored
+# Linux only, resolves library symbols without opening a device
+cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
+```
+
+The loopback test uses a disposable Testing API and an in-memory ES256 key. It exercises enrollment, backup code acknowledgement, second-step verification, passwordless sign-in and removal. Other tests reject unsafe origins, missing user verification and mismatched relying party hashes. These checks do not exercise physical security keys, Windows Hello or an operating system credential store.
