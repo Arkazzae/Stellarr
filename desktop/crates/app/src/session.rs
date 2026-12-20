@@ -260,6 +260,31 @@ impl Session {
             Action::Chat(i, op) => {
                 if matches!(
                     op,
+                    stellarr_client::chat_ops::Op::Security(
+                        stellarr_client::chat_ops::security::Op::Enroll
+                    )
+                ) {
+                    // Enrollment rotates the session and rebuilds the scene.
+                    // Never reset a pending draft or show secrets during capture.
+                    let reason =
+                        if chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending) {
+                            Some("Przed konfiguracją MFA zakończ wysyłanie i zapisz szkice.")
+                        } else if chat
+                            .voice
+                            .as_ref()
+                            .is_some_and(|v| v.current.is_some() || v.source().is_some())
+                        {
+                            Some("Przed konfiguracją MFA zakończ połączenie i udostępnianie.")
+                        } else {
+                            None
+                        };
+                    if let Some(reason) = reason {
+                        chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(reason));
+                        return true;
+                    }
+                }
+                if matches!(
+                    op,
                     stellarr_client::chat_ops::Op::Moderate(
                         stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)
                     )
@@ -558,15 +583,12 @@ impl Session {
                     self.roster();
                 }
             }
-            Update::Activity(ref id) | Update::Read(ref id) => {
-                if let Some(i) = self.ids.iter().position(|c| c == id)
+            Update::Read(_) => {}
+            Update::Unread(id, count) => {
+                if let Some(i) = self.ids.iter().position(|c| c == &id)
                     && let Some(chat) = &mut self.chat
                 {
-                    self.unread[i] = if matches!(update, Update::Read(_)) {
-                        0
-                    } else {
-                        self.unread[i].saturating_add(1)
-                    };
+                    self.unread[i] = count;
                     chat.unread(self.unread.clone());
                 }
             }

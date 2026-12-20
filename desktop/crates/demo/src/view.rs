@@ -331,7 +331,11 @@ impl ChatScene {
                     if on || self.focus.hovered == Some(c) {
                         s.rounded(r, 6, if on { ROOM } else { OVER })
                     }
-                    let unread = self.shell.unread.get(i).copied().unwrap_or(0);
+                    let unread = if on {
+                        0
+                    } else {
+                        self.shell.unread.get(i).copied().unwrap_or(0)
+                    };
                     let color = if on || unread > 0 { INK } else { BODY };
                     icon(s, "hash", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
                     label(

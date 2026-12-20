@@ -109,7 +109,7 @@ pub enum Event {
     Presence(String, String),
     Profile(Member),
     Removed(String),
-    Activity(String),
+    Unread(String, u32),
     Read(String),
     Snapshot {
         channel_id: String,

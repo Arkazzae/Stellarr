@@ -13,6 +13,10 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct Bootstrap {
+    #[serde(default, rename = "channelReads")]
+    pub channel_reads: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub messages: Vec<Message>,
     #[serde(default)]
     pub voice: std::collections::HashMap<String, Vec<crate::voice::Member>>,
     pub user: Author,
@@ -190,15 +194,24 @@ impl Api {
         )
         .await
     }
-    pub async fn mark_read(&self, channel: &str) -> ResultWire<()> {
-        checked(
+    pub async fn mark_read(&self, channel: &str) -> ResultWire<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Receipt {
+            channel_id: String,
+            last_read_at: String,
+        }
+        let receipt: Receipt = read(
             self.session(
                 self.client
                     .put(format!("{}/api/channels/{channel}/read", self.origin)),
             ),
         )
         .await?;
-        Ok(())
+        if receipt.channel_id != channel {
+            return Err(INVALID);
+        }
+        Ok(receipt.last_read_at)
     }
     pub(crate) fn target(&self, id: &str) -> ResultWire<String> {
         if !valid_id(id) {

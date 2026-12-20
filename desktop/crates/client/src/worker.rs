@@ -1,3 +1,4 @@
+mod unread;
 use crate::{
     ACCESS, Command, Compose, Credentials, Event, INVALID, Message, NETWORK, Output, ResultWire,
     SESSION,
@@ -99,7 +100,20 @@ pub async fn run(
         if pruned.is_err() {
             out.emit(Event::Error(DISK_ERROR)).await;
         }
+        let mut marks = unread::Marks::new(&scope.user_id, data.channel_reads);
+        let mut initial = std::collections::HashMap::new();
+        for m in &data.messages {
+            if ids.contains(&m.channel_id)
+                && let Some(n) = marks.loaded(m)
+            {
+                initial.insert(m.channel_id.clone(), n);
+            }
+        }
+        for (room, n) in initial {
+            out.emit(Event::Unread(room, n)).await;
+        }
         let mut chat = Chat {
+            marks,
             vault: Default::default(),
             images,
             api: Arc::new(api),
@@ -153,6 +167,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 }
 
 struct Chat<'a> {
+    marks: unread::Marks,
     vault: crate::e2ee::Vault,
     images: crate::images::Sender,
     api: Arc<Api>,
@@ -255,6 +270,16 @@ impl Chat<'_> {
         // both those changes and their cursor for the next recovery attempt.
         let changed = matches!(result, Ok(true)) || before.as_deref() != self.cache.sync_cursor();
         if changed || first {
+            // Recover missed messages using the cache we already synchronized.
+            let mut count = None;
+            for m in self.cache.snapshot() {
+                if let Some(n) = self.marks.loaded(&m) {
+                    count = Some(n)
+                }
+            }
+            if let Some(n) = count {
+                self.out.emit(Event::Unread(self.channel().into(), n)).await;
+            }
             self.publish().await;
         }
         if changed {
@@ -510,14 +535,31 @@ impl Chat<'_> {
                 }
                 return Ok(());
             }
-            "ChannelReadChanged" | "MessageCreated" => {
+            "ChannelReadChanged" | "MessageCreated" | "MessageDeleted" => {
                 if let Some(id) = data["channelId"].as_str()
                     && self.ids.iter().any(|c| c == id)
                 {
+                    let count = match name {
+                        "ChannelReadChanged" => data["lastReadAt"]
+                            .as_str()
+                            .and_then(|at| self.marks.read(id, at)),
+                        "MessageDeleted" => data["messageId"]
+                            .as_str()
+                            .and_then(|key| self.marks.delete(id, key)),
+                        _ => (|| {
+                            self.marks.message(
+                                id,
+                                data["id"].as_str()?,
+                                data["author"]["id"].as_str()?,
+                                data["createdAt"].as_str()?,
+                            )
+                        })(),
+                    };
+                    if let Some(n) = count {
+                        self.out.emit(Event::Unread(id.into(), n)).await;
+                    }
                     if name == "ChannelReadChanged" {
                         self.out.emit(Event::Read(id.into())).await;
-                    } else if data["author"]["id"] != self.cache.scope().user_id {
-                        self.out.emit(Event::Activity(id.into())).await;
                     }
                 }
             }
@@ -759,8 +801,14 @@ impl Chat<'_> {
                     self.out.emit(Event::Chat(id, view)).await;
                 }
                 Some(Command::Read(id)) if self.authorized && id == self.channel() => {
-                    let result = self.api.mark_read(&id).await.map(|_| false);
-                    self.aux(result).await?;
+                    match self.api.mark_read(&id).await {
+                        Ok(at) => {
+                            if let Some(n) = self.marks.read(&id, &at) {
+                                self.out.emit(Event::Unread(id, n)).await;
+                            }
+                        }
+                        Err(e) => self.aux(Err(e)).await?,
+                    }
                 }
                 Some(Command::Delete(channel, id)) if self.own(&channel, &id) => {
                     let result = self.api.delete(&id).await.map(|_| self.cache.delete(&id));
