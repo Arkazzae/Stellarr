@@ -20,6 +20,7 @@ pub(in crate::chat_ops) enum Step {
     Fetch,
     Sources,
     Source(usize),
+    Load,
     Install,
     Refresh,
     Channels,
@@ -45,7 +46,6 @@ pub(in crate::chat_ops) enum Step {
     Discard,
     Delete,
     Open,
-    Info,
 }
 use Step::*;
 #[derive(Default)]
@@ -240,6 +240,10 @@ impl Wizard {
         t.show(title(), "", rows);
     }
     fn screen(&mut self, t: &mut Tools, step: Step) {
+        if step != Channels {
+            self.channel_count = 0;
+            self.list_start = 0;
+        }
         if self.page != Some(step) {
             self.scroll = 0
         }
@@ -251,10 +255,7 @@ impl Wizard {
             "Discord-Bot-Token"
         );
         let refresh = tr!("Odśwież", "Refresh", "Aktualisieren");
-        let structure = tr!("Tylko struktura", "Structure only", "Nur Struktur");
-        let history = tr!("Cała historia", "All history", "Gesamter Verlauf");
         let since = tr!("Historia od", "History since", "Verlauf ab");
-        let threads = tr!("Wątki", "Threads", "Threads");
         let next = tr!("Dalej", "Next", "Weiter");
 
         let retry = tr!("Wznów import", "Resume import", "Import fortsetzen");
@@ -319,6 +320,7 @@ impl Wizard {
                         Install,
                     ),
                     back(Connect),
+                    row(next, Load),
                 ]);
                 t.show(
                     tr!("Wybierz serwer", "Select a server", "Server auswählen"),
@@ -347,58 +349,17 @@ impl Wizard {
                 t.show(since, "YYYY-MM-DD", vec![row(next, Date), back(Channels)]);
                 t.edit.insert(&self.date)
             }
-            Review => {
-                let plan = self.options().unwrap();
-                let mode = match plan.history {
-                    Mode::Structure => structure.into(),
-                    Mode::All => history.into(),
-                    Mode::Since { .. } => format!("{since} {}", self.date),
-                };
-                let mut rows = vec![
+            Review => t.show(
+                tr!("Potwierdź import", "Confirm import", "Import bestätigen"),
+                "",
+                vec![
                     back(Channels),
                     row(
-                        format!("Discord · {}", self.preview.as_ref().unwrap().name),
-                        Info,
+                        tr!("Rozpocznij import", "Start import", "Import starten"),
+                        Start,
                     ),
-                    row(format!("Stellarr · {}", self.name.body), Info),
-                    row(format!("{} · {}", self.selected.len(), mode), Info),
-                ];
-                if plan.include_threads {
-                    rows.push(row(threads, Info))
-                }
-                if !matches!(self.history, Some(Mode::Structure)) {
-                    rows.push(row(
-                        tr!(
-                            "Historia obejmuje też pliki",
-                            "History includes attachments",
-                            "Verlauf enthält Anhänge"
-                        ),
-                        Info,
-                    ));
-                }
-                rows.push(row(
-                    tr!(
-                        "Utwórz serwer i importuj",
-                        "Create server and import",
-                        "Server erstellen und importieren"
-                    ),
-                    Start,
-                ));
-                rows.extend(
-                    self.preview
-                        .as_ref()
-                        .unwrap()
-                        .channels
-                        .iter()
-                        .filter(|c| self.selected.contains(&c.id))
-                        .map(|c| row(format!("# {}", c.name), Info)),
-                );
-                t.show(
-                    tr!("Potwierdź import", "Confirm import", "Import bestätigen"),
-                    "",
-                    rows,
-                )
-            }
+                ],
+            ),
             Progress => {
                 let Some(j) = self.job.as_ref() else {
                     t.show(
@@ -419,57 +380,7 @@ impl Wizard {
                     State::Completed => tr!("Gotowe", "Completed", "Abgeschlossen"),
                     State::Failed => tr!("Błąd importu", "Import failed", "Import fehlgeschlagen"),
                 };
-                let mut rows = vec![
-                    row(&j.name, Info),
-                    row(
-                        format!(
-                            "{} · {} / {}",
-                            tr!("Źródła", "Sources", "Quellen"),
-                            j.completed_sources,
-                            j.total_sources.map_or("…".into(), |n| n.to_string())
-                        ),
-                        Info,
-                    ),
-                    row(
-                        format!(
-                            "{} · {} / {}",
-                            tr!(
-                                "Kanały / sekcje",
-                                "Channels / sections",
-                                "Kanäle / Bereiche"
-                            ),
-                            j.channels_imported,
-                            j.sections_imported
-                        ),
-                        Info,
-                    ),
-                ];
-                if let Some(r) = &j.report {
-                    for (text, n) in [
-                        (tr!("Wiadomości", "Messages", "Nachrichten"), r.messages),
-                        (
-                            tr!("Pominięte", "Skipped", "Übersprungen"),
-                            r.skipped_messages,
-                        ),
-                        (
-                            tr!(
-                                "Bez części plików",
-                                "Missing attachments",
-                                "Fehlende Anhänge"
-                            ),
-                            r.messages_missing_attachments,
-                        ),
-                        (
-                            tr!("Oczekujące", "Pending", "Ausstehend"),
-                            j.pending_attachments,
-                        ),
-                    ] {
-                        rows.push(row(format!("{text} · {n}"), Info))
-                    }
-                }
-                if let Some(error) = &j.error {
-                    rows.push(row(problem(error), Info))
-                }
+                let mut rows = Vec::new();
                 if self.destination.is_some() {
                     rows.push(row(
                         tr!("Otwórz serwer", "Open server", "Server öffnen"),
@@ -503,7 +414,11 @@ impl Wizard {
                 } else {
                     retry
                 };
-                t.show(action, token, vec![back(Progress), row(action, Retry)])
+                t.show(
+                    action,
+                    token,
+                    vec![row("", TokenField), back(Progress), row(action, Retry)],
+                )
             }
             Discard => t.show(
                 tr!(
@@ -512,11 +427,7 @@ impl Wizard {
                     "Unfertigen Server löschen?"
                 ),
                 "",
-                vec![
-                    back(Progress),
-                    row(&self.job.as_ref().unwrap().name, Info),
-                    row(discard, Delete),
-                ],
+                vec![back(Progress), row(discard, Delete)],
             ),
             _ => unreachable!(),
         }
@@ -540,7 +451,13 @@ impl ChatScene {
             Fetch => request = Some(Task::Servers),
             Source(i) => {
                 w.source = w.sources.as_ref()?.servers.get(i)?.id.clone();
-                request = Some(Task::Preview(w.source.clone()))
+            }
+            Load => {
+                if w.source.is_empty() {
+                    error = problem("discord-invalid-selection")
+                } else {
+                    request = Some(Task::Preview(w.source.clone()))
+                }
             }
             Refresh => request = Some(Task::Preview(w.source.clone())),
             Toggle(_) | Section(_) | All => {
@@ -604,7 +521,7 @@ impl ChatScene {
                 self.action = Some(Action::Server(i));
                 return None;
             }
-            Info => {}
+
             Progress => {
                 w.secret = Token::default();
                 screen = Some(Progress)
@@ -704,6 +621,12 @@ pub(super) fn receive(t: &mut Tools, reply: Reply) {
     let pending = w.pending.take();
     match reply.result {
         Ok(View::Sources(s)) => {
+            if !s.servers.iter().any(|server| server.id == w.source) {
+                w.source = match s.servers.as_slice() {
+                    [one] => one.id.clone(),
+                    _ => String::new(),
+                };
+            }
             w.sources = Some(s);
             w.screen(t, Sources)
         }

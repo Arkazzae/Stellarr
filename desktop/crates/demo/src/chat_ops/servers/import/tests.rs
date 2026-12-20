@@ -64,7 +64,7 @@ pub(super) fn scene(width: u32, height: u32) -> ChatScene {
     reply(&mut c, Ok(View::Job(None)));
     c
 }
-pub(super) fn connect(c: &mut ChatScene, n: usize) {
+fn sources(c: &mut ChatScene) {
     c.event(Event::Text("dummy.secret".into()), 0);
     assert_eq!(c.tools.edit.body, "•".repeat(12));
     assert!(c.rooms[0].draft.body.is_empty());
@@ -79,7 +79,11 @@ pub(super) fn connect(c: &mut ChatScene, n: usize) {
             install_url: "https://discord.com/oauth2/authorize?client_id=5".into(),
         })),
     );
-    send(c, Source(0));
+}
+pub(super) fn connect(c: &mut ChatScene, n: usize) {
+    sources(c);
+    pick(c, Source(0));
+    send(c, Load);
     reply(c, Ok(View::Preview(preview(n))));
 }
 fn job(state: State) -> Status {
@@ -193,15 +197,58 @@ fn preview_cost() {
     if let Some(dir) = std::env::var_os("STELLARR_IMPORT_PPM") {
         for (width, height) in [(320, 700), (1280, 800)] {
             let mut c = scene(width, height);
-            for stage in ["connect", "channels", "review"] {
-                if stage == "channels" {
-                    connect(&mut c, 3)
+            for stage in [
+                "connect",
+                "sources",
+                "channels",
+                "history",
+                "review",
+                "running",
+                "failed",
+                "resume",
+                "completed",
+            ] {
+                if stage == "sources" {
+                    sources(&mut c)
                 }
-                if stage == "review" {
+                if stage == "history" {
                     pick(&mut c, All);
                     pick(&mut c, Toggle(2));
-
                     pick(&mut c, History);
+                    c.event(Event::Key(Key::PageDown), 0);
+                }
+                if stage == "running" {
+                    send(&mut c, Start);
+                    reply(&mut c, Ok(View::Job(Some(job(State::Running)))))
+                }
+                if stage == "failed" {
+                    send(&mut c, Poll);
+                    let mut j = job(State::Failed);
+                    j.error = Some("discord-interrupted".into());
+                    reply(&mut c, Ok(View::Job(Some(j))))
+                }
+                if stage == "resume" {
+                    pick(&mut c, Resume)
+                }
+                if stage == "completed" {
+                    c.event(Event::Text("dummy".into()), 0);
+                    send(&mut c, Retry);
+                    let mut j = job(State::Completed);
+                    j.completed_sources = 2;
+                    j.report = Some(Report {
+                        messages: 25,
+                        skipped_messages: 2,
+                        messages_missing_attachments: 1,
+                    });
+                    j.pending_attachments = 1;
+                    reply(&mut c, Ok(View::Job(Some(j))))
+                }
+
+                if stage == "channels" {
+                    send(&mut c, Load);
+                    reply(&mut c, Ok(View::Preview(preview(3))))
+                }
+                if stage == "review" {
                     pick(&mut c, Review)
                 }
                 let mut surface = crate::Surface::new(width, height);

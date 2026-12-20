@@ -1,11 +1,14 @@
 //! Geometry shared by drawing, pointer hit tests and keyboard traversal.
 use super::*;
+mod details;
 use crate::{
     BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, draw, width,
     wrap,
 };
 
 enum Style {
+    Value,
+    Meter,
     Heading,
     Caption,
     Text,
@@ -366,13 +369,29 @@ impl Sheet {
         }
         end + 23
     }
+    fn supports(page: Option<Step>) -> bool {
+        matches!(
+            page,
+            Some(Connect | Channels | Sources | Review | Progress | Resume | Discard)
+        )
+    }
     fn build(scene: &ChatScene) -> Option<Self> {
         let t = &scene.tools;
         let a = t.import.as_ref()?;
-        let connect = match a.page? {
-            Connect => true,
-            Channels => false,
-            _ => return None,
+        if !Self::supports(a.page) {
+            return None;
+        }
+        let page = a.page?;
+        let last = t.choices.len() - 1;
+        let (primary_slot, back_slot) = match page {
+            Review | Discard => (last - 1, Some(0)),
+            Progress => {
+                let action = [Resume, Open, Poll, Connect]
+                    .iter()
+                    .find_map(|s| index(t, *s))?;
+                (action, None)
+            }
+            _ => (last - 1, Some(last - 2)),
         };
         let mut s = Self::default();
         let g = &scene.geometry;
@@ -389,10 +408,10 @@ impl Sheet {
         let x = ((g.w - w) / 2) as i32;
         let inner = w.saturating_sub(2 * pad);
         let left = x + pad as i32;
-        let natural = if connect {
-            s.connect(t, left, inner)
-        } else {
-            s.channels(t, a, left, inner, g.w)
+        let natural = match page {
+            Connect => s.connect(t, left, inner),
+            Channels => s.channels(t, a, left, inner, g.w),
+            _ => s.details(t, a, left, inner, primary_slot),
         };
         let head = if compact { 81 } else { 73 };
         let mut foot = 73;
@@ -447,25 +466,29 @@ impl Sheet {
         let y = bottom + foot as i32 - 54;
         let primary = if t.busy {
             "…"
-        } else if connect {
-            tr!("Znajdź serwery", "Find servers", "Server finden")
         } else {
-            tr!("Dalej", "Next", "Weiter")
+            match page {
+                Connect => tr!("Znajdź serwery", "Find servers", "Server finden"),
+                Channels => tr!("Dalej", "Next", "Weiter"),
+                _ => &t.choices[primary_slot].0,
+            }
         };
         let bw = (width(primary, 13) + 36).min(inner);
         s.item(
             Rect::new(right - bw as i32, y, bw, 36),
             Style::Primary,
             primary,
-            Some(t.choices.len() - 2),
+            Some(primary_slot),
         );
-        let back = 90.min(inner.saturating_sub(bw + 8));
-        s.item(
-            Rect::new(right - bw as i32 - back as i32 - 8, y, back, 36),
-            Style::Quiet,
-            tr!("Wstecz", "Back", "Zurück"),
-            Some(t.choices.len() - 3),
-        );
+        if let Some(i) = back_slot {
+            let back = 90.min(inner.saturating_sub(bw + 8));
+            s.item(
+                Rect::new(right - bw as i32 - back as i32 - 8, y, back, 36),
+                Style::Quiet,
+                tr!("Wstecz", "Back", "Zurück"),
+                Some(i),
+            );
+        }
         for e in &mut s.items[first..] {
             e.pinned = true
         }
@@ -520,6 +543,11 @@ impl Item {
         let focused = self.target == Some(t.selected);
         let (mut x, mut size, mut color) = (r.x, 14, INK);
         match self.style {
+            Value => {}
+            Meter => {
+                s.rounded(r, 3, BRAND);
+                return;
+            }
             Divider => {
                 s.fill(r, LINE);
                 return;
@@ -680,7 +708,7 @@ impl ChatScene {
         let Some(a) = self.tools.import.as_ref() else {
             return false;
         };
-        if !matches!(a.page, Some(Connect | Channels)) {
+        if !Sheet::supports(a.page) {
             return false;
         }
         if self.masked_event(e) {
@@ -743,7 +771,7 @@ impl ChatScene {
                 t.down = None
             }
             Event::Key(Key::Enter | Key::Submit) => {
-                let i = if current == Some(TokenField) {
+                let i = if current == Some(TokenField) && index(t, Fetch).is_some() {
                     index(t, Fetch).unwrap()
                 } else {
                     t.selected
