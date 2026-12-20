@@ -205,6 +205,9 @@ impl Login {
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         self.form = Form::new(w, h);
+        if matches!(self.enrollment, Some(Enrollment::Key(_))) {
+            self.code_page = 0;
+        }
         self.focus.pressed = None;
         self.focus.hovered = None;
     }
@@ -453,6 +456,10 @@ impl Login {
         }
         None
     }
+    fn more_origin(&self) -> bool {
+        matches!(&self.enrollment,Some(Enrollment::Key(origin))
+          if wrap(origin,13,self.form.rect(0).width).nth(self.code_page+4).is_some())
+    }
     fn activate(&mut self) -> Option<LoginAction> {
         let focused = self.focus.focused?;
         if !self.enabled(focused) {
@@ -464,6 +471,10 @@ impl Login {
         }
         if let Some(enrollment) = &self.enrollment {
             let command = match enrollment {
+                Enrollment::Key(_) if self.more_origin() => {
+                    self.code_page += 4;
+                    return None;
+                }
                 Enrollment::Key(_) => Some(Enroll::UseKey(Secret::new(
                     std::mem::take(&mut self.fields[2]).body,
                 ))),
@@ -730,10 +741,14 @@ impl Login {
                 && !(i == 2 && cfg!(target_os = "linux"))
             {
                 if i == 0 {
-                    draw(s, x, r.y, "Klucz dostępu", 15, INK);
-                }
-                if i == 1 {
-                    s.with_clip(r, |s| draw(s, x, r.y, origin, 14, LINK));
+                    draw(s, x, r.y, "Klucz dostępu · sprawdź adres", 15, INK);
+                    for (n, line) in wrap(origin, 13, r.width)
+                        .skip(self.code_page)
+                        .take(4)
+                        .enumerate()
+                    {
+                        draw(s, x, r.y + 23 + n as i32 * 16, line, 13, LINK);
+                    }
                 }
                 continue;
             }
@@ -886,6 +901,7 @@ impl Login {
                     }
                 }
                 PASSKEY => "Klucz dostępu",
+                SUBMIT if self.more_origin() => "Dalsza część adresu",
                 SUBMIT if matches!(self.enrollment, Some(Enrollment::Key(_))) => {
                     if self.busy {
                         "Potwierdź na kluczu…"
@@ -1133,6 +1149,33 @@ mod tests {
         assert!(matches!(
             click(&mut login, PASSKEY),
             Some(LoginAction::Enroll(Enroll::Passkey))
+        ));
+    }
+    #[test]
+    fn narrow_prompt_requires_every_line_of_the_origin_before_authentication() {
+        let origin = format!(
+            "https://{}example.test:8443",
+            format!("{}.", "m".repeat(48)).repeat(4)
+        );
+        let mut login = Login::new(320, 300, origin.clone());
+        login.enrollment(Enrollment::Key(origin.clone()));
+        assert!(login.more_origin());
+        let mut shown = String::new();
+        loop {
+            let width = login.form.rect(0).width;
+            for line in wrap(&origin, 13, width).skip(login.code_page).take(4) {
+                assert!(super::width(line, 13) <= width);
+                shown.push_str(line);
+            }
+            if !login.more_origin() {
+                break;
+            }
+            assert!(click(&mut login, SUBMIT).is_none());
+        }
+        assert_eq!(shown, origin);
+        assert!(matches!(
+            click(&mut login, SUBMIT),
+            Some(LoginAction::Enroll(Enroll::UseKey(_)))
         ));
     }
     #[test]
