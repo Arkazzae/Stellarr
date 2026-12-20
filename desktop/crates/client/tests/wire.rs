@@ -794,6 +794,7 @@ fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_cle
     });
     let deadline = Instant::now() + LIMIT;
     let mut seen = Vec::new();
+    let mut detached = Vec::new();
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Snapshot { messages, .. } if !messages.is_empty() => {
@@ -801,12 +802,17 @@ fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_cle
                 assert_eq!(messages[0].content, "Mapa https://example.test/route");
                 seen.push(messages[0].embeds.len());
             }
+            Event::ThreadMetadata(channel, id) => {
+                assert_eq!(channel, "general");
+                detached.push(id)
+            }
             Event::Ended(_) => break,
             _ => {}
         }
     }
     worker.join().unwrap();
     assert_eq!(seen, [1, 0, 1, 0]);
+    assert_eq!(detached, ["missing", "1", "1", "1"]);
 }
 
 #[test]
