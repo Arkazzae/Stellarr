@@ -1197,7 +1197,8 @@ impl Chat<'_> {
                     if matches!(view, ResultView::Done) {
                         self.changed().await;
                     }
-                    if let ResultView::Servers(chat_ops::servers::View::Joined(server)) = &view
+                    if let ResultView::Servers(response) = &view
+                        && let Some(server) = response.joined()
                         && !self.servers.contains(&server.id)
                     {
                         self.servers.push(server.id.clone());

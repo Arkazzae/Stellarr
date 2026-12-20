@@ -1,3 +1,4 @@
+pub(super) mod import;
 use super::*;
 use stellarr_client::chat_ops::servers::{Request, View};
 #[derive(Clone)]
@@ -23,6 +24,7 @@ pub(super) fn menu() -> Choice {
 }
 pub(super) fn show(t: &mut Tools, view: View) {
     match view {
+        View::Import(reply) => import::receive(t, *reply),
         View::Public(servers) => {
             let title = if servers.is_empty() {
                 tr!(
@@ -93,6 +95,7 @@ pub(super) fn choose(t: &mut Tools, step: Step) {
                         ),
                         Step::Create,
                     ),
+                    import::menu(),
                 ],
             );
             return;
@@ -119,7 +122,7 @@ pub(super) fn choose(t: &mut Tools, step: Step) {
                 hint,
                 vec![
                     local(web!("shell.createServerNext"), Step::Check(create)),
-                    menu(),
+                    if create { import::menu() } else { menu() },
                 ],
             );
             return;

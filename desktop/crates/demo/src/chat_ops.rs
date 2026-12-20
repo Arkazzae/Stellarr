@@ -94,6 +94,7 @@ enum Pick {
     Info,
     Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
+    Import(servers::import::Step),
     Security(stellarr_client::chat_ops::security::Op),
     Activity(Box<activities::Step>),
     Agenda(Box<agenda::Step>),
@@ -143,6 +144,7 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 pub(super) struct Tools {
     watch: Option<stellarr_client::live::Target>,
     page: Option<stellarr_client::live::Target>,
+    import: Option<Box<servers::import::Wizard>>,
     memo: memo::Memo,
     board: board::State,
     game: Option<activities::Game>,
@@ -552,7 +554,7 @@ impl ChatScene {
             }
             return;
         }
-        if self.active != i || !self.tools.busy {
+        if !self.matches_import(&result) || self.active != i || !self.tools.busy {
             return;
         }
         // A delayed appearance acknowledgement must not dismiss a different dialog.
@@ -878,6 +880,12 @@ impl ChatScene {
                 };
                 op
             }
+            Pick::Import(step) => {
+                let Some(op) = self.import_pick(step) else {
+                    return;
+                };
+                op
+            }
             Pick::Servers(step) => {
                 servers::choose(&mut self.tools, step);
                 return;
@@ -1169,6 +1177,9 @@ impl ChatScene {
         if self.live.is_none() {
             return false;
         }
+        if self.import_event(e) {
+            return true;
+        }
         if !self.tools.busy && self.pads_event(e) {
             return true;
         }
@@ -1236,7 +1247,8 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
-                if t.form.fields.is_empty()
+                if t.import.is_none()
+                    && t.form.fields.is_empty()
                     && !t.choices.iter().any(|(_, p)| matches!(p, Pick::Apply(_)))
                     && let Some(i) = hit(self.pointer)
                 {

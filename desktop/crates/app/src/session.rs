@@ -107,9 +107,25 @@ impl Session {
         if self.login.is_some() || self.switching || self.signing_out {
             return None;
         }
-        self.chat.as_ref()?.next_frame()
+        let chat = self.chat.as_ref()?;
+        chat.next_frame()
+            .into_iter()
+            .chain(chat.import_deadline())
+            .min()
     }
     pub fn tick(&mut self, now: u64) -> bool {
+        if !self.switching
+            && !self.signing_out
+            && self.login.is_none()
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some((i, op)) = chat.poll_import(now)
+            && !client.command(Command::Chat(
+                self.ids.get(i).cloned().unwrap_or_default(),
+                op,
+            ))
+        {
+            chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
+        }
         self.chat.as_mut().is_some_and(|c| c.tick(now))
     }
     pub fn cursor(&self) -> Cursor {
@@ -860,13 +876,17 @@ impl Session {
                             .and_then(|t| t.channel_id.as_ref())
                             .and_then(|id| self.ids.iter().position(|k| k == id));
                     }
-                    if let ResultView::Servers(stellarr_client::chat_ops::servers::View::Joined(
-                        server,
-                    )) = &result
-                        && !self.servers.contains(&server.id)
+                    if let ResultView::Servers(response) = &result
+                        && chat.accepts_server_reply(i, response, now)
+                        && let Some(server) = response.joined()
                     {
-                        self.servers.push(server.id.clone());
-                        chat.add_server(server.name.clone());
+                        if !self.servers.contains(&server.id) {
+                            self.servers.push(server.id.clone());
+                            chat.add_server(server.name);
+                        }
+                        chat.import_destination(
+                            self.servers.iter().position(|id| id == &server.id),
+                        );
                     }
                     chat.chat_result(i, result)
                 }
