@@ -78,7 +78,7 @@ impl ChatScene {
                 if allowed("manageBans") {
                     choices.push(task("Blokady", Task::Bans))
                 }
-                access::choices(&menu, &allowed, &mut choices);
+                access::choices(&menu, allowed, &mut choices);
                 if allowed("manageServer") {
                     choices.push(task("Aktywne zaproszenia", Task::Invites));
                     choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
