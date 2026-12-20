@@ -1,4 +1,4 @@
-//! Server voice only. Each join owns an independent hub socket. Dropping the
+//! Server voice and unencrypted direct calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
 mod audio;
 mod directory;
@@ -36,9 +36,9 @@ pub struct Member {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Roster {
-    channel_id: String,
-    sequence: i64,
-    participants: Vec<Member>,
+    pub channel_id: String,
+    pub sequence: i64,
+    pub participants: Vec<Member>,
 }
 #[derive(Debug)]
 pub enum Update {
@@ -53,6 +53,7 @@ pub(super) struct Target {
     muted: bool,
     deaf: bool,
     gain: HashMap<String, u8>,
+    direct: bool,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
@@ -67,6 +68,7 @@ pub struct Controller {
     pub muted: bool,
     pub deaf: bool,
     gain: HashMap<String, u8>,
+    direct: bool,
 }
 pub(super) fn controller(
     rooms: Vec<Channel>,
@@ -85,12 +87,32 @@ pub(super) fn controller(
             muted: true,
             deaf: false,
             gain: HashMap::new(),
+            direct: false,
         },
         rx,
     )
 }
 impl Controller {
+    pub fn direct(&self) -> Option<&str> {
+        self.direct.then(|| self.rooms.last().unwrap().id.as_str())
+    }
+    pub fn call(&mut self, channel_id: &str, name: &str) {
+        self.select(None);
+        self.current = Some(self.rooms.len());
+        self.rooms.push(Channel {
+            id: channel_id.into(),
+            name: name.into(),
+        });
+        self.direct = true;
+        self.send();
+    }
     pub fn select(&mut self, room: Option<usize>) {
+        if self.direct {
+            let removed = self.rooms.pop().unwrap();
+            self.members.remove(&removed.id);
+            self.sequences.remove(&removed.id);
+            self.direct = false;
+        }
         self.generation += 1;
         self.current = room.filter(|i| *i < self.rooms.len());
         self.muted = true;
@@ -138,6 +160,7 @@ impl Controller {
             muted: self.muted,
             deaf: self.deaf,
             gain: self.gain.clone(),
+            direct: self.direct,
         }));
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
@@ -198,6 +221,7 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
 }
 struct Link {
     ws: Hub,
+    direct: bool,
     server: String,
     directory: Directory,
     channel: String,
@@ -245,7 +269,21 @@ impl Link {
                             return Err(MOVED);
                         }
                         if v["data"]["channelId"] == self.channel {
+                            let paired = self.directory.paired();
                             self.directory.receive(&v)?;
+                            if self.direct
+                                && (name == Some("DirectCallDeclined")
+                                    || paired && !self.directory.paired()
+                                    || self.directory.encrypted())
+                            {
+                                return Err(LOST);
+                            }
+                        }
+                        if self.direct
+                            && name == Some("DirectEncryptionChanged")
+                            && v["data"]["conversationId"] == self.channel
+                        {
+                            return Err("Zmiana szyfrowania zakończyła rozmowę.");
                         }
                     }
                     if v["type"] == "error" {
@@ -302,6 +340,7 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
     let mut link = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             ws: socket::open(api).await?,
+            direct: target.direct,
             server: api.server.clone(),
             directory: Directory::default(),
             channel: target.id.clone(),
@@ -311,11 +350,15 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
         if link.read().await?["type"] != "ready" {
             return Err(INVALID);
         }
+        if target.direct {
+            crate::social::plain_call(api, &target.id).await?;
+        }
         link.invoke("JoinVoice").await?;
         link.session = link.invoke("OpenMediaSession").await?["sessionId"]
             .as_str()
             .ok_or(INVALID)?
             .to_string();
+        link.directory.joined = false;
         link.state(true).await?;
         Ok(link)
     })

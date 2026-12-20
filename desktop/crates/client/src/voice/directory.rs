@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Directory {
     seq: Option<i64>,
+    pub joined: bool,
     seated: HashMap<String, bool>,
     roles: HashMap<String, State>,
 }
@@ -18,6 +19,21 @@ struct State {
     encrypted: bool,
 }
 impl Directory {
+    pub fn paired(&self) -> bool {
+        self.seated.len() == 2
+    }
+    pub fn encrypted(&self) -> bool {
+        self.roles.values().any(|r| r.encrypted)
+    }
+    // The hub never reflects our own state. Wait for the peer to explicitly
+    // announce a plain call before accepting or sending private media.
+    pub fn ready(&self) -> bool {
+        self.paired()
+            && self
+                .roles
+                .iter()
+                .any(|(id, r)| self.seated.contains_key(id) && !r.encrypted)
+    }
     pub fn receive(&mut self, frame: &Value) -> ResultWire<()> {
         let data = &frame["data"];
         match frame["name"].as_str() {
@@ -25,6 +41,10 @@ impl Directory {
                 let roster: Roster = serde_json::from_value(data.clone()).map_err(|_| INVALID)?;
                 if self.seq.is_none_or(|n| n < roster.sequence) {
                     self.seq = Some(roster.sequence);
+                    self.joined |= roster
+                        .participants
+                        .iter()
+                        .any(|m| !self.seated.contains_key(&m.user_id));
                     self.seated = roster
                         .participants
                         .into_iter()

@@ -148,7 +148,8 @@ pub(super) async fn run(
                     IceConnectionState::Disconnected,
                 )) => return Err(LOST),
                 RtcOutput::Event(RtcEvent::MediaData(data))
-                    if !deaf
+                    if (!target.direct || link.directory.ready())
+                        && !deaf
                         && data.params.spec().codec == Codec::Opus
                         && peer.tracks.contains_key(&*data.mid) =>
                 {
@@ -175,7 +176,7 @@ pub(super) async fn run(
                 let changed=muted!=current.muted;
                 muted=current.muted;
                 deaf=current.deaf;
-                if active {devices.update(muted,deaf)?;}
+                if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf)?;}
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted).await?;}
             }
@@ -190,6 +191,9 @@ pub(super) async fn run(
                 let frame=frame?;
                 last_message=Instant::now();
                 let data=&frame["data"];
+                if std::mem::take(&mut link.directory.joined) {
+                    link.state(muted).await?;
+                }
                 if matches!(frame["name"].as_str(),Some("VoiceSignal"|"VoiceParticipantChanged")) && peer.refresh(&link.directory){
                     devices.playback.lock().unwrap().clear();
                     link.signal("subscriptions",peer.subscriptions()).await?;
@@ -205,6 +209,10 @@ pub(super) async fn run(
             _=tick.tick()=>{
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
                 if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
+                if target.direct && !link.directory.ready() {
+                    if start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
+                    continue;
+                }
                 if active{
                     devices.update(muted,deaf)?;
                     if !deaf {peer.mixer.play(&devices.playback);}
