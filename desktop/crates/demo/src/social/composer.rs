@@ -543,7 +543,7 @@ pub(crate) struct EmojiPicker {
 }
 impl EmojiPicker {
     pub fn open(&mut self) {
-        self.panel = Box::default();
+        *self.panel = Default::default();
         self.panel.extra.emoji(self.server.clone());
     }
     pub fn is_open(&self) -> bool {
