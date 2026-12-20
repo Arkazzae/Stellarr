@@ -25,9 +25,32 @@ impl Server {
         Self { socket, origin }
     }
     fn accept(&self) -> TcpStream {
-        let socket = self.socket.accept().unwrap().0;
-        socket.set_read_timeout(Some(LIMIT)).unwrap();
-        socket
+        // The account badge refresh races independently with channel sync and
+        // reconnect. Route only its exact request here. Every other connection
+        // must still match the next HTTP or WebSocket step in the script.
+        const SOCIAL: &[u8] = b"GET /api/social HTTP/1.1\r\n";
+        loop {
+            let socket = self.socket.accept().unwrap().0;
+            socket.set_read_timeout(Some(LIMIT)).unwrap();
+            let deadline = Instant::now() + LIMIT;
+            let mut first = [0; SOCIAL.len()];
+            loop {
+                let n = socket.peek(&mut first).unwrap();
+                assert!(n > 0 && Instant::now() < deadline);
+                if first[..n] != SOCIAL[..n] {
+                    return socket;
+                }
+                if n == first.len() {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            self.reply(
+                socket,
+                "GET /api/social",
+                json!({"friends":[],"requests":[],"blocked":[],"conversations":[]}),
+            );
+        }
     }
     fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {
         self.respond(stream, path, Some(data))
@@ -126,6 +149,24 @@ impl Server {
     }
 }
 
+fn channel_event(client: &Client, rx: &mpsc::Receiver<()>, deadline: Instant) -> Event {
+    loop {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        match client.try_recv().unwrap() {
+            Event::Social(stellarr_client::social::View::Sync(list)) => {
+                assert!(
+                    list.friends.is_empty()
+                        && list.requests.is_empty()
+                        && list.blocked.is_empty()
+                        && list.conversations.is_empty()
+                );
+            }
+            event => return event,
+        }
+    }
+}
+
 fn message(id: &str) -> Value {
     json!({"channelId":"general","id":id,"createdAt":"2025-01-01T10:00:00Z","content":id,
         "author":{"id":"user","displayName":"Test"}})
@@ -216,9 +257,7 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
     let mut lost = false;
     let deadline = Instant::now() + LIMIT;
     loop {
-        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
-        match client.try_recv().unwrap() {
+        match channel_event(&client, &rx, deadline) {
             Event::Bootstrap { channels, .. } => assert_eq!(channels.len(), 1),
             Event::Status("Live") => {
                 lives += 1;
@@ -304,10 +343,7 @@ fn authorized_warm_start_renders_before_sync_then_resets_and_purges_on_revocatio
     cache.save(&dir).unwrap();
     let (client, rx) = server.client(Some(dir.clone()));
     let (sync, hub) = bootstrap(&server);
-    let next = || {
-        rx.recv_timeout(LIMIT).unwrap();
-        client.try_recv().unwrap()
-    };
+    let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
     assert!(matches!(next(), Event::Status("Connecting")));
     assert!(matches!(next(), Event::Bootstrap { .. }));
     assert!(matches!(next(),Event::Snapshot{messages,..} if messages[0].id=="cached"));
@@ -362,10 +398,7 @@ fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
         std::fs::File::create_new(&blocked).unwrap();
         let (client, rx) = server.client(Some(blocked.clone()));
         let (history, hub) = bootstrap(&server);
-        let next = || {
-            rx.recv_timeout(LIMIT).unwrap();
-            client.try_recv().unwrap()
-        };
+        let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
         assert!(matches!(next(), Event::Status("Connecting")));
         assert!(matches!(next(), Event::Bootstrap { .. }));
         assert!(matches!(
@@ -453,9 +486,7 @@ fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_uploa
     let mut retries = 0;
     let mut acknowledged = false;
     loop {
-        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
-        match client.try_recv().unwrap() {
+        match channel_event(&client, &rx, deadline) {
             Event::Status("Live") => assert!(client.command(Command::Chat(
                 "general".into(),
                 Op::Upload(
@@ -544,10 +575,7 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("clip.webm");
     std::fs::write(&path, b"fixture").unwrap();
-    let next = || {
-        rx.recv_timeout(LIMIT).unwrap();
-        client.try_recv().unwrap()
-    };
+    let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
     while !matches!(next(), Event::Status("Live")) {}
     for i in 0..3 {
         let op = if i == 0 {
