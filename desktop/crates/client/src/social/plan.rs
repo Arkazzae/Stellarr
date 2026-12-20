@@ -24,7 +24,7 @@ fn here(m: &Scheduled, id: &str) -> bool {
         && m.target.server_id.is_none()
 }
 
-async fn rows(api: &Api, id: &str) -> ResultWire<Vec<Scheduled>> {
+pub(crate) async fn rows(api: &Api, id: &str) -> ResultWire<Vec<Scheduled>> {
     let all: Vec<Scheduled> =
         read(api.session(api.client.get(format!("{}/api/scheduled", api.origin)))).await?;
     Ok(all.into_iter().filter(|m| here(m, id)).collect())
@@ -112,7 +112,7 @@ pub(super) async fn create(
     Ok(View::Queued(id))
 }
 
-pub(super) async fn emoji(api: &Api) -> ResultWire<View> {
+pub(crate) async fn emoji(api: &Api) -> ResultWire<View> {
     #[derive(Deserialize)]
     struct Item {
         shortcode: String,

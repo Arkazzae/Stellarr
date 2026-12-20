@@ -1,5 +1,5 @@
 //! Account-scoped social data never enters the channel cache.
-mod plan;
+pub(crate) mod plan;
 use crate::{
     INVALID, ResultWire,
     http::{Api, checked, read, valid_id},
