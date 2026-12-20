@@ -972,7 +972,11 @@ impl ChatScene {
                 }
             }
             RowAt(i) => {
-                if !self.activate_text(i) && !self.play_row_memo(i) && !self.channel_gallery(i) {
+                if !self.author_card(i)
+                    && !self.activate_text(i)
+                    && !self.play_row_memo(i)
+                    && !self.channel_gallery(i)
+                {
                     self.focus.focused = None;
                 }
             }

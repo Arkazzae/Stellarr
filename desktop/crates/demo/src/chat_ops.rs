@@ -6,6 +6,7 @@ mod agenda;
 mod attachments;
 mod board;
 mod form;
+mod integration;
 mod memo;
 mod moderation;
 mod security;
@@ -20,7 +21,7 @@ use stellarr_client::{
 };
 
 impl Row {
-    fn wire(&self) -> Option<&Arc<Wire>> {
+    pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
     pub(super) fn extra_height(&self, _column: u32) -> u32 {
@@ -67,6 +68,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    IntegrationLink(String),
     SignOut,
     OpenWeb(String),
     Memo(memo::Step),
@@ -279,7 +281,16 @@ impl ChatScene {
     }
     pub(super) fn open_more(&mut self, i: usize) {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
-            self.tools.detail(m, &self.shell.me_id)
+            self.tools.detail(m.clone(), &self.shell.me_id);
+            if let Some(kind) = m.integration {
+                self.tools.choices.insert(
+                    0,
+                    run(
+                        format!("{} · {}", integration::tag(kind), m.author.display_name),
+                        Op::Integration(m.id.clone()),
+                    ),
+                );
+            }
         }
     }
     pub(super) fn open_account_menu(&mut self) {
@@ -405,6 +416,7 @@ impl ChatScene {
             ResultView::Suggested(..) | ResultView::Posting | ResultView::Theme(_) => {
                 unreachable!()
             }
+            ResultView::Integration(card) => self.integration_answer(*card),
             ResultView::Applied(theme) => {
                 self.tools = Tools::default();
                 self.receive_theme(Some(theme));
@@ -543,6 +555,10 @@ impl ChatScene {
                     return;
                 };
                 op
+            }
+            Pick::IntegrationLink(url) => {
+                self.confirm_link(url);
+                return;
             }
             Pick::SignOut => {
                 self.tools = Tools::default();

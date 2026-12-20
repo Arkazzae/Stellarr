@@ -171,7 +171,8 @@ impl ChatScene {
                         .remote
                         .as_ref()
                         .map_or(msg.time.as_str(), |m| m.stamp.as_str());
-                    let span = g.column().saturating_sub(width(stamp, 12) + 8);
+                    let badge = msg.tag().map_or(0, |name| width(name, 12) + 20);
+                    let span = g.column().saturating_sub(width(stamp, 12) + 8 + badge);
                     let span = stellarr_ui::text::author_width(msg.name()).min(span);
                     let end = x + span as i32;
                     s.with_clip(Rect::new(x, top, span, 23), |s| {
@@ -187,7 +188,11 @@ impl ChatScene {
                             },
                         )
                     });
-                    draw(s, end + 8, top + 4, stamp, 12, DIM);
+                    if let Some(tag) = msg.tag() {
+                        s.rounded(Rect::new(end + 6, top + 2, badge - 6, 18), 5, SOFT);
+                        draw(s, end + 13, top + 3, tag, 12, LILAC);
+                    }
+                    draw(s, end + 8 + badge as i32, top + 4, stamp, 12, DIM);
                 } else if active {
                     label(
                         s,
