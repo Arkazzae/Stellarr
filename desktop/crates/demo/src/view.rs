@@ -365,12 +365,60 @@ impl ChatScene {
                                 continue;
                             }
                             avatar(self, s, r.x + 30, y, 20, &m.user_id, None);
-                            label(s, r.x + 56, y + 1, end - 36, &m.display_name, 13, BODY);
+                            let right = end
+                                - if on && m.user_id != self.shell.me_id {
+                                    64
+                                } else {
+                                    10
+                                };
+                            label(
+                                s,
+                                r.x + 56,
+                                y + 1,
+                                right - if m.muted { 20 } else { 4 },
+                                &m.display_name,
+                                13,
+                                BODY,
+                            );
                             if m.muted {
-                                icon(s, "micSlash", end - 30, y + 2, 16, DIM);
+                                icon(s, "micSlash", right - 18, y + 2, 16, DIM);
                             }
                         }
                     }
+                }),
+                Level(n) => s.with_clip(rail, |s| {
+                    let Some(v) = &self.voice else { return };
+                    let Some(member) = v
+                        .current
+                        .and_then(|i| v.members.get(&v.rooms[i].id))
+                        .and_then(|members| members.get(n))
+                    else {
+                        return;
+                    };
+                    let level = v.level(&member.user_id);
+                    let color = if level == 0 {
+                        RED
+                    } else if level == 100 {
+                        BODY
+                    } else {
+                        LILAC
+                    };
+                    if self.focus.hovered == Some(c) || self.focus.focused == Some(c) {
+                        s.rounded(r, 6, OVER);
+                    }
+                    icon(
+                        s,
+                        if level == 0 {
+                            "volumeCross"
+                        } else {
+                            "volumeLow"
+                        },
+                        r.x + 1,
+                        r.y + 4,
+                        12,
+                        color,
+                    );
+                    draw(s, r.x + 16, r.y + 2, &format!("{level}%"), 12, color)
                 }),
                 Admin => self.button(s, c, r, "gear"),
                 Social => {

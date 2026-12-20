@@ -32,6 +32,13 @@ fn main() -> io::Result<()> {
             scene.event(event, 0);
         }
     }
+    if std::env::var_os("STELLARR_VOICE_PREVIEW").is_some() {
+        let mut controller = stellarr_client::voice::fixture();
+        controller.select(Some(0));
+        scene.me_id("Stefan Król".into());
+        scene.voice = Some(controller);
+        scene.voice_update(stellarr_client::voice::Update::Connected(1));
+    }
     scene.draw(&mut surface);
     if let Some(delta) = std::env::args().nth(2) {
         let delta = delta.parse::<i64>().map_err(io::Error::other)?;

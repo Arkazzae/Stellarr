@@ -12,3 +12,6 @@ harness = false
 stellarr-ui = { path = "../ui" }
 stellarr-client = { path = "../client" }
 unicode-segmentation = "1"
+
+[dev-dependencies]
+stellarr-client = { path = "../client", features = ["fixtures"] }

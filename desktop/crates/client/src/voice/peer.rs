@@ -16,7 +16,8 @@ struct Peer {
     rtc: Rtc,
     mic: Mid,
     pending: Option<SdpPendingOffer>,
-    tracks: HashMap<String, String>,
+    tracks: HashMap<String, (String, String)>,
+    entries: Vec<Value>,
     mixer: audio::Mixer,
 }
 impl Peer {
@@ -38,12 +39,30 @@ impl Peer {
                 mic,
                 pending: Some(pending),
                 tracks: HashMap::new(),
+                entries: Vec::new(),
                 mixer: audio::Mixer::new()?,
             },
             json!({"type":"offer","sdp":offer.to_sdp_string()}),
         ))
     }
-    fn signal(&mut self, kind: &str, payload: Value) -> ResultWire<Vec<(&'static str, Value)>> {
+    fn refresh(&mut self, directory: &Directory) -> bool {
+        let active = directory.microphones(&self.entries);
+        if self.tracks == active {
+            return false;
+        }
+        self.mixer.clear();
+        self.tracks = active;
+        true
+    }
+    fn subscriptions(&self) -> Value {
+        json!({"mids":self.tracks.keys().collect::<Vec<_>>()})
+    }
+    fn signal(
+        &mut self,
+        directory: &Directory,
+        kind: &str,
+        payload: Value,
+    ) -> ResultWire<Vec<(&'static str, Value)>> {
         let mut replies = Vec::new();
         if kind == "answer" {
             let answer = SdpAnswer::from_sdp_string(payload["sdp"].as_str().ok_or(INVALID)?)
@@ -53,31 +72,9 @@ impl Peer {
                 .accept_answer(self.pending.take().ok_or(INVALID)?, answer)
                 .map_err(|_| CONNECT)?;
         } else if matches!(kind, "offer" | "tracks") {
-            let tracks = payload["tracks"].as_array().ok_or(INVALID)?;
-            // Exclude screen shares, whose audio and video have a shared stream ID.
-            let mut active = HashMap::new();
-            for track in tracks.iter().filter(|t| t["kind"] == "audio") {
-                if tracks.iter().any(|v| {
-                    v["kind"] == "video"
-                        && v["userId"] == track["userId"]
-                        && v["streamId"] == track["streamId"]
-                }) {
-                    continue;
-                }
-                let mid = track["mid"].as_str().ok_or(INVALID)?;
-                active.insert(
-                    mid.to_owned(),
-                    track["userId"].as_str().ok_or(INVALID)?.to_string(),
-                );
-            }
-            if self.tracks != active {
-                self.mixer.clear();
-                self.tracks = active;
-            }
-            replies.push((
-                "subscriptions",
-                json!({"mids":self.tracks.keys().collect::<Vec<_>>()}),
-            ));
+            self.entries = payload["tracks"].as_array().ok_or(INVALID)?.clone();
+            self.refresh(directory);
+            replies.push(("subscriptions", self.subscriptions()));
             if kind == "offer" && self.pending.is_none() {
                 let offer = SdpOffer::from_sdp_string(payload["sdp"].as_str().ok_or(INVALID)?)
                     .map_err(|_| INVALID)?;
@@ -127,6 +124,7 @@ pub(super) async fn run(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut buf = [0; 4096];
     let mut active = false;
+    let mut gain = target.gain.clone();
     let mut muted = true;
     let mut deaf = false;
     let mut last_message = Instant::now();
@@ -154,7 +152,12 @@ pub(super) async fn run(
                         && data.params.spec().codec == Codec::Opus
                         && peer.tracks.contains_key(&*data.mid) =>
                 {
-                    peer.mixer.decode(&data.mid, &data.data);
+                    let user = &peer.tracks[&*data.mid].0;
+                    peer.mixer.decode(
+                        &data.mid,
+                        &data.data,
+                        gain.get(user).copied().unwrap_or(100),
+                    );
                 }
                 _ => {}
             }
@@ -164,11 +167,17 @@ pub(super) async fn run(
                 result.map_err(|_|LOST)?;
                 let current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
+                if current.gain!=gain{
+                    gain=current.gain;
+                    peer.mixer.clear();
+                    devices.playback.lock().unwrap().clear();
+                }
+                let changed=muted!=current.muted;
                 muted=current.muted;
                 deaf=current.deaf;
                 if active {devices.update(muted,deaf)?;}
                 if deaf{peer.mixer.clear()}
-                link.signal("state",json!({"muted":muted})).await?;
+                if changed{link.state(muted).await?;}
             }
             packet=socket.recv_from(&mut buf)=>{
                 let (n,source)=packet.map_err(|_|LOST)?;
@@ -181,9 +190,13 @@ pub(super) async fn run(
                 let frame=frame?;
                 last_message=Instant::now();
                 let data=&frame["data"];
+                if matches!(frame["name"].as_str(),Some("VoiceSignal"|"VoiceParticipantChanged")) && peer.refresh(&link.directory){
+                    devices.playback.lock().unwrap().clear();
+                    link.signal("subscriptions",peer.subscriptions()).await?;
+                }
                 if frame["name"]=="MediaSignal" && data["sessionId"]==link.session && data["channelId"]==link.channel && data["protocolVersion"]==1 {
                     let payload=serde_json::from_str(data["payload"].as_str().ok_or(INVALID)?).map_err(|_|INVALID)?;
-                    for (kind,reply) in peer.signal(data["kind"].as_str().ok_or(INVALID)?,payload)?{
+                    for (kind,reply) in peer.signal(&link.directory,data["kind"].as_str().ok_or(INVALID)?,payload)?{
                         link.signal(kind,reply).await?;
                     }
                 }
@@ -239,6 +252,8 @@ mod tests {
                 .unwrap();
             peers.push((client, id, peer, false));
         }
+        let mut directory = Directory::default();
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":format!("00000000-0000-4000-8000-{n:012x}"),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
         let mut seq = 0;
         for ms in 0..4000 {
             let now = start + Duration::from_millis(ms);
@@ -247,7 +262,11 @@ mod tests {
                 let v = serde_json::to_value(&*e).unwrap();
                 let (_, id, peer, _) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
                 for (kind, data) in peer
-                    .signal(v["kind"].as_str().unwrap(), v["payload"].clone())
+                    .signal(
+                        &directory,
+                        v["kind"].as_str().unwrap(),
+                        v["payload"].clone(),
+                    )
                     .unwrap()
                 {
                     match kind {
@@ -291,7 +310,7 @@ mod tests {
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            peer.mixer.decode(&data.mid, &data.data);
+                            peer.mixer.decode(&data.mid, &data.data, 100);
                             let out = Default::default();
                             peer.mixer.play(&out);
                             *got = out.lock().unwrap().len() == audio::N;

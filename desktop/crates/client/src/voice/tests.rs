@@ -1,0 +1,191 @@
+use super::*;
+use tokio::{net::TcpListener, sync::mpsc};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::handshake::server::{Request, Response},
+};
+
+fn controls() -> (Controller, Receiver) {
+    controller(
+        vec![
+            Channel {
+                id: "room".into(),
+                name: "mowa".into(),
+            },
+            Channel {
+                id: "other".into(),
+                name: "other".into(),
+            },
+        ],
+        HashMap::new(),
+    )
+}
+
+#[test]
+fn joins_muted_deaf_stays_muted_stale_events_cannot_enable_capture() {
+    let (mut ui, rx) = controls();
+    ui.select(Some(0));
+    ui.mute();
+    assert!(rx.borrow().as_ref().unwrap().muted);
+    ui.update(Update::Connected(1));
+    ui.mute();
+    assert!(!rx.borrow().as_ref().unwrap().muted);
+    ui.deafen();
+    ui.mute();
+    assert!(rx.borrow().as_ref().is_some_and(|s| s.muted && s.deaf));
+    ui.deafen();
+    assert!(rx.borrow().as_ref().is_some_and(|s| s.muted && !s.deaf));
+    ui.select(Some(1));
+    ui.update(Update::Connected(1));
+    ui.update(Update::Failed(1, LOST));
+    assert!(!ui.connected && ui.current == Some(1) && ui.muted);
+    ui.select(None);
+    assert!(rx.borrow().is_none());
+    ui.select(Some(5));
+    assert!(rx.borrow().is_none());
+    drop(ui);
+    assert!(rx.has_changed().is_err());
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    Denied,
+    Malformed,
+    Kick,
+    Disconnect,
+    AuthLost,
+    Leave,
+    Switch,
+}
+
+#[allow(clippy::result_large_err)]
+async fn exercise(end: End) {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        origin: format!("http://{}", socket.local_addr().unwrap()),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    let (mut ui, rx) = controls();
+    let (events, mut updates) = mpsc::channel(10);
+    let output = Output {
+        events,
+        wake: Box::new(|| {}),
+    };
+    ui.select(Some(0));
+    let hub = async {
+        let (tcp, _) = socket.accept().await.unwrap();
+        let mut ws = accept_hdr_async(tcp, |req: &Request, mut resp: Response| {
+            assert_eq!(req.uri(), "/hubs/app?serverId=srv");
+            assert_eq!(req.headers()["cookie"], "mock=only");
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+        for (i, method) in [
+            "JoinVoice",
+            "OpenMediaSession",
+            "SendVoiceSignal",
+            "SendMediaSignal",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let message = ws.next().await.unwrap().unwrap();
+            let req: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(req["method"], *method);
+            assert_eq!(req["id"], i + 1);
+            if i < 2 {
+                assert_eq!(req["args"], json!(["room"]));
+            }
+            if i == 0 {
+                if matches!(end, End::Denied) {
+                    ws.send(Message::text(r#"{"type":"error","id":1}"#))
+                        .await
+                        .unwrap();
+                    break;
+                }
+                ws.send(Message::text(r#"{"type":"event","name":"VoiceParticipantChanged","data":{"channelId":"room","participants":[],"sequence":5}}"#)).await.unwrap();
+                ws.send(Message::text(r#"{"type":"ping"}"#)).await.unwrap();
+                ws.send(Message::text(r#"{"type":"result","id":1,"value":null}"#))
+                    .await
+                    .unwrap();
+            } else if i == 1 {
+                if matches!(end, End::Malformed) {
+                    ws.send(Message::text(
+                        r#"{"type":"result","id":2,"value":{"sessionId":false}}"#,
+                    ))
+                    .await
+                    .unwrap();
+                    break;
+                }
+                ws.send(Message::text(
+                    r#"{"type":"result","id":2,"value":{"sessionId":"sid"}}"#,
+                ))
+                .await
+                .unwrap();
+            } else {
+                let signal = &req["args"][0];
+                assert_eq!(signal["channelId"], "room");
+                assert_eq!(signal["protocolVersion"], 1);
+                let payload: Value =
+                    serde_json::from_str(signal["payload"].as_str().unwrap()).unwrap();
+                if i == 2 {
+                    assert_eq!(payload["muted"], true);
+                } else {
+                    assert_eq!(signal["sessionId"], "sid");
+                    assert_eq!(signal["kind"], "offer");
+                    assert!(payload["sdp"].as_str().unwrap().contains("m=audio"));
+                    match end{
+                        End::Kick=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room"}}"#)).await.unwrap(),
+                        End::AuthLost=>ws.send(Message::text(r#"{"type":"event","name":"SessionEnded","data":{}}"#)).await.unwrap(),
+                        End::Disconnect=>ws.close(None).await.unwrap(),
+                        End::Leave|End::Switch=>{
+                            ui.select(if matches!(end,End::Leave){None}else{Some(1)});
+                            assert!(!matches!(ws.next().await,Some(Ok(Message::Text(_)))));
+                            if matches!(end,End::Switch){let _new_socket=socket.accept().await.unwrap();}
+                            return
+                        }
+                        _=>unreachable!()
+                    }
+                }
+            }
+        }
+        let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+            panic!()
+        };
+        assert_eq!(
+            reason,
+            match end {
+                End::Denied => CONNECT,
+                End::Malformed => INVALID,
+                _ => LOST,
+            }
+        );
+        ui.update(Update::Failed(1, reason));
+        assert!(ui.current.is_none() && ui.muted);
+    };
+    tokio::select! {
+        _=serve(Arc::new(api),rx,&output)=>panic!(),
+        _=hub=>{},
+        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+    }
+}
+#[tokio::test]
+async fn hub_wire_and_cleanup() {
+    for mode in [
+        End::Denied,
+        End::Malformed,
+        End::Kick,
+        End::AuthLost,
+        End::Disconnect,
+        End::Leave,
+        End::Switch,
+    ] {
+        exercise(mode).await
+    }
+}

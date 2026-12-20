@@ -1,12 +1,16 @@
 //! Server voice only. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
 mod audio;
+mod directory;
 mod peer;
+#[cfg(test)]
+mod tests;
 use super::{
     Channel, Event, INVALID, NETWORK, Output, ResultWire,
     http::Api,
     socket::{self, Hub},
 };
+use directory::Directory;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,6 +51,7 @@ pub(super) struct Target {
     id: String,
     muted: bool,
     deaf: bool,
+    gain: HashMap<String, u8>,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
@@ -60,6 +65,7 @@ pub struct Controller {
     pub connected: bool,
     pub muted: bool,
     pub deaf: bool,
+    gain: HashMap<String, u8>,
 }
 pub(super) fn controller(
     rooms: Vec<Channel>,
@@ -77,6 +83,7 @@ pub(super) fn controller(
             connected: false,
             muted: true,
             deaf: false,
+            gain: HashMap::new(),
         },
         rx,
     )
@@ -103,12 +110,33 @@ impl Controller {
             self.send();
         }
     }
+    pub fn level(&self, user: &str) -> u8 {
+        self.gain.get(user).copied().unwrap_or(100)
+    }
+    pub fn cycle_level(&mut self, member: usize) {
+        let Some(id) = self
+            .current
+            .and_then(|i| self.members.get(&self.rooms[i].id))
+            .and_then(|people| people.get(member))
+            .map(|m| m.user_id.clone())
+        else {
+            return;
+        };
+        let old = self.level(&id);
+        if old == 0 {
+            self.gain.remove(&id);
+        } else {
+            self.gain.insert(id, old - 25);
+        }
+        self.send();
+    }
     fn send(&self) {
         let _ = self.tx.send(self.current.map(|i| Target {
             generation: self.generation,
             id: self.rooms[i].id.clone(),
             muted: self.muted,
             deaf: self.deaf,
+            gain: self.gain.clone(),
         }));
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
@@ -168,6 +196,7 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
 }
 struct Link {
     ws: Hub,
+    directory: Directory,
     channel: String,
     session: String,
     id: u64,
@@ -189,6 +218,22 @@ impl Link {
             match self.ws.next().await {
                 Some(Ok(Message::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).map_err(|_| INVALID)?;
+                    if v["type"] == "event" {
+                        if matches!(
+                            v["name"].as_str(),
+                            Some(
+                                "SessionEnded"
+                                    | "ServerAccessRevoked"
+                                    | "PermissionsChanged"
+                                    | "ChannelAccessChanged"
+                            )
+                        ) {
+                            return Err(LOST);
+                        }
+                        if v["data"]["channelId"] == self.channel {
+                            self.directory.receive(&v)?;
+                        }
+                    }
                     if v["type"] == "error" {
                         return Err(CONNECT);
                     }
@@ -222,13 +267,28 @@ impl Link {
         }
     }
     async fn signal(&mut self, kind: &str, payload: Value) -> ResultWire<()> {
-        self.call(if kind=="state"{"SendVoiceSignal"}else{"SendMediaSignal"},json!([{"channelId":self.channel,"sessionId":self.session,"kind":kind,"protocolVersion":1,"payload":payload.to_string()}])).await
+        let mut data = json!({"channelId":self.channel,"kind":kind,"protocolVersion":1,"payload":payload.to_string()});
+        let method = if kind == "state" {
+            "SendVoiceSignal"
+        } else {
+            data["sessionId"] = Value::String(self.session.clone());
+            "SendMediaSignal"
+        };
+        self.call(method, json!([data])).await
+    }
+    async fn state(&mut self, muted: bool) -> ResultWire<()> {
+        self.signal(
+            "state",
+            json!({"muted":muted,"cameraStreamId":"voice","screenStreamId":null,"encrypted":false}),
+        )
+        .await
     }
 }
 async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output) -> ResultWire<()> {
     let mut link = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             ws: socket::open(api).await?,
+            directory: Directory::default(),
             channel: target.id.clone(),
             session: String::new(),
             id: 0,
@@ -241,10 +301,31 @@ async fn join(api: &Api, target: &Target, settings: &mut Receiver, out: &Output)
             .as_str()
             .ok_or(INVALID)?
             .to_string();
-        link.signal("state", json!({"muted":true})).await?;
+        link.state(true).await?;
         Ok(link)
     })
     .await
     .map_err(|_| CONNECT)??;
     peer::run(&mut link, target, settings, out).await
+}
+
+/// Detached view data for UI tests and snapshot export. No worker or hardware.
+#[cfg(feature = "fixtures")]
+pub fn fixture() -> Controller {
+    let channels = ["Przy ognisku", "Planowanie"]
+        .into_iter()
+        .map(|name| Channel {
+            id: name.into(),
+            name: name.into(),
+        })
+        .collect();
+    let members = ["Mira Lis", "Norbert Rak", "Stefan Król"]
+        .into_iter()
+        .map(|name| Member {
+            user_id: name.into(),
+            display_name: name.into(),
+            muted: name == "Stefan Król",
+        })
+        .collect();
+    controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
 }

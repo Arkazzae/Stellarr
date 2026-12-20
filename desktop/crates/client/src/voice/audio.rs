@@ -157,7 +157,7 @@ impl Mixer {
             peers: HashMap::new(),
         })
     }
-    pub fn decode(&mut self, mid: &str, bytes: &[u8]) {
+    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8) {
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
             && let Ok(decoder) = opus::Decoder::new(48000, opus::Channels::Mono)
@@ -167,7 +167,8 @@ impl Mixer {
         if let Some((decoder, q)) = self.peers.get_mut(mid) {
             let mut pcm = [0.; 5760];
             if let Ok(n) = decoder.decode_float(bytes, &mut pcm, false) {
-                q.extend(&pcm[..n]);
+                let gain = f32::from(level) / 100.;
+                q.extend(pcm[..n].iter().map(|v| v * gain));
                 q.drain(..q.len().saturating_sub(N * 6));
             }
         }
@@ -209,10 +210,44 @@ fn silent_opus_round_trip_without_hardware() {
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
     let packet = mix.encode(&input).unwrap();
-    mix.decode("mic", &packet);
+    mix.decode("mic", &packet, 100);
     let output = queue();
     mix.play(&output);
     let pcm = output.lock().unwrap();
     assert_eq!(pcm.len(), N);
     assert!(pcm.iter().all(|v| v.abs() < 0.01));
+}
+
+#[test]
+#[ignore = "run in release mode to measure silent 20 ms frames without audio devices"]
+fn bench_silent_voice() {
+    use std::{hint::black_box, time::Instant};
+    for streams in [1, 4, 8] {
+        let mut mix = Mixer::new().unwrap();
+        let input = queue();
+        let output = queue();
+        let mut times = Vec::new();
+        let mids = (0..streams).map(|i| i.to_string()).collect::<Vec<_>>();
+        for i in 0..550 {
+            input.lock().unwrap().resize(N, 0.);
+            let start = Instant::now();
+            let packet = mix.encode(&input).unwrap();
+            for mid in &mids {
+                mix.decode(mid, black_box(&packet), 100);
+            }
+            mix.play(&output);
+            let elapsed = start.elapsed().as_nanos();
+            if i >= 50 {
+                times.push(elapsed)
+            }
+            let mut out = output.lock().unwrap();
+            assert_eq!(out.len(), N);
+            out.clear();
+        }
+        times.sort_unstable();
+        println!(
+            "Opus mono 48 kHz, silent 20 ms, 1 encode + {streams} decode + mix, n=500 p50={} p95={} p99={} ns",
+            times[249], times[474], times[494]
+        );
+    }
 }

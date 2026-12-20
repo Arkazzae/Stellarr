@@ -29,3 +29,6 @@ ring = "0.17"
 
 [dev-dependencies]
 stellarr-media = { path = "../../../media" }
+
+[features]
+fixtures = []

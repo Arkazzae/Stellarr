@@ -435,3 +435,36 @@ fn multiline_ime_selection_and_formatting() {
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.take_action(), Some(Action::Send(0, "東京".into())));
 }
+
+#[test]
+fn voice_pointer_controls_and_compact_drawer() {
+    use Control::*;
+    use stellarr_client::voice::{Update, fixture};
+    let mut scene = ChatScene::new(1280, 800, 12);
+    scene.me_id("Stefan Król".into());
+    scene.voice = Some(fixture());
+    let original = scene.geometry.viewport;
+    press(&mut scene, Voice(0));
+    assert_eq!(scene.voice.as_ref().unwrap().current, Some(0));
+    assert_eq!(scene.geometry.viewport.height + 42, original.height);
+    assert!(!scene.controls().iter().any(|(c, _)| *c == Mute));
+    scene.voice_update(Update::Connected(1));
+    for level in [75, 50, 25, 0, 100] {
+        press(&mut scene, Level(0));
+        assert_eq!(scene.voice.as_ref().unwrap().level("Mira Lis"), level);
+    }
+    press(&mut scene, Mute);
+    assert!(!scene.voice.as_ref().unwrap().muted);
+    press(&mut scene, Deafen);
+    assert!(scene.voice.as_ref().is_some_and(|v| v.deaf && v.muted));
+    scene.resize(420, 620);
+    press(&mut scene, Deafen);
+    assert!(scene.voice.as_ref().is_some_and(|v| !v.deaf && v.muted));
+    press(&mut scene, Hangup);
+    assert!(scene.voice.as_ref().unwrap().current.is_none());
+    press(&mut scene, Menu);
+    press(&mut scene, Voice(1));
+    assert!(!scene.shell.drawer);
+    scene.voice_update(Update::Failed(3, "Błąd połączenia"));
+    assert!(scene.voice.as_ref().unwrap().current.is_none());
+}

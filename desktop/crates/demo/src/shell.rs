@@ -13,6 +13,7 @@ pub(super) enum Control {
     Attach,
     Admin,
     Voice(usize),
+    Level(usize),
     Mute,
     Deafen,
     Hangup,
@@ -350,6 +351,23 @@ impl ChatScene {
                     Voice(i),
                     Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
                 );
+                if voice.current == Some(i)
+                    && let Some(members) = voice.members.get(&c.id)
+                {
+                    for (n, m) in members.iter().enumerate() {
+                        if m.user_id != self.shell.me_id {
+                            visit(
+                                Level(n),
+                                Rect::new(
+                                    r.x + r.width as i32 - 60,
+                                    r.y + y + 34 + 24 * n as i32 - self.shell.rail_y,
+                                    48,
+                                    20,
+                                ),
+                            );
+                        }
+                    }
+                }
                 y += height as i32;
             }
         }
@@ -487,7 +505,8 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                Channel(_) | Group(_) | Voice(_) => g.rail.contains(x, y),
+                Channel(_) | Group(_) | Level(_) => g.rail.contains(x, y),
+                Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Server(_) => g.servers.contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
                 Close if self.overlay() => x < g.roster.x,
@@ -609,6 +628,11 @@ impl ChatScene {
                     voice.mute();
                 }
                 self.open_social()
+            }
+            Level(i) => {
+                if let Some(v) = &mut self.voice {
+                    v.cycle_level(i);
+                }
             }
             Voice(i) => {
                 if let Some(voice) = &mut self.voice
@@ -829,6 +853,10 @@ impl ChatScene {
             if let Some(msg) = v.update(update) {
                 self.notice(msg);
             }
+            self.shell.rail_y = self
+                .shell
+                .rail_y
+                .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
             self.relayout();
         }
     }
