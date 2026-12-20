@@ -11,7 +11,7 @@ use image::{
 };
 use serde::Deserialize;
 
-const MAX_FILE: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_FILE: usize = 16 * 1024 * 1024;
 const MAX_RGBA: usize = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 96;
 const MAX_PIXELS: u64 = 24_000_000;
@@ -127,6 +127,13 @@ fn animation<'a>(mut decoder: impl AnimationDecoder<'a> + ImageDecoder) -> Optio
         poster_only: false,
     })
 }
+pub(crate) fn private_picture(data: &[u8]) -> Option<Picture> {
+    if data.len() > MAX_FILE {
+        return None;
+    }
+    picture(data, image::guess_format(data).ok()?)
+}
+
 fn picture(data: &[u8], format: ImageFormat) -> Option<Picture> {
     let (w, h) = ImageReader::with_format(Cursor::new(data), format)
         .into_dimensions()

@@ -16,7 +16,7 @@ enum Tool {
 pub(crate) struct Gallery {
     items: Vec<(String, String)>,
     index: usize,
-    picture: Option<(Picture, [u8; 32])>,
+    picture: Option<(Picture, Option<[u8; 32]>)>,
     frame: usize,
     next: Option<u64>,
     zoom: i32,
@@ -56,7 +56,7 @@ impl Gallery {
         if self.animated() {
             line.push((Play, if self.next.is_some() { "Ⅱ" } else { "▶" }.into(), 32))
         }
-        if self.picture.is_some() {
+        if matches!(self.picture, Some((_, Some(_)))) {
             line.push((Save, "Zapisz".into(), 60))
         }
         let width = line.iter().map(|(_, _, d)| d + 4).sum::<u32>();
@@ -147,12 +147,33 @@ impl ChatScene {
         self.action = Some(g.load());
         self.images.gallery = Some(g);
     }
+    // Decrypted frames never enter the asset queue. Saving requires the
+    // separate authenticated download action in the conversation.
+    pub(crate) fn private_gallery(&mut self, name: String, mut picture: Picture) {
+        if picture.frames.is_empty() {
+            return;
+        }
+        if self.images.reduce {
+            picture.frames.truncate(1);
+        }
+        self.focus = Focus::default();
+        self.images.gallery = Some(Gallery {
+            items: vec![(String::new(), name)],
+            note: if picture.poster_only {
+                "Tylko pierwsza klatka"
+            } else {
+                "E2EE"
+            },
+            picture: Some((picture, None)),
+            ..Default::default()
+        });
+    }
     pub fn photo_result(&mut self, source: &str, result: PhotoResult) {
         let Some(g) = self
             .images
             .gallery
             .as_mut()
-            .filter(|g| g.source() == source)
+            .filter(|g| !source.is_empty() && g.source() == source)
         else {
             return;
         };
@@ -168,7 +189,7 @@ impl ChatScene {
                 } else {
                     ""
                 };
-                g.picture = Some((picture, hash))
+                g.picture = Some((picture, Some(hash)))
             }
             PhotoResult::Loaded(..) => return,
             PhotoResult::Saved if g.saving => g.note = "Zapisano w Downloads",
@@ -376,7 +397,7 @@ impl ChatScene {
                 g.zoom = 0
             }
             Some(Save) if !g.saving => {
-                if let Some((_, hash)) = &g.picture {
+                if let Some((_, Some(hash))) = &g.picture {
                     self.action = Some(Action::Photo(Photo {
                         source: g.source().into(),
                         save: Some((g.items[g.index].1.clone(), *hash)),

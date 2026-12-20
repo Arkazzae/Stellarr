@@ -211,6 +211,9 @@ impl Panel {
                     }));
                 }
                 if message.decrypted {
+                    for (name, _) in message.private_previews() {
+                        rows.push((format!("Podgląd   ·   {name}"), MINT, None))
+                    }
                     for (name, _) in message.downloads() {
                         rows.push((format!("Pobierz   ·   {name}"), MINT, None))
                     }
@@ -438,10 +441,11 @@ impl ChatScene {
                 p.hover = None;
                 p.pressed = None;
                 p.confirm = None;
+                p.home.focus = None;
                 if let Some((_, page)) = &mut p.conversation {
                     for message in page.messages.iter_mut().filter(|m| m.decrypted) {
                         message.decrypted = false;
-                        message.content.clear();
+                        drop(Secret::new(std::mem::take(&mut message.content)));
                         message.attachments.clear();
                     }
                 }
@@ -449,6 +453,7 @@ impl ChatScene {
             }
             return None;
         }
+        let preview_allowed = p.pending && p.transferring && (p.unlocked || p.history);
         p.home.focus = None;
         p.pending = false;
         p.transferring = false;
@@ -474,6 +479,24 @@ impl ChatScene {
             View::Emoji(values) => {
                 if p.current().is_some_and(|c| p.can_call(c)) && p.security.is_none() {
                     p.extra.emoji(values);
+                }
+            }
+            View::Preview(room, file, picture) => {
+                if preview_allowed
+                    && let Some((id, page)) = &p.conversation
+                    && *id == room
+                {
+                    let name = page
+                        .messages
+                        .iter()
+                        .filter(|m| m.decrypted)
+                        .flat_map(|m| &m.attachments)
+                        .find(|f| f["id"] == file)
+                        .and_then(|f| f["name"].as_str())
+                        .map(str::to_owned);
+                    if let Some(name) = name {
+                        self.private_gallery(name, picture);
+                    }
                 }
             }
             View::Saved => p.notice = "Zapisano plik w Downloads.",
@@ -802,7 +825,8 @@ impl ChatScene {
                     .enumerate()
                     .filter(|(_, (_, color, _))| *color == MINT)
                     .zip(page.messages.iter().flat_map(|m| {
-                        m.downloads()
+                        m.private_previews()
+                            .chain(m.downloads())
                             .map(|(_, op)| op)
                             .chain(m.plain_files().map(|file| Op::SaveFile(Box::new(file))))
                     }))
@@ -1456,7 +1480,8 @@ impl ChatScene {
             }
             if matches!(
                 button,
-                Button::Preview(_) | Button::Run(Op::Download(..) | Op::SaveFile(_))
+                Button::Preview(_)
+                    | Button::Run(Op::Preview(..) | Op::Download(..) | Op::SaveFile(_))
             ) {
                 if hovered {
                     s.border(r, 4, 1, MINT)
@@ -1616,7 +1641,7 @@ mod tests {
         }
     }
     #[test]
-    fn direct_gallery_opens_only_plain_files_and_exits_on_trust_change() {
+    fn encrypted_gallery_uses_only_guarded_frames_and_exits_on_trust_change() {
         for encrypted in [false, true] {
             let mut scene = chat();
             scene.resize(320, 300);
@@ -1640,13 +1665,49 @@ mod tests {
             file["name"] = "morning.gif".into();
             file["contentType"] = "image/gif".into();
             file["size"] = 512.into();
-            scene.social_result(View::Conversation(list, "dm".into(), messages));
+            if encrypted {
+                scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+                scene.social_result(View::Unlocked("dm".into(), messages));
+            } else {
+                scene.social_result(View::Conversation(list, "dm".into(), messages));
+            }
             let hit = scene
                 .social_buttons()
                 .into_iter()
                 .find(|(b, ..)| matches!(b, Button::Preview(_)));
             if encrypted {
                 assert!(hit.is_none());
+                let preview = scene
+                    .social_buttons()
+                    .into_iter()
+                    .find(|(b, ..)| matches!(b, Button::Run(Op::Preview(..))))
+                    .unwrap();
+                click(&mut scene, preview.1);
+                assert!(matches!(
+                    scene.take_action(),
+                    Some(Action::Social(Op::Preview(..)))
+                ));
+                let result = || {
+                    View::Preview(
+                        "dm".into(),
+                        "photo".into(),
+                        stellarr_client::images::Picture {
+                            frames: vec![stellarr_client::images::Frame {
+                                width: 1,
+                                height: 1,
+                                rgba: vec![255; 4],
+                                delay_ms: 0,
+                            }],
+                            poster_only: false,
+                        },
+                    )
+                };
+                scene.social_result(result());
+                assert!(scene.gallery_open() && scene.take_action().is_none());
+                scene.social_result(View::AccountChanged);
+                assert!(!scene.gallery_open());
+                scene.social_result(result());
+                assert!(!scene.gallery_open());
             } else {
                 click(&mut scene, hit.unwrap().1);
                 assert!(scene.gallery_open());

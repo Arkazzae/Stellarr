@@ -255,7 +255,7 @@ async fn exercise(encrypted: bool) {
         let View::Safety(safety) = submit(Op::Safety(id.clone())).await else {
             panic!("safety")
         };
-        let rotated = submit(Op::Rotate(id.clone(), peer.clone(), code)).await;
+        let rotated = submit(Op::Rotate(id.clone(), peer.clone(), code.clone())).await;
         let View::Unlocked(_, older) = rotated else {
             panic!("rotation {rotated:?}")
         };
@@ -295,6 +295,14 @@ async fn exercise(encrypted: bool) {
         };
         assert_eq!(reply.attachments.len(), 2);
         assert!(reply.attachments[0].get("key").is_none());
+        let (name, preview) = reply.private_previews().next().unwrap();
+        assert_eq!(name, "encrypted.png");
+        let View::Preview(room, file, decoded) = submit(preview.clone()).await else {
+            panic!("preview failed")
+        };
+        assert_eq!(room, id);
+        assert_eq!(file, reply.attachments[1]["id"]);
+        assert_eq!(decoded.frames[0].rgba.len(), 8 * 8 * 4);
         let file_id = reply.attachments[0]["id"].as_str().unwrap();
         let bytes = owner
             .get(format!("{origin}/assets/{file_id}"))
@@ -333,6 +341,19 @@ async fn exercise(encrypted: bool) {
             .error_for_status()
             .unwrap();
         assert!(matches!(submit(sealed()).await, View::Error(_)));
+        assert!(matches!(submit(preview.clone()).await, View::Error(_)));
+        // A newly authorized history reader may open an old image, but
+        // refreshing the transcript must revoke that capability again.
+        assert!(matches!(
+            submit(Op::History(id.clone(), peer.clone(), code)).await,
+            View::History(..)
+        ));
+        assert!(matches!(submit(preview.clone()).await, View::Preview(..)));
+        assert!(matches!(
+            submit(Op::Read(id.clone(), None)).await,
+            View::Conversation(..)
+        ));
+        assert!(matches!(submit(preview).await, View::Error(_)));
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
     }
     if !encrypted {

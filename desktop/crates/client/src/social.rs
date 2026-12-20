@@ -122,6 +122,7 @@ pub enum Op {
     },
     SaveFile(Box<stellarr_cache::Attachment>),
     Download(String, String, Value, String),
+    Preview(String, String, Value, String),
     Decline(String),
     Prepare,
     RenewBackup(Secret),
@@ -172,6 +173,7 @@ pub enum View {
     Changed(String, Option<Encryption>),
     AccountChanged,
     Saved,
+    Preview(String, String, crate::images::Picture),
     Declined(String),
     Prepared(Option<Secret>),
     Replacement(Secret, String, bool),
@@ -216,6 +218,7 @@ impl Op {
             self,
             Self::Plan(_, _, Plan::New { .. })
                 | Self::Download(..)
+                | Self::Preview(..)
                 | Self::SendFile { .. }
                 | Self::SaveFile(_)
         ) || matches!(self, Self::Sealed { paths, .. } if !paths.is_empty())
@@ -223,6 +226,7 @@ impl Op {
 }
 
 pub(crate) enum Submission {
+    Preview(String, String, crate::images::Picture),
     Planned {
         conversation: String,
         peer: String,
@@ -247,6 +251,7 @@ pub(crate) enum Submission {
 impl Submission {
     pub async fn send(self, api: &Api, vault: &crate::e2ee::Vault, me: &str) -> ResultWire<View> {
         let (conversation, text, key, encrypted, ids) = match self {
+            Self::Preview(id, file, picture) => return Ok(View::Preview(id, file, picture)),
             Self::Planned {
                 conversation,
                 peer,
@@ -326,6 +331,7 @@ pub(crate) fn transfer(
     op: Op,
     vault: &crate::e2ee::Vault,
 ) -> ResultWire<Transfer> {
+    let preview = matches!(op, Op::Preview(..));
     match op {
         Op::Plan(
             conversation,
@@ -386,11 +392,12 @@ pub(crate) fn transfer(
                 }))
             })))
         }
-        Op::Download(id, author, data, file) => {
-            let download = vault.download(api, &id, &author, &data, &file)?;
+        Op::Download(id, author, data, file) | Op::Preview(id, author, data, file) => {
+            let download = vault.download(api, &id, &author, &data, &file, preview)?;
             Ok(Box::pin(vault.guarded(async move {
-                download.await?;
-                Ok(None)
+                Ok(download
+                    .await?
+                    .map(|picture| Submission::Preview(id, file, picture)))
             })))
         }
         Op::Sealed {
@@ -461,7 +468,11 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     let request = match op {
         Op::Emoji => return plan::emoji(api).await,
         Op::Plan(id, peer, plan) => return plan::change(api, vault, &id, &peer, plan).await,
-        Op::Download(..) | Op::SendFile { .. } | Op::SaveFile(_) | Op::CancelTransfer => {
+        Op::Preview(..)
+        | Op::Download(..)
+        | Op::SendFile { .. }
+        | Op::SaveFile(_)
+        | Op::CancelTransfer => {
             return Err(INVALID);
         }
         Op::Decline(id) => {
@@ -686,6 +697,26 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
 }
 
 impl Message {
+    pub fn private_previews(&self) -> impl Iterator<Item = (&str, Op)> {
+        self.attachments.iter().filter_map(|file| {
+            if !self.decrypted
+                || !file["contentType"].as_str()?.starts_with("image/")
+                || file["size"].as_u64()? > crate::images::gallery::MAX_FILE as u64
+            {
+                return None;
+            }
+            Some((
+                file["name"].as_str()?,
+                Op::Preview(
+                    self.channel_id.clone(),
+                    self.author.id.clone(),
+                    self.encrypted.clone()?,
+                    file["id"].as_str()?.into(),
+                ),
+            ))
+        })
+    }
+
     pub fn downloads(&self) -> impl Iterator<Item = (&str, Op)> {
         self.attachments.iter().filter_map(|file| {
             if !self.decrypted {

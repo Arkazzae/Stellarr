@@ -1,4 +1,5 @@
 use super::*;
+use crate::images::{Picture, gallery};
 use reqwest::multipart::{Form, Part};
 use std::io::Read;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ impl Drop for File {
 
 impl File {
     pub(super) fn metadata(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"size":self.size})
+        json!({"id":self.id,"name":self.name,"size":self.size,"contentType":self.mime})
     }
     pub(super) fn id(&self) -> &str {
         &self.id
@@ -115,6 +116,11 @@ impl Drop for PendingSave {
     }
 }
 
+enum Opened {
+    Saved(PendingSave),
+    Preview(Picture),
+}
+
 impl Vault {
     pub fn download(
         &self,
@@ -123,7 +129,8 @@ impl Vault {
         author: &str,
         payload: &Value,
         id: &str,
-    ) -> ResultWire<impl Future<Output = ResultWire<()>> + Send + use<>> {
+        preview: bool,
+    ) -> ResultWire<impl Future<Output = ResultWire<Option<Picture>>> + Send + use<>> {
         let epoch = self.reader(conversation, payload)?;
         let body = epoch.decrypt(author, payload)?;
         let file = body
@@ -133,6 +140,9 @@ impl Vault {
             .ok_or(INVALID)?;
         if !http::valid_id(id) || file.size > LIMIT {
             return Err(ERROR);
+        }
+        if preview && (!file.mime.starts_with("image/") || file.size > gallery::MAX_FILE as u64) {
+            return Err("Podgląd obrazu wymaga pliku do 16 MiB.");
         }
         let request = transfer(api.session(api.client.get(format!("{}/assets/{id}", api.origin))));
         Ok(async move {
@@ -144,7 +154,7 @@ impl Vault {
                 }
                 data.extend_from_slice(&chunk)
             }
-            let mut save = tokio::task::spawn_blocking(move || -> ResultWire<PendingSave> {
+            let opened = tokio::task::spawn_blocking(move || -> ResultWire<Opened> {
                 let nonce = aead::Nonce::try_assume_unique_for_key(&decode(&file.iv)?)
                     .map_err(|_| INVALID)?;
                 let plain = aes(&decode(&file.key)?)?
@@ -152,6 +162,11 @@ impl Vault {
                     .map_err(|_| INVALID)?;
                 if plain.len() as u64 != file.size {
                     return Err(INVALID);
+                }
+                if preview {
+                    return gallery::private_picture(plain)
+                        .map(Opened::Preview)
+                        .ok_or("Nie można wyświetlić obrazu.");
                 }
                 let meta = Attachment {
                     is_voice_message: false,
@@ -163,12 +178,17 @@ impl Vault {
                 };
                 let dir = std::env::home_dir().ok_or(ERROR)?.join("Downloads");
                 let path = crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;
-                Ok(PendingSave(Some(path)))
+                Ok(Opened::Saved(PendingSave(Some(path))))
             })
             .await
             .map_err(|_| ERROR)??;
-            save.0 = None;
-            Ok(())
+            match opened {
+                Opened::Preview(picture) => Ok(Some(picture)),
+                Opened::Saved(mut save) => {
+                    save.0 = None;
+                    Ok(None)
+                }
+            }
         })
     }
 }
