@@ -16,14 +16,25 @@ pub struct Bootstrap {
     pub user: Author,
     pub server: Channel,
     pub channels: Vec<Room>,
+    #[serde(default)]
+    pub servers: Vec<Channel>,
+    #[serde(default)]
+    pub sections: Vec<Channel>,
+    #[serde(default)]
+    pub members: Vec<crate::Member>,
 }
 #[derive(Deserialize)]
 pub struct Room {
     #[serde(flatten)]
     pub channel: Channel,
     pub kind: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(rename = "sectionId")]
+    pub section: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Api {
     pub origin: String,
     pub cookie: header::HeaderValue,
@@ -31,7 +42,7 @@ pub struct Api {
     client: Client,
 }
 
-fn origin(input: &str) -> ResultWire<String> {
+pub(crate) fn origin(input: &str) -> ResultWire<String> {
     let url = Url::parse(input).map_err(|_| BAD_ORIGIN)?;
     let local = match url.host() {
         Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
@@ -141,6 +152,7 @@ impl Api {
             return Err(ACCESS);
         }
         if !valid_id(&data.server.id)
+            || data.servers.iter().any(|server| !valid_id(&server.id))
             || data.channels.iter().any(|room| !valid_id(&room.channel.id))
         {
             return Err(INVALID);
@@ -172,10 +184,57 @@ impl Api {
         )
         .await
     }
-    pub async fn send(&self, channel: &str, content: &str, id: &str) -> ResultWire<Message> {
-        let body = json!({"content":content,"clientMessageId":id});
-        let message: Message =
-            read(self.session(self.client.post(self.path(channel)).json(&body))).await?;
+    pub async fn mark_read(&self, channel: &str) -> ResultWire<()> {
+        checked(
+            self.session(
+                self.client
+                    .put(format!("{}/api/channels/{channel}/read", self.origin)),
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+    fn target(&self, id: &str) -> ResultWire<String> {
+        if !valid_id(id) {
+            return Err(INVALID);
+        }
+        Ok(format!("{}/api/messages/{id}", self.origin))
+    }
+    pub async fn delete(&self, id: &str) -> ResultWire<()> {
+        checked(self.session(self.client.delete(self.target(id)?))).await?;
+        Ok(())
+    }
+    pub async fn like(&self, id: &str, add: bool) -> ResultWire<serde_json::Value> {
+        let url = format!("{}/reactions/{}", self.target(id)?, crate::HEART);
+        read(self.session(if add {
+            self.client.put(url)
+        } else {
+            self.client.delete(url)
+        }))
+        .await
+    }
+    pub async fn send(
+        &self,
+        channel: &str,
+        content: &str,
+        id: &str,
+        mode: &crate::Compose,
+    ) -> ResultWire<Message> {
+        use crate::Compose;
+        let request = match mode {
+            Compose::Edit(target) => self
+                .client
+                .patch(self.target(target)?)
+                .json(&json!({"content":content})),
+            _ => {
+                let mut body = json!({"content":content,"clientMessageId":id});
+                if let Compose::Reply(target) = mode {
+                    body["replyToMessageId"] = json!(target);
+                }
+                self.client.post(self.path(channel)).json(&body)
+            }
+        };
+        let message: Message = read(self.session(request)).await?;
         if message.channel_id != channel {
             return Err(INVALID);
         }
@@ -190,6 +249,15 @@ fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_links_are_scoped() {
+        assert_eq!(
+            crate::account_url("https://example.test/", "/login").unwrap(),
+            "https://example.test/login"
+        );
+        assert!(crate::account_url("https://example.test", "//evil.test").is_err());
+        assert!(crate::account_url("https://user:pass@example.test", "/forgot-password").is_err());
+    }
     #[test]
     fn restrict_origins() {
         for value in [

@@ -65,6 +65,7 @@ fn row(i: usize) -> Message {
             i % 10 * 100
         ),
         edited_at: None,
+        ..Default::default()
     }
 }
 

@@ -45,7 +45,11 @@ pub fn start(api: Arc<Api>, channel: String) -> (watch::Sender<String>, mpsc::Re
     tokio::spawn(async move {
         let mut backoff = 1;
         loop {
-            let error = connect(&api, &mut selected, &tx, &mut backoff).await;
+            // A server switch drops the receiver, even during a handshake.
+            let error = tokio::select! {
+                _=tx.closed()=>break,
+                e=connect(&api,&mut selected,&tx,&mut backoff)=>e,
+            };
             if error != Err(NETWORK) {
                 let _ = tx.send(Update::End(error.err().unwrap_or(INVALID))).await;
                 break;
@@ -53,7 +57,10 @@ pub fn start(api: Arc<Api>, channel: String) -> (watch::Sender<String>, mpsc::Re
             if tx.send(Update::Retrying).await.is_err() {
                 break;
             }
-            sleep(Duration::from_secs(backoff)).await;
+            tokio::select! {
+                _=tx.closed()=>break,
+                _=sleep(Duration::from_secs(backoff))=>{}
+            }
             backoff = (backoff * 2).min(30);
         }
     });

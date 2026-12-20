@@ -147,7 +147,22 @@ impl Reader {
             loop {
                 while let Some(event) = self.client.try_recv() {
                     match &event {
-                        Event::Bootstrap { channels, me, .. } => {
+                        Event::Bootstrap {
+                            channels,
+                            me,
+                            me_id,
+                            members,
+                            details,
+                            servers,
+                            server,
+                        } => {
+                            assert!(
+                                members
+                                    .iter()
+                                    .any(|m| m.id == *me_id && m.display_name == *me)
+                            );
+                            assert!(servers.iter().any(|s| s.id == server.id));
+                            assert_eq!(channels.len(), details.len());
                             assert_eq!(me, "Owner");
                             self.channel = channels[0].id.clone();
                         }
@@ -237,6 +252,18 @@ async fn real_api() {
             .await
             .unwrap();
     }
+    let second: Value = writer
+        .post(format!("{origin}/api/servers"))
+        .json(&json!({"name":"Other"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let second = second["id"].as_str().unwrap();
     let mut reader = Reader::start(&server, &password).await;
     assert!(reader.older);
     assert_eq!(reader.count("seed 52"), 1);
@@ -256,9 +283,85 @@ async fn real_api() {
             .await;
     }
     assert_eq!(reader.count("retry"), 1);
+    use stellarr_client::{Compose, HEART};
+    let parent = reader
+        .rows
+        .iter()
+        .find(|r| r.content == "retry")
+        .unwrap()
+        .id
+        .clone();
+    assert!(reader.client.command(Command::Read(channel.into())));
+    reader
+        .wait(|event, _| matches!(event,Event::Read(id) if id==channel))
+        .await;
+    assert!(
+        reader
+            .client
+            .command(Command::Like(channel.into(), parent.clone(), true))
+    );
+    reader
+        .wait(|_, r| {
+            r.rows.iter().any(|m| {
+                m.id == parent
+                    && m.reactions
+                        .iter()
+                        .any(|v| v.emoji == HEART && v.count == 1 && v.mine)
+            })
+        })
+        .await;
+    let compose = |mode, content: &str| Command::Compose {
+        channel_id: channel.into(),
+        mode,
+        content: content.into(),
+        client_message_id: new_message_id(),
+    };
+    assert!(
+        reader
+            .client
+            .command(compose(Compose::Reply(parent.clone()), "response"))
+    );
+    reader
+        .wait(|_, r| {
+            r.rows.iter().any(|m| {
+                m.content == "response"
+                    && m.reply_to
+                        .as_ref()
+                        .is_some_and(|q| q.id == parent && q.preview == "retry")
+            })
+        })
+        .await;
+    let reply = reader
+        .rows
+        .iter()
+        .find(|m| m.content == "response")
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        reader
+            .client
+            .command(compose(Compose::Edit(reply.clone()), "corrected"))
+    );
+    reader.wait(|_, r| r.count("corrected") == 1).await;
+    assert!(
+        reader
+            .client
+            .command(Command::Delete(channel.into(), reply.clone()))
+    );
+    reader
+        .wait(|_, r| r.rows.iter().all(|m| m.id != reply))
+        .await;
     // Simulate closing the app without an explicit logout. An offline
     // change must appear alongside the paginated rows after a warm resume.
     drop(reader);
+    writer
+        .delete(format!("{origin}/api/messages/{parent}/reactions/{HEART}"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     post("offline")
         .send()
         .await
@@ -267,6 +370,12 @@ async fn real_api() {
         .unwrap();
     let mut reader = Reader::start(&server, &password).await;
     assert_eq!(reader.count("offline"), 1);
+    assert!(
+        reader
+            .rows
+            .iter()
+            .any(|m| m.id == parent && m.reactions.is_empty())
+    );
     assert_eq!(reader.count("seed 0"), 1);
     assert_eq!(reader.count("retry"), 1);
 
@@ -314,6 +423,35 @@ async fn real_api() {
             .sum::<usize>()
     };
     assert!(cached_files() > 0);
+    let first = bootstrap["server"]["id"].as_str().unwrap();
+    for target in [second, first] {
+        assert!(reader.client.command(Command::Server(target.into())));
+        reader
+            .wait(|event, _| matches!(event,Event::Bootstrap{server,..} if server.id==target))
+            .await;
+        reader
+            .wait(|event, _| matches!(event, Event::Status("Live")))
+            .await;
+        if target == second {
+            assert_ne!(reader.channel, channel);
+            assert_eq!(reader.count("retry"), 0);
+            let url = format!("{origin}/api/channels/{}/messages", reader.channel);
+            writer
+                .post(url)
+                .header("x-stellarr-server", second)
+                .json(&json!({"content":"other server","clientMessageId":new_message_id()}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            reader.wait(|_, r| r.count("other server") == 1).await;
+        } else {
+            assert_eq!(reader.channel, channel);
+            assert_eq!(reader.count("other server"), 0);
+            assert_eq!(reader.count("retry"), 1);
+        }
+    }
     assert!(reader.client.command(Command::Logout));
     reader
         .wait(|event, _| matches!(event, Event::Ended("Wylogowano.")))

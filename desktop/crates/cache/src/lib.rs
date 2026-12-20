@@ -20,6 +20,25 @@ pub struct Message {
     pub content: String,
     pub created_at: String,
     pub edited_at: Option<String>,
+    #[serde(default)]
+    pub reply_to: Option<Quote>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub id: String,
+    pub author_name: String,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    pub mine: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,13 +162,25 @@ impl Cache {
             && !m.author.id.is_empty()
             && m.author.id.len() <= 128
             && m.author.display_name.len() <= 1024
+            && m.reply_to.as_ref().is_none_or(|q| {
+                q.id.len() <= 128 && q.author_name.len() <= 1024 && q.preview.len() <= 1024
+            })
+            && m.reactions.len() <= 256
+            && m.reactions.iter().all(|r| r.emoji.len() <= 256)
             && m.content.len() <= 300_000
     }
 
     /// Bootstrap, live and POST echoes never advance journal progress.
-    pub fn upsert(&mut self, message: Message) -> bool {
+    pub fn upsert(&mut self, mut message: Message) -> bool {
         if !self.accepts(&message) || self.deleted.contains(&message.id) {
             return false;
+        }
+        if message
+            .reply_to
+            .as_ref()
+            .is_some_and(|q| self.deleted.contains(&q.id))
+        {
+            message.reply_to = None
         }
         if let Some(key) = self.keys.get(&message.id) {
             let slot = self.rows.get_mut(key).unwrap();
@@ -177,6 +208,61 @@ impl Cache {
         true
     }
 
+    /// A journal replay catches text edits but omits reaction changes. Rehydrate
+    /// viewer-specific fields without moving either cursor or dropping older pages.
+    pub fn merge_view(&mut self, page: HistoryPage) -> bool {
+        let mut changed = false;
+        for m in page.messages {
+            if !self.accepts(&m) {
+                continue;
+            }
+            if let Some(slot) = self.keys.get(&m.id).and_then(|k| self.rows.get_mut(k))
+                && (slot.reactions != m.reactions || slot.reply_to != m.reply_to)
+            {
+                let row = Arc::make_mut(slot);
+                row.reactions = m.reactions;
+                row.reply_to = m.reply_to;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Live reaction counts have their own clock, independent of editedAt.
+    pub fn react(&mut self, id: &str, emoji: &str, count: u32, mine: Option<bool>) -> bool {
+        let Some(slot) = self.keys.get(id).and_then(|k| self.rows.get_mut(k)) else {
+            return false;
+        };
+        if emoji.is_empty() || emoji.len() > 256 {
+            return false;
+        }
+        let at = slot.reactions.iter().position(|r| r.emoji == emoji);
+        if let Some(i) = at {
+            let old = &slot.reactions[i];
+            if count != 0 && old.count == count && mine.is_none_or(|m| m == old.mine) {
+                return false;
+            }
+            let list = &mut Arc::make_mut(slot).reactions;
+            if count == 0 {
+                list.remove(i);
+            } else {
+                list[i].count = count;
+                if let Some(own) = mine {
+                    list[i].mine = own
+                }
+            }
+        } else if count > 0 && slot.reactions.len() < 256 {
+            Arc::make_mut(slot).reactions.push(Reaction {
+                emoji: emoji.into(),
+                count,
+                mine: mine.unwrap_or(false),
+            });
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Keep a bounded record even for deletes received before their creates.
     pub fn delete(&mut self, id: &str) -> bool {
         if id.is_empty() || id.len() > 128 || !self.deleted.insert(id.to_owned()) {
@@ -187,12 +273,21 @@ impl Cache {
             self.deleted
                 .remove(&self.deletion_order.pop_front().unwrap());
         }
+        let mut changed = false;
         if let Some(row) = self.keys.remove(id).and_then(|key| self.rows.remove(&key)) {
             self.content_bytes -= row.content.len();
-            true
-        } else {
-            false
+            changed = true;
         }
+        // The deleted original may be outside the cached history window.
+        for reply in self
+            .rows
+            .values_mut()
+            .filter(|m| m.reply_to.as_ref().is_some_and(|q| q.id == id))
+        {
+            Arc::make_mut(reply).reply_to = None;
+            changed = true;
+        }
+        changed
     }
 
     fn valid_history(&self, page: &HistoryPage) -> bool {

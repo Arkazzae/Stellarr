@@ -20,6 +20,7 @@ fn message(id: &str) -> Message {
         created_at: "2026-04-04T00:00:00Z".into(),
         content: "hello".into(),
         edited_at: None,
+        ..Default::default()
     }
 }
 
@@ -148,7 +149,21 @@ fn restore_scope_revocation_and_corruption() {
     ] {
         assert!(Cache::load(&base, other, 100).unwrap().is_empty());
     }
+    let other_server = Scope {
+        server_id: "unrelated".into(),
+        ..scope()
+    };
+    let mut unrelated = Cache::new(other_server.clone(), 100);
+    assert!(unrelated.replace(history(&["untouched"])));
+    unrelated.save(&base).unwrap();
     Cache::retain_channels(&base, &scope(), &[]).unwrap();
+    assert_eq!(
+        Cache::load(&base, other_server.clone(), 100)
+            .unwrap()
+            .snapshot(),
+        unrelated.snapshot()
+    );
+    Cache::purge(&base, &other_server).unwrap();
     assert!(Cache::load(&base, scope(), 100).unwrap().is_empty());
     c.save(&base).unwrap();
     let dir = std::fs::read_dir(&base)
@@ -172,4 +187,29 @@ fn restore_scope_revocation_and_corruption() {
     assert!(Cache::load(&base, scope(), 100).is_err());
     Cache::purge(&base, &scope()).unwrap();
     std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn reaction_ownership_and_deleted_quotes_survive_late_events() {
+    let mut cache = Cache::new(scope(), 10);
+    let mut reply = message("reply");
+    reply.reply_to = Some(Quote {
+        id: "parent".into(),
+        author_name: "Alice".into(),
+        preview: "private".into(),
+    });
+    assert!(cache.upsert(reply.clone()));
+    assert!(cache.react("reply", "❤️", 1, Some(true)));
+    assert!(cache.react("reply", "❤️", 2, None));
+    assert!(cache.get("reply").unwrap().reactions[0].mine);
+    assert!(!cache.react("reply", "❤️", 2, None));
+    assert!(cache.react("reply", "❤️", 1, Some(false)));
+    assert!(!cache.get("reply").unwrap().reactions[0].mine);
+    assert!(cache.react("reply", "❤️", 0, None));
+    assert!(cache.get("reply").unwrap().reactions.is_empty());
+    assert!(cache.delete("parent"));
+    assert!(cache.get("reply").unwrap().reply_to.is_none());
+    reply.edited_at = Some("2026-04-04T00:01:00Z".into());
+    assert!(cache.upsert(reply));
+    assert!(cache.get("reply").unwrap().reply_to.is_none());
 }

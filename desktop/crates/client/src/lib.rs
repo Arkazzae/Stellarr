@@ -24,7 +24,41 @@ pub struct Channel {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub id: String,
+    pub display_name: String,
+    pub presence: String,
+}
+
+pub fn account_url(input: &str, path: &str) -> ResultWire<String> {
+    if !matches!(path, "/login" | "/forgot-password") {
+        return Err(INVALID);
+    }
+    Ok(format!("{}{path}", http::origin(input)?))
+}
+
+pub const HEART: &str = "❤️";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compose {
+    Post,
+    Reply(String),
+    Edit(String),
+}
+
 pub enum Command {
+    Server(String),
+    Read(String),
+    Delete(String, String),
+    Like(String, String, bool),
+    Compose {
+        channel_id: String,
+        content: String,
+        client_message_id: String,
+        mode: Compose,
+    },
     Select(String),
     Older(String),
     Send {
@@ -41,7 +75,17 @@ pub enum Event {
         server: Channel,
         me: String,
         channels: Vec<Channel>,
+        me_id: String,
+        servers: Vec<Channel>,
+        details: Vec<(String, String)>,
+        members: Vec<Member>,
     },
+    SwitchFailed,
+    Presence(String, String),
+    Profile(Member),
+    Removed(String),
+    Activity(String),
+    Read(String),
     Snapshot {
         channel_id: String,
         messages: Vec<Arc<Message>>,

@@ -171,6 +171,11 @@ fn script(server: Server, id: String) {
     .unwrap();
     drop(ws);
     let mut ws = server.join(server.accept());
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("2")],"syncCursor":"3","nextCursor":null}),
+    );
     server.reply(server.accept(),sync,json!({"changes":[{"kind":"upsert","cursor":"2","messageId":"2","message":message("2")}],"nextCursor":"2","hasMore":true,"resetRequired":false}));
     server.reply(server.accept(),"GET /api/channels/general/messages/sync?after=2",json!({"changes":[{"kind":"upsert","cursor":"3","messageId":"3","message":message("3")}],"nextCursor":"3","hasMore":false,"resetRequired":false}));
     let mut edited = message("3");
@@ -303,6 +308,11 @@ fn authorized_warm_start_renders_before_sync_then_resets_and_purges_on_revocatio
         json!({"messages":[message("fresh")],"syncCursor":"9","nextCursor":null}),
     );
     let mut ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("fresh")],"syncCursor":"9","nextCursor":null}),
+    );
     server.reply(
         server.accept(),
         "GET /api/channels/general/messages/sync?after=9",
