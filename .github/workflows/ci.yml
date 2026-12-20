@@ -170,8 +170,13 @@ jobs:
           workspaces: desktop
           key: ${{ runner.os == 'Linux' && matrix.os || '' }}
       - run: cargo fmt --all --check
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev
+      - name: Build bundled Opus for the Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev
+          echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
+          # Discard any cached build-script output that selected system Opus.
+          cargo clean -p audiopus_sys --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Exercise rendering and caching without timing gates.
@@ -183,6 +188,11 @@ jobs:
           sudo apt-get install -y squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
           cargo build --locked --release -p stellarr-desktop
           set -o pipefail
+          dynamic=$(readelf -d target/release/stellarr-desktop)
+          if grep -Eq 'NEEDED.*\[libopus\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
+            echo '::error::The AppImage executable requires a system Opus library.'
+            exit 1
+          fi
           required=$(readelf --version-info target/release/stellarr-desktop |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
           echo "Highest required glibc symbol version: $required"

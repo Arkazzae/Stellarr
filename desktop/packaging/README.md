@@ -40,15 +40,20 @@ Run the commands below from `desktop/` with stable Rust on an x86-64 host for th
 
 The release targets glibc 2.35 or later. CI builds the AppImage on Ubuntu 22.04 and checks the executable with `readelf --version-info` before packaging. The build fails if any required glibc symbol version exceeds 2.35.
 
-Install the C/C++ build tools, CMake, pkg-config, ALSA and Opus development files, Bash, curl, file, shasum and squashfs-tools. On Ubuntu 22.04 the additional packages are available with the following command.
+Install the C/C++ build tools, CMake, pkg-config, ALSA development files, Bash, curl, file, shasum and squashfs-tools. On Ubuntu 22.04 the additional packages are available with the following command.
 
 ```sh
-sudo apt-get install build-essential cmake pkg-config libasound2-dev libopus-dev curl file libdigest-sha-perl squashfs-tools
+sudo apt-get install build-essential cmake pkg-config libasound2-dev curl file libdigest-sha-perl squashfs-tools
 ```
+
+Ordinary Linux builds using pkg-config can depend on the host's `libopus.so.0`. For the AppImage, bypass pkg-config and clear the cached Opus build so CMake compiles the bundled static library. Leave `OPUS_LIB_DIR` and `LIBOPUS_LIB_DIR` unset. CI checks the executable with `readelf -d` and rejects a dynamic Opus dependency.
 
 The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and checks its SHA-256. To package offline, set `APPIMAGE_RUNTIME` to an absolute path to the same runtime.
 
 ```sh
+export OPUS_NO_PKG=1
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
+cargo clean -p audiopus_sys --locked
 cargo build --locked --release -p stellarr-desktop
 bash packaging/appimage.sh
 chmod +x target/dist/Stellarr-x86_64.AppImage
