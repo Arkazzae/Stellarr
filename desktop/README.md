@@ -67,7 +67,9 @@ For encrypted calls, **unlock the current v2 conversation key before calling or 
 
 Open **A/V** for device and video controls. Use Tab, Enter and Escape to move, activate and return. **Urządzenia** cycles among available microphones, playback devices and cameras. Switching microphones mutes the new input. Device choices last for the current desktop session. If a device disappears, check OS settings and reconnect. Audio uses mono Opus at 48 kHz. Use headphones to limit echo.
 
-**Pokaż ekran…** asks before sharing the entire desktop. This can expose every monitor, messages, credentials and notifications. Stop sharing before opening sensitive information. Share one camera or desktop stream at a time. Available quality choices are 540p at 12 fps, 720p at 15 fps and 360p at 8 fps. **Oglądaj** shows one remote stream at a time. Use **Następny obraz** to cycle streams. **Zakończ podgląd** or closing the panel ends viewing. Check the separate outbound capture indicator and use **STOP** to end capture.
+Choose **Podgląd kamery** for a private preview, then **Nadaj obraz** to publish. **Pokaż ekran…** opens the share confirmation. Check the source before sharing. A full desktop can expose private messages, credentials and notifications. **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio. Use **STOP** to end capture.
+
+**Oglądaj** shows a remote stream. **Dźwięk ekranu** opts into the selected screen’s audio. **Następny obraz** cycles streams. **Zakończ podgląd** or closing the panel ends viewing. A published camera or screen continues after closing the panel. See the [media guide](docs/media.md) for privacy, source selection, quality and platform details.
 
 | Shortcut with the window focused | Action |
 | --- | --- |
@@ -75,11 +77,11 @@ Open **A/V** for device and video controls. Use Tab, Enter and Escape to move, a
 | Ctrl+Shift+D | Deafen and mute |
 | Ctrl+Shift+L | Leave call |
 | Ctrl+Shift+U | Open A/V controls |
-| Ctrl+Shift+X | Stop outbound video |
+| Ctrl+Shift+X | Stop outbound video and shared system audio |
 
 Use Command on macOS. Repeating mute, deafen or leave never enables the microphone. The voice strip remains available above private conversations, settings and in-app file dialogs.
 
-**Video requires a separately installed FFmpeg executable** with libvpx and the appropriate capture drivers. Packages do not bundle or download it. For discovery paths and driver requirements see [video setup](packaging/README.md#optional-video-support). Audio and text work without FFmpeg. Camera and desktop capture target Windows and Linux. The client sends VP8 and can display VP8 or VP9 at up to 960 × 540. There is no system audio capture, window picker, local camera preview, accelerated codec path or Wayland screen capture. Voice and video require a working UDP path to the media server. No TURN or TCP relay fallback, echo cancellation or noise suppression is available.
+**Video requires a separately installed FFmpeg executable** with libvpx and the appropriate capture drivers. Packages do not bundle or download it. For discovery paths and driver requirements see [video setup](packaging/README.md#optional-video-support). Linux portal sharing also uses PipeWire and GStreamer. Voice and text work without FFmpeg. Media requires a working UDP path to the server.
 
 ## Settings and moderation
 
@@ -106,6 +108,7 @@ In settings, choose **+ Nowa sekcja** to create a section. Select an existing se
 | `STELLARR_URL` | Prefills the editable instance origin. |
 | `STELLARR_SERVER_ID` | Selects the initial server ID. If unset, the API chooses the default server. |
 | `STELLARR_FFMPEG` | Absolute path to a trusted FFmpeg executable for video. |
+| `STELLARR_GST_LAUNCH` | Absolute path to a trusted Linux gst-launch-1.0 executable for portal capture. |
 | `STELLARR_CAMERA` | A Linux video device path or Windows DirectShow camera name. |
 | `STELLARR_CACHE_DIR` | Enables **plaintext** channel history on disk. Leave unset for memory only. |
 

@@ -40,10 +40,12 @@ Video capture and playback use an external FFmpeg executable with libvpx. It run
 
 | Platform | Default paths | Capture support |
 | --- | --- | --- |
-| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. Desktop capture uses X11. Wayland screen sharing is unavailable. |
-| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. |
+| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. The development build supports X11 and the XDG ScreenCast portal on Wayland or X11. |
+| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. Window selection in the development build requires gdigrab with HWND input. |
 
 Set `STELLARR_FFMPEG` to an absolute executable path before launch to override discovery. The client does not search PATH. To specify a camera, set `STELLARR_CAMERA` to the Linux device path or Windows DirectShow name. Check device permissions and installed capture drivers if video is unavailable.
+
+The [development media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy. These additions require a build from the development branch. The published 0.3.0 packages only support whole-desktop sharing on X11 and Windows.
 
 ## Build packages
 
@@ -56,7 +58,7 @@ The release targets glibc 2.35 or later. CI builds the AppImage on Ubuntu 22.04 
 Install the C/C++ build tools, CMake, pkg-config, ALSA development files, Bash, curl, file, shasum and squashfs-tools. On Ubuntu 22.04 the additional packages are available with the following command.
 
 ```sh
-sudo apt-get install build-essential cmake pkg-config libasound2-dev curl file libdigest-sha-perl squashfs-tools
+sudo apt-get install build-essential cmake pkg-config libasound2-dev libpulse-dev curl file libdigest-sha-perl squashfs-tools
 ```
 
 Ordinary Linux builds using pkg-config can depend on the host's `libopus.so.0`. For the AppImage, bypass pkg-config and clear the cached Opus build so CMake compiles the bundled static library. Leave `OPUS_LIB_DIR` and `LIBOPUS_LIB_DIR` unset. CI checks the executable with `readelf -d` and rejects a dynamic Opus dependency.
@@ -68,11 +70,13 @@ export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo clean -p audiopus_sys --locked
 cargo clean -p audiopus_sys --locked --release
-cargo build --locked --release -p stellarr-desktop
+cargo build --locked --release -p stellarr-desktop -p stellarr-monitor
 bash packaging/appimage.sh
 chmod +x target/dist/Stellarr-x86_64.AppImage
 target/dist/Stellarr-x86_64.AppImage --smoke-test
 ```
+
+The script includes the Linux `stellarr-monitor` helper when present next to the executable. CI verifies the packaged helper and its [binding license](PULSE.txt). Only the helper links to system PulseAudio. The main executable can run without it.
 
 Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appimage-extract-and-run` before any application arguments. The AppImage uses the host's glibc, X11 or Wayland libraries, keyboard support and graphics driver. Build on the oldest distribution you intend to support. CI runs the packaged smoke test under Xvfb with Mesa.
 

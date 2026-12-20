@@ -211,11 +211,18 @@ jobs:
             echo '::error::The AppImage executable requires a system Opus or PulseAudio library.'
             exit 1
           fi
-          required=$(readelf --version-info target/release/stellarr-desktop |
+          required=$(readelf --version-info target/release/stellarr-desktop target/release/stellarr-monitor |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
           echo "Highest required glibc symbol version: $required"
           dpkg --compare-versions "${required#GLIBC_}" le 2.35
           bash packaging/appimage.sh
+          (
+            cd target/dist
+            ./Stellarr-x86_64.AppImage --appimage-extract >/dev/null
+            test -x squashfs-root/usr/bin/stellarr-monitor
+            cmp ../release/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
+            cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
+          )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
       - name: Package and verify the Windows installer
         if: runner.os == 'Windows'
