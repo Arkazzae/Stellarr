@@ -5,8 +5,12 @@ pub enum Event {
     Leave,
     Down,
     Up,
+    /// Secondary button press at the last pointer position.
+    Secondary,
     Scroll(i64),
-    Tab { reverse: bool },
+    Tab {
+        reverse: bool,
+    },
     Text(String),
     Preedit(String),
     Key(Key),
@@ -44,6 +48,8 @@ pub enum Key {
     PageUp,
     PageDown,
     Escape,
+    /// The context menu key or Shift+F10, for the focused control.
+    Menu,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Cursor {

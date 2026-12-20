@@ -166,6 +166,11 @@ impl Input {
                     Event::Up
                 }
             }
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state,
+                ..
+            } if state.is_pressed() => Event::Secondary,
             WindowEvent::MouseWheel { delta, .. } => {
                 self.remainder -= match delta {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 42.,
@@ -255,6 +260,8 @@ impl Input {
                         }
                         Event::Text(text)
                     }
+                    WKey::Named(ContextMenu) => Event::Key(Key::Menu),
+                    WKey::Named(F10) if self.modifiers.shift_key() => Event::Key(Key::Menu),
                     WKey::Named(Tab) => Event::Tab {
                         reverse: self.modifiers.shift_key(),
                     },
@@ -317,6 +324,22 @@ mod tests {
             input.translate(wheel, 2.),
             Some(Event::Scroll(-1))
         ));
+    }
+
+    #[test]
+    fn secondary_press_opens_menus_and_release_is_ignored() {
+        use winit::event::ElementState;
+        let mut input = Input::default();
+        let press = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Right,
+        };
+        assert!(matches!(
+            input.translate(press(ElementState::Pressed), 1.),
+            Some(Event::Secondary)
+        ));
+        assert!(input.translate(press(ElementState::Released), 1.).is_none());
     }
 
     #[test]
