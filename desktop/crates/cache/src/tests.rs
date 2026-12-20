@@ -1,0 +1,175 @@
+use super::*;
+
+fn scope() -> Scope {
+    Scope {
+        origin: "https://example.test".into(),
+        user_id: "alice".into(),
+        server_id: "server".into(),
+        channel_id: "general".into(),
+    }
+}
+
+fn message(id: &str) -> Message {
+    Message {
+        id: id.into(),
+        channel_id: scope().channel_id,
+        author: Author {
+            id: "a".into(),
+            display_name: "Alice".into(),
+        },
+        created_at: "2026-04-04T00:00:00Z".into(),
+        content: "hello".into(),
+        edited_at: None,
+    }
+}
+
+fn history(ids: &[&str]) -> HistoryPage {
+    HistoryPage {
+        messages: ids.iter().map(|id| message(id)).collect(),
+        sync_cursor: "12".into(),
+        next_cursor: Some("older".into()),
+    }
+}
+
+#[test]
+fn post_echo_edit_delete_and_late_arrival() {
+    let mut c = Cache::new(scope(), 10);
+    assert!(c.upsert(message("a")));
+    assert!(!c.upsert(message("a")));
+    let mut edit = message("a");
+    edit.edited_at = Some("2026-04-04T00:01:00Z".into());
+    edit.content = "edited".into();
+    assert!(c.upsert(edit.clone()));
+    assert!(!c.upsert(message("a")));
+    edit.edited_at = Some("2026-04-04T00:01:00.1Z".into());
+    assert!(c.upsert(edit.clone()));
+    assert!(c.delete("a"));
+    assert!(!c.delete("a"));
+    assert!(!c.upsert(edit));
+    assert!(!c.delete("b"));
+    assert!(!c.upsert(message("b")));
+    assert_eq!(c.sync_cursor(), None);
+    assert_eq!(c.content_bytes, 0);
+}
+
+#[test]
+fn stable_order_and_history_boundaries() {
+    let mut c = Cache::new(scope(), 4);
+    let mut first = history(&["c", "b", "b", "a"]);
+    first.messages[3].created_at = "2026-04-04T00:00:00.12Z".into();
+    assert!(c.replace(first));
+    let mut older = history(&["0", "1", "b"]);
+    older.next_cursor = Some("further".into());
+    older.sync_cursor = "90".into();
+    assert!(!c.prepend("wrong", older.clone()));
+    assert!(c.prepend("older", older));
+    assert_eq!(
+        c.snapshot().iter().map(|m| &*m.id).collect::<Vec<_>>(),
+        ["1", "b", "c", "a"]
+    );
+    assert_eq!(c.sync_cursor(), Some("12"));
+    c.delete("a");
+    assert_eq!(c.older_cursor(), None);
+}
+
+#[test]
+fn journal_gaps_invalid_pages_and_reset() {
+    let mut c = Cache::new(scope(), 4);
+    assert!(c.replace(history(&["a"])));
+    let mut page: SyncPage = serde_json::from_str(r#"{
+        "changes":[{"cursor":"20","kind":"delete","messageId":"a","message":null},
+        {"cursor":"32","kind":"upsert","messageId":"b","message":{"id":"b","channelId":"general","author":{"id":"a","displayName":"Alice","presence":"online"},"content":"hello","createdAt":"2026-04-04T00:00:00Z","attachments":[]}}],
+        "nextCursor":"33","hasMore":true,"resetRequired":false
+    }"#).unwrap();
+    assert!(!c.sync("12", page.clone()));
+    assert!(c.get("a").is_some());
+    page.next_cursor = "32".into();
+    assert!(!c.sync("13", page.clone()));
+    assert!(c.sync("12", page.clone()));
+    assert_eq!(c.sync_cursor(), Some("32"));
+    assert!(c.get("a").is_none());
+    assert_eq!(c.get("b"), Some(&message("b")));
+    page.reset_required = true;
+    assert!(!c.sync("12", page.clone()));
+    assert_eq!(c.len(), 1);
+    assert!(!c.sync("32", page));
+    assert!(c.is_empty());
+    assert_eq!(c.sync_cursor(), None);
+}
+
+#[test]
+fn rejects_mixed_channels_and_bounds_large_code_messages() {
+    let mut c = Cache::new(scope(), 1000);
+    let mut page = history(&["a", "b"]);
+    page.messages[1].channel_id = "elsewhere".into();
+    assert!(!c.replace(page));
+    assert!(c.is_empty());
+    for i in 0..120 {
+        let mut m = message(&format!("{i:03}"));
+        m.content = "文".repeat(100_000);
+        assert!(c.upsert(m));
+    }
+    assert!(c.content_bytes <= MAX_CONTENT_BYTES);
+    assert!(c.get("000").is_none());
+    assert!(c.get("119").is_some());
+}
+
+#[test]
+fn restore_scope_revocation_and_corruption() {
+    let base = std::env::temp_dir().join(format!("stellarr-cache-test-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    let mut c = Cache::new(scope(), 100);
+    c.replace(history(&["a", "b"]));
+    c.save(&base).unwrap();
+    c.delete("b");
+    c.save(&base).unwrap();
+    let mut restored = Cache::load(&base, scope(), 100).unwrap();
+    assert_eq!(restored.snapshot(), c.snapshot());
+    assert_eq!(restored.older_cursor(), Some("older"));
+    assert_eq!(restored.sync_cursor(), Some("12"));
+    assert!(!restored.upsert(message("b")));
+    for other in [
+        Scope {
+            origin: "other".into(),
+            ..scope()
+        },
+        Scope {
+            user_id: "other".into(),
+            ..scope()
+        },
+        Scope {
+            server_id: "other".into(),
+            ..scope()
+        },
+        Scope {
+            channel_id: "other".into(),
+            ..scope()
+        },
+    ] {
+        assert!(Cache::load(&base, other, 100).unwrap().is_empty());
+    }
+    Cache::retain_channels(&base, &scope(), &[]).unwrap();
+    assert!(Cache::load(&base, scope(), 100).unwrap().is_empty());
+    c.save(&base).unwrap();
+    let dir = std::fs::read_dir(&base)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    std::fs::write(&file, b"broken").unwrap();
+    assert!(Cache::load(&base, scope(), 100).is_err());
+    Cache::purge(&base, &scope()).unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+}
