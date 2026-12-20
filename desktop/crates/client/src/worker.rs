@@ -74,13 +74,8 @@ pub async fn run(
             channel_id: ids.first().cloned().unwrap_or_default(),
         };
         let pruned = retain(dir.as_deref(), &scope, &ids);
-        if ids.is_empty() {
-            let _ = api.logout().await;
-            return Err(if pruned.is_ok() {
-                "Brak dostępnych kanałów tekstowych."
-            } else {
-                "Brak kanałów. Nie usunięto lokalnej historii."
-            });
+        if ids.is_empty() && pruned.is_err() {
+            return Err(DISK_ERROR);
         }
         let (images, downloads) = mpsc::channel(512);
         for member in &data.members {
@@ -165,6 +160,9 @@ fn retain(dir: Option<&Path>, scope: &Scope, ids: &[String]) -> std::io::Result<
 }
 
 fn load(dir: Option<&Path>, scope: Scope) -> Cache {
+    if scope.channel_id.is_empty() {
+        return Cache::new(scope, CAPACITY);
+    }
     dir.and_then(|dir| Cache::load(dir, scope.clone(), CAPACITY).ok())
         .unwrap_or_else(|| Cache::new(scope, CAPACITY))
 }
@@ -262,6 +260,12 @@ impl Chat<'_> {
     }
 
     async fn reconcile(&mut self, joined: bool) -> ResultWire<()> {
+        if self.channel().is_empty() {
+            if joined {
+                self.out.emit(Event::Status("Live")).await;
+            }
+            return Ok(());
+        }
         let before = self.cache.sync_cursor().map(str::to_owned);
         let result = self.refresh().await;
         if let Err(error @ (SESSION | ACCESS)) = result {
@@ -406,7 +410,7 @@ impl Chat<'_> {
             {
                 Err(ACCESS)
             }
-            _ if data["channelId"] != self.channel() => Ok(false),
+            _ if self.channel().is_empty() || data["channelId"] != self.channel() => Ok(false),
             "PollUpdated" | "PollVoteChanged" => {
                 let id = data["messageId"].as_str().ok_or(INVALID)?;
                 let Some(mut message) = self.cache.get(id).cloned() else {
@@ -596,6 +600,37 @@ impl Chat<'_> {
         Ok(())
     }
 
+    // Retain room state by ID across reordering. A change to the set of
+    // authorized rooms that removes a channel, or makes the first one
+    // available, requires a fresh session scope and hub subscription.
+    async fn refresh_layout(&mut self, data: &crate::http::Bootstrap) -> ResultWire<bool> {
+        let mut rooms = Vec::new();
+        let mut voice = Vec::new();
+        let mut ids = Vec::new();
+        for r in &data.channels {
+            match r.kind.as_str() {
+                "text" => {
+                    let section = data
+                        .sections
+                        .iter()
+                        .find(|s| Some(&s.id) == r.section.as_ref())
+                        .map(|s| s.name.clone())
+                        .unwrap_or_default();
+                    ids.push(r.channel.id.clone());
+                    rooms.push((r.channel.clone(), r.topic.clone(), section));
+                }
+                "voice" => voice.push(r.channel.clone()),
+                _ => {}
+            }
+        }
+        if self.ids.is_empty() != ids.is_empty() || self.ids.iter().any(|id| !ids.contains(id)) {
+            return Ok(true);
+        }
+        self.ids = ids;
+        self.out.emit(Event::ChannelLayout { rooms, voice }).await;
+        Ok(false)
+    }
+
     async fn listen(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -630,7 +665,7 @@ impl Chat<'_> {
                     match update.ok_or(NETWORK)? {
                         Update::Joined(channel) if channel == self.channel() => {
                             joined = true;
-                            if rehydrate { self.rehydrate().await?; }
+                            if rehydrate && !channel.is_empty() { self.rehydrate().await?; }
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
@@ -710,10 +745,7 @@ impl Chat<'_> {
                     let mut api = (*self.api).clone();
                     api.server = id;
                     match api.bootstrap().await {
-                        Ok(data)
-                            if data.user.id == self.cache.scope().user_id
-                                && data.channels.iter().any(|c| c.kind == "text") =>
-                        {
+                        Ok(data) if data.user.id == self.cache.scope().user_id => {
                             // Discard the old server's optional local transcript before switching.
                             if retain(self.dir.as_deref(), self.cache.scope(), &[]).is_err() {
                                 return Err(DISK_ERROR);
@@ -811,6 +843,18 @@ impl Chat<'_> {
                         }
                         continue;
                     }
+                    use chat_ops::admin::{Request as Admin, access::Action};
+                    let layout_change = matches!(
+                        &op,
+                        Op::Admin(
+                            Admin::CreateChannel(..)
+                                | Admin::EditChannel(..)
+                                | Admin::Order(Some(_))
+                                | Admin::Access(
+                                    Action::Section(..) | Action::Shift(..) | Action::Delete(..)
+                                )
+                        )
+                    );
                     let result = if self.authorized && id == self.channel() {
                         if matches!(
                             op,
@@ -849,11 +893,17 @@ impl Chat<'_> {
                     {
                         self.servers.push(server.id.clone());
                     }
-                    if let ResultView::Admin(chat_ops::admin::Panel::UpdatedChannel(room)) = &view
-                        && room.kind == "text"
-                        && !self.ids.contains(&room.id)
-                    {
-                        self.ids.push(room.id.clone());
+                    if layout_change && !matches!(view, ResultView::Error(_)) {
+                        let mut api = (*self.api).clone();
+                        let updated = api.bootstrap().await?;
+                        if updated.user.id != self.cache.scope().user_id {
+                            return Err(ACCESS);
+                        }
+                        self.out.emit(Event::Chat(id, view)).await;
+                        if self.refresh_layout(&updated).await? {
+                            return Ok(Some(updated));
+                        }
+                        continue;
                     }
                     if let ResultView::Admin(chat_ops::admin::Panel::Ownership(
                         chat_ops::admin::ownership::View::Changed { deleted },
@@ -887,7 +937,9 @@ impl Chat<'_> {
                     }
                     self.out.emit(Event::Chat(id, view)).await;
                 }
-                Some(Command::Read(id)) if self.authorized && id == self.channel() => {
+                Some(Command::Read(id))
+                    if self.authorized && !id.is_empty() && id == self.channel() =>
+                {
                     match self.api.mark_read(&id).await {
                         Ok(at) => {
                             if let Some(n) = self.marks.read(&id, &at) {

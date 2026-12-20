@@ -12,6 +12,7 @@ pub(super) enum Control {
     Menu,
     Attach,
     Admin,
+    Welcome(bool),
     Voice(usize),
     Level(usize),
     Mute,
@@ -110,6 +111,7 @@ pub(super) struct Shell {
     pub members: Vec<(String, String, bool)>,
     pub unread: Vec<u32>,
     pub collapsed: Vec<usize>,
+    pub order: Vec<usize>,
     pub rail_y: i32,
     pub server_y: i32,
     pub roster_y: i32,
@@ -247,7 +249,8 @@ impl ChatScene {
     }
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
-        (!self.social.open
+        (!self.no_text()
+            && !self.social.open
             && !self.shell.media_open
             && !self.appearance.open
             && !self.tools.is_open()
@@ -348,9 +351,18 @@ impl ChatScene {
         let r = self.geometry.rail;
         let mut y = 12;
         let mut folded = false;
-        for i in 0..self.rooms.len() {
-            if i == 0 || self.group(i - 1) != self.group(i) {
-                if i > 0 {
+        let mut previous = None;
+        let count = self
+            .live
+            .as_ref()
+            .map_or(self.rooms.len(), |l| l.names.len());
+        for pos in 0..count {
+            let i = self.shell.order.get(pos).copied().unwrap_or(pos);
+            let section = self.group(i);
+            let new_group = previous != Some(section);
+            previous = Some(section);
+            if new_group {
+                if pos > 0 {
                     y += 16;
                 }
                 folded = self.shell.collapsed.contains(&i);
@@ -523,7 +535,25 @@ impl ChatScene {
             }
             list.push((Send, g.send));
         }
+        if self.no_text() {
+            list.retain(|(c, _)| {
+                !matches!(
+                    c,
+                    Input | Send | History | Search | Attach | Format | Style(_)
+                )
+            });
+            if !self.shell.drawer && !self.overlay() {
+                let x = v.x + (v.width as i32 - 244) / 2;
+                let y = self.welcome_y();
+                list.push((Welcome(false), Rect::new(x, y + 72, 118, 36)));
+                list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
+            }
+        }
         list
+    }
+    pub(super) fn welcome_y(&self) -> i32 {
+        let v = self.geometry.viewport;
+        v.y + ((self.geometry.h as i32 - v.y - 112) / 2).max(0)
     }
     pub(super) fn hit(&self) -> Option<Control> {
         let (x, y) = self.pointer?;
@@ -720,6 +750,8 @@ impl ChatScene {
                 self.focus.focused = Some(Input);
                 self.edit_key(key, false);
             }
+            Welcome(true) => self.open_admin(),
+            Welcome(false) => self.activate(Social),
             Admin => {
                 self.shell.drawer = false;
                 self.open_appearance();

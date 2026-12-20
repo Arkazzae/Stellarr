@@ -255,6 +255,14 @@ impl ChatScene {
             self.social_event(event);
             return true;
         }
+        if self.no_text() {
+            if matches!(event, Event::Drop(_)) {
+                return false;
+            }
+            if matches!(self.focus.focused, Some(Input | Query)) {
+                self.focus.focused = None;
+            }
+        }
         if self.tools_event(&event) {
             return true;
         }

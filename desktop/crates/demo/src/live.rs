@@ -113,10 +113,10 @@ pub(super) struct Session {
     anchors: Vec<Option<Anchor>>,
 }
 impl ChatScene {
-    /// Caller supplies the worker's nonempty channel list, in selection order.
+    /// A server with no readable text channel has one inert viewport for
+    /// geometry and scrolling. It never has a channel name, ID, or composer.
     pub fn connected(w: u32, h: u32, server: String, me: String, names: Vec<String>) -> Self {
-        let count = names.len();
-        assert_ne!(count, 0);
+        let count = names.len().max(1);
         let mut scene = Self::new(w, h, 0);
         scene.rooms = (0..count)
             .map(|_| Room {
@@ -141,11 +141,50 @@ impl ChatScene {
 
             anchors: (0..count).map(|_| None).collect(),
         });
-        scene.focus.focused = Some(Control::Input);
+        scene.focus.focused = (!scene.no_text()).then_some(Control::Input);
         scene.resize(w, h);
         scene
     }
 
+    pub(super) fn no_text(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.names.is_empty())
+    }
+
+    /// Keep stable room indices (including drafts, anchors and in-flight
+    /// sends) when server order changes. Only the rail follows this order.
+    pub fn channel_order(
+        &mut self,
+        order: Vec<(usize, String)>,
+        mut voice_rooms: Vec<stellarr_client::Channel>,
+    ) {
+        self.shell.order = order.iter().map(|(i, _)| *i).collect();
+        for (i, section) in order {
+            if let Some(detail) = self.shell.channels.get_mut(i) {
+                detail.1 = section;
+            }
+        }
+        self.shell.rail_y = 0;
+        self.shell.collapsed.clear();
+        if let Some(v) = &mut self.voice {
+            let selected = v.current.and_then(|i| v.rooms.get(i)).cloned();
+            if v.direct().is_some()
+                && let Some(dm) = &selected
+            {
+                voice_rooms.push(dm.clone());
+            }
+            let current =
+                selected.and_then(|room| voice_rooms.iter().position(|v| v.id == room.id));
+            if v.current.is_some() && current.is_none() {
+                v.select(None);
+            }
+            v.current = current;
+            v.members
+                .retain(|id, _| voice_rooms.iter().any(|room| room.id == *id));
+            v.rooms = voice_rooms;
+        }
+        self.focus.pressed = None;
+        self.refresh();
+    }
     pub fn update_text_channel(&mut self, index: usize, name: String, topic: String) {
         let Some(l) = &mut self.live else { return };
         if index == self.rooms.len() {
@@ -223,7 +262,7 @@ impl ChatScene {
         rows: impl IntoIterator<Item = Message<'a>>,
         older: bool,
     ) {
-        if self.active != index {
+        if self.no_text() || self.active != index {
             return;
         }
         let Some(l) = &mut self.live else { return };

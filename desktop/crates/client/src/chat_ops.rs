@@ -118,12 +118,16 @@ async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> 
     Ok(rows.messages)
 }
 
-fn validate_scope(api: &Api, cache: &Cache) -> ResultWire<stellarr_cache::Scope> {
+fn validate_scope(
+    api: &Api,
+    cache: &Cache,
+    server_only: bool,
+) -> ResultWire<stellarr_cache::Scope> {
     let scope = cache.scope().clone();
     let channel = &scope.channel_id;
     if scope.server_id != api.server
         || scope.origin != api.origin
-        || !valid_id(channel)
+        || !(valid_id(channel) || server_only && channel.is_empty())
         || !valid_id(&scope.user_id)
     {
         return Err(INVALID);
@@ -142,7 +146,7 @@ pub(crate) enum Finished {
 pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
 pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer> {
-    let scope = validate_scope(api, cache)?;
+    let scope = validate_scope(api, cache, false)?;
     let api = api.clone();
     match op {
         Op::Agenda(agenda::Request::Upload(paths, content, time)) => {
@@ -200,7 +204,18 @@ pub(crate) async fn run(
     op: Op,
     activity_updates: tokio::sync::mpsc::Sender<crate::Event>,
 ) -> ResultWire<ResultView> {
-    let scope = validate_scope(api, cache)?;
+    // Only explicitly server- or account-scoped operations may run without
+    // a selected text room. Message transfers use the stricter path above.
+    let server_only = matches!(
+        op,
+        Op::Appearance(_)
+            | Op::Servers(_)
+            | Op::Admin(_)
+            | Op::Moderate(_)
+            | Op::Security(_)
+            | Op::Activity(_)
+    );
+    let scope = validate_scope(api, cache, server_only)?;
     let channel = &scope.channel_id;
     let base = format!("{}/api/channels/{channel}", api.origin);
     // Detached search results may be much older than the cache. Verify their

@@ -107,6 +107,11 @@ pub enum Event {
         details: Vec<(String, String)>,
         members: Vec<Member>,
     },
+    /// Fresh display order. Commands still address channels by their IDs.
+    ChannelLayout {
+        rooms: Vec<(Channel, String, String)>,
+        voice: Vec<Channel>,
+    },
     SwitchFailed,
     Presence(String, String),
     Profile(Member),

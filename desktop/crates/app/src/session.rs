@@ -325,7 +325,10 @@ impl Session {
                     );
                     return true;
                 }
-                if !client.command(Command::Chat(self.ids[i].clone(), op)) {
+                if !client.command(Command::Chat(
+                    self.ids.get(i).cloned().unwrap_or_default(),
+                    op,
+                )) {
                     chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(BUSY))
                 }
             }
@@ -530,10 +533,6 @@ impl Session {
                 self.unread = vec![0; channels.len()];
                 self.latest = vec![None; channels.len()];
                 self.read = vec![None; channels.len()];
-                if channels.is_empty() {
-                    self.end("Brak dostępnych kanałów.");
-                    return;
-                }
                 let (ids, names) = channels.into_iter().map(|c| (c.id, c.name)).unzip();
                 self.ids = ids;
                 self.attempts = (0..self.ids.len()).map(|_| None).collect();
@@ -548,7 +547,7 @@ impl Session {
                 chat.system_scheme(self.light);
                 if let Some(client) = &self.client {
                     client.command(Command::Chat(
-                        self.ids[0].clone(),
+                        self.ids.first().cloned().unwrap_or_default(),
                         stellarr_client::chat_ops::Op::Appearance(None),
                     ));
                 }
@@ -573,11 +572,37 @@ impl Session {
                     client.command(Command::MarkDirect(id));
                 }
             }
+            Update::ChannelLayout { rooms, voice } => {
+                if let Some(chat) = &mut self.chat {
+                    let mut order = Vec::new();
+                    for (room, topic, section) in rooms {
+                        let index = self
+                            .ids
+                            .iter()
+                            .position(|id| *id == room.id)
+                            .unwrap_or_else(|| {
+                                self.ids.push(room.id);
+                                self.latest.push(None);
+                                self.read.push(None);
+                                self.unread.push(0);
+                                self.attempts.push(None);
+                                self.ids.len() - 1
+                            });
+                        chat.update_text_channel(index, room.name, topic);
+                        order.push((index, section));
+                    }
+                    chat.channel_order(order, voice)
+                }
+            }
             Update::Chat(channel, mut result) => {
-                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                if let Some(i) = self
+                    .ids
+                    .iter()
+                    .position(|id| id == &channel)
+                    .or_else(|| (self.ids.is_empty() && channel.is_empty()).then_some(0))
                     && let Some(chat) = &mut self.chat
                 {
-                    use stellarr_client::chat_ops::{ResultView, admin::Panel};
+                    use stellarr_client::chat_ops::ResultView;
                     if let ResultView::Agenda(
                         stellarr_client::chat_ops::agenda::View::Notification(n),
                     ) = &mut result
@@ -595,23 +620,6 @@ impl Session {
                     {
                         self.servers.push(server.id.clone());
                         chat.add_server(server.name.clone());
-                    }
-                    if let ResultView::Admin(Panel::UpdatedChannel(room)) = &result
-                        && room.kind == "text"
-                    {
-                        let index =
-                            self.ids
-                                .iter()
-                                .position(|v| v == &room.id)
-                                .unwrap_or_else(|| {
-                                    self.ids.push(room.id.clone());
-                                    self.latest.push(None);
-                                    self.read.push(None);
-                                    self.unread.push(0);
-                                    self.attempts.push(None);
-                                    self.ids.len() - 1
-                                });
-                        chat.update_text_channel(index, room.name.clone(), room.topic.clone());
                     }
                     chat.chat_result(i, result)
                 }

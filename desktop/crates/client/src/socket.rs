@@ -103,6 +103,16 @@ async fn connect(
             Some(Frame::Ready) | None => {
                 let channel = selected.borrow_and_update().clone();
                 id += 1;
+                // Ready authenticates the server-wide hub. A server may have
+                // no visible text room. Keep receiving presence, calls and DMs.
+                if channel.is_empty() {
+                    *backoff = 1;
+                    tx.send(Update::Joined(channel))
+                        .await
+                        .map_err(|_| INVALID)?;
+                    deadline = Instant::now() + SILENCE;
+                    continue;
+                }
                 let call = json!({"type":"call","id":id,"method":"JoinChannel","args":[channel]});
                 pending = Some(channel);
                 timeout(JOIN, socket.send(Message::text(call.to_string())))

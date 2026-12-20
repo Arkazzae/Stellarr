@@ -249,7 +249,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let get = |suffix: &str| api.session(api.client.get(url(suffix)));
     let patch = |suffix: &str, body: Value| api.session(api.client.patch(url(suffix)).json(&body));
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
-    let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
+    let commands = || id(&scope.channel_id).map(|id| format!("channels/{id}/commands"));
     let result=match request{
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
         Notices(source,edit)=>Panel::Notices(notices::execute(api,scope,source,edit).await?),
@@ -293,14 +293,14 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Commands=>{
             #[derive(Deserialize)]struct List{commands:Vec<BotCommand>}
-            let list:List=read(get(&commands)).await?;
+            let list:List=read(get(&commands()?)).await?;
             Panel::Commands(list.commands.into_iter().filter(|c|valid_id(&c.installation_id) && c.options.iter().all(|f|matches!(f.kind.as_str(),"integer"|"string"|"boolean"))).collect())
         }
         Invoke{installation,name,args,nonce}=>{
             let body=json!({"installationId":id(&installation)?,"name":name,"args":args,"requestId":id(&nonce)?});
-            interaction(read(post(&commands,body)).await?,&scope.channel_id,None)?
+            interaction(read(post(&commands()?,body)).await?,&scope.channel_id,None)?
         }
-        Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,&scope.channel_id,Some(&key))?,
+        Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,id(&scope.channel_id)?,Some(&key))?,
     };
     match &result {
         Panel::Account(a) | Panel::UpdatedProfile(a) if a.id != scope.user_id => Err(INVALID),

@@ -560,7 +560,11 @@ impl ChatScene {
         let list = self.controls();
         s.clear(ROOM);
         let left = v.x + if compact { 48 } else { 20 };
-        let name = self.channel(self.active);
+        let name = if self.no_text() {
+            "Serwer"
+        } else {
+            self.channel(self.active)
+        };
         let right = end - if self.live.is_some() { 36 } else { 0 }
             + if g.w >= 1024 { 54 } else { 0 }
             - if self.live.as_ref().is_some_and(|l| l.older) {
@@ -568,7 +572,14 @@ impl ChatScene {
             } else {
                 112
             };
-        icon(s, "hash", left, 17, 18, DIM);
+        icon(
+            s,
+            if self.no_text() { "server" } else { "hash" },
+            left,
+            17,
+            18,
+            DIM,
+        );
         label(s, left + 30, 15, right, name, 16, INK);
         let start = left + 42 + width(name, 16) as i32;
         if !compact
@@ -641,30 +652,63 @@ impl ChatScene {
                 if l.notice.is_empty() { DIM } else { RED },
             );
         }
-        s.rounded(g.field, 16, FIELD);
-        s.border(
-            g.field,
-            16,
-            1,
-            if self.focus.focused == Some(Input) {
-                BRAND
-            } else {
-                LINE
-            },
-        );
-        self.paint_edit(
-            s,
-            Input,
-            g.text,
-            &self.room().draft,
-            &format!("Napisz na #{name}"),
-        );
-        let can_send = !pending
-            && !self.room().draft.body.trim().is_empty()
-            && !matches!(self.room().mode, Some(Mode::Delete(..)));
-        s.rounded(g.send, 12, if can_send { BRAND } else { OVER });
+        if self.no_text() {
+            let y = self.welcome_y();
+            let center = v.x + v.width as i32 / 2;
+            for (dy, label, size, c) in [
+                (0, "Brak kanałów tekstowych", 18, INK),
+                (31, "Nie masz tu dostępu do czatu.", 14, BODY),
+            ] {
+                draw(
+                    s,
+                    center - width(label, size) as i32 / 2,
+                    y + dy,
+                    label,
+                    size,
+                    c,
+                );
+            }
+        } else {
+            s.rounded(g.field, 16, FIELD);
+            s.border(
+                g.field,
+                16,
+                1,
+                if self.focus.focused == Some(Input) {
+                    BRAND
+                } else {
+                    LINE
+                },
+            );
+            self.paint_edit(
+                s,
+                Input,
+                g.text,
+                &self.room().draft,
+                &format!("Napisz na #{name}"),
+            );
+            let can_send = !pending
+                && !self.room().draft.body.trim().is_empty()
+                && !matches!(self.room().mode, Some(Mode::Delete(..)));
+            s.rounded(g.send, 12, if can_send { BRAND } else { OVER });
+        }
         for &(c, r) in &list {
             match c {
+                Welcome(settings) => {
+                    let label = if settings { "Serwer" } else { "Znajomi" };
+                    s.rounded(r, 10, if settings { FIELD } else { BRAND });
+                    if self.focus.hovered == Some(c) || self.focus.focused == Some(c) {
+                        s.border(r, 10, 2, LILAC);
+                    }
+                    draw(
+                        s,
+                        r.x + (r.width as i32 - width(label, 15) as i32) / 2,
+                        r.y + 9,
+                        label,
+                        15,
+                        if settings { INK } else { ON_BRAND },
+                    );
+                }
                 Format => self.button(s, c, r, "textFormat"),
                 Style(k) => self.button(
                     s,
