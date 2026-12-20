@@ -240,6 +240,15 @@ impl Session {
                     chat.social_result(stellarr_client::social::View::Error(BUSY));
                 }
             }
+            Action::BrowseImage => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Wybierz obraz")
+                    .add_filter("Obraz", &["png", "jpg", "jpeg", "webp", "gif"])
+                    .pick_file()
+                {
+                    chat.image_selected(path);
+                }
+            }
             Action::Browse => {
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title("Wybierz do 10 załączników")

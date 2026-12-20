@@ -1,0 +1,132 @@
+use super::*;
+use image::ImageFormat;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Emoji {
+    pub id: String,
+    pub shortcode: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Image {
+    Icon(Option<String>),
+    Emoji(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    List,
+    Upload(Image, PathBuf),
+    RemoveIcon(String),
+    DeleteEmoji(Emoji),
+}
+#[derive(Debug)]
+pub struct View {
+    pub server: Server,
+    pub emoji: Vec<Emoji>,
+}
+
+pub fn shortcode(input: &str) -> ResultWire<String> {
+    let s = input.trim().trim_matches(':').to_ascii_lowercase();
+    if !(2..=32).contains(&s.len()) || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        return Err("Kod musi zawierać 2–32 znaki z grupy a–z, 0–9 i _.");
+    }
+    Ok(s)
+}
+fn image_part(path: &Path, limit: u64) -> ResultWire<Part> {
+    const BAD: &str = "Wybierz poprawny obraz PNG, JPEG, GIF lub WebP.";
+    const SIZE: &str = "Pusty lub zbyt duży obraz.";
+    let meta = path.symlink_metadata().map_err(|_| BAD)?;
+    if !meta.is_file() {
+        return Err(BAD);
+    }
+    if !(1..=limit).contains(&meta.len()) {
+        return Err(SIZE);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| BAD)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| BAD)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(SIZE);
+    }
+    let format = image::guess_format(&bytes).map_err(|_| BAD)?;
+    let ext = match format {
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Png => "png",
+        ImageFormat::WebP => "webp",
+        ImageFormat::Gif => "gif",
+        _ => return Err(BAD),
+    };
+    if ImageFormat::from_path(path).ok() != Some(format) {
+        return Err(BAD);
+    }
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|_| BAD)?;
+    if w == 0 || h == 0 {
+        return Err(BAD);
+    }
+    Part::bytes(bytes)
+        .file_name(format!("upload.{ext}"))
+        .mime_str(format.to_mime_type())
+        .map_err(|_| BAD)
+}
+
+async fn load(api: &Api, scope: &Scope) -> ResultWire<View> {
+    let server = access::menu(api, scope).await?.server;
+    let emoji: Vec<Emoji> =
+        read(api.session(api.client.get(format!("{}/api/emoji", api.origin)))).await?;
+    if emoji.iter().any(|e| !valid_id(&e.id)) {
+        return Err(INVALID);
+    }
+    Ok(View { server, emoji })
+}
+pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultWire<View> {
+    let current = load(api, scope).await?;
+    let icon = format!("{}/api/admin/server/icon", api.origin);
+    let emoji = format!("{}/api/emoji", api.origin);
+    const STALE: &str = "Lista grafik zmieniła się. Sprawdź ją ponownie.";
+    let req = match action {
+        Action::List => return Ok(current),
+        Action::RemoveIcon(expected) => {
+            if current.server.icon_url.as_ref() != Some(&expected) {
+                return Err(STALE);
+            }
+            api.client.delete(icon)
+        }
+        Action::DeleteEmoji(entry) => {
+            if !current.emoji.contains(&entry) {
+                return Err(STALE);
+            }
+            api.client.delete(format!("{emoji}/{}", entry.id))
+        }
+        Action::Upload(target, path) => {
+            let (url, limit, form) = match target {
+                Image::Icon(expected) => {
+                    if expected != current.server.icon_url {
+                        return Err(STALE);
+                    }
+                    (icon, 4 * 1024 * 1024, Form::new())
+                }
+                Image::Emoji(name) => {
+                    let name = shortcode(&name)?;
+                    if current
+                        .emoji
+                        .iter()
+                        .any(|e| e.shortcode.trim_matches(':') == name)
+                    {
+                        return Err("Ten kod emoji jest już zajęty.");
+                    }
+                    (emoji, 512 * 1024, Form::new().text("shortcode", name))
+                }
+            };
+            let part = tokio::task::spawn_blocking(move || image_part(&path, limit))
+                .await
+                .map_err(|_| INVALID)??;
+            api.client.post(url).multipart(form.part("file", part))
+        }
+    };
+    checked(api.session(req)).await?;
+    load(api, scope).await
+}

@@ -879,6 +879,7 @@ async fn native_settings() {
         )
         .await;
     let role = role.into_inner().unwrap();
+    assets::exercise(&mut reader, &server).await;
     access::exercise(&mut reader, channel.clone(), role.clone()).await;
     agenda::exercise(&mut reader).await;
     reader
@@ -973,6 +974,8 @@ mod security;
 #[path = "support/servers.rs"]
 mod servers;
 
+#[path = "support/assets.rs"]
+mod assets;
 #[path = "support/bots.rs"]
 mod bots;
 #[path = "support/voice_members.rs"]

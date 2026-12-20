@@ -2,6 +2,7 @@
 //! The client presents the server's permissions. The API enforces them again
 //! at write time, including role hierarchy and fresh authentication.
 pub mod access;
+pub mod assets;
 pub mod bots;
 pub mod notices;
 pub mod order;
@@ -14,6 +15,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
     VoiceMembers(Option<Box<voice_members::Change>>),
     Order(Option<order::Change>),
@@ -45,6 +47,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Assets(assets::View),
     Notices(notices::View),
     VoiceMembers(voice_members::Roster),
     Order(std::sync::Arc<order::Layout>),
@@ -87,6 +90,8 @@ struct Identity {
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Server {
+    #[serde(rename = "iconUrl")]
+    pub icon_url: Option<String>,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -245,6 +250,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let result=match request{
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
         Notices(source,edit)=>Panel::Notices(notices::execute(api,scope,source,edit).await?),
+        Assets(action)=>Panel::Assets(assets::execute(api,scope,action).await?),
         Order(change)=>Panel::Order(order::execute(api,scope,change).await?),
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),

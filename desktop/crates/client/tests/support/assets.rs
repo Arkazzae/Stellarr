@@ -1,0 +1,43 @@
+use super::*;
+use stellarr_client::chat_ops::{
+    Op, ResultView,
+    admin::{
+        Panel, Request,
+        assets::{Action, Image},
+    },
+};
+pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
+    let file = server.dir.join("asset.png");
+    image::RgbImage::new(32, 32).save(&file).unwrap();
+    let op = |action| Op::Admin(Request::Assets(action));
+    let icon = std::cell::RefCell::new(None);
+    reader
+        .operation(op(Action::Upload(Image::Icon(None), file.clone())), |v| {
+            let ResultView::Admin(Panel::Assets(view)) = v else {
+                return false;
+            };
+            icon.replace(view.server.icon_url.clone());
+            view.server.icon_url.is_some()
+        })
+        .await;
+    reader.operation(op(Action::RemoveIcon(icon.take().unwrap())),|v| matches!(v,ResultView::Admin(Panel::Assets(view)) if view.server.icon_url.is_none())).await;
+    let emoji = std::cell::RefCell::new(None);
+    reader
+        .operation(
+            op(Action::Upload(Image::Emoji(":NaTive:".into()), file)),
+            |v| {
+                let ResultView::Admin(Panel::Assets(view)) = v else {
+                    return false;
+                };
+                emoji.replace(
+                    view.emoji
+                        .iter()
+                        .find(|e| e.shortcode == ":native:")
+                        .cloned(),
+                );
+                emoji.borrow().is_some()
+            },
+        )
+        .await;
+    reader.operation(op(Action::DeleteEmoji(emoji.take().unwrap())),|v| matches!(v,ResultView::Admin(Panel::Assets(view)) if view.emoji.iter().all(|e|e.shortcode!=":native:"))).await;
+}

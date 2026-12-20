@@ -1,4 +1,5 @@
 mod access;
+pub(super) mod assets;
 pub(super) mod bots;
 mod notices;
 pub(super) mod order;
@@ -64,6 +65,7 @@ impl ChatScene {
             Panel::Order(layout) => order::show(t, order::Step::List(layout), self.geometry.w),
             Panel::VoiceMembers(roster) => voice_members::list(t, roster),
             Panel::Notices(view) => notices::show(t, view),
+            Panel::Assets(view) => assets::list(t, view),
             Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
@@ -95,6 +97,7 @@ impl ChatScene {
                 access::choices(&menu, allowed, &mut choices);
                 if allowed("manageServer") {
                     choices.push(notices::defaults());
+                    choices.push(assets::menu());
                     choices.push(bots::menu());
                     choices.push(webhooks::menu());
                     choices.push(task("Aktywne zaproszenia", Task::Invites));

@@ -63,6 +63,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Asset(Box<admin::assets::Step>),
     VoiceMember(Box<admin::voice_members::Step>),
     Order(Box<admin::order::Step>),
     Webhook(Box<admin::webhooks::Step>),
@@ -410,6 +411,11 @@ impl ChatScene {
             }
             Pick::VoiceMember(step) => {
                 admin::voice_members::choose(&mut self.tools, *step, self.geometry.w);
+                return;
+            }
+            Pick::Asset(step) => {
+                self.tools.selected = i;
+                self.choose_asset(*step);
                 return;
             }
             Pick::Order(step) => {
