@@ -107,6 +107,8 @@ pub struct Room {
     pub id: String,
     pub name: String,
     pub topic: String,
+    #[serde(default, rename = "userLimit")]
+    pub user_limit: usize,
     pub kind: String,
 }
 

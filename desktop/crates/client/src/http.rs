@@ -35,6 +35,8 @@ pub struct Bootstrap {
 pub struct Room {
     #[serde(flatten)]
     pub channel: Channel,
+    #[serde(default, rename = "userLimit")]
+    pub user_limit: usize,
     pub kind: String,
     #[serde(default)]
     pub topic: String,

@@ -335,7 +335,7 @@ impl ChatScene {
             }
             return true;
         }
-        if self.channel_panel_event(&event) {
+        if self.rail_drag(&event) || self.channel_panel_event(&event) {
             return true;
         }
         let event = if self.focus.focused == Some(Input)

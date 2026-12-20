@@ -101,6 +101,7 @@ pub(crate) fn navigation(data: &crate::http::Bootstrap) -> Arc<Layout> {
             name: r.channel.name.clone(),
             topic: r.topic.clone(),
             section_id: r.section.clone(),
+            user_limit: r.user_limit,
             kind: r.kind.clone(),
         })
         .collect();
@@ -164,6 +165,7 @@ fn shift_within_section_and_reject_stale_layout() {
         section_id: (id == "b" || id == "d").then(|| "s".into()),
         name: id.into(),
         topic: String::new(),
+        user_limit: 0,
         kind: "text".into(),
     });
     let mut layout = Layout {

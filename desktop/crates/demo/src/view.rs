@@ -552,6 +552,7 @@ impl ChatScene {
                 s.border(r, 6, 1, LILAC)
             }
         }
+        self.paint_rail_drag(s);
     }
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| self.paint_scene(s))

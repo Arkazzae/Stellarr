@@ -148,6 +148,7 @@ pub(super) struct Tools {
     first: usize,
     down: Option<usize>,
     busy: bool,
+    rail_move: bool,
     transferring: bool,
     cancel_down: bool,
     error: String,
@@ -429,6 +430,12 @@ impl ChatScene {
             .show("Polecenie", "", vec![run("Spróbuj ponownie", op)]);
         self.choose(0);
     }
+    pub(super) fn submit_rail_move(&mut self, req: stellarr_client::chat_ops::admin::Request) {
+        self.tools.show("Przenoszenie…", "", vec![]);
+        self.tools.busy = true;
+        self.tools.rail_move = true;
+        self.action = Some(Action::Chat(self.active, Op::Admin(req)));
+    }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
         if let ResultView::Suggested(token, commands) = result {
             if self.active == i {
@@ -447,6 +454,13 @@ impl ChatScene {
             return;
         }
         if self.active != i || !self.tools.busy {
+            return;
+        }
+        if self.tools.rail_move {
+            self.tools = Tools::default();
+            if let ResultView::Error(e) = result {
+                self.notice(e);
+            }
             return;
         }
         self.tools.transferring = false;

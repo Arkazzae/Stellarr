@@ -1,15 +1,18 @@
 //! Server order is separate from stable transcript, draft and voice indices.
+mod drag;
 use super::*;
 use std::sync::Arc;
 use stellarr_client::{Channel as RoomInfo, chat_ops::admin::order::Layout};
 
 pub(super) struct Navigation {
     groups: Vec<Section>,
+    layout: Arc<Layout>,
+    drag: Option<drag::Drag>,
 }
 struct Section {
     title: String,
     key: SectionKey,
-    rows: Vec<Control>,
+    rows: Vec<(Control, usize)>,
 }
 #[derive(PartialEq)]
 enum SectionKey {
@@ -73,14 +76,19 @@ impl ChatScene {
         let mut voice = Vec::new();
         let mut order = Vec::new();
         for kind in ["text", "voice"] {
-            for room in layout.rooms.iter().filter(|r| r.kind == kind) {
+            for (index, room) in layout
+                .rooms
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.kind == kind)
+            {
                 let section = layout
                     .sections
                     .iter()
                     .position(|s| Some(&s.id) == room.section_id.as_ref());
                 let group = &mut groups[section.map_or(usize::from(kind == "voice"), |i| i + 2)];
                 if kind == "voice" {
-                    group.rows.push(Voice(voice.len()));
+                    group.rows.push((Voice(voice.len()), index));
                     voice.push(RoomInfo {
                         id: room.id.clone(),
                         name: room.name.clone(),
@@ -92,7 +100,7 @@ impl ChatScene {
                         self.update_text_channel(i, room.name.clone(), room.topic.clone());
                     }
                     order.push((i, section.map(|_| group.title.clone()).unwrap_or_default()));
-                    group.rows.push(Channel(i));
+                    group.rows.push((Channel(i), index));
                 }
             }
         }
@@ -110,7 +118,11 @@ impl ChatScene {
             }
         }
         let offset = self.shell.rail_y;
-        self.shell.navigation = Some(Navigation { groups });
+        self.shell.navigation = Some(Navigation {
+            groups,
+            layout,
+            drag: None,
+        });
         self.channel_order(order, voice);
         self.shell.collapsed = folded;
         self.shell.rail_y =
@@ -142,7 +154,7 @@ impl ChatScene {
             if self.shell.collapsed.contains(&i) {
                 continue;
             }
-            for &c in &g.rows {
+            for &(c, _) in &g.rows {
                 if let Voice(n) = c {
                     y += self.voice_row(n, y, &mut visit);
                 } else {
@@ -154,3 +166,6 @@ impl ChatScene {
         y + 12
     }
 }
+
+#[cfg(test)]
+mod tests;

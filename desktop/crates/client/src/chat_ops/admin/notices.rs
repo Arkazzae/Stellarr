@@ -126,6 +126,7 @@ fn own_mutes_keep_other_servers_and_reject_admin_flags() {
         section_id: None,
         name: "Room".into(),
         topic: String::new(),
+        user_limit: 0,
         kind: "text".into(),
     }];
     assert_eq!(
