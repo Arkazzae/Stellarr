@@ -1,4 +1,5 @@
 //! Account inbox, scheduled channel messages and server calendar.
+pub mod clock;
 pub mod events;
 use super::*;
 use time::{Duration, OffsetDateTime};

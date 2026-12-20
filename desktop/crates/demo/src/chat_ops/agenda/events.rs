@@ -97,8 +97,11 @@ pub(super) fn editor(t: &mut Tools, editor: Editor) {
         vec![
             e.name.clone(),
             e.place.text.clone().unwrap_or_default(),
-            stamp(&e.starts_at),
-            e.ends_at.as_deref().map(stamp).unwrap_or_default(),
+            clock::stamp_in(&e.starts_at, &e.time_zone),
+            e.ends_at
+                .as_deref()
+                .map(|end| clock::stamp_in(end, &e.time_zone))
+                .unwrap_or_default(),
             e.description.clone().unwrap_or_default(),
             e.time_zone.clone(),
             e.seats.map(|s| s.to_string()).unwrap_or_default(),
@@ -107,10 +110,10 @@ pub(super) fn editor(t: &mut Tools, editor: Editor) {
         vec![
             String::new(),
             String::new(),
-            utc_after(120),
-            utc_after(180),
+            clock::after(120),
+            clock::after(180),
             String::new(),
-            "UTC".into(),
+            clock::name().into(),
             String::new(),
         ]
     };
@@ -121,8 +124,8 @@ fn render(t: &mut Tools, options: Options, fields: Vec<String>, selected: usize)
     let mut items: Vec<_> = [
         "Nazwa",
         "Miejsce poza głosem",
-        "Od UTC",
-        "Do UTC",
+        "Od · w strefie IANA",
+        "Do · w strefie IANA",
         "Opis",
         "Strefa IANA",
         "Limit miejsc",
@@ -211,6 +214,16 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Op> {
                 it.next()?,
                 it.next()?,
             );
+            let start = clock::to_utc_in(&start, &zone)
+                .map_err(|e| t.error = e.into())
+                .ok()?;
+            let end = if end.is_empty() {
+                end
+            } else {
+                clock::to_utc_in(&end, &zone)
+                    .map_err(|e| t.error = e.into())
+                    .ok()?
+            };
             let seats = if limit.is_empty() {
                 None
             } else if let Ok(n) = limit.parse::<u32>()

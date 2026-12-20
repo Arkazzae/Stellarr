@@ -1,7 +1,7 @@
 mod events;
 use super::*;
 use stellarr_client::chat_ops::agenda::events::Action as Calendar;
-use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, utc_after};
+use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, clock};
 
 #[derive(Clone)]
 pub(super) enum Step {
@@ -46,7 +46,7 @@ fn copy(text: &str, width: u32) -> Vec<Choice> {
         .collect()
 }
 fn stamp(value: &str) -> String {
-    value.get(..16).unwrap_or(value).replace('T', " ")
+    clock::stamp(value)
 }
 pub(super) fn show(t: &mut Tools, view: View, width: u32) {
     let inbox = request("Wróć do powiadomień", Request::Inbox(None));
@@ -141,7 +141,7 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
                 ));
             }
             items.push(request("Odśwież", Request::Schedule));
-            "Na tym kanale · UTC".into()
+            format!("Na tym kanale · {}", clock::name())
         }
         View::Events(rows) => {
             items.push(request(
@@ -155,7 +155,7 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
                 ))
             }
             items.push(request("Odśwież", Request::Events));
-            "Wydarzenia · UTC".into()
+            format!("Wydarzenia · {}", clock::name())
         }
         View::Editor(editor) => return events::editor(t, *editor),
         View::People(page) => return events::people(t, page),
@@ -168,11 +168,12 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
             };
             items.extend(copy(
                 &format!(
-                    "{} UTC\n{}\n{}\n{}\n{state} · {} osób · {} czeka",
+                    "{} {}\n{}\n{}\n{}\n{state} · {} osób · {} czeka",
                     stamp(&e.starts_at),
+                    clock::name(),
                     e.ends_at
                         .as_deref()
-                        .map(|s| format!("Do {} UTC", stamp(s)))
+                        .map(|s| format!("Do {} {}", stamp(s), clock::name()))
                         .unwrap_or_default(),
                     e.place.text.as_deref().unwrap_or("Kanał głosowy"),
                     e.description.as_deref().unwrap_or(""),
@@ -229,7 +230,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             return None;
         }
         Step::Files(index) => {
-            fields.extend([("Opis", t.edit.body.clone()), ("Termin UTC", utc_after(60))]);
+            fields.extend([("Opis", t.edit.body.clone()), ("Termin", clock::after(60))]);
             for path in &t.files {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 admin::bots::info(&mut actions, &name, width);
@@ -245,7 +246,9 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             return Some(Op::Agenda(Request::Upload(
                 files,
                 fields.next()?,
-                fields.next()?,
+                clock::to_utc(&fields.next()?)
+                    .map_err(|e| t.error = e.into())
+                    .ok()?,
             )));
         }
         Step::Message(row) => {
@@ -256,8 +259,8 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             let at = row
                 .as_ref()
                 .map(|m| stamp(&m.send_at))
-                .unwrap_or_else(|| utc_after(60));
-            fields.extend([("Wiadomość", content), ("Termin UTC", at)]);
+                .unwrap_or_else(|| clock::after(60));
+            fields.extend([("Wiadomość", content), ("Termin", at)]);
             actions.push(local(
                 "Zapisz termin",
                 Step::Submit(row.as_ref().map(|m| m.id.clone())),
@@ -307,14 +310,25 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             return Some(Op::Agenda(Request::Save(
                 id,
                 fields.next()?,
-                fields.next()?,
+                clock::to_utc(&fields.next()?)
+                    .map_err(|e| t.error = e.into())
+                    .ok()?,
             )));
         }
     };
     let mut choices = fields
         .iter()
         .enumerate()
-        .map(|(i, (key, _))| ((*key).into(), Pick::Field(i)))
+        .map(|(i, (key, _))| {
+            (
+                if *key == "Termin" {
+                    format!("Termin · {}", clock::name())
+                } else {
+                    (*key).into()
+                },
+                Pick::Field(i),
+            )
+        })
         .collect::<Vec<_>>();
     choices.extend(actions);
     t.show(title, "", choices);
@@ -334,7 +348,7 @@ fn scheduled_editor_submits_and_refreshes() {
     let t = &mut scene.tools;
     assert!(choose(t, Step::Message(None), 420).is_none());
     t.form.fields[0].body = "Lunch".into();
-    let at = t.form.fields[1].body.clone();
+    let at = clock::to_utc(&t.form.fields[1].body).unwrap();
     scene.choose(2);
     assert!(
         matches!(scene.take_action(), Some(Action::Chat(_,Op::Agenda(Request::Save(None,body,time)))) if body=="Lunch" && time==at)

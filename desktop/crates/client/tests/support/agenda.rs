@@ -1,7 +1,7 @@
 use super::*;
 use stellarr_client::chat_ops::{
     Op, ResultView,
-    agenda::{Request::*, View, utc_after},
+    agenda::{Request::*, View, clock, utc_after},
 };
 pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
     scheduled_files(reader, dir).await;
@@ -16,7 +16,8 @@ pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
             matches!(r, ResultView::Agenda(View::Changed(..)))
         })
         .await;
-    let at = utc_after(90);
+    let local = clock::after(90);
+    let at = clock::to_utc(&local).unwrap();
     reader
         .operation(op(Save(None, "Later".into(), at.clone())), |r| {
             matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
@@ -30,7 +31,7 @@ pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
             };
             let m = &msgs[0];
             id.replace(Some(m.id.clone()));
-            m.content.as_deref() == Some("Later")
+            m.content.as_deref() == Some("Later") && clock::stamp(&m.send_at) == local
         })
         .await;
     let id = id.into_inner().unwrap();

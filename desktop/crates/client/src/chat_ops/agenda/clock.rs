@@ -1,0 +1,125 @@
+//! Translate native form values at the UI boundary. Stored commands keep UTC
+//! minutes, so changing the OS timezone cannot shift an in-flight delivery.
+use jiff::{
+    Timestamp,
+    tz::{AmbiguousOffset, TimeZone},
+};
+use std::sync::OnceLock;
+type Result<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "Wpisz datę i godzinę jako RRRR-MM-DD GG:MM.";
+fn system() -> &'static TimeZone {
+    static ZONE: OnceLock<TimeZone> = OnceLock::new();
+    ZONE.get_or_init(|| {
+        TimeZone::try_system()
+            .ok()
+            .filter(|z| z.iana_name().is_some())
+            .unwrap_or(TimeZone::UTC)
+    })
+}
+pub fn name() -> &'static str {
+    system().iana_name().unwrap_or("UTC")
+}
+pub fn after(minutes: i64) -> String {
+    stamp(&super::utc(&super::utc_after(minutes)).expect("future UTC minute"))
+}
+pub fn stamp(value: &str) -> String {
+    display(value, system()).unwrap_or_else(|_| value.into())
+}
+pub fn stamp_in(value: &str, zone: &str) -> String {
+    TimeZone::get(zone)
+        .ok()
+        .and_then(|tz| display(value, &tz).ok())
+        .unwrap_or_else(|| {
+            display(value, &TimeZone::UTC)
+                .map(|t| format!("{t} UTC"))
+                .unwrap_or_else(|_| value.into())
+        })
+}
+fn display(value: &str, zone: &TimeZone) -> Result<String> {
+    let instant = value.parse::<Timestamp>().map_err(|_| INVALID)?;
+    let local = instant.to_zoned(zone.clone());
+    let mut stamp = local.strftime("%Y-%m-%d %H:%M").to_string();
+    if let AmbiguousOffset::Fold { before, .. } =
+        zone.to_ambiguous_timestamp(local.datetime()).offset()
+    {
+        stamp.push_str(if local.offset() == before {
+            " #1"
+        } else {
+            " #2"
+        });
+    }
+    Ok(stamp)
+}
+pub fn to_utc(value: &str) -> Result<String> {
+    resolve(value, system())
+}
+pub fn to_utc_in(value: &str, zone: &str) -> Result<String> {
+    if value.trim().ends_with(" UTC") {
+        return resolve(value, &TimeZone::UTC);
+    }
+    let zone = TimeZone::get(zone.trim())
+        .map_err(|_| "Nieznana strefa IANA. Wpisz np. Europe/Warsaw lub UTC.")?;
+    resolve(value, &zone)
+}
+fn resolve(value: &str, zone: &TimeZone) -> Result<String> {
+    let raw = value.trim();
+    if let Some(utc) = raw.strip_suffix(" UTC") {
+        super::utc(utc)?;
+        return Ok(utc.into());
+    }
+    let (base, which) = if let Some(v) = raw.strip_suffix(" #1") {
+        (v, 1)
+    } else if let Some(v) = raw.strip_suffix(" #2") {
+        (v, 2)
+    } else {
+        (raw, 0)
+    };
+    super::utc(base).map_err(|_| INVALID)?;
+    let dt = format!("{base}:00")
+        .parse::<jiff::civil::DateTime>()
+        .map_err(|_| INVALID)?;
+    let local = zone.to_ambiguous_timestamp(dt);
+    let time = match (local.offset(), which) {
+        (AmbiguousOffset::Gap { .. }, _) => {
+            return Err("Godzina nie istnieje po zmianie czasu. Wybierz inną.");
+        }
+        (AmbiguousOffset::Fold { .. }, 1) => local.earlier(),
+        (AmbiguousOffset::Fold { .. }, 2) => local.later(),
+        (AmbiguousOffset::Fold { .. }, _) => {
+            return Err("Dopisz spację i #1 (wcześniej) lub #2 (później).");
+        }
+        (_, 0) => local.unambiguous(),
+        _ => return Err("Usuń #1 lub #2. Godzina jest jednoznaczna."),
+    }
+    .map_err(|_| INVALID)?;
+    Ok(time.strftime("%Y-%m-%d %H:%M").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn warsaw_gap_fold_and_midnight() {
+        let z = "Europe/Warsaw";
+        assert!(to_utc_in("2026-03-29 02:30", z).is_err());
+        assert!(to_utc_in("2026-10-25 02:30", z).is_err());
+        for (local, utc) in [
+            ("2026-10-25 02:30 #1", "2026-10-25 00:30"),
+            ("2026-10-25 02:30 #2", "2026-10-25 01:30"),
+            ("2026-07-01 00:05", "2026-06-30 22:05"),
+        ] {
+            assert_eq!(to_utc_in(local, z).unwrap(), utc);
+            assert_eq!(stamp_in(&super::super::utc(utc).unwrap(), z), local);
+        }
+        assert!(to_utc_in("2026-10-25 07:30 #1", z).is_err());
+        assert!(to_utc_in("2026-01-01 00:00", "Unknown").is_err());
+        assert_eq!(
+            to_utc_in("2026-01-01 00:00 UTC", "Unknown").unwrap(),
+            "2026-01-01 00:00"
+        );
+        assert_eq!(
+            stamp_in("2026-01-01T00:00:00Z", "Unknown"),
+            "2026-01-01 00:00 UTC"
+        );
+    }
+}

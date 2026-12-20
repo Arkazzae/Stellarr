@@ -164,11 +164,7 @@ impl Panel {
         let mut rows = Vec::new();
         if let Some((_, page)) = &self.conversation {
             for message in &page.messages {
-                let time = message
-                    .created_at
-                    .get(0..16)
-                    .unwrap_or("")
-                    .replace('T', " ");
+                let time = stellarr_client::chat_ops::agenda::clock::stamp(&message.created_at);
                 rows.push((
                     format!("{}  ·  {}", message.author.display_name, time),
                     LILAC,
@@ -2025,7 +2021,7 @@ mod tests {
                     });
                     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
                     if name == "emoji" {
-                        scene.social_result(View::Emoji(vec![":wave:".into()]));
+                        scene.social_result(View::Emoji(vec![]));
                     } else {
                         scene.event(Event::Text("Spotkamy się w sobotę?".into()), 0);
                         scene.social_result(View::Schedule("dm".into(), vec![]));

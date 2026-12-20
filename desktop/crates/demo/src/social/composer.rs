@@ -1,7 +1,7 @@
 use super::emoji::EMOJI;
 use super::*;
 use stellarr_client::{
-    chat_ops::agenda::{Scheduled, utc_after},
+    chat_ops::agenda::{Scheduled, clock},
     social::Plan,
 };
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍎", "⚽", "🚗", "💡", "❤️", "🏳️"];
@@ -74,9 +74,8 @@ impl Composer {
                 .into(),
         );
         self.time = draft(
-            m.and_then(|m| m.send_at.get(..16))
-                .map(|d| d.replace('T', " "))
-                .unwrap_or_else(|| utc_after(60)),
+            m.map(|m| clock::stamp(&m.send_at))
+                .unwrap_or_else(|| clock::after(60)),
         );
         self.time_focus = true;
         self.confirm = None;
@@ -140,7 +139,7 @@ impl Composer {
                 .iter()
                 .enumerate()
                 .map(|(i, m)| {
-                    let at = m.send_at.get(..16).unwrap_or_default().replace('T', " ");
+                    let at = clock::stamp(&m.send_at);
                     (
                         i,
                         format!(
@@ -359,19 +358,28 @@ impl ChatScene {
                 tool.edit(Some(i), "");
                 return;
             }
-            Button::Submit if plain => match tool.mode {
-                Mode::Edit(Some(i)) => plan(Plan::Edit(
-                    tool.rows[i].id.clone(),
-                    tool.text.body.clone(),
-                    tool.time.body.clone(),
-                )),
-                Mode::Edit(None) => plan(Plan::New {
-                    content: tool.text.body.clone(),
-                    at: tool.time.body.clone(),
-                    file: p.file.clone(),
-                }),
-                _ => return,
-            },
+            Button::Submit if plain && matches!(tool.mode, Mode::Edit(_)) => {
+                let at = match clock::to_utc(&tool.time.body) {
+                    Ok(at) => at,
+                    Err(e) => {
+                        p.notice = e;
+                        return;
+                    }
+                };
+                match tool.mode {
+                    Mode::Edit(Some(i)) => plan(Plan::Edit(
+                        tool.rows[i].id.clone(),
+                        tool.text.body.clone(),
+                        at,
+                    )),
+                    Mode::Edit(None) => plan(Plan::New {
+                        content: tool.text.body.clone(),
+                        at,
+                        file: p.file.clone(),
+                    }),
+                    _ => return,
+                }
+            }
             Button::Cancel | Button::Deliver if plain => {
                 let Mode::Edit(Some(i)) = tool.mode else {
                     return;
@@ -401,11 +409,12 @@ impl ChatScene {
         let tool = &p.extra;
         let items = tool.items();
         let title = match tool.mode {
-            Mode::Emoji => "Emoji",
-            Mode::Edit(_) => "Termin wysyłki · UTC",
-            _ => "Zaplanowane · UTC",
+            Mode::Emoji => "Emoji".into(),
+            Mode::Edit(_) => format!("Termin · {}", clock::name()),
+            Mode::List => format!("Kolejka · {}", clock::name()),
+            Mode::Closed => return,
         };
-        label(s, a.x + 78, 18, a.end, title, 16, INK);
+        label(s, a.x + 78, 18, a.end, &title, 14, INK);
         if let Mode::Edit(i) = tool.mode {
             let file = i
                 .map(|i| {
