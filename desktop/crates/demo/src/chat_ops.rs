@@ -415,11 +415,18 @@ impl ChatScene {
             }
             Pick::Security(task) => {
                 let title = self.tools.choices[i].0.clone();
+                use stellarr_client::chat_ops::security::Op as Task;
+                let (confirm, warning) = match &task {
+                    Task::RemoveMethod(_) => ("Potwierdź usunięcie MFA", "Inne sesje wygasną."),
+                    Task::Regenerate => ("Wygeneruj nowe kody", "Stare kody wygasną."),
+                    _ => ("Potwierdź", ""),
+                };
                 self.tools.show(
                     title,
                     "",
-                    vec![security::overview(), run("Potwierdź", Op::Security(task))],
+                    vec![security::overview(), run(confirm, Op::Security(task))],
                 );
+                self.tools.error = warning.into();
                 return;
             }
             Pick::Run(op) => op,
@@ -903,6 +910,27 @@ mod tests {
     use super::*;
     fn scene() -> ChatScene {
         ChatScene::connected(840, 600, "Home".into(), "Me".into(), vec!["channel".into()])
+    }
+    #[test]
+    fn changing_mfa_requires_explicit_confirmation() {
+        use stellarr_client::chat_ops::security::Op as Change;
+        for task in [Change::RemoveMethod("m".into()), Change::Regenerate] {
+            let mut s = scene();
+            s.tools.show(
+                "MFA",
+                "",
+                vec![("Change".into(), Pick::Security(task.clone()))],
+            );
+            s.choose(0);
+            assert!(s.take_action().is_none());
+            assert!(!s.tools.error.is_empty());
+            assert!(matches!(
+                s.tools.choices[s.tools.selected].1,
+                Pick::Run(Op::Security(Change::Overview))
+            ));
+            s.choose(1);
+            assert_eq!(s.take_action(), Some(Action::Chat(0, Op::Security(task))));
+        }
     }
     #[test]
     fn drop_requires_confirmation_and_preserves_retry_id() {

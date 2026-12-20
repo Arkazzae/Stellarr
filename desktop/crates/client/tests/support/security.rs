@@ -71,6 +71,7 @@ async fn exercise(required: bool) {
         )));
         reader
     };
+    let first = std::cell::OnceCell::new();
     reader
         .wait(|event, r| match event {
             Event::Enrollment(Enrollment::Choose { .. }) => {
@@ -89,6 +90,7 @@ async fn exercise(required: bool) {
                 false
             }
             Event::Enrollment(Enrollment::Save(codes)) => {
+                first.set(codes[0].clone()).unwrap();
                 assert_eq!(codes.len(), 10);
                 assert!(!format!("{event:?}").contains(codes[0].reveal()));
                 assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
@@ -103,7 +105,56 @@ async fn exercise(required: bool) {
     reader
         .wait(|event, _| matches!(event, Event::Status("Live")))
         .await;
-    reader.operation(Op::Security(Task::Overview),|r| matches!(r,ResultView::Security(v) if v.account.methods.len()==1 && v.account.remaining_recovery_codes==10)).await;
+    let method = std::cell::OnceCell::new();
+    reader
+        .operation(Op::Security(Task::Overview), |r| {
+            let ResultView::Security(v) = r else {
+                return false;
+            };
+            assert_eq!(v.account.methods.len(), 1);
+            assert_eq!(v.account.methods[0].kind, "totp");
+            method.set(v.account.methods[0].id.clone()).unwrap();
+            v.account.remaining_recovery_codes == 10
+        })
+        .await;
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Regenerate)
+    )));
+    reader
+        .wait(|event, r| match event {
+            Event::Enrollment(Enrollment::Save(codes)) => {
+                assert_eq!(codes.len(), 10);
+                assert!(!codes.contains(first.get().unwrap()));
+                assert!(!format!("{event:?}").contains(codes[0].reveal()));
+                assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
+                true
+            }
+            Event::Chat(_, ResultView::Error(error)) => panic!("{error}"),
+            _ => false,
+        })
+        .await;
+    reader
+        .wait(|event, _| matches!(event, Event::Status("Live")))
+        .await;
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::RemoveMethod(method.into_inner().unwrap()))
+    )));
+    reader
+        .wait(|event, _| match event {
+            Event::Status("Live") => {
+                assert!(!required);
+                true
+            }
+            Event::Chat(_, ResultView::Error(error)) => {
+                assert!(required && error.contains("Polityka"), "{error}");
+                true
+            }
+            _ => false,
+        })
+        .await;
+    reader.operation(Op::Security(Task::Overview),|r|matches!(r,ResultView::Security(v) if v.account.methods.len()==usize::from(required) && v.account.remaining_recovery_codes==if required {10}else{0})).await;
 }
 
 #[tokio::test(flavor = "current_thread")]

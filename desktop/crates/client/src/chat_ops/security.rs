@@ -3,9 +3,19 @@ use super::*;
 pub enum Op {
     Overview,
     Enroll,
+    RemoveMethod(String),
+    Regenerate,
     Revoke(String),
     RevokeOthers,
     Untrust(String),
+}
+impl Op {
+    pub fn changes_mfa(&self) -> bool {
+        matches!(
+            self,
+            Self::Enroll | Self::RemoveMethod(_) | Self::Regenerate
+        )
+    }
 }
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +28,9 @@ pub struct Session {
 }
 #[derive(Deserialize, Debug)]
 pub struct Method {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
     pub name: String,
     pub pending: bool,
 }

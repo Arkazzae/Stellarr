@@ -85,7 +85,11 @@ Use Command on macOS. Repeating mute, deafen or leave never enables the micropho
 
 Choose the gear beside the server name. **Mój profil i preferencje** edits the display name, custom status, bio and pronouns and saves account preferences on the server. These switches can affect other clients. Saving a setting such as email or push notifications does not establish a delivery service.
 
-Choose **Bezpieczeństwo i sesje** to review methods, remaining MFA backup codes, trusted devices and sessions. Check the device, network address and time before confirming a revocation. **Dodaj metodę MFA** can require a fresh sign-in. Finish pending sends, send or clear drafts and leave calls first. Enrollment renews the session and reloads the chat. Use the web app for passkeys, removing methods and regenerating MFA backup codes.
+Choose **Bezpieczeństwo i sesje** to review methods, remaining MFA backup codes, trusted devices and sessions. Check the device, network address and time before confirming a revocation. MFA changes require a recent sign-in and reload the chat. Finish pending transfers and sends, send or clear drafts and leave calls first.
+
+- Choose **Dodaj metodę MFA** to enroll. Use the web app to manage passkeys.
+- Choose **Zastąp kody zapasowe** and confirm to invalidate the previous set immediately. Save both pages of new codes privately before acknowledging.
+- Choose **Usuń MFA** next to a TOTP or email method and confirm only after checking the method name. Removal ends other sessions and revokes trusted devices. Removing the last method invalidates all backup codes. Server policy can require retaining a method.
 
 Choose **Serwery · znajdź lub utwórz** in settings or the channel **+** menu to browse public servers, join by invite code or create a private server. Choose a server from the updated rail to switch.
 

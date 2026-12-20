@@ -251,13 +251,10 @@ impl Session {
                 }
             }
             Action::Chat(i, op) => {
-                if matches!(
-                    op,
-                    stellarr_client::chat_ops::Op::Security(
-                        stellarr_client::chat_ops::security::Op::Enroll
-                    )
-                ) {
-                    // Enrollment rotates the session and rebuilds the scene.
+                if let stellarr_client::chat_ops::Op::Security(task) = &op
+                    && task.changes_mfa()
+                {
+                    // MFA changes rebuild the scene and may rotate the session.
                     // Never reset a pending draft or show secrets during capture.
                     let reason =
                         if chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending) {

@@ -5,13 +5,23 @@ pub(super) fn overview() -> Choice {
 }
 pub(super) fn show(t: &mut Tools, view: View) {
     let mut choices = vec![run("Dodaj metodę MFA", Op::Security(Task::Enroll))];
-    for method in view.account.methods.iter().filter(|m| !m.pending) {
-        choices.push(run(
-            format!("MFA   ·   {}", method.name),
-            Op::Security(Task::Overview),
-        ));
-    }
     let confirm = |label: String, task| (label, Pick::Security(task));
+    if view.account.methods.iter().any(|m| !m.pending) {
+        choices.push(confirm("Zastąp kody zapasowe".into(), Task::Regenerate));
+    }
+    for method in view.account.methods.iter().filter(|m| !m.pending) {
+        choices.push(if matches!(method.kind.as_str(), "totp" | "email") {
+            confirm(
+                format!("Usuń MFA · {}", method.name),
+                Task::RemoveMethod(method.id.clone()),
+            )
+        } else {
+            run(
+                format!("MFA · {}", method.name),
+                Op::Security(Task::Overview),
+            )
+        });
+    }
     if view.sessions.iter().any(|s| !s.current) {
         choices.push(confirm(
             "Wyloguj pozostałe sesje".into(),

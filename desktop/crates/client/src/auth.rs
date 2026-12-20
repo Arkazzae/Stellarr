@@ -211,16 +211,52 @@ pub enum Enroll {
     Cancel,
 }
 
-pub(crate) async fn add_method(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    recovery_codes: Option<Vec<String>>,
+}
+
+async fn save_codes(
+    codes: Vec<String>,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<()> {
+    let codes: Vec<_> = codes.into_iter().map(Secret::new).collect();
+    if codes.is_empty()
+        || codes.len() > 10
+        || codes.iter().any(|c| {
+            let c = c.reveal();
+            c.is_empty() || !c.is_ascii() || c.len() > 32
+        })
+    {
+        return Err(INVALID);
+    }
+    out.emit(Event::Enrollment(Enrollment::Save(codes))).await;
+    while let Some(command) = rx.recv().await {
+        if matches!(command, Command::Enroll(Enroll::Acknowledge)) {
+            return Ok(());
+        }
+    }
+    Err(crate::SESSION)
+}
+
+pub(crate) async fn change_mfa(
+    action: crate::chat_ops::security::Op,
     api: &http::Api,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<Option<HeaderValue>> {
+    use crate::chat_ops::security::Op;
+    let base = format!("{}/api/me/security", api.origin);
+    let url = match &action {
+        Op::Enroll => format!("{base}/mfa/enroll/start"),
+        Op::RemoveMethod(id) if http::valid_id(id) => format!("{base}/mfa/{id}/remove"),
+        Op::Regenerate => format!("{base}/recovery/regenerate"),
+        _ => return Err(INVALID),
+    };
     let response = api
-        .session(
-            api.client
-                .post(format!("{}/api/me/security/mfa/enroll/start", api.origin)),
-        )
+        .session(api.client.post(url))
         .json(&json!({}))
         .send()
         .await
@@ -228,7 +264,21 @@ pub(crate) async fn add_method(
     if response.status().as_u16() == 403 {
         return Err("Zaloguj się ponownie, aby potwierdzić tożsamość.");
     }
+    if response.status().as_u16() == 409 {
+        return Err("Polityka konta nie pozwala na tę zmianę MFA.");
+    }
     http::status(response.status().as_u16())?;
+    if let Op::RemoveMethod(_) = action {
+        return cookie(&response, &api.origin, "session")
+            .map(Some)
+            .ok_or(crate::SESSION);
+    }
+    if action == Op::Regenerate {
+        let answer: Answer = http::decode(response).await?;
+        save_codes(answer.recovery_codes.ok_or(INVALID)?, rx, out).await?;
+        // Regeneration leaves the current session unchanged.
+        return Ok(Some(api.cookie.clone()));
+    }
     let preauth = cookie(&response, &api.origin, "preauth").ok_or(INVALID)?;
     let mut both = HeaderValue::from_str(&format!(
         "{}; {}",
@@ -257,11 +307,6 @@ async fn enroll(
     struct StartedMethod {
         method_id: String,
         secret: String,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Answer {
-        recovery_codes: Option<Vec<String>>,
     }
     let post = |kind: &str, step: &str| {
         client
@@ -330,18 +375,7 @@ async fn enroll(
         let session = cookie(&reply, origin, "session").ok_or(INVALID)?;
         let answer: Answer = http::decode(reply).await?;
         if let Some(codes) = answer.recovery_codes.filter(|v| !v.is_empty()) {
-            if codes.len() > 10 || codes.iter().any(|c| !c.is_ascii() || c.len() > 32) {
-                return Err(INVALID);
-            }
-            out.emit(Event::Enrollment(Enrollment::Save(
-                codes.into_iter().map(Secret::new).collect(),
-            )))
-            .await;
-            while let Some(command) = rx.recv().await {
-                if matches!(command, Command::Enroll(Enroll::Acknowledge)) {
-                    break;
-                }
-            }
+            save_codes(codes, rx, out).await?;
         }
         return Ok(Some(session));
     }

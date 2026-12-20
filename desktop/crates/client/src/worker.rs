@@ -762,10 +762,20 @@ impl Chat<'_> {
                     };
                     self.out.emit(Event::Social(view)).await;
                 }
-                Some(Command::Chat(id, Op::Security(chat_ops::security::Op::Enroll)))
-                    if self.authorized && id == self.channel() =>
+                Some(Command::Chat(id, Op::Security(task)))
+                    if task.changes_mfa() && self.authorized && id == self.channel() =>
                 {
-                    match crate::auth::add_method(&self.api, commands, self.out).await {
+                    if direct.is_some() || transfer.is_some() {
+                        self.out
+                            .emit(Event::Chat(
+                                id,
+                                ResultView::Error("Najpierw zakończ transfer."),
+                            ))
+                            .await;
+                        continue;
+                    }
+                    match crate::auth::change_mfa(task, &self.api, commands, self.out).await {
+                        Err(SESSION) => return Err(SESSION),
                         Ok(Some(cookie)) => {
                             let mut api = (*self.api).clone();
                             api.cookie = cookie;
