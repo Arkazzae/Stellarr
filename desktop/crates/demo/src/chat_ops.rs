@@ -1317,7 +1317,7 @@ impl ChatScene {
         true
     }
     pub(super) fn draw_tools(&self, s: &mut Surface) {
-        if self.draw_pads(s) {
+        if self.draw_import_sheet(s) || self.draw_pads(s) {
             return;
         }
         let t = &self.tools;

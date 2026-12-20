@@ -51,7 +51,7 @@ fn reply(c: &mut ChatScene, result: Result<View, String>) {
     assert!(c.accepts_server_reply(0, &v, 100));
     c.chat_result(0, ResultView::Servers(v));
 }
-fn scene(width: u32, height: u32) -> ChatScene {
+pub(super) fn scene(width: u32, height: u32) -> ChatScene {
     let mut c = ChatScene::connected(
         width,
         height,
@@ -64,7 +64,7 @@ fn scene(width: u32, height: u32) -> ChatScene {
     reply(&mut c, Ok(View::Job(None)));
     c
 }
-fn connect(c: &mut ChatScene, n: usize) {
+pub(super) fn connect(c: &mut ChatScene, n: usize) {
     c.event(Event::Text("dummy.secret".into()), 0);
     assert_eq!(c.tools.edit.body, "•".repeat(12));
     assert!(c.rooms[0].draft.body.is_empty());
@@ -103,22 +103,22 @@ fn permissions_selection_confirmation_and_polling() {
     let mut c = scene(320, 700);
     connect(&mut c, 3);
     pick(&mut c, Section(0));
-    pick(&mut c, Options);
+
     pick(&mut c, History);
     pick(&mut c, Review);
     assert_eq!(c.tools.error, problem("discord-history-restricted"));
-    pick(&mut c, Channels);
+
     pick(&mut c, Toggle(2));
     send(&mut c, Refresh);
     let mut p = preview(1);
     p.message_content = false;
     reply(&mut c, Ok(View::Preview(p)));
     assert_eq!(c.tools.import.as_ref().unwrap().selected.len(), 1);
-    pick(&mut c, Options);
+
     assert!(button(&c, History).is_none());
     pick(&mut c, Structure);
     pick(&mut c, Review);
-    assert_eq!(button(&c, Options), Some(0));
+    assert_eq!(button(&c, Channels), Some(0));
     assert!(c.take_action().is_none());
     send(&mut c, Start);
     reply(&mut c, Err(String::new()));
@@ -173,9 +173,8 @@ fn filter_date_and_threads() {
     connect(&mut c, 3);
     pick(&mut c, Search);
     c.event(Event::Text("POM".into()), 0);
-    pick(&mut c, Filter);
+
     pick(&mut c, All);
-    pick(&mut c, Options);
     pick(&mut c, Since);
     c.event(Event::Text("2024-02-29".into()), 0);
     pick(&mut c, Date);
@@ -201,7 +200,7 @@ fn preview_cost() {
                 if stage == "review" {
                     pick(&mut c, All);
                     pick(&mut c, Toggle(2));
-                    pick(&mut c, Options);
+
                     pick(&mut c, History);
                     pick(&mut c, Review)
                 }

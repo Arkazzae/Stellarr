@@ -1,4 +1,5 @@
 //! The shared tools dialog owns the entire wizard. Only the mask ever reaches Draft.
+mod sheet;
 use super::{
     Action, ChatScene, Choice, Event, Key, Op, Pick, Request, ResultView, Tools, new_message_id,
 };
@@ -26,10 +27,10 @@ pub(in crate::chat_ops) enum Step {
     Section(usize),
     All,
     Search,
-    Filter,
+    Portal,
+    TokenField,
     Rename,
-    Save,
-    Options,
+
     Structure,
     History,
     Since,
@@ -54,8 +55,13 @@ pub(in crate::chat_ops) struct Wizard {
     sources: Option<Catalog>,
     source: String,
     preview: Option<Preview>,
-    name: String,
-    search: String,
+    name: crate::Draft,
+    search: crate::Draft,
+    filter: String,
+    page: Option<Step>,
+    scroll: u32,
+    list_start: usize,
+    channel_count: usize,
     selected: HashSet<String>,
     history: Option<Mode>,
     threads: bool,
@@ -75,16 +81,13 @@ fn back(step: Step) -> Choice {
 }
 fn title() -> &'static str {
     tr!(
-        "Import z Discorda",
+        "Importuj z Discorda",
         "Import from Discord",
         "Aus Discord importieren"
     )
 }
 pub(super) fn menu() -> Choice {
     row(title(), Latest)
-}
-fn label(value: bool) -> &'static str {
-    if value { "[✓]" } else { "[  ]" }
 }
 fn problem(code: &str) -> &'static str {
     match code {
@@ -161,14 +164,14 @@ impl Wizard {
             .iter()
             .flat_map(|p| p.channels.iter())
             .enumerate()
-            .filter(|(_, c)| self.search.is_empty() || c.name.to_lowercase().contains(&self.search))
+            .filter(|(_, c)| self.filter.is_empty() || c.name.to_lowercase().contains(&self.filter))
     }
     fn options(&self) -> Result<Plan, &'static str> {
         let invalid = problem("discord-invalid-selection");
         let p = self.preview.as_ref().ok_or(invalid)?;
         let history = self.history.clone().ok_or(invalid)?;
         let copy = !matches!(history, Mode::Structure);
-        let name = self.name.trim();
+        let name = self.name.body.trim();
         if name.is_empty() || name.chars().count() > 80 || self.selected.is_empty() {
             return Err(invalid);
         }
@@ -201,92 +204,46 @@ impl Wizard {
         })
     }
     fn channel_rows(&self, p: &Preview) -> Vec<Choice> {
-        let mut rows = vec![
-            row(
-                tr!("Dalej · historia", "Next · history", "Weiter · Verlauf"),
-                Options,
-            ),
-            row(
-                format!(
-                    "{} · {}",
-                    tr!("Zmień nazwę", "Rename", "Umbenennen"),
-                    self.name
-                ),
-                Rename,
-            ),
-            row(
-                format!("{} {}", tr!("Szukaj", "Search", "Suchen"), self.search),
-                Search,
-            ),
-            row(
-                tr!(
-                    "Zaznacz / odznacz widoczne",
-                    "Toggle visible channels",
-                    "Sichtbare Kanäle umschalten"
-                ),
-                All,
-            ),
-            row(
-                tr!(
-                    "Odśwież uprawnienia",
-                    "Refresh permissions",
-                    "Berechtigungen aktualisieren"
-                ),
-                Refresh,
-            ),
-            back(Sources),
-        ];
-        if p.restricted_channels > 0 {
-            rows.push(row(
-                format!(
-                    "{} · {}",
-                    tr!("Ukryte", "Restricted", "Eingeschränkt"),
-                    p.restricted_channels
-                ),
-                Info,
-            ))
-        }
+        let mut rows = vec![row("", Rename), row("", Search), row("", All)];
         let mut groups = HashMap::<_, Vec<_>>::new();
+        let sections: HashSet<_> = p.sections.iter().map(|s| s.id.as_str()).collect();
         for (i, c) in self.visible() {
+            let section = c.section_id.as_deref().filter(|id| sections.contains(id));
             groups
-                .entry(c.section_id.as_deref())
+                .entry(section)
                 .or_default()
-                .push((i, c))
+                .push(row(&c.name, Toggle(i)));
         }
-        let append = |rows: &mut Vec<Choice>, channels: Vec<(usize, &Entry)>| {
-            for (i, c) in channels {
-                let kind = if c.kind == Kind::Text { "#" } else { "♪" };
-                let restricted = if c.can_copy_history {
-                    ""
-                } else {
-                    tr!(" · bez historii", " · no history", " · ohne Verlauf")
-                };
-                rows.push(row(
-                    format!(
-                        "{} {kind} {}{restricted}",
-                        label(self.selected.contains(&c.id)),
-                        c.name
-                    ),
-                    Toggle(i),
-                ));
-            }
-        };
         if let Some(channels) = groups.remove(&None) {
-            append(&mut rows, channels)
+            rows.extend(channels)
         }
         for (i, s) in p.sections.iter().enumerate() {
             if let Some(channels) = groups.remove(&Some(s.id.as_str())) {
-                let all = channels.iter().all(|(_, c)| self.selected.contains(&c.id));
-                rows.push(row(format!("{}  {}", label(all), s.name), Section(i)));
-                append(&mut rows, channels);
+                rows.push(row(&s.name, Section(i)));
+                rows.extend(channels)
             }
-        }
-        for channels in groups.into_values() {
-            append(&mut rows, channels)
         }
         rows
     }
+    fn show_channels(&mut self, t: &mut Tools) {
+        let p = self.preview.as_ref().unwrap();
+        let mut rows = self.channel_rows(p);
+        self.channel_count = rows.len() - 3;
+        rows.push(row("", Structure));
+        if p.message_content {
+            rows.extend([row("", History), row("", Since)]);
+            if matches!(self.history, Some(Mode::All | Mode::Since { .. })) {
+                rows.push(row("", Threads))
+            }
+        }
+        rows.extend([row("", Refresh), back(Sources), row("", Review)]);
+        t.show(title(), "", rows);
+    }
     fn screen(&mut self, t: &mut Tools, step: Step) {
+        if self.page != Some(step) {
+            self.scroll = 0
+        }
+        self.page = Some(step);
         self.masked = matches!(step, Connect | Resume);
         let token = tr!(
             "Token bota Discord",
@@ -299,7 +256,7 @@ impl Wizard {
         let since = tr!("Historia od", "History since", "Verlauf ab");
         let threads = tr!("Wątki", "Threads", "Threads");
         let next = tr!("Dalej", "Next", "Weiter");
-        let name = tr!("Nazwa serwera", "Server name", "Servername");
+
         let retry = tr!("Wznów import", "Resume import", "Import fortsetzen");
         let repair = tr!(
             "Przywróć pliki",
@@ -311,6 +268,7 @@ impl Wizard {
             Latest => t.show(title(), "", vec![menu()]),
             Connect => {
                 *self = Self {
+                    page: Some(Connect),
                     threads: true,
                     masked: true,
                     ..Default::default()
@@ -319,38 +277,29 @@ impl Wizard {
                     title(),
                     token,
                     vec![
-                        row(
-                            tr!("Pobierz serwery", "Load servers", "Server laden"),
-                            Fetch,
-                        ),
-                        row(
-                            tr!(
-                                "Token otrzyma serwer Stellarr",
-                                "Token goes to Stellarr server",
-                                "Token geht an Stellarr-Server"
-                            ),
-                            Info,
-                        ),
-                        row(
-                            tr!(
-                                "Użyj tylko tokenu bota",
-                                "Use a bot token only",
-                                "Nur Bot-Token verwenden"
-                            ),
-                            Info,
-                        ),
-                        row(
-                            tr!(
-                                "Historia wymaga Message Content",
-                                "History needs Message Content",
-                                "Verlauf braucht Message Content"
-                            ),
-                            Info,
-                        ),
+                        row("", TokenField),
+                        row("", Portal),
                         super::menu(),
+                        row("", Fetch),
                     ],
                 )
             }
+            Portal => t.show(
+                "Discord Developer Portal",
+                "",
+                vec![
+                    back(Connect),
+                    (
+                        tr!(
+                            "Otwórz discord.com",
+                            "Open discord.com",
+                            "discord.com öffnen"
+                        )
+                        .into(),
+                        Pick::OpenWeb("https://discord.com/developers/applications".into()),
+                    ),
+                ],
+            ),
             Sources => {
                 let s = self.sources.as_ref().unwrap();
                 let mut rows: Vec<_> = s
@@ -393,81 +342,10 @@ impl Wizard {
                     ),
                 ],
             ),
-            Channels => {
-                let p = self.preview.as_ref().unwrap();
-                t.show(
-                    format!(
-                        "{} · {} / {}",
-                        tr!("Kanały", "Channels", "Kanäle"),
-                        self.selected.len(),
-                        p.channels.len()
-                    ),
-                    "",
-                    self.channel_rows(p),
-                )
-            }
-            Rename | Search | Since => {
-                let (hint, value, apply, previous) = match step {
-                    Rename => (name, &self.name, Save, Channels),
-                    Search => (
-                        tr!("Nazwa kanału", "Channel name", "Kanalname"),
-                        &self.search,
-                        Filter,
-                        Channels,
-                    ),
-                    _ => ("YYYY-MM-DD", &self.date, Date, Options),
-                };
-                t.show(
-                    if step == Since { since } else { hint },
-                    hint,
-                    vec![row(next, apply), back(previous)],
-                );
-                t.edit.insert(value);
-            }
-            Options => {
-                let mut rows = vec![row(
-                    format!(
-                        "{} {structure}",
-                        label(matches!(self.history, Some(Mode::Structure)))
-                    ),
-                    Structure,
-                )];
-                if self.preview.as_ref().unwrap().message_content {
-                    rows.extend([
-                        row(
-                            format!(
-                                "{} {history}",
-                                label(matches!(self.history, Some(Mode::All)))
-                            ),
-                            History,
-                        ),
-                        row(
-                            format!(
-                                "{} {since} {}",
-                                label(matches!(self.history, Some(Mode::Since { .. }))),
-                                self.date
-                            ),
-                            Since,
-                        ),
-                    ]);
-                    if matches!(self.history, Some(Mode::All | Mode::Since { .. })) {
-                        rows.push(row(format!("{} {threads}", label(self.threads)), Threads))
-                    }
-                } else {
-                    rows.push(row(problem("discord-message-content"), Info))
-                }
-                rows.extend([
-                    row(
-                        tr!("Sprawdź import", "Review import", "Import prüfen"),
-                        Review,
-                    ),
-                    back(Channels),
-                ]);
-                t.show(
-                    tr!("Zakres importu", "Import scope", "Importumfang"),
-                    "",
-                    rows,
-                )
+            Channels => self.show_channels(t),
+            Since => {
+                t.show(since, "YYYY-MM-DD", vec![row(next, Date), back(Channels)]);
+                t.edit.insert(&self.date)
             }
             Review => {
                 let plan = self.options().unwrap();
@@ -477,12 +355,12 @@ impl Wizard {
                     Mode::Since { .. } => format!("{since} {}", self.date),
                 };
                 let mut rows = vec![
-                    back(Options),
+                    back(Channels),
                     row(
                         format!("Discord · {}", self.preview.as_ref().unwrap().name),
                         Info,
                     ),
-                    row(format!("Stellarr · {}", self.name), Info),
+                    row(format!("Stellarr · {}", self.name.body), Info),
                     row(format!("{} · {}", self.selected.len(), mode), Info),
                 ];
                 if plan.include_threads {
@@ -689,24 +567,12 @@ impl ChatScene {
                 screen = Some(Channels);
                 keep = true;
             }
-            Save => {
-                let v = t.edit.body.trim();
-                if v.is_empty() || v.chars().count() > 80 {
-                    error = problem("discord-invalid-selection")
-                } else {
-                    w.name = v.into();
-                    screen = Some(Channels)
-                }
-            }
-            Filter => {
-                w.search = t.edit.body.trim().to_lowercase();
-                screen = Some(Channels)
-            }
+            Rename | Search | TokenField => {}
             Date => {
                 if let Some(mode) = cutoff(t.edit.body.trim()) {
                     w.date = t.edit.body.trim().into();
                     w.history = Some(mode);
-                    screen = Some(Options)
+                    screen = Some(Channels)
                 } else {
                     error = tr!("Sprawdź datę", "Check the date", "Datum prüfen")
                 }
@@ -717,7 +583,7 @@ impl ChatScene {
                     History => w.history = Some(Mode::All),
                     _ => w.threads = !w.threads,
                 }
-                screen = Some(Options);
+                screen = Some(Channels);
                 keep = true
             }
             Review | Start => match w.options() {
@@ -757,6 +623,12 @@ impl ChatScene {
         op
     }
     pub(in crate::chat_ops) fn import_event(&mut self, e: &Event) -> bool {
+        if self.sheet_event(e) {
+            return true;
+        }
+        self.masked_event(e)
+    }
+    fn masked_event(&mut self, e: &Event) -> bool {
         let t = &mut self.tools;
         let Some(w) = &mut t.import else { return false };
         if matches!(e, Event::Key(Key::Escape)) {
@@ -845,9 +717,12 @@ pub(super) fn receive(t: &mut Tools, reply: Reply) {
             } else {
                 w.selected.clear();
                 w.history = None;
-                w.search.clear();
+                w.search = Default::default();
+                w.filter.clear();
+                w.list_start = 0;
                 w.date.clear();
-                w.name = p.name.chars().take(80).collect();
+                w.name = Default::default();
+                w.name.insert(&p.name.chars().take(80).collect::<String>());
                 w.threads = true;
             }
             w.preview = Some(p);
