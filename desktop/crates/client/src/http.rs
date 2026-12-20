@@ -62,7 +62,7 @@ pub(crate) fn origin(input: &str) -> ResultWire<String> {
     Ok(url.origin().ascii_serialization())
 }
 
-fn status(code: u16) -> ResultWire<()> {
+pub(crate) fn status(code: u16) -> ResultWire<()> {
     match code {
         200..=299 => Ok(()),
         401 => Err(SESSION),
@@ -80,8 +80,11 @@ async fn checked(request: RequestBuilder) -> ResultWire<reqwest::Response> {
     Ok(response)
 }
 
-async fn read<T: DeserializeOwned>(request: RequestBuilder) -> ResultWire<T> {
-    let mut response = checked(request).await?;
+pub(crate) async fn read<T: DeserializeOwned>(request: RequestBuilder) -> ResultWire<T> {
+    decode(checked(request).await?).await
+}
+
+pub(crate) async fn decode<T: DeserializeOwned>(mut response: reqwest::Response) -> ResultWire<T> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
         if bytes.len() + chunk.len() > MAX_BODY {
@@ -93,7 +96,12 @@ async fn read<T: DeserializeOwned>(request: RequestBuilder) -> ResultWire<T> {
 }
 
 impl Api {
-    pub async fn login(creds: Credentials) -> ResultWire<Self> {
+    pub(super) async fn login(
+        creds: Credentials,
+        browser: bool,
+        rx: &mut tokio::sync::mpsc::Receiver<crate::Command>,
+        out: &crate::Output,
+    ) -> ResultWire<Self> {
         let origin = origin(&creds.origin)?;
         let mut headers = header::HeaderMap::new();
         headers.insert(header::ORIGIN, origin.parse().map_err(|_| BAD_ORIGIN)?);
@@ -105,30 +113,24 @@ impl Api {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| NETWORK)?;
-        let request = client.post(format!("{origin}/api/auth/login")).json(
-            &json!({"username":creds.username,"password":creds.password,"keepSignedIn":false}),
-        );
-        drop(creds.password);
-        let response = checked(request).await.map_err(|err| match err {
-            SESSION | ACCESS => "Nie udało się zalogować. Sprawdź konto i hasło.",
-            _ => err,
-        })?;
-        let mut cookie: header::HeaderValue = response
-            .headers()
-            .get_all(header::SET_COOKIE)
-            .iter()
-            .filter_map(|line| line.to_str().ok()?.split(';').next())
-            .find(|pair| {
-                pair.split_once('=').is_some_and(|(key, value)| {
-                    !value.is_empty()
-                        && (key == "stellarr-dev-session"
-                            || key == "__Host-stellarr-session" && origin.starts_with("https://"))
-                })
-            })
-            .ok_or("Brak sesji. Logowanie dwuetapowe nie jest obsługiwane.")?
-            .parse()
-            .map_err(|_| INVALID)?;
-        cookie.set_sensitive(true);
+        let response = if browser {
+            crate::auth::browser(&client, &origin, out).await?
+        } else {
+            let request = client.post(format!("{origin}/api/auth/login")).json(
+                &json!({"username":creds.username,"password":creds.password,"keepSignedIn":false}),
+            );
+            drop(creds.password);
+            let response = checked(request).await.map_err(|err| match err {
+                SESSION | ACCESS => "Nie udało się zalogować. Sprawdź konto i hasło.",
+                _ => err,
+            })?;
+            if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
+                crate::auth::challenge(&client, &origin, preauth, response, rx, out).await?
+            } else {
+                response
+            }
+        };
+        let cookie = crate::auth::cookie(&response, &origin, "session").ok_or(INVALID)?;
         Ok(Self {
             origin,
             client,

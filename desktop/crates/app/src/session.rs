@@ -108,7 +108,50 @@ impl Session {
             return false;
         }
         if let Some(login) = &mut self.login {
-            match login.event(event) {
+            let action = login.event(event);
+
+            match action {
+                Some(LoginAction::Cancel) => self.client = None,
+                Some(LoginAction::Verify(index, code)) => {
+                    if !self
+                        .client
+                        .as_ref()
+                        .is_some_and(|c| c.command(Command::Verify(index, code)))
+                    {
+                        login.challenge_message(BUSY);
+                    }
+                }
+                Some(LoginAction::SendEmail(index)) => {
+                    if !self
+                        .client
+                        .as_ref()
+                        .is_some_and(|c| c.command(Command::SendEmail(index)))
+                    {
+                        login.challenge_message(BUSY);
+                    }
+                }
+                Some(LoginAction::Browser(origin)) => {
+                    let wake = self.wake.clone();
+                    match Client::start_browser(
+                        Credentials {
+                            origin,
+                            username: String::new(),
+                            password: String::new(),
+                            server_id: env::var("STELLARR_SERVER_ID")
+                                .ok()
+                                .filter(|s| !s.is_empty()),
+                            cache_dir: env::var_os("STELLARR_CACHE_DIR")
+                                .filter(|s| !s.is_empty())
+                                .map(Into::into),
+                        },
+                        move || {
+                            let _ = wake.send_event(());
+                        },
+                    ) {
+                        Ok(client) => self.client = Some(client),
+                        Err(error) => login.error(error),
+                    }
+                }
                 Some(LoginAction::Connect {
                     origin,
                     username,
@@ -316,6 +359,21 @@ impl Session {
         };
         match update {
             Update::Ended(msg) => self.end(msg),
+            Update::Browser(url) => {
+                if open::that_detached(url).is_err() {
+                    self.end("Nie udało się otworzyć przeglądarki.")
+                }
+            }
+            Update::Challenge(methods) => {
+                if let Some(login) = &mut self.login {
+                    login.challenge(methods)
+                }
+            }
+            Update::ChallengeMessage(message) => {
+                if let Some(login) = &mut self.login {
+                    login.challenge_message(message)
+                }
+            }
             _ if self.signing_out => {}
             Update::Bootstrap {
                 server,

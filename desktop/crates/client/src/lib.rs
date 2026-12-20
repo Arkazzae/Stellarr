@@ -1,5 +1,6 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
+mod auth;
 mod http;
 mod socket;
 mod worker;
@@ -33,7 +34,7 @@ pub struct Member {
 }
 
 pub fn account_url(input: &str, path: &str) -> ResultWire<String> {
-    if !matches!(path, "/login" | "/forgot-password") {
+    if !matches!(path, "/register" | "/login" | "/forgot-password") {
         return Err(INVALID);
     }
     Ok(format!("{}{path}", http::origin(input)?))
@@ -49,6 +50,8 @@ pub enum Compose {
 }
 
 pub enum Command {
+    Verify(usize, String),
+    SendEmail(usize),
     Server(String),
     Read(String),
     Delete(String, String),
@@ -71,6 +74,9 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Browser(String),
+    Challenge(Vec<(String, bool)>),
+    ChallengeMessage(&'static str),
     Bootstrap {
         server: Channel,
         me: String,
@@ -125,6 +131,21 @@ impl Client {
         credentials: Credentials,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
+        Self::connect(credentials, false, wake)
+    }
+
+    pub fn start_browser(
+        credentials: Credentials,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, &'static str> {
+        Self::connect(credentials, true, wake)
+    }
+
+    fn connect(
+        credentials: Credentials,
+        browser: bool,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, &'static str> {
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         std::thread::Builder::new()
@@ -147,7 +168,7 @@ impl Client {
                 runtime.block_on(async {
                     tokio::select! {
                         _ = out.events.closed() => {},
-                        result = worker::run(credentials, rx, &out) => if let Err(error) = result {
+                        result = worker::run(credentials, browser, rx, &out) => if let Err(error) = result {
                             out.emit(Event::Ended(error)).await;
                         }
                     }

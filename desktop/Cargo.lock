@@ -2416,8 +2416,10 @@ dependencies = [
 name = "stellarr-client"
 version = "0.2.0"
 dependencies = [
+ "data-encoding",
  "futures-util",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "stellarr-cache",

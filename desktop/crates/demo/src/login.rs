@@ -3,6 +3,10 @@ use stellarr_ui::icons;
 
 pub enum LoginAction {
     Demo,
+    Browser(String),
+    Cancel,
+    Verify(usize, String),
+    SendEmail(usize),
     Open {
         origin: String,
         path: &'static str,
@@ -18,11 +22,12 @@ const TOGGLE: usize = 3;
 const FORGOT: usize = 4;
 const SUBMIT: usize = 5;
 const BROWSER: usize = 6;
-const DEMO: usize = 7;
+const REGISTER: usize = 7;
+const DEMO: usize = 8;
 const LINK: Color = rgb(198, 194, 240);
 
 struct Form {
-    controls: Layout<usize, 8>,
+    controls: Layout<usize, 9>,
     heading: Option<i32>,
     sticker: bool,
     scene: Option<Rect>,
@@ -83,6 +88,10 @@ impl Form {
             (FORGOT, Rect::new(right - 122, pwd.y - label, 122, 18)),
             (SUBMIT, primary),
             (BROWSER, button),
+            (
+                REGISTER,
+                Rect::new(right - 115, field(1).y - label, 115, 18),
+            ),
             (DEMO, Rect::new(right - 76, button.y, 76, button.height)),
         ]);
         Self {
@@ -111,6 +120,9 @@ pub struct Login {
     form: Form,
     focus: Focus<usize>,
     busy: bool,
+    browser: bool,
+    methods: Vec<(String, bool)>,
+    method: usize,
     message: String,
     shown: bool,
     pointer: i32,
@@ -119,10 +131,8 @@ impl Login {
     pub fn new(w: u32, h: u32, origin: String) -> Self {
         let mut fields: [Draft; 3] = Default::default();
         let focused = Some(usize::from(!origin.is_empty()));
-        fields[0] = Draft {
-            caret: origin.len(),
-            body: origin,
-        };
+        fields[0].caret = origin.len();
+        fields[0].body = origin;
         Self {
             fields,
             form: Form::new(w, h),
@@ -131,6 +141,9 @@ impl Login {
                 ..Default::default()
             },
             busy: false,
+            browser: false,
+            methods: vec![],
+            method: 0,
             message: String::new(),
             shown: false,
             pointer: 0,
@@ -141,7 +154,25 @@ impl Login {
         self.focus.pressed = None;
         self.focus.hovered = None;
     }
+    pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
+        self.methods = methods;
+        self.method = 0;
+        self.challenge_message("");
+    }
+    pub fn challenge_message(&mut self, message: &str) {
+        self.busy = false;
+        self.message = message.to_owned();
+        self.focus = Focus {
+            focused: Some(2),
+            ..Default::default()
+        };
+    }
     pub fn error(&mut self, msg: &str) {
+        self.browser = false;
+        self.methods.clear();
+        self.fields[2] = Draft::default();
+        self.shown = false;
+        self.focus = Focus::default();
         self.busy = false;
         self.message = msg.into();
         self.focus.focused = Some(
@@ -151,9 +182,23 @@ impl Login {
                 .unwrap_or(2),
         );
     }
+    fn enabled(&self, i: usize) -> bool {
+        if self.busy {
+            return i == BROWSER;
+        }
+        if self.methods.is_empty() {
+            return true;
+        }
+        match i {
+            0 => self.methods.len() > 1,
+            1 => self.methods[self.method].1,
+            2 | TOGGLE | SUBMIT | BROWSER => true,
+            _ => false,
+        }
+    }
     pub fn cursor(&self) -> Cursor {
         match self.focus.hovered {
-            Some(0..=2) => Cursor::Text,
+            Some(i @ 0..=2) if i == 2 || self.methods.is_empty() => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
@@ -175,7 +220,7 @@ impl Login {
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         let i = self.focus.focused?;
-        if self.busy || i >= 2 {
+        if self.busy || !self.methods.is_empty() || i >= 2 {
             return None;
         }
         Some((self.display(i).2, self.form.inner(i).y + 22))
@@ -199,29 +244,35 @@ impl Login {
             self.shown = false;
             return None;
         }
-        if self.busy {
-            return None;
+        if (self.busy || !self.methods.is_empty()) && matches!(event, Event::Key(Key::Escape)) {
+            self.error("");
+            return Some(LoginAction::Cancel);
         }
         match event {
             Event::Move(x, y) => {
                 self.pointer = x;
-                self.focus.hovered = self.form.controls.hit(x, y);
+                self.focus.hovered = self.form.controls.hit(x, y).filter(|&i| self.enabled(i));
             }
             Event::Leave => self.focus.hovered = None,
             Event::Down => {
                 self.focus.press();
-                if let Some(i @ 0..=2) = self.focus.focused {
+                if let Some(i @ 0..=2) = self.focus.focused
+                    && (self.methods.is_empty() || i == 2)
+                {
                     self.place_caret(i);
                 }
             }
             Event::Up => {
-                if self.focus.release()? >= TOGGLE {
+                if self.focus.release()? >= TOGGLE || !self.methods.is_empty() {
                     return self.activate();
                 }
             }
-            Event::Tab { reverse } => {
-                self.focus.focused = self.form.controls.next(self.focus.focused, reverse)
-            }
+            Event::Tab { reverse } => loop {
+                self.focus.focused = self.form.controls.next(self.focus.focused, reverse);
+                if self.focus.focused.is_none_or(|i| self.enabled(i)) {
+                    break;
+                }
+            },
             Event::Key(Key::Enter) => return self.activate(),
             Event::Key(Key::Escape) => {
                 self.fields[2] = Draft::default();
@@ -230,13 +281,19 @@ impl Login {
                 self.message.clear();
             }
             Event::Key(key) => {
+                if self.busy || (!self.methods.is_empty() && self.focus.focused != Some(2)) {
+                    return None;
+                }
                 self.fields.get_mut(self.focus.focused?)?.edit(key);
                 self.message.clear();
             }
             Event::Text(mut value) => {
                 let i = self.focus.focused?;
-                if i >= TOGGLE && value == " " {
+                if (i >= TOGGLE || (!self.methods.is_empty() && i != 2)) && value == " " {
                     return self.activate();
+                }
+                if self.busy || (!self.methods.is_empty() && i != 2) {
+                    return None;
                 }
                 let field = self.fields.get_mut(i)?;
                 value.retain(|c| !c.is_control());
@@ -254,6 +311,34 @@ impl Login {
     }
     fn activate(&mut self) -> Option<LoginAction> {
         let focused = self.focus.focused?;
+        if !self.enabled(focused) {
+            return None;
+        }
+        if focused == BROWSER && (self.busy || !self.methods.is_empty()) {
+            self.error("");
+            return Some(LoginAction::Cancel);
+        }
+        if !self.methods.is_empty() && focused != TOGGLE {
+            self.shown = false;
+            self.message.clear();
+            let code = std::mem::take(&mut self.fields[2]).body;
+            if focused == 0 {
+                self.method = (self.method + 1) % self.methods.len();
+                return None;
+            }
+            if focused != 1 && code.trim().is_empty() {
+                self.focus.focused = Some(2);
+                self.message = "Wpisz kod.".into();
+                return None;
+            }
+            self.busy = true;
+            self.focus = Focus::default();
+            return Some(if focused == 1 {
+                LoginAction::SendEmail(self.method)
+            } else {
+                LoginAction::Verify(self.method, code.trim().into())
+            });
+        }
         match focused {
             DEMO => return Some(LoginAction::Demo),
             TOGGLE => {
@@ -269,13 +354,22 @@ impl Login {
             self.focus.focused = Some(0);
             return None;
         }
-        if matches!(focused, FORGOT | BROWSER) {
+        if focused == BROWSER {
+            self.busy = true;
+            self.browser = true;
+            self.shown = false;
+            self.fields[2] = Draft::default();
+            self.focus = Focus::default();
+            self.message.clear();
+            return Some(LoginAction::Browser(origin));
+        }
+        if matches!(focused, FORGOT | REGISTER) {
             return Some(LoginAction::Open {
                 origin,
                 path: if focused == FORGOT {
                     "/forgot-password"
                 } else {
-                    "/login"
+                    "/register"
                 },
             });
         }
@@ -288,6 +382,7 @@ impl Login {
         self.busy = true;
         self.shown = false;
         self.message.clear();
+        self.focus = Focus::default();
         Some(LoginAction::Connect {
             origin,
             username,
@@ -313,7 +408,11 @@ impl Login {
                     s,
                     x,
                     y,
-                    "Zaloguj się",
+                    if self.methods.is_empty() {
+                        "Zaloguj się"
+                    } else {
+                        "Weryfikacja"
+                    },
                     if s.width() <= 420 { 25 } else { 28 },
                     INK,
                 );
@@ -321,9 +420,52 @@ impl Login {
             }
         }
         for &(i, r) in &self.form.controls.0 {
-            let focus = self.focus.focused == Some(i) && !self.busy;
-            let hover = self.focus.hovered == Some(i) && !self.busy;
+            let mfa = !self.methods.is_empty();
+            if (mfa || self.busy) && matches!(i, FORGOT | REGISTER | DEMO) {
+                continue;
+            }
+            let r = if i == BROWSER && (mfa || self.busy) {
+                Rect {
+                    width: first.width,
+                    ..r
+                }
+            } else {
+                r
+            };
+            let focus = self.focus.focused == Some(i) && self.enabled(i);
+            let hover = self.focus.hovered == Some(i) && self.enabled(i);
             let active = hover && self.focus.pressed == Some(i);
+            if mfa && i < 2 {
+                let (method, email) = &self.methods[self.method];
+                let label = if i == 0 {
+                    if self.methods.len() > 1 {
+                        "Zmień metodę"
+                    } else {
+                        "Metoda"
+                    }
+                } else if *email {
+                    "Wyślij kod e-mailem"
+                } else {
+                    continue;
+                };
+                s.rounded(r, 10, FIELD);
+                s.border(r, 10, 1, if focus || hover { LINK } else { LINE });
+                let inner = self.form.inner(i);
+                if i == 0 {
+                    draw(s, r.x, r.y - 19, label, 13, BODY);
+                }
+                s.with_clip(inner, |s| {
+                    draw(
+                        s,
+                        inner.x,
+                        inner.y + 1,
+                        if i == 0 { method } else { label },
+                        15,
+                        LINK,
+                    )
+                });
+                continue;
+            }
             if i <= 2 {
                 let invalid = focus && !self.message.is_empty();
                 let label_y = r.y
@@ -336,7 +478,11 @@ impl Login {
                     s,
                     r.x,
                     label_y,
-                    ["Adres instancji", "Login lub e-mail", "Hasło"][i],
+                    if mfa {
+                        "Kod weryfikacyjny"
+                    } else {
+                        ["Adres instancji", "Login lub e-mail", "Hasło"][i]
+                    },
                     13,
                     BODY,
                 );
@@ -384,6 +530,10 @@ impl Login {
                     }
                 }
                 FORGOT => "Nie pamiętam hasła",
+                REGISTER => "Załóż konto",
+                BROWSER if self.busy || mfa => "Anuluj",
+                SUBMIT if self.browser => "Potwierdź w przeglądarce…",
+                SUBMIT if mfa && !self.busy => "Potwierdź kod",
                 SUBMIT => {
                     if self.busy {
                         "Logowanie…"
@@ -392,16 +542,16 @@ impl Login {
                     }
                 }
                 DEMO => "Demo",
-                _ => "Otwórz w przeglądarce",
+                _ => "SSO w przeglądarce",
             };
             let size = match i {
-                TOGGLE | FORGOT => 13,
+                TOGGLE | FORGOT | REGISTER => 13,
                 SUBMIT => 16,
                 _ => 14,
             };
-            let color = if self.busy {
+            let color = if self.busy && i != BROWSER {
                 DIM
-            } else if i == FORGOT && !hover {
+            } else if matches!(i, FORGOT | REGISTER) && !hover {
                 LINK
             } else if i == TOGGLE && !hover {
                 BODY
@@ -409,7 +559,7 @@ impl Login {
                 INK
             };
             let mut y = r.y;
-            if i >= SUBMIT {
+            if i >= SUBMIT && i != REGISTER {
                 let primary = i == SUBMIT;
                 let edge = if primary {
                     rgb(74, 65, 161)
@@ -433,11 +583,20 @@ impl Login {
                 }
             }
             if focus {
-                s.border(Rect { y, ..r }, if i == FORGOT { 4 } else { 10 }, 1, LINK);
+                s.border(
+                    Rect { y, ..r },
+                    if matches!(i, FORGOT | REGISTER) {
+                        4
+                    } else {
+                        10
+                    },
+                    1,
+                    LINK,
+                );
             }
             let tw = width(label, size) as i32;
             let left = r.x
-                + if i == FORGOT {
+                + if matches!(i, FORGOT | REGISTER) {
                     r.width as i32 - tw
                 } else {
                     (r.width as i32 - tw) / 2
@@ -503,9 +662,44 @@ mod tests {
             );
             assert!(matches!(
                 click(&mut login, BROWSER),
-                Some(LoginAction::Open { path: "/login", .. })
+                Some(LoginAction::Browser(_))
+            ));
+            assert!(matches!(
+                click(&mut login, BROWSER),
+                Some(LoginAction::Cancel)
             ));
         }
+    }
+    #[test]
+    fn challenge_routes_email_and_recovery_and_clears_code() {
+        let mut login = Login::new(320, 300, "https://example.test".into());
+        assert!(matches!(
+            click(&mut login, REGISTER),
+            Some(LoginAction::Open {
+                path: "/register",
+                ..
+            })
+        ));
+        login.challenge(vec![("Email".into(), true), ("Recovery".into(), false)]);
+        assert!(matches!(
+            click(&mut login, 1),
+            Some(LoginAction::SendEmail(0))
+        ));
+        login.challenge_message("Sent");
+        login.event(Event::Text("123456".into()));
+        click(&mut login, 0);
+        assert!(login.fields[2].body.is_empty());
+        click(&mut login, 2);
+        login.event(Event::Text("abcd-1234".into()));
+        assert!(
+            matches!(login.event(Event::Key(Key::Enter)),Some(LoginAction::Verify(1,code)) if code=="abcd-1234")
+        );
+        assert!(login.fields[2].body.is_empty());
+        assert!(matches!(
+            login.event(Event::Key(Key::Escape)),
+            Some(LoginAction::Cancel)
+        ));
+        assert!(login.methods.is_empty());
     }
     #[test]
     fn keyboard_demo_and_password_visibility() {

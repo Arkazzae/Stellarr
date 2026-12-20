@@ -32,6 +32,9 @@ impl Drop for Server {
 }
 
 fn server() -> (Server, String) {
+    server_with(&[])
+}
+fn server_with(settings: &[(&str, &str)]) -> (Server, String) {
     let bin = std::env::var_os("STELLARR_API_BIN")
         .expect("set STELLARR_API_BIN to the local API executable");
     let dir = std::env::temp_dir().join(format!("stellarr-api-test-{}", new_message_id()));
@@ -50,6 +53,7 @@ fn server() -> (Server, String) {
     let child = server.child.insert(
         std::process::Command::new(bin)
             .env_clear()
+            .envs(settings.iter().copied())
             .env("STELLARR_ENVIRONMENT", "Testing")
             .env("STELLARR_API_LISTEN", "127.0.0.1:0")
             .env("STELLARR_DATA_ROOT", &server.dir)
@@ -462,4 +466,228 @@ async fn real_api() {
         "Loopback POST to observed desktop snapshot (ms), 3 warmups, 40 samples: p50={:.3} p95={:.3} max={:.3}",
         samples[19], samples[37], samples[39]
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn browser_approval() {
+    // Use a signed-in browser for the real approval form. No provider traffic.
+    let (server, code) = server_with(&[
+        ("Oidc__Enabled", "true"),
+        ("Oidc__Authority", "https://identity.test"),
+        ("Oidc__ClientId", "desktop-tests"),
+        ("Oidc__ClientSecret", "test-only"),
+    ]);
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let registration=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = registration
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let browser = http(origin, Some(cookie));
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start_browser(
+        Credentials {
+            origin: origin.clone(),
+            username: String::new(),
+            password: String::new(),
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let mut approved = false;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            wake.notified().await;
+            while let Some(event) = client.try_recv() {
+                match event {
+                    Event::Browser(url) => {
+                        let url = reqwest::Url::parse(&url).unwrap();
+                        assert_eq!(url.origin().ascii_serialization(), *origin);
+                        assert_eq!(url.path(), "/api/auth/oidc/login");
+                        let mut query = url.query_pairs();
+                        let (key, path) = query.next().unwrap();
+                        assert_eq!(key, "returnUrl");
+                        assert!(query.next().is_none());
+                        assert!(path.starts_with("/api/auth/desktop/browser/verify/"));
+                        let page = format!("{origin}{path}");
+                        let html = browser
+                            .get(&page)
+                            .send()
+                            .await
+                            .unwrap()
+                            .error_for_status()
+                            .unwrap()
+                            .text()
+                            .await
+                            .unwrap();
+                        let token = html
+                            .split_once("name=\"token\" value=\"")
+                            .expect("approval form")
+                            .1
+                            .split('"')
+                            .next()
+                            .unwrap();
+                        tokio::time::sleep(Duration::from_millis(2200)).await;
+                        browser
+                            .post(page)
+                            .form(&[("token", token)])
+                            .send()
+                            .await
+                            .unwrap()
+                            .error_for_status()
+                            .unwrap();
+                        approved = true;
+                    }
+                    Event::Bootstrap { me, .. } => {
+                        assert!(approved);
+                        assert_eq!(me, "Owner");
+                        return;
+                    }
+                    Event::Ended(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .expect("desktop exchange timed out");
+}
+
+// RFC 6238, only for this test's disposable enrollment.
+fn authenticator(secret: &str, offset: u64) -> String {
+    use ring::hmac;
+    use std::time::SystemTime;
+    let key = data_encoding::BASE32_NOPAD
+        .decode(secret.as_bytes())
+        .unwrap();
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
+    let step = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30
+        + offset;
+    let mac = hmac::sign(&key, &step.to_be_bytes());
+    let bytes = mac.as_ref();
+    let index = usize::from(bytes[19] & 15);
+    let value = u32::from_be_bytes(bytes[index..index + 4].try_into().unwrap()) & 0x7fff_ffff;
+    format!("{:06}", value % 1_000_000)
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn password_challenges() {
+    fn extract(response: &reqwest::Response, name: &str) -> String {
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|line| line.to_str().ok()?.split(';').next())
+            .find(|pair| pair.starts_with(name))
+            .expect("challenge cookie")
+            .to_string()
+    }
+    let (server, code) = server();
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let registration=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let session = extract(&registration, "stellarr-dev-session=");
+    let enrollment = http(origin, Some(session.parse().unwrap()))
+        .post(format!("{origin}/api/me/security/mfa/enroll/start"))
+        .json(&json!({"password":password}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let preauth = extract(&enrollment, "stellarr-dev-preauth=");
+    let id = enrollment.json::<Value>().await.unwrap()["challengeId"].clone();
+    let browser = http(
+        origin,
+        Some(format!("{session}; {preauth}").parse().unwrap()),
+    );
+    let enroll = |path: &str| browser.post(format!("{origin}/api/auth/mfa/enroll/totp/{path}"));
+    let setup = enroll("start")
+        .json(&json!({"challengeId":id,"name":"Desktop test"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let secret = setup["secret"].as_str().unwrap();
+    let ok = enroll("confirm")
+        .json(
+            &json!({"challengeId":id,"methodId":setup["methodId"],"code":authenticator(secret,0)}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let recovery = ok["recoveryCodes"][0].as_str().unwrap().to_string();
+
+    for (index, proof) in [authenticator(secret, 1), recovery].into_iter().enumerate() {
+        let wake = Arc::new(Notify::new());
+        let signal = wake.clone();
+        let client = Client::start(
+            Credentials {
+                origin: origin.clone(),
+                username: "owner".into(),
+                password: password.clone(),
+                server_id: None,
+                cache_dir: None,
+            },
+            move || signal.notify_one(),
+        )
+        .unwrap();
+        let mut retried = false;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                wake.notified().await;
+                while let Some(event) = client.try_recv() {
+                    match event {
+                        Event::Challenge(methods) => {
+                            assert_eq!(methods.len(), 2);
+                            assert!(client.command(Command::Verify(index, "invalid".into())));
+                        }
+                        Event::ChallengeMessage(_) => {
+                            assert!(!retried);
+                            retried = true;
+                            assert!(client.command(Command::Verify(index, proof.clone())));
+                        }
+                        Event::Bootstrap { me, .. } => {
+                            assert!(retried);
+                            assert_eq!(me, "Owner");
+                            return;
+                        }
+                        Event::Ended(e) => panic!("{e}"),
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .await
+        .expect("challenge timed out");
+    }
 }
