@@ -1,10 +1,14 @@
+mod access;
 use super::*;
+use stellarr_client::chat_ops::admin::access::{Action as Access, Rule, Section, Target};
 use stellarr_client::chat_ops::admin::{
     Account, BotCommand, PREFS, Panel, Request, Role, Room as Channel, Server,
 };
 
 #[derive(Clone)]
 pub(super) enum Edit {
+    Rule(Target, String, Rule),
+    Section(Option<Section>),
     Profile(Account),
     Server(Server),
     Room(Channel),
@@ -52,6 +56,7 @@ impl ChatScene {
     pub(super) fn admin_result(&mut self, p: Panel) {
         let t = &mut self.tools;
         match p {
+            Panel::Access(view) => access::show(t, view),
             Panel::Menu(menu) => {
                 let mut choices = vec![
                     request("Mój profil i preferencje", Request::Account),
@@ -72,6 +77,7 @@ impl ChatScene {
                 if allowed("manageBans") {
                     choices.push(task("Blokady", Task::Bans))
                 }
+                access::choices(&menu, &allowed, &mut choices);
                 if allowed("manageServer") {
                     choices.push(task("Aktywne zaproszenia", Task::Invites));
                     choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
@@ -196,6 +202,21 @@ impl Tools {
         let mut permissions = Vec::new();
         let mut submit = "Zapisz";
         let title = match &*edit {
+            Edit::Section(section) => {
+                add("Nazwa", section.as_ref().map_or("", |s| &s.name));
+                "Sekcja".into()
+            }
+            Edit::Rule(_, name, rule) => {
+                for (key, label) in PERMISSIONS.into_iter().filter(|(k, _)| {
+                    !matches!(*k, "administrator" | "createEvents" | "manageEvents")
+                }) {
+                    extra.push((
+                        access::label(rule, key, label),
+                        Pick::Permission(key, label),
+                    ));
+                }
+                format!("Uprawnienia · {name}")
+            }
             Edit::Profile(a) => {
                 add("Nazwa", &a.display_name);
                 add("Status", &a.custom_status);
@@ -290,6 +311,10 @@ impl Tools {
             .collect();
     }
     pub(super) fn permission(&mut self, i: usize, key: &'static str, label: &'static str) {
+        if let Some(text) = access::cycle(&mut self.choices, key, label) {
+            self.choices[i].0 = text;
+            return;
+        }
         if self.permissions.iter().any(|p| p == key) {
             self.permissions.retain(|p| p != key)
         } else {
@@ -306,10 +331,19 @@ impl Tools {
             .collect();
         let mut args = values.iter().cloned();
         let mut next = || args.next().ok_or("Brak pola formularza.");
-        if !matches!(edit, Edit::Invoke(_)) && values.first().is_none_or(String::is_empty) {
+        if !matches!(edit, Edit::Invoke(_) | Edit::Rule(..))
+            && values.first().is_none_or(String::is_empty)
+        {
             return Err("Wpisz nazwę.");
         }
         Ok(match edit {
+            Edit::Section(section) => Request::Access(Access::Section(
+                section.as_ref().map(|s| s.id.clone()),
+                next()?,
+            )),
+            Edit::Rule(target, _, rule) => {
+                Request::Access(Access::Save(target.clone(), rule.clone()))
+            }
             Edit::Profile(_) => Request::Profile {
                 display_name: next()?,
                 status: next()?,

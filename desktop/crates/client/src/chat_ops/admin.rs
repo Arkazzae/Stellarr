@@ -1,6 +1,7 @@
 //! Scope every command and settings request to the authenticated session.
 //! The client presents the server's permissions. The API enforces them again
 //! at write time, including role hierarchy and fresh authentication.
+pub mod access;
 use super::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -8,6 +9,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Access(access::Action),
     Menu,
     Account,
     Roles,
@@ -33,6 +35,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Access(access::View),
     Menu(Menu),
     Account(Account),
     Roles(Vec<Role>),
@@ -56,6 +59,8 @@ pub enum Argument {
 pub struct Menu {
     pub server: Server,
     pub channels: Vec<Room>,
+    #[serde(default)]
+    pub sections: Vec<access::Section>,
     pub permissions: Vec<String>,
     user: Identity,
 }
@@ -215,6 +220,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
+        Access(action)=>Panel::Access(access::execute(api,action).await?),
         Menu=>{
             let m:self::Menu=read(get("bootstrap")).await?;
             if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}

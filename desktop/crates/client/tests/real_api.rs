@@ -853,6 +853,9 @@ async fn password_challenges() {
 #[path = "support/social.rs"]
 mod social;
 
+#[path = "support/access.rs"]
+mod access;
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "uses a disposable loopback API"]
 async fn native_settings() {
@@ -936,6 +939,7 @@ async fn native_settings() {
         )
         .await;
     let role = role.into_inner().unwrap();
+    access::exercise(&mut reader, channel.clone(), role.clone()).await;
     reader
         .operation(
             Op::Admin(Request::Role(
