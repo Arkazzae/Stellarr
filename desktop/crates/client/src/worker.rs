@@ -802,6 +802,13 @@ impl Chat<'_> {
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
                 }
+                Some(Command::Language(change)) => {
+                    let result = crate::language::execute(&self.api, change).await;
+                    if result == Err(SESSION) {
+                        return Err(SESSION);
+                    }
+                    self.out.emit(Event::Language(change, result)).await;
+                }
                 Some(Command::Photo(photo)) => {
                     if let Err(error) = self.photos.try_send(photo) {
                         self.out

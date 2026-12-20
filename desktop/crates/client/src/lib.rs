@@ -6,6 +6,7 @@ pub mod chat_ops;
 mod e2ee;
 mod http;
 pub mod images;
+pub mod language;
 pub mod social;
 mod socket;
 pub mod voice;
@@ -62,6 +63,7 @@ pub enum Compose {
 }
 
 pub enum Command {
+    Language(Option<language::Locale>),
     Enroll(Enroll),
     Photo(images::Photo),
     Social(social::Op),
@@ -93,6 +95,10 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Language(
+        Option<language::Locale>,
+        Result<Option<language::Locale>, &'static str>,
+    ),
     Recovery(Recovery),
     Enrollment(Enrollment),
     EnrollmentCancelled,
