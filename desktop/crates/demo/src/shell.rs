@@ -561,36 +561,37 @@ impl ChatScene {
         }
         if !self.shell.drawer && !self.overlay() {
             list.push((Input, g.field));
+            let step = self.button_step(g);
             if self.live.is_some() {
-                list.push((Attach, Rect::new(g.field.x + 8, g.send.y, 36, 36)));
+                let x = g.field.x + if step == 44 { 10 } else { 14 };
+                list.push((Attach, Rect::new(x, g.send.y, step, step)));
             }
+            let send = self.show_send();
             for (i, key) in self.composer_buttons(g.field.width).enumerate() {
-                list.push((
-                    key,
-                    Rect::new(g.send.x - 36 * (i as i32 + 1), g.send.y, 32, 36),
-                ));
+                let x = g.send.x - step as i32 * (i as i32 + i32::from(send));
+                list.push((key, Rect::new(x, g.send.y, step, step)));
             }
             if self.room().language().is_some() {
                 list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
             } else if self.shell.format {
-                if g.field.width < 480
-                    && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
-                {
-                    list.push((CodeMode, Rect::new(g.field.x + 214, g.field.y + 6, 32, 30)));
-                }
-                list.push((Spoiler, Rect::new(g.field.x + 180, g.field.y + 6, 32, 30)));
-                list.push((Mention, Rect::new(g.field.x + 146, g.field.y + 6, 32, 30)));
-                for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
-                    .into_iter()
-                    .enumerate()
-                {
+                let cols = self.button_columns(g);
+                for (n, key) in self.toolbar(g.field.width).enumerate() {
+                    let dx = n as u32 % cols * step;
+                    let dy = n as u32 / cols * step;
                     list.push((
-                        Style(k),
-                        Rect::new(g.field.x + 10 + n as i32 * 34, g.field.y + 6, 32, 30),
+                        key,
+                        Rect::new(
+                            g.field.x + 10 + dx as i32,
+                            g.field.y + 6 + dy as i32,
+                            step,
+                            if step == 44 { 44 } else { 30 },
+                        ),
                     ));
                 }
             }
-            list.push((Send, g.send));
+            if send {
+                list.push((Send, g.send));
+            }
         }
         if self.no_text() {
             list.retain(|(c, _)| {

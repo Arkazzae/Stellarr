@@ -146,6 +146,39 @@ impl ChatScene {
         }
         false
     }
+    pub(super) fn show_send(&self) -> bool {
+        self.live.as_ref().is_none_or(|l| {
+            l.pending[self.active].is_some()
+                || !self.room().draft.body.trim().is_empty()
+                    && !matches!(self.room().mode, Some(Mode::Delete(..)))
+        })
+    }
+    pub(super) fn toolbar(&self, field_width: u32) -> impl Iterator<Item = Control> {
+        use Control::*;
+        let show_code = field_width < 480
+            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
+        [
+            Some(Style(Key::Bold)),
+            Some(Style(Key::Italic)),
+            Some(Style(Key::Strike)),
+            Some(Style(Key::Code)),
+            Some(Mention),
+            Some(Spoiler),
+            show_code.then_some(CodeMode),
+        ]
+        .into_iter()
+        .flatten()
+    }
+    pub(super) fn button_step(&self, g: &Geometry) -> u32 {
+        if self.live.is_some() && g.field.width < 480 {
+            44
+        } else {
+            36
+        }
+    }
+    pub(super) fn button_columns(&self, g: &Geometry) -> u32 {
+        (g.field.width.saturating_sub(20) / self.button_step(g)).max(1)
+    }
     pub(super) fn composer_buttons(&self, field_width: u32) -> impl Iterator<Item = Control> {
         use Control::*;
         if self.room().language().is_some() {
@@ -165,14 +198,20 @@ impl ChatScene {
         .flatten()
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
-        g.text.width = g
-            .text
-            .width
-            .saturating_sub(36 * self.composer_buttons(g.field.width).count() as u32);
+        let step = self.button_step(g);
+        let buttons =
+            self.composer_buttons(g.field.width).count() as u32 + u32::from(self.show_send());
+        g.send = Rect::new(
+            g.field.x + g.field.width as i32 - 11 - step as i32,
+            g.field.y + (54 - step as i32) / 2,
+            step,
+            step,
+        );
         if self.live.is_some() {
-            g.text.x += 32;
-            g.text.width = g.text.width.saturating_sub(32);
+            g.text.x = g.field.x + if step == 44 { 58 } else { 55 };
         }
+        let end = g.field.x + g.field.width as i32 - 16 - (buttons * step) as i32;
+        g.text.width = (end - g.text.x).max(0) as u32;
         let count = self
             .room()
             .draft
@@ -183,15 +222,21 @@ impl ChatScene {
                 .min(5)
                 .min(g.viewport.height.saturating_sub(40) / 22);
         if self.shell.format || self.room().language().is_some() {
-            g.viewport.height = g.viewport.height.saturating_sub(32);
-            g.field.height += 32;
-            g.field.y -= 32;
+            let tray = if self.shell.format && self.room().language().is_none() && step == 44 {
+                6 + step
+                    * (self.toolbar(g.field.width).count() as u32).div_ceil(self.button_columns(g))
+            } else {
+                32
+            };
+            g.viewport.height = g.viewport.height.saturating_sub(tray);
+            g.field.height += tray;
+            g.field.y -= tray as i32;
         }
         g.field.y -= dy as i32;
         g.field.height += dy;
         g.text.y -= dy as i32;
         g.text.height += dy;
-        g.viewport.height -= dy;
+        g.viewport.height = g.viewport.height.saturating_sub(dy);
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
@@ -416,4 +461,51 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
     scene.point_editor(r.x + 45, r.y, true);
     scene.event(Event::Key(Key::Copy), 0);
     assert_eq!(scene.take_action(), Some(Action::Copy("界a\u{301}".into())));
+}
+
+#[test]
+fn live_toolbar_reflows_across_send_and_touch_disclosure() {
+    use Control::*;
+    for w in [320, 360, 479, 680, 980, 1280] {
+        let mut c = ChatScene::connected(w, 640, "Noc".into(), "Ja".into(), vec!["ogólny".into()]);
+        let buttons = |c: &ChatScene| {
+            c.controls()
+                .into_iter()
+                .filter(|(k, _)| {
+                    matches!(
+                        k,
+                        Attach
+                            | Emoji
+                            | Format
+                            | Style(_)
+                            | Record
+                            | CodeMode
+                            | Mention
+                            | Spoiler
+                            | Send
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(!buttons(&c).iter().any(|(k, _)| *k == Send));
+        c.activate(Format);
+        for body in ["", "tekst"] {
+            c.event(Event::Text(body.into()), 0);
+            let all = buttons(&c);
+            assert!(all.iter().any(|(k, _)| *k == CodeMode));
+            assert!(all.iter().any(|(k, _)| *k == Attach));
+            assert_eq!(all.iter().any(|(k, _)| *k == Send), !body.is_empty());
+            for (i, (key, r)) in all.iter().enumerate() {
+                assert!(r.intersection(c.geometry.text).is_none(), "{key:?} at {w}");
+                assert_eq!(r.intersection(c.geometry.field), Some(*r), "{key:?} at {w}");
+                assert!(all[..i].iter().all(|(_, b)| r.intersection(*b).is_none()));
+                if w <= 479 {
+                    assert_eq!((r.width, r.height), (44, 44))
+                }
+                c.event(Event::Move(r.x + 10, r.y + 10), 0);
+                assert_eq!(c.focus.hovered, Some(*key), "{w}");
+            }
+            assert_eq!(c.focus.focused, Some(Input));
+        }
+    }
 }

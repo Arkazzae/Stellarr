@@ -463,7 +463,11 @@ mod tests {
         assert_eq!(c.room().draft.body, "hej @ada dalej");
         assert_eq!(c.room().draft.caret, 8);
         assert!(c.action.is_none());
-        c.event(Event::Key(Key::End), 0);
+        // The narrow editor wraps the suffix. End stops at a visual line break.
+        for _ in 0..6 {
+            c.event(Event::Key(Key::Right), 0);
+        }
+        assert_eq!(c.room().draft.caret, c.room().draft.body.len());
         c.event(Event::Text(" @Ż".into()), 0);
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.room().draft.body, "hej @ada dalej @żaba ");

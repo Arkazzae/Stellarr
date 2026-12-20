@@ -255,6 +255,7 @@ impl ChatScene {
             s.border(r, 6, 1, LILAC)
         }
         let color = match c {
+            Send if !self.room().draft.body.trim().is_empty() => ON_BRAND,
             Delete(_) => RED,
             Like(i) if self.room().messages[i].liked => RED,
             _ => BODY,
@@ -683,17 +684,9 @@ impl ChatScene {
                 );
             }
         } else {
-            s.rounded(g.field, 16, FIELD);
-            s.border(
-                g.field,
-                16,
-                1,
-                if self.focus.focused == Some(Input) {
-                    BRAND
-                } else {
-                    LINE
-                },
-            );
+            let focused = self.focus.focused == Some(Input);
+            s.rounded(g.field, 16, if focused { OVER } else { FIELD });
+            s.border(g.field, 16, 1, LINE);
             self.paint_edit(
                 s,
                 Input,
@@ -708,7 +701,18 @@ impl ChatScene {
             let can_send = !pending
                 && !self.room().draft.body.trim().is_empty()
                 && !matches!(self.room().mode, Some(Mode::Delete(..)));
-            s.rounded(g.send, 12, if can_send { BRAND } else { OVER });
+            if self.show_send() {
+                s.rounded(
+                    Rect::new(
+                        g.send.x + (g.send.width as i32 - 34) / 2,
+                        g.send.y + (g.send.height as i32 - 34) / 2,
+                        34,
+                        34,
+                    ),
+                    17,
+                    if can_send { BRAND } else { OVER },
+                );
+            }
         }
         for &(c, r) in &list {
             match c {
@@ -733,7 +737,7 @@ impl ChatScene {
                 Emoji => self.button(s, c, r, "smiley"),
                 Mention => self.button(s, c, r, "at"),
                 Record => self.button(s, c, r, "mic"),
-                Format => self.button(s, c, r, "textFormat"),
+                Format => self.button(s, c, r, if r.width == 44 { "dots" } else { "textFormat" }),
                 Style(k) => self.button(
                     s,
                     c,
