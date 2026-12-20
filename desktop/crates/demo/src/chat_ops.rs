@@ -63,6 +63,8 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Info,
+    Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
     Security(stellarr_client::chat_ops::security::Op),
     Agenda(Box<agenda::Step>),
@@ -401,6 +403,11 @@ impl ChatScene {
         let op = match pick {
             Pick::Close => {
                 self.tools = Tools::default();
+                return;
+            }
+            Pick::Info => return,
+            Pick::Bots(step) => {
+                admin::bots::choose(&mut self.tools, *step, self.geometry.w);
                 return;
             }
             Pick::Agenda(step) => {

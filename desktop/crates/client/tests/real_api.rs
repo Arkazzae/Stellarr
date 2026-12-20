@@ -1044,3 +1044,6 @@ mod security;
 
 #[path = "support/servers.rs"]
 mod servers;
+
+#[path = "support/bots.rs"]
+mod bots;

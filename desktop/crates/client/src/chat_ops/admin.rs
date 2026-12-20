@@ -2,6 +2,7 @@
 //! The client presents the server's permissions. The API enforces them again
 //! at write time, including role hierarchy and fresh authentication.
 pub mod access;
+pub mod bots;
 use super::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -9,6 +10,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Bots(bots::Action),
     Access(access::Action),
     Menu,
     Account,
@@ -35,6 +37,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Bots(std::sync::Arc<bots::Catalogue>),
     Access(access::View),
     Menu(Menu),
     Account(Account),
@@ -123,7 +126,7 @@ pub struct BotCommand {
 pub struct Bot {
     pub name: String,
 }
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
     pub description: String,
@@ -221,6 +224,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
+        Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),
         Access(action)=>Panel::Access(access::execute(api,scope,action).await?),
         Menu=>{
             let m:self::Menu=read(get("bootstrap")).await?;
