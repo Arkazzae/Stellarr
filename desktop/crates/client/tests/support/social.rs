@@ -227,7 +227,7 @@ async fn exercise(encrypted: bool) {
         );
         let key = new_message_id();
         let sealed = || Op::Sealed {
-            file: None,
+            paths: vec![],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "Rust → web".into(),
@@ -267,9 +267,11 @@ async fn exercise(encrypted: bool) {
         );
         let path = std::env::temp_dir().join(format!("stellarr-{}.txt", new_message_id()));
         std::fs::write(&path, b"opaque transfer").unwrap();
+        let photo = server.dir.join("encrypted.png");
+        image::RgbImage::new(8, 8).save(&photo).unwrap();
         // A queued cancellation takes precedence over posting the message.
         assert!(client.command(Command::Social(Op::Sealed {
-            file: Some(path.clone()),
+            paths: vec![path.clone(), photo.clone()],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "cancelled".into(),
@@ -280,7 +282,7 @@ async fn exercise(encrypted: bool) {
             View::Error("Transfer przerwany.")
         ));
         let reply = submit(Op::Sealed {
-            file: Some(path.clone()),
+            paths: vec![path.clone(), photo.clone()],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "rotated".into(),
@@ -291,7 +293,7 @@ async fn exercise(encrypted: bool) {
         let View::Sent(reply) = reply else {
             panic!("rotated send: {reply:?}")
         };
-        assert_eq!(reply.attachments.len(), 1);
+        assert_eq!(reply.attachments.len(), 2);
         assert!(reply.attachments[0].get("key").is_none());
         let file_id = reply.attachments[0]["id"].as_str().unwrap();
         let bytes = owner
@@ -341,7 +343,7 @@ async fn exercise(encrypted: bool) {
             peer,
             text: "zdjęcie".into(),
             key: new_message_id(),
-            path: photo.clone(),
+            paths: vec![photo.clone(), photo.clone()],
         };
         assert!(matches!(
             submit(send_photo("unexpected".into())).await,
@@ -351,6 +353,7 @@ async fn exercise(encrypted: bool) {
         let View::Sent(picture) = picture else {
             panic!("direct attachment failed: {picture:?}")
         };
+        assert_eq!(picture.plain_files().count(), 2);
         let file = picture.plain_files().next().unwrap();
         assert_eq!(file.name, "dm.png");
         use stellarr_client::images::{Photo, PhotoResult};
@@ -401,7 +404,7 @@ async fn exercise(encrypted: bool) {
             action(Plan::New {
                 content: "później".into(),
                 at: utc_after(120),
-                file: Some(photo.clone()),
+                paths: vec![photo.clone(), photo.clone()],
             })
         };
         assert!(matches!(submit(Op::Emoji).await, View::Emoji(_)));
@@ -410,6 +413,7 @@ async fn exercise(encrypted: bool) {
             panic!("DM agenda")
         };
         assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].attachments.len(), 2);
         assert_eq!(rows[0].attachments[0].name, "dm.png");
         let item = rows[0].id.clone();
         let View::Schedule(_, rows) = submit(action(Plan::Edit(
@@ -546,7 +550,7 @@ async fn exercise(encrypted: bool) {
                 peer,
                 text: "first epoch".into(),
                 key: new_message_id(),
-                file: None
+                paths: vec![]
             })
             .await,
             View::Sent(_)

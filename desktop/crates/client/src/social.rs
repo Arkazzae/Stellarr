@@ -5,6 +5,7 @@ use crate::{
     http::{Api, checked, read, valid_id},
 };
 pub use plan::Plan;
+pub const MAX_ATTACHMENTS: usize = 10;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -117,7 +118,7 @@ pub enum Op {
         peer: String,
         text: String,
         key: String,
-        path: std::path::PathBuf,
+        paths: Vec<std::path::PathBuf>,
     },
     SaveFile(Box<stellarr_cache::Attachment>),
     Download(String, String, Value, String),
@@ -134,7 +135,7 @@ pub enum Op {
     Rotate(String, String, Secret),
     Unlock(String, String, Secret),
     Sealed {
-        file: Option<std::path::PathBuf>,
+        paths: Vec<std::path::PathBuf>,
         conversation: String,
         peer: String,
         text: String,
@@ -217,8 +218,7 @@ impl Op {
                 | Self::Download(..)
                 | Self::SendFile { .. }
                 | Self::SaveFile(_)
-                | Self::Sealed { file: Some(_), .. }
-        )
+        ) || matches!(self, Self::Sealed { paths, .. } if !paths.is_empty())
     }
 }
 
@@ -333,16 +333,16 @@ pub(crate) fn transfer(
             Plan::New {
                 content: text,
                 at,
-                file,
+                paths,
             },
         ) => {
-            if !vault.plain(&conversation) {
+            if paths.len() > MAX_ATTACHMENTS || !vault.plain(&conversation) {
                 return Err(INVALID);
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
             Ok(Box::pin(vault.guarded(async move {
                 let mut files = vec![];
-                if let Some(path) = file {
+                for path in paths {
                     plain_call(&api, &conversation, &peer).await?;
                     files.push(crate::chat_ops::upload(&api, &path).await?.id);
                 }
@@ -365,21 +365,24 @@ pub(crate) fn transfer(
             peer,
             text,
             key,
-            path,
-        } => {
-            if !vault.plain(&conversation) {
+            paths,
+        } if !paths.is_empty() => {
+            if paths.len() > MAX_ATTACHMENTS || !vault.plain(&conversation) {
                 return Err(INVALID);
             }
             Ok(Box::pin(vault.guarded(async move {
                 // Check before transferring any bytes, then again before posting.
-                plain_call(&api, &conversation, &peer).await?;
-                let file = crate::chat_ops::upload(&api, &path).await?;
+                let mut ids = Vec::with_capacity(paths.len());
+                for path in paths {
+                    plain_call(&api, &conversation, &peer).await?;
+                    ids.push(crate::chat_ops::upload(&api, &path).await?.id);
+                }
                 Ok(Some(Submission::Plain {
                     conversation,
                     peer,
                     text,
                     key,
-                    ids: vec![file.id],
+                    ids,
                 }))
             })))
         }
@@ -395,12 +398,12 @@ pub(crate) fn transfer(
             peer,
             text,
             key,
-            file: Some(file),
+            paths,
         } => {
             let sender = vault.sender()?;
             Ok(Box::pin(vault.guarded(async move {
                 let sealed = sender
-                    .seal(&api, &conversation, &peer, &text, Some(file))
+                    .seal(&api, &conversation, &peer, &text, paths)
                     .await?;
                 Ok(Some(Submission::Encrypted {
                     conversation,
@@ -565,18 +568,18 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             });
         }
         Op::Sealed {
-            file,
+            paths,
             conversation,
             peer,
             text,
             key,
         } => {
-            if file.is_some() {
+            if !paths.is_empty() {
                 return Err(INVALID);
             }
             let sealed = vault
                 .sender()?
-                .seal(api, &conversation, &peer, &text, None)
+                .seal(api, &conversation, &peer, &text, paths)
                 .await?;
             return Submission::Encrypted {
                 conversation,

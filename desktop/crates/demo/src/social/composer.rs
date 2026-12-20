@@ -359,7 +359,7 @@ impl ChatScene {
                 return;
             }
             Button::New if plain => {
-                if p.field.body.trim().is_empty() && p.file.is_none() {
+                if p.field.body.trim().is_empty() && p.files.is_empty() {
                     p.notice = "Najpierw wpisz wiadomość lub dodaj plik.";
                     return;
                 }
@@ -399,7 +399,7 @@ impl ChatScene {
                     Mode::Edit(None) => plan(Plan::New {
                         content: tool.text.body.clone(),
                         at,
-                        file: p.file.clone(),
+                        paths: p.files.clone(),
                     }),
                     _ => return,
                 }
@@ -453,11 +453,12 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
                     .join(", ")
             })
             .unwrap_or_else(|| {
-                p.file
-                    .as_ref()
-                    .and_then(|path| path.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                p.files
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .map(|n| n.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             });
         label(s, a.x, 54, a.end, &format!("Wiadomość  {file}"), 13, DIM);
         draw(s, a.x, 111, "RRRR-MM-DD GG:MM", 12, DIM);

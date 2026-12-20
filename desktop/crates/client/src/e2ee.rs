@@ -708,16 +708,17 @@ impl Epoch {
         id: &str,
         peer: &str,
         text: &str,
-        file: Option<std::path::PathBuf>,
+        paths: Vec<std::path::PathBuf>,
     ) -> ResultWire<(Value, Vec<String>)> {
-        if self.conversation != id
+        if paths.len() > crate::social::MAX_ATTACHMENTS
+            || self.conversation != id
             || self.peer != peer
             || directory(api, id).await? != self.directory
         {
             return Err(LOCKED);
         }
         let mut files = vec![];
-        if let Some(path) = file {
+        for path in paths {
             files.push(files::upload(api, path).await?);
             if directory(api, id).await? != self.directory {
                 return Err(LOCKED);

@@ -8,7 +8,7 @@ pub enum Plan {
     New {
         content: String,
         at: String,
-        file: Option<std::path::PathBuf>,
+        paths: Vec<std::path::PathBuf>,
     },
     List,
     Edit(String, String, String),

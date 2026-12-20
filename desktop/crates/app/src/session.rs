@@ -306,14 +306,7 @@ impl Session {
                 }
             }
             Action::Browse => {
-                if chat.direct_attachment() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Wybierz załącznik")
-                        .pick_file()
-                    {
-                        chat.event(Event::Drop(path), now);
-                    }
-                } else if let Some(paths) = rfd::FileDialog::new()
+                if let Some(paths) = rfd::FileDialog::new()
                     .set_title("Wybierz do 10 załączników")
                     .pick_files()
                 {

@@ -20,7 +20,7 @@ pub(super) struct Panel {
     unlocked: bool,
     history: bool,
     rotate: bool,
-    file: Option<std::path::PathBuf>,
+    files: Vec<std::path::PathBuf>,
     security: Option<Security>,
     verified: Option<String>,
     pending: bool,
@@ -63,6 +63,7 @@ enum Button {
     Back,
     Call,
     Browse,
+    RemoveFile(usize),
     Emoji,
     Category(usize),
     Queue,
@@ -85,6 +86,22 @@ struct BoxArea {
     bottom: i32,
 }
 
+impl BoxArea {
+    fn file_grid(&self, n: usize) -> (usize, i32, i32) {
+        let available = (self.bottom - 117).max(1);
+        let rows = (available / 22).max(1) as usize;
+        let columns = (self.width as usize / 185)
+            .clamp(1, 4)
+            .max(n.div_ceil(rows))
+            .min(n.max(1));
+        let height = n.div_ceil(columns) as i32 * 22;
+        (
+            columns,
+            self.bottom - 22 - height,
+            (available - height).max(0),
+        )
+    }
+}
 impl Panel {
     pub(super) fn private_fields(&self) -> bool {
         self.open && (self.security.is_some() || self.code() || self.pending || self.extra.open())
@@ -259,9 +276,6 @@ impl ChatScene {
         };
         self.action = Some(Action::Social(Op::Refresh));
     }
-    pub fn direct_attachment(&self) -> bool {
-        self.social.open
-    }
     pub fn social_presence(&mut self, id: &str, status: &str) {
         let s = &mut self.social.list;
         for u in s
@@ -344,7 +358,7 @@ impl ChatScene {
                     p.security = None;
                     p.verified = None;
                     p.extra = Default::default();
-                    p.file = None;
+                    p.files.clear();
                     p.retry = None;
                     p.notice = "Rozmowa jest już niedostępna.";
                 }
@@ -415,7 +429,7 @@ impl ChatScene {
                 }
                 p.security = None;
                 p.retry = None;
-                p.file = None;
+                p.files.clear();
                 p.unlocked = false;
                 p.history = false;
                 p.rotate = false;
@@ -453,7 +467,7 @@ impl ChatScene {
                     p.extra = Default::default();
                     p.field = Draft::default();
                     p.retry = None;
-                    p.file = None;
+                    p.files.clear();
                     p.notice = "Wiadomość zaplanowana.";
                 }
             }
@@ -533,7 +547,7 @@ impl ChatScene {
                 p.scroll = 0;
                 p.field = Draft::default();
                 p.retry = None;
-                p.file = None;
+                p.files.clear();
                 p.unread = p.list.conversations.iter().any(|c| c.unread > 0)
                     || p.list.requests.iter().any(|r| r.direction == "incoming");
             }
@@ -547,7 +561,7 @@ impl ChatScene {
                 p.rotate = false;
                 p.field = Draft::default();
                 p.retry = None;
-                p.file = None;
+                p.files.clear();
                 p.list = list;
                 p.scroll = 0;
                 let mark = p
@@ -573,7 +587,7 @@ impl ChatScene {
                 p.append(message);
                 p.field = Draft::default();
                 p.retry = None;
-                p.file = None;
+                p.files.clear();
                 p.scroll = 0;
             }
             View::Marked(id) => p.read_local(&id),
@@ -727,7 +741,7 @@ impl ChatScene {
                 controls.push((
                     Button::Browse,
                     Rect::new(x, bottom + 15, 38, 42),
-                    if p.file.is_some() { "x" } else { "paperclip" },
+                    "paperclip",
                 ))
             }
             controls.push((
@@ -756,17 +770,26 @@ impl ChatScene {
         }
         if let Some((id, page)) = &p.conversation {
             {
+                let (columns, start, visible) = self.social_area().file_grid(p.files.len());
+                let cell = width / columns as u32;
+                for i in 0..p.files.len() {
+                    let left = x + (i % columns) as i32 * cell as i32;
+                    let top = start + (i / columns) as i32 * 22;
+                    controls.push((
+                        Button::RemoveFile(i),
+                        Rect::new(left, top, cell.saturating_sub(3), 20),
+                        "",
+                    ));
+                }
                 let lines = p.lines(width);
-                let top = 95 + (bottom - 117).max(1) - 22 * lines.len() as i32 + p.scroll;
+                let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (path, _, _)) in lines
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, color, _))| *color == SOFT)
                 {
                     let rect = Rect::new(x + 48, top + i as i32 * 22 + 2, 104, 104);
-                    if let Some(r) =
-                        rect.intersection(Rect::new(x, 95, width, (bottom - 117).max(0) as u32))
-                    {
+                    if let Some(r) = rect.intersection(Rect::new(x, 95, width, visible as u32)) {
                         controls.push((
                             Button::Preview(path.strip_suffix("/preview").unwrap_or(path).into()),
                             r,
@@ -785,7 +808,7 @@ impl ChatScene {
                     }))
                 {
                     let y = top + i as i32 * 22;
-                    if y >= 95 && y + 22 <= bottom - 22 {
+                    if y >= 95 && y + 22 <= start {
                         controls.push((
                             Button::Run(op),
                             Rect::new(x + 48, y, width.saturating_sub(48), 22),
@@ -844,7 +867,7 @@ impl ChatScene {
                 .filter(|b| controls.iter().any(|(c, ..)| c == b))
                 .unwrap_or(Button::Submit),
             Event::Scroll(delta) => {
-                let visible = (area.bottom - 117).max(1);
+                let visible = area.file_grid(p.files.len()).2;
                 if p.conversation.is_some() {
                     let lines = p.lines(area.width).len() as i32;
                     p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
@@ -865,12 +888,16 @@ impl ChatScene {
                     && !p.home.find
                     && p.home.profile.is_none() =>
             {
-                if p.file.is_some() {
-                    p.notice = "Jeden plik na wiadomość · Esc usuwa";
+                if p.files.contains(&path) {
+                    p.notice = "Ten plik jest już na liście.";
+                    return;
+                }
+                if p.files.len() >= stellarr_client::social::MAX_ATTACHMENTS {
+                    p.notice = "Maksymalnie 10 plików · Esc usuwa ostatni";
                     return;
                 }
                 p.notice = "";
-                p.file = Some(path);
+                p.files.push(path);
                 p.retry = None;
                 return;
             }
@@ -927,8 +954,16 @@ impl ChatScene {
         }
         let p = &mut self.social;
         let op = match action {
-            Button::Back if p.file.is_some() && p.security.is_none() => {
-                p.file = None;
+            Button::RemoveFile(index) if index < p.files.len() => {
+                p.files.remove(index);
+                p.notice = "";
+                p.retry = None;
+                p.hover = None;
+                return;
+            }
+            Button::Back if !p.files.is_empty() && p.security.is_none() => {
+                p.files.pop();
+                p.notice = "";
                 p.retry = None;
                 return;
             }
@@ -936,7 +971,7 @@ impl ChatScene {
                 let Some(c) = p.current().filter(|c| !c.plain()) else {
                     return;
                 };
-                if !p.field.body.is_empty() || p.file.is_some() {
+                if !p.field.body.is_empty() || !p.files.is_empty() {
                     p.notice = "Najpierw wyczyść szkic.";
                     return;
                 }
@@ -1029,13 +1064,7 @@ impl ChatScene {
                 None => return,
             },
             Button::Browse if p.current().is_some_and(|c| p.can_call(c)) => {
-                if p.file.is_some() {
-                    p.file = None;
-                    p.retry = None;
-                    p.notice = "";
-                } else {
-                    self.action = Some(Action::Browse)
-                }
+                self.action = Some(Action::Browse);
                 return;
             }
             Button::Call => {
@@ -1103,7 +1132,7 @@ impl ChatScene {
                 } else {
                     p.field.body.trim().to_owned()
                 };
-                if text.is_empty() && p.file.is_none() {
+                if text.is_empty() && p.files.is_empty() {
                     return;
                 }
                 if let Some(c) = p.current() {
@@ -1122,19 +1151,19 @@ impl ChatScene {
                             .clone();
                         if p.unlocked {
                             Op::Sealed {
-                                file: p.file.clone(),
+                                paths: p.files.clone(),
                                 conversation,
                                 peer,
                                 text,
                                 key,
                             }
-                        } else if let Some(path) = p.file.clone() {
+                        } else if !p.files.is_empty() {
                             Op::SendFile {
                                 conversation,
                                 peer,
                                 text,
                                 key,
-                                path,
+                                paths: p.files.clone(),
                             }
                         } else {
                             Op::Send {
@@ -1244,7 +1273,7 @@ impl ChatScene {
         if p.security.is_none() {
             s.fill(Rect::new(x, 88, w, 1), LINE);
         }
-        let visible = (bottom - 117).max(1);
+        let visible = self.social_area().file_grid(p.files.len()).2;
         let clip = if p.security.is_some() {
             Rect::new(x, 52, w, (bottom - 70).max(1) as u32)
         } else {
@@ -1368,12 +1397,18 @@ impl ChatScene {
                 BODY,
             );
         }
-        let filename = p.file.as_ref().map(|path| {
-            format!(
-                "Esc · usuń plik   {}",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            )
-        });
+        let filename = match p.hover.as_ref().or(p.home.focus.as_ref()) {
+            Some(Button::RemoveFile(i)) => p.files.get(*i).map(|p| {
+                format!(
+                    "Usuń · {}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                )
+            }),
+            _ if !p.files.is_empty() && p.security.is_none() => {
+                Some(format!("Pliki {}/10 · Esc usuwa ostatni", p.files.len()))
+            }
+            _ => None,
+        };
         label(
             s,
             x,
@@ -1411,6 +1446,14 @@ impl ChatScene {
             }
             let hovered =
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
+            if let Button::RemoveFile(i) = button {
+                s.rounded(r, 6, if hovered { LINE } else { FIELD });
+                let file = p.files[i].file_name().unwrap_or_default().to_string_lossy();
+                let right = r.x + r.width as i32;
+                label(s, r.x + 6, r.y + 1, right - 21, &file, 12, INK);
+                stellarr_ui::icons::draw(s, "x", right - 18, r.y + 3, 14, LILAC);
+                continue;
+            }
             if matches!(
                 button,
                 Button::Preview(_) | Button::Run(Op::Download(..) | Op::SaveFile(_))
@@ -1631,7 +1674,7 @@ mod tests {
         scene.social_result(View::AccountChanged);
         assert!(scene.take_action().is_none());
         assert!(!scene.social.pending && !scene.social.transferring);
-        assert!(scene.social.file.is_none() && scene.social.retry.is_none());
+        assert!(scene.social.files.is_empty() && scene.social.retry.is_none());
         assert!(scene.social.field.body.is_empty());
         assert!(!scene.social.unlocked);
         scene.social_result(View::History("dm".into(), page(true)));
@@ -1655,6 +1698,56 @@ mod tests {
         assert!(scene.social.security.is_none() && scene.social.field.body.is_empty());
     }
     #[test]
+    fn encrypted_chips_cap_deduplicate_and_remove_each_file_at_every_width() {
+        for (w, h) in [(320, 300), (390, 844), (1280, 720)] {
+            let mut scene = chat();
+            scene.resize(w, h);
+            scene.open_social();
+            scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+            scene.social_result(View::Unlocked("dm".into(), page(true)));
+            for i in 0..11 {
+                for _ in 0..2 {
+                    scene.event(Event::Drop(format!("photo-{i}.png").into()), 0);
+                }
+            }
+            assert_eq!(scene.social.files.len(), 10);
+            let controls = scene.social_buttons();
+            for index in 0..10 {
+                let (_, r, _) = controls
+                    .iter()
+                    .find(|(b, ..)| *b == Button::RemoveFile(index))
+                    .unwrap();
+                assert!(r.x >= 0 && r.y >= 90 && r.x + r.width as i32 <= w as i32);
+                assert!(
+                    !controls
+                        .iter()
+                        .any(|(b, other, _)| *b != Button::RemoveFile(index)
+                            && r.intersection(*other).is_some())
+                );
+            }
+            click(
+                &mut scene,
+                controls
+                    .iter()
+                    .find(|(b, ..)| *b == Button::RemoveFile(4))
+                    .unwrap()
+                    .1,
+            );
+            scene.event(Event::Key(Key::Enter), 0);
+            let Some(Action::Social(Op::Sealed { paths, key, .. })) = scene.take_action() else {
+                panic!()
+            };
+            assert_eq!(paths.len(), 9);
+            assert!(!paths.contains(&"photo-4.png".into()));
+            scene.social_result(View::Error("cancelled"));
+            scene.event(Event::Key(Key::Enter), 0);
+            assert!(
+                matches!(scene.take_action(),Some(Action::Social(Op::Sealed{key:retry,paths:again,..})) if key == retry && paths==again)
+            );
+        }
+    }
+
+    #[test]
     fn escape_cancels_an_encrypted_file_transfer_and_preserves_draft() {
         let mut scene = chat();
         scene.open_social();
@@ -1665,7 +1758,7 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),
-            Some(Action::Social(Op::Sealed { file: Some(_), .. }))
+            Some(Action::Social(Op::Sealed { paths, .. })) if paths.len() == 1
         ));
         scene.event(Event::Key(Key::Escape), 0);
         assert_eq!(
@@ -1673,7 +1766,7 @@ mod tests {
             Some(Action::Social(Op::CancelTransfer))
         );
         scene.social_result(View::Error("Transfer przerwany."));
-        assert!(scene.social.file.is_some() && !scene.social.pending);
+        assert!(!scene.social.files.is_empty() && !scene.social.pending);
         assert_eq!(scene.social.field.body, "draft");
     }
     #[test]
@@ -1994,10 +2087,10 @@ mod tests {
         press(&mut scene, Button::New);
         press(&mut scene, Button::Submit);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan::New{content,file:Some(_),..}))) if id=="dm"&&peer=="maja"&&content=="test")
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan::New{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
         );
         scene.social_result(View::Error("błąd"));
-        assert!(scene.social.file.is_some());
+        assert!(!scene.social.files.is_empty());
         assert_eq!(scene.social.field.body, "test");
     }
     #[test]
@@ -2073,10 +2166,12 @@ mod tests {
         click(&mut scene, r);
         assert_eq!(scene.take_action(), Some(Action::Browse));
         scene.event(Event::Drop("first.png".into()), 0);
-        scene.event(Event::Drop("ignored.png".into()), 0);
+        scene.event(Event::Drop("second.png".into()), 0);
+        scene.event(Event::Drop("third.png".into()), 0);
+        scene.event(Event::Key(Key::Escape), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,path,..}))if conversation=="dm"&&peer=="maja"&&path==std::path::Path::new("first.png"))
+            matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,paths,..}))if conversation=="dm"&&peer=="maja"&&paths==[std::path::Path::new("first.png"), std::path::Path::new("second.png")])
         );
     }
     #[test]
@@ -2154,16 +2249,23 @@ mod tests {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
         for (w, h) in [(1280, 720), (390, 844), (320, 300)] {
-            for name in ["friends", "dm", "locked", "rail", "queue", "emoji", "empty"] {
+            for name in [
+                "friends", "dm", "files", "locked", "rail", "queue", "emoji", "empty",
+            ] {
                 let mut scene = chat();
                 scene.resize(w, h);
                 scene.voice = Some(stellarr_client::voice::fixture());
                 scene.open_social();
                 scene.social_result(View::List(friends()));
-                if name == "dm" || name == "locked" {
+                if name == "dm" || name == "files" || name == "locked" {
                     scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
-                    if name == "dm" {
+                    if name != "locked" {
                         scene.social_result(View::Unlocked("dm".into(), page(true)));
+                        if name == "files" {
+                            for n in 1..=10 {
+                                scene.event(Event::Drop(format!("Kraków-{n}.png").into()), 0);
+                            }
+                        }
                     }
                 } else if name == "queue" || name == "emoji" {
                     let mut list = friends();

@@ -866,7 +866,7 @@ impl ChatScene {
                 | Button::ExitRail
                 | Button::Run(Op::Read(_, None) | Op::Refresh | Op::Remove(_) | Op::Block(_))
         ) && p.conversation.is_some()
-            && (!p.field.body.is_empty() || p.file.is_some())
+            && (!p.field.body.is_empty() || !p.files.is_empty())
         {
             p.notice = "Najpierw wyczyść szkic.";
             return true;
