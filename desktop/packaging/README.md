@@ -2,11 +2,13 @@
 
 ## Install a release
 
-Choose the Linux AppImage, Windows per-user NSIS installer or Windows portable ZIP from the `desktop-v0.1.0` release. All three are x86-64 builds. See the [release notes](../releases/0.1.0.md) for the available features and [client guide](../README.md) for controls, sign-in and optional plaintext storage.
+Choose the Linux AppImage, Windows per-user NSIS installer or Windows portable ZIP from the `desktop-v0.2.0` release. All three are x86-64 builds. See the [release notes](../releases/0.2.0.md) for the available features and [client guide](../README.md) for controls, sign-in and optional plaintext storage.
 
 The downloads are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it.
 
-On Linux, in the download directory, run the following commands.
+On Linux you need glibc 2.35 or later, X11 or Wayland, graphics and keyboard support, and the ALSA shared library (`libasound.so.2`). The native file picker uses the XDG desktop portal. Install `xdg-desktop-portal` and the backend for your desktop environment if file selection fails. Drag and drop is also available.
+
+In the download directory, run the following command.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -32,13 +34,19 @@ Run the installer and open Stellarr Desktop from Start, or extract the portable 
 
 ## Build packages
 
-Run the commands below from `desktop/` with stable Rust on an x86-64 host for the target OS. Output goes to `target/dist/`. These packages are unsigned.
+Run the commands below from `desktop/` with stable Rust on an x86-64 host for the target OS. Output goes to `target/dist/`. These packages are unsigned. The builds link Opus statically. Keep [OPUS.txt](OPUS.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
 
 ### Linux
 
 The release targets glibc 2.35 or later. CI builds the AppImage on Ubuntu 22.04 and checks the executable with `readelf --version-info` before packaging. The build fails if any required glibc symbol version exceeds 2.35.
 
-Install Bash, curl, file, shasum and squashfs-tools. The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and checks its SHA-256. To package offline, set `APPIMAGE_RUNTIME` to an absolute path to the same runtime.
+Install the C/C++ build tools, CMake, pkg-config, ALSA and Opus development files, Bash, curl, file, shasum and squashfs-tools. On Ubuntu 22.04 the additional packages are available with the following command.
+
+```sh
+sudo apt-get install build-essential cmake pkg-config libasound2-dev libopus-dev curl file libdigest-sha-perl squashfs-tools
+```
+
+The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and checks its SHA-256. To package offline, set `APPIMAGE_RUNTIME` to an absolute path to the same runtime.
 
 ```sh
 cargo build --locked --release -p stellarr-desktop
@@ -51,9 +59,10 @@ Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appi
 
 ### Windows
 
-Install NSIS 3 and run in PowerShell.
+Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use the x64 MSVC Rust toolchain. The Windows build compiles the bundled Opus sources. With CMake 4 or later set the policy minimum shown below before building. Run in PowerShell.
 
 ```powershell
+$env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 cargo build --locked --release -p stellarr-desktop --features windows-gui
 New-Item -ItemType Directory -Force target/dist
 Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt target/dist
@@ -68,3 +77,15 @@ To check startup on a Windows desktop with a graphics driver, run the following 
 ```powershell
 (Start-Process target/dist/stellarr-desktop.exe -ArgumentList '--smoke-test' -Wait -PassThru).ExitCode
 ```
+
+
+## Release checksums
+
+Copy the three finished packages into one directory. From that directory, generate the checksum file against the exact bytes being released.
+
+```sh
+sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip > SHA256SUMS
+sha256sum --check SHA256SUMS
+```
+
+Publish the three packages and `SHA256SUMS` together under `desktop-v0.2.0`. Use the [0.2.0 release notes](../releases/0.2.0.md) for user-facing instructions and known limits.

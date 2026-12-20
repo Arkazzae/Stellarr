@@ -1,48 +1,76 @@
 # Stellarr Desktop
 
-Run from `desktop/` with stable Rust and Cargo. The native window needs a display and a graphics adapter supported by wgpu. The UI engine and chat scenes use safe Rust and only the standard library. Separate crates handle the native window, GPU rendering, network and cache.
+Stellarr Desktop is a native Rust client for Stellarr servers. Its Polish interface uses the same scene code for the desktop window, snapshots and rendering benchmarks. The window uses winit and wgpu. There is no embedded browser.
+
+See the [0.2.0 release notes](releases/0.2.0.md) for changes since [0.1.0](releases/0.1.0.md) and the [installation guide](packaging/README.md) for Linux x64 and Windows x64 downloads, checksums and packaging.
+
+## Run from source
+
+Use stable Rust and Cargo in `desktop/`. A graphical session and a compatible graphics driver are required for the window. Install a C/C++ toolchain and CMake for native dependencies. On Linux, install pkg-config and the ALSA and Opus development packages (`libasound2-dev` and `libopus-dev` on Ubuntu). On Windows, use the x64 MSVC toolchain and the Windows SDK. If CMake 4 rejects the bundled Opus project's policy version, set `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the build environment.
 
 ```sh
 cargo run --release --locked -p stellarr-desktop
 ```
 
-See [0.1.0 release notes](releases/0.1.0.md) for downloads, checksum instructions and the features that still require the web app.
+On macOS with Homebrew Opus, set `OPUS_LIB_DIR` to the installation prefix, for example `OPUS_LIB_DIR=/opt/homebrew/opt/opus` on Apple silicon. The published packages target Linux and Windows.
 
 ## Sign in or try Demo
 
-The interface is in Polish. Enter an instance origin such as `https://chat.example.org` without a path. HTTP is accepted only for loopback development. Enter the login or email and password of an existing account, then choose **Zaloguj się**. The account needs access to a text channel on the selected server.
+Enter an instance origin such as `https://chat.example.org` without a path. The app accepts HTTP only for loopback development. Sign-in requires access to a server with at least one visible text channel.
 
-Tab and Shift+Tab move between controls. Enter activates the focused button or submits the form from a field. **Pokaż** reveals the password and **Ukryj** masks it again. Escape clears it. The form clears the password on submission and the worker keeps the session cookie in memory.
+- **Zaloguj się** submits your login or email and password. If challenged, select an available method, enter the authenticator, email or recovery code, then choose **Potwierdź kod**. **Wyślij kod e-mailem** requests an email code when supported.
+- **SSO w przeglądarce** opens the default browser for approval on supported instances. Check the instance and approve only a request you just started. Return to the app to continue. **Załóż konto** and **Nie pamiętam hasła** open registration and recovery separately. Use the web app for direct passkey flows and mandatory security enrollment.
+- **Demo** opens four local channels with sample members and history. Escape closes an open panel or message action, then returns from Demo to sign-in. Demo does not exercise server features.
 
-Native sign-in requires a password login that returns a session immediately. There is no saved sign-in, MFA challenge, passkey or SSO flow. **Nie pamiętam hasła** opens password recovery in the browser. **Otwórz w przeglądarce** opens the web login page. The two apps have separate sessions.
-
-Choose **Demo** for four local channels with sample members and history. Escape dismisses an open panel or message action first. When none is open, Escape returns from Demo to sign-in and discards local changes. Demo, benchmarks and smoke tests work without an account or a network connection.
+Use Tab and Shift+Tab to move between controls and Enter to activate the focused control. Escape dismisses dialogs. In narrow windows, use the menu button to open the server rail and channel list.
 
 ## Use text channels
 
-- **Navigate.** Choose a server on the left, then a text channel. Click a group heading to collapse or expand it. In narrow windows, open the channel list with the menu button. The members button shows the roster and presence. Avatars come from the bundled defaults. Unread counts start at zero when a server opens and track live activity. The client sends a read acknowledgement when you reach the latest message in a connected channel.
-- **Write.** Click to position the caret. Use Left, Right, Home, End, Backspace or Delete. Paste plain text with Ctrl+V or Command+V on macOS. The single-line composer replaces pasted line breaks and tabs with spaces. Enter or the send arrow submits the draft. After a failed post, retrying the same text and reply target in that channel reuses its message ID.
-- **Act on a message.** Hover over a row to reply, copy the full text or toggle a heart. You can edit or delete your own messages. Submit edits with Enter. Deletion requires confirmation. Escape cancels a message action.
-- **Read and search.** Use the wheel, Up, Down, Page Up or Page Down to scroll. Home and End jump through history when no text field has focus. **Starsze** loads another page when available. The magnifying glass searches the current channel's loaded message bodies. Use the arrows to move between matches.
-- **Sign out.** Use the sign-out icon beside your account and wait for confirmation. Closing the window drops the local session without requesting server logout.
+- **Navigate.** Select a server and a text channel. Click a group heading to collapse or expand it. The members button opens the roster and presence. Live unread counts start at zero on server load. A connected channel sends a read receipt when you reach its latest message.
+- **Compose.** Enter sends, Shift+Enter adds a line. Click to position the caret, drag to select, or hold Shift while moving with the arrow keys. Use Ctrl+A, C, X or V for selection and clipboard operations. On macOS use Command. The composer supports multiline paste and IME preedit. Sending the same failed message again in that channel reuses its client ID when the text and target match.
+- **Format.** Use the formatting button or Ctrl+B for bold, Ctrl+I for italic, Ctrl+Shift+S for strikethrough and Ctrl+E for inline code. Use Command on macOS. Styling applies to inline spans. System fonts supplement the bundled Outfit masks. Glyphs and emoji depend on local fonts, and full paragraph bidirectional layout is unavailable.
+- **Read.** Scroll with the wheel or Page Up and Page Down. **Starsze** loads another page when available. Open search to query the server for text, media or links. Leave the field empty to browse the index. Use **Następna strona** for older results. Indexed results, pinned messages and threads can extend beyond the loaded transcript.
+- **Act on a message.** Hover over its row to reply, copy or toggle a heart. You can edit or delete your own messages. The more menu offers reactions, including server shortcodes, thread replies, pinning and attachment downloads. Access depends on server permissions.
+- **Poll.** Choose **+ → Utwórz ankietę**. Enter the question and two to ten answers, choose a duration from one hour to one week and set whether several answers are allowed. Select **Opublikuj ankietę**. Use the message menu to vote, withdraw a vote or end your own poll.
+- **Attach.** Choose **+ → Wybierz plik z komputera** or drop a file on the window. Check the channel, add an optional caption and confirm. Escape cancels before submission. The app accepts one regular file per post, up to 64 MiB. The server validates media types and can enforce a lower limit. Image and avatar previews use same-instance assets with a 4 MiB download cap. Animated images show a still frame.
+- **Download.** Choose **Pobierz** on a file in the message menu. The app saves a uniquely named file under `Downloads` in your home directory, with a 64 MiB limit. It does not open files automatically. Check the source before opening a download.
+- **Bots.** Choose **+ → Polecenia botów**. Select a command, fill in required options and submit. For a pending result, select **Sprawdź wynik**. Arguments are sent to the installed bot via your instance. Only submit information you intend to share with it.
 
-The composer supports IME preedit and commit. Editing operates on Unicode scalar boundaries. Text selection, rich formatting and full text shaping are unavailable. The [bundled character set](crates/ui/src/text/characters.txt) covers printable ASCII, Polish and German letters and selected punctuation. Other characters, including most emoji, appear as `?`.
+## Direct messages and encryption
 
-## Optional environment settings
+Open **DM** on the server rail. Enter a username to send a friend request. Accept or decline incoming requests, manage friends and blocked users, or open a conversation to read, send text and load earlier messages. **Rozmowa bez E2EE** identifies an unencrypted conversation. Treat its contents as readable by the server.
+
+**Existing v2 encrypted conversations support text under the current key only.** In a locked conversation, enter the 64-hex-digit recovery code and select **Odblokuj**. Spaces and hyphens are accepted. This code is separate from the recovery codes used for sign-in. Failed recovery attempts can deplete the server's backup allowance. Avoid guessing. The client refuses to use the last remaining attempt.
+
+Keep a device with working keys. The desktop app cannot set up or rotate keys, verify safety codes, unlock legacy PIN backups, read previous key periods or decrypt attachments. An unavailable key can leave a conversation in preview mode. Direct messages and active keys stay in memory and are excluded from the optional channel cache.
+
+## Voice channels
+
+Select a speaker-marked channel in the sidebar. You join muted. Use the voice bar to enable the microphone, deafen or leave. Deafening also mutes your microphone. Enable the microphone separately after restoring playback. Opening the social panel mutes the microphone. Check its state before speaking.
+
+The app uses the system's default audio devices and mono Opus at 48 kHz. Allow microphone access in your OS and use headphones to reduce echo. The media server must be reachable over UDP. The client has no TURN or TCP relay fallback, in-app device selector, echo cancellation, noise suppression, private calls, camera or screen sharing.
+
+## Settings and moderation
+
+Choose the gear beside the server name. **Mój profil i preferencje** edits the display name, custom status, bio and pronouns and saves account preferences on the server. These switches can affect other clients. Saving a setting such as email or push notifications does not establish a delivery service.
+
+The server's permissions determine which administration controls appear. You can edit the server name and description, create and edit text or voice channels, manage roles, create and copy invite links, revoke invitations, remove members, ban with an optional reason and lift bans. Check invite destinations before sharing. Role assignment replaces the member's role selection. Confirm the displayed target or choose **Anuluj**. Access can change while a dialog is open, and the server may require fresh authentication.
+
+Deleting a channel reloads the server. Finish sends and clear drafts first. A newly created voice channel may require reloading the server. Use the web app for advanced overrides, account security setup, bot installation and activities.
+
+## History, synchronization and privacy
 
 | Variable | Effect |
 | --- | --- |
 | `STELLARR_URL` | Prefills the editable instance origin. |
-| `STELLARR_SERVER_ID` | Selects the initial server ID within the instance. Without this setting the API chooses the default server. |
-| `STELLARR_CACHE_DIR` | Enables **plaintext** transcript storage. Choose a private directory on a trusted machine. Leave unset for memory only. |
+| `STELLARR_SERVER_ID` | Selects the initial server ID. If unset, the API chooses the default server. |
+| `STELLARR_CACHE_DIR` | Enables **plaintext** channel history on disk. Leave unset for memory only. |
 
-## History, synchronization and privacy
+The network worker keeps the current text channel and three recent channels in memory, up to 1,000 messages each. WebSocket events update the view. HTTP history and the change journal reconcile missed updates. Reconnecting refreshes viewer-specific metadata across loaded pages within a bounded request budget. A sync reset or a long gap can replace older pages with recent history. Counts, quotes and previews may lag after connection trouble.
 
-Drafts stay in memory per channel. **Server switching is blocked while messages are sending or any channel has a draft.** Wait for pending sends and send or clear each draft. Switching clears the previous server’s transcript cache.
+Drafts stay in memory. Server switching waits for pending sends and requires you to send or clear drafts. Switching clears the previous server's transcript cache. **If disk caching is enabled, choose a dedicated private directory.** Files can contain author details, text, quotes, IDs, reactions, polls, link and attachment metadata and sync cursors. They exclude passwords, session cookies, drafts and private conversations. Restoration follows sign-in and an access check. Previously saved rows may be visible during synchronization.
 
-The network worker keeps the current channel and three recently visited channels in memory, with up to 1,000 messages per channel. WebSocket delivers live events. HTTP supplies history and reconciles missed changes on reconnect. After a sync reset or eight journal pages without catching up, the worker can replace the cached window with the latest history page. Only the latest page gets a fresh reaction snapshot on reconnect. Older reactions and quoted replies can be stale.
-
-If you enable disk storage, use a private directory dedicated to the app. **Files contain plaintext** message bodies, quoted text, author data, IDs, reactions and sync state. They exclude passwords, cookies and drafts. The cache is scoped by origin, user, server and channel. Files can survive window close. Sign-in and an access check precede restoration. Restored data can appear while synchronization is in progress. Logout and detected loss of access trigger cleanup. Check for cleanup errors before leaving a shared device.
+Use the sign-out control beside your account and wait for confirmation. Sign-out and detected loss of access trigger channel-cache cleanup. Check for errors before leaving a shared device. Closing the window drops the in-memory session without requesting server logout. Cache files can survive closing the window. Downloaded files and clipboard contents remain outside cache cleanup.
 
 ## Checks and snapshots
 
@@ -57,19 +85,11 @@ cargo run --release --locked --example chat -- target/older.ppm -240 420 580
 
 The native smoke test presents eight scripted frames starting at sign-in and entering Demo and compares the rendered UI against the CPU reference. For headless use, the chat example writes a binary PPM. Its arguments are output path, signed scroll delta from the end, width and height. The default is 1280 × 800. Negative deltas reveal older messages.
 
-To test against the repository API from `desktop/`, build the server and run the opt-in integration test. It starts a fresh local Testing server with disposable accounts and temporary data. The commands below use POSIX shell syntax.
+To test against the repository API from `desktop/`, build the server and run the opt-in integration suite. Each test starts a fresh local Testing server with disposable accounts and temporary data. The encrypted DM round trip requires Node.js 24 or later on PATH to run the web client’s TypeScript encryption code. CI uses Node.js 26. The commands below use POSIX shell syntax.
 
 ```sh
 (cd ../api && cargo build --locked -p stellarr-api --bin stellarr-api)
 STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --release --locked -p stellarr-client --test real_api -- --ignored --nocapture
-```
-
-To test the dependency-free UI core on a machine without a Cargo registry cache, run these POSIX shell commands. Cargo can still require the native workspace dependency index even with a package filter.
-
-```sh
-mkdir -p target
-rustc --edition 2024 --test crates/ui/src/lib.rs -o target/offline-core-tests
-target/offline-core-tests
 ```
 
 ## Measuring performance
@@ -99,9 +119,10 @@ The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same
 
 - [Layout](crates/ui/src/layout.rs), [input](crates/ui/src/input.rs), [animation](crates/ui/src/animation.rs) and [timeline](crates/ui/src/timeline.rs) handle hit testing, focus, transitions and visible rows.
 - [Paint](crates/ui/src/paint.rs) implements clipping, compositing, masks, rounded rectangles and scrolling. The [recorder](crates/ui/src/paint/record.rs) shares geometry with the CPU renderer and caches glyphs in a 1024 × 1024 coverage texture. A separate 504 × 600 RGBA texture holds the mascot scenes and default avatars.
-- [Text](crates/ui/src/text.rs) uses embedded Outfit masks. Unsupported characters display as `?`. See the [character list](crates/ui/src/text/characters.txt) and [license](crates/ui/src/text/OFL.txt). Run `node tools/bake-font.mjs` to rebuild the masks from the web client’s Outfit files.
+- [Text](crates/ui/src/text.rs) uses embedded Outfit masks and [system font fallback](crates/ui/src/text/fallback.rs) for additional grapheme clusters. See the [character list](crates/ui/src/text/characters.txt) and [license](crates/ui/src/text/OFL.txt). Run `node tools/bake-font.mjs` to rebuild the masks from the web client’s Outfit files.
 - [Icons and art](crates/ui/src/icons.rs) use the broken stroke variant from `packages/stellarr-icons`, the mark from `website/src/images/logo/small.svg`, and the login illustration, welcome sticker and 20 default avatars from `web/public/`. Run `node tools/bake-art.mjs` to rebuild them. Both generators work with Node 24+ and local Chrome. The compiled application embeds the generated files and needs neither tool at runtime.
 - [Chat scene](crates/demo/src/lib.rs) and [view](crates/demo/src/view.rs) serve the [native shell](crates/app/src/main.rs), [image exporter](crates/demo/examples/chat.rs) and [engine benchmark](crates/demo/benches/engine.rs).
 - [Sign-in form](crates/demo/src/login.rs), [live snapshots](crates/demo/src/live.rs) and [session controller](crates/app/src/session.rs) connect the native window to the [network worker](crates/client/src/worker.rs) and [channel cache](crates/cache/src/lib.rs).
+- [Channel operations](crates/client/src/chat_ops.rs), [administration](crates/client/src/chat_ops/admin.rs), [moderation](crates/client/src/chat_ops/moderation.rs), [direct messages](crates/client/src/social.rs), [encrypted text](crates/client/src/e2ee.rs) and [voice](crates/client/src/voice/mod.rs) use the signed-in session.
 - [GPU presenter](crates/app/src/gpu.rs) and [shader](crates/app/src/ui.wgsl) draw the recorded commands.
 - [Packaging](packaging/README.md) covers the Linux AppImage, Windows installer and CI checks.
