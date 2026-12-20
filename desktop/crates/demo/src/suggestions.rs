@@ -418,23 +418,6 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::chat_ops::{Op, admin::BotCommand, moderation::Task};
-    pub(super) enum Command {
-        File,
-        Poll,
-        Schedule,
-        Event,
-        Pinned,
-        Status,
-        Bot(BotCommand),
-        Moderate(Task, String),
-    }
-    enum Pick {
-        Mention,
-        Command(Command),
-        Person(bool),
-    }
-
     fn scene(w: u32) -> ChatScene {
         let mut scene =
             ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
