@@ -664,3 +664,63 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
     worker.join().unwrap();
     assert_eq!(count, 1);
 }
+
+#[test]
+fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_clear() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        let mut row = message("1");
+        row["content"] = "Mapa https://example.test/route".into();
+        let card = json!({"id":"p","domain":"example.test","url":"https://example.test/route","title":"Mapa","description":"12 km","thumbnailUrl":"https://example.invalid/tracker"});
+        row["embeds"] = json!([card]);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[row],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        let sync = "GET /api/channels/general/messages/sync?after=1";
+        let unchanged =
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false});
+        server.reply(server.accept(), sync, unchanged.clone());
+        for (room, id, cards) in [
+            ("other", "1", json!([])),
+            ("general", "missing", json!([card])),
+            ("general", "1", json!([])),
+            ("general", "1", json!([])),
+            ("general", "1", json!([card])),
+        ] {
+            ws.send(Message::text(json!({"type":"event","name":"MessageEmbedsUpdated","data":{"channelId":room,"messageId":id,"embeds":cards}}).to_string())).unwrap();
+        }
+        drop(ws);
+        let mut ws = server.join(server.accept());
+        row["embeds"] = json!([]);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages",
+            json!({"messages":[row],"syncCursor":"1","nextCursor":null}),
+        );
+        server.reply(server.accept(), sync, unchanged);
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap()
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut seen = Vec::new();
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Snapshot { messages, .. } if !messages.is_empty() => {
+                assert_eq!(messages.len(), 1);
+                assert_eq!(messages[0].content, "Mapa https://example.test/route");
+                seen.push(messages[0].embeds.len());
+            }
+            Event::Ended(_) => break,
+            _ => {}
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!(seen, [1, 0, 1, 0]);
+}

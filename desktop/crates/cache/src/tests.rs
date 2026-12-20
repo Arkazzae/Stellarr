@@ -213,3 +213,29 @@ fn reaction_ownership_and_deleted_quotes_survive_late_events() {
     assert!(cache.upsert(reply));
     assert!(cache.get("reply").unwrap().reply_to.is_none());
 }
+
+#[test]
+fn preview_dto_survives_history_and_counts_towards_the_cache_budget() {
+    let mut page = history(&["a"]);
+    let dto = serde_json::json!({"id":"p","domain":"map.example","provider":"maps","kind":"link","url":"https://map.example/","title":"Walk","description":"12 km","thumbnailUrl":"/assets/abc","animationUrl":"/assets/def"});
+    page.messages[0].embeds = serde_json::from_value(serde_json::json!([dto])).unwrap();
+    let mut c = Cache::new(scope(), 10);
+    assert!(c.replace(page));
+    let stored = serde_json::to_value(&c.get("a").unwrap().embeds[0]).unwrap();
+    for field in [
+        "description",
+        "thumbnailUrl",
+        "animationUrl",
+        "kind",
+        "provider",
+        "id",
+    ] {
+        assert_eq!(stored[field], dto[field]);
+    }
+    let mut bad = dto;
+    bad["description"] = "x".repeat(513_000).into();
+    let mut next = c.get("a").unwrap().clone();
+    next.embeds = serde_json::from_value(serde_json::json!([bad])).unwrap();
+    assert!(!c.metadata(next));
+    assert_eq!(c.sync_cursor(), Some("12"));
+}

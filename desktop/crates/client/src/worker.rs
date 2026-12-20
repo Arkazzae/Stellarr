@@ -1,3 +1,4 @@
+mod previews;
 mod typing;
 mod unread;
 use crate::{
@@ -206,6 +207,18 @@ impl Chat<'_> {
             return;
         }
         let messages = self.cache.snapshot();
+        // Preview images are copies served by our authenticated origin.
+        // Never follow an external page, animation or thumbnail URL.
+        for path in messages
+            .iter()
+            .rev()
+            .filter(|m| !m.embeds.is_empty() && !m.content.contains("||"))
+            .flat_map(|m| &m.embeds)
+            .filter_map(|e| e.thumbnail_url.as_deref())
+            .take(32)
+        {
+            crate::images::queue(&self.images, path, false);
+        }
         for file in messages.iter().rev().flat_map(|m| &m.attachments).take(64) {
             if let Some(path) = &file.preview_url {
                 crate::images::queue(&self.images, path, false);
@@ -425,6 +438,31 @@ impl Chat<'_> {
                 Err(ACCESS)
             }
             _ if self.channel().is_empty() || data["channelId"] != self.channel() => Ok(false),
+            "MessageEmbedsUpdated" => {
+                let Some(slot) = data["messageId"].as_str().and_then(|id| self.cache.get(id))
+                else {
+                    return Ok(false);
+                };
+                let Ok(embeds) =
+                    serde_json::from_value::<Vec<stellarr_cache::Embed>>(data["embeds"].clone())
+                else {
+                    return Ok(false);
+                };
+                // No edit sequence in this event. Never restore cards for a
+                // link removed by a newer edit, or resurrect an evicted row.
+                if embeds == slot.embeds
+                    || embeds.len() > 64
+                    || slot.edited_at.is_some()
+                        && embeds
+                            .iter()
+                            .any(|e| !previews::references(&slot.content, &e.url))
+                {
+                    return Ok(false);
+                }
+                let mut row = slot.clone();
+                row.embeds = embeds;
+                Ok(self.cache.metadata(row))
+            }
             "PollUpdated" | "PollVoteChanged" => {
                 let id = data["messageId"].as_str().ok_or(INVALID)?;
                 let Some(mut message) = self.cache.get(id).cloned() else {

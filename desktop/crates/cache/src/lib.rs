@@ -71,11 +71,45 @@ pub struct Attachment {
     pub preview_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Embed {
+    // Older local history only stored domain, title and URL.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub provider: String,
+    pub provider_id: Option<String>,
+    pub start_seconds: Option<i64>,
     pub domain: String,
     pub title: Option<String>,
     pub url: String,
+    pub description: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub animation_url: Option<String>,
+}
+
+impl Embed {
+    fn weight(&self) -> usize {
+        self.id.len()
+            + self.kind.len()
+            + self.provider.len()
+            + self.url.len()
+            + self.domain.len()
+            + [
+                &self.provider_id,
+                &self.title,
+                &self.description,
+                &self.thumbnail_url,
+                &self.animation_url,
+            ]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum::<usize>()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,11 +145,7 @@ impl Message {
                         + a.preview_url.as_ref().map_or(0, String::len)
                 })
                 .sum::<usize>()
-            + self
-                .embeds
-                .iter()
-                .map(|e| e.url.len() + e.domain.len() + e.title.as_ref().map_or(0, String::len))
-                .sum::<usize>()
+            + self.embeds.iter().map(Embed::weight).sum::<usize>()
             + self.poll.as_ref().map_or(0, |p| {
                 p.question.len()
                     + p.answers
@@ -330,6 +360,9 @@ impl Cache {
         let Some(slot) = self.keys.get(&m.id).and_then(|k| self.rows.get_mut(k)) else {
             return false;
         };
+        if slot.edited_at != m.edited_at || slot.created_at != m.created_at {
+            return false;
+        }
         if let Some(poll) = &mut m.poll
             && poll.mine.is_none()
         {
@@ -371,7 +404,9 @@ impl Cache {
             {
                 let mut next = existing.clone();
                 next.poll = m.poll;
-                next.embeds = m.embeds;
+                if existing.edited_at == m.edited_at && existing.content == m.content {
+                    next.embeds = m.embeds;
+                }
                 next.pinned_at = m.pinned_at;
                 changed |= self.metadata(next);
             }
