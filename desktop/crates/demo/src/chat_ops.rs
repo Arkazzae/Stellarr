@@ -5,6 +5,7 @@ mod agenda;
 mod form;
 mod moderation;
 mod security;
+mod servers;
 use std::{path::PathBuf, sync::Arc};
 use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
@@ -61,6 +62,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Servers(servers::Step),
     Security(stellarr_client::chat_ops::security::Op),
     Agenda(Box<agenda::Step>),
     Member(Box<moderation::Target>),
@@ -259,6 +261,7 @@ impl ChatScene {
             ]
             .into_iter()
             .chain(agenda::menu())
+            .chain([servers::menu()])
             .collect(),
         )
     }
@@ -292,6 +295,7 @@ impl ChatScene {
                 self.notice("Przerwano transfer pliku.")
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
+            ResultView::Servers(view) => servers::show(&mut self.tools, view),
             ResultView::Security(view) => security::show(&mut self.tools, view),
             ResultView::Agenda(view) => {
                 let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
@@ -400,6 +404,10 @@ impl ChatScene {
                     return;
                 };
                 op
+            }
+            Pick::Servers(step) => {
+                servers::choose(&mut self.tools, step);
+                return;
             }
             Pick::Security(task) => {
                 let title = self.tools.choices[i].0.clone();

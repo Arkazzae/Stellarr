@@ -783,6 +783,11 @@ impl Chat<'_> {
                     if matches!(view, ResultView::Done) {
                         self.changed().await;
                     }
+                    if let ResultView::Servers(chat_ops::servers::View::Joined(server)) = &view
+                        && !self.servers.contains(&server.id)
+                    {
+                        self.servers.push(server.id.clone());
+                    }
                     if let ResultView::Admin(chat_ops::admin::Panel::UpdatedChannel(room)) = &view
                         && room.kind == "text"
                         && !self.ids.contains(&room.id)

@@ -4,6 +4,7 @@ pub mod admin;
 pub mod agenda;
 pub mod moderation;
 pub mod security;
+pub mod servers;
 use crate::{
     INVALID, Message, NETWORK, ResultWire,
     http::{Api, checked, read, valid_id},
@@ -20,6 +21,7 @@ use stellarr_cache::{Attachment, Cache, Poll, Quote};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     Security(security::Op),
+    Servers(servers::Request),
     Moderate(moderation::Task),
     Admin(admin::Request),
     Agenda(agenda::Request),
@@ -61,6 +63,7 @@ pub struct Thread {
 #[derive(Debug)]
 pub enum ResultView {
     Security(security::View),
+    Servers(servers::View),
     Moderated(moderation::View),
     Admin(admin::Panel),
     Agenda(agenda::View),
@@ -199,6 +202,7 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
         _ => None,
     };
     let body = match op {
+        Op::Servers(req) => return servers::execute(api, req).await.map(ResultView::Servers),
         Op::Security(task) => return security::execute(api, task).await.map(ResultView::Security),
         Op::Moderate(task) => {
             return moderation::execute(api, &scope, task)

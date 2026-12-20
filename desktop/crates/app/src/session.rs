@@ -169,6 +169,7 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Connect {
+                    access,
                     origin,
                     username,
                     password,
@@ -185,20 +186,10 @@ impl Session {
                             .map(Into::into),
                     };
                     let wake = self.wake.clone();
-                    match Client::start(credentials, move || {
+                    match Client::connect(credentials, access, move || {
                         let _ = wake.send_event(());
                     }) {
                         Ok(client) => self.client = Some(client),
-                        Err(error) => login.error(error),
-                    }
-                }
-                Some(LoginAction::Open { origin, path }) => {
-                    match stellarr_client::account_url(&origin, path) {
-                        Ok(url) => {
-                            if open::that_detached(url).is_err() {
-                                login.error("Nie udało się otworzyć przeglądarki.")
-                            }
-                        }
                         Err(error) => login.error(error),
                     }
                 }
@@ -446,6 +437,12 @@ impl Session {
                     self.end("Nie udało się otworzyć przeglądarki.")
                 }
             }
+            Update::Recovery(result) => {
+                self.client = None;
+                if let Some(login) = &mut self.login {
+                    login.recovery(result)
+                }
+            }
             Update::Enrollment(state) => {
                 if let Some(chat) = &mut self.chat {
                     chat.leave_voice()
@@ -533,6 +530,14 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     use stellarr_client::chat_ops::{ResultView, admin::Panel};
+                    if let ResultView::Servers(stellarr_client::chat_ops::servers::View::Joined(
+                        server,
+                    )) = &result
+                        && !self.servers.contains(&server.id)
+                    {
+                        self.servers.push(server.id.clone());
+                        chat.add_server(server.name.clone());
+                    }
                     if let ResultView::Admin(Panel::UpdatedChannel(room)) = &result
                         && room.kind == "text"
                     {
