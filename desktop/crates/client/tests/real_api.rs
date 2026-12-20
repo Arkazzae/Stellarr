@@ -35,13 +35,13 @@ fn server() -> (Server, String) {
     let bin = std::env::var_os("STELLARR_API_BIN")
         .expect("set STELLARR_API_BIN to the local API executable");
     let dir = std::env::temp_dir().join(format!("stellarr-api-test-{}", new_message_id()));
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     }
-    builder.create(&dir).unwrap();
+    #[cfg(not(unix))]
+    fs::create_dir(&dir).unwrap();
     let mut server = Server {
         dir,
         child: None,
