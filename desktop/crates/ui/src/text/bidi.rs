@@ -59,11 +59,16 @@ pub(super) fn render(
 pub fn fitting_prefix(value: &str, size: u32, limit: u32) -> usize {
     if value.len() <= fallback::MAX_BYTES
         && value.len() as u64 * u64::from(size) <= 5 * u64::from(limit)
-        && !value.contains(['\r', '\n'])
-        && width(value, size) <= limit
+        && directional(value)
     {
-        return value.len();
+        return fallback::directional_fit(value, size, limit, || {
+            measure_prefix(value, size, limit)
+        });
     }
+    measure_prefix(value, size, limit)
+}
+
+fn measure_prefix(value: &str, size: u32, limit: u32) -> usize {
     let mut consumed = 0;
     let mut remaining = limit;
     while consumed < value.len() {
@@ -259,6 +264,19 @@ mod tests {
         for x in 0..=width(marks, 16) {
             let at = caret_at(marks, 16, x);
             assert!(at == marks.len() || units(marks).any(|(i, _)| i == at));
+        }
+    }
+
+    #[test]
+    fn remembered_prefix_tracks_size_and_limit() {
+        let value = "See you at 19:30 — غداً نلتقي في الحديقة";
+        for size in [15, 20, 15] {
+            for w in [225, 225, 256, 1024, 225, 15, 0] {
+                let end = fitting_prefix(value, size, w);
+                assert!(width(&value[..end], size) <= w || units(&value[..end]).count() == 1);
+                fallback::clear_cache();
+                assert_eq!(fitting_prefix(value, size, w), end);
+            }
         }
     }
 

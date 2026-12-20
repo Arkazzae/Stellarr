@@ -299,6 +299,42 @@ fn main() {
     for rows in [1_000, 10_000] {
         timeline(rows);
     }
+    for (label, body) in [
+        (
+            "latin",
+            "Spotkajmy się o 20:30 przy zachodniej bramie. Stamtąd pójdziemy na wzgórze.",
+        ),
+        ("arabic", "مرحباً بكم في النادي، كيف حالكم اليوم؟"),
+        ("mixed", "See you at 19:30 — غداً نلتقي في الحديقة"),
+    ] {
+        measure(
+            &format!("{label} wrap 225"),
+            16,
+            || (),
+            |_, _| {
+                for line in wrap(black_box(body), 15, 225) {
+                    black_box(line);
+                }
+            },
+        );
+        measure(
+            &format!("{label} record"),
+            16,
+            || (),
+            |_, _| {
+                sprites.reset();
+                stellarr_ui::text::draw(
+                    &mut sprites,
+                    0,
+                    0,
+                    body,
+                    15,
+                    stellarr_ui::paint::Color::rgb(255, 255, 255),
+                );
+                black_box(sprites.commands());
+            },
+        );
+    }
     let body = "Spotkajmy się o 20:30 przy zachodniej bramie. Stamtąd pójdziemy na wzgórze obok starego obserwatorium. Pamiętajcie o latarkach i ciepłych ubraniach!";
     assert!(wrap(body, 15, 420).count() >= 2);
     measure(

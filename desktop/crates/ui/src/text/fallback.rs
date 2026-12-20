@@ -7,6 +7,7 @@ use std::{cell::RefCell, collections::HashMap};
 struct Run {
     buffer: Buffer,
     advance: u64,
+    last_fit: Option<(u32, usize)>,
     image: Option<(Color, Vec<u8>)>,
 }
 struct Fonts {
@@ -77,6 +78,33 @@ pub(super) fn directional(
     })
 }
 
+// A single width per shaped run covers repeated measurement and painting.
+// Prefix shaping can itself evict the run, so release the borrow first.
+pub(super) fn directional_fit(
+    value: &str,
+    size: u32,
+    limit: u32,
+    measure: impl FnOnce() -> usize,
+) -> usize {
+    debug_assert!(value.len() <= MAX_BYTES);
+    let known = with_run(value, size, false, true, |run, _, _, _| {
+        if (run.advance + 32) / 64 <= u64::from(limit) {
+            Some(value.len())
+        } else {
+            run.last_fit
+                .filter(|(w, _)| *w == limit)
+                .map(|(_, end)| end)
+        }
+    });
+    known.unwrap_or_else(|| {
+        let end = measure();
+        with_run(value, size, false, true, |run, _, _, _| {
+            run.last_fit = Some((limit, end))
+        });
+        end
+    })
+}
+
 // LTR isolation matches the web message container, including lines whose
 // first strong character is Arabic followed by a Latin name or number.
 pub(super) const LTR: &str = "\u{200e}";
@@ -140,6 +168,7 @@ fn with_run<T>(
                     buffer,
                     advance,
                     image: None,
+                    last_fit: None,
                 },
             );
             // Charge for shaped text and potential RGBA coverage. Cap the
