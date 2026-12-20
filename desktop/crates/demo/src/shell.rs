@@ -1,3 +1,4 @@
+mod navigation;
 use super::*;
 use Control::*;
 
@@ -112,6 +113,7 @@ impl Row {
 }
 #[derive(Default)]
 pub(super) struct Shell {
+    navigation: Option<navigation::Navigation>,
     pub media_open: bool,
     pub sound_page: Option<u8>,
     pub devices_open: bool,
@@ -366,6 +368,9 @@ impl ChatScene {
         )
     }
     pub(super) fn group(&self, i: usize) -> &str {
+        if let Some(nav) = &self.shell.navigation {
+            return nav.title(i);
+        }
         self.shell
             .channels
             .get(i)
@@ -381,6 +386,9 @@ impl ChatScene {
         r
     }
     fn nav(&self, mut visit: impl FnMut(Control, Rect)) -> i32 {
+        if let Some(nav) = &self.shell.navigation {
+            return self.section_rows(nav, visit);
+        }
         let r = self.geometry.rail;
         let mut y = 12;
         let mut folded = false;
@@ -427,33 +435,43 @@ impl ChatScene {
             if self.shell.voice_folded {
                 return y + 12;
             }
-            for (i, c) in voice.rooms.iter().enumerate() {
-                let height = 32 + 32 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
-                visit(
-                    Voice(i),
-                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
-                );
-                if voice.current == Some(i)
-                    && let Some(members) = voice.members.get(&c.id)
-                {
-                    for (n, m) in members.iter().enumerate() {
-                        if m.user_id != self.shell.me_id {
-                            visit(
-                                Level(n),
-                                Rect::new(
-                                    r.x + r.width as i32 - 60,
-                                    r.y + y + 38 + 32 * n as i32 - self.shell.rail_y,
-                                    48,
-                                    20,
-                                ),
-                            );
-                        }
-                    }
-                }
-                y += height as i32;
+            for i in 0..voice.rooms.len() {
+                y += self.voice_row(i, y, &mut visit);
             }
         }
         y + 12
+    }
+    fn voice_row(&self, i: usize, y: i32, visit: &mut impl FnMut(Control, Rect)) -> i32 {
+        let r = self.geometry.rail;
+        let Some(voice) = &self.voice else {
+            return 0;
+        };
+        let Some(c) = voice.rooms.get(i) else {
+            return 0;
+        };
+        let height = 32 + 32 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
+        visit(
+            Voice(i),
+            Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
+        );
+        if voice.current == Some(i)
+            && let Some(members) = voice.members.get(&c.id)
+        {
+            for (n, m) in members.iter().enumerate() {
+                if m.user_id != self.shell.me_id {
+                    visit(
+                        Level(n),
+                        Rect::new(
+                            r.x + r.width as i32 - 60,
+                            r.y + y + 38 + 32 * n as i32 - self.shell.rail_y,
+                            48,
+                            20,
+                        ),
+                    );
+                }
+            }
+        }
+        height as i32
     }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;

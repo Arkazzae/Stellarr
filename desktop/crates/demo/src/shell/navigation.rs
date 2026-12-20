@@ -1,0 +1,156 @@
+//! Server order is separate from stable transcript, draft and voice indices.
+use super::*;
+use std::sync::Arc;
+use stellarr_client::{Channel as RoomInfo, chat_ops::admin::order::Layout};
+
+pub(super) struct Navigation {
+    groups: Vec<Section>,
+}
+struct Section {
+    title: String,
+    key: SectionKey,
+    rows: Vec<Control>,
+}
+#[derive(PartialEq)]
+enum SectionKey {
+    Text,
+    Voice,
+    Section(String),
+}
+impl Navigation {
+    pub(super) fn title(&self, i: usize) -> &str {
+        self.groups.get(i).map_or("", |s| &s.title)
+    }
+}
+impl ChatScene {
+    pub fn active_server(&self) -> usize {
+        self.shell.server
+    }
+    pub fn rename_server(&mut self, i: usize, name: String) {
+        if let Some(label) = self.shell.servers.get_mut(i) {
+            label.clone_from(&name);
+            if i == self.shell.server
+                && let Some(live) = &mut self.live
+            {
+                live.server = name;
+            }
+        }
+    }
+
+    /// The caller verifies the account and server before handing over the
+    /// previous scene. Never reattach a draft by its old list position.
+    pub fn restore_drafts(&mut self, old: Self, old_ids: &[String], ids: &[String]) {
+        for (mut room, id) in old.rooms.into_iter().zip(old_ids) {
+            if let Some(i) = ids.iter().position(|v| v == id)
+                && let Some(new) = self.rooms.get_mut(i)
+            {
+                room.cancel();
+                new.draft = room.draft;
+                new.code = room.code;
+            }
+        }
+        self.relayout();
+    }
+
+    pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
+        let mut groups = vec![
+            Section {
+                key: SectionKey::Text,
+                title: "Tekstowe".into(),
+                rows: vec![],
+            },
+            Section {
+                key: SectionKey::Voice,
+                title: "Głosowe".into(),
+                rows: vec![],
+            },
+        ];
+        groups.extend(layout.sections.iter().map(|s| Section {
+            key: SectionKey::Section(s.id.clone()),
+            title: s.name.clone(),
+            rows: vec![],
+        }));
+        let mut voice = Vec::new();
+        let mut order = Vec::new();
+        for kind in ["text", "voice"] {
+            for room in layout.rooms.iter().filter(|r| r.kind == kind) {
+                let section = layout
+                    .sections
+                    .iter()
+                    .position(|s| Some(&s.id) == room.section_id.as_ref());
+                let group = &mut groups[section.map_or(usize::from(kind == "voice"), |i| i + 2)];
+                if kind == "voice" {
+                    group.rows.push(Voice(voice.len()));
+                    voice.push(RoomInfo {
+                        id: room.id.clone(),
+                        name: room.name.clone(),
+                    });
+                } else if let Some(i) = ids.iter().position(|id| *id == room.id) {
+                    if self.live.as_ref().and_then(|l| l.names.get(i)) != Some(&room.name)
+                        || self.shell.channels.get(i).map(|d| &d.0) != Some(&room.topic)
+                    {
+                        self.update_text_channel(i, room.name.clone(), room.topic.clone());
+                    }
+                    order.push((i, section.map(|_| group.title.clone()).unwrap_or_default()));
+                    group.rows.push(Channel(i));
+                }
+            }
+        }
+        if !layout.sections.is_empty() {
+            groups.retain(|g| !g.rows.is_empty() || matches!(g.key, SectionKey::Section(_)));
+        }
+        let mut folded = Vec::new();
+        if let Some(old) = &self.shell.navigation {
+            for &i in &self.shell.collapsed {
+                if let Some(old) = old.groups.get(i)
+                    && let Some(j) = groups.iter().position(|g| g.key == old.key)
+                {
+                    folded.push(j);
+                }
+            }
+        }
+        let offset = self.shell.rail_y;
+        self.shell.navigation = Some(Navigation { groups });
+        self.channel_order(order, voice);
+        self.shell.collapsed = folded;
+        self.shell.rail_y =
+            offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+        self.refresh();
+    }
+
+    pub(super) fn section_rows(
+        &self,
+        nav: &Navigation,
+        mut visit: impl FnMut(Control, Rect),
+    ) -> i32 {
+        let r = self.geometry.rail;
+        let row = |y, h| {
+            Rect::new(
+                r.x + 8,
+                r.y + y - self.shell.rail_y,
+                r.width.saturating_sub(16),
+                h,
+            )
+        };
+        let mut y = 12;
+        for (i, g) in nav.groups.iter().enumerate() {
+            if i > 0 {
+                y += 16;
+            }
+            visit(Group(i), row(y, 26));
+            y += 26;
+            if self.shell.collapsed.contains(&i) {
+                continue;
+            }
+            for &c in &g.rows {
+                if let Voice(n) = c {
+                    y += self.voice_row(n, y, &mut visit);
+                } else {
+                    visit(c, row(y, 32));
+                    y += 32;
+                }
+            }
+        }
+        y + 12
+    }
+}

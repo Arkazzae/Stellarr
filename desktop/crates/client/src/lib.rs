@@ -26,6 +26,13 @@ pub struct Credentials {
     pub cache_dir: Option<PathBuf>,
 }
 
+#[derive(Debug)]
+pub struct NavigationContext {
+    pub server: Channel,
+    pub permissions: Vec<String>,
+    pub voice: std::collections::HashMap<String, Vec<voice::Member>>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Channel {
     pub id: String,
@@ -118,6 +125,7 @@ pub enum Event {
     Lookup(String, u64, chat_ops::ResultView),
     Voice(voice::Update),
     Bootstrap {
+        layout: Arc<chat_ops::admin::order::Layout>,
         voice: Box<voice::Controller>,
         server: Channel,
         me: String,
@@ -130,9 +138,10 @@ pub enum Event {
     },
     /// Fresh display order. Commands still address channels by their IDs.
     ChannelLayout {
-        rooms: Vec<(Channel, String, String)>,
-        voice: Vec<Channel>,
+        layout: Arc<chat_ops::admin::order::Layout>,
+        context: Option<Box<NavigationContext>>,
     },
+    ServerUpdated(Channel),
     SwitchFailed,
     Presence(String, String),
     Profile(Member),

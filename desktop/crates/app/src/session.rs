@@ -583,6 +583,7 @@ impl Session {
                 }
             }
             Update::Bootstrap {
+                layout,
                 voice,
                 server,
                 me,
@@ -595,6 +596,10 @@ impl Session {
             } => {
                 self.switching = false;
                 self.live = false;
+                let previous = self.chat.take().filter(|chat| {
+                    self.me == me_id && self.servers.get(chat.active_server()) == Some(&server.id)
+                });
+                let old_ids = std::mem::take(&mut self.ids);
                 self.me = me_id;
                 self.members = members;
                 self.unread = vec![0; channels.len()];
@@ -623,6 +628,10 @@ impl Session {
                 chat.voice = Some(*voice);
                 chat.servers(names, current);
                 chat.channels(details);
+                chat.navigation(layout, &self.ids);
+                if let Some(old) = previous {
+                    chat.restore_drafts(old, &old_ids, &self.ids);
+                }
                 chat.unread(self.unread.clone());
                 self.chat = Some(chat);
                 self.roster(true);
@@ -651,26 +660,32 @@ impl Session {
                     client.command(Command::MarkDirect(id));
                 }
             }
-            Update::ChannelLayout { rooms, voice } => {
+            Update::ServerUpdated(server) => {
+                if let Some(i) = self.servers.iter().position(|id| id == &server.id)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.rename_server(i, server.name);
+                }
+            }
+            Update::ChannelLayout { layout, context } => {
                 if let Some(chat) = &mut self.chat {
-                    let mut order = Vec::new();
-                    for (room, topic, section) in rooms {
-                        let index = self
-                            .ids
-                            .iter()
-                            .position(|id| *id == room.id)
-                            .unwrap_or_else(|| {
-                                self.ids.push(room.id);
-                                self.latest.push(None);
-                                self.read.push(None);
-                                self.unread.push(0);
-                                self.attempts.push(None);
-                                self.ids.len() - 1
-                            });
-                        chat.update_text_channel(index, room.name, topic);
-                        order.push((index, section));
+                    if let Some(context) = context {
+                        chat.rename_server(chat.active_server(), context.server.name);
+                        chat.composer_permissions(context.permissions);
+                        if let Some(v) = &mut chat.voice {
+                            v.members = context.voice;
+                        }
                     }
-                    chat.channel_order(order, voice)
+                    for room in layout.rooms.iter().filter(|r| r.kind == "text") {
+                        if !self.ids.contains(&room.id) {
+                            self.ids.push(room.id.clone());
+                            self.latest.push(None);
+                            self.read.push(None);
+                            self.unread.push(0);
+                            self.attempts.push(None);
+                        }
+                    }
+                    chat.navigation(layout, &self.ids);
                 }
             }
             Update::Lookup(channel, token, result) => {

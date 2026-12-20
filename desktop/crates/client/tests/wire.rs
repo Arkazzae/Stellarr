@@ -183,16 +183,19 @@ fn message(id: &str) -> Value {
     json!({"channelId":"general","id":id,"createdAt":"2025-01-01T10:00:00Z","content":id,
         "author":{"id":"user","displayName":"Test"}})
 }
+fn reply_bootstrap(server: &Server) {
+    server.reply(server.accept(),"GET /api/bootstrap",json!({
+        "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Server"},
+        "channels":[{"kind":"voice","id":"v","name":"Call"},{"kind":"text","id":"general","name":"General"}]
+    }));
+}
 fn bootstrap(server: &Server) -> (TcpStream, TcpStream) {
     let login = server.reply(server.accept(), "POST /api/auth/login", json!({}));
     assert_eq!(
         login,
         json!({"username":"test","password":"dummy","keepSignedIn":false})
     );
-    server.reply(server.accept(),"GET /api/bootstrap",json!({
-        "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Server"},
-        "channels":[{"kind":"voice","id":"v","name":"Call"},{"kind":"text","id":"general","name":"General"}]
-    }));
+    reply_bootstrap(server);
     let (a, b) = (server.accept(), server.accept());
     let mut start = [0; 9];
     let deadline = Instant::now() + LIMIT;
@@ -238,6 +241,11 @@ fn script(server: Server, id: String) {
     .unwrap();
     drop(ws);
     let mut ws = server.join(server.accept());
+    server.reply(server.accept(),"GET /api/bootstrap",json!({
+        "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Renamed"},
+        "sections":[{"id":"s","name":"Group"}],
+        "channels":[{"kind":"text","id":"general","name":"General","sectionId":"s"},{"kind":"voice","id":"v","name":"Call","sectionId":"s"}]
+    }));
     server.reply(
         server.accept(),
         "GET /api/channels/general/messages",
@@ -267,6 +275,7 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
     let mut rows = Vec::new();
     let mut ack = false;
     let mut lost = false;
+    let mut refreshed = false;
     let deadline = Instant::now() + LIMIT;
     loop {
         match channel_event(&client, &rx, deadline) {
@@ -282,9 +291,16 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
                         client_message_id: send_id.clone()
                     }));
                 } else {
-                    assert!(ack && lost);
+                    assert!(ack && lost && refreshed);
                     assert_eq!(rows, ["0", "1", "2", "3"]);
                 }
+            }
+            Event::ChannelLayout { layout, .. } => {
+                assert!(lost);
+                assert_eq!(layout.sections[0].name, "Group");
+                assert_eq!(layout.rooms[0].id, "general");
+                assert_eq!(layout.rooms[1].section_id.as_deref(), Some("s"));
+                refreshed = true;
             }
             Event::Status("Reconnecting") => lost = true,
             Event::Snapshot { messages, .. } => {
@@ -696,6 +712,7 @@ fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_cle
         }
         drop(ws);
         let mut ws = server.join(server.accept());
+        reply_bootstrap(&server);
         row["embeds"] = json!([]);
         server.reply(
             server.accept(),

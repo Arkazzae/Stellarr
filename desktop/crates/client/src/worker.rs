@@ -1,3 +1,4 @@
+mod navigation;
 mod previews;
 mod typing;
 mod unread;
@@ -34,7 +35,19 @@ pub async fn run(
         return Ok(());
     };
     let mut data = api.bootstrap().await?;
+    let mut selected = None;
     loop {
+        let layout = crate::chat_ops::admin::order::navigation(&data);
+        // Keep the worker's initial subscription at index zero. The rail
+        // follows the independent server order captured above.
+        if let Some(id) = selected.take()
+            && let Some(i) = data
+                .channels
+                .iter()
+                .position(|r| r.kind == "text" && r.channel.id == id)
+        {
+            data.channels[..=i].rotate_right(1);
+        }
         let details = data
             .channels
             .iter()
@@ -86,6 +99,7 @@ pub async fn run(
             }
         }
         out.emit(Event::Bootstrap {
+            layout: layout.clone(),
             voice: Box::new(voice),
             me_id: scope.user_id.clone(),
             members: data.members,
@@ -117,6 +131,7 @@ pub async fn run(
             tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
         let (photos, requests) = mpsc::channel(1);
         let mut chat = Chat {
+            layout,
             photos,
             wallpaper,
             marks,
@@ -156,6 +171,9 @@ pub async fn run(
         }
         match result? {
             Some(next) => {
+                if next.server.id == chat.api.server {
+                    selected = Some(chat.channel().to_owned());
+                }
                 api = (*chat.api).clone();
                 api.server.clone_from(&next.server.id);
                 data = next;
@@ -181,6 +199,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 }
 
 struct Chat<'a> {
+    layout: Arc<crate::chat_ops::admin::order::Layout>,
     marks: unread::Marks,
     vault: crate::e2ee::Vault,
     wallpaper: tokio::sync::watch::Sender<crate::images::wallpaper::Refresh>,
@@ -426,17 +445,8 @@ impl Chat<'_> {
         }
         match name {
             "SessionEnded" => Err(SESSION),
-            "ServerAccessRevoked" | "PermissionsChanged" | "ChannelAccessChanged" => Err(ACCESS),
+            "ServerAccessRevoked" => Err(ACCESS),
             "ServerMemberRemoved" if data["userId"] == self.cache.scope().user_id => Err(ACCESS),
-            "ChannelLayoutChanged"
-                if data["channels"].as_array().is_some_and(|list| {
-                    self.ids
-                        .iter()
-                        .any(|id| !list.iter().any(|item| item["id"] == *id))
-                }) =>
-            {
-                Err(ACCESS)
-            }
             _ if self.channel().is_empty() || data["channelId"] != self.channel() => Ok(false),
             "MessageEmbedsUpdated" => {
                 let Some(slot) = data["messageId"].as_str().and_then(|id| self.cache.get(id))
@@ -678,37 +688,6 @@ impl Chat<'_> {
         Ok(())
     }
 
-    // Retain room state by ID across reordering. A change to the set of
-    // authorized rooms that removes a channel, or makes the first one
-    // available, requires a fresh session scope and hub subscription.
-    async fn refresh_layout(&mut self, data: &crate::http::Bootstrap) -> ResultWire<bool> {
-        let mut rooms = Vec::new();
-        let mut voice = Vec::new();
-        let mut ids = Vec::new();
-        for r in &data.channels {
-            match r.kind.as_str() {
-                "text" => {
-                    let section = data
-                        .sections
-                        .iter()
-                        .find(|s| Some(&s.id) == r.section.as_ref())
-                        .map(|s| s.name.clone())
-                        .unwrap_or_default();
-                    ids.push(r.channel.id.clone());
-                    rooms.push((r.channel.clone(), r.topic.clone(), section));
-                }
-                "voice" => voice.push(r.channel.clone()),
-                _ => {}
-            }
-        }
-        if self.ids.is_empty() != ids.is_empty() || self.ids.iter().any(|id| !ids.contains(id)) {
-            return Ok(true);
-        }
-        self.ids = ids;
-        self.out.emit(Event::ChannelLayout { rooms, voice }).await;
-        Ok(false)
-    }
-
     // Hub events aren't replayed. Never reuse consent to send plaintext
     // when a previously protected conversation was disabled during a gap.
     async fn resume_direct(&mut self) -> ResultWire<()> {
@@ -800,6 +779,7 @@ impl Chat<'_> {
                         Update::Joined(channel) if channel == self.channel() => {
                             if disconnected {
                                 disconnected = false;
+                                if let Some(next) = self.resync_navigation().await? { return Ok(Some(next)); }
                                 self.resume_direct().await?;
                             }
                             joined = true;
@@ -825,6 +805,11 @@ impl Chat<'_> {
                             self.out.emit(Event::Status("Reconnecting")).await;
                         }
                         Update::End(error) => return Err(error),
+                        Update::Event(name,data) if navigation::handles(&name) => {
+                            if let Some(next) = self.navigation_event(&name, data).await? {
+                                return Ok(Some(next));
+                            }
+                        }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
                         Update::Event(name,data)=>self.event(&name,data,joined).await?,
                         _ => {}
@@ -1144,12 +1129,12 @@ impl Chat<'_> {
                     }
                     if layout_change && !matches!(view, ResultView::Error(_)) {
                         let mut api = (*self.api).clone();
-                        let updated = api.bootstrap().await?;
+                        let mut updated = api.bootstrap().await?;
                         if updated.user.id != self.cache.scope().user_id {
                             return Err(ACCESS);
                         }
                         self.out.emit(Event::Chat(id, view)).await;
-                        if self.refresh_layout(&updated).await? {
+                        if self.refresh_layout(&mut updated).await? {
                             return Ok(Some(updated));
                         }
                         continue;

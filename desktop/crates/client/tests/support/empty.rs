@@ -124,5 +124,5 @@ async fn voice_only_login_switch_and_access() {
             |v| matches!(v, ResultView::Admin(Panel::UpdatedChannel(_))),
         )
         .await;
-    reader.wait(|e,_|matches!(e,Event::ChannelLayout{rooms,..} if rooms.iter().any(|(room,_,_)|room.name=="reports"))).await;
+    reader.wait(|e,_|matches!(e,Event::ChannelLayout{layout,..} if layout.rooms.iter().any(|room|room.name=="reports"))).await;
 }
