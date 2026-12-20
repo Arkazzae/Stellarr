@@ -77,31 +77,40 @@ fn history_row(id: usize, older: usize) -> Row {
     ];
     let minutes = (18 * 60 + 32 + 1440 - (older - id) * 7 % 1440) % 1440;
     let seed = (id as u32).wrapping_mul(2654435761) as usize;
-    Message {
-        author: (seed >> 15) % PEOPLE.len(),
-        time: &format!("{:02}:{:02}", minutes / 60, minutes % 60),
-        body: &format!("Wpis nr {} · {}", id + 1, NOTES[(seed >> 20) % NOTES.len()]),
-        likes: if seed % 11 < 2 { Some("2") } else { None },
-    }
-    .into()
+    row(
+        (seed >> 15) % PEOPLE.len(),
+        format!("{:02}:{:02}", minutes / 60, minutes % 60),
+        format!("Wpis nr {} · {}", id + 1, NOTES[(seed >> 20) % NOTES.len()]),
+        if seed % 11 < 2 { 2 } else { 0 },
+    )
 }
 
 impl From<Message<'_>> for Row {
     fn from(m: Message<'_>) -> Self {
-        Self {
-            remote: None,
-            author: m.author,
-            time: m.time.into(),
-            rich: inline::Rich::parse(m.body),
-            body: m.body.into(),
-            likes: m.likes.map_or(0, |n| n.parse().unwrap()),
-            liked: false,
-            reply: None,
-            edited: false,
-            grouped: false,
-        }
+        row(
+            m.author,
+            m.time.into(),
+            m.body.into(),
+            m.likes.map_or(0, |n| n.parse().unwrap()),
+        )
     }
 }
+
+fn row(author: usize, time: String, body: String, likes: u32) -> Row {
+    Row {
+        remote: None,
+        author,
+        time,
+        rich: inline::Rich::parse(&body),
+        body,
+        likes,
+        liked: false,
+        reply: None,
+        edited: false,
+        grouped: false,
+    }
+}
+
 pub(super) fn messages(channel: usize, rows: usize) -> Vec<Row> {
     if channel == 1 {
         let older = rows.saturating_sub(MESSAGES.len());
@@ -138,17 +147,6 @@ pub(super) fn messages(channel: usize, rows: usize) -> Vec<Row> {
     entries
         .into_iter()
         .enumerate()
-        .map(|(i, (author, body))| Row {
-            remote: None,
-            author,
-            time: format!("17:4{i}"),
-            rich: inline::Rich::parse(body),
-            body: body.into(),
-            likes: 0,
-            liked: false,
-            reply: None,
-            edited: false,
-            grouped: false,
-        })
+        .map(|(i, (author, body))| row(author, format!("17:4{i}"), body.into(), 0))
         .collect()
 }
