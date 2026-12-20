@@ -68,6 +68,9 @@ impl ChatScene {
         (self.shell.members.len() as i32 * 44 + extra - self.geometry.h as i32).max(0)
     }
     fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str)) {
+        if self.geometry.roster.width == 0 {
+            return;
+        }
         let r = self.geometry.roster;
         let mini = r.width == 60;
         let mut y = if mini { 48 } else { 64 } - self.shell.roster_y;
