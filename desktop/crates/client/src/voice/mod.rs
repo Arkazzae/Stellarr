@@ -350,6 +350,7 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut key
     std::future::pending::<()>().await
 }
 struct Link {
+    epoch_id: Option<String>,
     ws: Hub,
     direct: bool,
     encrypted: bool,
@@ -422,6 +423,9 @@ impl Link {
                                 )
                             )
                             && v["data"]["conversationId"] == self.channel
+                            && !self.epoch_id.as_deref().is_some_and(|id| {
+                                crate::e2ee::echoes_epoch(name.unwrap_or_default(), &v["data"], id)
+                            })
                         {
                             return Err("Zmiana szyfrowania zakończyła rozmowę.");
                         }
@@ -490,6 +494,7 @@ async fn join(
 ) -> ResultWire<()> {
     let (mut link, crypto) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
+            epoch_id: epoch.as_ref().map(|e| e.id().to_owned()),
             ws: socket::open(api).await?,
             direct: target.direct,
             encrypted: target.encrypted,

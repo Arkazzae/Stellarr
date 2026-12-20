@@ -266,6 +266,14 @@ impl ChatScene {
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
         let p = &mut self.social;
+        if let View::Changed(id, _) = &view
+            && let Some(v) = self
+                .voice
+                .as_mut()
+                .filter(|v| v.direct() == Some(id.as_str()))
+        {
+            v.select(None);
+        }
         if !p.open {
             return None;
         }
@@ -294,6 +302,17 @@ impl ChatScene {
                 p.file = None;
                 p.unlocked = false;
                 p.rotate = false;
+                p.verified = None;
+                p.hover = None;
+                p.pressed = None;
+                p.confirm = None;
+                if let Some((_, page)) = &mut p.conversation {
+                    for message in page.messages.iter_mut().filter(|m| m.decrypted) {
+                        message.decrypted = false;
+                        message.content.clear();
+                        message.attachments.clear();
+                    }
+                }
                 p.notice = "Zmiana zabezpieczeń rozmowy.";
             }
             return None;
@@ -1041,8 +1060,24 @@ mod tests {
             .as_mut()
             .unwrap()
             .capture(Some(stellarr_client::voice::Source::Screen));
-        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.social.verified = Some("old".into());
+        scene.social_result(View::Changed(
+            "dm".into(),
+            state().conversations.remove(0).encryption,
+        ));
         assert!(scene.voice.as_ref().unwrap().source().is_none());
+        assert!(scene.voice.as_ref().unwrap().direct().is_none());
+        assert!(!scene.social.unlocked && scene.social.verified.is_none());
+        assert!(
+            scene
+                .social
+                .conversation
+                .unwrap()
+                .1
+                .messages
+                .iter()
+                .all(|m| !m.decrypted && m.content.is_empty())
+        );
     }
     fn live_voice(w: u32, h: u32) -> ChatScene {
         let mut scene = chat();

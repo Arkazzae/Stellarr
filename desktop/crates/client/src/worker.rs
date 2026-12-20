@@ -478,20 +478,11 @@ impl Chat<'_> {
             return Ok(());
         }
         match name {
-            "DirectEncryptionChanged" => {
-                if let Some(id) = data["conversationId"].as_str() {
-                    self.vault.protect(id);
-                    let encryption = serde_json::from_value::<crate::social::Encryption>(
-                        data["encryption"].clone(),
-                    )
-                    .ok()
-                    .filter(|e| e.state != "off");
-                    self.out
-                        .emit(Event::Social(crate::social::View::Changed(
-                            id.to_owned(),
-                            encryption,
-                        )))
-                        .await;
+            "DirectEncryptionChanged"
+            | "DirectEncryptionEpochCreated"
+            | "DirectEncryptionKeysChanged" => {
+                if let Some(view) = self.vault.changed(name, &data) {
+                    self.out.emit(Event::Social(view)).await;
                 }
                 return Ok(());
             }

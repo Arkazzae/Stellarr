@@ -178,7 +178,15 @@ pub(crate) struct Epoch {
     // Snapshot of the public directory and sealed envelopes at unlock.
     directory: Value,
 }
+pub(crate) fn echoes_epoch(name: &str, data: &Value, id: &str) -> bool {
+    name == "DirectEncryptionEpochCreated" && data["epoch"]["id"] == id
+}
+
 impl Epoch {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
     pub(crate) async fn call(
         &self,
         api: &Api,
@@ -331,6 +339,32 @@ impl Vault {
         self.active = None;
         self.older.clear();
     }
+    pub fn changed(&mut self, name: &str, data: &Value) -> Option<crate::social::View> {
+        use crate::social::{Encryption, View};
+        let id = data["conversationId"].as_str()?;
+        let active = self.active.as_ref().filter(|e| e.conversation == id);
+        let encryption = if name == "DirectEncryptionChanged" {
+            data["encryption"].clone()
+        } else {
+            // Account key notifications can also arrive in plaintext chats.
+            // A completed local rotation is announced back to both parties.
+            let epoch = active?;
+            if echoes_epoch(name, data, epoch.id()) {
+                return None;
+            }
+            let mut state = epoch.directory["encryption"].clone();
+            state["currentEpochId"] = data["epoch"]["id"].clone();
+            state
+        };
+        if active.is_some() {
+            self.lock();
+        }
+        self.protect(id);
+        let state = serde_json::from_value::<Encryption>(encryption)
+            .ok()
+            .filter(|e| e.state != "off");
+        Some(View::Changed(id.to_owned(), state))
+    }
     pub fn plain(&self, id: &str) -> bool {
         !self.protected.contains(id)
     }
@@ -452,6 +486,68 @@ mod tests {
     // implementation, including the backup proof, envelope and peer message.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/support/web-epoch.json")).unwrap()
+    }
+    #[test]
+    fn only_a_remote_key_change_locks_the_active_epoch() {
+        for name in [
+            "DirectEncryptionEpochCreated",
+            "DirectEncryptionKeysChanged",
+            "DirectEncryptionChanged",
+        ] {
+            let epoch = || Epoch {
+                conversation: "dm".into(),
+                me: "me".into(),
+                peer: "peer".into(),
+                id: "now".into(),
+                key: Zeroizing::new(vec![0; 32]),
+                directory: json!({"encryption":{"state":"on","currentEpochId":"now"}}),
+            };
+            let mut vault = Vault::default();
+            let current = std::sync::Arc::new(epoch());
+            vault
+                .calls
+                .send_replace(Some(std::sync::Arc::downgrade(&current)));
+            vault.active = Some(current);
+            vault.older.insert("previous".into(), epoch());
+            vault.pins.insert("peer".into(), "pin".into());
+            let calls = vault.calls.subscribe();
+            assert!(
+                vault
+                    .changed(
+                        "DirectEncryptionKeysChanged",
+                        &json!({"conversationId":"other"})
+                    )
+                    .is_none()
+            );
+            assert!(vault.plain("other"));
+            assert!(
+                vault
+                    .changed(
+                        "DirectEncryptionEpochCreated",
+                        &json!({"conversationId":"dm","epoch":{"id":"now"}})
+                    )
+                    .is_none()
+            );
+            assert!(!calls.has_changed().unwrap());
+            let mut event = json!({"conversationId":"dm"});
+            if name == "DirectEncryptionEpochCreated" {
+                event["epoch"] = json!({"id":"next"});
+            }
+            let Some(crate::social::View::Changed(id, state)) = vault.changed(name, &event) else {
+                panic!()
+            };
+            assert_eq!(id, "dm");
+            if name != "DirectEncryptionChanged" {
+                assert_eq!(
+                    state.unwrap().current_epoch_id.as_deref(),
+                    (name == "DirectEncryptionEpochCreated").then_some("next")
+                );
+            }
+            assert!(calls.has_changed().unwrap() && calls.borrow().is_none());
+            assert!(vault.active.is_none() && vault.older.is_empty());
+            assert!(vault.safety("dm").is_err() && !vault.plain("dm"));
+            assert_eq!(vault.pins["peer"], "pin");
+        }
     }
     #[test]
     fn web_recovery_epoch_and_message_interoperate() {

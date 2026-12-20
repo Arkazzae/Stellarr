@@ -361,7 +361,7 @@ async fn exercise(encrypted: bool) {
         let View::Unlocked(_, page) = owner_call(Op::Unlock(
             id.clone(),
             guest["id"].as_str().unwrap().into(),
-            owner_code,
+            owner_code.clone(),
         ))
         .await
         else {
@@ -372,6 +372,37 @@ async fn exercise(encrypted: bool) {
                 .iter()
                 .any(|m| m.decrypted && m.content == "first epoch")
         );
+        let View::Safety(_) = submit(Op::Safety(id.clone())).await else {
+            panic!("guest key lost early")
+        };
+        assert!(matches!(
+            owner_call(Op::Rotate(
+                id.clone(),
+                guest["id"].as_str().unwrap().into(),
+                owner_code,
+            ))
+            .await,
+            View::Unlocked(..)
+        ));
+        // Wait for socket invalidation without a refresh or directory read.
+        tokio::time::timeout(Duration::from_secs(10),async {
+            loop {
+                while let Some(event)=client.try_recv(){
+                    if matches!(event,Event::Social(View::Changed(ref conversation,Some(ref state))) if conversation==&id && state.current_epoch_id.is_some()) {
+                        return;
+                    }
+                }
+                wake.notified().await;
+            }
+        }).await.expect("guest did not receive epoch rotation");
+        assert!(matches!(
+            submit(Op::Safety(id.clone())).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            owner_call(Op::Safety(id.clone())).await,
+            View::Safety(_)
+        ));
     }
     assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
     let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {
