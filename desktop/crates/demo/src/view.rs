@@ -1046,7 +1046,7 @@ impl ChatScene {
         self.paint_channel_panel(s);
         self.paint_suggestions(s);
         self.paint_card(s);
-        self.emoji.draw(s, self.picker_area());
+        self.emoji.draw(s, self.picker_area(), &self.images.emoji);
         self.draw_gifs(s);
         self.draw_tools(s);
         if self.appearance.open {

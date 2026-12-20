@@ -457,10 +457,16 @@ impl ChatScene {
     }
     pub(super) fn draw_composer_tool(&self, s: &mut Surface) {
         let a = self.social_area();
-        render(s, &self.social, a, 0)
+        render(s, &self.social, a, 0, &self.images.emoji)
     }
 }
-fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
+fn render(
+    s: &mut Surface,
+    p: &Panel,
+    a: BoxArea,
+    top: i32,
+    icons: &stellarr_client::images::emoji::Catalog,
+) {
     let tool = &p.extra;
     let items = tool.items();
     let title = match tool.mode {
@@ -589,7 +595,22 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
                         label(s, a.x, a.bottom + 18, a.end, EMOJI[i].1, 13, LILAC)
                     }
                 } else {
-                    label(s, r.x + 6, r.y + 7, r.x + r.width as i32 - 4, name, 14, INK)
+                    let offset = if matches!(tool.mode, Mode::Emoji)
+                        && images::draw_emoji(s, icons, name, Rect::new(r.x + 6, r.y + 4, 24, 24))
+                    {
+                        34
+                    } else {
+                        6
+                    };
+                    label(
+                        s,
+                        r.x + offset,
+                        r.y + 7,
+                        r.x + r.width as i32 - 4,
+                        name,
+                        14,
+                        INK,
+                    )
                 }
             }
         } else {
@@ -662,11 +683,16 @@ impl EmojiPicker {
             bottom: r.height as i32 - 73,
         }
     }
-    pub fn draw(&self, s: &mut Surface, area: Rect) {
+    pub fn draw(
+        &self,
+        s: &mut Surface,
+        area: Rect,
+        icons: &stellarr_client::images::emoji::Catalog,
+    ) {
         if self.is_open() {
             s.with_clip(area, |s| {
                 s.fill(area, ROOM);
-                render(s, &self.panel, Self::area(area), area.y)
+                render(s, &self.panel, Self::area(area), area.y, icons)
             })
         }
     }
