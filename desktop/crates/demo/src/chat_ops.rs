@@ -67,6 +67,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    SignOut,
     OpenWeb(String),
     Memo(memo::Step),
     Board(Box<board::Step>),
@@ -280,6 +281,19 @@ impl ChatScene {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
             self.tools.detail(m, &self.shell.me_id)
         }
+    }
+    pub(super) fn open_account_menu(&mut self) {
+        self.tools.show(
+            "Konto",
+            "",
+            vec![
+                admin::request(
+                    "Mój profil i preferencje",
+                    stellarr_client::chat_ops::admin::Request::Account,
+                ),
+                ("Wyloguj się".into(), Pick::SignOut),
+            ],
+        );
     }
     pub(super) fn open_directory(&mut self) {
         servers::choose(&mut self.tools, servers::Step::Menu)
@@ -529,6 +543,11 @@ impl ChatScene {
                     return;
                 };
                 op
+            }
+            Pick::SignOut => {
+                self.tools = Tools::default();
+                self.action = Some(Action::Logout);
+                return;
             }
             Pick::Close => {
                 self.tools = Tools::default();

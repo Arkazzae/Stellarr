@@ -207,8 +207,10 @@ fn live_more_than_four_channels_after_resize() {
             scene.draw(&mut Surface::new(w, h));
         }
     }
-    let logout = control(&scene, Control::Logout);
-    click(&mut scene, logout);
+    press(&mut scene, Control::AccountMenu);
+    assert_eq!(scene.take_action(), None);
+    scene.event(Event::Key(Key::Down), 0);
+    scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.take_action(), Some(Action::Logout));
 }
 
@@ -315,7 +317,7 @@ fn desktop_drawer_search_and_independent_rail_scroll() {
     press(&mut scene, Roster);
     assert_eq!(scene.read_channel(), None);
     press(&mut scene, Roster);
-    press(&mut scene, Search);
+    scene.event(Event::Key(Key::Find), 0);
     scene.event(Event::Text("WITAJ".into()), 0);
     assert_eq!(scene.shell.found, Some(59));
     press(&mut scene, Prev);
@@ -514,7 +516,7 @@ fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
             Control::Admin,
             Control::Voice(0),
             Control::Social,
-            Control::Logout,
+            Control::AccountMenu,
         ] {
             control(&c, target);
         }

@@ -9,7 +9,7 @@ pub(super) enum Control {
     Server(usize),
     Older,
     Social,
-    Logout,
+    AccountMenu,
     Menu,
     Attach,
     Admin,
@@ -480,7 +480,9 @@ impl ChatScene {
                 tool(Notifications, 32);
             }
             if !self.no_text() {
-                tool(Search, 32);
+                if self.live.is_none() {
+                    tool(Search, 32);
+                }
                 if self.live.as_ref().is_some_and(|l| l.older) {
                     tool(Older, 64);
                 }
@@ -537,11 +539,19 @@ impl ChatScene {
                 let end = g.rail.x + g.rail.width as i32;
                 let bottom = g.rail.y + g.rail.height as i32 + 78;
                 let tile = (g.servers.width as i32 - 46) / 2;
-                list.push((Manage, Rect::new(end - 46, 10, 32, 32)));
+                if ["manageChannels", "manageServer", "administrator"]
+                    .iter()
+                    .any(|key| self.suggestions.allowed(key))
+                {
+                    list.push((Manage, Rect::new(end - 46, 10, 32, 32)));
+                }
                 list.push((Social, Rect::new(tile, 12, 46, 46)));
                 list.push((Directory, Rect::new(tile, bottom - 62, 46, 46)));
                 list.push((Admin, Rect::new(end - 46, bottom - 55, 32, 32)));
-                list.push((Logout, Rect::new(end - 78, bottom - 55, 32, 32)));
+                list.push((
+                    AccountMenu,
+                    Rect::new(g.rail.x + 6, bottom - 63, g.rail.width - 56, 48),
+                ));
             }
             self.nav(|c, r| {
                 if r.intersection(g.rail).is_some() {
@@ -929,7 +939,11 @@ impl ChatScene {
                     self.focus.focused = Some(Input)
                 }
             }
-            Older | Logout => self.activate_live(),
+            AccountMenu => {
+                self.shell.drawer = false;
+                self.open_account_menu();
+            }
+            Older => self.activate_live(),
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)

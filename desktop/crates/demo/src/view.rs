@@ -298,20 +298,30 @@ impl ChatScene {
         );
         s.fill(Rect::new(x, 51, rail.width, 1), LINE);
         s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
-        avatar(
-            self,
-            s,
-            x + 12,
-            h - 55,
-            32,
-            if self.shell.me_id.is_empty() {
-                me
-            } else {
-                &self.shell.me_id
-            },
-            Some(self.live.is_none() || status.contains("Połączono")),
-        );
-        let limit = end - if self.live.is_some() { 80 } else { 12 };
+        let member = self.shell.members.iter().find(|m| m.id == self.shell.me_id);
+        let status = if let Some(m) = member.filter(|_| status == "Połączono") {
+            self.member_avatar(s, x + 12, h - 55, 32, m);
+            m.custom_status
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| roster::state(m))
+        } else {
+            avatar(
+                self,
+                s,
+                x + 12,
+                h - 55,
+                32,
+                if self.shell.me_id.is_empty() {
+                    me
+                } else {
+                    &self.shell.me_id
+                },
+                Some(self.live.is_none() || status.contains("Połączono")),
+            );
+            status
+        };
+        let limit = end - if self.live.is_some() { 50 } else { 12 };
         label(s, x + 50, h - 56, limit, me, 13, INK);
         label(s, x + 50, h - 39, limit, status, 12, DIM);
         for &(c, r) in list {
@@ -435,7 +445,14 @@ impl ChatScene {
                     label(s, r.x + 32, r.y + 7, right, &room.name, 13, color);
                     if let Some(members) = members {
                         let count = members.len().to_string();
-                        draw(s, end - 24 - width(&count, 12) as i32, r.y + 8, &count, 12, DIM);
+                        draw(
+                            s,
+                            end - 24 - width(&count, 12) as i32,
+                            r.y + 8,
+                            &count,
+                            12,
+                            DIM,
+                        );
                         for (n, m) in members.iter().enumerate() {
                             let y = r.y + 36 + 32 * n as i32;
                             if y + 24 < rail.y || y > rail.y + rail.height as i32 {
@@ -515,7 +532,11 @@ impl ChatScene {
                         s.rounded(Rect::new(r.x + 34, r.y + 3, 10, 10), 5, MINT);
                     }
                 }
-                Logout => self.button(s, c, r, "signout"),
+                AccountMenu => {
+                    if self.focus.hovered == Some(c) {
+                        s.border(r, 8, 1, LINE);
+                    }
+                }
                 _ => continue,
             }
             if self.focus.focused == Some(c) {

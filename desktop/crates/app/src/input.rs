@@ -168,6 +168,7 @@ impl Input {
                     {
                         Event::Key(match key.to_ascii_lowercase().as_str() {
                             "a" => Key::SelectAll,
+                            "f" => Key::Find,
                             "c" => Key::Copy,
                             "x" => Key::Cut,
                             "b" => Key::Bold,

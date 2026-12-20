@@ -417,7 +417,6 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input);
             }
             Some(Control::Older) if l.older => self.action = Some(Action::Older(self.active)),
-            Some(Control::Logout) => self.action = Some(Action::Logout),
             Some(Control::Input | Control::Send)
                 if l.pending[self.active].is_none() && !room.draft.body.trim().is_empty() =>
             {

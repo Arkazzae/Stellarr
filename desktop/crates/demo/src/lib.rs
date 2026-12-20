@@ -312,6 +312,19 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
+        if matches!(event, Event::Key(Key::Find))
+            && !self.no_text()
+            && !self.overlay()
+            && !self.shell.drawer
+            && !self.suggesting()
+        {
+            if self.shell.search {
+                self.focus.focused = Some(Control::Query);
+            } else {
+                self.activate(Control::Search);
+            }
+            return true;
+        }
         if self.channel_panel_event(&event) {
             return true;
         }

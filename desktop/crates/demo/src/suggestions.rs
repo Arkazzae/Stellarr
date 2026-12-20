@@ -69,7 +69,7 @@ fn mention(draft: &Draft) -> Option<(usize, String)> {
 }
 
 impl Suggestions {
-    fn allowed(&self, key: &str) -> bool {
+    pub(super) fn allowed(&self, key: &str) -> bool {
         self.permissions.iter().any(|k| k == key)
     }
     fn commands(&mut self, query: &str, me: &str) {

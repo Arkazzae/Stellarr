@@ -15,7 +15,7 @@ pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Mem
 fn online(m: &Member) -> bool {
     !matches!(m.presence.as_str(), "offline" | "invisible" | "")
 }
-fn state(m: &Member) -> &'static str {
+pub(super) fn state(m: &Member) -> &'static str {
     match m.presence.as_str() {
         "idle" => "Zaraz wracam",
         "dnd" => "Nie przeszkadzać",
@@ -114,8 +114,15 @@ impl ChatScene {
             }
         });
     }
-    fn member_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member) {
-        avatar(self, s, x, y, size, &m.id, None);
+    pub(super) fn member_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member) {
+        if online(m) {
+            avatar(self, s, x, y, size, &m.id, None);
+        } else {
+            s.rounded(Rect::new(x, y, size, size), size / 2, rgb(75, 76, 85));
+            if !self.draw_avatar(s, &m.id, Rect::new(x, y, size, size)) {
+                stellarr_ui::icons::avatar(s, stellarr_ui::icons::avatar_index(&m.id), x, y, size);
+            }
+        }
         if !online(m) {
             s.rounded(
                 Rect::new(x, y, size, size),
