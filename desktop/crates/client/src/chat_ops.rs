@@ -353,6 +353,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     let scope = validate_scope(api, cache, false)?;
     let api = api.clone();
     let (op, reply) = op.destination()?;
+    let listen = matches!(op, Op::Listen(..));
     match op {
         Op::Agenda(agenda::Request::Upload(paths, content, time)) => {
             agenda::transfer(api, scope, paths, content, time, reply)
@@ -418,28 +419,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                 })))
             }))
         }
-        Op::Listen(message, id) => {
-            if !valid_id(&message) || !valid_id(&id) {
-                return Err(INVALID);
-            }
-            let file = cache
-                .get(&message)
-                .and_then(|m| {
-                    m.attachments
-                        .iter()
-                        .find(|f| f.id == id && f.is_voice_message)
-                })
-                .cloned()
-                .ok_or(INVALID)?;
-            if file.size > 16 * 1024 * 1024 {
-                return Err(FILE_ERROR);
-            }
-            Ok(Box::pin(async move {
-                let bytes = read_asset(&api, &file).await?;
-                Clip::received(bytes).map(Finished::Memo)
-            }))
-        }
-        Op::Download(message, id) => {
+        Op::Listen(message, id) | Op::Download(message, id) => {
             if !valid_id(&message) || !valid_id(&id) {
                 return Err(INVALID);
             }
@@ -454,6 +434,13 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                         .ok_or(INVALID)?,
                 };
                 let file = m.attachments.iter().find(|a| a.id == id).ok_or(INVALID)?;
+                if listen {
+                    if !file.is_voice_message || file.size > 16 * 1024 * 1024 {
+                        return Err(FILE_ERROR);
+                    }
+                    let bytes = read_asset(&api, file).await?;
+                    return Clip::received(bytes).map(Finished::Memo);
+                }
                 let dir = std::env::home_dir().ok_or(FILE_ERROR)?.join("Downloads");
                 download(&api, file, &dir).await.map(Finished::Saved)
             }))

@@ -231,15 +231,14 @@ impl Chat<'_> {
         &self.cache.scope().channel_id
     }
 
-    async fn publish(&self) {
-        if !self.authorized {
-            return;
-        }
-        let messages = self.cache.snapshot();
+    fn queue_media<'a>(
+        &self,
+        messages: impl DoubleEndedIterator<Item = &'a stellarr_cache::Message> + Clone,
+    ) {
         // Preview images are copies served by our authenticated origin.
         // Never follow an external page, animation or thumbnail URL.
         for path in messages
-            .iter()
+            .clone()
             .rev()
             .filter(|m| !m.embeds.is_empty() && !m.content.contains("||"))
             .flat_map(|m| &m.embeds)
@@ -248,13 +247,21 @@ impl Chat<'_> {
         {
             crate::images::queue(&self.images, path, false);
         }
-        for file in messages.iter().rev().flat_map(|m| &m.attachments).take(64) {
+        for file in messages.rev().flat_map(|m| &m.attachments).take(64) {
             if let Some(path) = &file.preview_url {
                 crate::images::queue(&self.images, path, false);
             } else if file.content_type.starts_with("image/") {
                 crate::images::queue(&self.images, &format!("/assets/{}", file.id), false);
             }
         }
+    }
+
+    async fn publish(&self) {
+        if !self.authorized {
+            return;
+        }
+        let messages = self.cache.snapshot();
+        self.queue_media(messages.iter().map(AsRef::as_ref));
         self.out
             .emit(Event::Snapshot {
                 channel_id: self.channel().into(),
@@ -555,7 +562,16 @@ impl Chat<'_> {
         }
         // Detached threads can contain messages older than the channel cache.
         if self.authorized
-            && matches!(name, "MessageCreated" | "MessageUpdated" | "MessageDeleted")
+            && matches!(
+                name,
+                "MessageCreated"
+                    | "MessageUpdated"
+                    | "MessageDeleted"
+                    | "MessageReactionChanged"
+                    | "PollUpdated"
+                    | "PollVoteChanged"
+                    | "MessageEmbedsUpdated"
+            )
             && (name != "MessageCreated" || data["replyTo"].is_object())
             && let Some(channel) = data["channelId"].as_str()
             && self.ids.iter().any(|id| id == channel)
@@ -1139,6 +1155,9 @@ impl Chat<'_> {
                         Err(error) => ResultView::Error(error),
                         Ok(view) => view,
                     };
+                    if let ResultView::Thread(_, rows) = &view {
+                        self.queue_media(rows.iter());
+                    }
                     self.out.emit(Event::Lookup(id, token, view)).await;
                 }
                 Some(Command::Chat(id, op)) => {

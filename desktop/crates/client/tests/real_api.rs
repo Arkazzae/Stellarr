@@ -288,6 +288,13 @@ async fn real_api() {
     }
     assert!(reader.older && reader.count("old reply") == 0);
     let reply_id = old_reply["id"].as_str().unwrap();
+    reader
+        .operation(Op::React(reply_id.into(), "👍".into(), true), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    reader.operation(Op::Thread(old_id.into()), |r| matches!(r,ResultView::Thread(_, rows) if rows[1].reactions.iter().any(|v| v.mine && v.emoji=="👍"))).await;
+    assert_eq!(reader.count("old reply"), 0);
     writer
         .delete(format!("{origin}/api/messages/{reply_id}"))
         .send()
