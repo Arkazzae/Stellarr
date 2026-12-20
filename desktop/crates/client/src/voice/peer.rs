@@ -14,6 +14,8 @@ use tokio::{
 
 struct Peer {
     rtc: Rtc,
+    #[cfg(test)]
+    crypto: Option<sframe::Session>,
     mic: Mid,
     camera: Mid,
     screen: Mid,
@@ -59,6 +61,8 @@ impl Peer {
         Ok((
             Self {
                 rtc,
+                #[cfg(test)]
+                crypto: None,
                 mic,
                 camera,
                 screen,
@@ -131,6 +135,15 @@ impl Peer {
         } else {
             self.screen
         };
+        #[cfg(test)]
+        let data = match &mut self.crypto {
+            Some(session) => session.seal(
+                if source == Source::Camera { 1 } else { 2 },
+                Codec::Vp8,
+                data,
+            )?,
+            None => data,
+        };
         let writer = self.rtc.writer(mid).ok_or(video::ERROR)?;
         let pt = writer
             .payload_params()
@@ -142,6 +155,11 @@ impl Peer {
             .map_err(|_| video::ERROR)
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>) -> ResultWire<()> {
+        #[cfg(test)]
+        let packet = match &mut self.crypto {
+            Some(session) => session.seal(0, Codec::Opus, packet)?,
+            None => packet,
+        };
         let writer = self.rtc.writer(self.mic).ok_or(CONNECT)?;
         let pt = writer
             .payload_params()
@@ -382,16 +400,19 @@ mod tests {
     // the same SFU core used by the server, advancing a deterministic clock.
     #[test]
     fn two_desktop_peers_exchange_opus_over_sfu() {
-        exchange(None);
+        exchange(None, false);
+        exchange(None, true);
     }
     #[test]
     #[ignore = "optional system FFmpeg; synthetic frames only"]
     fn synthetic_video_over_sfu() {
         for kind in [Source::Camera, Source::Screen] {
-            exchange(Some((kind, video::keyframe())));
+            for encrypted in [false, true] {
+                exchange(Some((kind, video::keyframe())), encrypted);
+            }
         }
     }
-    fn exchange(video: Option<(Source, Vec<u8>)>) {
+    fn exchange(video: Option<(Source, Vec<u8>)>, encrypted: bool) {
         let mut received = std::collections::HashSet::new();
         let server = "192.0.2.1:49000".parse().unwrap();
         let mut core = Core::new(
@@ -413,7 +434,11 @@ mod tests {
                 )
                 .unwrap()
                 .session_id;
-            let (peer, offer) = Peer::new(client, start).unwrap();
+            let (mut peer, offer) = Peer::new(client, start).unwrap();
+            let user = |n| format!("00000000-0000-4000-8000-{n:012x}");
+            if encrypted {
+                peer.crypto = Some(sframe::fixture(&user(n), &user(5 - n)));
+            }
             core.offer(start, &id, offer["sdp"].as_str().unwrap())
                 .unwrap();
             peers.push((client, id, peer, false));
@@ -489,14 +514,29 @@ mod tests {
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
-                            if data.params.spec().codec == Codec::Vp8 {
+                            let codec = data.params.spec().codec;
+                            let user = if codec == Codec::Vp8 {
+                                &peer.watching.as_ref().unwrap().user
+                            } else {
+                                &peer.tracks[&*data.mid].0
+                            };
+                            let plain = if let Some(session) = &mut peer.crypto {
+                                let opened =
+                                    session.open(&data.mid, user, codec, &data.data).unwrap();
+                                assert_ne!(&data.data[..], &opened[..]);
+                                assert!(session.open(&data.mid, user, codec, &data.data).is_none());
+                                opened
+                            } else {
+                                data.data.to_vec()
+                            };
+                            if codec == Codec::Vp8 {
                                 assert_eq!(peer.watching.as_ref().unwrap().mid, *data.mid);
-                                assert_eq!(&data.data[..], &video.as_ref().unwrap().1[..]);
+                                assert_eq!(&plain[..], &video.as_ref().unwrap().1[..]);
                                 received.insert(*addr);
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            peer.mixer.decode(&data.mid, &data.data, 100);
+                            peer.mixer.decode(&data.mid, &plain, 100);
                             let out = Default::default();
                             peer.mixer.play(&out);
                             *got = out.lock().unwrap().len() == audio::N;

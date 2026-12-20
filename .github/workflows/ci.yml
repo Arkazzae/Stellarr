@@ -96,7 +96,7 @@ jobs:
           check desktop '^(desktop/|media/|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
-          check chat_api '^(web/src/stellarr/lib/(e2ee/|media/placeholderText\.ts$)|desktop/tools/e2ee-fixture\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
+          check chat_api '^(web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
           check init '^(init/|\.github/workflows/ci\.yml$)'
           # website/ is the project site, its own npm project outside the root
           # workspaces. It shares the shared Outfit files and serves install.sh.
@@ -140,6 +140,8 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      - name: Check SFrame in both directions with the browser implementation
+        run: cargo test --release --locked -p stellarr-client --lib web_sframe_interop -- --ignored
       - name: Test chat against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api

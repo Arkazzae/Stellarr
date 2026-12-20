@@ -8,6 +8,8 @@ mod audio;
 mod directory;
 mod peer;
 #[cfg(test)]
+mod sframe;
+#[cfg(test)]
 mod tests;
 use super::{
     Channel, Event, INVALID, NETWORK, Output, ResultWire,
