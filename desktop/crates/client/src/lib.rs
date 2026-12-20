@@ -1,7 +1,9 @@
 //! Native text chat. One worker owns the session, socket and transcript.
 //! UI calls never block on a queue, network request or disk operation.
 mod auth;
+pub mod chat_ops;
 mod http;
+mod images;
 mod socket;
 mod worker;
 
@@ -31,6 +33,7 @@ pub struct Member {
     pub id: String,
     pub display_name: String,
     pub presence: String,
+    pub avatar_url: Option<String>,
 }
 
 pub fn account_url(input: &str, path: &str) -> ResultWire<String> {
@@ -52,6 +55,7 @@ pub enum Compose {
 pub enum Command {
     Verify(usize, String),
     SendEmail(usize),
+    Chat(String, chat_ops::Op),
     Server(String),
     Read(String),
     Delete(String, String),
@@ -74,9 +78,11 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Image(String, u32, u32, Vec<u8>),
     Browser(String),
     Challenge(Vec<(String, bool)>),
     ChallengeMessage(&'static str),
+    Chat(String, chat_ops::ResultView),
     Bootstrap {
         server: Channel,
         me: String,

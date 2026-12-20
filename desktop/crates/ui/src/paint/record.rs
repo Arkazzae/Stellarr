@@ -17,6 +17,7 @@ pub struct Command {
 const SIDE: u32 = 1024;
 
 pub(super) struct Recorder {
+    pub(super) images: Vec<u8>,
     commands: Vec<Command>,
     atlas: Vec<u8>,
     glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
@@ -30,6 +31,7 @@ pub(super) struct Recorder {
 impl Recorder {
     fn new() -> Self {
         Self {
+            images: Vec::new(),
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * SIDE) as usize],
             glyphs: HashMap::with_capacity(768),
@@ -90,6 +92,7 @@ impl Surface {
     pub fn reset(&mut self) {
         let rec = self.recording.as_mut().expect("requires recorder");
         rec.commands.clear();
+        rec.images.clear();
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
         // Repack after these frames to avoid accumulating stale custom masks.
         if rec.has_custom_masks {
@@ -139,12 +142,15 @@ impl Surface {
     }
 
     pub(super) fn record_picture(&mut self, rect: Rect, source: Rect) {
+        self.record_image(rect, source, 0)
+    }
+    pub(super) fn record_image(&mut self, rect: Rect, source: Rect, kind: u32) {
         if let Some(clip) = self.clip.intersection(rect) {
             self.recording.as_mut().unwrap().commands.push(Command {
                 rect,
                 clip,
                 color: Color::default(),
-                radius: 0,
+                radius: kind,
                 stroke: None,
                 mask: None,
                 picture: Some(source),

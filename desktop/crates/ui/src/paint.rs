@@ -104,6 +104,50 @@ impl Surface {
         });
     }
 
+    /// Dynamic RGBA sprites packed consecutively into the transient GPU texture.
+    pub fn sprites(&self) -> &[u8] {
+        &self.recording.as_ref().unwrap().images
+    }
+
+    pub fn bitmap(&mut self, r: Rect, w: u32, h: u32, rgba: &[u8], round: bool) -> bool {
+        if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (4 * w * h) as usize {
+            return false;
+        }
+        if r.intersection(self.clip).is_none() {
+            return true;
+        }
+        if let Some(rec) = self.recording.as_mut() {
+            if rec.images.len() + rgba.len() > 2048 * 2048 * 4 {
+                return false;
+            }
+            let start = rec.images.len() / 4;
+            rec.images.extend_from_slice(rgba);
+            self.record_image(
+                r,
+                Rect::new((start % 2048) as i32, (start / 2048) as i32, w, h),
+                1 + u32::from(round),
+            );
+        } else {
+            self.rows(r, |x, y, row| {
+                let sample = |v: usize, n: u32, d: u32| (2 * v + 1) * n as usize / (2 * d as usize);
+                let sy = sample(y, h, r.height);
+                for (i, pixel) in row.iter_mut().enumerate() {
+                    if round {
+                        let dx = (2 * (x + i) + 1) as f32 / r.width as f32 - 1.;
+                        let dy = (2 * y + 1) as f32 / r.height as f32 - 1.;
+                        if dx * dx + dy * dy > 1. {
+                            continue;
+                        }
+                    }
+                    let offset = 4 * (sy * w as usize + sample(x + i, w, r.width));
+                    let c = &rgba[offset..offset + 4];
+                    blend(pixel, Color::rgba(c[0], c[1], c[2], c[3]), 255);
+                }
+            });
+        }
+        true
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

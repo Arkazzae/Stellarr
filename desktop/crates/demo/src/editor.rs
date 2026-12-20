@@ -1,0 +1,270 @@
+use super::*;
+use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+impl Draft {
+    fn selection(&self) -> Range<usize> {
+        let a = self.anchor.unwrap_or(self.caret);
+        a.min(self.caret)..a.max(self.caret)
+    }
+    pub(super) fn insert(&mut self, text: &str) {
+        let range = self.selection();
+        if self.body.len() - range.len() + text.len() > 32768 {
+            return;
+        }
+        self.caret = range.start + text.len();
+        self.body.replace_range(range, text);
+        self.anchor = None;
+    }
+    pub(super) fn edit(&mut self, key: Key) {
+        self.move_key(key, false);
+    }
+    fn move_key(&mut self, key: Key, extend: bool) {
+        let sel = self.selection();
+        let left = self.body[..self.caret]
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(i, _)| i);
+        let right = self.caret
+            + self.body[self.caret..]
+                .graphemes(true)
+                .next()
+                .map_or(0, str::len);
+        match key {
+            Key::Backspace | Key::Delete => {
+                if sel.is_empty() {
+                    self.anchor = Some(if key == Key::Backspace { left } else { right });
+                }
+                self.insert("");
+            }
+            Key::Left | Key::Right | Key::Home | Key::End => {
+                let pos = match key {
+                    Key::Left if !extend && !sel.is_empty() => sel.start,
+                    Key::Right if !extend && !sel.is_empty() => sel.end,
+                    Key::Left => left,
+                    Key::Right => right,
+                    Key::Home => 0,
+                    _ => self.body.len(),
+                };
+                self.jump(pos, extend);
+            }
+            _ => {}
+        }
+    }
+    fn jump(&mut self, pos: usize, extend: bool) {
+        self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
+        self.caret = pos;
+    }
+    fn lines(&self, r: Rect) -> Vec<Range<usize>> {
+        let mut lines = Vec::new();
+        let mut offset = 0;
+        for paragraph in self.body.split('\n') {
+            let mut start = 0;
+            let mut pen = 0;
+            for (i, cluster) in paragraph.grapheme_indices(true) {
+                let advance = width(cluster, 15);
+                if i > start && pen + advance > r.width.saturating_sub(6) {
+                    lines.push(offset + start..offset + i);
+                    start = i;
+                    pen = 0;
+                }
+                pen += advance;
+            }
+            lines.push(offset + start..offset + paragraph.len());
+            offset += paragraph.len() + 1;
+        }
+        lines
+    }
+    fn layout(&self, r: Rect, multi: bool) -> Lines {
+        let lines = if multi {
+            self.lines(r)
+        } else {
+            std::iter::once(0..self.body.len()).collect()
+        };
+        let current = lines.partition_point(|range| range.start <= self.caret) - 1;
+        let x = width(&self.body[lines[current].start..self.caret], 15) as i32;
+        let first = (current + 1).saturating_sub((r.height / 22).max(1) as usize);
+        Lines {
+            lines,
+            current,
+            first,
+            x,
+        }
+    }
+}
+struct Lines {
+    lines: Vec<Range<usize>>,
+    current: usize,
+    first: usize,
+    x: i32,
+}
+impl Lines {
+    fn origin(&self, r: Rect, ime: &str) -> i32 {
+        r.x - (self.x + width(ime, 15) as i32 + 2 - r.width as i32).max(0)
+    }
+    fn y(&self, r: Rect) -> i32 {
+        r.y + 22 * (self.current - self.first) as i32
+    }
+}
+
+impl ChatScene {
+    pub(super) fn grow_field(&self, g: &mut Geometry) {
+        g.text.width = g.text.width.saturating_sub(36);
+        if self.live.is_some() {
+            g.text.x += 32;
+            g.text.width = g.text.width.saturating_sub(32);
+        }
+        let count = self.room().draft.lines(g.text).len() as u32;
+        let dy = 22
+            * (count - 1)
+                .min(5)
+                .min(g.viewport.height.saturating_sub(40) / 22);
+        if self.shell.format {
+            g.viewport.height = g.viewport.height.saturating_sub(32);
+            g.field.height += 32;
+            g.field.y -= 32;
+        }
+        g.field.y -= dy as i32;
+        g.field.height += dy;
+        g.text.y -= dy as i32;
+        g.text.height += dy;
+        g.viewport.height -= dy;
+    }
+    pub fn ime_position(&self) -> Option<(i32, i32)> {
+        if !matches!(self.focus.focused, Some(Control::Input | Control::Query)) {
+            return None;
+        }
+        let r = self.editor_rect();
+        let l = self
+            .editor()
+            .layout(r, self.focus.focused == Some(Control::Input));
+        Some((
+            l.origin(r, &self.preedit) + l.x + width(&self.preedit, 15) as i32,
+            l.y(r) + 22,
+        ))
+    }
+    pub(super) fn point_editor(&mut self, x: i32, y: i32, extend: bool) {
+        let r = self.editor_rect();
+        let draft = self.editor();
+        let l = draft.layout(r, self.focus.focused == Some(Control::Input));
+        let i =
+            (l.first as i32 + (y - r.y).div_euclid(22)).clamp(0, l.lines.len() as i32 - 1) as usize;
+        let range = &l.lines[i];
+        let pos = range.start
+            + caret_at(
+                &draft.body[range.clone()],
+                15,
+                (x - l.origin(r, "")).max(0) as u32,
+            );
+        self.editor_mut().jump(pos, extend);
+    }
+    pub(super) fn edit_key(&mut self, key: Key, extend: bool) {
+        use Key::*;
+        let multi = self.focus.focused == Some(Control::Input);
+        let r = self.editor_rect();
+        let draft = self.editor_mut();
+        let sel = draft.selection();
+        match key {
+            SelectAll => {
+                draft.anchor = Some(0);
+                draft.caret = draft.body.len();
+            }
+            Cut | Copy if !sel.is_empty() => {
+                let data = draft.body[sel].to_owned();
+                if key == Cut {
+                    draft.insert("")
+                }
+                self.action = Some(Action::Copy(data))
+            }
+            Home | End | Up | Down if multi => {
+                let l = draft.layout(r, true);
+                let current = &l.lines[l.current];
+                let pos = match key {
+                    Home => current.start,
+                    End => current.end,
+                    _ => {
+                        let next = l
+                            .current
+                            .saturating_add_signed(if key == Up { -1 } else { 1 })
+                            .min(l.lines.len() - 1);
+                        let range = &l.lines[next];
+                        range.start + caret_at(&draft.body[range.clone()], 15, l.x as u32)
+                    }
+                };
+                draft.jump(pos, extend)
+            }
+            Bold | Italic | Strike | Code if multi => {
+                let m = match key {
+                    Bold => "**",
+                    Italic => "*",
+                    Strike => "~~",
+                    _ => "`",
+                };
+                let text = format!("{m}{}{m}", &draft.body[sel.clone()]);
+                if draft.body.len() + 2 * m.len() <= 32768 {
+                    draft.insert(&text);
+                    draft.caret -= m.len();
+                    if !sel.is_empty() {
+                        draft.anchor = Some(sel.start + m.len());
+                    }
+                }
+            }
+            _ => draft.move_key(key, extend),
+        }
+    }
+    pub(super) fn paint_edit(
+        &self,
+        s: &mut Surface,
+        c: Control,
+        r: Rect,
+        draft: &Draft,
+        hint: &str,
+    ) {
+        let focused = self.focus.focused == Some(c);
+        let ime = if focused { self.preedit.as_str() } else { "" };
+        let l = draft.layout(r, c == Control::Input);
+        let sel = draft.selection();
+        s.with_clip(r, |s| {
+            if draft.body.is_empty() && ime.is_empty() {
+                draw(s, r.x, r.y + 1, hint, 15, DIM);
+            }
+            for (i, range) in l
+                .lines
+                .iter()
+                .enumerate()
+                .skip(l.first)
+                .take((r.height / 22) as usize)
+            {
+                let y = r.y + 22 * (i - l.first) as i32;
+                let x = if i == l.current {
+                    l.origin(r, ime)
+                } else {
+                    r.x
+                };
+                let offset = |p: usize| {
+                    width(
+                        &draft.body[range.start..p.clamp(range.start, range.end)],
+                        15,
+                    ) as i32
+                };
+                if focused && !sel.is_empty() {
+                    let a = offset(sel.start);
+                    let b = offset(sel.end);
+                    if b > a {
+                        s.fill(Rect::new(x + a, y, (b - a) as u32, 22), BRAND);
+                    }
+                }
+                if focused && i == l.current {
+                    let (a, b) = draft.body[range.clone()].split_at(draft.caret - range.start);
+                    draw(s, x, y + 1, a, 15, INK);
+                    draw(s, x + l.x, y + 1, ime, 15, LILAC);
+                    let end = x + l.x + width(ime, 15) as i32;
+                    draw(s, end, y + 1, b, 15, INK);
+                    s.fill(Rect::new(end, y, 1, 22), LILAC)
+                } else {
+                    draw(s, x, y + 1, &draft.body[range.clone()], 15, INK)
+                }
+            }
+        });
+    }
+}

@@ -142,7 +142,8 @@ impl State {
                 send(Event::Preedit("Cze".into()));
             }
             5 => {
-                if !send(Event::Text("Cześć, Łódź!".into())) {
+                if !send(Event::Text("Cześć, Łódź!\n東京 🦀 Добрий день".into()))
+                {
                     return Err("Smoke test could not focus the composer".into());
                 }
             }

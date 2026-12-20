@@ -228,6 +228,11 @@ impl Session {
         };
         match action {
             Action::Copy(_) => unreachable!(),
+            Action::Chat(i, op) => {
+                if !client.command(Command::Chat(self.ids[i].clone(), op)) {
+                    chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(BUSY))
+                }
+            }
             Action::Server(i) => {
                 if self.attempts.iter().flatten().any(|a| a.pending) {
                     chat.notice("Poczekaj na zakończenie wysyłania.");
@@ -321,6 +326,12 @@ impl Session {
 
     fn roster(&mut self) {
         if let Some(chat) = &mut self.chat {
+            for member in &self.members {
+                chat.avatar_url(
+                    member.id.clone(),
+                    member.avatar_url.clone().unwrap_or_default(),
+                );
+            }
             chat.members(
                 self.members
                     .iter()
@@ -413,6 +424,18 @@ impl Session {
                 self.chat = Some(chat);
                 self.roster();
             }
+            Update::Chat(channel, result) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.chat_result(i, result)
+                }
+            }
+            Update::Image(url, w, h, rgba) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.image(url, w, h, rgba);
+                }
+            }
             Update::SwitchFailed => {
                 self.switching = false;
                 if let Some(chat) = &mut self.chat {
@@ -464,6 +487,7 @@ impl Session {
                         messages.iter().map(|m| {
                             let like = m.reactions.iter().find(|r| r.emoji == HEART);
                             stellarr_demo::Message {
+                                raw: Some(m),
                                 author_id: &m.author.id,
                                 own: m.author.id == self.me,
                                 likes: like.map_or(0, |r| r.count),

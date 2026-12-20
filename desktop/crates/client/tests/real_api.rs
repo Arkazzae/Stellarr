@@ -196,6 +196,25 @@ impl Reader {
         .expect("timed out waiting for desktop event");
     }
 
+    async fn operation(
+        &mut self,
+        op: stellarr_client::chat_ops::Op,
+        check: impl Fn(&stellarr_client::chat_ops::ResultView) -> bool,
+    ) {
+        use stellarr_client::chat_ops::ResultView;
+        assert!(self.client.command(Command::Chat(self.channel.clone(), op)));
+        self.wait(|event, r| match event {
+            Event::Chat(_, ResultView::Error(e)) => panic!("operation failed {e}"),
+            Event::Chat(id, view) => {
+                assert_eq!(id, &r.channel);
+                assert!(check(view), "{view:?}");
+                true
+            }
+            _ => false,
+        })
+        .await;
+    }
+
     fn count(&self, text: &str) -> usize {
         self.rows.iter().filter(|m| m.content == text).count()
     }
@@ -335,6 +354,108 @@ async fn real_api() {
             })
         })
         .await;
+    use stellarr_client::chat_ops::{Op, ResultView};
+    reader
+        .operation(
+            Op::Thread(parent.clone()),
+            |r| matches!(r,ResultView::Thread(id,rows) if id==&parent && rows.len()==2),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Threads,
+            |r| matches!(r,ResultView::Threads(rows) if rows.iter().any(|t|t.root.id==parent)),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Index {
+                query: "retry".into(),
+                kind: "all",
+                cursor: None,
+            },
+            |r| matches!(r,ResultView::Rows(rows,_) if rows.iter().any(|m|m.id==parent)),
+        )
+        .await;
+    reader
+        .operation(Op::Pin(parent.clone(), true), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    reader
+        .operation(
+            Op::Pins,
+            |r| matches!(r,ResultView::Rows(rows,_) if rows.iter().any(|m|m.id==parent)),
+        )
+        .await;
+    reader
+        .operation(Op::Pin(parent.clone(), false), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    let oldest = reader.rows[0].id.clone();
+    reader
+        .operation(Op::React(oldest.clone(), "👍".into(), true), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    assert!(
+        reader.rows[0]
+            .reactions
+            .iter()
+            .any(|r| r.mine && r.emoji == "👍")
+    );
+    reader
+        .operation(Op::React(oldest, "👍".into(), false), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    reader
+        .operation(Op::Emoji(parent.clone()), |r| {
+            matches!(r, ResultView::Emoji(..))
+        })
+        .await;
+    reader
+        .operation(
+            Op::Poll {
+                question: "Which?".into(),
+                answers: vec!["One".into(), "Two".into()],
+                duration: "1d",
+                multiple: false,
+                nonce: new_message_id(),
+            },
+            |r| matches!(r, ResultView::Done),
+        )
+        .await;
+    let poll = reader.rows.iter().find(|r| r.poll.is_some()).unwrap();
+    let answer = poll.poll.as_ref().unwrap().answers[0].id;
+    let poll_id = poll.id.clone();
+    reader
+        .operation(Op::Vote(poll_id.clone(), vec![answer]), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    assert!(reader.rows.iter().any(|r| {
+        r.poll
+            .as_ref()
+            .is_some_and(|p| p.mine == Some(vec![answer]) && p.voters == 1)
+    }));
+    reader
+        .operation(Op::End(poll_id), |r| matches!(r, ResultView::Done))
+        .await;
+    let path = server.dir.join("sample.png");
+    image::RgbImage::new(8, 8).save(&path).unwrap();
+    reader
+        .operation(Op::Upload(path, "sample".into(), new_message_id()), |r| {
+            matches!(r, ResultView::Done)
+        })
+        .await;
+    assert!(
+        reader
+            .rows
+            .iter()
+            .any(|r| r.content == "sample" && r.attachments.len() == 1)
+    );
     let reply = reader
         .rows
         .iter()

@@ -9,9 +9,14 @@ pub(super) enum Control {
     Older,
     Logout,
     Menu,
+    Attach,
+    Format,
+    Style(Key),
+    More(usize),
     Roster,
     Close,
     Search,
+    History,
     Query,
     Prev,
     Next,
@@ -64,6 +69,7 @@ impl Row {
 #[derive(Default)]
 pub(super) struct Shell {
     pub drawer: bool,
+    pub format: bool,
     pub roster: Option<bool>,
     pub search: bool,
     pub query: Draft,
@@ -278,21 +284,21 @@ impl ChatScene {
         let y = self.row_y(i).max(self.geometry.viewport.y);
         let right = self.geometry.end() - 16;
         let own = self.room().messages[i].own();
+        let n = if own { 5 } else { 3 };
+        let count = n + usize::from(self.live.is_some());
         [Like(i), Reply(i), Copy(i), Edit(i), Delete(i)]
             .into_iter()
-            .take(if own { 5 } else { 3 })
+            .take(n)
+            .chain(self.live.is_some().then_some(More(i)))
             .enumerate()
-            .map(move |(j, c)| {
-                (
-                    c,
-                    Rect::new(right - (if own { 5 } else { 3 } - j as i32) * 30, y, 30, 30),
-                )
-            })
+            .map(move |(j, c)| (c, Rect::new(right - (count - j) as i32 * 30, y, 30, 30)))
     }
     pub(super) fn reaction(&self, i: usize) -> Rect {
         Rect::new(
             self.geometry.viewport.x + self.geometry.padding() + 52,
-            self.row_y(i + 1) - 37,
+            self.row_y(i + 1)
+                - 37
+                - self.room().messages[i].extra_height(self.geometry.column()) as i32,
             54,
             24,
         )
@@ -340,10 +346,16 @@ impl ChatScene {
             if v.x == 0 {
                 list.push((Menu, Rect::new(8, 10, 32, 32)))
             }
+            if self.live.is_some() {
+                list.push((
+                    History,
+                    Rect::new(end - if g.w < 1024 { 144 } else { 90 }, 10, 32, 32),
+                ));
+            }
             if self.live.as_ref().is_some_and(|l| l.older) {
                 list.push((
                     Older,
-                    Rect::new(end - if g.w < 1024 { 178 } else { 124 }, 10, 64, 32),
+                    Rect::new(end - if g.w < 1024 { 214 } else { 160 }, 10, 64, 32),
                 ))
             }
             list.push((
@@ -398,6 +410,21 @@ impl ChatScene {
         }
         if !self.shell.drawer && !self.overlay() {
             list.push((Input, g.field));
+            if self.live.is_some() {
+                list.push((Attach, Rect::new(g.field.x + 8, g.send.y, 36, 36)));
+            }
+            list.push((Format, Rect::new(g.send.x - 36, g.send.y, 32, 36)));
+            if self.shell.format {
+                for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
+                    .into_iter()
+                    .enumerate()
+                {
+                    list.push((
+                        Style(k),
+                        Rect::new(g.field.x + 10 + n as i32 * 34, g.field.y + 6, 32, 30),
+                    ));
+                }
+            }
             list.push((Send, g.send));
         }
         list
@@ -433,6 +460,7 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
+        list.sort_by_key(|(c, _)| !matches!(c, Format | Style(_)));
         if reverse {
             list.reverse()
         }
@@ -471,9 +499,19 @@ impl ChatScene {
         true
     }
     pub fn dismissible(&self) -> bool {
-        self.shell.drawer || self.overlay() || self.shell.search || self.room().mode.is_some()
+        self.shell.format
+            || self.tools.is_open()
+            || self.shell.drawer
+            || self.overlay()
+            || self.shell.search
+            || self.room().mode.is_some()
     }
     pub(super) fn dismiss(&mut self) {
+        if self.shell.format && !self.shell.drawer && !self.overlay() && !self.shell.search {
+            self.shell.format = false;
+            self.relayout();
+            return;
+        }
         if self.shell.drawer {
             self.shell.drawer = false
         } else if self.overlay() {
@@ -531,6 +569,17 @@ impl ChatScene {
                 self.shell.roster = Some(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;
             }
+            Format => {
+                self.shell.format = !self.shell.format;
+                self.focus.focused = Some(Input);
+            }
+            Style(key) => {
+                self.focus.focused = Some(Input);
+                self.edit_key(key, false);
+            }
+            Attach => self.open_attach(),
+            More(i) => self.open_more(i),
+            History => self.open_search(),
             Search => {
                 self.shell.search = !self.shell.search;
                 self.shell.found = None;
@@ -636,6 +685,7 @@ impl ChatScene {
                             let draft = Draft {
                                 body: m.body.clone(),
                                 caret: m.body.len(),
+                                ..Default::default()
                             };
                             Some(Mode::Edit(id, std::mem::replace(&mut room.draft, draft)))
                         }

@@ -26,7 +26,15 @@ fn identity(id: &str) -> (Color, Color) {
     });
     COLORS[hash as usize % 12]
 }
-fn avatar(s: &mut Surface, x: i32, y: i32, size: u32, name: &str, status: Option<bool>) {
+fn avatar(
+    scene: &ChatScene,
+    s: &mut Surface,
+    x: i32,
+    y: i32,
+    size: u32,
+    name: &str,
+    status: Option<bool>,
+) {
     let id = icons::avatar_index(name);
     s.rounded(
         Rect::new(x, y, size, size),
@@ -37,7 +45,9 @@ fn avatar(s: &mut Surface, x: i32, y: i32, size: u32, name: &str, status: Option
             identity(name).0
         },
     );
-    icons::avatar(s, id, x, y, size);
+    if !scene.draw_avatar(s, name, Rect::new(x, y, size, size)) {
+        icons::avatar(s, id, x, y, size);
+    }
     if let Some(online) = status {
         let x = x + size as i32 - 12;
         let y = y + size as i32 - 12;
@@ -115,7 +125,7 @@ impl ChatScene {
                         .remote
                         .as_ref()
                         .map_or_else(|| msg.name(), |m| m.author_id.as_str());
-                    avatar(s, left, top + 2, 40, user_id, None);
+                    avatar(self, s, left, top + 2, 40, user_id, None);
                     let span = g.column().saturating_sub(width(&msg.time, 12) + 8);
                     let end = x + width(msg.name(), 16).min(span) as i32;
                     label(s, x, top, end, msg.name(), 16, identity(user_id).1);
@@ -133,12 +143,18 @@ impl ChatScene {
                 }
                 let mut baseline = y + msg.head() as i32 + 2;
                 for line in wrap(&msg.body, 15, g.column()) {
-                    draw(s, x, baseline, line, 15, INK);
+                    inline::line(s, x, baseline, line);
                     baseline += 24;
                 }
                 if msg.edited {
                     draw(s, x, baseline, "(edytowano)", 12, DIM)
                 }
+                self.draw_extra(
+                    s,
+                    i,
+                    x,
+                    y + h as i32 - 14 - msg.extra_height(g.column()) as i32,
+                );
                 if msg.likes > 0 {
                     let r = self.reaction(i);
                     s.rounded(r, 8, if msg.liked { SOFT } else { PANEL });
@@ -154,6 +170,7 @@ impl ChatScene {
                             c,
                             r,
                             match c {
+                                More(_) => "dots",
                                 Like(_) => "heart",
                                 Reply(_) => "reply",
                                 Copy(_) => "copy",
@@ -213,6 +230,7 @@ impl ChatScene {
         s.fill(Rect::new(x, 51, rail.width, 1), LINE);
         s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
         avatar(
+            self,
             s,
             x + 14,
             h - 57,
@@ -358,6 +376,7 @@ impl ChatScene {
                     }
                     if y + 44 > 52 {
                         avatar(
+                            self,
                             s,
                             x + if mini { 14 } else { 20 },
                             y + 6,
@@ -385,31 +404,6 @@ impl ChatScene {
             }
         });
     }
-    fn paint_edit(&self, s: &mut Surface, c: Control, r: Rect, draft: &Draft, hint: &str) {
-        let focused = self.focus.focused == Some(c);
-        s.with_clip(r, |s| {
-            if draft.body.is_empty() && (!focused || self.preedit.is_empty()) {
-                draw(s, r.x, r.y + 1, hint, 15, DIM)
-            }
-            if focused {
-                let x = self.origin();
-                let (a, b) = draft.body.split_at(draft.caret);
-                draw(s, x, r.y + 1, a, 15, INK);
-                draw(
-                    s,
-                    x + width(a, 15) as i32,
-                    r.y + 1,
-                    &self.preedit,
-                    15,
-                    LILAC,
-                );
-                draw(s, x + self.caret(), r.y + 1, b, 15, INK);
-                s.fill(Rect::new(x + self.caret(), r.y, 1, 22), LILAC);
-            } else {
-                draw(s, r.x, r.y + 1, &draft.body, 15, INK)
-            }
-        });
-    }
     pub fn draw(&self, s: &mut Surface) {
         let g = &self.geometry;
         let v = g.viewport;
@@ -419,7 +413,8 @@ impl ChatScene {
         s.clear(ROOM);
         let left = v.x + if compact { 48 } else { 20 };
         let name = self.channel(self.active);
-        let right = end + if g.w >= 1024 { 54 } else { 0 }
+        let right = end - if self.live.is_some() { 36 } else { 0 }
+            + if g.w >= 1024 { 54 } else { 0 }
             - if self.live.as_ref().is_some_and(|l| l.older) {
                 182
             } else {
@@ -511,7 +506,21 @@ impl ChatScene {
         s.rounded(g.send, 12, if can_send { BRAND } else { OVER });
         for &(c, r) in &list {
             match c {
+                Format => self.button(s, c, r, "textFormat"),
+                Style(k) => self.button(
+                    s,
+                    c,
+                    r,
+                    match k {
+                        Key::Bold => "bold",
+                        Key::Italic => "italic",
+                        Key::Strike => "strike",
+                        _ => "inlineCode",
+                    },
+                ),
+                Attach => self.button(s, c, r, "plus"),
                 Menu => self.button(s, c, r, "list"),
+                History => self.button(s, c, r, "history"),
                 Search => self.button(s, c, r, "search"),
                 Older => {
                     s.rounded(r, 6, OVER);
@@ -563,5 +572,6 @@ impl ChatScene {
         if g.roster.width > 0 {
             self.paint_roster(s)
         }
+        self.draw_tools(s);
     }
 }

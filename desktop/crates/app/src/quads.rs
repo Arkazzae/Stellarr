@@ -6,7 +6,7 @@ type Instance = [f32; 18];
 
 pub struct Quads {
     pipeline: w::RenderPipeline,
-    atlas: Option<(w::Texture, w::BindGroup, u64)>,
+    atlas: Option<(w::Texture, w::Texture, w::BindGroup, u64)>,
     instances: Vec<Instance>,
     buffer: w::Buffer,
 }
@@ -74,7 +74,7 @@ impl Quads {
         list: &Surface,
     ) {
         let (data, width, height) = list.atlas();
-        let (atlas, group, revision) = self.atlas.get_or_insert_with(|| {
+        let (atlas, sprites, group, revision) = self.atlas.get_or_insert_with(|| {
             let atlas = device.create_texture(&w::TextureDescriptor {
                 label: Some("Glyph atlas"),
                 size: w::Extent3d {
@@ -112,10 +112,30 @@ impl Quads {
                 },
                 art.size(),
             );
+            let sprites = device.create_texture(&w::TextureDescriptor {
+                label: Some("Dynamic RGBA sprites"),
+                size: w::Extent3d {
+                    width: 2048,
+                    height: 2048,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::Rgba8Unorm,
+                usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
             let group = device.create_bind_group(&w::BindGroupDescriptor {
                 label: None,
                 layout: &self.pipeline.get_bind_group_layout(0),
                 entries: &[
+                    w::BindGroupEntry {
+                        binding: 2,
+                        resource: w::BindingResource::TextureView(
+                            &sprites.create_view(&Default::default()),
+                        ),
+                    },
                     w::BindGroupEntry {
                         binding: 0,
                         resource: w::BindingResource::TextureView(
@@ -130,7 +150,7 @@ impl Quads {
                     },
                 ],
             });
-            (atlas, group, u64::MAX)
+            (atlas, sprites, group, u64::MAX)
         });
         if *revision != list.atlas_revision() {
             queue.write_texture(
@@ -143,6 +163,29 @@ impl Quads {
                 atlas.size(),
             );
             *revision = list.atlas_revision();
+        }
+        let data = list.sprites();
+        let stride = 2048 * 4;
+        let rows = data.len() / stride;
+        for (start, width, height) in [(0, 2048, rows), (rows, (data.len() % stride) / 4, 1)] {
+            if width == 0 || height == 0 {
+                continue;
+            }
+            let mut dest = sprites.as_image_copy();
+            dest.origin.y = start as u32;
+            queue.write_texture(
+                dest,
+                &data[start * stride..],
+                w::TexelCopyBufferLayout {
+                    bytes_per_row: Some(stride as u32),
+                    ..Default::default()
+                },
+                w::Extent3d {
+                    width: width as u32,
+                    height: height as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
         }
         self.instances.clear();
         let sx = 2. / list.width() as f32;
@@ -158,7 +201,7 @@ impl Quads {
             // the colour slot for its source rectangle, keeping the stride.
             let (radius, color) = if let Some(src) = cmd.picture {
                 (
-                    -1.,
+                    -1. - cmd.radius as f32,
                     [
                         src.x as f32,
                         src.y as f32,

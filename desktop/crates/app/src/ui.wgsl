@@ -9,6 +9,8 @@ struct Quad {
 
 @group(0) @binding(1) var art: texture_2d<f32>;
 
+@group(0) @binding(2) var sprites: texture_2d<f32>;
+
 @vertex
 fn vertex(@builtin(vertex_index) i: u32,
           @location(0) rect: vec4f,
@@ -38,6 +40,14 @@ fn coverage(d: vec2f, r: f32) -> f32 {
 fn fragment(q: Quad) -> @location(0) vec4f {
     let p = floor(q.position.xy) - q.rect.xy;
     if q.shape.x < 0.0 {
+        if q.shape.x < -1.0 {
+            let uv = (p + 0.5) / q.rect.zw;
+            let d = uv * 2.0 - 1.0;
+            if q.shape.x < -2.0 && dot(d,d)>1.0 {return vec4f(0.0);}
+            let offset = floor(uv * q.color.zw);
+            let idx = i32(q.color.x + q.color.y * 2048.0 + offset.x + offset.y * q.color.z);
+            return textureLoad(sprites,vec2i(idx%2048,idx/2048),0);
+        }
         let source = q.color.xy + floor((p + 0.5) * q.color.zw / q.rect.zw);
         return textureLoad(art, vec2i(source), 0);
     }

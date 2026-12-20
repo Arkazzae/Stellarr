@@ -1,0 +1,130 @@
+//! Editable controls shared by poll, profile, role and command forms.
+use super::*;
+const DURATIONS: [(&str, &str); 6] = [
+    ("1h", "1 godzina"),
+    ("4h", "4 godziny"),
+    ("8h", "8 godzin"),
+    ("1d", "1 dzień"),
+    ("3d", "3 dni"),
+    ("1w", "1 tydzień"),
+];
+
+#[derive(Default)]
+pub(super) struct Form {
+    pub fields: Vec<Draft>,
+    pub multiple: bool,
+    duration: usize,
+}
+
+impl Tools {
+    pub(super) fn poll(&mut self, focus: usize) {
+        if self.form.fields.is_empty() {
+            self.form.fields = (0..3).map(|_| Draft::default()).collect();
+            self.form.duration = 3;
+        }
+        let mut choices = vec![("Pytanie".into(), Pick::Field(0))];
+        for i in 1..self.form.fields.len() {
+            choices.push((format!("Odpowiedź {i}"), Pick::Field(i)));
+        }
+        if self.form.fields.len() < 11 {
+            choices.push(("+ Dodaj odpowiedź".into(), Pick::Add))
+        }
+        if self.form.fields.len() > 3 {
+            choices.push(("Usuń ostatnią odpowiedź".into(), Pick::Remove))
+        }
+        choices.push((
+            format!("Czas trwania    ·    {}", DURATIONS[self.form.duration].1),
+            Pick::Duration,
+        ));
+        choices.push((
+            format!(
+                "Wiele odpowiedzi    ·    {}",
+                if self.form.multiple { "tak" } else { "nie" }
+            ),
+            Pick::Multiple,
+        ));
+        choices.push(("Opublikuj ankietę".into(), Pick::Create));
+        let form = std::mem::take(&mut self.form);
+        self.show("Nowa ankieta", "", choices);
+        self.form = form;
+        self.selected = focus.min(self.choices.len() - 1);
+    }
+    pub(super) fn poll_op(&mut self) -> Option<Op> {
+        let mut values = self.form.fields.iter().map(|f| f.body.trim().to_owned());
+        let question = values.next()?;
+        let answers: Vec<_> = values.collect();
+        if !(1..=300).contains(&question.encode_utf16().count()) {
+            self.error = "Pytanie musi zawierać 1–300 znaków.".into();
+            self.selected = 0;
+            return None;
+        }
+        if let Some(i) = answers
+            .iter()
+            .position(|v| !(1..=55).contains(&v.encode_utf16().count()))
+        {
+            self.error = "Wpisz odpowiedź (1–55 znaków).".into();
+            self.selected = i + 1;
+            return None;
+        }
+        Some(Op::Poll {
+            question,
+            answers,
+            multiple: self.form.multiple,
+            duration: DURATIONS[self.form.duration].0,
+            nonce: self.nonce.clone(),
+        })
+    }
+    pub(super) fn field_input(&mut self, e: &Event) -> bool {
+        let Some((_, Pick::Field(i))) = self.choices.get(self.selected) else {
+            return false;
+        };
+        let Some(f) = self.form.fields.get_mut(*i) else {
+            return false;
+        };
+        match e {
+            Event::Text(s) => f.insert(&s.replace(['\n', '\r'], " ")),
+            Event::Key(Key::SelectAll) => {
+                f.anchor = Some(0);
+                f.caret = f.body.len();
+            }
+            Event::Key(
+                k @ (Key::Left | Key::Right | Key::Delete | Key::Backspace | Key::Home | Key::End),
+            ) => f.edit(*k),
+            _ => return false,
+        }
+        if matches!(e, Event::Text(_) | Event::Key(Key::Delete | Key::Backspace)) {
+            self.nonce = new_message_id();
+        }
+        self.error.clear();
+        true
+    }
+    pub(super) fn field(&self, s: &mut Surface, r: Rect, index: usize, name: &str, active: bool) {
+        let Some(f) = self.form.fields.get(index) else {
+            return;
+        };
+        let left = r.x + 8;
+        let label = (r.width / 3).min(135);
+        s.rounded(r, 7, ROOM);
+        s.border(r, 7, 1, if active { LILAC } else { LINE });
+        s.with_clip(Rect::new(left, r.y, label, r.height), |s| {
+            draw(s, left, r.y + 10, name, 13, DIM)
+        });
+        let x = left + label as i32 + 4;
+        let w = r.width.saturating_sub(label + 22);
+        s.with_clip(Rect::new(x, r.y, w, r.height), |s| {
+            let caret = width(&f.body[..f.caret], 15);
+            let start = if active {
+                x - caret.saturating_sub(w.saturating_sub(4)) as i32
+            } else {
+                x
+            };
+            if active && f.anchor.is_some() {
+                s.fill(Rect::new(x, r.y + 7, w, 22), BRAND)
+            }
+            draw(s, start, r.y + 9, &f.body, 15, INK);
+            if active {
+                s.fill(Rect::new(start + caret as i32, r.y + 8, 1, 20), LILAC)
+            }
+        });
+    }
+}

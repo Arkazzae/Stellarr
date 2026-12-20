@@ -11,10 +11,19 @@ pub enum Event {
     Preedit(String),
     Key(Key),
     Blur,
+    Drop(std::path::PathBuf),
+    Extend(Key),
 }
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
     Enter,
+    SelectAll,
+    Copy,
+    Cut,
+    Bold,
+    Italic,
+    Strike,
+    Code,
     Backspace,
     Delete,
     Left,
@@ -27,7 +36,7 @@ pub enum Key {
     PageDown,
     Escape,
 }
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Cursor {
     Default,
     Pointer,

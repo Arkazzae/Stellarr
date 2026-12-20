@@ -1,0 +1,410 @@
+//! Channel-scoped message operations. Search and thread results stay outside
+//! the sequential transcript so they can't create gaps in history pagination.
+use crate::{
+    INVALID, Message, NETWORK, ResultWire,
+    http::{Api, checked, read, valid_id},
+};
+use reqwest::multipart::{Form, Part};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+use stellarr_cache::{Attachment, Cache, Poll, Quote};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    Index {
+        query: String,
+        kind: &'static str,
+        cursor: Option<String>,
+    },
+    Pins,
+    Threads,
+    Thread(String),
+    Emoji(String),
+    React(String, String, bool),
+    Pin(String, bool),
+    Vote(String, Vec<u32>),
+    End(String),
+    Reply(String, String, String),
+    Poll {
+        question: String,
+        answers: Vec<String>,
+        multiple: bool,
+        duration: &'static str,
+        nonce: String,
+    },
+    Upload(PathBuf, String, String),
+    Download(String, String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    channel_id: String,
+    pub root: Quote,
+    pub reply_count: u32,
+}
+
+#[derive(Debug)]
+pub enum ResultView {
+    Rows(Vec<Message>, Option<Op>),
+    Thread(String, Vec<Message>),
+    Threads(Vec<Thread>),
+    Emoji(String, Vec<String>),
+    Saved(PathBuf),
+    Done,
+    Error(&'static str),
+}
+
+#[derive(Deserialize)]
+struct Rows {
+    messages: Vec<Message>,
+}
+
+fn verify(channel: &str, rows: &[Message]) -> ResultWire<()> {
+    if rows
+        .iter()
+        .all(|m| m.channel_id == channel && valid_id(&m.id) && valid_id(&m.author.id))
+    {
+        Ok(())
+    } else {
+        Err(INVALID)
+    }
+}
+
+async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> {
+    if !valid_id(id) {
+        return Err(INVALID);
+    }
+    let rows: Rows = read(api.session(api.client.get(format!(
+        "{}/api/channels/{channel}/threads/{id}",
+        api.origin
+    ))))
+    .await?;
+    verify(channel, &rows.messages)?;
+    if !rows.messages.iter().any(|m| m.id == id) {
+        return Err(INVALID);
+    }
+    Ok(rows.messages)
+}
+
+pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<ResultView> {
+    let scope = cache.scope().clone();
+    let channel = &scope.channel_id;
+    if scope.server_id != api.server
+        || scope.origin != api.origin
+        || !valid_id(channel)
+        || !valid_id(&scope.user_id)
+    {
+        return Err(INVALID);
+    }
+    let base = format!("{}/api/channels/{channel}", api.origin);
+    // Detached search results may be much older than the cache. Verify their
+    // channel on the server before using a message-only mutation endpoint.
+    let target = match &op {
+        Op::React(id, ..)
+        | Op::Pin(id, _)
+        | Op::Vote(id, _)
+        | Op::End(id)
+        | Op::Download(id, _)
+        | Op::Reply(id, ..)
+        | Op::Emoji(id) => {
+            if !valid_id(id) {
+                return Err(INVALID);
+            }
+            Some(match cache.get(id) {
+                Some(m) => m.clone(),
+                None => thread(api, channel, id)
+                    .await?
+                    .into_iter()
+                    .find(|m| m.id == *id)
+                    .ok_or(INVALID)?,
+            })
+        }
+        _ => None,
+    };
+    let body = match op {
+        Op::Index {
+            query,
+            kind,
+            cursor,
+        } => {
+            let req = api
+                .client
+                .get(format!("{base}/messages/index"))
+                .query(&[("kind", kind), ("query", query.as_str())])
+                .query(&[("cursor", cursor)]);
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct IndexPage {
+                messages: Vec<Message>,
+                next_cursor: Option<String>,
+            }
+            let page: IndexPage = read(api.session(req)).await?;
+            verify(channel, &page.messages)?;
+            return Ok(ResultView::Rows(
+                page.messages,
+                page.next_cursor.map(|c| Op::Index {
+                    query,
+                    kind,
+                    cursor: Some(c),
+                }),
+            ));
+        }
+        Op::Pins => {
+            let rows: Rows = read(api.session(api.client.get(format!("{base}/pins")))).await?;
+            verify(channel, &rows.messages)?;
+            return Ok(ResultView::Rows(rows.messages, None));
+        }
+        Op::Threads => {
+            let threads: Vec<Thread> =
+                read(api.session(api.client.get(format!("{base}/threads")))).await?;
+            if !threads
+                .iter()
+                .all(|t| t.channel_id == *channel && valid_id(&t.root.id))
+            {
+                return Err(INVALID);
+            }
+            return Ok(ResultView::Threads(threads));
+        }
+        Op::Thread(id) => {
+            return Ok(ResultView::Thread(
+                id.clone(),
+                thread(api, channel, &id).await?,
+            ));
+        }
+        Op::Emoji(id) => {
+            #[derive(Deserialize)]
+            struct Emoji {
+                shortcode: String,
+            }
+            let list: Vec<Emoji> =
+                read(api.session(api.client.get(format!("{}/api/emoji", api.origin)))).await?;
+            return Ok(ResultView::Emoji(
+                id,
+                list.into_iter().map(|e| e.shortcode).collect(),
+            ));
+        }
+        Op::React(id, emoji, add) => {
+            if emoji.is_empty()
+                || emoji.encode_utf16().count() > 64
+                || emoji.contains(['/', '\\'])
+                || matches!(emoji.as_str(), "." | "..")
+            {
+                return Err(INVALID);
+            }
+            let mut url = url::Url::parse(&api.target(&id)?).map_err(|_| INVALID)?;
+            url.path_segments_mut()
+                .map_err(|_| INVALID)?
+                .extend(["reactions", &emoji]);
+            let data: Value = read(api.session(if add {
+                api.client.put(url)
+            } else {
+                api.client.delete(url)
+            }))
+            .await?;
+            if data["messageId"] != id
+                || data["channelId"] != *channel
+                || data["userId"] != scope.user_id
+                || data["emoji"] != emoji
+                || data["added"] != add
+            {
+                return Err(INVALID);
+            }
+            cache.react(
+                &id,
+                &emoji,
+                data["count"]
+                    .as_u64()
+                    .and_then(|v| v.try_into().ok())
+                    .ok_or(INVALID)?,
+                Some(add),
+            );
+            return Ok(ResultView::Done);
+        }
+        Op::Pin(id, add) => {
+            let url = format!("{}/pin", api.target(&id)?);
+            let m: Message = read(api.session(if add {
+                api.client.put(url)
+            } else {
+                api.client.delete(url)
+            }))
+            .await?;
+            if m.id != id || m.channel_id != *channel || m.pinned_at.is_some() != add {
+                return Err(INVALID);
+            }
+            cache.metadata(m);
+            return Ok(ResultView::Done);
+        }
+        Op::Vote(..) | Op::End(_) => {
+            let mut m = target.ok_or(INVALID)?;
+            let url = format!("{}/poll", api.target(&m.id)?);
+            let req = if let Op::Vote(_, answers) = op {
+                api.client
+                    .put(format!("{url}/vote"))
+                    .json(&json!({"answers":answers}))
+            } else {
+                api.client.post(format!("{url}/end"))
+            };
+            m.poll = Some(read::<Poll>(api.session(req)).await?);
+            cache.metadata(m);
+            return Ok(ResultView::Done);
+        }
+        Op::Reply(id, content, nonce) => {
+            json!({"content":content,"replyToMessageId":id,"clientMessageId":nonce})
+        }
+        Op::Poll {
+            question,
+            answers,
+            multiple,
+            duration,
+            nonce,
+        } => {
+            let answers: Vec<_> = answers
+                .iter()
+                .map(|a| json!({"text":a,"emoji":null}))
+                .collect();
+            json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
+        }
+        Op::Download(_, id) => {
+            let m = target.ok_or(INVALID)?;
+            let file = m.attachments.iter().find(|a| a.id == id).ok_or(INVALID)?;
+            let dir = std::env::home_dir().ok_or(FILE_ERROR)?.join("Downloads");
+            return download(api, file, &dir).await.map(ResultView::Saved);
+        }
+        Op::Upload(path, content, nonce) => {
+            let file = upload(api, &path).await?;
+            json!({"content":content,"clientMessageId":nonce,"attachmentIds":[file.id]})
+        }
+    };
+    let m: Message = read(api.session(api.client.post(api.path(channel)).json(&body))).await?;
+    if m.channel_id != *channel || m.author.id != scope.user_id || !valid_id(&m.id) {
+        return Err(INVALID);
+    }
+    cache.upsert(m);
+    Ok(ResultView::Done)
+}
+
+const LIMIT: u64 = 64 * 1024 * 1024;
+const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
+async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
+    let metadata = path.symlink_metadata().map_err(|_| FILE_ERROR)?;
+    if !metadata.is_file() || metadata.len() > LIMIT || metadata.len() == 0 {
+        return Err(FILE_ERROR);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| FILE_ERROR)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FILE_ERROR)?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(FILE_ERROR);
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(FILE_ERROR)?;
+    let part = Part::bytes(bytes)
+        .file_name(name.to_owned())
+        .mime_str(
+            mime_guess::from_path(path)
+                .first_or_octet_stream()
+                .essence_str(),
+        )
+        .map_err(|_| FILE_ERROR)?;
+    let req = api
+        .client
+        .post(format!("{}/api/uploads/images", api.origin))
+        .multipart(Form::new().part("file", part));
+    let file: Attachment = read(api.session(req)).await?;
+    if !valid_id(&file.id) || file.size != metadata.len() {
+        return Err(INVALID);
+    }
+    Ok(file)
+}
+
+async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
+    if !valid_id(&file.id) || file.size > LIMIT {
+        return Err(FILE_ERROR);
+    }
+    // Never use a URL supplied by a message. The API client refuses redirects.
+    let req = api.client.get(format!("{}/assets/{}", api.origin, file.id));
+    let mut res = checked(api.session(req)).await?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|_| NETWORK)? {
+        if (bytes.len() + chunk.len()) as u64 > file.size {
+            return Err(INVALID);
+        }
+        bytes.extend_from_slice(&chunk)
+    }
+    if bytes.len() as u64 != file.size {
+        return Err(INVALID);
+    }
+    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w Downloads.")
+}
+
+fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    // Restrict extensions to passive media and never open downloads automatically.
+    let ext = match file.content_type.as_str() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "audio/mpeg" => "mp3",
+        "audio/ogg" => "ogg",
+        "audio/wav" => "wav",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        _ => "bin",
+    };
+    let stem = Path::new(&file.name)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect::<String>();
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("stellarr-{stem}-{}.{ext}", crate::new_message_id()));
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.write(true).create_new(true).open(&path)?;
+    if let Err(e) = f.write_all(bytes).and_then(|_| f.flush()) {
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn downloaded_names_are_confined_unique_and_non_executable() {
+        let dir = std::env::temp_dir().join(crate::new_message_id());
+        let file = Attachment {
+            id: "file".into(),
+            name: "../../../evil.sh".into(),
+            content_type: "text/html".into(),
+            size: 3,
+            preview_url: None,
+        };
+        let first = save(&dir, &file, b"one").unwrap();
+        let second = save(&dir, &file, b"two").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.parent(), Some(dir.as_path()));
+        assert_eq!(first.extension().unwrap(), "bin");
+        assert_eq!(std::fs::read(first).unwrap(), b"one");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

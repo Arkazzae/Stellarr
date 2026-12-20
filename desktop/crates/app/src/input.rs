@@ -14,6 +14,7 @@ pub struct Input {
 impl Input {
     pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
         Some(match event {
+            WindowEvent::DroppedFile(path) => Event::Drop(path),
             WindowEvent::Focused(false) => {
                 *self = Self::default();
                 Event::Blur
@@ -68,7 +69,38 @@ impl Input {
                 ..
             } if event.state.is_pressed() && !self.composing => {
                 use NamedKey::*;
+                let movement = |key| {
+                    if self.modifiers.shift_key() {
+                        Event::Extend(key)
+                    } else {
+                        Event::Key(key)
+                    }
+                };
+                let command = if cfg!(target_os = "macos") {
+                    self.modifiers.super_key()
+                } else {
+                    self.modifiers.control_key()
+                };
                 match event.logical_key {
+                    WKey::Character(ref key)
+                        if command
+                            && !self.modifiers.alt_key()
+                            && !key.eq_ignore_ascii_case("v") =>
+                    {
+                        Event::Key(match key.to_ascii_lowercase().as_str() {
+                            "a" => Key::SelectAll,
+                            "c" => Key::Copy,
+                            "x" => Key::Cut,
+                            "b" => Key::Bold,
+                            "i" => Key::Italic,
+                            "s" if self.modifiers.shift_key() => Key::Strike,
+                            "e" => Key::Code,
+                            _ => return None,
+                        })
+                    }
+                    WKey::Named(Enter) if self.modifiers.shift_key() => Event::Text("\n".into()),
+                    WKey::Named(ArrowLeft) if command => movement(Key::Home),
+                    WKey::Named(ArrowRight) if command => movement(Key::End),
                     WKey::Character(ref key)
                         if key.eq_ignore_ascii_case("v")
                             && !event.repeat
@@ -91,12 +123,12 @@ impl Input {
                     WKey::Named(Enter) => Event::Key(Key::Enter),
                     WKey::Named(Backspace) => Event::Key(Key::Backspace),
                     WKey::Named(Delete) => Event::Key(Key::Delete),
-                    WKey::Named(ArrowLeft) => Event::Key(Key::Left),
-                    WKey::Named(ArrowRight) => Event::Key(Key::Right),
-                    WKey::Named(ArrowUp) => Event::Key(Key::Up),
-                    WKey::Named(ArrowDown) => Event::Key(Key::Down),
-                    WKey::Named(Home) => Event::Key(Key::Home),
-                    WKey::Named(End) => Event::Key(Key::End),
+                    WKey::Named(ArrowLeft) => movement(Key::Left),
+                    WKey::Named(ArrowRight) => movement(Key::Right),
+                    WKey::Named(ArrowUp) => movement(Key::Up),
+                    WKey::Named(ArrowDown) => movement(Key::Down),
+                    WKey::Named(Home) => movement(Key::Home),
+                    WKey::Named(End) => movement(Key::End),
                     WKey::Named(PageUp) => Event::Key(Key::PageUp),
                     WKey::Named(PageDown) => Event::Key(Key::PageDown),
                     WKey::Named(Escape) => Event::Key(Key::Escape),

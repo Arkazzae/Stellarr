@@ -3,6 +3,7 @@ use super::*;
 /// Borrowed, oldest-first server row. The UI only copies new and changed rows.
 #[derive(Clone, Copy)]
 pub struct Message<'a> {
+    pub raw: Option<&'a std::sync::Arc<stellarr_client::Message>>,
     pub id: &'a str,
     pub name: &'a str,
     pub created_at: &'a str,
@@ -15,6 +16,7 @@ pub struct Message<'a> {
     pub liked: bool,
 }
 pub(super) struct Meta {
+    pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
     pub id: String,
     pub name: String,
     pub own: bool,
@@ -23,6 +25,14 @@ pub(super) struct Meta {
 impl Row {
     fn update(&mut self, msg: Message<'_>, column: u32) -> Option<u32> {
         let meta = self.remote.as_mut()?;
+        let rich_changed = match (&meta.raw, msg.raw) {
+            (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        if rich_changed {
+            meta.raw = msg.raw.cloned();
+        }
         if meta.name != msg.name {
             meta.name = msg.name.into();
         }
@@ -36,7 +46,7 @@ impl Row {
         if changed {
             self.reply = msg.reply.map(str::to_owned);
         }
-        if !changed && self.body == msg.content {
+        if !rich_changed && !changed && self.body == msg.content {
             return None;
         }
         self.body = msg.content.into();
@@ -51,6 +61,7 @@ impl From<Message<'_>> for Row {
         };
         Self {
             remote: Some(Box::new(Meta {
+                raw: m.raw.cloned(),
                 id: m.id.into(),
                 name: m.name.into(),
                 own: m.own,
@@ -69,6 +80,7 @@ impl From<Message<'_>> for Row {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Chat(usize, stellarr_client::chat_ops::Op),
     Select(usize),
     Older(usize),
     Logout,

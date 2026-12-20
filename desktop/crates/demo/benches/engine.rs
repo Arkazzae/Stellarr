@@ -132,6 +132,26 @@ fn painting(width: u32, height: u32) {
 }
 
 fn main() {
+    let mut sprites = Surface::recorder(800, 60);
+    let mut fallback = || {
+        sprites.reset();
+        stellarr_ui::text::draw(
+            &mut sprites,
+            0,
+            0,
+            "東京 🌙 · Κυριακή · Добрий день",
+            15,
+            stellarr_ui::paint::Color::rgb(255, 255, 255),
+        );
+        black_box(sprites.sprites());
+    };
+    let cold = Instant::now();
+    fallback();
+    eprintln!(
+        "cold fallback (system font discovery + drawing) {:?}",
+        cold.elapsed()
+    );
+    measure("warm fallback draw", 32, || (), |_, _| fallback());
     if std::env::var_os("STELLARR_JSON").is_none() {
         println!(
             "Wall time in ns/op | {WARMUP} warmups, {SAMPLES} samples | percentiles of batch means"
@@ -168,6 +188,7 @@ fn main() {
     let rows = ids
         .iter()
         .map(|id| stellarr_demo::Message {
+            raw: None,
             id,
             name: "Jan",
             created_at: "2026-01-01T10:00:00Z",

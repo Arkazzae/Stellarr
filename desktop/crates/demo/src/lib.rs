@@ -24,7 +24,11 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::rgb(r, g, b)
 }
 
+mod chat_ops;
+mod editor;
 mod fixture;
+mod images;
+mod inline;
 mod shell;
 use shell::*;
 mod live;
@@ -75,7 +79,8 @@ impl Row {
     }
 
     fn height(&self, column: u32) -> u32 {
-        self.head()
+        self.extra_height(column)
+            + self.head()
             + 14
             + if self.edited { 18 } else { 0 }
             + 24 * wrap(&self.body, 15, column).count() as u32
@@ -87,34 +92,7 @@ impl Row {
 struct Draft {
     body: String,
     caret: usize,
-}
-
-impl Draft {
-    fn edit(&mut self, key: Key) {
-        let left = self.body[..self.caret]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let right = self.caret
-            + self.body[self.caret..]
-                .chars()
-                .next()
-                .map_or(0, char::len_utf8);
-        match key {
-            Key::Left => self.caret = left,
-            Key::Right => self.caret = right,
-            Key::Home => self.caret = 0,
-            Key::End => self.caret = self.body.len(),
-            Key::Backspace => {
-                self.body.drain(left..self.caret);
-                self.caret = left;
-            }
-            Key::Delete => {
-                self.body.drain(self.caret..right);
-            }
-            _ => {}
-        }
-    }
+    anchor: Option<usize>,
 }
 
 struct Room {
@@ -125,6 +103,8 @@ struct Room {
 }
 
 pub struct ChatScene {
+    tools: chat_ops::Tools,
+    images: images::Images,
     rooms: Vec<Room>,
     live: Option<live::Session>,
     active: usize,
@@ -157,6 +137,8 @@ impl ChatScene {
             .collect();
         Self {
             live: None,
+            tools: Default::default(),
+            images: Default::default(),
             rooms,
             geometry,
             active: 1,
@@ -180,13 +162,14 @@ impl ChatScene {
         if width >= 768 {
             self.shell.drawer = false;
         }
-        let next = Geometry::new(
+        let mut next = Geometry::new(
             width,
             height,
             self.expanded(width),
             self.shell.search,
             self.room().mode.is_some(),
         );
+        self.grow_field(&mut next);
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
                 let heights: Vec<_> = room
@@ -218,24 +201,25 @@ impl ChatScene {
         }
     }
 
-    fn caret(&self) -> i32 {
-        let draft = self.editor();
-        (width(&draft.body[..draft.caret], 15) + width(&self.preedit, 15)) as i32
-    }
-
-    fn origin(&self) -> i32 {
-        let text = self.editor_rect();
-        text.x - (self.caret() + 2 - text.width as i32).max(0)
-    }
-
-    pub fn ime_position(&self) -> Option<(i32, i32)> {
-        matches!(self.focus.focused, Some(Control::Input | Control::Query))
-            .then(|| (self.origin() + self.caret(), self.editor_rect().y + 22))
-    }
-
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
+        if self.tools_event(&event) {
+            return true;
+        }
+        let body_changed = matches!(
+            event,
+            Event::Text(_)
+                | Event::Key(
+                    Key::Cut
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Bold
+                        | Key::Italic
+                        | Key::Strike
+                        | Key::Code
+                )
+        );
         let focused = self.focus.focused;
         let editing = matches!(focused, Some(Input | Query));
         match event {
@@ -245,6 +229,13 @@ impl ChatScene {
                 } else {
                     None
                 };
+                if editing
+                    && self.focus.pressed == focused
+                    && let Some((x, y)) = self.pointer
+                {
+                    self.point_editor(x, y, true);
+                    return true;
+                }
                 let hit = self.hit();
                 if self.focus.hovered == hit {
                     return false;
@@ -257,11 +248,9 @@ impl ChatScene {
                 self.focus.hovered = self.hit();
                 self.focus.press();
                 if matches!(self.focus.focused, Some(Input | Query))
-                    && let Some((x, _)) = self.pointer
+                    && let Some((x, y)) = self.pointer
                 {
-                    let pos = (x - self.origin()).max(0) as u32;
-                    let draft = self.editor_mut();
-                    draft.caret = caret_at(&draft.body, 15, pos);
+                    self.point_editor(x, y, false);
                 }
             }
             Event::Up => {
@@ -293,15 +282,19 @@ impl ChatScene {
             Event::Preedit(value) if editing => self.preedit = value,
             Event::Text(mut value) if editing => {
                 self.preedit.clear();
-                value = value.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ");
-                value.retain(|c| !c.is_control());
-                let draft = self.editor_mut();
-                if draft.body.len() + value.len() > 32768 {
-                    return false;
+                value = value
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .replace('\t', " ");
+                if focused == Some(Query) {
+                    value = value.replace('\n', " ");
                 }
-                draft.body.insert_str(draft.caret, &value);
-                draft.caret += value.len();
+                value.retain(|c| !c.is_control() || c == '\n');
+                if !value.is_empty() {
+                    self.editor_mut().insert(&value);
+                }
             }
+            Event::Extend(key) if editing => self.edit_key(key, true),
             Event::Key(Key::Escape) => {
                 self.dismiss();
                 self.focus.pressed = None;
@@ -314,12 +307,16 @@ impl ChatScene {
             }
             Event::Key(Key::PageUp) => self.scroll_by(-i64::from(self.geometry.viewport.height)),
             Event::Key(Key::PageDown) => self.scroll_by(i64::from(self.geometry.viewport.height)),
+            Event::Key(key) if editing => self.edit_key(key, false),
             Event::Key(Key::Up) => self.scroll_by(-48),
             Event::Key(Key::Down) => self.scroll_by(48),
-            Event::Key(key) if editing => self.editor_mut().edit(key),
+
             Event::Key(Key::Home) => self.scroll_by(i64::MIN),
             Event::Key(Key::End) => self.scroll_by(i64::MAX),
             _ => return false,
+        }
+        if body_changed && focused == Some(Input) {
+            self.relayout();
         }
         if self.focus.focused != focused {
             self.preedit.clear()

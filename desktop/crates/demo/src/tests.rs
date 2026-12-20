@@ -127,6 +127,7 @@ fn live_chat() -> ChatScene {
 }
 fn rows(ids: &[String]) -> impl Iterator<Item = Message<'_>> {
     ids.iter().map(|id| Message {
+        raw: None,
         id,
         name: "Zofia",
         created_at: "2026-07-14T16:30:00Z",
@@ -410,4 +411,27 @@ fn replacing_rows_during_mouse_press_cancels_message_action() {
     scene.event(Event::Text("Szkic".into()), 0);
     press(&mut scene, Control::Channel(1));
     assert!(scene.has_drafts());
+}
+
+#[test]
+fn multiline_ime_selection_and_formatting() {
+    let mut scene = live_chat();
+    let y = scene.geometry.field.y;
+    scene.event(Event::Text("pierwsza\r\ndruga 👋🏽".into()), 0);
+    assert_eq!(scene.geometry.field.y, y - 22);
+    assert_eq!(scene.ime_position().unwrap().1, scene.geometry.text.y + 44);
+    scene.event(Event::Extend(Key::Left), 0);
+    scene.event(Event::Key(Key::Cut), 0);
+    assert_eq!(scene.take_action(), Some(Action::Copy("👋🏽".into())));
+    assert_eq!(scene.room().draft.body, "pierwsza\ndruga ");
+    scene.event(Event::Key(Key::Up), 0);
+    scene.event(Event::Key(Key::Home), 0);
+    scene.event(Event::Extend(Key::End), 0);
+    scene.event(Event::Key(Key::Bold), 0);
+    assert_eq!(scene.room().draft.body, "**pierwsza**\ndruga ");
+    scene.event(Event::Key(Key::SelectAll), 0);
+    scene.event(Event::Text("東京".into()), 0);
+    assert_eq!(scene.geometry.field.y, y);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), Some(Action::Send(0, "東京".into())));
 }

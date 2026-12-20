@@ -71,6 +71,12 @@ pub async fn run(
                 "Brak kanałów. Nie usunięto lokalnej historii."
             });
         }
+        let (images, downloads) = mpsc::channel(512);
+        for member in &data.members {
+            if let Some(path) = &member.avatar_url {
+                crate::images::queue(&images, path, true);
+            }
+        }
         out.emit(Event::Bootstrap {
             me_id: scope.user_id.clone(),
             members: data.members,
@@ -85,6 +91,7 @@ pub async fn run(
             out.emit(Event::Error(DISK_ERROR)).await;
         }
         let mut chat = Chat {
+            images,
             api: Arc::new(api),
             cache: load(dir.as_deref(), scope),
             recent: VecDeque::new(),
@@ -100,7 +107,11 @@ pub async fn run(
         if chat.cache.sync_cursor().is_some() {
             chat.publish().await;
         }
-        let result = chat.listen(&mut rx).await;
+        let image_api = (*chat.api).clone();
+        let result = tokio::select! {
+            result=chat.listen(&mut rx)=>result,
+            _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
+        };
         if matches!(result, Err(ACCESS | SESSION))
             && retain(chat.dir.as_deref(), chat.cache.scope(), &[]).is_err()
         {
@@ -130,6 +141,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 }
 
 struct Chat<'a> {
+    images: crate::images::Sender,
     api: Arc<Api>,
     cache: Cache,
     recent: VecDeque<Cache>,
@@ -150,10 +162,18 @@ impl Chat<'_> {
         if !self.authorized {
             return;
         }
+        let messages = self.cache.snapshot();
+        for file in messages.iter().rev().flat_map(|m| &m.attachments).take(64) {
+            if let Some(path) = &file.preview_url {
+                crate::images::queue(&self.images, path, false);
+            } else if file.content_type.starts_with("image/") {
+                crate::images::queue(&self.images, &format!("/assets/{}", file.id), false);
+            }
+        }
         self.out
             .emit(Event::Snapshot {
                 channel_id: self.channel().into(),
-                messages: self.cache.snapshot(),
+                messages,
                 has_older: self.cache.older_cursor().is_some(),
             })
             .await;
@@ -346,12 +366,44 @@ impl Chat<'_> {
                 Err(ACCESS)
             }
             _ if data["channelId"] != self.channel() => Ok(false),
+            "PollUpdated" | "PollVoteChanged" => {
+                let id = data["messageId"].as_str().ok_or(INVALID)?;
+                let Some(mut message) = self.cache.get(id).cloned() else {
+                    return Ok(false);
+                };
+                let poll = message.poll.as_mut().ok_or(INVALID)?;
+                if name == "PollVoteChanged" {
+                    poll.mine =
+                        Some(serde_json::from_value(data["mine"].clone()).map_err(|_| INVALID)?);
+                } else {
+                    poll.voters =
+                        serde_json::from_value(data["voters"].clone()).map_err(|_| INVALID)?;
+                    poll.ended_at = data["endedAt"].as_str().map(str::to_owned);
+                    for pair in data["answers"].as_array().ok_or(INVALID)? {
+                        let answer = poll
+                            .answers
+                            .iter_mut()
+                            .find(|a| pair["id"] == a.id)
+                            .ok_or(INVALID)?;
+                        answer.votes =
+                            serde_json::from_value(pair["votes"].clone()).map_err(|_| INVALID)?;
+                    }
+                }
+                Ok(self.cache.metadata(message))
+            }
             "MessageCreated" | "MessageUpdated" => {
                 let mut message: Message = serde_json::from_value(data).map_err(|_| INVALID)?;
                 if let Some(old) = self.cache.get(&message.id) {
                     for r in &mut message.reactions {
                         r.mine = old.reactions.iter().any(|v| v.emoji == r.emoji && v.mine);
                     }
+                }
+                if self
+                    .cache
+                    .get(&message.id)
+                    .is_some_and(|old| old.edited_at == message.edited_at)
+                {
+                    return Ok(self.cache.metadata(message));
                 }
                 Ok(self.cache.upsert(message))
             }
@@ -396,7 +448,10 @@ impl Chat<'_> {
                 return Ok(());
             }
             "UserUpdated" => {
-                if let Ok(member) = serde_json::from_value(data) {
+                if let Ok(member) = serde_json::from_value::<crate::Member>(data) {
+                    if let Some(path) = &member.avatar_url {
+                        crate::images::queue(&self.images, path, true);
+                    }
                     self.out.emit(Event::Profile(member)).await;
                 }
                 return Ok(());
@@ -430,14 +485,29 @@ impl Chat<'_> {
     }
 
     async fn rehydrate(&mut self) -> ResultWire<()> {
-        match self.api.history(self.channel(), None).await {
-            Ok(page) => {
-                if self.cache.merge_view(page) {
-                    self.changed().await;
+        let oldest = self.cache.snapshot().first().map(|m| m.id.clone());
+        let mut cursor = None;
+        let mut changed = false;
+        for _ in 0..=CAPACITY / 50 {
+            match self.api.history(self.channel(), cursor.as_deref()).await {
+                Ok(page) => {
+                    let done = page.messages.iter().any(|m| Some(&m.id) == oldest.as_ref());
+                    let next = page.next_cursor.clone();
+                    changed |= self.cache.merge_view(page);
+                    if done || next.is_none() || next == cursor {
+                        break;
+                    }
+                    cursor = next;
+                }
+                Err(e @ (ACCESS | SESSION)) => return Err(e),
+                Err(e) => {
+                    self.out.emit(Event::Error(e)).await;
+                    break;
                 }
             }
-            Err(e @ (ACCESS | SESSION)) => return Err(e),
-            Err(e) => self.out.emit(Event::Error(e)).await,
+        }
+        if changed {
+            self.changed().await;
         }
         Ok(())
     }
@@ -503,6 +573,24 @@ impl Chat<'_> {
                         Err(SESSION) => return Err(SESSION),
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
+                }
+                Some(Command::Chat(id, op)) => {
+                    use crate::chat_ops::{self, ResultView};
+                    let result = if self.authorized && id == self.channel() {
+                        chat_ops::run(&self.api, &mut self.cache, op).await
+                    } else {
+                        Err(ACCESS)
+                    };
+                    let view = match result {
+                        Ok(view) => view,
+                        Err(SESSION) => return Err(SESSION),
+                        Err(ACCESS) => ResultView::Error("Brak dostępu lub usunięto wiadomość."),
+                        Err(error) => ResultView::Error(error),
+                    };
+                    if matches!(view, ResultView::Done) {
+                        self.changed().await;
+                    }
+                    self.out.emit(Event::Chat(id, view)).await;
                 }
                 Some(Command::Read(id)) if self.authorized && id == self.channel() => {
                     let result = self.api.mark_read(&id).await.map(|_| false);

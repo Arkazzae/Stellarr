@@ -39,7 +39,7 @@ pub struct Api {
     pub origin: String,
     pub cookie: header::HeaderValue,
     pub server: String,
-    client: Client,
+    pub(crate) client: Client,
 }
 
 pub(crate) fn origin(input: &str) -> ResultWire<String> {
@@ -74,7 +74,7 @@ pub(crate) fn status(code: u16) -> ResultWire<()> {
     }
 }
 
-async fn checked(request: RequestBuilder) -> ResultWire<reqwest::Response> {
+pub(crate) async fn checked(request: RequestBuilder) -> ResultWire<reqwest::Response> {
     let response = request.send().await.map_err(|_| NETWORK)?;
     status(response.status().as_u16())?;
     Ok(response)
@@ -139,7 +139,7 @@ impl Api {
         })
     }
 
-    fn session(&self, request: RequestBuilder) -> RequestBuilder {
+    pub(crate) fn session(&self, request: RequestBuilder) -> RequestBuilder {
         let request = request.header(header::COOKIE, self.cookie.clone());
         if self.server.is_empty() {
             request
@@ -166,7 +166,7 @@ impl Api {
         checked(self.session(self.client.post(format!("{}/api/auth/logout", self.origin)))).await?;
         Ok(())
     }
-    fn path(&self, channel: &str) -> String {
+    pub(crate) fn path(&self, channel: &str) -> String {
         format!("{}/api/channels/{channel}/messages", self.origin)
     }
     pub async fn history(&self, channel: &str, cursor: Option<&str>) -> ResultWire<HistoryPage> {
@@ -196,7 +196,7 @@ impl Api {
         .await?;
         Ok(())
     }
-    fn target(&self, id: &str) -> ResultWire<String> {
+    pub(crate) fn target(&self, id: &str) -> ResultWire<String> {
         if !valid_id(id) {
             return Err(INVALID);
         }
@@ -244,7 +244,7 @@ impl Api {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 

@@ -16,6 +16,22 @@ fn main() -> io::Result<()> {
     };
     let mut surface = Surface::new(dimension(3, 1280)?, dimension(4, 800)?);
     let mut scene = ChatScene::new(surface.width(), surface.height(), 10_000);
+    if std::env::var_os("STELLARR_UNICODE").is_some() {
+        use stellarr_demo::{Event, Key};
+        scene.avatar_url("Stefan Król".into(), "demo".into());
+        let mut avatar = Surface::new(40, 40);
+        stellarr_ui::icons::welcome(&mut avatar, stellarr_ui::paint::Rect::new(0, 0, 40, 40));
+        scene.image("demo".into(), 40, 40, avatar.pixels().to_vec());
+        for event in [
+            Event::Tab { reverse: true },
+            Event::Tab { reverse: true },
+            Event::Text("**Dobry wieczór!** 🌙  こんばんは  ·  Добрий вечір!".into()),
+            Event::Key(Key::Enter),
+            Event::Text("Spotkajmy się o 20:30 🌌\n東京  ·  Київ  ·  Αθήνα".into()),
+        ] {
+            scene.event(event, 0);
+        }
+    }
     scene.draw(&mut surface);
     if let Some(delta) = std::env::args().nth(2) {
         let delta = delta.parse::<i64>().map_err(io::Error::other)?;
