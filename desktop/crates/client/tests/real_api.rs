@@ -462,11 +462,11 @@ async fn real_api() {
         .await;
     let path = server.dir.join("sample.png");
     image::RgbImage::new(8, 8).save(&path).unwrap();
-    let second = server.dir.join("second.png");
-    image::RgbImage::new(16, 16).save(&second).unwrap();
+    let second_file = server.dir.join("second_file.png");
+    image::RgbImage::new(16, 16).save(&second_file).unwrap();
     reader
         .operation(
-            Op::Upload(vec![path, second], "sample".into(), new_message_id()),
+            Op::Upload(vec![path, second_file], "sample".into(), new_message_id()),
             |r| matches!(r, ResultView::Done),
         )
         .await;
