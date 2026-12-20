@@ -450,7 +450,42 @@ async fn exercise(encrypted: bool) {
             matches!(replacement, View::BackupSaved),
             "replacement failed: {replacement:?}"
         );
-        let code = new_code;
+        // Register another device before enabling encryption. Its next
+        // recovery-code change emits only EncryptionAccountChanged.
+        let signal = Arc::new(Notify::new());
+        let notify = signal.clone();
+        let second = Client::start(
+            Credentials {
+                origin: origin.clone(),
+                username: "guestuser".into(),
+                password: password.clone(),
+                server_id: None,
+                cache_dir: None,
+            },
+            move || notify.notify_one(),
+        )
+        .unwrap();
+        let second_call = |op| call(&second, &signal, op);
+        let renew = |code| {
+            let password = password.clone();
+            async move {
+                let View::Replacement(code, ticket, false) =
+                    second_call(Op::RenewBackup(code)).await
+                else {
+                    panic!("prepare second device")
+                };
+                assert!(matches!(
+                    second_call(Op::ReplaceBackup(
+                        ticket,
+                        stellarr_client::social::Secret::new(password)
+                    ))
+                    .await,
+                    View::BackupSaved
+                ));
+                code
+            }
+        };
+        let code = renew(new_code).await;
         assert!(matches!(submit(Op::Prepare).await, View::Prepared(None)));
         assert!(matches!(
             submit(Op::Enable(id.clone(), false)).await,
@@ -467,7 +502,7 @@ async fn exercise(encrypted: bool) {
             Credentials {
                 origin: origin.clone(),
                 username: "owner".into(),
-                password,
+                password: password.clone(),
                 server_id: None,
                 cache_dir: None,
             },
@@ -531,6 +566,34 @@ async fn exercise(encrypted: bool) {
         let View::Safety(_) = submit(Op::Safety(id.clone())).await else {
             panic!("guest key lost early")
         };
+        let code = renew(code).await;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                while let Some(event) = client.try_recv() {
+                    if matches!(event, Event::Social(View::Changed(ref conversation, _)) if conversation == &id) {
+                        return;
+                    }
+                }
+                wake.notified().await;
+            }
+        }).await.expect("guest missed remote backup replacement");
+        assert!(matches!(
+            submit(Op::Safety(id.clone())).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            submit(send(request.user.id.clone())).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            submit(Op::Unlock(
+                id.clone(),
+                request.user.id.clone(),
+                code.clone()
+            ))
+            .await,
+            View::Unlocked(..)
+        ));
         assert!(matches!(
             owner_call(Op::Rotate(
                 id.clone(),
