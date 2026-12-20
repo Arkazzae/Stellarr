@@ -14,6 +14,18 @@ Optional Sonora processing includes four noise suppression levels, AGC2 and AEC3
 
 **Zapisz lokalnie** saves device names, processing, quality and push-to-talk preferences in `stellarr/voice-v1.json` under Windows AppData or the Linux configuration directory. These preferences are shared across desktop logins on the same OS account. The file contains no permission to start capture. **Domyślne** resets the current settings. Save again to keep that reset.
 
+## Shortcuts and room sounds
+
+**Skróty głosowe** lets you select an action and record a physical chord. Use Backspace to clear a binding, Escape to cancel or **Przywróć domyślne** to reset the draft. Save the draft to your account to activate it. The desktop client reads version 1 bindings at sign-in. It accepts function keys F1–F24 and modified letters, digits, arrows and space, excluding collisions with editing and system commands. Plain typing keys, Ctrl+Alt combinations and unsupported web chords stay unbound. Push-to-talk stops on key release, modifier change or loss of focus.
+
+Ctrl+Shift+M opens the panel for the first manual unmute on each seat and microphone. After that it can mute or unmute. Ctrl+Shift+E switches listening off and on while keeping the microphone muted. Ctrl+Shift+H disconnects. The optional camera chord opens the panel, starts a local preview when the panel is open or stops an active camera. Publishing requires **Nadaj obraz**.
+
+Use **Tablica dźwięków** under voice settings or **Dźwięki** in a voice channel. Local previews and room playback are separate actions. The server checks the current seat and play permission, then schedules the clip against its RTC clock. The optional cooldown is five seconds. Each listener mixes up to four concurrent clips into local playback. Deafen or **Zatrzymaj u mnie** stops them locally. Volume and arrival audibility are account settings.
+
+**Mój dźwięk wejścia** lets you preview, select or clear an arrival clip from a server you belong to. People on other servers can hear your choice when you join their voice channel. The server limits it to five seconds and throttles repeat arrivals.
+
+Managers can add a file by dropping it into the upload dialog, specifying the name, glyph and trim in milliseconds, then confirming the upload. The whole source file is uploaded. Only the chosen 150–15,000 ms window plays. Use the clip controls to edit, reorder or remove it. The manager menu also controls play permissions and the cooldown. The native decoder accepts mono or stereo WAV PCM, MP3, Vorbis in Ogg, Opus in Ogg or single-track unlaced WebM, and supported AAC streams in ADTS or M4A. Limits are 60 seconds and 8 MiB per file.
+
 ## Channel voice messages
 
 Outside a call, open the microphone button with an empty channel draft. Choose **Włącz mikrofon i nagraj** to begin. Stop within ten minutes, review the clip locally and choose **Wyślij do #…** to upload it. Escape or focus loss cancels an active recording. The recorder encodes mono Ogg Opus in memory.

@@ -128,3 +128,18 @@ fn silent_wave_and_opus_are_normalized_and_bounded() {
             > 0.3
     );
 }
+#[test]
+#[ignore = "reads generated silence from STELLARR_CODEC_DIR"]
+fn silent_formats() {
+    let dir = PathBuf::from(std::env::var_os("STELLARR_CODEC_DIR").unwrap());
+    for ext in ["mp3", "ogg", "m4a", "aac", "wav", "webm"] {
+        let audio = std::fs::read(dir.join(format!("silent.{ext}"))).unwrap();
+        let pcm = decode(audio).unwrap_or_else(|e| panic!("{ext}: {e}"));
+        assert!(
+            (0.39..0.6).contains(&pcm.seconds()),
+            "{ext}: {}",
+            pcm.seconds()
+        );
+        assert!(pcm.0.iter().all(|sample| sample.abs() < 0.001), "{ext}");
+    }
+}

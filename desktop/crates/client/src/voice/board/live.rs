@@ -257,3 +257,35 @@ fn scheduled_local_mix_tracks_volume_and_stops() {
     assert!(!board.response(&json!({"type":"error","id":13})));
     assert!(board.response(&json!({"type":"error","id":85})));
 }
+
+#[test]
+#[ignore = "short detached mixer timing"]
+fn mixer_bench() {
+    let pcm = Pcm(vec![0.; audio::N * 500].into());
+    for voices in [0, 1, 4] {
+        let mut board = Stage::default();
+        let start = Instant::now();
+        for _ in 0..voices {
+            board.voices.push(Playing {
+                pcm: pcm.clone(),
+                start,
+                arrival: false,
+                offset: 0,
+            })
+        }
+        let mut durations = [Duration::ZERO; 500];
+        for t in &mut durations {
+            let mut frame = std::hint::black_box([0.; audio::N]);
+            let now = Instant::now();
+            let active = board.mix(&mut frame, now);
+            *t = now.elapsed();
+            assert_eq!(active, voices > 0);
+            std::hint::black_box(frame);
+        }
+        durations.sort_unstable();
+        eprintln!(
+            "{voices} clips / 20 ms, median {:?}, p95 {:?}",
+            durations[250], durations[475]
+        );
+    }
+}

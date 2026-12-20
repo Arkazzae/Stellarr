@@ -79,7 +79,7 @@ Select a speaker-marked channel or use **Zadzwoń** in an eligible DM. For an in
 
 For encrypted calls, **unlock the current v2 conversation key before calling or answering**. The client rechecks the key directory and waits for the expected peer to confirm the same encryption mode. Media travels over DTLS-SRTP through the Stellarr media server. Encrypted calls additionally protect each audio, camera and screen track with SFrame. A locked or changed key never triggers a plaintext retry. Keep the conversation open. Closing or refreshing it, changing keys, or changing the peer or track identity can end the call. Unlock again and redial. There is no mid-call key rotation or support for calling with older keys.
 
-Open **A/V** for device and video controls. Use Tab, Enter and Escape to move, activate and return. **Urządzenia** cycles among available microphones, playback devices and cameras. Switching microphones mutes the new input. Device choices last for the current desktop session. If a device disappears, check OS settings and reconnect. Audio uses mono Opus at 48 kHz. Use headphones to limit echo.
+Open **A/V** for device and video controls. Use Tab, Enter and Escape to move, activate and return. **Urządzenia** cycles among available microphones, playback devices and cameras. Switching microphones mutes the new input. Use **Zapisz lokalnie** in voice settings to keep device choices across sessions. If a device disappears, check OS settings and reconnect. Audio uses mono Opus at 48 kHz. Use headphones to limit echo.
 
 Choose **Podgląd kamery** for a private preview, then **Nadaj obraz** to publish. **Pokaż ekran…** opens the share confirmation. Check the source before sharing. A full desktop can expose private messages, credentials and notifications. **Dodaj dźwięk** optionally includes the default output of the entire system, including other applications and potentially this call. Microphone mute does not stop that audio. Use **STOP** to end capture.
 
@@ -87,13 +87,14 @@ Choose **Podgląd kamery** for a private preview, then **Nadaj obraz** to publis
 
 | Shortcut with the window focused | Action |
 | --- | --- |
-| Ctrl+Shift+M | Mute microphone |
-| Ctrl+Shift+D | Deafen and mute |
-| Ctrl+Shift+L | Leave call |
+| Ctrl+Shift+M | Toggle microphone after first manual activation |
+| Ctrl+Shift+E | Toggle deafen and mute microphone |
+| Ctrl+Shift+H | Leave call |
+| F8 | Hold to talk in push-to-talk mode |
 | Ctrl+Shift+U | Open A/V controls |
 | Ctrl+Shift+X | Stop outbound video and shared system audio |
 
-Use Command on macOS. Repeating mute, deafen or leave never enables the microphone. The voice strip remains available above private conversations, settings and in-app file dialogs.
+These focused-window defaults can be customized under **Głos i obraz → Skróty głosowe**. The first unmute for each call and microphone requires the visible microphone button. Ctrl+Shift+X and Ctrl+Shift+U remain fixed. The voice strip remains available above private conversations, settings and in-app file dialogs.
 
 **Video requires a separately installed FFmpeg executable** with libvpx and the appropriate capture drivers. Packages do not bundle or download it. For discovery paths and driver requirements see [video setup](packaging/README.md#optional-video-support). Linux portal sharing also uses PipeWire and GStreamer. Voice and text work without FFmpeg. Media requires a working UDP path to the server.
 
