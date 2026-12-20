@@ -1039,3 +1039,6 @@ mod webhooks;
 
 #[path = "support/empty.rs"]
 mod empty;
+
+#[path = "support/board.rs"]
+mod board;
