@@ -15,8 +15,17 @@ pub struct Message<'a> {
     pub likes: u32,
     pub liked: bool,
 }
+impl Message<'_> {
+    fn wire_text(&self) -> bool {
+        self.raw.is_some_and(|m| {
+            std::ptr::eq(m.content.as_str(), self.content)
+                && std::ptr::eq(m.author.display_name.as_str(), self.name)
+        })
+    }
+}
 pub(super) struct Meta {
     pub day_start: bool,
+    wire_text: bool,
     pub stamp: std::cell::OnceCell<String>,
     pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
     pub id: String,
@@ -48,6 +57,20 @@ impl Row {
             (None, None) => false,
             _ => true,
         };
+        // The same immutable Arc can be projected differently. Only omit
+        // text comparisons when both projections used the wire fields.
+        if !rich_changed
+            && meta.wire_text
+            && msg.wire_text()
+            && self.edited == msg.edited
+            && self.likes == msg.likes
+            && self.reply.as_deref() == msg.reply
+        {
+            meta.own = msg.own;
+            self.liked = msg.liked;
+            return None;
+        }
+        meta.wire_text = msg.wire_text();
         let previews_changed = rich_changed
             && meta.raw.as_ref().map_or(&[][..], |m| m.embeds.as_slice())
                 != msg.raw.map_or(&[][..], |m| m.embeds.as_slice());
@@ -83,6 +106,7 @@ impl Row {
         Self {
             remote: Some(Box::new(Meta {
                 day_start: false,
+                wire_text: m.wire_text(),
                 stamp: Default::default(),
                 raw: m.raw.cloned(),
                 id: m.id.into(),
@@ -577,4 +601,72 @@ fn drawing_formats_only_visible_headers_and_preserves_day_grouping() {
     recorder.reset();
     scene.draw(&mut recorder);
     assert!(cached(&scene.room().messages[0]));
+}
+
+#[test]
+fn projection_can_change_text_without_replacing_the_wire_message() {
+    let mut scene = ChatScene::connected(800, 600, "Club".into(), "Me".into(), vec!["room".into()]);
+    let mut wire = stellarr_client::Message {
+        content: "Original".into(),
+        ..Default::default()
+    };
+    wire.author.display_name = "Ada".into();
+    let raw = std::sync::Arc::new(wire);
+    let original = Message {
+        raw: Some(&raw),
+        id: "m",
+        name: &raw.author.display_name,
+        author_id: "u",
+        created_at: "2026-03-08 10:30",
+        content: &raw.content,
+        edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+    };
+    let long = "**Projected** ".repeat(120);
+    scene.snapshot(0, [original], false);
+    let height = scene.room().timeline.height(0);
+    scene.snapshot(
+        0,
+        [Message {
+            own: true,
+            liked: true,
+            ..original
+        }],
+        false,
+    );
+    let row = &scene.room().messages[0];
+    assert!(row.own() && row.liked);
+    scene.snapshot(
+        0,
+        [Message {
+            name: "Projection",
+            ..original
+        }],
+        false,
+    );
+    assert_eq!(scene.room().messages[0].name(), "Projection");
+    scene.snapshot(0, [original], false);
+    assert_eq!(scene.room().messages[0].name(), "Ada");
+    scene.snapshot(
+        0,
+        [Message {
+            content: &long,
+            ..original
+        }],
+        false,
+    );
+    let row = &scene.room().messages[0];
+    assert_eq!(row.body, long);
+    assert_eq!(row.name(), "Ada");
+    assert!(row.rich.is_some());
+    assert!(scene.room().timeline.height(0) > height);
+    scene.snapshot(0, [original], false);
+    let row = &scene.room().messages[0];
+    assert_eq!(row.body, "Original");
+    assert!(row.rich.is_none());
+    assert_eq!(row.name(), "Ada");
+    assert_eq!(scene.room().timeline.height(0), height);
 }
