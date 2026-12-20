@@ -204,7 +204,7 @@ async fn exercise(end: End) {
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
-        _=serve(Arc::new(api),rx,&output)=>panic!(),
+        _=serve(Arc::new(api),rx,&output,watch::channel(None).1)=>panic!(),
         _=hub=>{},
         _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
     }

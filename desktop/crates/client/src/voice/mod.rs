@@ -291,7 +291,8 @@ impl Controller {
         None
     }
 }
-pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
+type CallKeys = watch::Receiver<Option<std::sync::Weak<crate::e2ee::Epoch>>>;
+pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: CallKeys) {
     loop {
         let next = rx.borrow_and_update().clone();
         let Some(target) = next else {
@@ -301,6 +302,25 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output) {
             continue;
         };
         let generation = target.generation;
+        // A stale plain-call request cannot take a seat while its private
+        // conversation is unlocked, even if a stale list still says plain.
+        if target.direct
+            && keys
+                .borrow_and_update()
+                .as_ref()
+                .is_some_and(|k| k.strong_count() > 0)
+        {
+            out.emit(Event::Voice(Update::Failed(generation, CONNECT)))
+                .await;
+            if rx
+                .wait_for(|next| next.as_ref().is_none_or(|t| t.generation != generation))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
         let mut settings = rx.clone();
         let cancel = async {
             while rx.changed().await.is_ok() {

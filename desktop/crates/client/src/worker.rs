@@ -132,9 +132,10 @@ pub async fn run(
             chat.publish().await;
         }
         let voice_api = chat.api.clone();
+        let call_keys = chat.vault.calls.subscribe();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
-            _=crate::voice::serve(voice_api,voice_rx,out)=>unreachable!(),
+            _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
             result=chat.listen(&mut rx)=>result,
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };

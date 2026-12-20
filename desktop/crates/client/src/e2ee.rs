@@ -169,7 +169,7 @@ struct Body {
     text: String,
     attachments: Vec<files::File>,
 }
-struct Epoch {
+pub(crate) struct Epoch {
     conversation: String,
     me: String,
     peer: String,
@@ -300,13 +300,17 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
 
 #[derive(Default)]
 pub(crate) struct Vault {
-    active: Option<Epoch>,
+    active: Option<std::sync::Arc<Epoch>>,
+    // The voice task subscribes without prolonging a lock or putting the
+    // account private key, epoch bytes or envelopes in UI state.
+    pub(crate) calls: tokio::sync::watch::Sender<Option<std::sync::Weak<Epoch>>>,
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
     protected: HashSet<String>,
 }
 impl Vault {
     pub fn lock(&mut self) {
+        self.calls.send_replace(None);
         self.active = None;
         self.older.clear();
     }
@@ -375,6 +379,9 @@ impl Vault {
         let active = Epoch::load(&private, keys, me, peer, id)?;
         self.older = setup::history(api, &private, &active).await?;
         self.pins.insert(peer.into(), pin);
+        let active = std::sync::Arc::new(active);
+        self.calls
+            .send_replace(Some(std::sync::Arc::downgrade(&active)));
         self.active = Some(active);
         Ok(())
     }
