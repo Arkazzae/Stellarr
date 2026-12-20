@@ -84,6 +84,7 @@ impl Surface {
             height,
             pixels: Vec::new(),
             clip: Rect::new(0, 0, width, height),
+            palette: None,
             recording: Some(Box::new(Recorder::new())),
         }
     }
@@ -129,6 +130,7 @@ impl Surface {
         mask: Option<(u32, u32)>,
     ) {
         if let Some(clip) = self.clip.intersection(rect) {
+            let color = self.resolve(color);
             self.recording.as_mut().unwrap().commands.push(Command {
                 rect,
                 clip,

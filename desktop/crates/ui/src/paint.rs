@@ -40,6 +40,7 @@ pub struct Color {
     pub g: u8,
     pub b: u8,
     pub a: u8,
+    role: Option<u8>,
 }
 
 impl Color {
@@ -48,9 +49,24 @@ impl Color {
     }
 
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self { r, g, b, a }
+        Self {
+            r,
+            g,
+            b,
+            a,
+            role: None,
+        }
     }
 
+    /// A named slot resolved once per primitive, retaining this colour as
+    /// the fallback on a surface outside a palette scope.
+    pub const fn role(self, index: u8) -> Self {
+        assert!(index < 16);
+        Self {
+            role: Some(index),
+            ..self
+        }
+    }
     fn bytes(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
@@ -67,6 +83,7 @@ pub struct Surface {
     pixels: Vec<u8>,
     recording: Option<Box<record::Recorder>>,
     clip: Rect,
+    palette: Option<[Color; 16]>,
 }
 
 impl Surface {
@@ -81,6 +98,7 @@ impl Surface {
             height,
             pixels: vec![0; size],
             recording: None,
+            palette: None,
             clip: Rect::new(0, 0, width, height),
         }
     }
@@ -193,11 +211,30 @@ impl Surface {
     }
 
     /// Replaces pixels inside the current clip, including alpha.
+    pub fn with_palette<T>(&mut self, colors: [Color; 16], draw: impl FnOnce(&mut Self) -> T) -> T {
+        struct Restore<'a>(&'a mut Surface, Option<[Color; 16]>);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.palette = self.1;
+            }
+        }
+        let old = self.palette.replace(colors);
+        let guard = Restore(self, old);
+        draw(guard.0)
+    }
+    fn resolve(&self, color: Color) -> Color {
+        if let (Some(i), Some(p)) = (color.role, &self.palette) {
+            p[i as usize]
+        } else {
+            color
+        }
+    }
     pub fn clear(&mut self, color: Color) {
         if self.recording.is_some() {
             assert_eq!(color.a, 255, "recorders require opaque clears");
             return self.fill(self.clip, color);
         }
+        let color = self.resolve(color);
         self.rows(self.clip, |_, _, row| row.fill(color.bytes()));
     }
 
@@ -254,6 +291,7 @@ impl Surface {
             if self.recording.is_some() {
                 return self.record(rect, color, 0, None, None);
             }
+            let color = self.resolve(color);
             self.rows(rect, |_, _, row| solid(row, color));
         }
     }
@@ -284,6 +322,7 @@ impl Surface {
         if self.recording.is_some() {
             return self.record(rect, color, radius as u32, stroke, None);
         }
+        let color = self.resolve(color);
         self.rows(rect, |x, y, row| {
             let depth = y.min(rect.height as usize - 1 - y);
             let outer = Edge::new(depth, radius, 0);
@@ -344,6 +383,7 @@ impl Surface {
             }
             return;
         }
+        let color = self.resolve(color);
         self.rows(rect, |x, y, row| {
             let start = y * rect.width as usize + x;
             for (pixel, &coverage) in row.iter_mut().zip(&alpha[start..]) {
@@ -433,3 +473,27 @@ fn blend(dst: &mut [u8; 4], color: Color, coverage: u8) {
 
 #[cfg(test)]
 mod tests;
+#[test]
+fn palette_matches_recorded_primitives_without_recolouring_literals() {
+    let base = Color::rgb(10, 20, 30);
+    let bright = Color::rgb(245, 246, 247);
+    let role = base.role(4);
+    let draw = |s: &mut Surface| {
+        s.with_palette([bright; 16], |s| {
+            s.clear(role);
+            s.mask(Rect::new(1, 0, 1, 1), &[255], role);
+            s.rounded(Rect::new(2, 0, 1, 1), 1, role);
+            s.fill(Rect::new(3, 0, 1, 1), base);
+        });
+        s.fill(Rect::new(4, 0, 1, 1), role)
+    };
+    let mut cpu = Surface::new(5, 1);
+    let mut gpu = Surface::recorder(5, 1);
+    draw(&mut cpu);
+    draw(&mut gpu);
+    assert_eq!(gpu.commands().len(), 5);
+    for (pixel, command) in cpu.pixels().chunks_exact(4).zip(gpu.commands()) {
+        assert_eq!(pixel, command.color.bytes())
+    }
+    assert_eq!(&cpu.pixels()[12..], &[10, 20, 30, 255, 10, 20, 30, 255]);
+}
