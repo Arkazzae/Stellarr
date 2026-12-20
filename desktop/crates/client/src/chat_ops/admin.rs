@@ -6,6 +6,7 @@ pub mod assets;
 pub mod bots;
 pub mod notices;
 pub mod order;
+pub mod ownership;
 pub mod voice_members;
 pub mod webhooks;
 use super::*;
@@ -15,6 +16,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
     VoiceMembers(Option<Box<voice_members::Change>>),
@@ -47,6 +49,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Ownership(ownership::View),
     Assets(assets::View),
     Notices(notices::View),
     VoiceMembers(voice_members::Roster),
@@ -251,6 +254,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
         Notices(source,edit)=>Panel::Notices(notices::execute(api,scope,source,edit).await?),
         Assets(action)=>Panel::Assets(assets::execute(api,scope,action).await?),
+        Ownership(change)=>Panel::Ownership(ownership::execute(api,scope,change).await?),
         Order(change)=>Panel::Order(order::execute(api,scope,change).await?),
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),

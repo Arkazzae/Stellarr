@@ -841,6 +841,24 @@ impl Chat<'_> {
                     {
                         self.ids.push(room.id.clone());
                     }
+                    if let ResultView::Admin(chat_ops::admin::Panel::Ownership(
+                        chat_ops::admin::ownership::View::Changed { deleted },
+                    )) = &view
+                    {
+                        // A former owner may immediately lose access to private channels.
+                        retain(self.dir.as_deref(), self.cache.scope(), &[])
+                            .map_err(|_| DISK_ERROR)?;
+                        let mut api = (*self.api).clone();
+                        if *deleted {
+                            api.server.clear();
+                        }
+                        let updated = api.bootstrap().await?;
+                        if updated.user.id != self.cache.scope().user_id {
+                            return Err(ACCESS);
+                        }
+                        self.out.emit(Event::Chat(id, view)).await;
+                        return Ok(Some(updated));
+                    }
                     if matches!(
                         view,
                         ResultView::Moderated(chat_ops::moderation::View::ChannelDeleted)

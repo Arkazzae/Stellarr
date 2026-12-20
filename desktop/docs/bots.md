@@ -1,6 +1,6 @@
 # Boty w Stellarr Desktop
 
-Właściciel serwera może otworzyć **Ustawienia → Boty serwera**. Katalog zawiera boty sparowane na tej instancji oraz istniejące instalacje. Dodawanie aplikacji do katalogu i wydawanie tokenów dla procesów botów pozostaje w panelu instancji.
+Właściciel serwera może otworzyć **Ustawienia → Właściciel · boty i webhooki → Boty serwera**. Katalog zawiera boty sparowane na tej instancji oraz istniejące instalacje. Dodawanie aplikacji do katalogu i wydawanie tokenów dla procesów botów pozostaje w panelu instancji.
 
 1. Wybierz bota. Sprawdź autora, operatora, adresy, wersję, polecenia i typy argumentów. Uprawnienie `commands.respond` pozwala botowi odpowiadać na polecenia. Operator dostanie przesłane argumenty. Nie wpisuj haseł ani kluczy.
 2. Wybierz kanały tekstowe. Przy nowej instalacji wszystkie są domyślnie odznaczone. Wybierz **Dalej**, sprawdź serwer, operatora i listę kanałów, a następnie **Zainstaluj**.
@@ -11,6 +11,6 @@ Na kanale tekstowym otwórz **Ustawienia → Polecenia botów**. Wybierz polecen
 
 ## Webhooki przychodzące
 
-W **Ustawienia → Webhooki przychodzące** wybierz kanał tekstowy i nazwę. Po utworzeniu lub wymianie adresu możesz skopiować go tylko raz. Zamknięcie okna kończy dostęp. Każdy posiadacz adresu może publikować na tym kanale. Przekaż go wyłącznie zaufanej usłudze i wyczyść historię schowka. Podczas udostępniania ekranu w aplikacji kopiowanie jest zablokowane.
+W **Ustawienia → Właściciel · boty i webhooki → Webhooki przychodzące** wybierz kanał tekstowy i nazwę. Po utworzeniu lub wymianie adresu możesz skopiować go tylko raz. Zamknięcie okna kończy dostęp. Każdy posiadacz adresu może publikować na tym kanale. Przekaż go wyłącznie zaufanej usłudze i wyczyść historię schowka. Podczas udostępniania ekranu w aplikacji kopiowanie jest zablokowane.
 
 Jeśli adres zaginął lub wyciekł, wybierz **Wymień adres…** i zaktualizuj integrację. Potwierdzenie wymiany lub usunięcia unieważnia stary adres.

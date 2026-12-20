@@ -3,6 +3,7 @@ pub(super) mod assets;
 pub(super) mod bots;
 mod notices;
 pub(super) mod order;
+pub(super) mod ownership;
 pub(super) mod voice_members;
 pub(super) mod webhooks;
 use super::*;
@@ -66,6 +67,7 @@ impl ChatScene {
             Panel::VoiceMembers(roster) => voice_members::list(t, roster),
             Panel::Notices(view) => notices::show(t, view),
             Panel::Assets(view) => assets::list(t, view),
+            Panel::Ownership(view) => ownership::show(t, view, self.geometry.w),
             Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
@@ -98,8 +100,7 @@ impl ChatScene {
                 if allowed("manageServer") {
                     choices.push(notices::defaults());
                     choices.push(assets::menu());
-                    choices.push(bots::menu());
-                    choices.push(webhooks::menu());
+                    choices.push(ownership::menu());
                     choices.push(task("Aktywne zaproszenia", Task::Invites));
                     choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
                 }

@@ -283,6 +283,26 @@ impl Session {
                     }
                 }
                 if matches!(
+                    &op,
+                    stellarr_client::chat_ops::Op::Admin(
+                        stellarr_client::chat_ops::admin::Request::Ownership(Some(_))
+                    )
+                ) && (chat.has_drafts()
+                    || self.attempts.iter().flatten().any(|a| a.pending)
+                    || chat
+                        .voice
+                        .as_ref()
+                        .is_some_and(|v| v.current.is_some() || v.source().is_some()))
+                {
+                    chat.chat_result(
+                        i,
+                        stellarr_client::chat_ops::ResultView::Error(
+                            "Zakończ połączenie i wysyłanie, zapisz szkice.",
+                        ),
+                    );
+                    return true;
+                }
+                if matches!(
                     op,
                     stellarr_client::chat_ops::Op::Moderate(
                         stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)

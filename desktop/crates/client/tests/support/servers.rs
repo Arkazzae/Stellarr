@@ -94,6 +94,7 @@ async fn discover_join_and_create() {
         .await;
     reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
     friend_invite(&mut reader, &writer, origin, &crew).await;
+    ownership(&mut reader, &writer, origin, &crew).await;
     assert!(reader.client.command(Command::Server(ids[0].clone())));
     reader
         .wait(|e, _| matches!(e,Event::Bootstrap{server,..} if server.id==ids[0]))
@@ -176,4 +177,97 @@ async fn friend_invite(reader: &mut Reader, host: &Http, origin: &str, crew: &st
             .iter()
             .any(|i| i["target"]["type"] == "server-invite" && i["target"]["serverId"] == crew)
     );
+}
+
+async fn ownership(reader: &mut Reader, host: &Http, origin: &str, crew: &str) {
+    use stellarr_client::chat_ops::admin::{
+        Panel, Request as Admin,
+        ownership::{Change, View as Ownership},
+    };
+    let page: Value = host
+        .get(format!("{origin}/api/notifications"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"]["serverId"] == crew)
+        .unwrap()["target"]["inviteCode"]
+        .as_str()
+        .unwrap();
+    host.post(format!("{origin}/api/invites/{code}/join"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let key = std::cell::RefCell::new(None);
+    reader
+        .operation(Op::Admin(Admin::Ownership(None)), |v| {
+            let ResultView::Admin(Panel::Ownership(Ownership::Review(d))) = v else {
+                return false;
+            };
+            assert_eq!(d.server.id, crew);
+            let change = Change::Transfer(d.server.clone(), d.people[0].clone());
+            assert!(change.clone().verify("PRZEKAŻ @owner").is_none());
+            key.replace(change.verify("PRZEKAŻ @hostuser"));
+            true
+        })
+        .await;
+    let apply = || Op::Admin(Admin::Ownership(Some(Box::new(key.take().unwrap()))));
+    reader
+        .operation(apply(), |v| {
+            matches!(
+                v,
+                ResultView::Admin(Panel::Ownership(Ownership::Changed { deleted: false }))
+            )
+        })
+        .await;
+    reader
+        .wait(|e, _| matches!(e,Event::Bootstrap{server,..} if server.id==crew))
+        .await;
+    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    let doomed = std::cell::RefCell::new(None);
+    reader
+        .operation(Op::Servers(Request::Create("Disposable".into())), |v| {
+            let ResultView::Servers(View::Joined(s)) = v else {
+                return false;
+            };
+            doomed.replace(Some(s.id.clone()));
+            true
+        })
+        .await;
+    let doomed = doomed.take().unwrap();
+    assert!(reader.client.command(Command::Server(doomed.clone())));
+    reader
+        .wait(|e, _| matches!(e,Event::Bootstrap{server,..} if server.id==doomed))
+        .await;
+    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    reader
+        .operation(Op::Admin(Admin::Ownership(None)), |v| {
+            let ResultView::Admin(Panel::Ownership(Ownership::Review(d))) = v else {
+                return false;
+            };
+            assert_eq!(d.server.id, doomed);
+            key.replace(Change::Delete(d.server.clone()).verify("USUŃ Disposable"));
+            true
+        })
+        .await;
+    reader
+        .operation(apply(), |v| {
+            matches!(
+                v,
+                ResultView::Admin(Panel::Ownership(Ownership::Changed { deleted: true }))
+            )
+        })
+        .await;
+    reader.wait(|e,_|matches!(e,Event::Bootstrap{server,servers,..} if server.id!=doomed && servers.iter().all(|s|s.id!=doomed))).await;
+    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
 }
