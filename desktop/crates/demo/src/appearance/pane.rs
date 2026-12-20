@@ -28,6 +28,7 @@ pub(super) struct Layout {
     pub items: Vec<Item>,
     pub max: i32,
     pub offset: i32,
+    sample: i32,
     titles: Vec<(&'static str, i32)>,
 }
 fn center(s: &mut Surface, r: Rect, text: &str, size: u32, c: Color) {
@@ -55,7 +56,7 @@ impl ChatScene {
             w,
             h,
         );
-        let narrow = w < 680;
+        let narrow = w < 680 || h < 360;
         let rail = if narrow {
             0
         } else if a.collapsed {
@@ -164,7 +165,8 @@ impl ChatScene {
         group("Odstępy", &["Wygodne", "Zwarte"], 2, 36, |i| {
             Density(i == 1)
         });
-        let max = (y - body.y - body.height as i32).max(0);
+        let sample = y;
+        let max = (y + 102 - body.y - body.height as i32).max(0);
         let offset = a.scroll.clamp(0, max);
         for i in &mut items {
             if i.scrolling {
@@ -178,6 +180,7 @@ impl ChatScene {
             items,
             max,
             offset,
+            sample,
             titles,
         }
     }
@@ -219,6 +222,21 @@ impl ChatScene {
         s.fill(Rect::new(b.x, b.y - 1, b.width, 1), LINE);
         s.fill(Rect::new(b.x, b.y + b.height as i32, b.width, 1), LINE);
         s.with_clip(b, |s| {
+            let y = l.sample - l.offset;
+            s.rounded(Rect::new(b.x, y, b.width, 88), 12, PANEL);
+            let x = b.x + 56;
+            stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
+            draw(s, x, y + 10, "Alicja", 15, LILAC);
+            draw(s, x + 62, y + 12, "18:45", 12, DIM);
+            draw(s, x, y + 32, "Cześć! Co słychać?", a.style.size, INK);
+            draw(
+                s,
+                x,
+                y + 32 + a.style.leading as i32,
+                "Widzimy się jutro?",
+                a.style.size,
+                INK,
+            );
             for &(name, y) in &l.titles {
                 draw(s, b.x, y - l.offset, name, 14, BODY)
             }
@@ -347,6 +365,54 @@ impl ChatScene {
             let err = Rect::new(b.x, b.y + b.height as i32 - 28, b.width, 28);
             s.rounded(err, 6, PANEL);
             center(s, err, error, 13, RED)
+        }
+    }
+}
+#[test]
+fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
+    for (w, h) in [(320, 300), (320, 660), (696, 450), (1280, 300), (1280, 800)] {
+        let mut scene =
+            ChatScene::connected(w, h, "test".into(), "me".into(), vec!["general".into()]);
+        scene.open_appearance();
+        for _ in 0..2 {
+            let l = scene.settings_layout();
+            for i in &l.items {
+                let size = if let Target::Size(index) = i.target {
+                    (15 + index) as u32
+                } else if !i.icon.is_empty() {
+                    15
+                } else {
+                    14
+                };
+                let lead = if i.icon.is_empty() { 10 } else { 39 };
+                if !i.label.is_empty() {
+                    assert!(
+                        width(i.label, size) + lead <= i.rect.width,
+                        "{} at {}",
+                        i.label,
+                        w
+                    )
+                }
+                if !i.scrolling {
+                    assert_eq!(i.rect.intersection(l.dialog), Some(i.rect))
+                }
+            }
+            for _ in 0..l.items.len() {
+                scene.event(Event::Tab { reverse: false }, 0);
+                let layout = scene.settings_layout();
+                let i = layout
+                    .items
+                    .iter()
+                    .find(|i| Some(i.target) == scene.appearance.focus)
+                    .unwrap();
+                if i.scrolling {
+                    assert_eq!(i.rect.intersection(layout.body), Some(i.rect));
+                }
+            }
+            let mut recorder = Surface::recorder(w, h);
+            scene.draw(&mut recorder);
+            assert!(!recorder.commands().is_empty());
+            scene.activate_setting(Target::Rail);
         }
     }
 }

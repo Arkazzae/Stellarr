@@ -4,7 +4,7 @@ use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
 mod pane;
-use pane::{Item, Target};
+use pane::Target;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
@@ -129,8 +129,9 @@ pub(super) struct Appearance {
 }
 impl Appearance {
     pub fn initial() -> Self {
+        static DEFAULT_PALETTE: std::sync::OnceLock<[Color; 16]> = std::sync::OnceLock::new();
         Self {
-            colors: palette(Theme::default(), false),
+            colors: *DEFAULT_PALETTE.get_or_init(|| palette(Theme::default(), false)),
             ..Self::default()
         }
     }
@@ -344,6 +345,138 @@ impl ChatScene {
         }
         if let Some(target) = activate {
             self.activate_setting(target)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::chat_ops::Op;
+    fn scene(w: u32, h: u32) -> ChatScene {
+        let mut chat = ChatScene::connected(
+            w,
+            h,
+            "Fotografia".into(),
+            "Piotr".into(),
+            vec!["ogólny".into()],
+        );
+        chat.activate(Control::Admin);
+        chat
+    }
+    #[test]
+    fn contrast_presets_and_arbitrary_accent() {
+        for preset in 0..6 {
+            for light in [false, true] {
+                for high in [false, true] {
+                    for accent in [None, Some(0), Some(0xffffff), Some(0x808080)] {
+                        let p = palette(
+                            Theme {
+                                preset,
+                                accent,
+                                high,
+                                ..Default::default()
+                            },
+                            light,
+                        );
+                        for bg in [0, 1, 2, 10, 11] {
+                            for fg in [4, 5, 6, 8, 9, 12] {
+                                assert!(contrast(p[bg], p[fg]) >= 4.5, "{preset} {bg} {fg}")
+                            }
+                        }
+                        assert!(contrast(p[7], p[14]) >= 4.5);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn cancel_or_save_custom_accent_and_type() {
+        let mut c = scene(1280, 800);
+        let rect = c
+            .settings_layout()
+            .items
+            .into_iter()
+            .find(|it| it.target == Target::Hex)
+            .unwrap()
+            .rect;
+        for e in [
+            Event::Move(rect.x + 4, rect.y + 4),
+            Event::Down,
+            Event::Up,
+            Event::Text("#17AFA0".into()),
+        ] {
+            c.event(e, 0);
+        }
+        assert_eq!(c.appearance.current.accent, Some(0x17afa0));
+        c.event(Event::Key(Key::Escape), 0);
+        assert_eq!(c.appearance.current, Theme::default());
+        assert!(c.take_action().is_none());
+        c.open_appearance();
+        c.activate_setting(Target::Preset(4));
+        c.activate_setting(Target::Size(1));
+        c.activate_setting(Target::Density(true));
+        c.activate_setting(Target::Save);
+        assert!(
+            matches!(c.take_action(),Some(Action::Chat(0,Op::Appearance(Some(change)))) if change.after.preset==4&&change.after.compact&&change.after.size==1)
+        );
+    }
+    #[test]
+    fn live_scheme_changes_reflow_only_when_needed() {
+        let mut c = ChatScene::new(1280, 800, 250);
+        c.receive_theme(Some(Theme {
+            system: true,
+            size: 1,
+            compact: true,
+            ..Default::default()
+        }));
+        c.system_scheme(true);
+        assert!(c.appearance.light());
+        for (w, h) in [(320, 460), (1280, 800)] {
+            c.resize(w, h);
+            let mut s = Surface::new(w, h);
+            c.draw(&mut s);
+            c.scroll_and_draw(&mut s, -54);
+            let mut full = Surface::new(w, h);
+            c.draw(&mut full);
+            assert!(s.pixels() == full.pixels());
+            for (i, row) in c.room().messages.iter().enumerate() {
+                assert_eq!(
+                    row.height(c.geometry.column(), c.appearance.style),
+                    c.room().timeline.height(i)
+                )
+            }
+        }
+    }
+    #[test]
+    #[ignore = "writes synthetic appearance previews to STELLARR_PREVIEW_DIR"]
+    fn preview_appearance() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for (w, h, light, preset, settings) in [
+            (320, 680, true, 3, true),
+            (1280, 800, false, 4, true),
+            (1280, 800, true, 3, false),
+            (320, 620, false, 5, false),
+        ] {
+            let mut c = if settings {
+                scene(w, h)
+            } else {
+                ChatScene::new(w, h, 100)
+            };
+            c.receive_theme(Some(Theme {
+                light,
+                preset,
+                ..Default::default()
+            }));
+            let mut s = Surface::new(w, h);
+            c.draw(&mut s);
+            let path = dir.join(format!("appearance-{w}-{preset}.ppm"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in s.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
         }
     }
 }
