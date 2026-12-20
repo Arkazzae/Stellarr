@@ -25,6 +25,9 @@ impl Server {
         Self { socket, origin }
     }
     fn accept(&self) -> TcpStream {
+        self.accept_foreground(false)
+    }
+    fn accept_foreground(&self, expect_social: bool) -> TcpStream {
         // Account preferences and social badges race channel sync. Match
         // complete request lines so unrelated requests still fail the script.
         const BACKGROUND: [&str; 3] = ["GET /api/social", "GET /api/me", "GET /api/me/settings"];
@@ -50,6 +53,9 @@ impl Server {
                 }
                 std::thread::yield_now();
             };
+            if expect_social && path == "GET /api/social" {
+                return socket;
+            }
             let data = match path {
                 "GET /api/social" => {
                     json!({"friends":[],"requests":[],"blocked":[],"conversations":[]})
@@ -817,10 +823,26 @@ fn account_echo_timeout_and_reconnect_revalidation() {
     // Stalling this request must not keep an obsolete code on screen.
     ws.send(notify()).unwrap();
     let pending = server.accept();
+    let mut line = String::new();
+    BufReader::new(&pending).read_line(&mut line).unwrap();
+    assert_eq!(line, "GET /api/me/encryption HTTP/1.1\r\n");
     let started = Instant::now();
     assert!(matches!(next(), Event::Social(View::AccountChanged)));
     assert!(started.elapsed() < Duration::from_secs(3));
     drop(pending);
+
+    // The social snapshot's debounce expires during the stalled GET.
+    // Finish it before disconnect cancels its request. Request a refresh
+    // explicitly in case a slow test run already consumed the first one.
+    ws.send(Message::text(
+        r#"{"type":"event","name":"SocialChanged","data":{}}"#,
+    ))
+    .unwrap();
+    server.reply(
+        server.accept_foreground(true),
+        "GET /api/social",
+        json!({"friends":[],"requests":[],"blocked":[],"conversations":[]}),
+    );
     drop(ws);
     assert!(matches!(next(), Event::Social(View::AccountChanged)));
     assert!(matches!(next(), Event::Status("Reconnecting")));
