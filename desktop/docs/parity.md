@@ -1,6 +1,6 @@
 # Web and desktop parity audit
 
-Baseline at 0.3.0. Paths below are relative to [web](../../web/src/stellarr/) and [native scenes](../crates/demo/src/). A working operation in a modal counts as partial when its layout or interaction differs. Pending means the comparison still needs a hands-on test. Unsupported identifies known functional limits.
+Post-0.3.0 baseline at `912fb9376`. Paths below are relative to [web](../../web/src/stellarr/) and [native scenes](../crates/demo/src/). A working operation in a modal counts as partial when its layout or interaction differs. Pending means the comparison still needs a hands-on test. Unsupported identifies known functional limits.
 
 The shell comparison used a loopback production Vite build with the [synthetic rail API](../../web/bench/rail/fixture.mjs), four loose text channels, two voice channels and one section. Chrome used a disposable profile with the hub held open. The native reference used the [CPU chat example](../crates/demo/examples/chat.rs). Viewports were 1280 × 800, 980 × 700 and 680 × 680. These fixtures differ in language, history, members and permissions. Compare layout and hierarchy only. Other rows are source reviews. Live synchronization, assistive technology and Windows and Linux hardware tests remain pending.
 
@@ -15,8 +15,17 @@ The shell comparison used a loopback production Vite build with the [synthetic r
 | Search, pins and threads · components/room/panels, containers/useThreadLayout | chat_ops.rs | Modal lists and thread replies lack docked and expanded layouts and in-place history jumps. |
 | Inbox, events and schedules · containers/NotificationInboxContainer, EventWindowHost, ScheduledDialogContainer | chat_ops/agenda.rs | Read, RSVP and schedule flows available. Text date entry and paged dialogs differ from web. Live delivery pending. |
 | Friends and DMs · containers/FriendsRoomContainer, DmChatContainer | social.rs, social/home.rs | Contacts, requests, profiles and chats present. DM file selection limited to one. Responsive call and profile layouts pending. |
-| Encryption · containers/EncryptionDialogsContainer | social.rs, ../client/src/e2ee.rs | Unlock, key changes and verification present. Trust is session-only. Inline encrypted previews unsupported. |
+| Encryption · containers/EncryptionDialogsContainer | social.rs, [client encryption](../crates/client/src/e2ee.rs) | Unlock, key changes and verification present. Trust is session-only. Inline encrypted previews unsupported. |
 | Voice, video and sharing · containers/CallStage, components/voice | shell/media.rs, shell.rs | Voice strip and device controls present. Cycling individual streams differs from the stage. Video requires FFmpeg. Soundboard and shortcut parity pending. |
 | User settings · containers/UserSettingsContainer, AppAppearance | appearance.rs, chat_ops/settings.rs, chat_ops/security.rs | Account and security actions available. Custom palettes fall back to Midnight. Native UI is Polish. Theme, wallpaper and provider flows need review. |
 | Server settings and moderation · containers/ServerSettingsDialog, useMemberMenu | chat_ops/admin.rs, chat_ops/moderation.rs | Permission and moderation forms exist. Contextual entry points and per-role visibility need comparison. |
 | Activities · containers/ActivityHost | chat_ops/activities.rs | Native quizzes supported. Arbitrary downloaded scripts unsupported by design. See [activity limits](activities.md). |
+
+## Follow-up comparison through 6d51c5ba1
+
+Both renderers now use the same Polish test data for the comparison. The production web fixture and a native `ChatScene::connected` scene show six identities, four text channels, two empty voice rooms, ordinary member permissions and three messages. Compare 1440 × 900 for the full roster, 1280 × 800 for the avatar strip, 980 × 700 for a hidden roster and 680 × 680 for hidden rails.
+
+- [Rail and room](../crates/demo/src/view.rs) now align category headers, channel spacing, DM and directory tiles, inbox and panel actions. The account menu contains sign out. Local find uses Ctrl+F.
+- [People](../crates/demo/src/roster.rs) now show idle, busy and offline marks and open profile cards. The card uses a plain header and opens a separate DM. Relationship and moderation controls remain incomplete.
+- [History](../crates/demo/src/live.rs) has localized timestamps and day boundaries. [Channel tools](../crates/demo/src/channel_panel.rs) now display search, pins and thread lists and navigate by message ID. Expanded thread behavior still needs review.
+- Remaining visible differences include native font weight, server tile shading, composer focus and narrow touch controls.
