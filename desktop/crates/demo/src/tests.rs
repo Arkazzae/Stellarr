@@ -179,6 +179,26 @@ fn live_snapshots_reuse_heights_and_anchor_across_pages_edits_and_switches() {
 }
 
 #[test]
+fn live_snapshots_reuse_prefix_and_keep_first_replacement() {
+    let ids = (0..5).map(|i| i.to_string()).collect::<Vec<_>>();
+    let mut scene = live_chat();
+    scene.snapshot(0, rows(&ids), false);
+    for order in [vec![0, 1, 4, 3], vec![0, 1], vec![], vec![3]] {
+        let next: Vec<_> = order.iter().map(|&i: &usize| ids[i].clone()).collect();
+        scene.snapshot(0, rows(&next), false);
+        assert_eq!(scene.room().timeline.len(), next.len());
+        assert!(
+            scene
+                .room()
+                .messages
+                .iter()
+                .map(|r| &r.remote.as_ref().unwrap().id)
+                .eq(&next)
+        );
+    }
+}
+
+#[test]
 fn live_more_than_four_channels_after_resize() {
     let ids = (0..30).map(|i| i.to_string()).collect::<Vec<_>>();
     let mut scene = live_chat();

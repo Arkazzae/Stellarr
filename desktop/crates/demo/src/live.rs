@@ -25,6 +25,7 @@ pub(super) struct Meta {
     pub author_id: String,
 }
 impl Row {
+    #[inline]
     fn update(
         &mut self,
         msg: Message<'_>,
@@ -343,17 +344,19 @@ impl ChatScene {
         let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[index];
         let provider = self.gifs.active_provider();
-        let mut rows = rows.into_iter().peekable();
+        let mut rows = rows.into_iter().fuse();
         let mut i = 0;
-        // A live append or edit needs no index rebuild or history allocation.
-        while i < room.messages.len()
-            && rows
-                .peek()
-                .is_some_and(|m| room.messages[i].remote.as_ref().unwrap().id == m.id)
-        {
-            if let Some(height) =
-                room.messages[i].update(rows.next().unwrap(), column, style, provider)
-            {
+        let mut first_mismatch = None;
+        // Consume matching rows directly, saving only the first mismatched
+        // message for the slower prepend, eviction or deletion path.
+        while i < room.messages.len() {
+            let Some(m) = rows.next() else { break };
+            let row = &mut room.messages[i];
+            if row.remote.as_ref().unwrap().id != m.id {
+                first_mismatch = Some(m);
+                break;
+            }
+            if let Some(height) = row.update(m, column, style, provider) {
                 room.timeline.set_height(i, height);
             }
             i += 1;
@@ -382,7 +385,7 @@ impl ChatScene {
                     (id, (row, room.timeline.height(i + j)))
                 })
                 .collect();
-            for m in rows {
+            for m in first_mismatch.into_iter().chain(rows) {
                 let (row, height) = if let Some((id, (mut row, height))) = prior.remove_entry(m.id)
                 {
                     row.remote.as_mut().unwrap().id = id;
