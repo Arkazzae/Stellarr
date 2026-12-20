@@ -2,6 +2,7 @@ mod composer;
 pub(crate) use composer::EmojiPicker;
 mod emoji;
 mod home;
+mod incoming;
 use super::*;
 use home::{Home, Tab};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
@@ -13,6 +14,8 @@ pub(super) struct Panel {
     home: Home,
     extra: composer::Composer,
     pub unread: bool,
+    call_pointer: Option<(i32, i32)>,
+    call_press: Option<(String, bool)>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     pub(super) list: State,
     conversation: Option<(String, Page)>,
@@ -255,17 +258,17 @@ impl ChatScene {
             [peer] if peer.user_id != self.shell.me_id => Some(peer.user_id.clone()),
             _ => None,
         };
-        let alert = caller.is_some()
-            && self
-                .voice
+        if caller.is_none()
+            && p.call_press
                 .as_ref()
-                .is_none_or(|v| v.direct() != Some(&roster.channel_id));
+                .is_some_and(|(id, _)| id == &roster.channel_id)
+        {
+            p.call_press = None;
+        }
         p.ringing
             .insert(roster.channel_id.clone(), (roster.sequence, caller));
-        if alert {
-            p.unread = true;
-            p.notice = "Połączenie przychodzące · otwórz DM";
-            self.notice("Połączenie przychodzące · otwórz DM");
+        if self.ringing_channel().is_some() {
+            self.social.unread = true
         }
     }
     pub(super) fn open_social(&mut self) {
@@ -1581,6 +1584,7 @@ impl ChatScene {
     }
     pub fn clear_ringing(&mut self) {
         self.social.ringing.clear();
+        self.social.call_press = None;
     }
     pub fn alert_channel_open(&self, index: usize) -> bool {
         !self.social.open && self.active == index
@@ -1607,7 +1611,9 @@ impl ChatScene {
             self.activate(Control::Channel(i));
         } else {
             let channel = self.ringing_channel()?.to_owned();
+            let list = std::mem::take(&mut self.social.list);
             self.open_social();
+            self.social.list = list;
             self.action = Some(Action::Social(Op::Read(channel, None)));
         }
         self.relayout();
@@ -1693,6 +1699,68 @@ mod tests {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
         }
+    }
+    #[test]
+    fn mention_follows_channel_without_discarding_private_input() {
+        let mut scene = chat();
+        assert_eq!(scene.follow_alert(Some(1)), Some(Action::Select(1)));
+        assert!(scene.alert_channel_open(1));
+        assert_eq!(scene.follow_alert(Some(2)), None);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        assert_eq!(scene.follow_alert(Some(0)), None);
+        assert!(scene.social.open);
+    }
+    #[test]
+    fn incoming_call_banner_observes_occupancy_and_never_joins() {
+        use stellarr_client::voice::{self, Roster, Update};
+        let mut scene = chat();
+        scene.voice = Some(voice::fixture());
+        let update = |sequence, peer: Option<&str>| {
+            Update::Roster(Roster {
+                channel_id: "dm".into(),
+                sequence,
+                participants: peer
+                    .into_iter()
+                    .map(|id| voice::Member {
+                        user_id: id.into(),
+                        display_name: "Private".into(),
+                        muted: false,
+                    })
+                    .collect(),
+            })
+        };
+        scene.social_result(View::Sync(state()));
+        scene.incoming_call(&update(1, Some("unknown")));
+        assert!(scene.ringing_channel().is_none());
+        scene.incoming_call(&update(2, Some("maja")));
+        scene.incoming_call(&update(1, None));
+        assert_eq!(scene.ringing_channel(), Some("dm"));
+        scene.resize(320, 300);
+        let mut s = Surface::new(320, 300);
+        scene.draw(&mut s);
+        if let Ok(path) = std::env::var("STELLARR_NOTICE_FIXTURE") {
+            let mut data = b"P6\n320 300\n255\n".to_vec();
+            for px in s.pixels().as_chunks::<4>().0 {
+                data.extend_from_slice(&px[..3])
+            }
+            std::fs::write(path, data).unwrap();
+        }
+        scene.event(Event::Move(220, 70), 0);
+        scene.event(Event::Down, 0);
+        scene.incoming_call(&update(3, None));
+        scene.incoming_call(&update(4, Some("maja")));
+        scene.event(Event::Up, 0);
+        assert!(scene.take_action().is_none());
+        click(&mut scene, Rect::new(40, 64, 20, 20));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Read("dm".into(), None)))
+        );
+        assert!(!scene.social.unlocked);
+        scene.clear_ringing();
+        assert!(scene.ringing_channel().is_none());
     }
     #[test]
     fn encrypted_gallery_uses_only_guarded_frames_and_exits_on_trust_change() {

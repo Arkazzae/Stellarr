@@ -610,7 +610,10 @@ impl ChatScene {
         self.paint_rail_drag(s);
     }
     pub fn draw(&self, s: &mut Surface) {
-        s.with_palette(self.appearance.colors, |s| self.paint_scene(s))
+        s.with_palette(self.appearance.colors, |s| {
+            self.paint_scene(s);
+            self.draw_incoming(s)
+        })
     }
     fn paint_scene(&self, s: &mut Surface) {
         // Reserve the transient sprite atlas for live video. A gallery or

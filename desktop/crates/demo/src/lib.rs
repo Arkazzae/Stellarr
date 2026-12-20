@@ -261,7 +261,7 @@ impl ChatScene {
         }
     }
     pub fn cursor(&self) -> Cursor {
-        if self.gallery_open() || self.voice_overlay_hit().is_some() {
+        if self.banner_hover() || self.gallery_open() || self.voice_overlay_hit().is_some() {
             return Cursor::Pointer;
         }
         if self.appearance.open {
@@ -291,7 +291,10 @@ impl ChatScene {
         if matches!(event, Event::Blur) {
             self.blur_memo();
         }
-        if self.voice_event(&event) || self.gallery_event(&event, now_ms) {
+        if self.banner_event(&event)
+            || self.voice_event(&event)
+            || self.gallery_event(&event, now_ms)
+        {
             return true;
         }
         if self.appearance.open {
