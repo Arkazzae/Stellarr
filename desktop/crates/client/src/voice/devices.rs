@@ -45,6 +45,7 @@ pub(super) struct Routes {
     pub scan: u64,
     pub quality: u8,
     pub screen: video::Screen,
+    pub monitor: bool,
 }
 impl Controller {
     pub fn can_share_screen(&self) -> bool {

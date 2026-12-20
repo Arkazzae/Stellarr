@@ -213,6 +213,7 @@ pub(super) async fn run(
     let mut failed = false;
     let mut sources = vec![];
     let mut last_picture = Instant::now();
+    let mut last_preview = Instant::now();
     let mut watching_since = Instant::now();
     loop {
         let deadline = loop {
@@ -386,13 +387,24 @@ pub(super) async fn run(
                         if capture.is_none(){
                             capture=video::Capture::start(*kind,permit.clone(),&current.routes).ok();
                         }
-                        match capture.as_mut().ok_or(video::ERROR).and_then(|c|c.packet()){
+                        let monitor=*kind==Source::Camera && current.routes.monitor;
+                        match capture.as_mut().ok_or(video::ERROR).and_then(|c|c.packet(monitor)){
                             Ok(Some(packet))=>{
                                 if peer.video(*kind,media_ms,Instant::now(),packet).is_err(){failed=true;}
                                 else if source.is_none(){source=Some(*kind);link.state(muted,source,peer.watching.as_ref()).await?;}
                             }
                             Ok(None)=>{}
                             Err(_)=>failed=true,
+                        }
+                        if monitor && let Some(camera)=capture.as_mut(){
+                            match camera.preview(){
+                                Ok(Some(picture)) if last_preview.elapsed()>=Duration::from_millis(100) && out.events.capacity()>=14=>{
+                                    last_preview=Instant::now();
+                                    out.emit(Event::Voice(Update::Preview(target.generation,current.video_epoch,picture))).await;
+                                }
+                                Err(_)=>failed=true,
+                                _=>{}
+                            }
                         }
                     }
                     if let Some(track)=peer.watching.as_ref() {

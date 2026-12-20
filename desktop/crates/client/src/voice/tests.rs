@@ -290,3 +290,43 @@ fn encrypted_seat_requires_exact_participants_and_stable_mids() {
         assert!(session.bind(&[changed]).is_err());
     }
 }
+
+#[test]
+fn preview_requires_new_capture_and_discards_stale_frames() {
+    let (mut ui, rx) = controls();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    ui.preview_camera();
+    let permit = rx
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .capture
+        .as_ref()
+        .unwrap()
+        .1
+        .clone();
+    assert!(permit.local);
+    let epoch = ui.video_epoch;
+    ui.update(Update::Preview(1, epoch, vec![42; 960 * 540 * 4]));
+    ui.publish_camera();
+    let next = rx
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .capture
+        .as_ref()
+        .unwrap()
+        .1
+        .clone();
+    assert!(!Arc::ptr_eq(&permit, &next) && !next.local);
+    ui.update(Update::Preview(1, epoch, vec![43; 960 * 540 * 4]));
+    assert!(ui.preview.is_none());
+    ui.update(Update::Preview(1, ui.video_epoch, vec![44; 960 * 540 * 4]));
+    assert!(ui.preview.is_some());
+    ui.monitor(false);
+    assert!(ui.preview.is_none() && ui.source() == Some(Source::Camera));
+    ui.select(None);
+    ui.update(Update::Preview(1, ui.video_epoch, vec![45; 960 * 540 * 4]));
+    assert!(ui.preview.is_none());
+}

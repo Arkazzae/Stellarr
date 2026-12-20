@@ -20,6 +20,7 @@ impl ChatScene {
                     return;
                 }
                 self.shell.media_open = !self.shell.media_open;
+                v.monitor(self.shell.media_open);
                 if !self.shell.media_open {
                     v.watch(None);
                 }
@@ -56,7 +57,8 @@ impl ChatScene {
                 v.capture(Some(Source::Screen));
                 self.shell.share_warning = false;
             }
-            Camera if self.shell.media_open => v.capture(Some(Source::Camera)),
+            Camera if self.shell.media_open => v.preview_camera(),
+            PublishCamera if self.shell.media_open => v.publish_camera(),
             Watch if self.shell.media_open => v.next_stream(),
             MicToggle => v.mute(),
             SoundToggle => v.deafen(),
@@ -65,8 +67,11 @@ impl ChatScene {
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;
-        let watching =
-            !self.shell.devices_open && self.voice.as_ref().is_some_and(|v| v.watching().is_some());
+        let watching = !self.shell.devices_open
+            && self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.watching().is_some() || v.source() == Some(Source::Camera));
         let w = g.w.saturating_sub(20).min(if watching { 984 } else { 484 });
         let h = g.h.saturating_sub(20).min(if self.shell.share_warning {
             224
@@ -136,11 +141,14 @@ impl ChatScene {
             );
             if v.source().is_none() {
                 add(Devices, "Urządzenia", 1, false);
-                add(Camera, "Włącz kamerę", 2, false);
+                add(Camera, "Podgląd kamery", 2, false);
                 if v.can_share_screen() && !self.social.private_fields() {
                     add(Share, "Pokaż ekran…", 2, true);
                 }
             } else {
+                if v.preview_only() && v.preview.is_some() {
+                    add(PublishCamera, "Nadaj obraz", 2, true);
+                }
                 add(
                     StopVideo,
                     if v.source() == Some(Source::Screen) {
@@ -188,6 +196,8 @@ impl ChatScene {
             "Urządzenia"
         } else if self.shell.share_warning {
             v.share_warning()
+        } else if v.preview_only() {
+            "Kamera · tylko dla Ciebie"
         } else if let Some(track) = v.watching() {
             v.current
                 .and_then(|i| v.members.get(&v.rooms[i].id))
@@ -231,19 +241,24 @@ impl ChatScene {
                 label(s, x, r.y + 72 + i as i32 * 22, end, line, 13, BODY);
             }
         } else {
-            if let Some(pixels) = &v.picture {
-                let w = r
-                    .width
-                    .saturating_sub(24)
-                    .min(r.height.saturating_sub(222) * 16 / 9);
-                if w > 0 {
-                    s.bitmap(
-                        Rect::new(r.x + ((r.width - w) / 2) as i32, r.y + 40, w, w * 9 / 16),
-                        960,
-                        540,
-                        pixels,
-                        false,
-                    );
+            let w = r
+                .width
+                .saturating_sub(24)
+                .min(r.height.saturating_sub(222) * 16 / 9);
+            if w >= 16 {
+                let x = r.x + ((r.width - w) / 2) as i32;
+                let y = r.y + 40;
+                if let Some(pixels) = &v.picture {
+                    s.bitmap(Rect::new(x, y, w, w * 9 / 16), 960, 540, pixels, false);
+                }
+                if let Some(pixels) = &v.preview {
+                    let inset = v.picture.is_some();
+                    let width = if inset { (w / 4).clamp(16, 190) } else { w };
+                    let at = Rect::new(x + (w - width) as i32, y, width, width * 9 / 16);
+                    s.bitmap(at, 960, 540, pixels, false);
+                    if inset {
+                        s.border(at, 0, 1, LILAC);
+                    }
                 }
             }
             let info = if let Some(track) = v.watching() {
@@ -280,7 +295,9 @@ impl ChatScene {
                     DIM,
                 );
             }
-            if let Some(src) = v.source() {
+            if let Some(src) = v.source()
+                && !(v.preview_only() && v.preview.is_some())
+            {
                 label(
                     s,
                     mid + 4,
@@ -288,6 +305,8 @@ impl ChatScene {
                     end,
                     if src == Source::Screen {
                         v.share_kind()
+                    } else if v.preview_only() {
+                        "Uruchamianie…"
                     } else {
                         "● Kamera"
                     },
@@ -298,7 +317,7 @@ impl ChatScene {
         }
         for (c, b, name) in self.media_buttons() {
             let bg = match c {
-                Hangup | StopVideo | ConfirmShare => rgb(151, 46, 54),
+                Hangup | StopVideo | ConfirmShare | PublishCamera => rgb(151, 46, 54),
                 Watch => BRAND,
                 _ => ROOM,
             };
@@ -385,6 +404,17 @@ mod tests {
         enter(&mut scene, Media);
         enter(&mut scene, Camera);
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Camera));
+        assert!(scene.voice.as_ref().unwrap().preview_only());
+        scene.media_action(PublishCamera);
+        assert!(scene.voice.as_ref().unwrap().preview_only());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        enter(&mut scene, Media);
+        enter(&mut scene, Camera);
+        scene.voice.as_mut().unwrap().preview = Some(vec![0; 960 * 540 * 4]);
+        enter(&mut scene, PublishCamera);
+        assert!(!scene.voice.as_ref().unwrap().preview_only());
+        assert!(scene.voice.as_ref().unwrap().preview.is_none());
         scene.event(Event::Key(Key::VoiceLeave), 0);
         let voice = scene.voice.as_ref().unwrap();
         assert!(voice.current.is_none() && voice.source().is_none() && voice.picture.is_none());

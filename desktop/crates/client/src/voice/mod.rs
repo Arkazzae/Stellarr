@@ -50,6 +50,7 @@ pub enum Update {
     Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
     Picture(u64, Track, Vec<u8>),
+    Preview(u64, u64, Vec<u8>),
     VideoError(u64, u64),
     Roster(Roster),
     Connected(u64),
@@ -77,6 +78,7 @@ pub struct Controller {
     screens: Vec<video::Screen>,
     pub sources: Vec<Track>,
     pub picture: Option<Vec<u8>>,
+    pub preview: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
     pub members: HashMap<String, Vec<Member>>,
@@ -119,6 +121,7 @@ pub(super) fn controller(
             capture: None,
             watching: None,
             picture: None,
+            preview: None,
             video_epoch: 0,
             routes: Default::default(),
             choices: None,
@@ -148,7 +151,37 @@ impl Controller {
     pub fn watching(&self) -> Option<&Track> {
         self.watching.as_ref()
     }
+    pub fn preview_only(&self) -> bool {
+        self.capture
+            .as_ref()
+            .is_some_and(|(_, permit)| permit.local)
+    }
+    pub fn monitor(&mut self, open: bool) {
+        self.routes.monitor = open;
+        if !open {
+            self.preview = None;
+            if self.preview_only() {
+                self.capture(None);
+                return;
+            }
+        }
+        self.send();
+    }
+    pub fn preview_camera(&mut self) {
+        if self.connected && self.source().is_none() {
+            self.routes.monitor = true;
+            self.video_epoch += 1;
+            self.capture = Some((Source::Camera, Arc::new(video::Permit::preview())));
+            self.send();
+        }
+    }
+    pub fn publish_camera(&mut self) {
+        if self.preview_only() && self.preview.is_some() {
+            self.capture(Some(Source::Camera));
+        }
+    }
     pub fn capture(&mut self, source: Option<Source>) {
+        self.preview = None;
         if let Some((_, permit)) = self.capture.take() {
             permit.stop();
         }
@@ -196,6 +229,8 @@ impl Controller {
             permit.stop();
         }
         self.watching = None;
+        self.preview = None;
+        self.routes.monitor = false;
         self.sources.clear();
         self.screens.clear();
         self.routes.screen = Default::default();
@@ -275,6 +310,15 @@ impl Controller {
                 {
                     self.watch(None);
                 }
+            }
+            Update::Preview(g, epoch, p)
+                if g == self.generation
+                    && epoch == self.video_epoch
+                    && self.routes.monitor
+                    && self.source() == Some(Source::Camera)
+                    && p.len() == 960 * 540 * 4 =>
+            {
+                self.preview = Some(p)
             }
             Update::Picture(g, t, p)
                 if g == self.generation && self.watching.as_ref() == Some(&t) =>

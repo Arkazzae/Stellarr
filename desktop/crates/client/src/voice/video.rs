@@ -80,6 +80,7 @@ fn command() -> ResultWire<Command> {
 // signalling write. A revoked permit can never start another child.
 #[derive(Debug, Default)]
 pub(super) struct Permit {
+    pub local: bool,
     children: Mutex<Children>,
     stopped: watch::Sender<bool>,
 }
@@ -89,6 +90,12 @@ struct Children {
     codec: Option<Child>,
 }
 impl Permit {
+    pub fn preview() -> Self {
+        Self {
+            local: true,
+            ..Default::default()
+        }
+    }
     pub fn stop(&self) {
         let mut guard = self.children.lock().unwrap();
         self.stopped.send_replace(true);
@@ -139,6 +146,7 @@ fn preset(quality: u8) -> (u32, u32, &'static str, &'static str) {
 pub(super) struct Capture {
     process: Process,
     screen: Option<Screen>,
+    monitor: Option<Decoder>,
     frames: Receiver<Vec<u8>>,
     deadline: Instant,
 }
@@ -216,6 +224,7 @@ impl Capture {
                 frames,
                 deadline: Instant::now() + Duration::from_secs(seconds),
                 screen: None,
+                monitor: None,
             },
             tx,
         )
@@ -286,14 +295,31 @@ impl Capture {
             .map_err(|_| ERROR)?;
         Ok(())
     }
-    pub fn packet(&mut self) -> ResultWire<Option<Vec<u8>>> {
+    pub fn preview(&mut self) -> ResultWire<Option<Vec<u8>>> {
+        if let Some(decoder) = &mut self.monitor {
+            return decoder.picture();
+        }
+        Ok(None)
+    }
+    // A local preview permit can never release a packet to the network.
+    // Publishing requires a fresh encoder so that buffered frames stay private.
+    pub fn packet(&mut self, monitor: bool) -> ResultWire<Option<Vec<u8>>> {
+        if !monitor {
+            self.monitor = None;
+        }
         if self.process.0.revoked() || self.screen.as_ref().is_some_and(|s| !s.valid()) {
             return Err(ERROR);
         }
         match self.frames.try_recv() {
             Ok(data) => {
                 self.deadline = Instant::now() + Duration::from_secs(8);
-                Ok(Some(data))
+                if monitor && self.monitor.is_none() && data.first().is_some_and(|b| b & 1 == 0) {
+                    self.monitor = Some(Decoder::start(Codec::Vp8)?);
+                }
+                if let Some(decoder) = &self.monitor {
+                    decoder.push(Codec::Vp8, &data);
+                }
+                Ok((!self.process.0.local).then_some(data))
             }
             Err(TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
             _ => Err(ERROR),
@@ -500,4 +526,26 @@ pub(super) fn cameras() -> Vec<String> {
     let _ = child.kill();
     let _ = child.wait();
     reader.ok().and_then(|r| r.join().ok()).unwrap_or_default()
+}
+
+#[test]
+#[ignore = "optional system FFmpeg, synthetic local-only video"]
+fn synthetic_video_preview_never_publishes() {
+    let mut cmd = command().unwrap();
+    cmd.args(["-f", "lavfi", "-i", "color=red:s=320x240:r=12"]);
+    let permit = Arc::new(Permit::preview());
+    let mut capture = Capture::encode(cmd, permit.clone(), 2).unwrap();
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        assert!(capture.packet(true).unwrap().is_none());
+        if let Some(frame) = capture.preview().unwrap() {
+            let center = 4 * (270 * 960 + 480);
+            assert!(frame[center] > 240 && frame[center + 1] < 10);
+            permit.stop();
+            assert!(capture.packet(true).is_err());
+            return;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
 }

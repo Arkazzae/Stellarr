@@ -139,7 +139,7 @@ fn synthetic_video_pipewire_conversion() {
     assert_eq!(frame[0] & 1, 0);
     assert_eq!(&frame[6..10], &[128, 2, 104, 1]); // VP8 keyframe, 640x360.
     permit.stop();
-    assert!(capture.packet().is_err());
+    assert!(capture.packet(false).is_err());
     let children = permit.children.lock().unwrap();
     assert!(children.codec.is_none() && children.producer.is_none());
 }

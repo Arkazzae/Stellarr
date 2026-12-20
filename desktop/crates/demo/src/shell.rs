@@ -25,6 +25,7 @@ pub(super) enum Control {
     VideoQuality,
     StopVideo,
     Camera,
+    PublishCamera,
     Share,
     ShareTarget,
     ConfirmShare,
@@ -662,9 +663,8 @@ impl ChatScene {
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
             Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality | StopVideo
-            | Camera | Share | ShareTarget | ConfirmShare | Watch | MicToggle | SoundToggle => {
-                self.media_action(c)
-            }
+            | Camera | PublishCamera | Share | ShareTarget | ConfirmShare | Watch | MicToggle
+            | SoundToggle => self.media_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -901,7 +901,11 @@ impl ChatScene {
     }
     pub fn voice_update(&mut self, update: stellarr_client::voice::Update) {
         self.incoming_call(&update);
-        let frame = matches!(update, stellarr_client::voice::Update::Picture(..));
+        let frame = matches!(
+            update,
+            stellarr_client::voice::Update::Picture(..)
+                | stellarr_client::voice::Update::Preview(..)
+        );
         if let Some(v) = &mut self.voice {
             let error = v.update(update);
             if frame {
@@ -1042,8 +1046,8 @@ impl ChatScene {
             match action {
                 Hangup => self.leave_voice(),
                 Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality
-                | StopVideo | Camera | Share | ShareTarget | ConfirmShare | Watch | MicToggle
-                | SoundToggle => self.media_action(action),
+                | StopVideo | Camera | PublishCamera | Share | ShareTarget | ConfirmShare
+                | Watch | MicToggle | SoundToggle => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
