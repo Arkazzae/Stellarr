@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbita</title>
+<style>
+  body { background:#151327; color:#f8f6ff; font:18px system-ui; margin:5vw auto; max-width:32rem; padding:1rem }
+  p { color:#bdb2fa }
+  button { display:block; font:inherit; background:#39315b; color:inherit; border:0; border-radius:.6rem; padding:1rem; text-align:left; width:100%; margin:.5rem 0 }
+  button:hover,button:focus { background:#6755bc }
+</style>
+<main>
+  <p id="status">Orbita</p>
+  <h2 id="question">Łączenie…</h2>
+  <div id="options"></div>
+  <p id="roster"></p>
+  <div role="alert"></div>
+</main>
+<script type="module">
+  import { connect } from "/_stellarr/sdk/v1.js";
+  const el = selector => document.querySelector(selector);
+  const error = () => { el("[role=alert]").textContent = "Nie udało się połączyć lub zapisać wyniku."; };
+  async function start() {
+    const session = await connect({ initialState: { answers: [] } });
+    const data = await session.assets.get("quiz.json");
+    const { questions } = JSON.parse(await data.text());
+    async function record(score) {
+      const { revision, data } = await session.progress.load();
+      if (score > (data?.quizBest ?? 0)) await session.progress.save({ quizBest: score }, revision);
+    }
+    function render() {
+      const { answers } = session.state.get();
+      const score = answers.filter((a,i) => questions[i]?.correct === a).length;
+      const current = questions[answers.length];
+      el("#status").textContent = "Orbita   ·   " + score + " / " + questions.length;
+      el("#question").textContent = current?.prompt ?? "Koniec rundy";
+      el("#options").replaceChildren();
+      if (!current) record(score).catch(error);
+      (current?.choices ?? ["Zagraj ponownie"]).forEach((label,index) => {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.onclick = () => session.state.set(state =>
+          state.answers.length !== answers.length ? undefined :
+          { answers: current ? [...answers,index] : [] }).catch(error);
+        el("#options").append(button);
+      });
+    }
+    function roster() {
+      el("#roster").textContent = session.participants.get().filter(p => p.connected).map(p => p.name).join(" · ");
+    }
+    session.state.subscribe(render);
+    session.participants.subscribe(roster);
+    render();
+    roster();
+  }
+  start().catch(error);
+</script>
+</html>

@@ -182,3 +182,47 @@ impl Quiz {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_redirects_unscoped_assets_and_invalid_quizzes() {
+        let origin = "https://chat.test";
+        let key = crate::new_message_id();
+        let src = format!("{origin}/_activity/{key}/index.html");
+        assert_eq!(asset_key(origin, &src), Ok(key.as_str()));
+        for bad in [
+            src.replace("chat.test", "chat.test.evil"),
+            src.replace(&key, ".."),
+            src.replace(&key, "%2F"),
+            format!("{src}?q"),
+            src.replace("index.html", "a/index.html"),
+        ] {
+            assert!(asset_key(origin, &bad).is_err());
+        }
+        for bad in [
+            json!({"schema":1,"questions":[]}),
+            json!({"schema":2,"questions":[{"prompt":"q","choices":["a","b"],"correct":0}]}),
+            json!({"schema":1,"questions":[{"prompt":"q","choices":["a","a"],"correct":1}]}),
+            json!({"schema":1,"questions":[{"prompt":"q","choices":["a","b"],"correct":2}]}),
+            json!({"schema":1,"questions":[{"prompt":"q","choices":["a","b"],"correct":0,"url":"https://evil.test"}]}),
+        ] {
+            assert!(Quiz::parse(bad.to_string().as_bytes()).is_err());
+        }
+    }
+    #[test]
+    fn optimistic_answers_and_malformed_room_data() {
+        let quiz = Quiz::parse(include_bytes!(
+            "../../../../../examples/activities/orbita/quiz.json"
+        ))
+        .unwrap();
+        let room = |answers: Value| json!({"changes":[{"revision":7,"state":{"answers":answers}}],"participants":[]});
+        let board = quiz.board(&room(json!([1])), true, 0).unwrap();
+        assert_eq!(board.apply(Input::Answer(6, 1)), None);
+        assert_eq!(board.apply(Input::Answer(7, 42)), None);
+        assert_eq!(board.apply(Input::Answer(7, 0)), Some(vec![1, 0]));
+        assert_eq!(board.score, 1);
+        assert!(quiz.board(&room(json!([99])), true, 0).is_err());
+    }
+}

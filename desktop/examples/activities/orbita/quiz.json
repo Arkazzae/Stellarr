@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "questions": [
+    {"prompt":"Która planeta leży najbliżej Słońca?", "choices":["Mars","Merkury","Wenus"], "correct":1},
+    {"prompt":"Jak nazywa się największy księżyc Saturna?", "choices":["Tytan","Europa","Tryton"], "correct":0},
+    {"prompt":"Jak długo światło ze Słońca leci na Ziemię?", "choices":["Około 8 sekund","Około 8 godzin","Około 8 minut"], "correct":2},
+    {"prompt":"Na której planecie szukać Wielkiej Czerwonej Plamy?", "choices":["Mars","Jowisz","Neptun"], "correct":1},
+    {"prompt":"Która z tych planet nie ma księżyców?", "choices":["Wenus","Ziemia","Uran"], "correct":0}
+  ]
+}

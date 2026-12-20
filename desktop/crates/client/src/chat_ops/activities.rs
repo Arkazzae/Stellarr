@@ -99,8 +99,16 @@ impl Host {
             .json(&data);
         let response = request.send().await.map_err(|_| NETWORK)?;
         match response.status().as_u16() {
-            403 | 404 | 410 => Err(ENDED),
-            409 => Err("W pokoju trwa już inna aktywność lub zmienił się stan gry."),
+            403 | 404 | 409 | 410 | 422 => {
+                let problem: Value = crate::http::decode(response).await.unwrap_or_default();
+                Err(match problem["code"].as_str() {
+                    Some("full") => "Wszystkie miejsca są zajęte.",
+                    Some("activity-running") => "Na kanale trwa inna aktywność.",
+                    Some("unsupported-device") => UNSUPPORTED,
+                    Some("not-host") => "Tylko prowadzący może zakończyć grę.",
+                    _ => ENDED,
+                })
+            }
             code => {
                 crate::http::status(code)?;
                 crate::http::decode(response).await
@@ -121,6 +129,9 @@ pub(super) async fn execute(
     request: Request,
     updates: mpsc::Sender<Event>,
 ) -> ResultWire<View> {
+    if !api.origin.starts_with("https://") && !cfg!(test) {
+        return Err("Katalog aktywności wymaga HTTPS.");
+    }
     let place = match &request {
         Request::List(p) | Request::Launch(p, _) => p.clone(),
     };
@@ -264,9 +275,12 @@ impl Room {
         let mut checks = 0;
         let reason = loop {
             let cmd = tokio::select! {
-            cmd=input.recv()=>match cmd{None|Some(Input::Leave)=>break "Opuszczono aktywność.",Some(cmd)=>Some(cmd)},
-            _=tokio::time::sleep(std::time::Duration::from_secs(2))=>None,
-            _=updates.closed()=>break ENDED,
+                _ = updates.closed() => break ENDED,
+                cmd = input.recv() => match cmd {
+                    None | Some(Input::Leave) => break "Opuszczono aktywność.",
+                    Some(cmd) => Some(cmd),
+                },
+                _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => None,
             };
             if matches!(cmd, Some(Input::End)) {
                 // Validate the lease before ending even if this dialog was superseded.
@@ -289,11 +303,15 @@ impl Room {
             if let Some(command) = cmd {
                 sequence += 1;
                 if let Some(answers) = board.apply(command) {
-                    match self.act(json!({"op":"write","sequence":sequence,"expected":board.revision,"patch":{"answers":answers}})).await{
- Ok(v) if v["conflict"]!=true=>{},
- Ok(_)=>warning=Some("Ktoś odpowiedział wcześniej."),
- Err(e)=>break e
- }
+                    let action = json!({
+                        "op": "write", "sequence": sequence,
+                        "expected": board.revision, "patch": {"answers": answers}
+                    });
+                    match self.act(action).await {
+                        Ok(v) if v["conflict"] != true => {}
+                        Ok(_) => warning = Some("Ktoś odpowiedział wcześniej."),
+                        Err(e) => break e,
+                    }
                 } else {
                     warning = Some("Pytanie już się zmieniło.")
                 }
@@ -359,3 +377,6 @@ fn best_score(save: &Value) -> ResultWire<usize> {
         .map(|v| v as usize)
         .ok_or(UNSUPPORTED)
 }
+
+#[cfg(test)]
+mod tests;

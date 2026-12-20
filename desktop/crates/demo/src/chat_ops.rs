@@ -1,5 +1,6 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
+mod activities;
 mod admin;
 mod agenda;
 mod attachments;
@@ -73,6 +74,7 @@ enum Pick {
     Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
     Security(stellarr_client::chat_ops::security::Op),
+    Activity(Box<activities::Step>),
     Agenda(Box<agenda::Step>),
     Member(Box<moderation::Target>),
     Confirm(String, Task),
@@ -119,6 +121,7 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    game: Option<activities::Game>,
     permissions: Vec<String>,
     files: Vec<PathBuf>,
     upload_target: Option<usize>,
@@ -274,6 +277,7 @@ impl ChatScene {
             ]
             .into_iter()
             .chain(agenda::menu())
+            .chain(activities::menu(self))
             .chain([servers::menu()])
             .collect(),
         )
@@ -294,6 +298,12 @@ impl ChatScene {
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
         if let ResultView::Theme(theme) = result {
             self.receive_theme(theme);
+            return;
+        }
+        if let ResultView::Activity(view) = result {
+            if self.active == i {
+                activities::receive(&mut self.tools, *view, self.geometry.w);
+            }
             return;
         }
         if self.active != i || !self.tools.busy {
@@ -319,6 +329,7 @@ impl ChatScene {
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
             ResultView::Security(view) => security::show(&mut self.tools, view),
+            ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
                 let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
                 agenda::show(&mut self.tools, view, self.geometry.w);
@@ -454,6 +465,10 @@ impl ChatScene {
             Pick::Info => return,
             Pick::Bots(step) => {
                 admin::bots::choose(&mut self.tools, *step, self.geometry.w);
+                return;
+            }
+            Pick::Activity(step) => {
+                activities::choose(&mut self.tools, *step, self.geometry.w);
                 return;
             }
             Pick::Agenda(step) if matches!(*step, agenda::Step::Channel(_)) => {
@@ -663,6 +678,10 @@ impl ChatScene {
             return false;
         }
         if self.tools.busy {
+            if self.tools.game.is_some() && matches!(e, Event::Key(Key::Escape)) {
+                self.tools = Tools::default();
+                return true;
+            }
             if self.tools.transferring {
                 let hit = self
                     .pointer
@@ -833,6 +852,9 @@ impl ChatScene {
                 }
                 if active {
                     s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
+                } else if matches!(pick, Pick::Activity(step) if matches!(**step, activities::Step::Answer(..) | activities::Step::Restart(_))) {
+                    s.rounded(Rect::new(x, y, w, 36), 8, ROOM);
+                    s.border(Rect::new(x, y, w, 36), 8, 1, LINE);
                 }
                 draw(
                     s,

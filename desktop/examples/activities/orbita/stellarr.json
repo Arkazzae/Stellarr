@@ -1,0 +1,13 @@
+{
+  "protocol": 1,
+  "icon": "orbita.png",
+  "id": "orbita",
+  "name": "Orbita",
+  "version": "1.0.0",
+  "description": "[native:quiz-v1] Kosmiczny quiz dla jednej osoby lub drużyny. Uzgodnijcie odpowiedź, zanim ktoś ją zaznaczy.",
+  "launchModes": ["personal", "voice"],
+  "authority": "shared",
+  "categories": ["quiz", "party"],
+  "seats": 8,
+  "minPlayers": 1
+}
