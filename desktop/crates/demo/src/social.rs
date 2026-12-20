@@ -46,6 +46,8 @@ enum Security {
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    Preview(String),
+    Avatar(String, String),
     Tab(Tab),
     Drawer,
     Server(usize),
@@ -279,7 +281,8 @@ impl ChatScene {
         if message.author.id == self.shell.me_id {
             return None;
         }
-        let mark = p.open
+        let mark = self.images.gallery.is_none()
+            && p.open
             && p.security.is_none()
             && !p.home.drawer
             && p.home.profile.is_none()
@@ -333,6 +336,7 @@ impl ChatScene {
                         v.select(None)
                     }
                     drop(Secret::new(std::mem::take(&mut p.field).body));
+                    self.images.gallery = None;
                     p.conversation = None;
                     p.unlocked = false;
                     p.history = false;
@@ -380,6 +384,7 @@ impl ChatScene {
                 c.encryption = encryption;
             }
             if p.current().is_some_and(|c| c.id == id) {
+                self.images.gallery = None;
                 p.field = Draft::default();
                 p.security = None;
                 p.retry = None;
@@ -726,6 +731,22 @@ impl ChatScene {
             {
                 let lines = p.lines(width);
                 let top = 95 + (bottom - 117).max(1) - 22 * lines.len() as i32 + p.scroll;
+                for (i, (path, _, _)) in lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, color, _))| *color == SOFT)
+                {
+                    let rect = Rect::new(x + 48, top + i as i32 * 22 + 2, 104, 104);
+                    if let Some(r) =
+                        rect.intersection(Rect::new(x, 95, width, (bottom - 117).max(0) as u32))
+                    {
+                        controls.push((
+                            Button::Preview(path.strip_suffix("/preview").unwrap_or(path).into()),
+                            r,
+                            "",
+                        ))
+                    }
+                }
                 for ((i, _), op) in lines
                     .iter()
                     .enumerate()
@@ -855,6 +876,23 @@ impl ChatScene {
         }
         if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
             self.composer_action(action);
+            return;
+        }
+        if let Button::Avatar(url, name) = action {
+            self.gallery(vec![(url.clone(), name)], &url);
+            return;
+        }
+        if let Button::Preview(source) = action {
+            if let Some((_, page)) = &self.social.conversation {
+                let items = page
+                    .messages
+                    .iter()
+                    .flat_map(Message::plain_files)
+                    .filter(|file| file.content_type.starts_with("image/"))
+                    .map(|file| (format!("/assets/{}", file.id), file.name))
+                    .collect();
+                self.gallery(items, &source);
+            }
             return;
         }
         if self.navigate(&action) {
@@ -1343,7 +1381,10 @@ impl ChatScene {
             }
             let hovered =
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
-            if matches!(button, Button::Run(Op::Download(..) | Op::SaveFile(_))) {
+            if matches!(
+                button,
+                Button::Preview(_) | Button::Run(Op::Download(..) | Op::SaveFile(_))
+            ) {
                 if hovered {
                     s.border(r, 4, 1, MINT)
                 }

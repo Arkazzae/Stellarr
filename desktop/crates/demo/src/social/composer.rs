@@ -216,16 +216,22 @@ impl Composer {
                     .take(cols * rows)
                     .enumerate()
                 {
-                    list.push((
-                        Button::Item(i),
-                        Rect::new(
-                            a.x + (n % cols) as i32 * cell as i32,
-                            if emoji { 132 } else { 99 } + (n / cols) as i32 * 38,
-                            cell - 2,
-                            34,
-                        ),
-                        "",
-                    ))
+                    let x = a.x + (n % cols) as i32 * cell as i32;
+                    let y = if emoji { 132 } else { 99 } + (n / cols) as i32 * 38;
+                    let mut w = cell - 2;
+                    if emoji
+                        && i >= EMOJI.len()
+                        && cell >= 84
+                        && let Some(code) = self.emoji.get(i - EMOJI.len())
+                    {
+                        w -= 32;
+                        list.push((
+                            Button::Preview(code.clone()),
+                            Rect::new(x + w as i32 + 2, y, 30, 34),
+                            "⌕",
+                        ))
+                    }
+                    list.push((Button::Item(i), Rect::new(x, y, w, 34), ""))
                 }
             }
             Mode::Closed => {}
@@ -234,6 +240,15 @@ impl Composer {
     }
 }
 impl ChatScene {
+    pub(crate) fn emoji_gallery(&mut self, source: String) {
+        let items = self
+            .emoji
+            .server
+            .iter()
+            .map(|name| (name.clone(), name.clone()))
+            .collect();
+        self.gallery(items, &source);
+    }
     pub(super) fn composer_event(
         &mut self,
         e: Event,
@@ -311,6 +326,15 @@ impl ChatScene {
         p.home.focus = None;
         let plan = |plan| Op::Plan(id, peer, plan);
         let op = match b {
+            Button::Preview(code) => {
+                let items = tool
+                    .emoji
+                    .iter()
+                    .map(|name| (name.clone(), name.clone()))
+                    .collect();
+                self.gallery(items, &code);
+                return;
+            }
             Button::Category(g) => {
                 tool.group = g;
                 tool.text = Draft::default();
@@ -509,6 +533,10 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
                 }
             }
         } else {
+            if matches!(b, Button::Preview(_)) {
+                stellarr_ui::icons::draw(s, "image", r.x + 6, r.y + 8, 18, LILAC);
+                continue;
+            }
             draw(
                 s,
                 r.x + (r.width as i32 - width(t, 13) as i32) / 2,
@@ -540,9 +568,14 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea, top: i32) {
 pub(crate) struct EmojiPicker {
     panel: Box<Panel>,
     server: Vec<String>,
+    preview: Option<String>,
 }
 impl EmojiPicker {
+    pub fn take_preview(&mut self) -> Option<String> {
+        self.preview.take()
+    }
     pub fn open(&mut self) {
+        self.preview = None;
         *self.panel = Default::default();
         self.panel.extra.emoji(self.server.clone());
     }
@@ -646,6 +679,7 @@ impl EmojiPicker {
         p.hover = None;
         p.home.focus = None;
         match b {
+            Button::Preview(code) => self.preview = Some(code),
             Button::Back => *tool = Composer::default(),
             Button::Category(g) => {
                 tool.group = g;

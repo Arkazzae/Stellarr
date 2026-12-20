@@ -240,6 +240,13 @@ impl ChatScene {
             out.push((Button::HideProfile, Rect::new(right - 47, 10, 34, 34), "x"))
         }
         if let Some(u) = p.selected() {
+            if let Some(url) = &u.avatar_url {
+                out.push((
+                    Button::Avatar(url.clone(), u.display_name.clone()),
+                    Rect::new(if self.floating() { 20 } else { right - 240 }, 38, 78, 78),
+                    "",
+                ))
+            }
             let x = if self.floating() { 18 } else { right - 244 };
             let y = (self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 56).min(388);
             if p.list.friends.iter().any(|f| f.user.id == u.id) {
@@ -373,6 +380,12 @@ impl ChatScene {
         let p = &self.social;
         if p.security.is_some() {
             return false;
+        }
+        if matches!(b, Button::Avatar(..)) {
+            if p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b) {
+                s.border(r, 39, 2, LILAC)
+            }
+            return true;
         }
         let nav = self.rail_only()
             || self.floating()

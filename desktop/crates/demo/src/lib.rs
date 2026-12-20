@@ -287,6 +287,9 @@ impl ChatScene {
                 self.editor_mut().insert(&value);
                 self.relayout();
             }
+            if let Some(source) = self.emoji.take_preview() {
+                self.emoji_gallery(source);
+            }
             return true;
         }
         if self.tools_event(&event) {

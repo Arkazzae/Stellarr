@@ -13,7 +13,7 @@ enum Tool {
     Play,
 }
 #[derive(Default)]
-pub(super) struct Gallery {
+pub(crate) struct Gallery {
     items: Vec<(String, String)>,
     index: usize,
     picture: Option<(Picture, [u8; 32])>,

@@ -351,6 +351,38 @@ async fn exercise(encrypted: bool) {
         };
         let file = picture.plain_files().next().unwrap();
         assert_eq!(file.name, "dm.png");
+        use stellarr_client::images::{Photo, PhotoResult};
+        for source in [
+            format!("/assets/{}", file.id),
+            "https://invalid.invalid/unknown".into(),
+            "/assets/../../api/me".into(),
+        ] {
+            assert!(client.command(Command::Photo(Photo {
+                source: source.clone(),
+                save: None
+            })));
+            let photo = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    wake.notified().await;
+                    while let Some(event) = client.try_recv() {
+                        if let Event::Photo(path, result) = event {
+                            assert_eq!(path, source);
+                            return result;
+                        }
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            if source == format!("/assets/{}", file.id) {
+                let PhotoResult::Loaded(image, _) = photo else {
+                    panic!("DM gallery failed")
+                };
+                assert_eq!(image.frames[0].rgba.len(), 8 * 8 * 4);
+            } else {
+                assert!(matches!(photo, PhotoResult::Failed));
+            }
+        }
         let preview = stellarr_client::social::Message::preview(&file).unwrap();
         assert!(
             owner
