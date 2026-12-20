@@ -80,6 +80,8 @@ impl From<Message<'_>> for Row {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Browse,
+    Social(stellarr_client::social::Op),
     Chat(usize, stellarr_client::chat_ops::Op),
     Select(usize),
     Older(usize),

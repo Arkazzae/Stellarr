@@ -228,7 +228,35 @@ impl Session {
         };
         match action {
             Action::Copy(_) => unreachable!(),
+            Action::Social(op) => {
+                if !client.command(Command::Social(op)) {
+                    chat.social_result(stellarr_client::social::View::Error(BUSY));
+                }
+            }
+            Action::Browse => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Wybierz załącznik")
+                    .pick_file()
+                {
+                    chat.event(Event::Drop(path), now);
+                }
+            }
             Action::Chat(i, op) => {
+                if matches!(
+                    op,
+                    stellarr_client::chat_ops::Op::Moderate(
+                        stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)
+                    )
+                ) && (chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending))
+                {
+                    chat.chat_result(
+                        i,
+                        stellarr_client::chat_ops::ResultView::Error(
+                            "Przed usunięciem kanału zakończ wysyłanie i zapisz szkice.",
+                        ),
+                    );
+                    return true;
+                }
                 if !client.command(Command::Chat(self.ids[i].clone(), op)) {
                     chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(BUSY))
                 }
@@ -239,6 +267,7 @@ impl Session {
                 } else if chat.has_drafts() {
                     chat.notice("Przed zmianą serwera wyślij lub usuń szkice wiadomości.");
                 } else if client.command(Command::Server(self.servers[i].clone())) {
+                    chat.leave_voice();
                     self.switching = true;
                     chat.status("Łączenie…");
                 } else {
@@ -272,6 +301,7 @@ impl Session {
             }
             Action::Logout => {
                 if client.command(Command::Logout) {
+                    chat.leave_voice();
                     self.signing_out = true;
                     self.chat = None;
                     self.attempts.clear();
@@ -386,7 +416,13 @@ impl Session {
                 }
             }
             _ if self.signing_out => {}
+            Update::Voice(update) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.voice_update(update)
+                }
+            }
             Update::Bootstrap {
+                voice,
                 server,
                 me,
                 channels,
@@ -418,11 +454,25 @@ impl Session {
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
                 chat.me_id(self.me.clone());
+                chat.voice = Some(voice);
                 chat.servers(names, current);
                 chat.channels(details);
                 chat.unread(self.unread.clone());
                 self.chat = Some(chat);
                 self.roster();
+            }
+            Update::Direct(message) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.incoming(message)
+                }
+            }
+            Update::Social(result) => {
+                if let Some(chat) = &mut self.chat
+                    && let Some(id) = chat.social_result(result)
+                    && let Some(client) = &self.client
+                {
+                    client.command(Command::MarkDirect(id));
+                }
             }
             Update::Chat(channel, result) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)

@@ -1,0 +1,118 @@
+use super::*;
+use stellarr_client::social::{Op, View};
+
+async fn call(client: &Client, notify: &Notify, op: Op) -> View {
+    assert!(client.command(Command::Social(op)));
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            notify.notified().await;
+            while let Some(event) = client.try_recv() {
+                match event {
+                    Event::Social(view) => return view,
+                    Event::Ended(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .expect("social operation timed out")
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn friends_and_messages() {
+    let (server, code) = server();
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let registration=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = registration
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let owner = http(origin, Some(cookie));
+    let invite = owner
+        .post(format!("{origin}/api/admin/invites"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let code = invite["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let guest=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"guestuser","displayName":"Guest","email":"guest@example.test","password":password,"inviteCode":code}))
+        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start(
+        Credentials {
+            origin: origin.clone(),
+            username: "guestuser".into(),
+            password,
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let submit = |op| call(&client, &wake, op);
+    let View::List(list) = submit(Op::Invite("owner".into())).await else {
+        panic!("invite")
+    };
+    let request = &list.requests[0];
+    owner
+        .post(format!(
+            "{origin}/api/social/requests/{}/accept",
+            request.id
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let View::Conversation(list, id, _) = submit(Op::Open(request.user.id.clone())).await else {
+        panic!("open")
+    };
+    assert_eq!(list.friends.len(), 1);
+    let send = |peer: String| Op::Send {
+        conversation: id.clone(),
+        peer,
+        text: "private text".into(),
+        key: new_message_id(),
+    };
+    assert!(matches!(
+        submit(send("wrong-peer".into())).await,
+        View::Error(_)
+    ));
+    assert!(matches!(
+        submit(send(request.user.id.clone())).await,
+        View::Sent(_)
+    ));
+    let View::Conversation(_, _, history) = submit(Op::Read(id.clone(), None)).await else {
+        panic!("read")
+    };
+    assert_eq!(history.messages.len(), 1);
+    assert_eq!(history.messages[0].content, "private text");
+    assert_eq!(history.messages[0].author.id, guest["id"]);
+    assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
+    let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {
+        panic!("block")
+    };
+    assert_eq!(list.blocked.len(), 1);
+    let View::List(list) = submit(Op::Unblock(request.user.id.clone())).await else {
+        panic!("unblock")
+    };
+    assert!(list.blocked.is_empty());
+}

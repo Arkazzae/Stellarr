@@ -59,7 +59,15 @@ fn avatar(
         );
     }
 }
-fn label(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, size: u32, color: Color) {
+pub(super) fn label(
+    s: &mut Surface,
+    x: i32,
+    y: i32,
+    end: i32,
+    value: &str,
+    size: u32,
+    color: Color,
+) {
     s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, size + 8), |s| {
         draw(s, x, y, value, size, color)
     });
@@ -336,7 +344,48 @@ impl ChatScene {
                         draw(s, end - 28 - width(&n, 12) as i32 / 2, r.y + 8, &n, 12, INK)
                     }
                 }),
+                Voice(i) => s.with_clip(rail, |s| {
+                    let Some(v) = &self.voice else { return };
+                    let room = &v.rooms[i];
+                    let on = v.current == Some(i);
+                    let color = if on { MINT } else { BODY };
+                    if on || self.focus.hovered == Some(c) {
+                        s.rounded(
+                            Rect::new(r.x, r.y, r.width, 32),
+                            6,
+                            if on { ROOM } else { OVER },
+                        );
+                    }
+                    icon(s, "speaker", r.x + 8, r.y + 8, 16, color);
+                    label(s, r.x + 32, r.y + 7, end - 16, &room.name, 14, color);
+                    if let Some(members) = v.members.get(&room.id) {
+                        for (n, m) in members.iter().enumerate() {
+                            let y = r.y + 34 + 24 * n as i32;
+                            if y + 20 < rail.y || y > rail.y + rail.height as i32 {
+                                continue;
+                            }
+                            avatar(self, s, r.x + 30, y, 20, &m.user_id, None);
+                            label(s, r.x + 56, y + 1, end - 36, &m.display_name, 13, BODY);
+                            if m.muted {
+                                icon(s, "micSlash", end - 30, y + 2, 16, DIM);
+                            }
+                        }
+                    }
+                }),
                 Admin => self.button(s, c, r, "gear"),
+                Social => {
+                    draw(
+                        s,
+                        r.x + 13,
+                        49,
+                        "DM",
+                        12,
+                        if self.social.unread { MINT } else { LILAC },
+                    );
+                    if self.focus.hovered == Some(c) {
+                        s.border(r, 12, 1, BRAND);
+                    }
+                }
                 Logout => self.button(s, c, r, "signout"),
                 _ => continue,
             }
@@ -414,6 +463,10 @@ impl ChatScene {
         });
     }
     pub fn draw(&self, s: &mut Surface) {
+        if self.social.open {
+            self.draw_social(s);
+            return;
+        }
         let g = &self.geometry;
         let v = g.viewport;
         let end = g.end();
@@ -453,6 +506,25 @@ impl ChatScene {
             if self.shell.found.is_none() && !self.shell.query.body.is_empty() {
                 icon(s, "warning", end - 125, 62, 18, RED)
             }
+        }
+        if let Some(vs) = &self.voice
+            && let Some(i) = vs.current
+        {
+            let y = v.y - 42;
+            s.fill(Rect::new(v.x, y, v.width, 42), PANEL);
+            let status = if !vs.connected {
+                "Łączenie…"
+            } else if vs.deaf {
+                "Dźwięk wyłączony"
+            } else if vs.muted {
+                "Mikrofon wyłączony"
+            } else {
+                "Mikrofon włączony"
+            };
+            let color = if vs.muted { BODY } else { MINT };
+            icon(s, "signal", v.x + 16, y + 12, 18, color);
+            label(s, v.x + 42, y + 3, end - 128, &vs.rooms[i].name, 13, color);
+            label(s, v.x + 42, y + 21, end - 128, status, 12, color);
         }
         self.draw_messages(s);
         if let Some(mode) = &self.room().mode {
@@ -529,6 +601,30 @@ impl ChatScene {
                 ),
                 Attach => self.button(s, c, r, "plus"),
                 Menu => self.button(s, c, r, "list"),
+                Mute => self.button(
+                    s,
+                    c,
+                    r,
+                    if self.voice.as_ref().is_some_and(|v| v.muted) {
+                        "micSlash"
+                    } else {
+                        "mic"
+                    },
+                ),
+                Deafen => self.button(
+                    s,
+                    c,
+                    r,
+                    if self.voice.as_ref().is_some_and(|v| v.deaf) {
+                        "headphonesSlash"
+                    } else {
+                        "headphones"
+                    },
+                ),
+                Hangup => {
+                    s.rounded(r, 10, rgb(142, 47, 51));
+                    self.button(s, c, r, "phoneX");
+                }
                 History => self.button(s, c, r, "history"),
                 Search => self.button(s, c, r, "search"),
                 Older => {

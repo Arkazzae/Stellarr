@@ -159,6 +159,7 @@ impl Reader {
                             details,
                             servers,
                             server,
+                            ..
                         } => {
                             assert!(
                                 members
@@ -848,6 +849,9 @@ async fn password_challenges() {
     }
 }
 
+#[path = "support/social.rs"]
+mod social;
+
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "uses a disposable loopback API"]
 async fn native_settings() {
@@ -930,10 +934,11 @@ async fn native_settings() {
             },
         )
         .await;
+    let role = role.into_inner().unwrap();
     reader
         .operation(
             Op::Admin(Request::Role(
-                role.into_inner(),
+                Some(role.clone()),
                 "Editors".into(),
                 "#ff00aa".into(),
                 vec!["viewChannel".into()],
@@ -942,7 +947,76 @@ async fn native_settings() {
         )
         .await;
     reader.operation(Op::Admin(Request::Roles),|r|matches!(r,ResultView::Admin(Panel::Roles(roles)) if roles.iter().any(|role|role.name=="Editors"))).await;
+    use stellarr_client::chat_ops::moderation::{Task, View};
+    let invite = std::cell::RefCell::new(None);
+    reader
+        .operation(Op::Moderate(Task::CreateInvite), |v| match v {
+            ResultView::Moderated(View::Created(entry)) => {
+                invite.replace(Some(entry.clone()));
+                true
+            }
+            _ => false,
+        })
+        .await;
+    let invite = invite.into_inner().unwrap();
+    reader.operation(Op::Moderate(Task::Invites),|v|matches!(v,ResultView::Moderated(View::Invites(entries)) if entries.iter().any(|e|e.id==invite.id))).await;
+    for name in ["reviewer", "guest"] {
+        http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
+            .json(&json!({"username":name,"displayName":name,"password":format!("Qa7!{}",new_message_id()),"email":format!("{name}@example.test"),"inviteCode":invite.url.rsplit('/').next().unwrap()}))
+            .send().await.unwrap().error_for_status().unwrap();
+    }
+    let members = std::cell::RefCell::new(Vec::new());
+    reader
+        .operation(Op::Moderate(Task::Members), |v| match v {
+            ResultView::Moderated(View::Members(entries, _, _)) => {
+                members.replace(entries.clone());
+                true
+            }
+            _ => false,
+        })
+        .await;
+    let members = members.into_inner();
+    let user = |name: &str| {
+        members
+            .iter()
+            .find(|m| m.user.display_name == name)
+            .unwrap()
+            .user
+            .id
+            .clone()
+    };
+    let done = |v: &ResultView| matches!(v, ResultView::Moderated(View::Done));
+    reader
+        .operation(
+            Op::Moderate(Task::Assign(user("reviewer"), role.clone())),
+            done,
+        )
+        .await;
+    reader.operation(Op::Moderate(Task::Members),|v|matches!(v,ResultView::Moderated(View::Members(entries,_,_)) if entries.iter().any(|m|m.role_id==role))).await;
+    reader
+        .operation(Op::Moderate(Task::Kick(user("reviewer"))), done)
+        .await;
+    reader
+        .operation(Op::Moderate(Task::Ban(user("guest"), "Test".into())), done)
+        .await;
+    reader.operation(Op::Moderate(Task::Bans),|v|matches!(v,ResultView::Moderated(View::Bans(bans)) if bans.iter().any(|b|b.user_id==user("guest")))).await;
+    reader
+        .operation(Op::Moderate(Task::Unban(user("guest"))), done)
+        .await;
+    reader
+        .operation(Op::Moderate(Task::Revoke(invite.id)), done)
+        .await;
+    reader
+        .operation(Op::Moderate(Task::DeleteRole(role)), done)
+        .await;
     assert!(reader.client.command(Command::Select(channel.clone())));
-    reader.channel = channel;
+    reader.channel = channel.clone();
     reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    reader
+        .operation(Op::Moderate(Task::DeleteChannel(channel.clone())), |v| {
+            matches!(v, ResultView::Moderated(View::ChannelDeleted))
+        })
+        .await;
+    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    assert_ne!(reader.channel, channel);
 }

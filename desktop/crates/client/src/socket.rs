@@ -73,39 +73,7 @@ async fn connect(
     tx: &mpsc::Sender<Update>,
     backoff: &mut u64,
 ) -> ResultWire<()> {
-    let mut url = reqwest::Url::parse(&format!("{}/hubs/app", api.origin)).map_err(|_| INVALID)?;
-    url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
-        .map_err(|_| INVALID)?;
-    url.query_pairs_mut().append_pair("serverId", &api.server);
-    let mut request = url.as_str().into_client_request().map_err(|_| INVALID)?;
-    let headers = request.headers_mut();
-    headers.insert(PROTOCOL_HEADER, PROTOCOL.parse().unwrap());
-    headers.insert("origin", api.origin.parse().map_err(|_| INVALID)?);
-    headers.insert("cookie", api.cookie.clone());
-    headers.insert("x-stellarr-client", KIND.parse().unwrap());
-    headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
-    let config = WebSocketConfig::default()
-        .max_frame_size(Some(MAX_FRAME))
-        .max_message_size(Some(MAX_FRAME));
-    let (mut socket, response) = timeout(
-        READY,
-        connect_async_with_config(request, Some(config), true),
-    )
-    .await
-    .map_err(|_| NETWORK)?
-    .map_err(|error| match error {
-        Error::Http(r) if r.status() == 401 => SESSION,
-        Error::Http(r) if r.status() == 403 => ACCESS,
-        _ => NETWORK,
-    })?;
-    if response
-        .headers()
-        .get(PROTOCOL_HEADER)
-        .and_then(|h| h.to_str().ok())
-        != Some(PROTOCOL)
-    {
-        return Err(INVALID);
-    }
+    let mut socket = open(api).await?;
     let mut id = 0;
     let mut pending = None;
     let mut deadline = Instant::now() + READY;
@@ -163,4 +131,43 @@ async fn connect(
             deadline = Instant::now() + SILENCE
         }
     }
+}
+
+pub(super) type Hub =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub(super) async fn open(api: &Api) -> ResultWire<Hub> {
+    let mut url = reqwest::Url::parse(&format!("{}/hubs/app", api.origin)).map_err(|_| INVALID)?;
+    url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
+        .map_err(|_| INVALID)?;
+    url.query_pairs_mut().append_pair("serverId", &api.server);
+    let mut request = url.as_str().into_client_request().map_err(|_| INVALID)?;
+    let headers = request.headers_mut();
+    headers.insert(PROTOCOL_HEADER, PROTOCOL.parse().unwrap());
+    headers.insert("origin", api.origin.parse().map_err(|_| INVALID)?);
+    headers.insert("cookie", api.cookie.clone());
+    headers.insert("x-stellarr-client", KIND.parse().unwrap());
+    headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_FRAME))
+        .max_message_size(Some(MAX_FRAME));
+    let (socket, response) = timeout(
+        READY,
+        connect_async_with_config(request, Some(config), true),
+    )
+    .await
+    .map_err(|_| NETWORK)?
+    .map_err(|error| match error {
+        Error::Http(r) if r.status() == 401 => SESSION,
+        Error::Http(r) if r.status() == 403 => ACCESS,
+        _ => NETWORK,
+    })?;
+    if response
+        .headers()
+        .get(PROTOCOL_HEADER)
+        .and_then(|h| h.to_str().ok())
+        != Some(PROTOCOL)
+    {
+        return Err(INVALID);
+    }
+    Ok(socket)
 }

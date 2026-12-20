@@ -13,6 +13,8 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct Bootstrap {
+    #[serde(default)]
+    pub voice: std::collections::HashMap<String, Vec<crate::voice::Member>>,
     pub user: Author,
     pub server: Channel,
     pub channels: Vec<Room>,

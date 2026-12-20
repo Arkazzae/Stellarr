@@ -2,9 +2,12 @@
 //! UI calls never block on a queue, network request or disk operation.
 mod auth;
 pub mod chat_ops;
+mod e2ee;
 mod http;
 mod images;
+pub mod social;
 mod socket;
+pub mod voice;
 mod worker;
 
 use serde::Deserialize;
@@ -53,6 +56,8 @@ pub enum Compose {
 }
 
 pub enum Command {
+    Social(social::Op),
+    MarkDirect(String),
     Verify(usize, String),
     SendEmail(usize),
     Chat(String, chat_ops::Op),
@@ -78,12 +83,16 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Social(social::View),
+    Direct(social::Message),
     Image(String, u32, u32, Vec<u8>),
     Browser(String),
     Challenge(Vec<(String, bool)>),
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
+    Voice(voice::Update),
     Bootstrap {
+        voice: voice::Controller,
         server: Channel,
         me: String,
         channels: Vec<Channel>,

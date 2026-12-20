@@ -127,6 +127,13 @@ pub struct Field {
     pub required: bool,
 }
 
+impl Menu {
+    pub(super) fn matches(&self, scope: &Scope) -> bool {
+        self.server.id == scope.server_id
+            && self.user.id == scope.user_id
+            && self.channels.iter().all(|c| valid_id(&c.id))
+    }
+}
 impl BotCommand {
     pub fn invoke(&self, values: &[String], nonce: String) -> ResultWire<Request> {
         if self.options.len() != values.len() {

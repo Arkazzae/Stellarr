@@ -30,6 +30,7 @@ mod fixture;
 mod images;
 mod inline;
 mod shell;
+mod social;
 use shell::*;
 mod live;
 mod view;
@@ -103,6 +104,8 @@ struct Room {
 }
 
 pub struct ChatScene {
+    pub voice: Option<stellarr_client::voice::Controller>,
+    social: social::Panel,
     tools: chat_ops::Tools,
     images: images::Images,
     rooms: Vec<Room>,
@@ -137,6 +140,8 @@ impl ChatScene {
             .collect();
         Self {
             live: None,
+            voice: None,
+            social: Default::default(),
             tools: Default::default(),
             images: Default::default(),
             rooms,
@@ -169,6 +174,10 @@ impl ChatScene {
             self.shell.search,
             self.room().mode.is_some(),
         );
+        if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+            next.viewport.y += 42;
+            next.viewport.height = next.viewport.height.saturating_sub(42);
+        }
         self.grow_field(&mut next);
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
@@ -193,6 +202,9 @@ impl ChatScene {
     }
 
     pub fn cursor(&self) -> Cursor {
+        if self.social.open {
+            return self.social.cursor();
+        }
         match self.focus.hovered {
             Some(Control::Input | Control::Query) => Cursor::Text,
             Some(Control::RowAt(_)) => Cursor::Default,
@@ -204,6 +216,10 @@ impl ChatScene {
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
+        if self.social.open {
+            self.social_event(event);
+            return true;
+        }
         if self.tools_event(&event) {
             return true;
         }

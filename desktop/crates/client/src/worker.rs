@@ -49,6 +49,14 @@ pub async fn run(
             data.servers.push(data.server.clone())
         }
         let servers = data.servers.iter().map(|s| s.id.clone()).collect();
+        let (voice, voice_rx) = crate::voice::controller(
+            data.channels
+                .iter()
+                .filter(|room| room.kind == "voice")
+                .map(|room| room.channel.clone())
+                .collect(),
+            data.voice,
+        );
         let channels: Vec<_> = data
             .channels
             .into_iter()
@@ -78,6 +86,7 @@ pub async fn run(
             }
         }
         out.emit(Event::Bootstrap {
+            voice,
             me_id: scope.user_id.clone(),
             members: data.members,
             details,
@@ -91,6 +100,7 @@ pub async fn run(
             out.emit(Event::Error(DISK_ERROR)).await;
         }
         let mut chat = Chat {
+            vault: Default::default(),
             images,
             api: Arc::new(api),
             cache: load(dir.as_deref(), scope),
@@ -107,8 +117,10 @@ pub async fn run(
         if chat.cache.sync_cursor().is_some() {
             chat.publish().await;
         }
+        let voice_api = chat.api.clone();
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
+            _=crate::voice::serve(voice_api,voice_rx,out)=>unreachable!(),
             result=chat.listen(&mut rx)=>result,
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
@@ -141,6 +153,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 }
 
 struct Chat<'a> {
+    vault: crate::e2ee::Vault,
     images: crate::images::Sender,
     api: Arc<Api>,
     cache: Cache,
@@ -437,6 +450,24 @@ impl Chat<'_> {
             return Ok(());
         }
         match name {
+            "DirectMessageCreated" => {
+                if let Ok(mut message) = serde_json::from_value::<crate::social::Message>(data) {
+                    if message.encrypted.is_some() {
+                        self.vault.protect(&message.channel_id)
+                    }
+                    self.vault.present(&mut message);
+                    self.out.emit(Event::Direct(message)).await;
+                }
+                return Ok(());
+            }
+            "VoiceParticipantChanged" => {
+                if let Ok(state) = serde_json::from_value(data) {
+                    self.out
+                        .emit(Event::Voice(crate::voice::Update::Roster(state)))
+                        .await;
+                }
+                return Ok(());
+            }
             "PresenceChanged" => {
                 if let (Some(id), Some(status)) =
                     (data["userId"].as_str(), data["presence"].as_str())
@@ -574,6 +605,35 @@ impl Chat<'_> {
                         _ => self.out.emit(Event::SwitchFailed).await,
                     }
                 }
+                Some(Command::MarkDirect(id)) => {
+                    if let Err(SESSION) = crate::social::run(
+                        &self.api,
+                        crate::social::Op::Mark(id),
+                        &mut self.vault,
+                        &self.cache.scope().user_id,
+                    )
+                    .await
+                    {
+                        return Err(SESSION);
+                    }
+                }
+                Some(Command::Social(op)) => {
+                    use crate::social::{self, View};
+                    let view = match social::run(
+                        &self.api,
+                        op,
+                        &mut self.vault,
+                        &self.cache.scope().user_id,
+                    )
+                    .await
+                    {
+                        Ok(view) => view,
+                        Err(SESSION) => return Err(SESSION),
+                        Err(ACCESS) => View::Error("Brak dostępu do tej rozmowy."),
+                        Err(error) => View::Error(error),
+                    };
+                    self.out.emit(Event::Social(view)).await;
+                }
                 Some(Command::Chat(id, op)) => {
                     use crate::chat_ops::{self, ResultView};
                     let result = if self.authorized && id == self.channel() {
@@ -595,6 +655,18 @@ impl Chat<'_> {
                         && !self.ids.contains(&room.id)
                     {
                         self.ids.push(room.id.clone());
+                    }
+                    if matches!(
+                        view,
+                        ResultView::Moderated(chat_ops::moderation::View::ChannelDeleted)
+                    ) {
+                        let mut api = (*self.api).clone();
+                        let updated = api.bootstrap().await?;
+                        if updated.user.id != self.cache.scope().user_id {
+                            return Err(ACCESS);
+                        }
+                        self.out.emit(Event::Chat(id, view)).await;
+                        return Ok(Some(updated));
                     }
                     self.out.emit(Event::Chat(id, view)).await;
                 }

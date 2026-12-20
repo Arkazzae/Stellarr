@@ -7,10 +7,15 @@ pub(super) enum Control {
     Group(usize),
     Server(usize),
     Older,
+    Social,
     Logout,
     Menu,
     Attach,
     Admin,
+    Voice(usize),
+    Mute,
+    Deafen,
+    Hangup,
     Format,
     Style(Key),
     More(usize),
@@ -336,6 +341,17 @@ impl ChatScene {
                 y += 32;
             }
         }
+        if let Some(voice) = &self.voice {
+            y += 16;
+            for (i, c) in voice.rooms.iter().enumerate() {
+                let height = 32 + 24 * voice.members.get(&c.id).map_or(0, Vec::len) as u32;
+                visit(
+                    Voice(i),
+                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
+                );
+                y += height as i32;
+            }
+        }
         y + 12
     }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
@@ -365,6 +381,18 @@ impl ChatScene {
             ));
             if g.w < 1024 {
                 list.push((Roster, Rect::new(end - 72, 10, 60, 32)));
+            }
+            if let Some(voice) = &self.voice
+                && voice.current.is_some()
+            {
+                let y = v.y - 38;
+                list.push((Hangup, Rect::new(end - 48, y, 34, 34)));
+                if voice.connected {
+                    list.push((Deafen, Rect::new(end - 86, y, 34, 34)));
+                    if !voice.deaf {
+                        list.push((Mute, Rect::new(end - 124, y, 34, 34)));
+                    }
+                }
             }
             if self.shell.search {
                 list.push((Query, g.query));
@@ -401,6 +429,10 @@ impl ChatScene {
                 list.push((
                     Admin,
                     Rect::new(g.rail.x + g.rail.width as i32 - 46, 10, 32, 32),
+                ));
+                list.push((
+                    Social,
+                    Rect::new((g.servers.width as i32 - 50) / 2, 8, 50, 54),
                 ));
                 list.push((
                     Logout,
@@ -454,7 +486,7 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                Channel(_) | Group(_) => g.rail.contains(x, y),
+                Channel(_) | Group(_) | Voice(_) => g.rail.contains(x, y),
                 Server(_) => g.servers.contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
                 Close if self.overlay() => x < g.roster.x,
@@ -569,6 +601,34 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
+            Social => {
+                if let Some(voice) = &mut self.voice
+                    && !voice.muted
+                {
+                    voice.mute();
+                }
+                self.open_social()
+            }
+            Voice(i) => {
+                if let Some(voice) = &mut self.voice
+                    && voice.current != Some(i)
+                {
+                    voice.select(Some(i));
+                    self.notice("");
+                }
+                self.shell.drawer = false;
+                self.focus.focused = Some(Input);
+            }
+            Mute | Deafen | Hangup => {
+                if let Some(voice) = &mut self.voice {
+                    match c {
+                        Mute => voice.mute(),
+                        Deafen => voice.deafen(),
+                        _ => voice.select(None),
+                    }
+                }
+                self.focus.focused = Some(Input);
+            }
             Menu => self.shell.drawer = true,
             Roster => {
                 self.shell.roster = Some(!self.expanded(self.geometry.w));
@@ -753,5 +813,22 @@ impl ChatScene {
             _ => {}
         }
         self.relayout();
+    }
+}
+
+impl ChatScene {
+    pub fn leave_voice(&mut self) {
+        if let Some(v) = &mut self.voice {
+            v.select(None);
+        }
+        self.relayout();
+    }
+    pub fn voice_update(&mut self, update: stellarr_client::voice::Update) {
+        if let Some(v) = &mut self.voice {
+            if let Some(msg) = v.update(update) {
+                self.notice(msg);
+            }
+            self.relayout();
+        }
     }
 }

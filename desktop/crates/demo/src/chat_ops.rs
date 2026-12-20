@@ -2,7 +2,9 @@
 use super::*;
 mod admin;
 mod form;
+mod moderation;
 use std::{path::PathBuf, sync::Arc};
+use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
     Message as Wire,
     chat_ops::{Op, ResultView},
@@ -57,6 +59,10 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Member(Box<moderation::Target>),
+    Confirm(String, Task),
+    Apply(Task),
+    Browse,
     Edit(Box<admin::Edit>),
     Submit(Box<admin::Edit>),
     Permission(&'static str, &'static str),
@@ -237,6 +243,7 @@ impl ChatScene {
             "",
             vec![
                 ("Utwórz ankietę".into(), Pick::Poll),
+                ("Wybierz plik z komputera".into(), Pick::Browse),
                 run(
                     "/  Polecenia botów",
                     Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
@@ -265,6 +272,7 @@ impl ChatScene {
         }
         self.tools.busy = false;
         match result {
+            ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Admin(panel) => self.admin_result(panel),
             ResultView::Error(e) => self.tools.error = e.into(),
             ResultView::Done => {
@@ -407,6 +415,21 @@ impl ChatScene {
                     return;
                 }
             },
+            Pick::Member(t) => {
+                self.tools.member(*t);
+                return;
+            }
+            Pick::Confirm(title, task) => {
+                self.tools.confirmation(title, task);
+                return;
+            }
+            Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
+            Pick::Apply(task) => Op::Moderate(task),
+            Pick::Browse => {
+                self.tools = Tools::default();
+                self.action = Some(Action::Browse);
+                return;
+            }
             Pick::Field(_) => {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
                 return;
@@ -520,6 +543,7 @@ impl ChatScene {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
                 if t.form.fields.is_empty()
+                    && !t.choices.iter().any(|(_, p)| matches!(p, Pick::Apply(_)))
                     && let Some(i) = hit(self.pointer)
                 {
                     t.selected = i

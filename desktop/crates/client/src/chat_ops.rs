@@ -1,6 +1,7 @@
 //! Channel-scoped message operations. Search and thread results stay outside
 //! the sequential transcript so they can't create gaps in history pagination.
 pub mod admin;
+pub mod moderation;
 use crate::{
     INVALID, Message, NETWORK, ResultWire,
     http::{Api, checked, read, valid_id},
@@ -16,6 +17,7 @@ use stellarr_cache::{Attachment, Cache, Poll, Quote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    Moderate(moderation::Task),
     Admin(admin::Request),
     Index {
         query: String,
@@ -52,6 +54,7 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    Moderated(moderation::View),
     Admin(admin::Panel),
     Rows(Vec<Message>, Option<Op>),
     Thread(String, Vec<Message>),
@@ -130,6 +133,11 @@ pub(crate) async fn run(api: &Api, cache: &mut Cache, op: Op) -> ResultWire<Resu
         _ => None,
     };
     let body = match op {
+        Op::Moderate(task) => {
+            return moderation::execute(api, &scope, task)
+                .await
+                .map(ResultView::Moderated);
+        }
         Op::Admin(request) => {
             return admin::execute(api, &scope, request)
                 .await

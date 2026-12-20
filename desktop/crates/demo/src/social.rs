@@ -1,0 +1,589 @@
+use super::*;
+use stellarr_client::social::{Conversation, Message, Op, Page, State, View};
+use view::label;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub open: bool,
+    pub unread: bool,
+    list: State,
+    conversation: Option<(String, Page)>,
+    field: Draft,
+    unlocked: bool,
+    pending: bool,
+    retry: Option<String>,
+    notice: &'static str,
+    scroll: i32,
+    pressed: Option<Button>,
+    hover: Option<Button>,
+    confirm: Option<Op>,
+}
+#[derive(Clone, PartialEq, Eq)]
+enum Button {
+    Back,
+    Refresh,
+    Submit,
+    Input,
+    Run(Op),
+}
+struct Entry {
+    text: String,
+    actions: Vec<(&'static str, Op)>,
+}
+struct BoxArea {
+    x: i32,
+    width: u32,
+    end: i32,
+    bottom: i32,
+}
+
+impl Panel {
+    fn current(&self) -> Option<&Conversation> {
+        let id = &self.conversation.as_ref()?.0;
+        self.list.conversations.iter().find(|c| &c.id == id)
+    }
+    fn code(&self) -> bool {
+        !self.unlocked
+            && self
+                .current()
+                .and_then(|c| c.encryption.as_ref())
+                .is_some_and(|e| e.state == "on" && e.current_epoch_id.is_some())
+    }
+    fn editable(&self) -> bool {
+        if self.code() || self.unlocked {
+            return true;
+        }
+        self.conversation.is_none() || self.current().is_some_and(Conversation::plain)
+    }
+    pub fn cursor(&self) -> Cursor {
+        match self.hover {
+            Some(Button::Input) => Cursor::Text,
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        }
+    }
+    fn entries(&self) -> Vec<Entry> {
+        let mut rows = Vec::new();
+        for r in &self.list.requests {
+            let mut actions = vec![];
+            let incoming = r.direction == "incoming";
+            if incoming {
+                actions.push(("Przyjmij", Op::Accept(r.id.clone())))
+            }
+            actions.push((
+                if incoming { "Odrzuć" } else { "Cofnij" },
+                Op::Dismiss(r.id.clone()),
+            ));
+            rows.push(Entry {
+                text: format!("Zaproszenie · @{}", r.user.username),
+                actions,
+            })
+        }
+        for c in self.list.conversations.iter().rev() {
+            let status = if c.plain() { "DM" } else { "E2EE" };
+            let badge = if c.unread > 0 {
+                format!(" · {}", c.unread)
+            } else {
+                String::new()
+            };
+            rows.push(Entry {
+                text: format!("{status}{badge} · {}", c.peer.display_name),
+                actions: vec![("Otwórz", Op::Read(c.id.clone(), None))],
+            })
+        }
+        for f in &self.list.friends {
+            let id = &f.user.id;
+            rows.push(Entry {
+                text: format!("Znajomi · @{}", f.user.username),
+                actions: vec![
+                    ("Napisz", Op::Open(id.clone())),
+                    ("Usuń", Op::Remove(id.clone())),
+                    ("Blokuj", Op::Block(id.clone())),
+                ],
+            })
+        }
+        for user in &self.list.blocked {
+            rows.push(Entry {
+                text: format!("Blokada · @{}", user.username),
+                actions: vec![("Odblokuj", Op::Unblock(user.id.clone()))],
+            })
+        }
+        rows
+    }
+    fn append(&mut self, message: Message) {
+        if let Some((id, page)) = &mut self.conversation
+            && *id == message.channel_id
+        {
+            if !page.messages.iter().any(|m| m.id == message.id) {
+                page.messages.push(message)
+            }
+        } else {
+            self.unread = true;
+            if let Some(c) = self
+                .list
+                .conversations
+                .iter_mut()
+                .find(|c| c.id == message.channel_id)
+            {
+                c.unread = c.unread.saturating_add(1)
+            }
+        }
+    }
+    fn lines(&self, w: u32) -> Vec<(String, Color)> {
+        let mut rows = Vec::new();
+        if let Some((_, page)) = &self.conversation {
+            for message in &page.messages {
+                let time = message
+                    .created_at
+                    .get(0..16)
+                    .unwrap_or("")
+                    .replace('T', " ");
+                rows.push((
+                    format!("{}  ·  {}", message.author.display_name, time),
+                    LILAC,
+                ));
+                let body = if message.encrypted.is_some() && !message.decrypted {
+                    "Wiadomość zaszyfrowana"
+                } else if message.system.is_some() {
+                    "Zmiana zabezpieczeń rozmowy"
+                } else {
+                    &message.content
+                };
+                for paragraph in body.split('\n') {
+                    rows.extend(wrap(paragraph, 15, w).map(|s| (s.to_owned(), INK)));
+                }
+                if !message.attachments.is_empty() {
+                    rows.push((format!("Załączniki · {}", message.attachments.len()), BODY))
+                }
+                rows.push((String::new(), DIM));
+            }
+        }
+        rows
+    }
+}
+
+impl ChatScene {
+    pub(super) fn open_social(&mut self) {
+        self.shell.drawer = false;
+        self.focus = Focus::default();
+        self.social = Panel {
+            open: true,
+            pending: true,
+            ..Default::default()
+        };
+        self.action = Some(Action::Social(Op::Refresh));
+    }
+    pub fn incoming(&mut self, message: Message) {
+        if message.author.id != self.shell.me_id {
+            self.social.append(message);
+        }
+    }
+    pub fn social_result(&mut self, view: View) -> Option<String> {
+        let p = &mut self.social;
+        if !p.open {
+            return None;
+        }
+        p.pending = false;
+        p.notice = "";
+        match view {
+            View::Error(msg) => p.notice = msg,
+            View::Unlocked(id, page) => {
+                if p.current().is_some_and(|c| c.id == id) {
+                    p.unlocked = true;
+                    p.scroll = 0;
+                    let mark = page
+                        .messages
+                        .iter()
+                        .all(|m| m.encrypted.is_none() || m.decrypted);
+                    p.conversation = Some((id.clone(), page));
+                    if mark {
+                        return Some(id);
+                    }
+                }
+            }
+            View::List(list) => {
+                p.unlocked = false;
+                p.list = list;
+                p.conversation = None;
+                p.scroll = 0;
+                p.field = Draft::default();
+                p.retry = None;
+                p.unread = p.list.conversations.iter().any(|c| c.unread > 0);
+            }
+            View::Conversation(list, id, page) => {
+                p.unlocked = false;
+                {
+                    p.field = Draft::default();
+                    p.retry = None;
+                }
+                p.list = list;
+                p.scroll = 0;
+                let mark = p
+                    .list
+                    .conversations
+                    .iter()
+                    .any(|c| c.id == id && c.unread > 0 && c.plain());
+                p.conversation = Some((id.clone(), page));
+                if mark {
+                    return Some(id);
+                }
+            }
+            View::Older(id, mut older) => {
+                if let Some((current, page)) = &mut p.conversation
+                    && *current == id
+                {
+                    older.messages.append(&mut page.messages);
+                    *page = older;
+                }
+            }
+            View::Sent(message) => {
+                p.append(message);
+                p.field = Draft::default();
+                p.retry = None;
+                p.scroll = 0;
+            }
+            View::Marked(_) => {}
+        }
+        None
+    }
+    fn social_area(&self) -> BoxArea {
+        let w = self.geometry.w.saturating_sub(28).min(760);
+        let x = ((self.geometry.w - w) / 2) as i32;
+        BoxArea {
+            x,
+            width: w,
+            end: x + w as i32,
+            bottom: self.geometry.h as i32 - 73,
+        }
+    }
+    fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
+        let p = &self.social;
+        let BoxArea {
+            x,
+            width,
+            end,
+            bottom,
+        } = self.social_area();
+        let mut controls = vec![
+            (Button::Back, Rect::new(x, 14, 66, 34), "Wróć"),
+            (Button::Refresh, Rect::new(end - 76, 14, 76, 34), "Odśwież"),
+        ];
+        if p.editable() {
+            controls.push((
+                Button::Input,
+                Rect::new(x, bottom + 15, width.saturating_sub(92), 42),
+                "",
+            ));
+            controls.push((
+                Button::Submit,
+                Rect::new(end - 82, bottom + 15, 82, 42),
+                if p.code() {
+                    "Odblokuj"
+                } else if p.conversation.is_some() {
+                    "Wyślij"
+                } else {
+                    "Zaproś"
+                },
+            ));
+        }
+        if let Some((id, page)) = &p.conversation {
+            if let Some(cursor) = &page.next_cursor {
+                controls.push((
+                    Button::Run(Op::Read(id.clone(), Some(cursor.clone()))),
+                    Rect::new(end - 82, 56, 82, 28),
+                    "Starsze",
+                ))
+            }
+        } else {
+            for (i, row) in p.entries().into_iter().enumerate() {
+                let y = 95 + i as i32 * 76 - p.scroll;
+                if y < 95 || y + 70 > bottom - 22 {
+                    continue;
+                }
+                for (col, (text, op)) in row.actions.into_iter().enumerate() {
+                    controls.push((
+                        Button::Run(op),
+                        Rect::new(x + col as i32 * 94, y + 29, 88, 30),
+                        text,
+                    ))
+                }
+            }
+        }
+        controls
+    }
+    pub(super) fn social_event(&mut self, event: Event) {
+        let area = self.social_area();
+        let controls = self.social_buttons();
+        let p = &mut self.social;
+        let action = match event {
+            Event::Move(x, y) => {
+                p.hover = controls
+                    .iter()
+                    .find(|(_, r, _)| r.contains(x, y))
+                    .map(|(b, _, _)| b.clone());
+                return;
+            }
+            Event::Down => {
+                p.pressed = p.hover.clone();
+                return;
+            }
+            Event::Up => match p.pressed.take() {
+                Some(b) if p.hover.as_ref() == Some(&b) => b,
+                _ => return,
+            },
+            Event::Leave | Event::Blur => {
+                p.hover = None;
+                p.pressed = None;
+                return;
+            }
+            Event::Key(Key::Escape) => Button::Back,
+            Event::Key(Key::Enter) => Button::Submit,
+            Event::Scroll(delta) => {
+                let visible = (area.bottom - 117).max(1);
+                if p.conversation.is_some() {
+                    let lines = p.lines(area.width).len() as i32;
+                    p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
+                        .clamp(0, (22 * lines - visible).max(0))
+                } else {
+                    let n = p.entries().len() as i32;
+                    p.scroll = (p.scroll + delta.signum() as i32 * 76)
+                        .clamp(0, 76 * (n - (visible / 76).max(1)).max(0))
+                }
+                p.hover = None;
+                return;
+            }
+            Event::Text(text) if p.editable() && !p.pending => {
+                p.field.insert(&text.replace(['\n', '\r'], " "));
+                p.retry = None;
+                p.notice = "";
+                return;
+            }
+            Event::Key(key) if p.editable() && !p.pending => {
+                p.field.edit(key);
+                if matches!(key, Key::Delete | Key::Backspace) {
+                    p.retry = None;
+                }
+                return;
+            }
+            _ => return,
+        };
+        if p.pending {
+            return;
+        }
+        let op = match action {
+            Button::Back if p.confirm.is_some() => {
+                p.confirm = None;
+                p.notice = "";
+                return;
+            }
+            Button::Back if p.conversation.is_none() => {
+                self.social = Panel::default();
+                self.focus.focused = Some(Control::Input);
+                return;
+            }
+            Button::Back => Op::Refresh,
+            Button::Refresh => p
+                .current()
+                .map_or(Op::Refresh, |c| Op::Read(c.id.clone(), None)),
+            Button::Run(op) => {
+                if matches!(op, Op::Block(_) | Op::Remove(_)) && p.confirm.as_ref() != Some(&op) {
+                    p.confirm = Some(op);
+                    p.notice = "Kliknij ponownie, aby potwierdzić.";
+                    return;
+                }
+                op
+            }
+            Button::Submit if p.editable() => {
+                let text = if p.code() {
+                    std::mem::take(&mut p.field).body
+                } else {
+                    p.field.body.trim().to_owned()
+                };
+                if text.is_empty() {
+                    return;
+                }
+                if let Some(c) = p.current() {
+                    let conversation = c.id.clone();
+                    let peer = c.peer.id.clone();
+                    if p.code() {
+                        Op::Unlock(
+                            conversation,
+                            peer,
+                            stellarr_client::social::Secret::new(text),
+                        )
+                    } else {
+                        let key = p
+                            .retry
+                            .get_or_insert_with(stellarr_client::new_message_id)
+                            .clone();
+                        if p.unlocked {
+                            Op::Sealed {
+                                conversation,
+                                peer,
+                                text,
+                                key,
+                            }
+                        } else {
+                            Op::Send {
+                                conversation,
+                                peer,
+                                text,
+                                key,
+                            }
+                        }
+                    }
+                } else {
+                    Op::Invite(text.trim_start_matches('@').into())
+                }
+            }
+            _ => return,
+        };
+        p.confirm = None;
+        p.notice = "";
+        p.pending = true;
+        p.hover = None;
+        self.action = Some(Action::Social(op));
+    }
+    pub(super) fn draw_social(&self, s: &mut Surface) {
+        let p = &self.social;
+        let BoxArea {
+            x,
+            width: w,
+            end,
+            bottom,
+        } = self.social_area();
+        s.clear(PANEL);
+        let title = p.current().map_or("Znajomi", |c| &c.peer.display_name);
+        label(s, x + 78, 20, end - 81, title, 17, INK);
+        let caption = match p.current() {
+            Some(c) if c.plain() => "Rozmowa bez E2EE",
+            Some(_) if p.unlocked => "E2EE · aktywne",
+            Some(_) if p.code() => "E2EE · zablokowane",
+            Some(_) => "E2EE · tylko podgląd",
+            None => "Wiadomości i zaproszenia",
+        };
+        label(s, x, 61, end - 86, caption, 14, LILAC);
+        s.fill(Rect::new(x, 88, w, 1), LINE);
+        let visible = (bottom - 117).max(1);
+        let clip = Rect::new(x, 95, w, visible as u32);
+        s.with_clip(clip, |s| {
+            if p.conversation.is_some() {
+                let lines = p.lines(w);
+                let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
+                for (i, (text, color)) in lines.iter().enumerate() {
+                    let y = top + i as i32 * 22;
+                    if y + 22 > 95 && y < bottom - 22 {
+                        label(s, x, y, end, text, 15, *color)
+                    }
+                }
+                if lines.is_empty() {
+                    draw(s, x, 105, "Brak wiadomości", 15, DIM)
+                }
+            } else {
+                let entries = p.entries();
+                if entries.is_empty() && !p.pending {
+                    label(
+                        s,
+                        x,
+                        104,
+                        end,
+                        "Zaproś znajomych, wpisując nazwę poniżej.",
+                        14,
+                        DIM,
+                    );
+                }
+                for (i, row) in entries.iter().enumerate() {
+                    let y = 95 + i as i32 * 76 - p.scroll;
+                    if y >= 95 && y + 70 <= bottom - 22 {
+                        label(s, x, y + 2, end, &row.text, 15, INK);
+                        s.fill(Rect::new(x, y + 68, w, 1), LINE);
+                    }
+                }
+            }
+        });
+        if !p.editable() {
+            label(
+                s,
+                x,
+                bottom + 20,
+                end,
+                "Użyj urządzenia z kluczami E2EE.",
+                14,
+                BODY,
+            );
+        }
+        label(
+            s,
+            x,
+            bottom - 18,
+            end,
+            if p.pending {
+                "Łączenie…"
+            } else if p.code() && p.notice.is_empty() {
+                "Kod odzyskiwania E2EE · limit prób"
+            } else {
+                p.notice
+            },
+            13,
+            LILAC,
+        );
+        for (button, r, text) in self.social_buttons() {
+            let hovered = p.hover.as_ref() == Some(&button);
+            s.rounded(
+                r,
+                9,
+                if button == Button::Submit {
+                    BRAND
+                } else if hovered {
+                    LINE
+                } else {
+                    ROOM
+                },
+            );
+            if button == Button::Input {
+                s.border(r, 9, 1, BRAND);
+                let field = &p.field;
+                let (value, at) = if p.code() {
+                    (
+                        "•".repeat(field.body.chars().count()),
+                        field.body[..field.caret].chars().count() * '•'.len_utf8(),
+                    )
+                } else {
+                    (field.body.clone(), field.caret)
+                };
+                let offset = width(&value[..at], 15) as i32;
+                let start = x + 9 - (offset + 22 - r.width as i32).max(0);
+                s.with_clip(r, |s| {
+                    if field.body.is_empty() {
+                        label(
+                            s,
+                            start,
+                            bottom + 25,
+                            r.x + r.width as i32 - 5,
+                            if p.code() {
+                                "Kod odzyskiwania"
+                            } else if p.conversation.is_some() {
+                                "Wiadomość"
+                            } else {
+                                "Nazwa użytkownika"
+                            },
+                            15,
+                            DIM,
+                        )
+                    }
+                    draw(s, start, bottom + 25, &value, 15, INK);
+                    s.fill(Rect::new(start + offset, bottom + 25, 1, 21), INK)
+                })
+            } else {
+                draw(
+                    s,
+                    r.x + (r.width as i32 - width(text, 13) as i32) / 2,
+                    r.y + (r.height as i32 - 18) / 2,
+                    text,
+                    13,
+                    if p.pending { DIM } else { INK },
+                );
+            }
+        }
+    }
+}

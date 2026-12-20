@@ -1,0 +1,78 @@
+{
+  "code": "12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF",
+  "params": {
+    "salt": "cwEvLezlMz/pHvoPcNT4zA==",
+    "iterations": 600000,
+    "version": 2
+  },
+  "proof": "5vQ7ktpFF6XLX4cnPb7+lnu8XW4wboOMTJeObm5YpQM=",
+  "answer": {
+    "accountKeyId": "22d0348c-fab7-4f79-bcf4-2ed2a2fb4a38",
+    "iv": "NnB3hrYnQt08+fD0",
+    "ciphertext": "rkhPh0freLguTT8rnA9SGYdjNSLUNbDuDAgtPSwFbu1KCk1S/qQJ7nKU9S9ncf9DaiMB2LQo6Pas8rb04WUfPdJp/8Tkm03TU8UQqeE9u2R21BCf7zAZHjSk7qWH26Eu6CI8PaJ/VLYyYheTdQ=="
+  },
+  "keys": {
+    "conversationId": "bedd3afc-f735-4195-96bc-75d9f93995a0",
+    "self": {
+      "userId": "0837fe7b-abe0-47c4-bdd9-9472d9e090ee",
+      "accountKey": {
+        "keyId": "22d0348c-fab7-4f79-bcf4-2ed2a2fb4a38",
+        "algorithm": "x25519",
+        "publicKey": "3kI17fzuPlW+qHISmGTXVJkKnvmyY1rV8k5sl+Jrv2k="
+      }
+    },
+    "peer": {
+      "userId": "d85398b9-e41c-4975-abd3-437acf5339f5",
+      "accountKey": {
+        "keyId": "b4acd130-20a2-4e7b-b7d6-74c2b4a91ccc",
+        "algorithm": "x25519",
+        "publicKey": "YcSBuvVfuyfxOXtEnUbJ0D9hu4DW1R9pGxGZNzXMymw="
+      }
+    },
+    "recipients": [
+      {
+        "userId": "0837fe7b-abe0-47c4-bdd9-9472d9e090ee",
+        "keyId": "22d0348c-fab7-4f79-bcf4-2ed2a2fb4a38",
+        "kind": "account"
+      },
+      {
+        "userId": "d85398b9-e41c-4975-abd3-437acf5339f5",
+        "keyId": "b4acd130-20a2-4e7b-b7d6-74c2b4a91ccc",
+        "kind": "account"
+      }
+    ],
+    "encryption": {
+      "state": "on",
+      "currentEpochId": "f79427f0-61bf-41c5-b6f9-25b04ac0cb58"
+    },
+    "currentEpoch": {
+      "version": 2,
+      "id": "f79427f0-61bf-41c5-b6f9-25b04ac0cb58",
+      "recipients": [
+        {
+          "userId": "0837fe7b-abe0-47c4-bdd9-9472d9e090ee",
+          "keyId": "22d0348c-fab7-4f79-bcf4-2ed2a2fb4a38",
+          "kind": "account"
+        },
+        {
+          "userId": "d85398b9-e41c-4975-abd3-437acf5339f5",
+          "keyId": "b4acd130-20a2-4e7b-b7d6-74c2b4a91ccc",
+          "kind": "account"
+        }
+      ],
+      "envelopes": [
+        {
+          "recipientKeyId": "22d0348c-fab7-4f79-bcf4-2ed2a2fb4a38",
+          "ephemeralPublicKey": "Tbg7MND8ig2ScKIWZezPMddUtd+HF1UjZm7YOPHYS3w=",
+          "iv": "FSl0lRhinE795Ou5",
+          "ciphertext": "i8ApUQeJd4mhbh2rzitbIKwEizZzsPUtPHYgSl2CrhKEb3zppcO6+E6GSz7tEp7gKqipEoE02e1LF1JpieFNbbnEbbzGJg2xgTFS6PFbJ9M="
+        }
+      ]
+    }
+  },
+  "message": {
+    "epochId": "f79427f0-61bf-41c5-b6f9-25b04ac0cb58",
+    "iv": "IP4uuQ4xiYOjkJcU",
+    "ciphertext": "+6EcGsSlqvJFmpqGy1miGbFX4HIwtx6EPMUa7p6co5dbvKtmidRZkM2nY7zCfosqI2x/3fgVgSLLZS4oMH5gnSY="
+  }
+}

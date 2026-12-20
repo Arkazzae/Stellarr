@@ -62,7 +62,18 @@ impl ChatScene {
                         .iter()
                         .any(|k| k == key || k == "administrator")
                 };
+                use moderation::task;
+                if allowed("createInvite") {
+                    choices.push(task("Utwórz zaproszenie", Task::CreateInvite))
+                }
+                if allowed("manageMembers") || allowed("moderateMembers") || allowed("manageBans") {
+                    choices.push(task("Zarządzaj członkami", Task::Members))
+                }
+                if allowed("manageBans") {
+                    choices.push(task("Blokady", Task::Bans))
+                }
                 if allowed("manageServer") {
+                    choices.push(task("Aktywne zaproszenia", Task::Invites));
                     choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
                 }
                 if allowed("manageRoles") {
@@ -252,7 +263,21 @@ impl Tools {
             .map(|(i, (label, _))| (label.clone(), Pick::Field(i)))
             .collect();
         choices.extend(extra);
+        let delete = match &*edit {
+            Edit::Room(r) => Some(moderation::confirm(
+                format!("Usuń kanał #{}", r.name),
+                Task::DeleteChannel(r.id.clone()),
+            )),
+            Edit::Role(Some(role)) if !role.is_system && !role.is_owner => {
+                Some(moderation::confirm(
+                    format!("Usuń rolę {}", role.name),
+                    Task::DeleteRole(role.id.clone()),
+                ))
+            }
+            _ => None,
+        };
         choices.push((submit.into(), Pick::Submit(edit)));
+        choices.extend(delete);
         self.show(title, "", choices);
         self.permissions = permissions;
         self.form.fields = fields

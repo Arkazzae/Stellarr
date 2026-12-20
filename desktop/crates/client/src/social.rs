@@ -1,0 +1,308 @@
+//! Account-scoped social data never enters the channel cache.
+use crate::{
+    INVALID, ResultWire,
+    http::{Api, checked, read, valid_id},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Friend {
+    pub user: User,
+}
+#[derive(Debug, Deserialize)]
+pub struct Request {
+    pub id: String,
+    pub user: User,
+    pub direction: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct Conversation {
+    pub id: String,
+    pub peer: User,
+    pub unread: u64,
+    pub encryption: Option<Encryption>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Encryption {
+    pub state: String,
+    pub enabled_at: Option<String>,
+    pub current_epoch_id: Option<String>,
+}
+impl Conversation {
+    pub fn plain(&self) -> bool {
+        self.encryption.as_ref().is_some_and(|e| {
+            e.state == "off" && e.enabled_at.is_none() && e.current_epoch_id.is_none()
+        })
+    }
+}
+#[derive(Debug, Deserialize, Default)]
+pub struct State {
+    pub friends: Vec<Friend>,
+    pub requests: Vec<Request>,
+    pub blocked: Vec<User>,
+    pub conversations: Vec<Conversation>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    #[serde(skip)]
+    pub decrypted: bool,
+    pub id: String,
+    pub channel_id: String,
+    pub author: User,
+    pub content: String,
+    pub created_at: String,
+    pub encrypted: Option<Value>,
+    pub system: Option<Value>,
+    pub attachments: Vec<Value>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub messages: Vec<Message>,
+    pub next_cursor: Option<String>,
+}
+#[derive(PartialEq, Eq, Clone)]
+pub struct Secret(zeroize::Zeroizing<String>);
+impl Secret {
+    pub fn new(code: String) -> Self {
+        Self(zeroize::Zeroizing::new(code))
+    }
+}
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+#[derive(PartialEq, Eq, Clone)]
+pub enum Op {
+    Unlock(String, String, Secret),
+    Sealed {
+        conversation: String,
+        peer: String,
+        text: String,
+        key: String,
+    },
+    Refresh,
+    Invite(String),
+    Accept(String),
+    Dismiss(String),
+    Remove(String),
+    Block(String),
+    Unblock(String),
+    Open(String),
+    Read(String, Option<String>),
+    Mark(String),
+    Send {
+        conversation: String,
+        peer: String,
+        text: String,
+        key: String,
+    },
+}
+impl std::fmt::Debug for Op {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Social operation")
+    }
+}
+#[derive(Debug)]
+pub enum View {
+    Unlocked(String, Page),
+    List(State),
+    Conversation(State, String, Page),
+    Older(String, Page),
+    Sent(Message),
+    Marked(String),
+    Error(&'static str),
+}
+
+fn identifier(id: &str) -> ResultWire<&str> {
+    valid_id(id).then_some(id).ok_or(INVALID)
+}
+async fn state(api: &Api) -> ResultWire<State> {
+    read(api.session(api.client.get(format!("{}/api/social", api.origin)))).await
+}
+async fn page(api: &Api, id: &str, cursor: Option<String>) -> ResultWire<Page> {
+    let request = api
+        .client
+        .get(format!(
+            "{}/api/social/conversations/{}/messages",
+            api.origin,
+            identifier(id)?
+        ))
+        .query(&[("cursor", cursor)]);
+    let page: Page = read(api.session(request)).await?;
+    if page.messages.iter().any(|m| m.channel_id != id) {
+        return Err(INVALID);
+    }
+    Ok(page)
+}
+
+pub(crate) async fn run(
+    api: &Api,
+    op: Op,
+    vault: &mut crate::e2ee::Vault,
+    me: &str,
+) -> ResultWire<View> {
+    let mut result = execute(api, op, vault, me).await?;
+    match &mut result {
+        View::List(list) | View::Conversation(list, ..) => {
+            vault.lock();
+            for c in &mut list.conversations {
+                if !c.plain() {
+                    vault.protect(&c.id)
+                } else if !vault.plain(&c.id) {
+                    c.encryption = None
+                }
+            }
+        }
+        View::Older(_, data) | View::Unlocked(_, data) => {
+            for m in &mut data.messages {
+                vault.present(m);
+            }
+        }
+        _ => {}
+    }
+    Ok(result)
+}
+async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) -> ResultWire<View> {
+    let url = format!("{}/api/social", api.origin);
+    let client = &api.client;
+    let request = match op {
+        Op::Unlock(id, peer, code) => {
+            vault.unlock(api, me, &id, &peer, &code.0).await?;
+            let data = page(api, &id, None).await?;
+            return Ok(View::Unlocked(id, data));
+        }
+        Op::Sealed {
+            conversation,
+            peer,
+            text,
+            key,
+        } => {
+            let encrypted = vault.seal(api, &conversation, &peer, &text).await?;
+            let request = client
+                .post(format!(
+                    "{url}/conversations/{}/messages",
+                    identifier(&conversation)?
+                ))
+                .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":[]}));
+            let mut message: Message = read(api.session(request)).await?;
+            vault.present(&mut message);
+            if message.channel_id != conversation
+                || message.author.id != me
+                || message.id != key
+                || !message.decrypted
+                || message.content != text
+            {
+                return Err(INVALID);
+            }
+            return Ok(View::Sent(message));
+        }
+        Op::Refresh => return Ok(View::List(state(api).await?)),
+        Op::Invite(name) => {
+            let result: Value = read(
+                api.session(
+                    client
+                        .post(format!("{url}/requests"))
+                        .json(&json!({"username":name})),
+                ),
+            )
+            .await?;
+            match result["result"].as_str() {
+                Some("sent") => return Ok(View::List(state(api).await?)),
+                Some("already-sent") => return Err("Zaproszenie już wysłano."),
+                Some("already-friends") => return Err("Ta osoba jest już na liście znajomych."),
+                _ => return Err("Nie można zaprosić tej osoby. Sprawdź nazwę użytkownika."),
+            }
+        }
+        Op::Accept(id) => client.post(format!("{url}/requests/{}/accept", identifier(&id)?)),
+        Op::Dismiss(id) => client.delete(format!("{url}/requests/{}", identifier(&id)?)),
+        Op::Remove(id) => client.delete(format!("{url}/friends/{}", identifier(&id)?)),
+        Op::Block(id) => client.post(format!("{url}/blocks/{}", identifier(&id)?)),
+        Op::Unblock(id) => client.delete(format!("{url}/blocks/{}", identifier(&id)?)),
+        Op::Open(user) => {
+            let answer: Value = read(
+                api.session(
+                    client
+                        .post(format!("{url}/conversations"))
+                        .json(&json!({"userId":user})),
+                ),
+            )
+            .await?;
+            let id = answer["id"].as_str().ok_or(INVALID)?;
+            let list = state(api).await?;
+            if !list
+                .conversations
+                .iter()
+                .any(|c| c.id == id && c.peer.id == user)
+            {
+                return Err(INVALID);
+            }
+            let data = page(api, id, None).await?;
+            return Ok(View::Conversation(list, id.to_owned(), data));
+        }
+        Op::Read(id, cursor) => {
+            let data = page(api, &id, cursor.clone()).await?;
+            if cursor.is_some() {
+                return Ok(View::Older(id, data));
+            }
+            let list = state(api).await?;
+            if !list.conversations.iter().any(|c| c.id == id) {
+                return Err(INVALID);
+            }
+            return Ok(View::Conversation(list, id, data));
+        }
+        Op::Mark(id) => {
+            checked(
+                api.session(client.post(format!("{url}/conversations/{}/read", identifier(&id)?))),
+            )
+            .await?;
+            return Ok(View::Marked(id));
+        }
+        Op::Send {
+            conversation,
+            peer,
+            text,
+            key,
+        } => {
+            // Revalidate immediately before submitting a plaintext body. Never
+            // retry an encrypted or unknown conversation as a plain message.
+            let list = state(api).await?;
+            if !vault.plain(&conversation)
+                || !list
+                    .conversations
+                    .iter()
+                    .any(|c| c.id == conversation && c.peer.id == peer && c.plain())
+            {
+                return Err("Zmieniły się zabezpieczenia rozmowy. Odśwież widok.");
+            }
+            let request = client
+                .post(format!(
+                    "{url}/conversations/{}/messages",
+                    identifier(&conversation)?
+                ))
+                .json(&json!({"content":text,"clientMessageId":key,"attachmentIds":[]}));
+            let message: Message = read(api.session(request)).await?;
+            if message.channel_id != conversation
+                || message.id != key
+                || message.author.id != me
+                || message.encrypted.is_some()
+            {
+                return Err(INVALID);
+            }
+            return Ok(View::Sent(message));
+        }
+    };
+    checked(api.session(request)).await?;
+    Ok(View::List(state(api).await?))
+}
