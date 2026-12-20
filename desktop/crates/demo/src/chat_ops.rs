@@ -68,6 +68,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    FormatTray,
     IntegrationLink(String),
     SignOut,
     OpenWeb(String),
@@ -316,24 +317,37 @@ impl ChatScene {
         self.choose(0);
     }
     pub(super) fn open_attach(&mut self) {
+        let compact =
+            (self.geometry.field.width < 336 && self.room().language().is_none()).then(|| {
+                (
+                    tr!(
+                        "Formatowanie i kod",
+                        "Formatting and code",
+                        "Formatierung und Code"
+                    )
+                    .into(),
+                    Pick::FormatTray,
+                )
+            });
         self.tools.show(
             "Przeciągnij plik do okna czatu",
             "",
-            vec![
-                ("Utwórz ankietę".into(), Pick::Poll),
-                ("Wybierz pliki z komputera".into(), Pick::Browse),
-                run(
-                    "/  Polecenia botów",
-                    Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
-                ),
-                run("Wątki", Op::Threads),
-                run("Przypięte wiadomości", Op::Pins),
-            ]
-            .into_iter()
-            .chain(agenda::menu())
-            .chain(activities::menu(self))
-            .chain([servers::menu()])
-            .collect(),
+            compact
+                .into_iter()
+                .chain([
+                    ("Utwórz ankietę".into(), Pick::Poll),
+                    ("Wybierz pliki z komputera".into(), Pick::Browse),
+                    run(
+                        "/  Polecenia botów",
+                        Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
+                    ),
+                    run("Wątki", Op::Threads),
+                    run("Przypięte wiadomości", Op::Pins),
+                ])
+                .chain(agenda::menu())
+                .chain(activities::menu(self))
+                .chain([servers::menu()])
+                .collect(),
         )
     }
     pub(super) fn panel_reply(&mut self, id: String) {
@@ -756,6 +770,11 @@ impl ChatScene {
             }
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
             Pick::Apply(task) => Op::Moderate(task),
+            Pick::FormatTray => {
+                self.tools = Tools::default();
+                self.activate(Control::Format);
+                return;
+            }
             Pick::Browse => {
                 self.action = Some(Action::Browse);
                 return;

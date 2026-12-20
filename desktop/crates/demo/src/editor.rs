@@ -165,6 +165,7 @@ impl ChatScene {
             Some(Mention),
             Some(Spoiler),
             show_code.then_some(CodeMode),
+            (self.live.is_some() && field_width < 336).then_some(Format),
         ]
         .into_iter()
         .flatten()
@@ -192,7 +193,7 @@ impl ChatScene {
             record.then_some(Record),
             Some(Emoji),
             code.then_some(CodeMode),
-            Some(Format),
+            (self.live.is_none() || field_width >= 336).then_some(Format),
         ]
         .into_iter()
         .flatten()
@@ -488,7 +489,15 @@ fn live_toolbar_reflows_across_send_and_touch_disclosure() {
                 .collect::<Vec<_>>()
         };
         assert!(!buttons(&c).iter().any(|(k, _)| *k == Send));
-        c.activate(Format);
+        if w == 320 {
+            assert!(c.geometry.text.width >= 130);
+            assert!(!buttons(&c).iter().any(|(k, _)| *k == Format));
+            c.activate(Attach);
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(c.shell.format);
+        } else {
+            c.activate(Format);
+        }
         for body in ["", "tekst"] {
             c.event(Event::Text(body.into()), 0);
             let all = buttons(&c);
