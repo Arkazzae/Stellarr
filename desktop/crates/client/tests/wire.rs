@@ -243,7 +243,7 @@ fn script(server: Server, id: String) {
     let mut ws = server.join(server.accept());
     server.reply(server.accept(),"GET /api/bootstrap",json!({
         "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Renamed"},
-        "sections":[{"id":"s","name":"Group"}],
+        "sections":[{"id":"s","name":"Group"},{"id":"t","name":"Second"}],
         "channels":[{"kind":"text","id":"general","name":"General","sectionId":"s"},{"kind":"voice","id":"v","name":"Call","sectionId":"s"}]
     }));
     server.reply(
@@ -253,6 +253,28 @@ fn script(server: Server, id: String) {
     );
     server.reply(server.accept(),sync,json!({"changes":[{"kind":"upsert","cursor":"2","messageId":"2","message":message("2")}],"nextCursor":"2","hasMore":true,"resetRequired":false}));
     server.reply(server.accept(),"GET /api/channels/general/messages/sync?after=2",json!({"changes":[{"kind":"upsert","cursor":"3","messageId":"3","message":message("3")}],"nextCursor":"3","hasMore":false,"resetRequired":false}));
+    // A permutation of known IDs is complete. Any speculative bootstrap
+    // request here would violate the next scripted HTTP exchange (logout).
+    for (name, data) in [
+        (
+            "SectionOrderChanged",
+            json!({"serverId":"other","sectionIds":[]}),
+        ),
+        (
+            "SectionOrderChanged",
+            json!({"serverId":"srv","sectionIds":["t","s"]}),
+        ),
+        (
+            "ChannelLayoutChanged",
+            json!({"serverId":"srv","channels":[{"id":"v","sectionId":"t"},{"id":"general","sectionId":"s"}]}),
+        ),
+        ("ServerUpdated", json!({"id":"srv","name":"Studio"})),
+    ] {
+        ws.send(Message::text(
+            json!({"type":"event","name":name,"data":data}).to_string(),
+        ))
+        .unwrap();
+    }
     let mut edited = message("3");
     edited["content"] = json!("edited");
     edited["editedAt"] = json!("2025-01-01T10:01:00Z");
@@ -276,6 +298,8 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
     let mut ack = false;
     let mut lost = false;
     let mut refreshed = false;
+    let mut permutations = 0;
+    let mut renamed = false;
     let deadline = Instant::now() + LIMIT;
     loop {
         match channel_event(&client, &rx, deadline) {
@@ -295,7 +319,26 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
                     assert_eq!(rows, ["0", "1", "2", "3"]);
                 }
             }
-            Event::ChannelLayout { layout, .. } => {
+            Event::ServerUpdated(server) => {
+                assert_eq!(server.name, "Studio");
+                renamed = true;
+            }
+            Event::ChannelLayout {
+                layout,
+                context: None,
+            } => {
+                assert_eq!(layout.sections[0].id, "t");
+                permutations += 1;
+                if permutations == 2 {
+                    assert_eq!(layout.rooms[0].id, "v");
+                    assert_eq!(layout.rooms[0].section_id.as_deref(), Some("t"));
+                }
+            }
+            Event::ChannelLayout {
+                layout,
+                context: Some(context),
+            } => {
+                assert_eq!(context.server.name, "Renamed");
                 assert!(lost);
                 assert_eq!(layout.sections[0].name, "Group");
                 assert_eq!(layout.rooms[0].id, "general");
@@ -318,6 +361,8 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
             other => panic!("Unexpected event {other:?}"),
         }
     }
+    assert!(renamed);
+    assert_eq!(permutations, 2);
     assert_eq!(lives, 2);
     handle.join().unwrap();
 }

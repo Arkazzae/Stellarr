@@ -75,6 +75,34 @@ async fn voice_only_login_switch_and_access() {
     }
     let mut reader = Reader::connect(&server, &password).await;
     assert!(reader.channel.is_empty());
+    // Grant then revoke the only readable room while the guest is online.
+    let room = data["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "text")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    for grant in [true, false] {
+        let rule = if grant {
+            json!({"allow":["viewChannel"],"deny":[]})
+        } else {
+            json!({"allow":[],"deny":["viewChannel"]})
+        };
+        host.put(format!(
+            "{url}/api/admin/channels/{room}/permissions/members/{id}"
+        ))
+        .json(&rule)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+        reader.wait(|e,_| matches!(e,Event::Bootstrap{channels,..} if channels.iter().any(|r|r.id==room)==grant)).await;
+        reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+        assert_eq!(reader.channel, if grant { room } else { "" });
+    }
     reader
         .operation(
             Op::Admin(Request::Account),
@@ -125,4 +153,98 @@ async fn voice_only_login_switch_and_access() {
         )
         .await;
     reader.wait(|e,_|matches!(e,Event::ChannelLayout{layout,..} if layout.rooms.iter().any(|room|room.name=="reports"))).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn navigation_from_a_second_session_keeps_the_open_room() {
+    use stellarr_client::chat_ops::admin::order::{Change, Target};
+    let (server, code) = server();
+    let url = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let response=http(url,None).post(format!("{url}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","setupCode":code,"password":password}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let host = http(url, Some(cookie(&response)));
+    for name in ["News", "Archive"] {
+        host.post(format!("{url}/api/admin/sections"))
+            .json(&json!({"name":name}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    let data: Value = host
+        .get(format!("{url}/api/bootstrap"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut ids: Vec<_> = data["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
+    ids.reverse();
+    let mut reader = Reader::start(&server, &password).await;
+    let channel = reader.channel.clone();
+    host.patch(format!("{url}/api/admin/server"))
+        .json(&json!({"name":"Studio","description":"Studio"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader
+        .wait(|e, _| matches!(e,Event::ServerUpdated(s) if s.name=="Studio"))
+        .await;
+    host.put(format!("{url}/api/admin/sections/order"))
+        .json(&json!({"sectionIds":ids}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.wait(|e,_|matches!(e,Event::ChannelLayout{layout,context:None} if ids[0]==layout.sections[0].id)).await;
+    let mut channels: Vec<_> = data["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
+    channels.reverse();
+    host.put(format!("{url}/api/admin/channels/order"))
+        .json(&json!({"channelIds":channels,"move":{"channelId":channel,"sectionId":ids[0]}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let latest = std::cell::RefCell::new(None);
+    reader.wait(|e,_|{
+        let Event::ChannelLayout{layout,context:None}=e else {return false;};
+        assert_eq!(channels[0],layout.rooms[0].id);
+        assert!(layout.rooms.iter().any(|r| r.id==channel && r.section_id.as_ref().is_some_and(|s|ids[0]==*s)));
+        latest.replace(Some(layout.clone()));
+        true
+    }).await;
+    let seen = latest.into_inner().unwrap();
+    reader
+        .operation(
+            Op::Admin(Request::Order(Some(Change {
+                seen,
+                index: 0,
+                target: Target::SectionBeside {
+                    other: 1,
+                    after: true,
+                },
+            }))),
+            |r| matches!(r,ResultView::Admin(Panel::Order(rows)) if rows.sections[1].id==ids[0]),
+        )
+        .await;
+    assert_eq!(reader.channel, channel);
 }
