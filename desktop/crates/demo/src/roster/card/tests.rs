@@ -295,3 +295,46 @@ fn emoji_capture() {
         }
     }
 }
+
+#[test]
+fn emoji_profile_link_requires_matching_press_and_a_fresh_server_starts_empty() {
+    use stellarr_client::images::emoji::{Catalog, Icon};
+    let mut scene = fixture(320, 700, "emoji");
+    let icon = std::sync::Arc::new(Icon {
+        width: 1,
+        height: 1,
+        pixels: vec![255; 4],
+    });
+    let catalog = Catalog::from([("sun".into(), icon)]);
+    scene.emoji_images(catalog.clone());
+    let first = scene.room().messages[0].rich.as_deref().unwrap() as *const _;
+    scene.emoji_images(catalog);
+    assert_eq!(
+        first,
+        scene.room().messages[0].rich.as_deref().unwrap() as *const _
+    );
+    let l = scene.profile_layout(scene.shell.card.as_ref().unwrap(), &scene.shell.members[1]);
+    let offset = (0..250)
+        .find(|x| l.lines.layout(0, 0, None, Some((*x, 30))).is_some())
+        .unwrap();
+    let x = l.rect.x + 16 + offset;
+    let y = l.rect.y + 184 + 30;
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Move(x, y - 26), 0);
+    scene.event(Event::Up, 0);
+    assert!(scene.shell.card.is_some());
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Up, 0);
+    assert!(scene.shell.card.is_none());
+    assert!(scene.take_action().is_none());
+    let next = ChatScene::connected(
+        320,
+        700,
+        "Other".into(),
+        "Me".into(),
+        vec!["general".into()],
+    );
+    assert!(next.images.emoji.is_empty());
+}
