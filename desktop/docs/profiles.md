@@ -1,0 +1,34 @@
+# Native member profiles
+
+Click a member in the roster or a message author's avatar or name. The card opens beside the clicked control and stays inside the window. Tab and Shift+Tab move between the message field and actions. Escape, a click outside or loss of window focus dismisses the card and discards its draft. Scroll inside the card to read long text. The message field stays visible.
+
+The banner uses the selected server's asset path with the built-in identity scene as fallback. Each open asks the active server for members and roles. The card displays the highest role and join date only if both requests succeed and the member ID still matches. Friends can also see when the friendship started. The top right offers invite, accept and decline, cancel, unblock or edit according to the relationship. The dots menu retains the conversation shortcut and available moderation actions. The user's own card and blocked profiles have no message field.
+
+## Delivery and privacy
+
+Enter or the send arrow submits the trimmed text. Opening the conversation verifies the returned conversation ID against the peer. The card keeps a separate draft while opening and checks the ID and protection of an already known chat. A plain send rechecks the server's block list, peer and encryption state. A failed open discards the card draft. A failed send leaves the text in the DM composer so the sender can check the conversation and retry.
+
+An encrypted conversation asks for an unlock first. The card text stays separate from the recovery code. After a successful unlock, read the draft in the DM and send it explicitly. An unknown protection state, a downgrade from known protection or a mismatched peer prevents automatic delivery. Account security changes and connection loss clear the pending handoff. A manual retry after a lost acknowledgement reuses the message ID and, for encrypted text, the sealed envelope after key validation. See [DM security](direct-security.md).
+
+## Checks on 20 December 2026
+
+The native fixture and a production web build used the same six synthetic identities, three messages and profile details. We compared invite, incoming request and blocked cards at 320 × 700, 680 × 680 and 1280 × 800. The native card adds the dots menu. Avatar sampling, shadows, text metrics and focus treatment differ. The native card shows plain profile text. Rich bio links and custom emoji still need work. These were local captures on macOS. Check touch, IME placement, accessibility and native window scaling on Windows and Linux.
+
+On Apple M5, macOS 27 arm64, rustc 1.100.0, the code in `efbd67a8` with `ef078164` gave these timings for recording the incoming-request card on CPU in the unoptimized test profile. Each width used ten warm-ups and 100 samples. Measurements include card layout and drawing commands. They exclude the initial banner decode, API requests, rasterization, GPU submission and presentation.
+
+| Width | p50 | p95 |
+| --- | ---: | ---: |
+| 320 | 17 µs | 17 µs |
+| 680 | 17 µs | 19 µs |
+| 1280 | 17 µs | 17 µs |
+
+Run from `desktop/`. Set `STELLARR_PROFILE_DIR` to an existing directory to save the nine native PPM images. The last test uses a local Testing API, temporary accounts and Node 24 or later.
+
+```sh
+cargo test --locked -p stellarr-demo --lib -- profile social:: roster::
+cargo test --locked -p stellarr-demo --lib profile_capture -- --ignored --nocapture
+cargo test --locked -p stellarr-client --lib -- e2ee::retry_tests chat_ops::agenda::clock
+STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --locked -p stellarr-client --test real_api social:: -- --ignored --test-threads=1
+```
+
+The scene tests cover keyboard submission and pointer actions, stale requests, member changes, blocking, protection changes and retry keys. The local API tests exercise membership, plain and encrypted messages and blocked opens through the client. A separate loopback fixture drops the first acknowledgement and compares both encrypted POST bodies byte for byte.
