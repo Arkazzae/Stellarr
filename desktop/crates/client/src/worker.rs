@@ -765,7 +765,9 @@ impl Chat<'_> {
                     social::state(&social_api).await
                 }));
             }
-            if reading.is_none() && let Some(read) = reads.pop_front() {
+            if reading.is_none()
+                && let Some(read) = reads.pop_front()
+            {
                 let api = self.api.clone();
                 let scope = self.cache.scope().clone();
                 reading = Some(Box::pin(async move {
@@ -941,7 +943,10 @@ impl Chat<'_> {
                 Some(Command::Refresh(batch)) => {
                     if !disconnected {
                         for read in batch {
-                            if reads.len() < 12 && read.matches(self.cache.scope()) && !reads.contains(&read) {
+                            if reads.len() < 12
+                                && read.matches(self.cache.scope())
+                                && !reads.contains(&read)
+                            {
                                 reads.push_back(read);
                             }
                         }
