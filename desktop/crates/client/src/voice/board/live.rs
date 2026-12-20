@@ -1,0 +1,259 @@
+use super::*;
+use std::collections::VecDeque;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::task::JoinSet;
+
+#[derive(Clone, Debug)]
+pub(super) enum Action {
+    Send(String),
+    Preview(Pcm),
+    Stop,
+}
+#[derive(Clone, Debug)]
+pub(in crate::voice) struct Controls {
+    pub volume: u8,
+    pub arrivals: bool,
+    seq: u64,
+    action: Action,
+}
+impl Controls {
+    pub fn fresh(volume: u8, arrivals: bool) -> Self {
+        Self {
+            volume,
+            arrivals,
+            ..Default::default()
+        }
+    }
+}
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            arrivals: false,
+            seq: 0,
+            action: Action::Stop,
+        }
+    }
+}
+impl Controller {
+    pub fn board_volume(&self) -> u8 {
+        self.board.volume
+    }
+    pub fn board_arrivals(&self) -> bool {
+        self.board.arrivals
+    }
+    pub fn board_settings(&mut self, volume: u8, arrivals: bool) {
+        self.board.volume = volume.min(100);
+        self.board.arrivals = arrivals;
+        self.send();
+    }
+    pub fn board_stop(&mut self) {
+        self.board_command(Action::Stop)
+    }
+    fn board_command(&mut self, action: Action) {
+        self.board.seq += 1;
+        self.board.action = action;
+        self.send();
+    }
+    pub fn board_cooldown(&self) -> u64 {
+        self.board_next.map_or(0, |t| {
+            t.saturating_duration_since(Instant::now())
+                .as_millis()
+                .div_ceil(1000) as u64
+        })
+    }
+    pub fn board_play(&mut self, id: &str, b: &Board) -> ResultWire<()> {
+        if !self.connected
+            || self.direct
+            || !b.can_play
+            || !b.sounds.iter().any(|s| s.id == id && s.valid())
+        {
+            return Err("Dołącz do kanału głosowego z uprawnieniem do odtwarzania.");
+        }
+        if self.board_cooldown() > 0 {
+            return Err("Odczekaj chwilę przed kolejnym dźwiękiem.");
+        }
+        if b.settings.rate_limited {
+            self.board_next = Some(Instant::now() + Duration::from_secs(5))
+        }
+        self.board_command(Action::Send(id.into()));
+        Ok(())
+    }
+    pub fn board_preview(&mut self, pcm: Pcm) -> ResultWire<Option<memo::Playback>> {
+        if self.deaf || self.board.volume == 0 {
+            return Err("Włącz dźwięk i zwiększ głośność.");
+        }
+        if self.current.is_none() {
+            return self.play_sound(pcm, self.board.volume).map(Some);
+        }
+        if !self.connected || self.direct {
+            return Err("Podgląd niedostępny w tej rozmowie.");
+        }
+        self.board_command(Action::Preview(pcm));
+        Ok(None)
+    }
+}
+pub(in crate::voice) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+struct Playing {
+    pcm: Pcm,
+    start: Instant,
+    arrival: bool,
+    offset: usize,
+}
+#[derive(Default)]
+pub(in crate::voice) struct Stage {
+    voices: Vec<Playing>,
+    jobs: JoinSet<ResultWire<Playing>>,
+    seen: VecDeque<String>,
+    pending: VecDeque<u64>,
+    controls: Controls,
+    clock: i64,
+}
+impl Stage {
+    pub fn clock(&mut self, now: i64, before: i64) {
+        self.clock = now.saturating_sub((before + now_ms()) / 2)
+    }
+    pub fn response(&mut self, f: &Value) -> bool {
+        let Some(id) = f["id"].as_u64() else {
+            return false;
+        };
+        if !matches!(f["type"].as_str(), Some("error" | "result")) {
+            return false;
+        }
+        let found = self.pending.contains(&id);
+        self.pending.retain(|i| *i != id);
+        found
+    }
+    fn stop(&mut self) {
+        self.jobs = JoinSet::new();
+        self.voices.clear()
+    }
+    pub fn apply(&mut self, c: &Controls, deaf: bool) -> Option<String> {
+        let changed = c.seq != self.controls.seq;
+        let muted = self.controls.arrivals && !c.arrivals;
+        self.controls = c.clone();
+        if deaf || c.volume == 0 || muted {
+            self.stop()
+        }
+        if changed {
+            match &c.action {
+                Action::Send(id) if self.pending.len() < 8 => return Some(id.clone()),
+                Action::Preview(pcm) if !deaf && c.volume > 0 => {
+                    self.stop();
+                    self.voices.push(Playing {
+                        pcm: pcm.clone(),
+                        start: Instant::now(),
+                        arrival: false,
+                        offset: 0,
+                    });
+                }
+                Action::Stop => self.stop(),
+                _ => {}
+            }
+        }
+        None
+    }
+    pub fn request(&mut self, id: u64) {
+        self.pending.push_back(id)
+    }
+    pub fn event(&mut self, api: &Api, data: &Value, arrival: bool) {
+        if self.controls.volume == 0
+            || arrival && !self.controls.arrivals
+            || self.jobs.len() + self.voices.len() >= 4
+        {
+            return;
+        }
+        let Some(id) = data["playbackId"].as_str().filter(|id| valid_id(id)) else {
+            return;
+        };
+        if self.seen.iter().any(|p| p == id) {
+            return;
+        }
+        let Some(start) = data["startsAtUnixMs"].as_i64() else {
+            return;
+        };
+        let Ok(sound) = serde_json::from_value::<Sound>(data["sound"].clone()) else {
+            return;
+        };
+        if !sound.valid() || arrival && sound.trim_end_seconds - sound.trim_start_seconds > 5.01 {
+            return;
+        }
+        let delay = start.saturating_sub(now_ms()).saturating_sub(self.clock);
+        if !(-15000..=3000).contains(&delay) {
+            return;
+        }
+        let Some(start) = Instant::now()
+            .checked_add(Duration::from_millis(delay.max(0) as u64))
+            .and_then(|i| i.checked_sub(Duration::from_millis((-delay).max(0) as u64)))
+        else {
+            return;
+        };
+        if self.seen.len() >= 64 {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(id.into());
+        let api = api.clone();
+        self.jobs.spawn(async move {
+            Ok(Playing {
+                pcm: sound.samples(&api).await?,
+                start,
+                offset: 0,
+                arrival,
+            })
+        });
+    }
+    pub fn mix(&mut self, frame: &mut [f32; audio::N], now: Instant) -> bool {
+        while let Some(done) = self.jobs.try_join_next() {
+            if let Ok(Ok(mut voice)) = done {
+                voice.offset =
+                    (now.saturating_duration_since(voice.start).as_micros() * 48 / 1000) as usize;
+                self.voices.push(voice)
+            }
+        }
+        let mut active = false;
+        self.voices.retain_mut(|v| {
+            if v.arrival && !self.controls.arrivals || v.offset >= v.pcm.0.len() {
+                return false;
+            }
+            if v.start > now {
+                return true;
+            }
+            let len = audio::N.min(v.pcm.0.len() - v.offset);
+            for (o, x) in frame.iter_mut().zip(&v.pcm.0[v.offset..v.offset + len]) {
+                *o += x * (self.controls.volume as f32 / 100.)
+            }
+            active = true;
+            v.offset += len;
+            v.offset < v.pcm.0.len()
+        });
+        active
+    }
+}
+#[test]
+fn scheduled_local_mix_tracks_volume_and_stops() {
+    let mut board = Stage::default();
+    let mut c = Controls {
+        seq: 1,
+        action: Action::Preview(Pcm(vec![0.25; audio::N * 3].into())),
+        ..Default::default()
+    };
+    board.apply(&c, false);
+    let mut frame = [0.; audio::N];
+    assert!(board.mix(&mut frame, Instant::now()));
+    assert_eq!(frame[0], 0.25);
+    c.volume = 50;
+    board.apply(&c, false);
+    frame.fill(0.);
+    assert!(board.mix(&mut frame, Instant::now()));
+    assert_eq!(frame[0], 0.125);
+    board.apply(&c, true);
+    assert!(!board.mix(&mut frame, Instant::now()));
+    board.request(85);
+    assert!(!board.response(&json!({"type":"error","id":13})));
+    assert!(board.response(&json!({"type":"error","id":85})));
+}

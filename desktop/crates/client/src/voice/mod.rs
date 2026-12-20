@@ -1,6 +1,8 @@
 //! Server voice and private calls. Each join owns an independent hub socket. Dropping the
 //! future closes that seat, RTP transport, and both devices together.
+pub mod board;
 mod devices;
+pub mod keys;
 mod preferences;
 mod video;
 pub use devices::DeviceKind;
@@ -49,6 +51,8 @@ pub struct Roster {
 }
 #[derive(Debug)]
 pub enum Update {
+    Account(Box<board::Account>),
+    BoardError(u64),
     Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
     Picture(u64, Track, Vec<u8>),
@@ -60,6 +64,7 @@ pub enum Update {
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {
+    board: board::Controls,
     generation: u64,
     id: String,
     muted: bool,
@@ -76,6 +81,9 @@ pub(super) struct Target {
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
+    pub keys: keys::Bindings,
+    board: board::Controls,
+    board_next: Option<Instant>,
     pub save_notice: &'static str,
     choices: Option<devices::Choices>,
     probe: Option<audio::probe::Probe>,
@@ -118,6 +126,9 @@ fn fresh_controller(
     let (tx, rx) = watch::channel(None);
     (
         Controller {
+            keys: Default::default(),
+            board: Default::default(),
+            board_next: None,
             tx,
             rooms,
             members,
@@ -280,6 +291,7 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
+        self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
         self.muted = true;
         self.deaf = false;
@@ -338,6 +350,7 @@ impl Controller {
     }
     fn send(&self) {
         let _ = self.tx.send(self.current.map(|i| Target {
+            board: self.board.clone(),
             generation: self.generation,
             id: self.rooms[i].id.clone(),
             muted: self.muted,
@@ -354,6 +367,14 @@ impl Controller {
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
         match u {
+            Update::Account(account) => {
+                self.talk(false);
+                self.keys = account.keys;
+                self.board_settings(account.volume, account.arrivals)
+            }
+            Update::BoardError(g) if g == self.generation => {
+                return Some("Nie można odtworzyć dźwięku na kanale.");
+            }
             Update::Devices(g, choices) if g == self.generation => self.choices = Some(choices),
             Update::Sources(g, sources) if g == self.generation => {
                 self.sources = sources;
@@ -405,7 +426,15 @@ impl Controller {
     }
 }
 type CallKeys = watch::Receiver<Option<std::sync::Weak<crate::e2ee::Epoch>>>;
-pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: CallKeys) {
+pub(super) async fn serve(api: Arc<Api>, rx: Receiver, out: &Output, keys: CallKeys) {
+    let prefs = async {
+        let account = board::Account::load(&api).await;
+        out.emit(Event::Voice(Update::Account(Box::new(account))))
+            .await;
+    };
+    tokio::join!(prefs, run_calls(api.clone(), rx, out, keys));
+}
+async fn run_calls(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: CallKeys) {
     loop {
         let next = rx.borrow_and_update().clone();
         let Some(target) = next else {
@@ -453,6 +482,9 @@ pub(super) async fn serve(api: Arc<Api>, mut rx: Receiver, out: &Output, mut key
     std::future::pending::<()>().await
 }
 struct Link {
+    board: board::Stage,
+    api: Api,
+    deaf: bool,
     epoch_id: Option<String>,
     ws: Hub,
     direct: bool,
@@ -533,6 +565,21 @@ impl Link {
                             return Err("Zmiana szyfrowania zakończyła rozmowę.");
                         }
                     }
+                    if !self.direct
+                        && !self.deaf
+                        && v["type"] == "event"
+                        && v["data"]["channelId"] == self.channel
+                        && matches!(
+                            v["name"].as_str(),
+                            Some("SoundboardPlayed" | "JoinSoundPlayed")
+                        )
+                    {
+                        self.board
+                            .event(&self.api, &v["data"], v["name"] == "JoinSoundPlayed");
+                    }
+                    if self.board.response(&v) {
+                        return Ok(v);
+                    }
                     if v["type"] == "error" {
                         return Err(CONNECT);
                     }
@@ -597,6 +644,9 @@ async fn join(
 ) -> ResultWire<()> {
     let (mut link, crypto) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
+            api: api.clone(),
+            board: Default::default(),
+            deaf: target.deaf,
             epoch_id: epoch.as_ref().map(|e| e.id().to_owned()),
             ws: socket::open(api).await?,
             direct: target.direct,
@@ -621,6 +671,20 @@ async fn join(
         };
         if let Some(session) = &crypto {
             link.directory.local_id = Some(session.local_id.clone());
+        }
+        if !target.direct {
+            link.board.apply(&target.board, target.deaf);
+            let before = board::now_ms();
+            link.call("GetRtcClock", json!([])).await?;
+            loop {
+                let f = link.read().await?;
+                if f["type"] == "result" && f["id"] == link.id {
+                    if let Some(now) = f["value"].as_i64() {
+                        link.board.clock(now, before)
+                    }
+                    break;
+                }
+            }
         }
         link.invoke("JoinVoice").await?;
         link.session = link.invoke("OpenMediaSession").await?["sessionId"]

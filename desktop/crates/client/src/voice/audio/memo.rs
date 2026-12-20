@@ -227,7 +227,10 @@ impl Controller {
         })
     }
 }
-fn decode(bytes: &[u8], mut feed: impl FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()> {
+pub(in crate::voice) fn decode(
+    bytes: &[u8],
+    mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
+) -> ResultWire<()> {
     if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return webm::decode(bytes, feed);
     }
@@ -296,6 +299,22 @@ impl Playback {
 }
 impl Controller {
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
+        self.local_audio(100, move |feed| decode(&clip.bytes, feed))
+    }
+    pub(in crate::voice) fn play_sound(
+        &self,
+        pcm: crate::voice::board::Pcm,
+        level: u8,
+    ) -> ResultWire<Playback> {
+        self.local_audio(level, move |feed| feed(&pcm.0))
+    }
+    fn local_audio(
+        &self,
+        level: u8,
+        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Playback> {
         if self.current.is_some() || self.tx.is_closed() {
             return Err(DEVICE);
         }
@@ -323,8 +342,8 @@ impl Controller {
                         thread::sleep(Duration::from_millis(5));
                     }
                 };
-                let gain = routes.tuning.output_volume as f32 / 100.;
-                decode(&clip.bytes, |pcm| {
+                let gain = routes.tuning.output_volume as f32 * level as f32 / 10000.;
+                produce(&mut |pcm| {
                     for block in pcm.chunks(N) {
                         wait(N * 4)?;
                         if stream.is_none() {

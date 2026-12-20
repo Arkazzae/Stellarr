@@ -273,9 +273,14 @@ impl Mixer {
     pub fn clear(&mut self) {
         self.peers.clear()
     }
+    #[cfg(test)]
     pub fn play(&mut self, output: &Samples) {
+        self.room_audio(output, &mut Default::default())
+    }
+    pub fn room_audio(&mut self, output: &Samples, board: &mut super::board::Stage) {
         let mut sum = [0f32; N];
-        let silent = self.peers.values().all(|t| t.samples.is_empty());
+        let silent = !board.mix(&mut sum, std::time::Instant::now())
+            && self.peers.values().all(|t| t.samples.is_empty());
         for TrackAudio { samples: q, .. } in self.peers.values_mut() {
             for (p, s) in sum.iter_mut().zip(q.drain(..N.min(q.len()))) {
                 *p += s;

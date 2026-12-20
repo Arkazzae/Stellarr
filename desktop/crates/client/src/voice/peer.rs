@@ -372,6 +372,11 @@ pub(super) async fn run(
                 }
                 muted=current.muted;
                 deaf=current.deaf;
+                link.deaf=deaf;
+                if !target.direct && let Some(id)=link.board.apply(&current.board,deaf){
+                   link.call("PlaySoundboard",json!([link.channel,id])).await?;
+                   link.board.request(link.id);
+                }
                 if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf)?;}
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,source,peer.watching.as_ref()).await?;}
@@ -386,6 +391,7 @@ pub(super) async fn run(
             frame=link.read()=>{
                 let frame=frame?;
                 last_message=Instant::now();
+                if frame["type"]=="error"{out.emit(Event::Voice(Update::BoardError(target.generation))).await;}
                 let data=&frame["data"];
                 if std::mem::take(&mut link.directory.joined) {
                     link.state(muted,source,peer.watching.as_ref()).await?;
@@ -414,7 +420,7 @@ pub(super) async fn run(
                 }
                 if active{
                     devices.update(muted,deaf)?;
-                    if !deaf {peer.mixer.play(&devices.playback);}
+                    if !deaf {peer.mixer.room_audio(&devices.playback,&mut link.board);}
                     if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
                         peer.send(media_ms,Instant::now(),data,false)?;
                     }

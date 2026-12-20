@@ -61,6 +61,7 @@ fn external_links_are_web_only_and_have_no_credentials() {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    Board(Box<crate::voice::board::Request>),
     SuggestCommands(u64),
     Appearance(Option<appearance::Change>),
     Security(security::Op),
@@ -108,6 +109,7 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    Board(Box<crate::voice::board::View>),
     Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
     Applied(appearance::Theme),
@@ -311,6 +313,7 @@ pub(crate) async fn run(
     let server_only = matches!(
         op,
         Op::Appearance(_)
+            | Op::Board(_)
             | Op::Servers(_)
             | Op::Admin(_)
             | Op::Moderate(_)
@@ -344,6 +347,11 @@ pub(crate) async fn run(
         _ => None,
     };
     let body = match op {
+        Op::Board(r) => {
+            return crate::voice::board::execute(api, *r)
+                .await
+                .map(|v| ResultView::Board(Box::new(v)));
+        }
         Op::Appearance(change) => {
             let loading = change.is_none();
             let result = appearance::execute(api, change).await;

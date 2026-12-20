@@ -106,6 +106,15 @@ async fn exercise(end: End) {
             assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
             return;
         }
+        let clock = ws.next().await.unwrap().unwrap();
+        let clock: Value = serde_json::from_str(clock.to_text().unwrap()).unwrap();
+        assert_eq!(clock["method"], "GetRtcClock");
+        assert_eq!(clock["args"], json!([]));
+        ws.send(Message::text(
+            json!({"type":"result","id":1,"value":board::now_ms()}).to_string(),
+        ))
+        .await
+        .unwrap();
         for (i, method) in [
             "JoinVoice",
             "OpenMediaSession",
@@ -118,13 +127,13 @@ async fn exercise(end: End) {
             let message = ws.next().await.unwrap().unwrap();
             let req: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
             assert_eq!(req["method"], *method);
-            assert_eq!(req["id"], i + 1);
+            assert_eq!(req["id"], i + 2);
             if i < 2 {
                 assert_eq!(req["args"], json!(["room"]));
             }
             if i == 0 {
                 if matches!(end, End::Denied) {
-                    ws.send(Message::text(r#"{"type":"error","id":1}"#))
+                    ws.send(Message::text(r#"{"type":"error","id":2}"#))
                         .await
                         .unwrap();
                     break;
@@ -144,20 +153,20 @@ async fn exercise(end: End) {
                     .unwrap();
                 }
                 ws.send(Message::text(r#"{"type":"ping"}"#)).await.unwrap();
-                ws.send(Message::text(r#"{"type":"result","id":1,"value":null}"#))
+                ws.send(Message::text(r#"{"type":"result","id":2,"value":null}"#))
                     .await
                     .unwrap();
             } else if i == 1 {
                 if matches!(end, End::Malformed) {
                     ws.send(Message::text(
-                        r#"{"type":"result","id":2,"value":{"sessionId":false}}"#,
+                        r#"{"type":"result","id":3,"value":{"sessionId":false}}"#,
                     ))
                     .await
                     .unwrap();
                     break;
                 }
                 ws.send(Message::text(
-                    r#"{"type":"result","id":2,"value":{"sessionId":"sid"}}"#,
+                    r#"{"type":"result","id":3,"value":{"sessionId":"sid"}}"#,
                 ))
                 .await
                 .unwrap();
@@ -220,7 +229,7 @@ async fn exercise(end: End) {
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
-        _=serve(Arc::new(api),rx,&output,keys)=>panic!(),
+        _=run_calls(Arc::new(api),rx,&output,keys)=>panic!(),
         _=hub=>{},
         _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
     }
