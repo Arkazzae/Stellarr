@@ -72,7 +72,85 @@ pub(super) async fn exercise(reader: &mut Reader) {
         })
         .await;
     let event = event.into_inner().unwrap();
+    recurring(reader).await;
     for join in [true, false] {
         reader.operation(op(Attend(event.id.clone(),event.occurrence_id.clone(),join)),|r|matches!(r,ResultView::Agenda(View::Meeting(e)) if e.signed_up==u64::from(join))).await;
     }
+}
+async fn recurring(reader: &mut Reader) {
+    use stellarr_client::chat_ops::{
+        admin,
+        agenda::events::{Action, Draft},
+    };
+    let op = |action| Op::Agenda(Calendar(action));
+    let voice = std::cell::RefCell::new(None);
+    reader
+        .operation(
+            Op::Admin(admin::Request::CreateChannel("venue".into(), "voice")),
+            |v| {
+                let ResultView::Admin(admin::Panel::UpdatedChannel(room)) = v else {
+                    return false;
+                };
+                voice.replace(Some(room.id.clone()));
+                true
+            },
+        )
+        .await;
+    let mut draft = Draft {
+        original: None,
+        name: "Weekly".into(),
+        description: "Guest".into(),
+        start: utc_after(150),
+        end: utc_after(180),
+        zone: "Europe/Warsaw".into(),
+        repeat: "weekly".into(),
+        voice: voice.take(),
+        place: String::new(),
+        announce: Some(reader.channel.clone()),
+        seats: Some(1),
+    };
+    let latest = std::cell::RefCell::new(None);
+    reader
+        .operation(op(Action::Save(Box::new(draft.clone()))), |v| {
+            let ResultView::Agenda(View::Meeting(e)) = v else {
+                return false;
+            };
+            latest.replace(Some(e.version()));
+            e.announce_message_id.is_some()
+                && e.place.channel_id == draft.voice
+                && e.repeat == "weekly"
+                && e.time_zone == "Europe/Warsaw"
+        })
+        .await;
+    let v = latest.take().unwrap();
+    reader
+        .operation(
+            Op::Agenda(Attend(v.id.clone(), v.occurrence.clone(), true)),
+            |r| {
+                let ResultView::Agenda(View::Meeting(e)) = r else {
+                    return false;
+                };
+                latest.replace(Some(e.version()));
+                e.signed_up == 1
+            },
+        )
+        .await;
+    reader.operation(op(Action::People(v,None)),|r| matches!(r,ResultView::Agenda(View::People(p)) if p.people.len()==1 && p.people[0].state=="signed")).await;
+    draft.original = latest.take();
+    draft.name = "Weekly revised".into();
+    draft.announce = None;
+    reader
+        .operation(op(Action::Save(Box::new(draft))), |r| {
+            let ResultView::Agenda(View::Meeting(e)) = r else {
+                return false;
+            };
+            latest.replace(Some(e.version()));
+            e.name == "Weekly revised"
+        })
+        .await;
+    reader
+        .operation(op(Action::Cancel(latest.take().unwrap())), |r| {
+            matches!(r, ResultView::Agenda(View::Changed(_, Events)))
+        })
+        .await;
 }

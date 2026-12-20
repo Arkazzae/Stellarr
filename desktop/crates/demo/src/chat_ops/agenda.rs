@@ -1,13 +1,14 @@
+mod events;
 use super::*;
-use stellarr_client::chat_ops::agenda::{Meeting, Request, Scheduled, View, utc_after};
+use stellarr_client::chat_ops::agenda::events::Action as Calendar;
+use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, utc_after};
 
 #[derive(Clone)]
 pub(super) enum Step {
-    Event,
+    Calendar(Box<events::Step>),
     Message(Option<Scheduled>),
     Submit(Option<String>),
-    Create,
-    Detail(Meeting),
+
     Confirm(String, Request),
 }
 fn local(label: impl Into<String>, step: Step) -> Choice {
@@ -86,16 +87,21 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
             "Na tym kanale · UTC".into()
         }
         View::Events(rows) => {
-            items.push(local("+ Utwórz wydarzenie", Step::Event));
+            items.push(request(
+                "+ Utwórz wydarzenie",
+                Request::Calendar(Calendar::Edit(None)),
+            ));
             for e in rows {
-                items.push(local(
+                items.push(request(
                     format!("{} · {}", stamp(&e.starts_at), e.name),
-                    Step::Detail(e),
+                    Request::Calendar(Calendar::Get(e.id)),
                 ))
             }
             items.push(request("Odśwież", Request::Events));
             "Wydarzenia · UTC".into()
         }
+        View::Editor(editor) => return events::editor(t, *editor),
+        View::People(page) => return events::people(t, page),
         View::Meeting(e) => {
             let mine = e.mine.as_deref().unwrap_or("none");
             let state = match mine {
@@ -118,6 +124,7 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
                 ),
                 width,
             ));
+            events::details(&mut items, &e, width);
             if !matches!(e.state.as_str(), "ended" | "cancelled") {
                 items.push(request(
                     if mine == "none" {
@@ -170,22 +177,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             actions.push(request("Powrót", Request::Schedule));
             "Zaplanuj · RRRR-MM-DD GG:MM"
         }
-        Step::Event => {
-            fields.extend([
-                ("Nazwa", String::new()),
-                ("Miejsce", String::new()),
-                ("Od UTC", utc_after(120)),
-                ("Do UTC", utc_after(180)),
-                ("Opis", String::new()),
-            ]);
-            actions.push(local("Utwórz wydarzenie", Step::Create));
-            actions.push(request("Powrót", Request::Events));
-            "Wydarzenie · RRRR-MM-DD GG:MM"
-        }
-        Step::Detail(event) => {
-            show(t, View::Meeting(event), width);
-            return None;
-        }
+        Step::Calendar(step) => return events::choose(t, *step, width),
         Step::Confirm(label, req) => {
             t.show(
                 format!("{label}?"),
@@ -197,18 +189,13 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             );
             return None;
         }
-        Step::Submit(_) | Step::Create => {
+        Step::Submit(id) => {
             let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
-            return Some(Op::Agenda(match step {
-                Step::Submit(id) => Request::Save(id, fields.next()?, fields.next()?),
-                _ => Request::Create {
-                    name: fields.next()?,
-                    place: fields.next()?,
-                    start: fields.next()?,
-                    end: fields.next()?,
-                    description: fields.next()?,
-                },
-            }));
+            return Some(Op::Agenda(Request::Save(
+                id,
+                fields.next()?,
+                fields.next()?,
+            )));
         }
     };
     let mut choices = fields

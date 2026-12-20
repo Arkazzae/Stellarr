@@ -1,4 +1,5 @@
 //! Account inbox, scheduled channel messages and server calendar.
+pub mod events;
 use super::*;
 use time::{Duration, OffsetDateTime};
 
@@ -12,6 +13,7 @@ pub enum Request {
     Cancel(String),
     SendNow(String),
     Events,
+    Calendar(events::Action),
     Create {
         name: String,
         place: String,
@@ -27,7 +29,9 @@ pub enum View {
     Notification(Notification),
     Schedule(Vec<Scheduled>),
     Events(Vec<Meeting>),
-    Meeting(Meeting),
+    Meeting(Box<Meeting>),
+    Editor(Box<events::Editor>),
+    People(events::Page),
     Changed(&'static str, Request),
 }
 #[derive(Debug, Deserialize)]
@@ -63,6 +67,12 @@ pub struct Destination {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Meeting {
+    pub revision: u64,
+    pub time_zone: String,
+    pub repeat: String,
+    pub seats: Option<u32>,
+    pub announce_message_id: Option<String>,
+    pub my_position: Option<u32>,
     pub id: String,
     pub server_id: String,
     pub occurrence_id: String,
@@ -78,6 +88,8 @@ pub struct Meeting {
 }
 #[derive(Debug, Deserialize, Clone)]
 pub struct Place {
+    #[serde(rename = "channelId")]
+    pub channel_id: Option<String>,
     pub text: Option<String>,
 }
 
@@ -185,6 +197,7 @@ pub(super) async fn execute(
             checked(post(&format!("scheduled/{}/send", key(&id)?))).await?;
             View::Changed("Wysłano wiadomość", Schedule)
         }
+        Calendar(action) => events::execute(api, scope, action).await?,
         Events => {
             let events: Vec<Meeting> = read(get("events")).await?;
             if !events.iter().all(valid) {
@@ -209,7 +222,7 @@ pub(super) async fn execute(
             if !valid(&event) {
                 return Err(INVALID);
             }
-            View::Meeting(event)
+            View::Meeting(Box::new(event))
         }
         Attend(event, occurrence, join) => {
             let path = url(&format!(
@@ -226,7 +239,7 @@ pub(super) async fn execute(
             if !valid(&updated) || updated.id != event || updated.occurrence_id != occurrence {
                 return Err(INVALID);
             }
-            View::Meeting(updated)
+            View::Meeting(Box::new(updated))
         }
     })
 }
