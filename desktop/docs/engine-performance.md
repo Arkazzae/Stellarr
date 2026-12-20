@@ -80,3 +80,22 @@ The initial load still costs more than in 0.3.0. The newer app converts timestam
 In the same series the offline provider with ordinary links took 22.7 µs for an unchanged snapshot and 23.9 µs for one edit. Adding 100 server previews took 26.3 and 25.1 µs respectively. Matching GIF URLs took 28.4 and 26.8 µs. Differences between those medians are sensitive to host load. Release 0.3.0 lacked these features.
 
 Against `d55b8c62`, initial load improved in every pair for each workload. The median paired reductions were 23.6% for plain messages, 21.9% for links, 21.2% with the provider enabled, 22.2% with previews and 22.3% with matching GIF URLs. This comparison includes all the measured edits. It does not isolate the effect of timestamp formatting. Repeated snapshots varied in both directions. The largest median increase was 9.2% for unchanged cards, with individual changes from −35.7% to +43.1%.
+
+## First append after a snapshot
+
+The [bidirectional text notes](bidirectional-text.md) cover warm wrapping, recording and scrolling. A separate probe isolated the engine benchmark's first append. The untimed setup loads an exact-size history. The timed snapshot compares every row and adds one. This case uses projected strings with no raw message, network or worker.
+
+On the same Apple M5, six alternating pairs per comparison used 20 warmups and 201 single-operation samples per process. The initial comparison of `420703382` with `eb9a0c555` showed a 10,000 + 1 p50 rise from 121.5 to 145.3 µs (+19.8% paired). Reserving exactly the initial length required a new allocation on the next append. Commit `985c318e` leaves 1/16 extra capacity rounded up, capped at 256 rows. A deterministic test checks both the pointer and capacity across unchanged and first-append snapshots at 50 and 1,000 rows.
+
+The candidate below applies only that change to `eb9a0c555`. Each baseline has its own six-pair series. Values are median p50 and p95 in µs. Paired percentages compare p50 within each pair.
+
+| Baseline | History + 1 | Baseline p50 | Candidate p50 | Paired change | Baseline p95 | Candidate p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| eb9a0c555 | 50 | 1.52 | 1.42 | −6.6% | 1.63 | 1.54 |
+| eb9a0c555 | 1,000 | 13.00 | 14.10 | +6.3% | 14.90 | 16.92 |
+| eb9a0c555 | 10,000 | 152.27 | 136.94 | −6.2% | 203.38 | 172.60 |
+| 420703382 | 50 | 1.31 | 1.23 | −3.4% | 1.42 | 1.31 |
+| 420703382 | 1,000 | 11.52 | 12.13 | +6.8% | 13.27 | 13.90 |
+| 420703382 | 10,000 | 111.06 | 117.73 | +6.7% | 181.96 | 139.27 |
+
+The 10,000-row candidate improved against `eb9a0c555` in all six pairs and remained slower at p50 than `420703382` in four. The 1,000-row case retained a small slowdown. Allocator behavior and host load vary across platforms. The timings cannot establish the size of the effect on another CI runner.
