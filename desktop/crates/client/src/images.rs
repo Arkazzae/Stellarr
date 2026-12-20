@@ -14,7 +14,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 type Request = (String, bool);
 pub(super) type Sender = mpsc::Sender<Request>;
 
-fn valid(path: &str) -> bool {
+pub fn valid(path: &str) -> bool {
     path.strip_prefix("/assets/")
         .map(|s| s.strip_suffix("/preview").unwrap_or(s))
         .is_some_and(|id| {

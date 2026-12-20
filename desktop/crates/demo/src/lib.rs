@@ -38,6 +38,7 @@ mod channel_panel;
 mod chat_ops;
 mod code;
 mod editor;
+mod embeds;
 mod fixture;
 mod images;
 mod inline;

@@ -32,6 +32,9 @@ impl Row {
             (None, None) => false,
             _ => true,
         };
+        let previews_changed = rich_changed
+            && meta.raw.as_ref().map_or(&[][..], |m| m.embeds.as_slice())
+                != msg.raw.map_or(&[][..], |m| m.embeds.as_slice());
         if rich_changed {
             meta.raw = msg.raw.cloned();
         }
@@ -51,8 +54,8 @@ impl Row {
         if !rich_changed && !changed && self.body == msg.content {
             return None;
         }
-        if self.body != msg.content {
-            self.rich = inline::Rich::parse(msg.content);
+        if self.body != msg.content || previews_changed {
+            self.rich = inline::Rich::message(msg);
             self.body = msg.content.into();
         }
         Some(self.height(column, style))
@@ -74,7 +77,7 @@ impl From<Message<'_>> for Row {
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
-            rich: inline::Rich::parse(m.content),
+            rich: inline::Rich::message(m),
             body: m.content.into(),
             likes: m.likes,
             liked: m.liked,
@@ -282,11 +285,15 @@ impl ChatScene {
         }
         let Some(l) = &mut self.live else { return };
         l.older = older;
+        if matches!(self.focus.focused, Some(Control::Preview(..))) {
+            self.focus.focused = None;
+        }
         if matches!(
             self.focus.pressed,
             Some(
                 Control::Like(_)
                     | Control::RowAt(_)
+                    | Control::Preview(..)
                     | Control::Reaction(_)
                     | Control::Reply(_)
                     | Control::Copy(_)

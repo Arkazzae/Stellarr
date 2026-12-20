@@ -25,15 +25,15 @@ impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
-    pub(super) fn extra_height(&self, _column: u32) -> u32 {
+    pub(super) fn extra_height(&self, column: u32) -> u32 {
         let Some(m) = self.wire() else { return 0 };
         24 * (u32::from(m.pinned_at.is_some())
-            + m.embeds.len() as u32
             + u32::from(
                 m.reactions
                     .iter()
                     .any(|r| r.emoji != stellarr_client::HEART),
             ))
+            + self.preview_height(column)
             + m.attachments
                 .iter()
                 .map(|a| {
@@ -1157,6 +1157,7 @@ impl ChatScene {
                     }
                     y += 4;
                 }
+                y += self.draw_previews(s, i, x, y, w) as i32;
                 for f in &m.attachments {
                     let image = f.content_type.starts_with("image/");
                     if image {
@@ -1183,17 +1184,6 @@ impl ChatScene {
                         LILAC,
                     );
                     y += if image { 84 } else { 28 };
-                }
-                for e in &m.embeds {
-                    draw(
-                        s,
-                        x,
-                        y,
-                        &format!("{}   ·   {}", e.domain, e.title.as_deref().unwrap_or("")),
-                        14,
-                        LILAC,
-                    );
-                    y += 24;
                 }
                 let mut dx = x;
                 for r in m

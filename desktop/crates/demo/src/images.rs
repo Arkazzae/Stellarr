@@ -46,3 +46,26 @@ impl ChatScene {
         s.bitmap(r, *w, *h, data, round)
     }
 }
+
+impl ChatScene {
+    pub(super) fn draw_preview_image(&self, s: &mut Surface, path: &str, r: Rect, contain: bool) {
+        let Some((_, w, h, data)) = self.images.entries.iter().rev().find(|e| e.0 == path) else {
+            return;
+        };
+        let (sx, sy) = (r.width as f64 / *w as f64, r.height as f64 / *h as f64);
+        let scale = if contain { sx.min(sy) } else { sx.max(sy) };
+        let (width, height) = (
+            (*w as f64 * scale).round().max(1.) as u32,
+            (*h as f64 * scale).round().max(1.) as u32,
+        );
+        let dest = Rect::new(
+            r.x + (r.width as i32 - width as i32) / 2,
+            r.y + (r.height as i32 - height as i32) / 2,
+            width,
+            height,
+        );
+        s.with_clip(r, |s| {
+            s.bitmap(dest, *w, *h, data, false);
+        });
+    }
+}

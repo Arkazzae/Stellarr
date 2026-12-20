@@ -20,11 +20,22 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+pub use stellarr_cache::Embed;
 use stellarr_cache::{Attachment, Cache, Poll, Quote};
 
 /// Canonical destination for a user-confirmed external browser action.
 /// The authenticated client never issues requests to message URLs.
 pub fn safe_link(value: &str) -> Option<String> {
+    Some(checked_url(value)?.to_string())
+}
+
+/// Derive the visible host from the actual destination, not an arbitrary label.
+pub fn preview_destination(value: &str) -> Option<(String, String)> {
+    let url = checked_url(value)?;
+    let host = url.host_str()?.to_ascii_uppercase();
+    Some((url.to_string(), host))
+}
+fn checked_url(value: &str) -> Option<reqwest::Url> {
     if value.len() > 2048
         || !(value.starts_with("https://") || value.starts_with("http://"))
         || value.contains(|c: char| {
@@ -37,8 +48,7 @@ pub fn safe_link(value: &str) -> Option<String> {
     if !parsed.has_host() || !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    let canonical = parsed.to_string();
-    (canonical.len() <= 2048).then_some(canonical)
+    (parsed.as_str().len() <= 2048).then_some(parsed)
 }
 
 #[test]

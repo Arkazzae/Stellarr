@@ -214,6 +214,7 @@ impl ChatScene {
         let mut at = top + self.room().timeline.height(i) as i32
             - self.appearance.style.pad as i32
             - row.extra_height(self.geometry.column()) as i32
+            + row.preview_height(self.geometry.column()) as i32
             + 24 * i32::from(m.pinned_at.is_some())
             + m.poll
                 .as_ref()

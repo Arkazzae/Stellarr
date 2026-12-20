@@ -62,6 +62,7 @@ pub(super) enum Control {
     Cancel,
     Confirm,
     RowAt(usize),
+    Preview(usize, usize),
     Reply(usize),
     Copy(usize),
     Like(usize),
@@ -652,6 +653,11 @@ impl ChatScene {
                 .find(|(_, r)| r.contains(x, y))
                 .map(|(c, _)| c)
                 .or_else(|| {
+                    self.preview_rects(i)
+                        .find(|(_, r)| r.contains(x, y))
+                        .map(|(c, _)| c)
+                })
+                .or_else(|| {
                     Some(
                         if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
                             Reaction(i)
@@ -676,6 +682,14 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
+        if !self.overlay() && !self.shell.drawer {
+            for i in self.room().timeline.visible() {
+                list.extend(
+                    self.preview_rects(i)
+                        .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),
+                );
+            }
+        }
         list.sort_by_key(|(c, _)| {
             !matches!(
                 c,
@@ -988,6 +1002,12 @@ impl ChatScene {
                         }
                     }
                     self.shell.found = None;
+                }
+            }
+            Preview(i, n) => {
+                if let Some(card) = room.messages.get(i).and_then(|row| row.cards().get(n)) {
+                    let url = card.url.clone();
+                    self.confirm_link(url);
                 }
             }
             RowAt(i) => {

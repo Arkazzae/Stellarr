@@ -29,6 +29,7 @@ enum Block {
 
 #[derive(Default)]
 pub(super) struct Rich {
+    pub(super) cards: Vec<embeds::Card>,
     blocks: Vec<Block>,
     revealed: Vec<bool>,
 }
@@ -186,6 +187,58 @@ impl Prose {
 }
 
 impl Rich {
+    pub(super) fn message(m: Message<'_>) -> Option<Box<Self>> {
+        let parsed = Self::parse(m.content);
+        let Some(raw) = m
+            .raw
+            .filter(|raw| !raw.embeds.is_empty() && !m.content.contains("||"))
+        else {
+            return parsed;
+        };
+        let cards: Vec<_> = raw.embeds.iter().filter_map(embeds::Card::new).collect();
+        if cards.is_empty() {
+            return parsed;
+        }
+        let mut rich = parsed.unwrap_or_else(|| {
+            let mut r = Box::<Self>::default();
+            r.prose(m.content);
+            r
+        });
+        // Close only gaps left by rendered links. Never modify the authored
+        // text used for editing, copying or transcript search.
+        rich.blocks.retain_mut(|block| {
+            let Block::Text(p) = block else { return true };
+            let mut shown = Prose::default();
+            let mut gap = false;
+            for run in std::mem::take(&mut p.runs) {
+                if run
+                    .href
+                    .as_ref()
+                    .is_some_and(|url| cards.iter().any(|c| c.url == *url))
+                {
+                    gap = true;
+                    continue;
+                }
+                let mut part = &p.text[run.range];
+                if gap && (shown.text.is_empty() || shown.text.ends_with([' ', '\t'])) {
+                    part = part.trim_start_matches([' ', '\t']);
+                }
+                shown.push(part, run.style, run.href);
+                gap = false;
+            }
+            if gap {
+                shown.text.truncate(shown.text.trim_end().len());
+                shown.runs.retain_mut(|r| {
+                    r.range.end = r.range.end.min(shown.text.len());
+                    !r.range.is_empty()
+                });
+            }
+            *p = shown;
+            !p.text.is_empty()
+        });
+        rich.cards = cards;
+        Some(rich)
+    }
     fn prose(&mut self, text: &str) {
         if text.is_empty() {
             return;
