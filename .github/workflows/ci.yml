@@ -168,7 +168,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
-          key: ${{ runner.os == 'Linux' && matrix.os || '' }}
+          key: ${{ runner.os == 'Linux' && format('{0}-opus-static-v2', matrix.os) || '' }}
       - run: cargo fmt --all --check
       - name: Build bundled Opus for the Linux AppImage
         if: runner.os == 'Linux'
@@ -177,6 +177,7 @@ jobs:
           echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
+          cargo clean -p audiopus_sys --locked --release
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Exercise rendering and caching without timing gates.

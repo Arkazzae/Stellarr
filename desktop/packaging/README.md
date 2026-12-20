@@ -54,6 +54,7 @@ The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/t
 export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo clean -p audiopus_sys --locked
+cargo clean -p audiopus_sys --locked --release
 cargo build --locked --release -p stellarr-desktop
 bash packaging/appimage.sh
 chmod +x target/dist/Stellarr-x86_64.AppImage
