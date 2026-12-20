@@ -1,10 +1,13 @@
+mod home;
 use super::*;
+use home::{Home, Tab};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use view::label;
 
 #[derive(Default)]
 pub(super) struct Panel {
     pub open: bool,
+    home: Home,
     pub unread: bool,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     list: State,
@@ -39,6 +42,15 @@ enum Security {
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    Tab(Tab),
+    Drawer,
+    Server(usize),
+    Find,
+    Profile(String),
+    HideProfile,
+    Exit,
+    ExitRail,
+    Friends,
     History,
     Disable,
     Renew,
@@ -50,10 +62,6 @@ enum Button {
     Submit,
     Input,
     Run(Op),
-}
-struct Entry {
-    text: String,
-    actions: Vec<(&'static str, Op)>,
 }
 struct BoxArea {
     x: i32,
@@ -101,70 +109,27 @@ impl Panel {
     }
     pub fn cursor(&self) -> Cursor {
         match self.hover {
-            Some(Button::Input) => Cursor::Text,
+            Some(Button::Input | Button::Find) => Cursor::Text,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
     }
-    fn entries(&self) -> Vec<Entry> {
-        let mut rows = Vec::new();
-        for r in &self.list.requests {
-            let mut actions = vec![];
-            let incoming = r.direction == "incoming";
-            if incoming {
-                actions.push(("Przyjmij", Op::Accept(r.id.clone())))
-            }
-            actions.push((
-                if incoming { "Odrzuć" } else { "Cofnij" },
-                Op::Dismiss(r.id.clone()),
-            ));
-            rows.push(Entry {
-                text: format!("Zaproszenie · @{}", r.user.username),
-                actions,
-            })
+    fn read_local(&mut self, id: &str) {
+        if let Some(c) = self.list.conversations.iter_mut().find(|c| c.id == id) {
+            c.unread = 0
         }
-        for c in self.list.conversations.iter().rev() {
-            let status = if self
-                .ringing
-                .get(&c.id)
-                .is_some_and(|(_, user)| user.as_ref() == Some(&c.peer.id))
-            {
-                "Dzwoni"
-            } else if c.plain() {
-                "DM"
-            } else {
-                "E2EE"
-            };
-            let badge = if c.unread > 0 {
-                format!(" · {}", c.unread)
-            } else {
-                String::new()
-            };
-            rows.push(Entry {
-                text: format!("{status}{badge} · {}", c.peer.display_name),
-                actions: vec![("Otwórz", Op::Read(c.id.clone(), None))],
-            })
-        }
-        for f in &self.list.friends {
-            let id = &f.user.id;
-            rows.push(Entry {
-                text: format!("Znajomi · @{}", f.user.username),
-                actions: vec![
-                    ("Napisz", Op::Open(id.clone())),
-                    ("Usuń", Op::Remove(id.clone())),
-                    ("Blokuj", Op::Block(id.clone())),
-                ],
-            })
-        }
-        for user in &self.list.blocked {
-            rows.push(Entry {
-                text: format!("Blokada · @{}", user.username),
-                actions: vec![("Odblokuj", Op::Unblock(user.id.clone()))],
-            })
-        }
-        rows
+        self.unread = self.list.conversations.iter().any(|c| c.unread > 0)
+            || self.list.requests.iter().any(|r| r.direction == "incoming");
     }
     fn append(&mut self, message: Message) {
+        if let Some(i) = self
+            .list
+            .conversations
+            .iter()
+            .position(|c| c.id == message.channel_id)
+        {
+            self.list.conversations[..=i].rotate_right(1);
+        }
         if let Some((id, page)) = &mut self.conversation
             && *id == message.channel_id
         {
@@ -287,6 +252,19 @@ impl ChatScene {
         }
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
+        if let View::List(list) | View::Conversation(list, ..) = &view {
+            for user in list
+                .friends
+                .iter()
+                .map(|f| &f.user)
+                .chain(list.conversations.iter().map(|c| &c.peer))
+                .chain(list.requests.iter().map(|r| &r.user))
+            {
+                if let Some(url) = &user.avatar_url {
+                    self.avatar_url(user.id.clone(), url.clone());
+                }
+            }
+        }
         let p = &mut self.social;
         if let View::Changed(id, _) = &view
             && let Some(v) = self
@@ -341,6 +319,7 @@ impl ChatScene {
             }
             return None;
         }
+        p.home.focus = None;
         p.pending = false;
         p.transferring = false;
         p.notice = "";
@@ -395,11 +374,18 @@ impl ChatScene {
                         .all(|m| m.encrypted.is_none() || m.decrypted);
                     p.conversation = Some((id.clone(), page));
                     if mark {
+                        p.read_local(&id);
                         return Some(id);
                     }
                 }
             }
             View::List(list) => {
+                if p.home.tab == Tab::Add && !p.field.body.is_empty() {
+                    p.home.tab = Tab::Pending
+                }
+                p.home.profile = None;
+                p.home.drawer = false;
+                p.home.find = false;
                 p.unlocked = false;
                 p.history = false;
                 p.security = None;
@@ -410,9 +396,13 @@ impl ChatScene {
                 p.field = Draft::default();
                 p.retry = None;
                 p.file = None;
-                p.unread = p.list.conversations.iter().any(|c| c.unread > 0);
+                p.unread = p.list.conversations.iter().any(|c| c.unread > 0)
+                    || p.list.requests.iter().any(|r| r.direction == "incoming");
             }
             View::Conversation(list, id, page) => {
+                p.home.drawer = false;
+                p.home.find = false;
+                p.home.profile = None;
                 p.unlocked = false;
                 p.history = false;
                 p.security = None;
@@ -429,6 +419,7 @@ impl ChatScene {
                     .any(|c| c.id == id && c.unread > 0 && c.plain());
                 p.conversation = Some((id.clone(), page));
                 if mark {
+                    p.read_local(&id);
                     return Some(id);
                 }
             }
@@ -447,13 +438,16 @@ impl ChatScene {
                 p.file = None;
                 p.scroll = 0;
             }
-            View::Marked(_) => {}
+            View::Marked(id) => p.read_local(&id),
         }
         None
     }
     fn social_area(&self) -> BoxArea {
-        let w = self.geometry.w.saturating_sub(28).min(760);
-        let x = ((self.geometry.w - w) / 2) as i32;
+        let x = self.side_width() + 14;
+        let w = self
+            .geometry
+            .w
+            .saturating_sub((x + 14 + self.profile_width()) as u32);
         BoxArea {
             x,
             width: w,
@@ -473,7 +467,11 @@ impl ChatScene {
             (Button::Back, Rect::new(x, 14, 66, 34), "Wróć"),
             (Button::Refresh, Rect::new(end - 76, 14, 76, 34), "Odśwież"),
         ];
-        if let Some(security) = &p.security {
+        if p.security.is_none() {
+            if self.home_controls(&mut controls) {
+                return controls;
+            }
+        } else if let Some(security) = &p.security {
             controls.truncate(1);
             if p.backup_input() {
                 controls.push((
@@ -615,27 +613,16 @@ impl ChatScene {
                     "Starsze",
                 ))
             }
-        } else {
-            controls.push((Button::Renew, Rect::new(x, 56, 120, 28), "Kopia E2EE"));
-            for (i, row) in p.entries().into_iter().enumerate() {
-                let y = 95 + i as i32 * 76 - p.scroll;
-                if y < 95 || y + 60 > bottom - 22 {
-                    continue;
-                }
-                for (col, (text, op)) in row.actions.into_iter().enumerate() {
-                    controls.push((
-                        Button::Run(op),
-                        Rect::new(x + col as i32 * 94, y + 29, 88, 30),
-                        text,
-                    ))
-                }
-            }
         }
         controls
     }
     pub(super) fn social_event(&mut self, event: Event) {
         let area = self.social_area();
         let controls = self.social_buttons();
+        let event = match self.home_event(event, &controls) {
+            Some(e) => e,
+            None => return,
+        };
         let p = &mut self.social;
         let action = match event {
             Event::Move(x, y) => {
@@ -646,7 +633,10 @@ impl ChatScene {
                 return;
             }
             Event::Down => {
-                p.pressed = p.hover.clone();
+                p.pressed = p
+                    .hover
+                    .clone()
+                    .filter(|b| controls.iter().any(|(c, ..)| c == b));
                 return;
             }
             Event::Up => match p.pressed.take() {
@@ -659,7 +649,12 @@ impl ChatScene {
                 return;
             }
             Event::Key(Key::Escape) => Button::Back,
-            Event::Key(Key::Enter) => Button::Submit,
+            Event::Key(Key::Enter) => p
+                .home
+                .focus
+                .clone()
+                .filter(|b| controls.iter().any(|(c, ..)| c == b))
+                .unwrap_or(Button::Submit),
             Event::Scroll(delta) => {
                 let visible = (area.bottom - 117).max(1);
                 if p.conversation.is_some() {
@@ -667,9 +662,9 @@ impl ChatScene {
                     p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
                         .clamp(0, (22 * lines - visible).max(0))
                 } else {
-                    let n = p.entries().len() as i32;
-                    p.scroll = (p.scroll + delta.signum() as i32 * 76)
-                        .clamp(0, 76 * (n - (visible / 76).max(1)).max(0))
+                    let n = p.people().len() as i32;
+                    p.scroll = (p.scroll + delta.signum() as i32 * 52)
+                        .clamp(0, 52 * (n - ((area.bottom - 95) / 52).max(1)).max(0))
                 }
                 p.hover = None;
                 return;
@@ -707,6 +702,10 @@ impl ChatScene {
             }
             return;
         }
+        if self.navigate(&action) {
+            return;
+        }
+        let p = &mut self.social;
         let op = match action {
             Button::Back if p.file.is_some() && p.security.is_none() => {
                 p.file = None;
@@ -829,6 +828,7 @@ impl ChatScene {
             }
             Button::Back if p.conversation.is_none() => {
                 self.social = Panel {
+                    unread: p.unread,
                     ringing: std::mem::take(&mut p.ringing),
                     ..Default::default()
                 };
@@ -865,6 +865,7 @@ impl ChatScene {
                     _ => return,
                 }
             }
+            Button::Submit if p.conversation.is_none() && p.home.tab != Tab::Add => return,
             Button::Submit if p.editable() => {
                 let text = if p.code() {
                     std::mem::take(&mut p.field).body
@@ -926,8 +927,13 @@ impl ChatScene {
             end,
             bottom,
         } = self.social_area();
-        s.clear(rgb(13, 13, 16));
-        s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
+        s.clear(ROOM);
+        if p.security.is_none() && self.draw_home(s) {
+            return;
+        }
+        if p.security.is_some() {
+            s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
+        }
         let title = p.current().map_or("Znajomi", |c| &c.peer.display_name);
         label(s, x + 78, 20, end - 81, title, 17, INK);
         let caption = match p.current() {
@@ -1065,26 +1071,6 @@ impl ChatScene {
                 if lines.is_empty() {
                     draw(s, x, 105, "Brak wiadomości", 15, DIM)
                 }
-            } else {
-                let entries = p.entries();
-                if entries.is_empty() && !p.pending {
-                    label(
-                        s,
-                        x,
-                        104,
-                        end,
-                        "Zaproś znajomych, wpisując nazwę poniżej.",
-                        14,
-                        DIM,
-                    );
-                }
-                for (i, row) in entries.iter().enumerate() {
-                    let y = 95 + i as i32 * 76 - p.scroll;
-                    if y >= 95 && y + 60 <= bottom - 22 {
-                        label(s, x, y + 2, end, &row.text, 15, INK);
-                        s.fill(Rect::new(x, y + 68, w, 1), LINE);
-                    }
-                }
             }
         });
         if !p.editable() && p.security.is_none() {
@@ -1130,7 +1116,11 @@ impl ChatScene {
             LILAC,
         );
         for (button, r, text) in self.social_buttons() {
-            let hovered = p.hover.as_ref() == Some(&button);
+            if self.nav_button(s, &button, r, text) {
+                continue;
+            }
+            let hovered =
+                p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
             if matches!(button, Button::Run(Op::Download(..))) {
                 if hovered {
                     s.border(r, 4, 1, MINT)
@@ -1210,6 +1200,7 @@ mod tests {
                 "Leon Król"
             }
             .into(),
+            ..Default::default()
         }
     }
     fn state() -> State {
@@ -1464,6 +1455,15 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().muted);
         assert_eq!(scene.voice_overlay(), Some(Rect::new(0, 258, 320, 42)));
         scene.social_result(View::List(state()));
+        if scene.side_width() == 0 {
+            let drawer = scene
+                .social_buttons()
+                .into_iter()
+                .find(|(b, ..)| *b == Button::Drawer)
+                .unwrap()
+                .1;
+            click(&mut scene, drawer);
+        }
         let read = scene
             .social_buttons()
             .into_iter()
@@ -1495,6 +1495,15 @@ mod tests {
         click(&mut scene, control(&chat(), Control::Social));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Refresh)));
         scene.social_result(View::List(state()));
+        if scene.side_width() == 0 {
+            let drawer = scene
+                .social_buttons()
+                .into_iter()
+                .find(|(b, ..)| *b == Button::Drawer)
+                .unwrap()
+                .1;
+            click(&mut scene, drawer);
+        }
         let read = scene
             .social_buttons()
             .into_iter()
@@ -1538,31 +1547,102 @@ mod tests {
         assert!(scene.room().draft.body.is_empty());
     }
     #[test]
-    #[ignore = "writes two synthetic previews to STELLARR_PREVIEW_DIR"]
+    fn search_and_invites_do_not_share_fields_or_submit_implicitly() {
+        let mut scene = chat();
+        scene.resize(320, 300);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::List(friends()));
+        scene.event(Event::Text("Maja".into()), 0);
+        assert_eq!(scene.social.people().len(), 1);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Open("maja".into())))
+        );
+        scene.social_result(View::List(friends()));
+        let r = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(b, ..)| *b == Button::Tab(Tab::Add))
+            .unwrap()
+            .1;
+        click(&mut scene, r);
+        assert!(scene.social.field.body.is_empty());
+        scene.event(Event::Text("newuser".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Invite("newuser".into())))
+        );
+    }
+    fn friends() -> State {
+        use stellarr_client::social::{Friend, Request};
+        let mut list = state();
+        for (i, (id, name, status)) in [
+            ("maja", "Maja Nowak", "W górach"),
+            ("leon", "Leon Król", ""),
+            ("amelia", "Amelia Mazur", "Gram w szachy"),
+            ("julia", "Julia Kowalska", "Pracuję"),
+            ("olaf", "Olaf Chmiel", ""),
+            ("lena", "Lena Duda", ""),
+            ("adam", "Adam Wójcik", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut u = person(id);
+            u.display_name = name.into();
+            u.profile.presence = "online".into();
+            u.profile.bio = Some("Fotografia i piesze wędrówki po górach.".into());
+            u.profile.custom_status = Some(status.into());
+            if i < 4 {
+                list.conversations.push(Conversation {
+                    id: format!("dm{i}"),
+                    peer: u.clone(),
+                    unread: if i == 2 { 3 } else { 0 },
+                    encryption: None,
+                });
+            }
+            list.friends.push(Friend { user: u });
+        }
+        list.conversations.remove(1);
+        list.requests.push(Request {
+            id: "pending".into(),
+            direction: "incoming".into(),
+            user: person("ania"),
+        });
+        list
+    }
+    #[test]
+    #[ignore = "write synthetic social UI previews"]
     fn preview_dm() {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-        for unlocked in [false, true] {
-            let mut scene = chat();
-            scene.resize(640, 640);
-            scene.open_social();
-            scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
-            if unlocked {
-                scene.social_result(View::Unlocked("dm".into(), page(true)));
+        for (w, h) in [(1280, 720), (390, 844), (320, 300)] {
+            for name in ["friends", "dm", "locked", "rail"] {
+                let mut scene = chat();
+                scene.resize(w, h);
+                scene.open_social();
+                scene.social_result(View::List(friends()));
+                if name == "dm" || name == "locked" {
+                    scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+                    if name == "dm" {
+                        scene.social_result(View::Unlocked("dm".into(), page(true)));
+                    }
+                } else if name == "rail" {
+                    scene.social.home.drawer = true
+                }
+                let mut s = Surface::new(w, h);
+                scene.draw(&mut s);
+                let mut out = std::io::BufWriter::new(
+                    std::fs::File::create(dir.join(format!("dev-{name}-{w}.ppm"))).unwrap(),
+                );
+                write!(out, "P6\n{w} {h}\n255\n").unwrap();
+                for px in s.pixels().as_chunks::<4>().0 {
+                    out.write_all(&px[..3]).unwrap()
+                }
             }
-            let mut surface = Surface::new(640, 640);
-            scene.draw(&mut surface);
-            let name = if unlocked {
-                "dm-open.ppm"
-            } else {
-                "dm-locked.ppm"
-            };
-            let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join(name)).unwrap());
-            file.write_all(b"P6\n640 640\n255\n").unwrap();
-            for pixel in surface.pixels().as_chunks::<4>().0 {
-                file.write_all(&pixel[..3]).unwrap()
-            }
-            file.flush().unwrap();
         }
     }
 }
