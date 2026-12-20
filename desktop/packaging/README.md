@@ -2,7 +2,7 @@
 
 ## Install a release
 
-Choose the Linux AppImage, Windows per-user NSIS installer or Windows portable ZIP from the `desktop-v0.2.0` release. All three are x86-64 builds. See the [release notes](../releases/0.2.0.md) for the available features and [client guide](../README.md) for controls, sign-in and optional plaintext storage.
+Choose the Linux AppImage, Windows per-user NSIS installer or Windows portable ZIP from the `desktop-v0.3.0` release. All three are x86-64 builds. See the [release notes](../releases/0.3.0.md) for the available features and [client guide](../README.md) for controls, sign-in and optional plaintext storage.
 
 The downloads are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it.
 
@@ -23,6 +23,8 @@ chmod +x Stellarr-x86_64.AppImage
 
 If FUSE is unavailable, run `./Stellarr-x86_64.AppImage --appimage-extract-and-run`.
 
+Windows needs a compatible graphics driver and the x64 Microsoft Visual C++ runtime, including `VCRUNTIME140.dll`. The packages do not ship this DLL. If it is missing, install or repair the x64 Visual C++ Redistributable from Microsoft.
+
 On Windows, compare the PowerShell output with the matching line in `SHA256SUMS`. Substitute `Stellarr-Portable-x64.zip` if you chose the portable archive.
 
 ```powershell
@@ -31,6 +33,17 @@ Get-Content .\SHA256SUMS
 ```
 
 Run the installer and open Stellarr Desktop from Start, or extract the portable archive and run `stellarr-desktop.exe`. Choose **Demo** to try the client offline.
+
+## Optional video support
+
+Video capture and playback use an external FFmpeg executable with libvpx. It runs locally and can receive camera, screen or decoded call data. Install a trusted build separately. Neither package downloads it. Text, audio and DM encryption do not need FFmpeg.
+
+| Platform | Default paths | Capture support |
+| --- | --- | --- |
+| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. Desktop capture uses X11. Wayland screen sharing is unavailable. |
+| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. |
+
+Set `STELLARR_FFMPEG` to an absolute executable path before launch to override discovery. The client does not search PATH. To specify a camera, set `STELLARR_CAMERA` to the Linux device path or Windows DirectShow name. Check device permissions and installed capture drivers if video is unavailable.
 
 ## Build packages
 
@@ -94,4 +107,4 @@ sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.
 sha256sum --check SHA256SUMS
 ```
 
-Publish the three packages and `SHA256SUMS` together under `desktop-v0.2.0`. Use the [0.2.0 release notes](../releases/0.2.0.md) for user-facing instructions and known limits.
+Publish the three packages and `SHA256SUMS` together under `desktop-v0.3.0`. Use the [0.3.0 release notes](../releases/0.3.0.md) for user-facing instructions and known limits.
