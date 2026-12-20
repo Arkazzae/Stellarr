@@ -745,6 +745,44 @@ mod tests {
         vault.lock();
         assert_eq!(job.await, Err(LOCKED));
     }
+    #[tokio::test]
+    async fn account_lock_revokes_call_watch_history_and_queued_transfers() {
+        let epoch = || Epoch {
+            conversation: "dm".into(),
+            me: "me".into(),
+            peer: "peer".into(),
+            id: "now".into(),
+            key: Zeroizing::new(vec![0; 32]),
+            directory: json!({"encryption":{"state":"on","currentEpochId":"now"}}),
+        };
+        for history in [true, false] {
+            let mut vault = Vault::default();
+            if history {
+                vault.reading = Some("dm".into());
+            } else {
+                let current = std::sync::Arc::new(epoch());
+                vault
+                    .calls
+                    .send_replace(Some(std::sync::Arc::downgrade(&current)));
+                vault.active = Some(current);
+            }
+            vault.older.insert("previous".into(), epoch());
+            let mut calls = vault.calls.subscribe();
+            let ready = vault.guarded(async { Ok(()) });
+            let running = vault.guarded(std::future::pending::<ResultWire<()>>());
+            let crate::social::View::Changed(id, state) = vault.invalidate() else {
+                panic!()
+            };
+            assert_eq!(id, "dm");
+            assert_eq!(state.is_none(), history);
+            assert!(calls.has_changed().unwrap() && calls.borrow_and_update().is_none());
+            assert_eq!(ready.await, Err(LOCKED));
+            assert_eq!(running.await, Err(LOCKED));
+            assert!(vault.reading.is_none() && vault.older.is_empty());
+            assert!(vault.sender().is_err() && !vault.plain("dm"));
+        }
+    }
+
     #[test]
     fn only_a_remote_key_change_locks_the_active_epoch() {
         for name in [

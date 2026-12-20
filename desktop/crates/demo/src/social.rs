@@ -1619,6 +1619,42 @@ mod tests {
         }
     }
     #[test]
+    fn account_lock_clears_queued_send_history_and_recovery_fields() {
+        let mut scene = chat();
+        scene.open_social();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.event(Event::Text("draft".into()), 0);
+        scene.event(Event::Drop("file".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.social.transferring);
+        scene.social_result(View::AccountChanged);
+        assert!(scene.take_action().is_none());
+        assert!(!scene.social.pending && !scene.social.transferring);
+        assert!(scene.social.file.is_none() && scene.social.retry.is_none());
+        assert!(scene.social.field.body.is_empty());
+        assert!(!scene.social.unlocked);
+        scene.social_result(View::History("dm".into(), page(true)));
+        scene.social_result(View::AccountChanged);
+        assert!(!scene.social.history);
+        assert!(
+            scene
+                .social
+                .conversation
+                .as_ref()
+                .unwrap()
+                .1
+                .messages
+                .iter()
+                .all(|m| !m.decrypted && m.content.is_empty() && m.attachments.is_empty())
+        );
+        scene.social_result(View::List(state()));
+        scene.social.security = Some(Security::Password("old-ticket".into()));
+        scene.event(Event::Text("secret".into()), 0);
+        scene.social_result(View::AccountChanged);
+        assert!(scene.social.security.is_none() && scene.social.field.body.is_empty());
+    }
+    #[test]
     fn escape_cancels_an_encrypted_file_transfer_and_preserves_draft() {
         let mut scene = chat();
         scene.open_social();
