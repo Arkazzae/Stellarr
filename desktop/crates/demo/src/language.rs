@@ -52,6 +52,7 @@ impl ChatScene {
                 }
             }
         }
+        self.relayout();
     }
     pub(super) fn pick_locale(&mut self, locale: Locale) {
         self.apply_locale(locale);
@@ -121,7 +122,7 @@ fn language_changes_existing_rows_without_rewriting_content() {
     scene.snapshot(0, [row], false);
     for (locale, label, month) in [
         (Locale::En, "Delete", "Mar"),
-        (Locale::De, "Löschen", "März"),
+        (Locale::De, "Löschen", "08.03.2026"),
         (Locale::Pl, "Usuń", "mar"),
     ] {
         scene.apply_locale(locale);

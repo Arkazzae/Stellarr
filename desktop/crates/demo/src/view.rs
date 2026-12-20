@@ -808,23 +808,7 @@ impl ChatScene {
             let focused = self.focus.focused == Some(Input);
             s.rounded(g.field, 16, if focused { OVER } else { FIELD });
             s.border(g.field, 16, 1, LINE);
-            self.paint_edit(
-                s,
-                Input,
-                g.text,
-                &self.room().draft,
-                &if self.room().language().is_some() {
-                    tr!("Wpisz kod", "Enter code", "Code eingeben").to_owned()
-                } else if g.text.width < 160 {
-                    tr_fmt!("Do #{name}", "To #{name}", "An #{name}")
-                } else {
-                    tr_fmt!(
-                        "Napisz na #{name}",
-                        "Message #{name}",
-                        "Nachricht an #{name}"
-                    )
-                },
-            );
+            self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
             let can_send = !pending
                 && !self.room().draft.body.trim().is_empty()
                 && !matches!(self.room().mode, Some(Mode::Delete(..)));

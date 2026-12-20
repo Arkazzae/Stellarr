@@ -154,6 +154,20 @@ impl ChatScene {
         }
         false
     }
+    pub(super) fn composer_hint(&self) -> String {
+        if self.no_text() || !self.room().draft.body.is_empty() {
+            return String::new();
+        }
+        if self.room().language().is_some() {
+            return tr!("Wpisz kod", "Enter code", "Code eingeben").to_owned();
+        }
+        let name = self.channel(self.active);
+        tr_fmt!(
+            "Napisz na #{name}",
+            "Message #{name}",
+            "Nachricht an #{name}"
+        )
+    }
     pub(super) fn show_send(&self) -> bool {
         self.live.as_ref().is_none_or(|l| {
             l.pending[self.active].is_some()
@@ -226,11 +240,17 @@ impl ChatScene {
         }
         let end = g.field.x + g.field.width as i32 - 16 - (buttons * step) as i32;
         g.text.width = (end - g.text.x).max(0) as u32;
-        let count = self
-            .room()
-            .draft
-            .lines(g.text, self.room().language().is_some())
-            .len() as u32;
+        let count = if self.room().draft.body.is_empty() && g.text.width > 0 && g.text.width < 220 {
+            wrap(&self.composer_hint(), 15, g.text.width)
+                .take(2)
+                .count()
+                .max(1) as u32
+        } else {
+            self.room()
+                .draft
+                .lines(g.text, self.room().language().is_some())
+                .len() as u32
+        };
         let dy = 22
             * (count - 1)
                 .min(5)
@@ -370,7 +390,13 @@ impl ChatScene {
         let sel = draft.selection();
         s.with_clip(r, |s| {
             if draft.body.is_empty() && ime.is_empty() {
-                draw(s, r.x, r.y + 1, hint, 15, DIM);
+                if control == Some(Control::Input) && r.height >= 44 && r.width > 0 {
+                    for (i, line) in wrap(hint, 15, r.width).take(2).enumerate() {
+                        draw(s, r.x, r.y + 1 + 22 * i as i32, line, 15, DIM);
+                    }
+                } else {
+                    draw(s, r.x, r.y + 1, hint, 15, DIM);
+                }
             }
             for (i, range) in l
                 .lines
