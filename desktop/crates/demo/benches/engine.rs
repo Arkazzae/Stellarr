@@ -14,6 +14,13 @@ fn measure<T>(
     mut setup: impl FnMut() -> T,
     mut run: impl FnMut(&mut T, usize),
 ) {
+    // A comma-separated STELLARR_CASES selects cases by substring, so paired
+    // runs can repeat only the measurements being compared.
+    if let Some(cases) = std::env::var_os("STELLARR_CASES")
+        && !cases.to_string_lossy().split(',').any(|c| name.contains(c))
+    {
+        return;
+    }
     let mut samples = Vec::with_capacity(SAMPLES);
     for sample in 0..WARMUP + SAMPLES {
         let mut state = setup();
@@ -266,6 +273,62 @@ fn live(kind: &str) {
     );
 }
 
+/// Typing at the end of a wrapped draft with 1,000 rows above, then
+/// recording the frame. Each batch types 32 characters, crossing a wrap.
+fn composer(width: u32, height: u32) {
+    use stellarr_demo::Message;
+    let bodies: Vec<_> = (0..1000)
+        .map(|i| {
+            (
+                format!("m{i}"),
+                format!("Kto idzie dziś na nocny spacer? Grupa {i}"),
+            )
+        })
+        .collect();
+    let mut recorder = Surface::recorder(width, height);
+    measure(
+        &format!("composer type + record / {width}x{height}"),
+        32,
+        || {
+            let mut scene = ChatScene::connected(
+                width,
+                height,
+                "Klub".into(),
+                "Ja".into(),
+                vec!["ogólny".into()],
+            );
+            scene.snapshot(
+                0,
+                bodies.iter().map(|(id, content)| Message {
+                    raw: None,
+                    id,
+                    name: "Emil",
+                    author_id: "emil",
+                    created_at: "2026-12-19 18:00",
+                    content,
+                    own: false,
+                    edited: false,
+                    likes: 0,
+                    liked: false,
+                    reply: None,
+                }),
+                false,
+            );
+            scene.event(
+                Event::Text("Spotkajmy się o 20:30 przy zachodniej bramie, potem ".into()),
+                0,
+            );
+            scene
+        },
+        |scene, i| {
+            scene.event(Event::Text(if i % 6 == 5 { " " } else { "a" }.into()), 0);
+            recorder.reset();
+            scene.draw(&mut recorder);
+            black_box(recorder.commands());
+        },
+    );
+}
+
 fn main() {
     let mut sprites = Surface::recorder(800, 60);
     let mut fallback = || {
@@ -503,6 +566,9 @@ fn main() {
     );
     for kind in ["plain", "links", "provider", "cards", "gif"] {
         live(kind);
+    }
+    for (width, height) in [(1280, 720), (680, 700), (320, 700)] {
+        composer(width, height);
     }
     painting(1280, 720);
     painting(1920, 1080);

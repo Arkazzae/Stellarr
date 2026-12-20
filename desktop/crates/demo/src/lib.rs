@@ -39,6 +39,7 @@ use appearance::{Appearance, Type};
 mod channel_panel;
 mod chat_ops;
 mod code;
+mod composer;
 mod editor;
 mod embeds;
 mod fixture;
