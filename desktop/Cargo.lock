@@ -4191,6 +4191,7 @@ version = "0.3.0"
 dependencies = [
  "cosmic-text",
  "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

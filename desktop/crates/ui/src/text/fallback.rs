@@ -23,6 +23,14 @@ pub(super) fn render(
     size: u32,
     target: Option<(&mut Surface, i32, i32, Color)>,
 ) -> u64 {
+    render_family(value, size, target, false)
+}
+pub(super) fn render_family(
+    value: &str,
+    size: u32,
+    target: Option<(&mut Surface, i32, i32, Color)>,
+    mono: bool,
+) -> u64 {
     let size = match size {
         12..=16 | 18..=20 | 25 | 28 => size,
         _ => 14,
@@ -40,10 +48,15 @@ pub(super) fn render(
             *cache = SwashCache::new();
             *count = 0;
         }
-        let map = runs.entry(size).or_default();
+        let map = runs.entry(size + u32::from(mono) * 256).or_default();
         if !map.contains_key(value) {
             let mut buffer = Buffer::new(system, Metrics::new(size as f32, h as f32));
-            buffer.set_text(system, value, &Attrs::new(), Shaping::Advanced);
+            let attrs = if mono {
+                Attrs::new().family(cosmic_text::Family::Monospace)
+            } else {
+                Attrs::new()
+            };
+            buffer.set_text(system, value, &attrs, Shaping::Advanced);
             let advance = buffer
                 .layout_runs()
                 .next()
