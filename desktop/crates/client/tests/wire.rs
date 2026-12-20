@@ -311,6 +311,7 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
     let mut refreshed = false;
     let mut permutations = 0;
     let mut renamed = false;
+    let mut thread_changes = Vec::new();
     let deadline = Instant::now() + LIMIT;
     loop {
         match channel_event(&client, &rx, deadline) {
@@ -356,6 +357,10 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
                 assert_eq!(layout.rooms[1].section_id.as_deref(), Some("s"));
                 refreshed = true;
             }
+            Event::ThreadChanged(channel, removed) => {
+                assert_eq!(channel, "general");
+                thread_changes.push(removed);
+            }
             Event::Status("Reconnecting") => lost = true,
             Event::Changed(c) => assert!(
                 lost && c.queue && c.inbox && c.events && c.emoji && c.commands && c.outcome
@@ -376,6 +381,7 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
         }
     }
     assert!(renamed);
+    assert_eq!(thread_changes, [None, Some("1".into())]);
     assert_eq!(permutations, 2);
     assert_eq!(lives, 2);
     handle.join().unwrap();
