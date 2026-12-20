@@ -46,6 +46,9 @@ impl ChatScene {
                 v.prepare_share();
                 self.shell.share_warning = true
             }
+            ShareAudio if self.shell.share_warning && self.shell.media_open => {
+                v.toggle_share_audio()
+            }
             ShareTarget if self.shell.share_warning && self.shell.media_open => v.cycle_share(),
             ConfirmShare
                 if self.shell.share_warning
@@ -112,6 +115,18 @@ impl ChatScene {
         } else if self.shell.share_warning {
             add(Media, "Anuluj", 0, false);
             add(ConfirmShare, "Udostępnij", 0, true);
+            if v.can_share_audio() {
+                add(
+                    ShareAudio,
+                    if v.sharing_audio() {
+                        "Usuń dźwięk"
+                    } else {
+                        "Dodaj dźwięk"
+                    },
+                    1,
+                    true,
+                );
+            }
             if v.share_choices() > 1 {
                 add(ShareTarget, "Zmień źródło  ›", 1, false);
             }
@@ -247,14 +262,21 @@ impl ChatScene {
             }
         } else if self.shell.share_warning {
             label(s, x, r.y + 43, end, &v.share_label(), 14, LILAC);
-            for (i, line) in [
-                "Uwaga na prywatne czaty i alerty.",
-                "Dźwięk systemu pozostanie wyłączony.",
-            ]
-            .iter()
-            .enumerate()
-            {
-                label(s, x, r.y + 72 + i as i32 * 22, end, line, 13, BODY);
+            let warning = if v.sharing_audio() {
+                [
+                    "Uwaga na prywatne czaty i alerty.",
+                    "Słychać domyślne wyjście systemu,",
+                    "także inne aplikacje i tę rozmowę.",
+                ]
+            } else {
+                [
+                    "Uwaga na prywatne czaty i alerty.",
+                    "Dźwięk systemu pozostanie wyłączony.",
+                    "",
+                ]
+            };
+            for (i, line) in warning.iter().enumerate() {
+                label(s, x, r.y + 67 + i as i32 * 21, end, line, 13, BODY);
             }
         } else {
             let w = r
@@ -319,7 +341,9 @@ impl ChatScene {
                     mid + 4,
                     bottom - 118,
                     end,
-                    if src == Source::Screen {
+                    if src == Source::Screen && v.sharing_audio() {
+                        "● Ekran + dźwięk"
+                    } else if src == Source::Screen {
                         v.share_kind()
                     } else if v.preview_only() {
                         "Uruchamianie…"
@@ -388,7 +412,11 @@ mod tests {
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
+        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        enter(&mut scene, ShareAudio);
+        assert!(scene.voice.as_ref().unwrap().sharing_audio());
         enter(&mut scene, ShareTarget);
+        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(
             scene.voice.as_ref().unwrap().share_kind(),
             "Wybór systemowy"
@@ -401,7 +429,9 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         enter(&mut scene, Share);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
+        enter(&mut scene, ShareAudio);
         enter(&mut scene, ConfirmShare);
+        assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
         scene.event(Event::Key(Key::Escape), 0);
         scene.shell.drawer = true;
@@ -416,8 +446,12 @@ mod tests {
             scene.event(event, 0);
         }
         assert!(scene.voice.as_ref().unwrap().source().is_none());
+        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         scene.shell.drawer = false;
         enter(&mut scene, Media);
+        enter(&mut scene, Share);
+        assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        scene.event(Event::Key(Key::Escape), 0);
         enter(&mut scene, Camera);
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Camera));
         assert!(scene.voice.as_ref().unwrap().preview_only());

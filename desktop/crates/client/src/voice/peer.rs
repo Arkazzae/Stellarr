@@ -421,6 +421,13 @@ pub(super) async fn run(
                             Ok(None)=>{}
                             Err(_)=>failed=true,
                         }
+                        if !failed && source==Some(Source::Screen) && let Some(screen)=capture.as_mut(){
+                            match screen.sound(){
+                                Ok(Some(packet)) if !permit.revoked()=>peer.send(media_ms,Instant::now(),packet,true)?,
+                                Err(_)=>failed=true,
+                                _=>{}
+                            }
+                        }
                         if monitor && let Some(camera)=capture.as_mut(){
                             match camera.preview(){
                                 Ok(Some(picture)) if last_preview.elapsed()>=Duration::from_millis(100) && out.events.capacity()>=14=>{

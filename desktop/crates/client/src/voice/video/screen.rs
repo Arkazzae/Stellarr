@@ -70,6 +70,7 @@ impl Controller {
         if !self.connected || self.source().is_some() {
             return;
         }
+        self.share_audio = false;
         self.screens.clear();
         if self.tx.is_closed() {
             self.screens.extend([Screen::Desktop, Screen::Portal]);
@@ -84,6 +85,7 @@ impl Controller {
         self.routes.screen = self.screens[0].clone();
     }
     pub fn cancel_share(&mut self) {
+        self.share_audio = false;
         self.screens.clear();
         if self.source() != Some(Source::Screen) {
             self.routes.screen = Screen::default();
@@ -97,8 +99,31 @@ impl Controller {
             return;
         }
         if let Some(i) = self.screens.iter().position(|v| v == &self.routes.screen) {
+            self.share_audio = false;
             self.routes.screen = self.screens[(i + 1) % self.screens.len()].clone();
         }
+    }
+    pub fn can_share_audio(&self) -> bool {
+        self.source().is_none()
+            && !self.screens.is_empty()
+            && (self.routes.screen.desktop() || self.routes.screen.portal())
+            && (self.tx.is_closed()
+                || cfg!(windows)
+                || (cfg!(target_os = "linux")
+                    && env::current_exe()
+                        .is_ok_and(|p| p.with_file_name("stellarr-monitor").is_file())))
+    }
+    pub fn toggle_share_audio(&mut self) {
+        if self.can_share_audio() {
+            self.share_audio = !self.share_audio;
+        }
+    }
+    pub fn sharing_audio(&self) -> bool {
+        self.share_audio
+            || self
+                .capture
+                .as_ref()
+                .is_some_and(|(_, permit)| permit.system && !permit.revoked())
     }
     pub fn share_kind(&self) -> &'static str {
         self.routes.screen.kind()
@@ -106,6 +131,7 @@ impl Controller {
     pub fn share_warning(&self) -> &'static str {
         match self.routes.screen {
             Screen::Desktop => "Udostępnić cały pulpit?",
+            Screen::Portal if self.share_audio => "Wybierz ekran",
             Screen::Portal => "Wybierz ekran lub okno",
             #[cfg(any(windows, test))]
             Screen::Window { .. } => "Udostępnić okno?",

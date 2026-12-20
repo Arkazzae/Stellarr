@@ -87,8 +87,14 @@ async fn session(mut gst: Command, permit: &Permit, quality: u8, tx: SyncSender<
     if let Ok(Ok(closed)) = timeout(Duration::from_secs(5), session.receive_closed()).await {
         futures_util::pin_mut!(closed);
         let select = async {
-            let types =
+            let mut types =
                 proxy.available_source_types().await? & (SourceType::Monitor | SourceType::Window);
+            if permit.system {
+                types &= SourceType::Monitor;
+            }
+            if types.is_empty() {
+                return Ok::<_, ashpd::Error>(None);
+            }
             let mode = if proxy
                 .available_cursor_modes()
                 .await?
@@ -106,6 +112,9 @@ async fn session(mut gst: Command, permit: &Permit, quality: u8, tx: SyncSender<
             let [source] = result.streams() else {
                 return Ok::<_, ashpd::Error>(None);
             };
+            if permit.system && source.source_type() != Some(SourceType::Monitor) {
+                return Ok(None);
+            }
             let fd = proxy.open_pipe_wire_remote(&session).await?;
             Ok(Some((fd, source.pipe_wire_node_id())))
         };

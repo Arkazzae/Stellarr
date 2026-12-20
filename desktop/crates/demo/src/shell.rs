@@ -28,6 +28,7 @@ pub(super) enum Control {
     PublishCamera,
     Share,
     ShareTarget,
+    ShareAudio,
     ConfirmShare,
     Watch,
     ListenShare,
@@ -664,8 +665,8 @@ impl ChatScene {
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
             Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality | StopVideo
-            | Camera | PublishCamera | Share | ShareTarget | ConfirmShare | Watch | ListenShare
-            | MicToggle | SoundToggle => self.media_action(c),
+            | Camera | PublishCamera | Share | ShareTarget | ShareAudio | ConfirmShare | Watch
+            | ListenShare | MicToggle | SoundToggle => self.media_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -1047,8 +1048,10 @@ impl ChatScene {
             match action {
                 Hangup => self.leave_voice(),
                 Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality
-                | StopVideo | Camera | PublishCamera | Share | ShareTarget | ConfirmShare
-                | Watch | ListenShare | MicToggle | SoundToggle => self.media_action(action),
+                | StopVideo | Camera | PublishCamera | Share | ShareTarget | ShareAudio
+                | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
+                    self.media_action(action)
+                }
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}

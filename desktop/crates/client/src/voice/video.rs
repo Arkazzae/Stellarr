@@ -81,6 +81,7 @@ fn command() -> ResultWire<Command> {
 #[derive(Debug, Default)]
 pub(super) struct Permit {
     pub local: bool,
+    pub system: bool,
     children: Mutex<Children>,
     stopped: watch::Sender<bool>,
 }
@@ -88,8 +89,64 @@ pub(super) struct Permit {
 struct Children {
     producer: Option<Child>,
     codec: Option<Child>,
+    audio: Option<Child>,
 }
 impl Permit {
+    pub fn publish(system: bool) -> Self {
+        Self {
+            system,
+            ..Default::default()
+        }
+    }
+    #[cfg(target_os = "linux")]
+    pub fn loopback(&self) -> ResultWire<std::process::ChildStdout> {
+        let mut guard = self.children.lock().unwrap();
+        if !self.system || self.revoked() || guard.codec.is_none() || guard.audio.is_some() {
+            return Err(ERROR);
+        }
+        use std::{
+            fs,
+            os::{fd::AsRawFd, unix::fs::MetadataExt},
+        };
+        let executable = env::current_exe().map_err(|_| ERROR)?;
+        let path = executable.with_file_name("stellarr-monitor");
+        if !path.is_absolute() || path.is_symlink() || !path.is_file() {
+            return Err(ERROR);
+        }
+        let mut file = fs::File::open(&path).map_err(|_| ERROR)?;
+        let meta = file.metadata().map_err(|_| ERROR)?;
+        let mut header = [0; 5];
+        file.read_exact(&mut header).map_err(|_| ERROR)?;
+        if header != *b"\x7fELF\x02"
+            || !meta.is_file()
+            || meta.mode() & 0o6022 != 0
+            || meta.uid() != fs::metadata(&executable).map_err(|_| ERROR)?.uid()
+        {
+            return Err(ERROR);
+        }
+        // Pin the verified file through exec, even if a package update races us.
+        let mut command = Command::new(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        command.env_clear().current_dir("/");
+        for key in ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"] {
+            if let Some(value) = env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| ERROR)?;
+        let child = guard.audio.insert(child);
+        child
+            .stdin
+            .as_mut()
+            .ok_or(ERROR)?
+            .write_all(b"monitor\n")
+            .map_err(|_| ERROR)?;
+        child.stdout.take().ok_or(ERROR)
+    }
     pub fn preview() -> Self {
         Self {
             local: true,
@@ -99,15 +156,19 @@ impl Permit {
     pub fn stop(&self) {
         let mut guard = self.children.lock().unwrap();
         self.stopped.send_replace(true);
-        for mut child in [guard.producer.take(), guard.codec.take()]
-            .into_iter()
-            .flatten()
+        for mut child in [
+            guard.audio.take(),
+            guard.producer.take(),
+            guard.codec.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
-    fn revoked(&self) -> bool {
+    pub fn revoked(&self) -> bool {
         *self.stopped.borrow()
     }
     fn launch(
@@ -147,6 +208,7 @@ pub(super) struct Capture {
     process: Process,
     screen: Option<Screen>,
     monitor: Option<Decoder>,
+    sound: Option<audio::Share>,
     frames: Receiver<Vec<u8>>,
     deadline: Instant,
 }
@@ -225,6 +287,7 @@ impl Capture {
                 deadline: Instant::now() + Duration::from_secs(seconds),
                 screen: None,
                 monitor: None,
+                sound: None,
             },
             tx,
         )
@@ -294,6 +357,16 @@ impl Capture {
             })
             .map_err(|_| ERROR)?;
         Ok(())
+    }
+    pub fn sound(&mut self) -> ResultWire<Option<Vec<u8>>> {
+        let permit = &self.process.0;
+        if !permit.system {
+            return Ok(None);
+        }
+        if self.sound.is_none() {
+            self.sound = Some(audio::Share::start(permit.clone())?);
+        }
+        self.sound.as_mut().ok_or(ERROR)?.packet(permit)
     }
     pub fn preview(&mut self) -> ResultWire<Option<Vec<u8>>> {
         if let Some(decoder) = &mut self.monitor {

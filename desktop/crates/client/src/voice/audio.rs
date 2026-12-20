@@ -1,10 +1,12 @@
 //! CPAL streams run only for an active, negotiated channel. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+mod share;
 use super::{DEVICE, ResultWire};
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+pub(super) use share::Share;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -107,6 +109,15 @@ fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> Res
         dev.default_output_config()
     }
     .map_err(|_| DEVICE)?;
+    open(dev, config, input, samples, failed)
+}
+fn open(
+    dev: Device,
+    config: cpal::SupportedStreamConfig,
+    input: bool,
+    samples: Samples,
+    failed: Flag,
+) -> ResultWire<Stream> {
     if config.channels() == 0 || !(8000..=192000).contains(&config.sample_rate().0) {
         return Err(DEVICE);
     }

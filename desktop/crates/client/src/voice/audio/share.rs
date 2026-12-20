@@ -1,0 +1,125 @@
+//! A separate, explicitly authorized output-monitor stream. Never resolve a
+//! microphone, inherit the voice input queue, or retry on device changes.
+use super::*;
+use crate::voice::video::Permit;
+use std::thread;
+
+pub(in crate::voice) struct Share {
+    encoder: opus::Encoder,
+    samples: Samples,
+    failed: Flag,
+}
+
+impl Share {
+    pub fn start(permit: Arc<Permit>) -> ResultWire<Self> {
+        if !permit.system || permit.local || permit.revoked() {
+            return Err(DEVICE);
+        }
+        let encoder = opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Audio)
+            .map_err(|_| DEVICE)?;
+        let samples = queue();
+        let failed = Flag::default();
+        let pcm = samples.clone();
+        let status = failed.clone();
+        thread::Builder::new()
+            .name("screen-audio".into())
+            .spawn(move || {
+                if run(&permit, pcm, status.clone()).is_err() {
+                    status.store(true, Ordering::Release);
+                    permit.stop();
+                }
+            })
+            .map_err(|_| DEVICE)?;
+        Ok(Self {
+            encoder,
+            samples,
+            failed,
+        })
+    }
+    pub fn packet(&mut self, permit: &Permit) -> ResultWire<Option<Vec<u8>>> {
+        if !permit.system || permit.revoked() || self.failed.load(Ordering::Acquire) {
+            return Err(DEVICE);
+        }
+        let mut q = self.samples.lock().unwrap();
+        if q.len() < N {
+            return Ok(None);
+        }
+        let mut frame = [0.; N];
+        for (out, sample) in frame.iter_mut().zip(q.drain(..N)) {
+            *out = sample;
+        }
+        drop(q);
+        let packet = self
+            .encoder
+            .encode_vec_float(&frame, 1000)
+            .map_err(|_| DEVICE)?;
+        if permit.revoked() {
+            return Err(DEVICE);
+        }
+        Ok(Some(packet))
+    }
+}
+
+#[cfg(windows)]
+fn run(permit: &Permit, samples: Samples, failed: Flag) -> ResultWire<()> {
+    if permit.revoked() {
+        return Err(DEVICE);
+    }
+    // CPAL WASAPI explicitly sets AUDCLNT_STREAMFLAGS_LOOPBACK when
+    // building an input stream on a render endpoint. Require output config.
+    let output = cpal::default_host().default_output_device().ok_or(DEVICE)?;
+    let config = output.default_output_config().map_err(|_| DEVICE)?;
+    if permit.revoked() {
+        return Err(DEVICE);
+    }
+    let _stream = open(output, config, true, samples, failed.clone())?;
+    while !permit.revoked() {
+        if failed.load(Ordering::Acquire) {
+            return Err(DEVICE);
+        }
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn run(permit: &Permit, samples: Samples, _failed: Flag) -> ResultWire<()> {
+    use std::io::Read;
+    let mut pipe = permit.loopback()?;
+    let mut frame = [0u8; N * 4];
+    while !permit.revoked() {
+        pipe.read_exact(&mut frame).map_err(|_| DEVICE)?;
+        let mut q = samples.lock().unwrap();
+        while q.len() > N * 5 {
+            q.pop_front();
+        }
+        q.extend(
+            frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes)),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn run(_: &Permit, _: Samples, _: Flag) -> ResultWire<()> {
+    Err(DEVICE)
+}
+
+#[test]
+fn muted_monitor_never_opens_and_stop_discards_buffered_audio() {
+    assert!(Share::start(Default::default()).is_err());
+    let permit = Permit::publish(true);
+    permit.stop();
+    let mut share = Share {
+        encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Audio).unwrap(),
+        samples: queue(),
+        failed: Default::default(),
+    };
+    share.samples.lock().unwrap().extend([0.; N]);
+    assert!(share.packet(&permit).is_err());
+    assert!(Share::start(Arc::new(permit)).is_err());
+}

@@ -776,6 +776,9 @@ impl ChatScene {
         );
         let (name, accent) = match v.source() {
             Some(stellarr_client::voice::Source::Camera) => ("Kamera", RED),
+            Some(stellarr_client::voice::Source::Screen) if v.sharing_audio() => {
+                ("Ekran + audio", RED)
+            }
             Some(stellarr_client::voice::Source::Screen) => ("Ekran", RED),
             None => (v.rooms[i].name.as_str(), color),
         };

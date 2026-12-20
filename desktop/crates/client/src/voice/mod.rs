@@ -76,6 +76,7 @@ type Receiver = watch::Receiver<Option<Target>>;
 pub struct Controller {
     choices: Option<devices::Choices>,
     screens: Vec<video::Screen>,
+    share_audio: bool,
     pub sources: Vec<Track>,
     pub picture: Option<Vec<u8>>,
     pub preview: Option<Vec<u8>>,
@@ -126,6 +127,7 @@ pub(super) fn controller(
             routes: Default::default(),
             choices: None,
             screens: Vec::new(),
+            share_audio: false,
         },
         rx,
     )
@@ -187,7 +189,9 @@ impl Controller {
         }
         self.video_epoch += 1;
         if self.connected {
-            self.capture = source.map(|s| (s, Default::default()));
+            let system =
+                self.share_audio && self.can_share_audio() && source == Some(Source::Screen);
+            self.capture = source.map(|s| (s, Arc::new(video::Permit::publish(system))));
         }
         self.cancel_share();
         self.send();
@@ -247,6 +251,7 @@ impl Controller {
         self.routes.monitor = false;
         self.routes.listen = false;
         self.sources.clear();
+        self.share_audio = false;
         self.screens.clear();
         self.routes.screen = Default::default();
         self.picture = None;
