@@ -11,6 +11,7 @@ pub(super) struct Panel {
     conversation: Option<(String, Page)>,
     field: Draft,
     unlocked: bool,
+    history: bool,
     rotate: bool,
     file: Option<std::path::PathBuf>,
     security: Option<Security>,
@@ -25,6 +26,8 @@ pub(super) struct Panel {
     confirm: Option<Op>,
 }
 enum Security {
+    History,
+    Review(String),
     Disable(Op),
     Renew,
     Replacement(Secret, String),
@@ -35,6 +38,7 @@ enum Security {
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    History,
     Disable,
     Renew,
     Back,
@@ -62,7 +66,8 @@ impl Panel {
         self.open && (self.security.is_some() || self.code() || self.pending)
     }
     fn can_call(&self, c: &Conversation) -> bool {
-        c.plain() || self.unlocked && c.encryption.as_ref().is_some_and(|e| e.state == "on")
+        !self.history && c.plain()
+            || self.unlocked && c.encryption.as_ref().is_some_and(|e| e.state == "on")
     }
     fn current(&self) -> Option<&Conversation> {
         let id = &self.conversation.as_ref()?.0;
@@ -76,13 +81,16 @@ impl Panel {
                 .is_some_and(|e| e.state == "on")
     }
     fn backup_input(&self) -> bool {
-        matches!(self.security, Some(Security::Renew | Security::Password(_)))
+        matches!(
+            self.security,
+            Some(Security::Renew | Security::Password(_) | Security::History)
+        )
     }
     fn editable(&self) -> bool {
         if self.backup_input() {
             return true;
         }
-        if self.security.is_some() {
+        if self.history || self.security.is_some() {
             return false;
         }
         if self.code() || self.unlocked {
@@ -315,6 +323,7 @@ impl ChatScene {
                 p.retry = None;
                 p.file = None;
                 p.unlocked = false;
+                p.history = false;
                 p.rotate = false;
                 p.verified = None;
                 p.hover = None;
@@ -343,6 +352,22 @@ impl ChatScene {
             }
             View::Prepared(code) => {
                 p.security = Some(code.map_or(Security::Enable, Security::Backup))
+            }
+            View::Reviewed(code, false) => p.security = Some(Security::Review(code)),
+            View::Reviewed(code, true) => {
+                p.verified = Some(code);
+                p.notice = "Kod zgodny · odblokuj rozmowę";
+                p.security = None;
+            }
+            View::History(id, page) => {
+                if p.current().is_some_and(|c| c.id == id) {
+                    p.history = true;
+                    p.unlocked = false;
+                    p.security = None;
+                    p.scroll = 0;
+                    p.notice = "Tylko historia · odśwież, aby wrócić.";
+                    p.conversation = Some((id, page));
+                }
             }
             View::Safety(code) => p.security = Some(Security::Compare(code)),
             View::Error(msg) => {
@@ -375,6 +400,7 @@ impl ChatScene {
             }
             View::List(list) => {
                 p.unlocked = false;
+                p.history = false;
                 p.security = None;
                 p.rotate = false;
                 p.list = list;
@@ -387,6 +413,7 @@ impl ChatScene {
             }
             View::Conversation(list, id, page) => {
                 p.unlocked = false;
+                p.history = false;
                 p.security = None;
                 p.rotate = false;
                 p.field = Draft::default();
@@ -466,7 +493,8 @@ impl ChatScene {
             }
             let text = match security {
                 Security::Disable(_) => "Zezwól bez E2EE",
-                Security::Renew | Security::Password(_) => unreachable!(),
+                Security::Renew | Security::Password(_) | Security::History => unreachable!(),
+                Security::Review(_) => "Kody zgodne",
                 Security::Replacement(..) => "Zapisano kod",
                 Security::Backup(_) => "Zapisano kod",
                 Security::Enable if p.current().is_some_and(Conversation::plain) => "Poproś o E2EE",
@@ -476,7 +504,7 @@ impl ChatScene {
             controls.push((Button::Confirm, Rect::new(x, bottom + 15, 148, 42), text));
             return controls;
         }
-        if let Some(c) = p.current() {
+        if let Some(c) = p.current().filter(|_| !p.history) {
             let mut add = |button, text, offset| {
                 controls.push((button, Rect::new(x + offset, 56, 78, 28), text))
             };
@@ -508,13 +536,25 @@ impl ChatScene {
                 add(Button::Run(Op::Prepare), "Akceptuj", 0);
             } else if p.code() {
                 add(
+                    Button::Run(Op::Review(c.id.clone(), c.peer.id.clone(), None)),
+                    "Kod E2EE",
+                    84,
+                );
+                add(
                     Button::Rotate,
                     if p.rotate { "Anuluj" } else { "Zmień klucz" },
                     0,
                 );
             }
         }
-        if let Some(c) = p.current().filter(|c| !c.plain()) {
+        if p.current().is_some_and(Conversation::plain) && !p.history {
+            controls.push((
+                Button::History,
+                Rect::new(x + 168, 56, width.saturating_sub(254).clamp(34, 78), 28),
+                if width < 330 { "Hist." } else { "Historia" },
+            ));
+        }
+        if let Some(c) = p.current().filter(|c| !c.plain() && !p.history) {
             let text = match &c.encryption {
                 None => "Bez E2EE?",
                 Some(e) if e.state == "requested" => "Odmów",
@@ -545,7 +585,7 @@ impl ChatScene {
             ));
         }
         if let Some((id, page)) = &p.conversation {
-            if p.unlocked {
+            if p.unlocked || p.history {
                 let lines = p.lines(width);
                 let top = 95 + (bottom - 117).max(1) - 22 * lines.len() as i32 + p.scroll;
                 for ((i, _), (_, op)) in lines
@@ -690,6 +730,18 @@ impl ChatScene {
                 p.notice = "";
                 return;
             }
+            Button::History => {
+                if !p.field.body.is_empty()
+                    || self.voice.as_ref().is_some_and(|v| v.current.is_some())
+                {
+                    p.notice = "Wyczyść szkic i zakończ rozmowę.";
+                    return;
+                }
+                p.security = Some(Security::History);
+                p.notice = "Kod odzyskiwania E2EE · limit prób";
+                p.hover = None;
+                return;
+            }
             Button::Renew => {
                 if self
                     .voice
@@ -717,6 +769,10 @@ impl ChatScene {
                 return;
             }
             Button::Confirm => match &p.security {
+                Some(Security::Review(pin)) => {
+                    let Some(c) = p.current() else { return };
+                    Op::Review(c.id.clone(), c.peer.id.clone(), Some(pin.clone()))
+                }
                 Some(Security::Disable(op)) => {
                     let op = op.clone();
                     p.security = None;
@@ -729,7 +785,7 @@ impl ChatScene {
                     p.hover = None;
                     return;
                 }
-                Some(Security::Renew | Security::Password(_)) => return,
+                Some(Security::Renew | Security::Password(_) | Security::History) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 Some(Security::Enable) => {
                     let Some(c) = p.current() else { return };
@@ -791,6 +847,10 @@ impl ChatScene {
             Button::Submit if p.backup_input() => {
                 let value = Secret::new(std::mem::take(&mut p.field).body);
                 match &p.security {
+                    Some(Security::History) if !value.reveal().is_empty() => {
+                        let Some(c) = p.current() else { return };
+                        Op::History(c.id.clone(), c.peer.id.clone(), value)
+                    }
                     Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
                     Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
                     _ => return,
@@ -883,7 +943,7 @@ impl ChatScene {
         } else {
             0
         };
-        let offset = if p.current().is_some_and(|c| !c.plain()) {
+        let offset = if p.current().is_some() && !p.history {
             252
         } else {
             offset
@@ -904,6 +964,14 @@ impl ChatScene {
         s.with_clip(clip, |s| {
             if let Some(security) = &p.security {
                 let (title, details, value) = match security {
+                    Security::History => {
+                        ("Historia E2EE", "Tylko odczyt. Wpisz kod odzyskiwania.", "")
+                    }
+                    Security::Review(code) => (
+                        "Sprawdź tożsamość rozmówcy",
+                        "Porównaj kod innym kanałem przed zmianą.",
+                        code.as_str(),
+                    ),
                     Security::Disable(_) => (
                         "Kontynuować bez E2EE?",
                         "Serwer odczyta nowe wiadomości.",

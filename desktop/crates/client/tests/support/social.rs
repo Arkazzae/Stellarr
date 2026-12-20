@@ -368,8 +368,20 @@ async fn exercise(encrypted: bool) {
             View::Conversation(..)
         ));
         let peer = request.user.id.clone();
+        let View::Reviewed(pin, false) = submit(Op::Review(id.clone(), peer.clone(), None)).await
+        else {
+            panic!("review")
+        };
         assert!(matches!(
-            submit(Op::Unlock(id.clone(), peer.clone(), code)).await,
+            submit(Op::Review(id.clone(), peer.clone(), Some("wrong".into()))).await,
+            View::Error(_)
+        ));
+        assert!(matches!(
+            submit(Op::Review(id.clone(), peer.clone(), Some(pin))).await,
+            View::Reviewed(_, true)
+        ));
+        assert!(matches!(
+            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
             View::Unlocked(..)
         ));
         assert!(matches!(
@@ -439,6 +451,15 @@ async fn exercise(encrypted: bool) {
         ));
         assert!(matches!(
             submit(Op::Disable(id.clone(), peer.clone(), encryption)).await,
+            View::Conversation(..)
+        ));
+        let history = submit(Op::History(id.clone(), peer.clone(), code)).await;
+        assert!(
+            matches!(&history,View::History(_,page) if page.messages.iter().any(|m|m.decrypted && m.content=="first epoch"))
+        );
+        assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
+        assert!(matches!(
+            submit(Op::Read(id.clone(), None)).await,
             View::Conversation(..)
         ));
         assert!(matches!(submit(send(peer.clone())).await, View::Sent(_)));

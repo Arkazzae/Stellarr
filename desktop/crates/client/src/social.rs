@@ -98,6 +98,8 @@ pub enum Op {
     Setup(Secret),
     Enable(String, bool),
     Disable(String, String, Option<Encryption>),
+    Review(String, String, Option<String>),
+    History(String, String, Secret),
     Safety(String),
     Rotate(String, String, Secret),
     Unlock(String, String, Secret),
@@ -140,6 +142,8 @@ pub enum View {
     BackupSaved,
     Safety(String),
     Unlocked(String, Page),
+    Reviewed(String, bool),
+    History(String, Page),
     List(State),
     Conversation(State, String, Page),
     Older(String, Page),
@@ -272,7 +276,7 @@ pub(crate) async fn run(
                 }
             }
         }
-        View::Older(_, data) | View::Unlocked(_, data) => {
+        View::Older(_, data) | View::Unlocked(_, data) | View::History(_, data) => {
             for m in &mut data.messages {
                 vault.present(m);
             }
@@ -284,7 +288,12 @@ pub(crate) async fn run(
 async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) -> ResultWire<View> {
     let url = format!("{}/api/social", api.origin);
     let client = &api.client;
-    let rotate = matches!(op, Op::Rotate(..));
+    use crate::e2ee::Purpose;
+    let purpose = match op {
+        Op::Rotate(..) => Purpose::Rotate,
+        Op::History(..) => Purpose::Read,
+        _ => Purpose::Active,
+    };
     let request = match op {
         Op::Download(..) | Op::CancelTransfer => return Err(INVALID),
         Op::Decline(id) => {
@@ -369,10 +378,21 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 page(api, &id, None).await?,
             ));
         }
-        Op::Unlock(id, peer, code) | Op::Rotate(id, peer, code) => {
-            vault.unlock(api, me, &id, &peer, &code.0, rotate).await?;
+        Op::Review(id, peer, confirmed) => {
+            let pin = vault
+                .review(api, me, &id, &peer, confirmed.as_deref())
+                .await?;
+            return Ok(View::Reviewed(pin, confirmed.is_some()));
+        }
+        Op::Unlock(id, peer, code) | Op::Rotate(id, peer, code) | Op::History(id, peer, code) => {
+            let reading = purpose == Purpose::Read;
+            vault.unlock(api, me, &id, &peer, &code.0, purpose).await?;
             let data = page(api, &id, None).await?;
-            return Ok(View::Unlocked(id, data));
+            return Ok(if reading {
+                View::History(id, data)
+            } else {
+                View::Unlocked(id, data)
+            });
         }
         Op::Sealed {
             file,

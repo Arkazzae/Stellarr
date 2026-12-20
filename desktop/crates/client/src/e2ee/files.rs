@@ -124,12 +124,7 @@ impl Vault {
         payload: &Value,
         id: &str,
     ) -> ResultWire<impl Future<Output = ResultWire<()>> + Send + use<>> {
-        let active = self
-            .active
-            .as_ref()
-            .filter(|e| e.conversation == conversation)
-            .ok_or(LOCKED)?;
-        let epoch = self.older.get(field(payload, "epochId")?).unwrap_or(active);
+        let epoch = self.reader(conversation, payload)?;
         let body = epoch.decrypt(author, payload)?;
         let file = body
             .attachments

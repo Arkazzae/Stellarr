@@ -155,9 +155,11 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
 pub(super) async fn history(
     api: &Api,
     private: &Account,
-    active: &Epoch,
+    keys: &Value,
+    previous_keys: &[Value],
 ) -> ResultWire<HashMap<String, Epoch>> {
-    let id = &active.conversation;
+    let id = field(keys, "conversationId")?;
+    let current = &keys["encryption"]["currentEpochId"];
     let mut after = 0;
     let mut older = HashMap::new();
     let mut seen = HashSet::new();
@@ -167,7 +169,7 @@ pub(super) async fn history(
             api.origin
         ))))
         .await?;
-        if page["currentEpochId"] != active.id {
+        if &page["currentEpochId"] != current {
             return Err(LOCKED);
         }
         let previous = after;
@@ -182,10 +184,10 @@ pub(super) async fn history(
                 return Err(INVALID);
             }
             after = sequence;
-            if epoch_id == active.id {
+            if current == epoch_id {
                 continue;
             }
-            if let Ok(old) = historical(private, active, item) {
+            if let Ok(old) = historical(private, keys, item, previous_keys) {
                 older.insert(old.id.clone(), old);
             }
         }
@@ -200,14 +202,22 @@ pub(super) async fn history(
 }
 
 // A retired account identity is never eligible for a new message or call.
-fn historical(account: &Account, active: &Epoch, item: &Value) -> ResultWire<Epoch> {
+fn historical(
+    account: &Account,
+    directory: &Value,
+    item: &Value,
+    previous: &[Value],
+) -> ResultWire<Epoch> {
+    let me = field(&directory["self"], "userId")?;
+    let peer = field(&directory["peer"], "userId")?;
+    let id = field(directory, "conversationId")?;
     let recipients = item["recipients"].as_array().ok_or(INVALID)?;
     let has_account = |key: &Value| {
-        recipients.iter().any(|r| {
-            r["kind"] == "account" && r["userId"] == active.me && r["keyId"] == key["keyId"]
-        })
+        recipients
+            .iter()
+            .any(|r| r["kind"] == "account" && r["userId"] == me && r["keyId"] == key["keyId"])
     };
-    let current = &active.directory["self"]["accountKey"];
+    let current = &directory["self"]["accountKey"];
     let (private, own) = if has_account(current) {
         (&account.active, current)
     } else if let Some((private, old)) = &account.archived
@@ -218,40 +228,45 @@ fn historical(account: &Account, active: &Epoch, item: &Value) -> ResultWire<Epo
         return Err(LOCKED);
     };
     if item["version"] == 1 {
-        if !recipients.iter().any(|r| r["userId"] == active.peer)
+        if !recipients.iter().any(|r| r["userId"] == peer)
             || recipients
                 .iter()
-                .any(|r| r["userId"] != active.me && r["userId"] != active.peer)
+                .any(|r| r["userId"] != me && r["userId"] != peer)
         {
             return Err(LOCKED);
         }
-        let key =
-            Epoch::unwrap_material(private, item, &active.conversation, field(own, "keyId")?)?;
+        let key = Epoch::unwrap_material(private, item, id, field(own, "keyId")?)?;
         if key.len() != 32 {
             return Err(LOCKED);
         }
         return Ok(Epoch {
-            conversation: active.conversation.clone(),
-            me: active.me.clone(),
-            peer: active.peer.clone(),
+            conversation: id.into(),
+            me: me.into(),
+            peer: peer.into(),
             id: field(item, "id")?.into(),
             key,
             directory: Value::Null,
         });
     }
-    // Require the same bound peer key, even for an archived self key.
-    let mut keys = active.directory.clone();
+    // A previous peer identity must already have been bound locally. The
+    // envelope must still authenticate the exact corresponding public key.
+    let mut keys = directory.clone();
+    let other = recipients
+        .iter()
+        .find(|r| r["kind"] == "account" && r["userId"] == peer)
+        .ok_or(LOCKED)?;
+    if keys["peer"]["accountKey"]["keyId"] != other["keyId"] {
+        keys["peer"]["accountKey"] = previous
+            .iter()
+            .find(|old| old["keyId"] == other["keyId"])
+            .ok_or(LOCKED)?
+            .clone();
+    }
     keys["self"]["accountKey"] = own.clone();
     keys["currentEpoch"] = item.clone();
     keys["recipients"] = item["recipients"].clone();
     keys["encryption"]["currentEpochId"] = item["id"].clone();
-    let mut old = Epoch::load(
-        private,
-        keys,
-        &active.me,
-        &active.peer,
-        &active.conversation,
-    )?;
+    let mut old = Epoch::open_epoch(private, keys, me, peer, id)?;
     old.directory = Value::Null;
     Ok(old)
 }
@@ -397,7 +412,8 @@ mod tests {
             id: "next".into(),
             key: Zeroizing::new(vec![3; 32]),
         };
-        let historical_epoch = historical(&account, &active, &keys["currentEpoch"]).unwrap();
+        let historical_epoch =
+            historical(&account, &active.directory, &keys["currentEpoch"], &[]).unwrap();
         assert_eq!(
             historical_epoch.decrypt(peer, &f["message"]).unwrap().text,
             "Zażółć 🌌"
@@ -416,7 +432,7 @@ mod tests {
         envelope["ephemeralPublicKey"] = json!(public);
         let legacy = json!({"id":"legacy","version":1,"recipients":keys["recipients"],"envelopes":[envelope]});
         assert_eq!(
-            historical(&account, &active, &legacy)
+            historical(&account, &active.directory, &legacy, &[])
                 .unwrap()
                 .key
                 .as_slice(),

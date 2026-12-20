@@ -269,6 +269,18 @@ impl Epoch {
         )
     }
     fn load(private: &PrivateKey, keys: Value, me: &str, peer: &str, id: &str) -> ResultWire<Self> {
+        if keys["encryption"]["state"] != "on" {
+            return Err(LOCKED);
+        }
+        Self::open_epoch(private, keys, me, peer, id)
+    }
+    fn open_epoch(
+        private: &PrivateKey,
+        keys: Value,
+        me: &str,
+        peer: &str,
+        id: &str,
+    ) -> ResultWire<Self> {
         let epoch = &keys["currentEpoch"];
         let own = &keys["self"]["accountKey"];
         let other = &keys["peer"]["accountKey"];
@@ -285,7 +297,6 @@ impl Epoch {
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || me == peer
-            || keys["encryption"]["state"] != "on"
             || keys["encryption"]["currentEpochId"] != epoch_id
             || epoch["version"] != 2
             || own_id == other_id
@@ -390,6 +401,12 @@ async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
     let answer: Value = http::decode(response).await?;
     account_key(&enc, &answer, own)
 }
+#[derive(PartialEq)]
+pub(crate) enum Purpose {
+    Read,
+    Active,
+    Rotate,
+}
 #[derive(Default)]
 pub(crate) struct Vault {
     replacement: Option<setup::Pending>,
@@ -400,6 +417,8 @@ pub(crate) struct Vault {
     pub(crate) calls: tokio::sync::watch::Sender<Option<std::sync::Weak<Epoch>>>,
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
+    known_peers: HashMap<String, Vec<Value>>,
+    reading: Option<String>,
     protected: HashSet<String>,
     confirmed_plain: HashSet<String>,
 }
@@ -408,11 +427,17 @@ impl Vault {
         self.calls.send_replace(None);
         self.active = None;
         self.older.clear();
+        self.reading = None;
         self.replacement = None;
     }
     pub fn changed(&mut self, name: &str, data: &Value) -> Option<crate::social::View> {
         use crate::social::{Encryption, View};
         let id = data["conversationId"].as_str()?;
+        if self.reading.as_deref() == Some(id) {
+            self.lock();
+            self.protect(id);
+            return Some(View::Changed(id.to_owned(), None));
+        }
         let active = self.active.as_ref().filter(|e| e.conversation == id);
         let encryption = if name == "DirectEncryptionChanged" {
             data["encryption"].clone()
@@ -446,7 +471,7 @@ impl Vault {
         Some(View::Changed(id.to_owned(), state))
     }
     pub fn plain(&self, id: &str) -> bool {
-        !self.protected.contains(id)
+        self.reading.as_deref() != Some(id) && !self.protected.contains(id)
     }
     pub fn allow_plain(&mut self, id: &str) {
         self.lock();
@@ -465,6 +490,42 @@ impl Vault {
             .ok_or(LOCKED)?;
         setup::safety(&epoch.directory)
     }
+    fn remember(&mut self, peer: &str, pin: String, keys: &Value) {
+        self.pins.insert(peer.into(), pin);
+        let seen = self.known_peers.entry(peer.into()).or_default();
+        let other = &keys["peer"]["accountKey"];
+        if !seen.contains(other) {
+            if seen.len() >= 16 {
+                seen.remove(0);
+            }
+            seen.push(other.clone());
+        }
+    }
+    pub async fn review(
+        &mut self,
+        api: &Api,
+        me: &str,
+        id: &str,
+        peer: &str,
+        confirmed: Option<&str>,
+    ) -> ResultWire<String> {
+        let keys = directory(api, id).await?;
+        if keys["conversationId"] != id
+            || keys["self"]["userId"] != me
+            || keys["peer"]["userId"] != peer
+            || me == peer
+        {
+            return Err(LOCKED);
+        }
+        let pin = setup::safety(&keys)?;
+        if let Some(expected) = confirmed {
+            if pin != expected || self.active.is_some() {
+                return Err(LOCKED);
+            }
+            self.remember(peer, pin.clone(), &keys);
+        }
+        Ok(pin)
+    }
     pub async fn unlock(
         &mut self,
         api: &Api,
@@ -472,15 +533,22 @@ impl Vault {
         id: &str,
         peer: &str,
         code: &str,
-        rotate: bool,
+        purpose: Purpose,
     ) -> ResultWire<()> {
         self.lock();
-        self.protect(id);
+        if purpose != Purpose::Read {
+            self.protect(id);
+        }
         let keys = directory(api, id).await?;
         if keys["conversationId"] != id
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
-            || keys["encryption"]["state"] != "on"
+            || (purpose != Purpose::Read && keys["encryption"]["state"] != "on")
+            || (purpose == Purpose::Read
+                && !matches!(
+                    keys["encryption"]["state"].as_str(),
+                    Some("off" | "requested")
+                ))
             || me == peer
         {
             return Err(LOCKED);
@@ -490,27 +558,42 @@ impl Vault {
             return Err("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.");
         }
         let private = restore(api, code, &keys["self"]["accountKey"]).await?;
-        let keys = if rotate || keys["encryption"]["currentEpochId"].is_null() {
+        let previous = self.known_peers.get(peer).map_or(&[][..], Vec::as_slice);
+        if purpose == Purpose::Read {
+            let history = setup::history(api, &private, &keys, previous).await?;
+            if history.is_empty() || directory(api, id).await? != keys {
+                return Err("Brak dostępnych kluczy historii.");
+            }
+            self.older = history;
+            self.reading = Some(id.into());
+            self.remember(peer, pin, &keys);
+            return Ok(());
+        }
+        let keys = if purpose == Purpose::Rotate || keys["encryption"]["currentEpochId"].is_null() {
             setup::rotate(api, &keys).await?
         } else {
             keys
         };
         let active = Epoch::load(&private.active, keys, me, peer, id)?;
-        self.older = setup::history(api, &private, &active).await?;
-        self.pins.insert(peer.into(), pin);
+        self.older = setup::history(api, &private, &active.directory, previous).await?;
+        self.remember(peer, pin, &active.directory);
         let active = std::sync::Arc::new(active);
         self.calls
             .send_replace(Some(std::sync::Arc::downgrade(&active)));
         self.active = Some(active);
         Ok(())
     }
+    fn reader(&self, conversation: &str, data: &Value) -> ResultWire<&Epoch> {
+        let id = field(data, "epochId")?;
+        self.older
+            .get(id)
+            .or(self.active.as_deref())
+            .filter(|e| e.conversation == conversation && e.id == id)
+            .ok_or(LOCKED)
+    }
     pub fn present(&self, message: &mut Message) {
-        if let Some(epoch) = &self.active
-            && message.channel_id == epoch.conversation
-            && let Some(data) = &message.encrypted
-            && let Some(epoch) = data["epochId"]
-                .as_str()
-                .map(|id| self.older.get(id).unwrap_or(epoch))
+        if let Some(data) = &message.encrypted
+            && let Ok(epoch) = self.reader(&message.channel_id, data)
             && let Ok(body) = epoch.decrypt(&message.author.id, data)
         {
             message.content = body.text;
