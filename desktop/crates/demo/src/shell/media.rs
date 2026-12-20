@@ -348,7 +348,11 @@ impl ChatScene {
         } else {
             "Dźwięk i obraz"
         };
-        label(s, x, r.y + 12, end, title, 18, INK);
+        if self.shell.sound_page == Some(5) && v.current.is_none() {
+            label(s, x, r.y + 13, end - 46, &v.probe_status(), 13, MINT);
+        } else {
+            label(s, x, r.y + 12, end, title, 18, INK);
+        }
         if let Some(page) = self.shell.sound_page {
             label(
                 s,
@@ -378,21 +382,16 @@ impl ChatScene {
                         BODY,
                     );
                 }
-                label(
-                    s,
-                    x,
-                    bottom - 118,
-                    end,
-                    if v.current.is_some() {
-                        "Testy dostępne poza rozmową."
-                    } else {
-                        ""
-                    },
-                    13,
-                    DIM,
-                );
-                if v.current.is_none() {
-                    label(s, x, bottom - 118, end, &v.probe_status(), 13, MINT);
+                if v.current.is_some() {
+                    label(
+                        s,
+                        x,
+                        bottom - 78,
+                        end,
+                        "Testy dostępne poza rozmową.",
+                        13,
+                        DIM,
+                    );
                 }
             } else if page == 4 {
                 label(
@@ -598,6 +597,22 @@ mod tests {
             }
         }
         panic!("missing {control:?}");
+    }
+    #[test]
+    fn voice_settings_before_call_never_select_a_seat() {
+        let mut scene = call(320, 300);
+        scene.leave_voice();
+        scene.event(Event::Key(Key::VoicePanel), 0);
+        assert!(scene.shell.media_open);
+        enter(&mut scene, Tune(1, false));
+        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "95%");
+        for page in 1..=5 {
+            enter(&mut scene, AudioPage);
+            assert_eq!(scene.shell.sound_page, Some(page));
+        }
+        scene.event(Event::Key(Key::Escape), 0);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(!scene.shell.media_open && v.muted && v.current.is_none());
     }
     #[test]
     fn voice_talk_releases_on_blur() {
