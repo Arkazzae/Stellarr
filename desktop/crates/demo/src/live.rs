@@ -439,7 +439,7 @@ impl ChatScene {
     }
 }
 
-fn polish_stamp(local: &str) -> Option<String> {
+pub(super) fn polish_stamp(local: &str) -> Option<String> {
     let months = [
         "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
     ];

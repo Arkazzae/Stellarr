@@ -595,7 +595,10 @@ impl ChatScene {
             s.fill(Rect::new(start, 17, 1, 18), LINE);
             label(s, start + 12, 17, right, topic, 13, DIM);
         }
-        s.fill(Rect::new(v.x, 51, v.width, 1), LINE);
+        s.fill(
+            Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),
+            LINE,
+        );
         if self.shell.search {
             s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
             self.paint_edit(

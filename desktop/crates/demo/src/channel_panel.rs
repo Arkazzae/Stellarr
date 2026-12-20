@@ -23,10 +23,12 @@ struct Card {
     id: String,
     author: String,
     preview: String,
+    stamp: String,
+    highlight: std::ops::Range<usize>,
     raw: Option<Arc<Wire>>,
 }
 impl Card {
-    fn message(m: Wire) -> Self {
+    fn message(m: Wire, query: &str) -> Self {
         let text = if !m.content.is_empty() {
             m.content.as_str()
         } else if let Some(p) = &m.poll {
@@ -36,13 +38,57 @@ impl Card {
         } else {
             "Załącznik"
         };
+        let local = stellarr_client::chat_ops::agenda::clock::stamp(&m.created_at);
+        let (preview, highlight) = excerpt(text, query);
         Self {
+            stamp: live::polish_stamp(&local).unwrap_or(local),
             id: m.id.clone(),
             author: m.author.display_name.clone(),
-            preview: snippet(text),
+            preview,
+            highlight,
             raw: Some(Arc::new(m)),
         }
     }
+}
+
+// Lowercase can expand a single scalar (İ → i + combining dot).
+// Map the match back to the original range before clipping a long excerpt.
+fn excerpt(text: &str, query: &str) -> (String, std::ops::Range<usize>) {
+    if query.is_empty() || text.contains("||") {
+        return (snippet(text), 0..0);
+    }
+    let clean = text.replace(char::is_control, " ");
+    let text = clean.as_str();
+    let lower: String = text.chars().flat_map(char::to_lowercase).collect();
+    let Some(start) = lower.find(query) else {
+        return (snippet(text), 0..0);
+    };
+    let mut offset = 0;
+    let mut at = None;
+    for (i, c) in text.char_indices() {
+        offset += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if offset > start {
+            at.get_or_insert(i);
+        }
+        if offset >= start + query.len() {
+            let at = at.unwrap();
+            let from = if i < 220 && width(&text[..i + c.len_utf8()], 14) < 425 {
+                0
+            } else {
+                text[..at].char_indices().rev().nth(9).map_or(0, |(i, _)| i)
+            };
+            let mut preview = if from > 0 {
+                String::from("…")
+            } else {
+                String::new()
+            };
+            let a = preview.len() + at - from;
+            preview.push_str(&snippet(&text[from..]));
+            let b = (a + i + c.len_utf8() - at).min(preview.len());
+            return (preview, a..b);
+        }
+    }
+    (snippet(text), 0..0)
 }
 
 fn snippet(text: &str) -> String {
@@ -76,6 +122,7 @@ pub(super) struct ChannelPanel {
     busy: bool,
     tab: usize,
     query: Draft,
+    searched: String,
     rows: Vec<Card>,
     root: Option<String>,
     next: Option<Op>,
@@ -111,6 +158,16 @@ impl ChannelPanel {
         self.rows.clear();
         self.next = None;
         self.root = None;
+        self.searched = if tab == 0 {
+            self.query
+                .body
+                .trim()
+                .chars()
+                .flat_map(char::to_lowercase)
+                .collect()
+        } else {
+            String::new()
+        };
         let op = match tab {
             1 => Op::Pins,
             4 => Op::Threads,
@@ -182,15 +239,20 @@ impl ChannelPanel {
     }
 }
 impl ChatScene {
+    pub(super) fn header_end(&self) -> i32 {
+        let g = &self.geometry;
+        g.end()
+            + if self.panel.open && g.w >= 1280 {
+                PANEL_WIDTH as i32
+            } else {
+                0
+            }
+    }
     fn panel_rect(&self) -> Rect {
         let g = &self.geometry;
         let y = TOP + self.voice_inset() as i32;
         let w = PANEL_WIDTH.min(g.viewport.width);
-        let end = if g.w >= 1280 {
-            g.end() + PANEL_WIDTH as i32
-        } else {
-            g.end()
-        };
+        let end = self.header_end();
         Rect::new(end - w as i32, y, w, g.h.saturating_sub(y as u32))
     }
     pub(super) fn open_channel_panel(&mut self, tab: usize) {
@@ -258,7 +320,16 @@ impl ChatScene {
         p.pressed = None;
         match result {
             ResultView::Rows(rows, next) => {
-                p.rows.extend(rows.into_iter().map(Card::message));
+                let mut ids = p
+                    .rows
+                    .iter()
+                    .map(|r| r.id.clone())
+                    .collect::<std::collections::HashSet<_>>();
+                p.rows.extend(
+                    rows.into_iter()
+                        .filter(|m| ids.insert(m.id.clone()))
+                        .map(|m| Card::message(m, &p.searched)),
+                );
                 p.next = next;
             }
             ResultView::Threads(threads) => {
@@ -268,6 +339,8 @@ impl ChatScene {
                         id: t.root.id,
                         author: format!("{} · {}", t.root.author_name, t.reply_count),
                         preview: snippet(&t.root.preview),
+                        stamp: String::new(),
+                        highlight: 0..0,
                         raw: None,
                     })
                     .collect()
@@ -276,7 +349,7 @@ impl ChatScene {
                 p.root = Some(id);
                 p.first = 0;
                 p.selected = None;
-                p.rows = rows.into_iter().map(Card::message).collect()
+                p.rows = rows.into_iter().map(|m| Card::message(m, "")).collect()
             }
             ResultView::Error(message) => p.error = Some(message),
             ResultView::Done => {
@@ -542,7 +615,9 @@ impl ChatScene {
                     || matches!(hover,Some(Hit::Entry(j)|Hit::Detail(j)) if j==i);
                 let b = Rect::new(x + 9, at, r.width.saturating_sub(18), CARD as u32 - 6);
                 s.rounded(b, 9, if active { SOFT } else { FIELD });
-                label(s, x + 19, at + 8, end - 48, &card.author, 14, LILAC);
+                let date_x = end - 46 - width(&card.stamp, 12).min(134) as i32;
+                label(s, x + 19, at + 8, date_x - 6, &card.author, 14, LILAC);
+                label(s, date_x, at + 10, end - 42, &card.stamp, 12, DIM);
                 if card.raw.is_some() {
                     icon(s, "dots", end - 34, at + 9, 16, BODY)
                 }
@@ -550,15 +625,24 @@ impl ChatScene {
                     .take(2)
                     .enumerate()
                 {
-                    label(
-                        s,
-                        x + 19,
-                        at + 30 + line as i32 * 20,
-                        end - 43,
-                        value,
-                        14,
-                        INK,
-                    )
+                    let y = at + 30 + line as i32 * 20;
+                    label(s, x + 19, y, end - 43, value, 14, INK);
+                    let base = value.as_ptr() as usize - card.preview.as_ptr() as usize;
+                    let a = card.highlight.start.saturating_sub(base);
+                    let b = card.highlight.end.saturating_sub(base).min(value.len());
+                    if a < b {
+                        let dx = width(&value[..a], 14);
+                        let rect = Rect::new(
+                            x + 19 + dx as i32,
+                            y,
+                            width(&value[..b], 14).saturating_sub(dx),
+                            19,
+                        );
+                        s.with_clip(rect, |s| {
+                            s.fill(rect, BRAND);
+                            draw(s, x + 19, y, value, 14, ON_BRAND);
+                        })
+                    }
                 }
             }
             let bottom = r.y + r.height as i32 - 36;
@@ -610,6 +694,7 @@ mod tests {
         let mut m = Wire {
             id: id.into(),
             content: text.into(),
+            created_at: "2026-01-03T13:15:00Z".into(),
             ..Wire::default()
         };
         m.author.display_name = "Mira Lis".into();
@@ -620,6 +705,30 @@ mod tests {
             panic!()
         };
         token
+    }
+    #[test]
+    fn submitted_search_keeps_unicode_ranges_across_pages_and_masks_spoilers() {
+        let mut c = scene(1280, 720);
+        c.open_channel_panel(0);
+        c.event(Event::Text("ŻÓŁĆ".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        let n = token(&mut c);
+        c.event(Event::Text(" nowe".into()), 0);
+        let mut text = "İ… \u{85}".repeat(120);
+        text.push_str("Żółć! ŻÓŁĆ");
+        c.lookup_result(
+            0,
+            n,
+            ResultView::Rows(
+                vec![hit("a", &text), hit("a", &text), hit("b", "||ŻÓŁĆ||")],
+                None,
+            ),
+        );
+        assert_eq!(c.panel.rows.len(), 2);
+        let row = &c.panel.rows[0];
+        assert_eq!(&row.preview[row.highlight.clone()], "Żółć");
+        assert!(row.stamp.contains("sty"));
+        assert!(!c.panel.rows[1].preview.contains("ŻÓŁĆ"));
     }
     #[test]
     fn panel_reflows_at_desktop_width_ignores_stale_requests_and_keeps_drafts() {
@@ -705,6 +814,7 @@ mod tests {
             c.rooms[0].timeline = Timeline::new(&heights, c.geometry.viewport.height);
             c.open_channel_panel(0);
             c.event(Event::Text("spacer".into()), 0);
+            c.event(Event::Key(Key::Enter), 0);
             let t = token(&mut c);
             c.lookup_result(
                 0,

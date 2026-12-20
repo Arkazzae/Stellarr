@@ -464,7 +464,7 @@ impl ChatScene {
             if v.x == 0 {
                 list.push((Menu, Rect::new(8, 10, 32, 32)))
             }
-            let mut right = end - 22;
+            let mut right = self.header_end() - 22;
             let mut tool = |c, width: u32| {
                 right -= width as i32;
                 list.push((c, Rect::new(right, 10, width, 32)));
