@@ -397,6 +397,25 @@ async fn real_api() {
     reader
         .operation(Op::End(poll_id), |r| matches!(r, ResultView::Done))
         .await;
+    #[cfg(feature = "fixtures")]
+    {
+        let clip = stellarr_client::voice::memo::synthetic_voice_message();
+        let id = new_message_id();
+        reader
+            .operation(Op::Voice(clip, id.clone()), |r| {
+                matches!(r, ResultView::Done)
+            })
+            .await;
+        let message = reader.rows.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(message.attachments.len(), 1);
+        let file = &message.attachments[0];
+        assert!(file.is_voice_message && file.content_type == "audio/ogg");
+        reader
+            .operation(Op::Listen(id, file.id.clone()), |r| {
+                matches!(r, ResultView::Memo(_))
+            })
+            .await;
+    }
     let path = server.dir.join("sample.png");
     image::RgbImage::new(8, 8).save(&path).unwrap();
     let second_file = server.dir.join("second_file.png");

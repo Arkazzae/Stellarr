@@ -369,3 +369,12 @@ fn silent_memo_trims_encoder_delay_and_matches_duration() {
     );
     assert!(decode(&clip.bytes[..80], |_| Ok(())).is_err());
 }
+
+#[cfg(feature = "fixtures")]
+pub fn synthetic_voice_message() -> Clip {
+    let mut recorder = Recorder::new().unwrap();
+    for _ in 0..50 {
+        recorder.push(&[0.; N]).unwrap();
+    }
+    recorder.finish().unwrap()
+}

@@ -153,7 +153,7 @@ jobs:
       - name: Test chat against a fresh loopback instance
         env:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api
-        run: cargo test --release --locked -p stellarr-client --test real_api -- --ignored --nocapture
+        run: cargo test --release --locked -p stellarr-client --features fixtures --test real_api -- --ignored --nocapture
 
   desktop:
     env:
