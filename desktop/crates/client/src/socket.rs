@@ -39,7 +39,13 @@ pub enum Update {
     End(&'static str),
 }
 
-pub fn start(api: Arc<Api>, channel: String) -> (watch::Sender<String>, mpsc::Receiver<Update>) {
+pub struct Mailbox {
+    pub select: watch::Sender<String>,
+    pub typing: mpsc::Sender<(String, std::time::Instant)>,
+    pub updates: mpsc::Receiver<Update>,
+}
+pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
+    let (typing, mut notices) = mpsc::channel(1);
     let (select, mut selected) = watch::channel(channel);
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
@@ -48,7 +54,7 @@ pub fn start(api: Arc<Api>, channel: String) -> (watch::Sender<String>, mpsc::Re
             // A server switch drops the receiver, even during a handshake.
             let error = tokio::select! {
                 _=tx.closed()=>break,
-                e=connect(&api,&mut selected,&tx,&mut backoff)=>e,
+                e=connect(&api,&mut selected,&tx,&mut backoff,&mut notices)=>e,
             };
             if error != Err(NETWORK) {
                 let _ = tx.send(Update::End(error.err().unwrap_or(INVALID))).await;
@@ -64,7 +70,11 @@ pub fn start(api: Arc<Api>, channel: String) -> (watch::Sender<String>, mpsc::Re
             backoff = (backoff * 2).min(30);
         }
     });
-    (select, rx)
+    Mailbox {
+        select,
+        typing,
+        updates: rx,
+    }
 }
 
 async fn connect(
@@ -72,8 +82,11 @@ async fn connect(
     selected: &mut watch::Receiver<String>,
     tx: &mpsc::Sender<Update>,
     backoff: &mut u64,
+    typing: &mut mpsc::Receiver<(String, std::time::Instant)>,
 ) -> ResultWire<()> {
     let mut socket = open(api).await?;
+    // Never replay typing from the connection we just lost.
+    let _ = typing.try_recv();
     let mut id = 0;
     let mut pending = None;
     let mut deadline = Instant::now() + READY;
@@ -83,6 +96,16 @@ async fn connect(
             result = selected.changed(), if id > 0 => {
                 result.map_err(|_| INVALID)?;
                 None
+            }
+            Some((room,at))=typing.recv()=>{
+                if id>0 && pending.is_none() && !room.is_empty()
+                    && !selected.has_changed().unwrap_or(true)
+                    && *selected.borrow()==room && at.elapsed()<Duration::from_millis(500) {
+                    let event=json!({"type":"send","method":"SendTyping","args":[room]});
+                    timeout(Duration::from_secs(2),socket.send(Message::text(event.to_string()))).await.map_err(|_|NETWORK)?.map_err(|_|NETWORK)?;
+                }
+                // Sending must not postpone the inbound heartbeat deadline.
+                continue;
             }
             message = socket.next() => match message {
                 Some(Ok(Message::Text(data))) => {

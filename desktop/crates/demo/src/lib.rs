@@ -47,6 +47,7 @@ mod social;
 mod suggestions;
 use shell::*;
 mod live;
+mod typing;
 mod view;
 pub use live::{Action, Message};
 mod login;
@@ -132,6 +133,7 @@ pub struct ChatScene {
     appearance: Appearance,
     suggestions: suggestions::Suggestions,
     panel: channel_panel::ChannelPanel,
+    typing: typing::Typing,
     emoji: social::EmojiPicker,
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
@@ -174,6 +176,7 @@ impl ChatScene {
             appearance: Appearance::initial(),
             suggestions: Default::default(),
             panel: Default::default(),
+            typing: Default::default(),
             emoji: Default::default(),
             live: None,
             voice: None,
@@ -220,6 +223,7 @@ impl ChatScene {
         }
         self.panel.constrain(&mut next);
         self.grow_field(&mut next);
+        next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
                 let heights: Vec<_> = room
@@ -461,8 +465,15 @@ impl ChatScene {
                 value.retain(|c| !c.is_control() || c == '\n');
                 if !value.is_empty() {
                     let code = focused == Some(Input) && self.room().language().is_some();
+                    let pos = self.editor().selection().start;
                     self.editor_mut()
                         .insert_limited(&value, if code { 300_000 } else { 32768 });
+                    if focused == Some(Input)
+                        && self.editor().caret == pos + value.len()
+                        && self.editor().anchor.is_none()
+                    {
+                        self.typed(now_ms);
+                    }
                 }
             }
             Event::Extend(key) if editing => self.edit_key(key, true),
@@ -502,6 +513,7 @@ impl ChatScene {
         true
     }
     pub fn tick(&mut self, now_ms: u64) -> bool {
+        self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms) || busy

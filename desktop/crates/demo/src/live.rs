@@ -410,6 +410,7 @@ impl ChatScene {
                 l.anchors[self.active] = Self::anchor(room, height);
                 room.messages = Vec::new();
                 room.timeline = Timeline::new(&[], height);
+                self.typing.clear();
                 self.active = i;
                 l.older = false;
                 l.notice.clear();

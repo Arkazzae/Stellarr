@@ -631,6 +631,7 @@ impl ChatScene {
             );
         }
         self.draw_messages(s);
+        self.draw_typing(s);
         if let Some(mode) = &self.room().mode {
             let y = g.field.y - 42;
             s.rounded(Rect::new(g.field.x, y, g.field.width, 36), 10, PANEL);

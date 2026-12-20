@@ -75,6 +75,7 @@ pub enum Command {
     Lookup(String, u64, Option<chat_ops::Op>),
     Server(String),
     Read(String),
+    Typing(String, std::time::Instant),
     Delete(String, String),
     Like(String, String, bool),
     Compose {
@@ -95,6 +96,7 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
+    Typing(Typing),
     Language(
         Option<language::Locale>,
         Result<Option<language::Locale>, &'static str>,
@@ -239,3 +241,12 @@ const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie.";
 const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
 const NETWORK: &str = "Brak połączenia z serwerem.";
 const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
+
+/// A transient channel notice. Expiry is monotonic once received.
+#[derive(Debug)]
+pub struct Typing {
+    pub channel_id: String,
+    pub user_id: String,
+    pub display_name: String,
+    pub until: std::time::Instant,
+}

@@ -607,3 +607,60 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
     std::fs::remove_dir_all(dir).unwrap();
     handle.join().unwrap();
 }
+
+#[test]
+fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            call,
+            json!({"type":"send","method":"SendTyping","args":["general"]})
+        );
+        for (room, id) in [
+            ("general", "user"),
+            ("other", "stranger"),
+            ("general", "other"),
+        ] {
+            ws.send(Message::text(json!({"type":"event","name":"TypingChanged","data":{"channelId":room,"userId":id,"displayName":"Mira","expiresAt":"2099-01-01T10:00:00Z"}}).to_string())).unwrap();
+        }
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap()
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut count = 0;
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Status("Live") => {
+                for room in ["other", "general", "general"] {
+                    assert!(client.command(Command::Typing(room.into(), Instant::now())))
+                }
+            }
+            Event::Typing(n) => {
+                assert_eq!(n.user_id, "other");
+                assert_eq!(n.channel_id, "general");
+                assert_eq!(n.display_name, "Mira");
+                count += 1;
+            }
+            Event::Ended(_) => break,
+            _ => {}
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!(count, 1);
+}

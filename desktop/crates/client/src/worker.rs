@@ -1,3 +1,4 @@
+mod typing;
 mod unread;
 use crate::{
     ACCESS, Command, Compose, Credentials, Event, INVALID, Message, NETWORK, Output, ResultWire,
@@ -495,6 +496,16 @@ impl Chat<'_> {
             return Ok(());
         }
         match name {
+            "TypingChanged" => {
+                if joined
+                    && self.authorized
+                    && let Some(n) =
+                        typing::notice(&data, self.channel(), &self.cache.scope().user_id)
+                {
+                    self.out.emit(Event::Typing(n)).await;
+                }
+                return Ok(());
+            }
             "DirectEncryptionChanged"
             | "DirectEncryptionEpochCreated"
             | "DirectEncryptionKeysChanged" => {
@@ -659,7 +670,12 @@ impl Chat<'_> {
         let mut snapshot = None;
         let (activity, mut activity_events) = mpsc::channel(4);
         let mut transfer: Option<chat_ops::Transfer> = None;
-        let (select, mut updates) = socket::start(self.api.clone(), self.channel().into());
+        let mut last_typing = typing::Throttle::default();
+        let socket::Mailbox {
+            select,
+            typing,
+            mut updates,
+        } = socket::start(self.api.clone(), self.channel().into());
         let mut rehydrate = !self.cache.is_empty();
         let mut joined = false;
         let period = Duration::from_secs(30);
@@ -1072,6 +1088,16 @@ impl Chat<'_> {
                     self.out.emit(Event::Chat(id, view)).await;
                     if let Some(update) = update {
                         self.wallpaper.send_replace(update);
+                    }
+                }
+                Some(Command::Typing(id, at)) => {
+                    if joined
+                        && self.authorized
+                        && !id.is_empty()
+                        && id == self.channel()
+                        && last_typing.allow(&id, at)
+                    {
+                        let _ = typing.try_send((id, at));
                     }
                 }
                 Some(Command::Read(id))

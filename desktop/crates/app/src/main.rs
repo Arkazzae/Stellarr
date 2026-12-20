@@ -296,8 +296,9 @@ impl ApplicationHandler for App {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        if let Some(s) = &mut self.state {
-            s.scene.receive();
+        if let Some(s) = &mut self.state
+            && s.scene.receive(s.start.elapsed().as_millis() as u64)
+        {
             s.window.request_redraw();
         }
     }

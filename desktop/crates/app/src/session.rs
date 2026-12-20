@@ -240,6 +240,17 @@ impl Session {
             return false;
         };
         let redraw = chat.event(event, now);
+        if let Some(i) = chat.take_typing()
+            && self.live
+            && let Some(id) = self.ids.get(i)
+            && let Some(client) = &self.client
+            && !self
+                .members
+                .iter()
+                .any(|m| m.id == self.me && matches!(m.presence.as_str(), "invisible" | "offline"))
+        {
+            client.command(Command::Typing(id.clone(), std::time::Instant::now()));
+        }
         let Some(action) = chat.take_action() else {
             return redraw;
         };
@@ -514,10 +525,10 @@ impl Session {
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
         login.error(reason);
     }
-    pub fn receive(&mut self) {
+    pub fn receive(&mut self, now: u64) -> bool {
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
         let Some(update) = self.client.as_ref().and_then(Client::try_recv) else {
-            return;
+            return false;
         };
         match update {
             Update::Ended(msg) => self.end(msg),
@@ -631,7 +642,7 @@ impl Session {
                         .as_mut()
                         .is_some_and(|chat| chat.channel_emoji(values))
                 {
-                    return;
+                    return true;
                 }
                 if let Some(chat) = &mut self.chat
                     && let Some(id) = chat.social_result(result)
@@ -738,7 +749,28 @@ impl Session {
                     chat.notice("Nie można otworzyć serwera lub brak kanałów tekstowych.");
                 }
             }
+            Update::Typing(n) => {
+                let ttl = n
+                    .until
+                    .saturating_duration_since(std::time::Instant::now())
+                    .as_millis() as u64;
+                return self.live
+                    && !self.switching
+                    && ttl > 0
+                    && self
+                        .ids
+                        .iter()
+                        .position(|id| *id == n.channel_id)
+                        .is_some_and(|i| {
+                            self.chat.as_mut().is_some_and(|chat| {
+                                chat.on_typing(i, n.user_id, n.display_name, now + ttl)
+                            })
+                        });
+            }
             Update::Removed(id) => {
+                if let Some(c) = &mut self.chat {
+                    c.remove_typist(&id)
+                }
                 self.members.retain(|m| m.id != id);
                 self.roster(true);
             }
@@ -807,6 +839,9 @@ impl Session {
             Update::Status(status) => {
                 self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
+                    if !self.live {
+                        chat.clear_typing()
+                    }
                     chat.status(match status {
                         "Connecting" => "Łączenie…",
                         "Live" => "Połączono",
@@ -819,6 +854,7 @@ impl Session {
             Update::Sent(id) => self.finish(id, None),
             Update::SendFailed(id, error) => self.finish(id, Some(error)),
         }
+        true
     }
     fn finish(&mut self, id: String, error: Option<&str>) {
         if let Some(chat) = &mut self.chat
