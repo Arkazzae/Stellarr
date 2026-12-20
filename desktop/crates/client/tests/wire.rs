@@ -741,3 +741,60 @@ fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_cle
     worker.join().unwrap();
     assert_eq!(seen, [1, 0, 1, 0]);
 }
+
+#[test]
+fn account_echo_timeout_and_reconnect_revalidation() {
+    use stellarr_client::social::{Op, View};
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (history, hub) = bootstrap(&server);
+    let page = json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null});
+    let journal = json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false});
+    let sync = "GET /api/channels/general/messages/sync?after=1";
+    server.reply(history, "GET /api/channels/general/messages", page.clone());
+    let mut ws = server.join(hub);
+    server.reply(server.accept(), sync, journal.clone());
+    let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
+    while !matches!(next(), Event::Status("Live")) {}
+    let account = "GET /api/me/encryption";
+    let prior = json!({"accountKey":null,"device":null,"backup":null,"recoveryVersion":1});
+    let notify =
+        || Message::text(r#"{"type":"event","name":"EncryptionAccountChanged","data":{}}"#);
+    assert!(client.command(Command::Social(Op::Prepare)));
+    server.reply(server.accept(), account, prior.clone());
+    assert!(matches!(next(), Event::Social(View::Prepared(Some(_)))));
+    // An echo must leave the pending recovery code alone.
+    ws.send(notify()).unwrap();
+    server.reply(server.accept(), account, prior.clone());
+    assert!(client.command(Command::Social(Op::Prepare)));
+    server.reply(server.accept(), account, prior.clone());
+    assert!(matches!(next(), Event::Social(View::Prepared(Some(_)))));
+    // Stalling this request must not keep an obsolete code on screen.
+    ws.send(notify()).unwrap();
+    let pending = server.accept();
+    let started = Instant::now();
+    assert!(matches!(next(), Event::Social(View::AccountChanged)));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    drop(pending);
+    drop(ws);
+    assert!(matches!(next(), Event::Social(View::AccountChanged)));
+    assert!(matches!(next(), Event::Status("Reconnecting")));
+    assert!(client.command(Command::Social(Op::Prepare)));
+    assert!(matches!(next(), Event::Social(View::Error(_))));
+    let _socket = server.join(server.accept());
+    reply_bootstrap(&server);
+    server.reply(
+        server.accept(),
+        account,
+        json!({"accountKey":{"keyId":"replaced"},"recoveryVersion":2}),
+    );
+    server.reply(server.accept(), "GET /api/channels/general/messages", page);
+    server.reply(server.accept(), sync, journal);
+    loop {
+        match next() {
+            Event::Status("Live") => break,
+            Event::ChannelLayout { .. } | Event::Status(_) | Event::Snapshot { .. } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
