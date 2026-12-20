@@ -426,15 +426,17 @@ fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_uploa
         );
         let file = json!({"id":"asset-1","name":"clip.webm","size":7,"contentType":"video/webm"});
         server.reply(server.accept(), "POST /api/uploads/images", file.clone());
+        let second = json!({"id":"asset-2","name":"two.webm","size":7,"contentType":"video/webm"});
+        server.reply(server.accept(), "POST /api/uploads/images", second.clone());
         let target = "POST /api/channels/general/messages";
         let original = server.respond(server.accept(), target, None);
         assert_eq!(
             original,
-            json!({"content":"opis","clientMessageId":id,"attachmentIds":["asset-1"]})
+            json!({"content":"opis","clientMessageId":id,"attachmentIds":["asset-1","asset-2"]})
         );
         let mut saved = message(&id);
         saved["content"] = json!("opis");
-        saved["attachments"] = json!([file]);
+        saved["attachments"] = json!([second, file]);
         assert_eq!(server.reply(server.accept(), target, saved), original);
         server.reply(server.accept(), "POST /api/auth/logout", json!({}));
     });
@@ -442,6 +444,8 @@ fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_uploa
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("clip.webm");
     std::fs::write(&path, b"fixture").unwrap();
+    let second = dir.join("two.webm");
+    std::fs::write(&second, b"fixture").unwrap();
     let deadline = Instant::now() + LIMIT;
     let mut retries = 0;
     let mut acknowledged = false;
@@ -451,7 +455,11 @@ fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_uploa
         match client.try_recv().unwrap() {
             Event::Status("Live") => assert!(client.command(Command::Chat(
                 "general".into(),
-                Op::Upload(path.clone(), "opis".into(), nonce.clone())
+                Op::Upload(
+                    vec![path.clone(), second.clone()],
+                    "opis".into(),
+                    nonce.clone()
+                )
             ))),
             Event::Chat(_, ResultView::Posting) => {}
             Event::Chat(channel, ResultView::UploadPending(ticket, _)) => {
@@ -463,7 +471,7 @@ fn retry_after_lost_attachment_post_replays_the_same_body_without_a_second_uploa
             Event::Snapshot { messages, .. } if !messages.is_empty() => {
                 assert_eq!(messages.len(), 1);
                 assert_eq!(messages[0].id, nonce);
-                assert_eq!(messages[0].attachments[0].id, "asset-1");
+                assert_eq!(messages[0].attachments[1].id, "asset-1");
                 acknowledged = true;
             }
             Event::Chat(_, ResultView::Done) => assert!(client.command(Command::Logout)),
@@ -542,7 +550,7 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
         let op = if i == 0 {
             Op::Download("1".into(), "asset".into())
         } else {
-            Op::Upload(path.clone(), String::new(), new_message_id())
+            Op::Upload(vec![path.clone()], String::new(), new_message_id())
         };
         assert!(client.command(Command::Chat("general".into(), op)));
         started.recv_timeout(LIMIT).unwrap();

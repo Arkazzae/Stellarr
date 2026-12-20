@@ -241,11 +241,13 @@ impl Session {
                 }
             }
             Action::Browse => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Wybierz załącznik")
-                    .pick_file()
+                if let Some(paths) = rfd::FileDialog::new()
+                    .set_title("Wybierz do 10 załączników")
+                    .pick_files()
                 {
-                    chat.event(Event::Drop(path), now);
+                    for path in paths {
+                        chat.event(Event::Drop(path), now);
+                    }
                 }
             }
             Action::Chat(i, op) => {

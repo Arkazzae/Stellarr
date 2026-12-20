@@ -46,7 +46,7 @@ pub enum Op {
         duration: &'static str,
         nonce: String,
     },
-    Upload(PathBuf, String, String),
+    Upload(Vec<PathBuf>, String, String),
     CancelTransfer,
     RetryUpload(Box<UploadedPost>),
     Download(String, String),
@@ -137,17 +137,26 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     let scope = validate_scope(api, cache)?;
     let api = api.clone();
     match op {
-        Op::Upload(path, content, nonce) => {
-            if !valid_id(&nonce) {
+        Op::Upload(paths, content, nonce) => {
+            if !valid_id(&nonce) || !valid_batch(&paths) {
                 return Err(INVALID);
             }
             Ok(Box::pin(async move {
-                let file = upload(&api, &path).await?;
+                // Only one multipart body is resident at a time. Dropping
+                // the transfer cancels the rest before the message POST.
+                let mut attachments = Vec::with_capacity(paths.len());
+                for path in paths {
+                    let file = upload(&api, &path).await?;
+                    if attachments.contains(&file.id) {
+                        return Err(INVALID);
+                    }
+                    attachments.push(file.id);
+                }
                 Ok(Finished::Uploaded(Box::new(UploadedPost {
                     scope,
                     content,
                     nonce,
-                    attachment: file.id,
+                    attachments,
                 })))
             }))
         }
@@ -381,24 +390,28 @@ pub struct UploadedPost {
     scope: stellarr_cache::Scope,
     content: String,
     nonce: String,
-    attachment: String,
+    attachments: Vec<String>,
 }
 impl UploadedPost {
     async fn submit(self: Box<Self>, api: &Api, cache: &mut Cache) -> ResultWire<ResultView> {
         if cache.scope() != &self.scope {
             return Err(crate::ACCESS);
         }
-        let request=api.client.post(api.path(&self.scope.channel_id)).json(&json!({
-            "content":self.content,"clientMessageId":self.nonce,"attachmentIds":[self.attachment]
-        }));
+        let request = api
+            .client
+            .post(api.path(&self.scope.channel_id))
+            .json(&json!({
+                "content":self.content,"clientMessageId":self.nonce,"attachmentIds":self.attachments
+            }));
         let response = read::<Message>(api.session(request)).await;
         match response {
             Ok(m)
                 if m.channel_id == self.scope.channel_id
                     && m.author.id == self.scope.user_id
                     && m.id == self.nonce
-                    && m.attachments.len() == 1
-                    && m.attachments[0].id == self.attachment =>
+                    // The server can return IDs sorted independently of upload order.
+                    && m.attachments.len()==self.attachments.len()
+                    && self.attachments.iter().all(|id|m.attachments.iter().any(|a|&a.id==id)) =>
             {
                 cache.upsert(m);
                 Ok(ResultView::Done)
@@ -413,6 +426,14 @@ impl UploadedPost {
 // 64 MiB can take almost nine minutes on a 1 Mbit/s uplink. Keep the
 // ordinary 15-second deadline for metadata requests and the message POST.
 const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub const MAX_ATTACHMENTS: usize = 10;
+fn valid_batch(paths: &[PathBuf]) -> bool {
+    (1..=MAX_ATTACHMENTS).contains(&paths.len())
+        && paths
+            .iter()
+            .enumerate()
+            .all(|(i, path)| !paths[..i].contains(path))
+}
 const LIMIT: u64 = 64 * 1024 * 1024;
 const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
 fn upload_part(path: &Path) -> ResultWire<(Part, u64)> {
@@ -525,6 +546,16 @@ pub(crate) fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_batches_are_bounded_and_unique() {
+        let paths = (0..=MAX_ATTACHMENTS)
+            .map(|i| PathBuf::from(format!("{i}.png")))
+            .collect::<Vec<_>>();
+        assert!(!valid_batch(&[]));
+        assert!(valid_batch(&paths[..MAX_ATTACHMENTS]));
+        assert!(!valid_batch(&paths));
+        assert!(!valid_batch(&[paths[0].clone(), paths[0].clone()]));
+    }
     #[test]
     fn downloaded_names_are_confined_unique_and_non_executable() {
         let dir = std::env::temp_dir().join(crate::new_message_id());

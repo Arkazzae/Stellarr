@@ -2,6 +2,7 @@
 use super::*;
 mod admin;
 mod agenda;
+mod attachments;
 mod form;
 mod moderation;
 mod security;
@@ -81,7 +82,8 @@ enum Pick {
     Duration,
     Multiple,
     Create,
-    Upload(PathBuf),
+    Upload,
+    RemoveFile(usize),
     Reply(String),
     Detail(Arc<Wire>),
     Palette(Arc<Wire>),
@@ -110,6 +112,8 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 #[derive(Default)]
 pub(super) struct Tools {
     permissions: Vec<String>,
+    files: Vec<PathBuf>,
+    upload_target: Option<usize>,
     form: form::Form,
     title: String,
     hint: String,
@@ -251,7 +255,7 @@ impl ChatScene {
             "",
             vec![
                 ("Utwórz ankietę".into(), Pick::Poll),
-                ("Wybierz plik z komputera".into(), Pick::Browse),
+                ("Wybierz pliki z komputera".into(), Pick::Browse),
                 run(
                     "/  Polecenia botów",
                     Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
@@ -429,7 +433,22 @@ impl ChatScene {
                 query: text.into(),
                 cursor: None,
             },
-            Pick::Upload(path) => Op::Upload(path, text.into(), nonce),
+            Pick::Upload => {
+                if self.tools.upload_target != Some(self.active) {
+                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    return;
+                }
+                Op::Upload(self.tools.files.clone(), text.into(), nonce)
+            }
+            Pick::RemoveFile(index) => {
+                if self.tools.upload_target != Some(self.active) {
+                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    return;
+                }
+                self.tools.files.remove(index);
+                self.file_list();
+                return;
+            }
             Pick::Reply(id) => {
                 if text.is_empty() {
                     self.tools.error = "Wpisz odpowiedź.".into();
@@ -486,7 +505,6 @@ impl ChatScene {
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
             Pick::Apply(task) => Op::Moderate(task),
             Pick::Browse => {
-                self.tools = Tools::default();
                 self.action = Some(Action::Browse);
                 return;
             }
@@ -566,22 +584,8 @@ impl ChatScene {
         }
         if !self.tools.busy
             && let Event::Drop(path) = e
-            && (!self.tools.is_open()
-                || self
-                    .tools
-                    .choices
-                    .iter()
-                    .any(|(_, p)| matches!(p, Pick::Poll)))
+            && self.add_file(path)
         {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            self.tools.show(
-                format!("Załącznik   ·   {name}"),
-                "Opcjonalny opis",
-                vec![(
-                    format!("Wyślij do #{}", self.channel(self.active)),
-                    Pick::Upload(path.clone()),
-                )],
-            );
             return true;
         }
         if !self.tools.is_open() {

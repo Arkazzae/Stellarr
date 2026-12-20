@@ -462,23 +462,33 @@ async fn real_api() {
         .await;
     let path = server.dir.join("sample.png");
     image::RgbImage::new(8, 8).save(&path).unwrap();
+    let second = server.dir.join("second.png");
+    image::RgbImage::new(16, 16).save(&second).unwrap();
     reader
-        .operation(Op::Upload(path, "sample".into(), new_message_id()), |r| {
-            matches!(r, ResultView::Done)
-        })
+        .operation(
+            Op::Upload(vec![path, second], "sample".into(), new_message_id()),
+            |r| matches!(r, ResultView::Done),
+        )
         .await;
     assert!(
         reader
             .rows
             .iter()
-            .any(|r| r.content == "sample" && r.attachments.len() == 1)
+            .any(|r| r.content == "sample" && r.attachments.len() == 2)
     );
     #[cfg(unix)]
     {
         let dir = PathBuf::from(std::env::var_os("STELLARR_TEST_HOME").unwrap());
         assert_eq!(std::env::home_dir().as_ref(), Some(&dir));
         let m = reader.rows.iter().find(|m| m.content == "sample").unwrap();
-        let op = Op::Download(m.id.clone(), m.attachments[0].id.clone());
+        let id = m
+            .attachments
+            .iter()
+            .find(|f| f.name == "sample.png")
+            .unwrap()
+            .id
+            .clone();
+        let op = Op::Download(m.id.clone(), id);
         reader
             .operation(op, |v| match v {
                 ResultView::Saved(path) => {
