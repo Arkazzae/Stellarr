@@ -43,6 +43,7 @@ website
 init/installer
 # Neither are the native apps.
 client
+desktop
 
 # Instance data and credentials never belong in an image.
 data

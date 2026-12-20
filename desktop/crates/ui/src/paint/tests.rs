@@ -1,0 +1,218 @@
+use super::*;
+
+const WHITE: Color = Color::rgb(255, 255, 255);
+
+fn pixel(surface: &Surface, x: usize, y: usize) -> [u8; 4] {
+    surface.pixels().as_chunks::<4>().0[y * surface.width() as usize + x]
+}
+
+#[test]
+fn straight_alpha_preserves_color_and_composes_over_transparency() {
+    let mut surface = Surface::new(1, 1);
+    let rect = Rect::new(0, 0, 1, 1);
+    surface.clear(Color::rgba(7, 9, 13, 0));
+    surface.fill(rect, Color::rgba(0, 0, 255, 128));
+    assert_eq!(surface.pixels(), [0, 0, 255, 128]);
+    surface.fill(rect, Color::rgba(255, 0, 0, 128));
+    assert_eq!(surface.pixels(), [170, 0, 85, 192]);
+    surface.clear(WHITE);
+    surface.fill(rect, Color::rgba(255, 0, 0, 128));
+    assert_eq!(surface.pixels(), [255, 127, 127, 255]);
+}
+
+#[test]
+fn clipped_mask_keeps_stride_and_multiplies_alpha() {
+    let mut surface = Surface::new(2, 1);
+    let rect = Rect::new(-1, -1, 4, 2);
+    surface.mask(rect, &[255; 7], WHITE);
+    assert_eq!(surface.pixels(), [0; 8]);
+    surface.mask(
+        rect,
+        &[0, 0, 0, 0, 255, 128, 0, 255],
+        Color::rgba(28, 67, 45, 128),
+    );
+    assert_eq!(surface.pixels(), [28, 67, 45, 64, 0, 0, 0, 0]);
+}
+
+#[test]
+fn huge_coordinates_and_empty_bounds_do_not_wrap() {
+    let huge = Rect::new(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+    assert_eq!(huge.intersection(Rect::new(i32::MAX, 0, 1, 1)), None);
+    let mut surface = Surface::new(3, 2);
+    surface.rounded(huge, u32::MAX, WHITE);
+    surface.border(huge, u32::MAX, 1, Color::rgb(0, 0, 0));
+    surface.with_clip(Rect::new(3, 0, 1, 2), |s| s.clear(Color::default()));
+    assert_eq!(surface.pixels(), [255; 24]);
+    Surface::new(0, u32::MAX).fill(huge, WHITE);
+}
+
+#[test]
+fn rounded_stroke_has_symmetric_antialiasing_and_a_clear_center() {
+    let mut surface = Surface::new(10, 10);
+    let rect = Rect::new(0, 0, 10, 10);
+    surface.border(rect, 5, 1, WHITE);
+    assert_eq!(pixel(&surface, 0, 0)[3], 0);
+    assert_eq!(pixel(&surface, 5, 5)[3], 0);
+    assert!((1..255).contains(&pixel(&surface, 2, 0)[3]));
+    let mut sum = 0;
+    for y in 0..10 {
+        for x in 0..10 {
+            let rgba = pixel(&surface, x, y);
+            assert_eq!(rgba, pixel(&surface, 9 - x, 9 - y));
+            sum += rgba[3] as u32;
+        }
+    }
+    let area = sum as f64 / 255.0;
+    assert!((area - 9.0 * std::f64::consts::PI).abs() < 0.1);
+}
+
+#[test]
+fn thin_strokes_match_outer_minus_inner_coverage() {
+    for radius in [0, 1, 5, 9, u32::MAX] {
+        for t in [1, 4, 9, 10] {
+            let rect = Rect::new(0, 0, 23, 20);
+            let mut ring = Surface::new(23, 20);
+            let mut outer = Surface::new(23, 20);
+            let mut inner = Surface::new(23, 20);
+            ring.border(rect, radius, t, WHITE);
+            outer.rounded(rect, radius, WHITE);
+            inner.rounded(
+                Rect::new(t as i32, t as i32, 23 - 2 * t, 20 - 2 * t),
+                radius.saturating_sub(t),
+                WHITE,
+            );
+            for i in (3..ring.pixels().len()).step_by(4) {
+                assert_eq!(ring.pixels()[i], outer.pixels()[i] - inner.pixels()[i]);
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_damage_repaint_matches_full_frame() {
+    fn draw(s: &mut Surface) {
+        s.clear(Color::rgb(10, 20, 30));
+        let rect = Rect::new(-2, 1, 14, 11);
+        s.rounded(rect, 5, Color::rgba(20, 200, 60, 170));
+        s.border(rect, 5, 1, WHITE);
+        s.with_clip(Rect::new(1, 2, 9, 5), |s| {
+            s.mask(rect, &[100; 154], WHITE);
+        });
+    }
+    let mut full = Surface::new(15, 13);
+    draw(&mut full);
+    let mut tiled = Surface::new(15, 13);
+    for x in (0..15).step_by(3) {
+        for y in (0..13).step_by(4) {
+            tiled.with_clip(Rect::new(x, y, 3, 4), draw);
+        }
+    }
+    assert_eq!(tiled.pixels(), full.pixels());
+}
+
+#[test]
+fn scrolling_uses_only_original_pixels_inside_the_clip() {
+    let rect = Rect::new(-1, 1, 8, 6);
+    for clip in [
+        Rect::new(0, 0, 7, 8),
+        Rect::new(2, 2, 3, 4),
+        Rect::new(7, 1, 1, 1),
+    ] {
+        for delta in [i32::MIN, -6, -3, -1, 0, 1, 3, 6, i32::MAX] {
+            let mut s = Surface::new(7, 8);
+            for (i, byte) in s.pixels.iter_mut().enumerate() {
+                *byte = i as u8;
+            }
+            let original = s.pixels.clone();
+            let damage = s.with_clip(clip, |s| s.scroll_y(rect, delta));
+            let inside = |x: i32, y: i64| {
+                (1..7).contains(&y)
+                    && x >= clip.x
+                    && x < clip.x + clip.width as i32
+                    && y >= clip.y as i64
+                    && y < clip.y as i64 + clip.height as i64
+            };
+            for y in 0..8 {
+                for x in 0..7 {
+                    let source = y as i64 - delta as i64;
+                    let moved = inside(x, y as i64) && inside(x, source);
+                    let exposed = inside(x, y as i64) && !moved;
+                    assert_eq!(
+                        damage.is_some_and(|d| d.intersection(Rect::new(x, y, 1, 1)).is_some()),
+                        exposed
+                    );
+                    let row = if moved { source as usize } else { y as usize };
+                    let start = 4 * (row * 7 + x as usize);
+                    assert_eq!(
+                        pixel(&s, x as usize, y as usize),
+                        original[start..start + 4]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn recorded_shapes_retain_clipped_geometry() {
+    let mut s = Surface::recorder(300, 100);
+    let rect = Rect::new(-4, 3, 20, 20);
+    s.with_clip(Rect::new(0, 0, 10, 10), |s| {
+        s.border(rect, 12, 2, Color::rgb(10, 5, 0))
+    });
+    let cmd = s.commands()[0];
+    assert_eq!(cmd.rect, rect);
+    assert_eq!(cmd.clip, Rect::new(0, 3, 10, 7));
+    assert_eq!((cmd.radius, cmd.stroke), (10, Some(2)));
+    assert!(s.pixels().is_empty());
+}
+
+#[test]
+fn recorder_caches_every_baked_glyph_and_matches_masks() {
+    let mut rec = Surface::recorder(3200, 150);
+    let mut cpu = Surface::new(3200, 150);
+    let mut replay = Surface::new(3200, 150);
+    let draw = |s: &mut Surface| {
+        for (i, size) in [12, 14, 15, 16, 20].into_iter().enumerate() {
+            crate::text::draw(
+                s,
+                -4,
+                30 * i as i32,
+                include_str!("../text/characters.txt"),
+                size,
+                Color::rgb(120, 20, 40),
+            );
+        }
+    };
+    draw(&mut rec);
+    draw(&mut cpu);
+    let revision = rec.atlas_revision();
+    assert!(revision > 600);
+    let old = rec.commands().to_vec();
+    rec.reset();
+    draw(&mut rec);
+    assert_eq!(revision, rec.atlas_revision());
+    assert_eq!(old, rec.commands());
+    let (atlas, stride, _) = rec.atlas();
+    for cmd in rec.commands() {
+        let (x, y) = cmd.mask.unwrap();
+        let mut bytes = Vec::new();
+        for row in y..y + cmd.rect.height {
+            let offset = (row * stride + x) as usize;
+            bytes.extend_from_slice(&atlas[offset..offset + cmd.rect.width as usize]);
+        }
+        replay.mask(cmd.rect, &bytes, cmd.color);
+    }
+    assert!(cpu.pixels() == replay.pixels());
+}
+
+#[test]
+fn reset_reclaims_custom_mask_space() {
+    let mut surface = Surface::recorder(512, 512);
+    let alpha = vec![200; 512 * 512];
+    for _ in 0..3 {
+        surface.reset();
+        surface.mask(Rect::new(0, 0, 512, 512), &alpha, Color::rgb(1, 2, 3));
+        assert_eq!(surface.commands()[0].mask, Some((0, 0)));
+    }
+}

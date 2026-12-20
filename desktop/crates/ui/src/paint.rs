@@ -1,0 +1,367 @@
+//! CPU reference renderer. Coordinates are physical pixels, with a top-left origin.
+//! Compositing operates directly on straight RGBA8 channel values.
+
+use std::ops::Range;
+mod record;
+pub use record::Command;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Half-open bounds. Touching edges have no area.
+    pub fn intersection(self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let right = (self.x as i64 + self.width as i64).min(other.x as i64 + other.width as i64);
+        let bottom = (self.y as i64 + self.height as i64).min(other.y as i64 + other.height as i64);
+        (right > x as i64 && bottom > y as i64)
+            .then(|| Self::new(x, y, (right - x as i64) as u32, (bottom - y as i64) as u32))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Color {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self::rgba(r, g, b, 255)
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    fn bytes(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+}
+
+pub struct Surface {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    recording: Option<Box<record::Recorder>>,
+    clip: Rect,
+}
+
+impl Surface {
+    /// Allocates a transparent framebuffer. Its byte count must fit in isize.
+    pub fn new(width: u32, height: u32) -> Self {
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .expect("surface size overflow");
+        Self {
+            width,
+            height,
+            pixels: vec![0; size],
+            recording: None,
+            clip: Rect::new(0, 0, width, height),
+        }
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Tightly packed, row-major RGBA8. Empty for recorders.
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// Runs even for an empty intersection, with all drawing clipped out.
+    pub fn with_clip<T>(&mut self, rect: Rect, draw: impl FnOnce(&mut Self) -> T) -> T {
+        struct Restore<'a>(&'a mut Surface, Rect);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let bounds = Rect::new(0, 0, self.0.width, self.0.height);
+                self.0.clip = self.1.intersection(bounds).unwrap_or_default();
+            }
+        }
+        let previous = self.clip;
+        self.clip = previous.intersection(rect).unwrap_or_default();
+        let guard = Restore(self, previous);
+        draw(guard.0)
+    }
+
+    // Pass original shape-relative coordinates so damage never moves a corner or mask.
+    fn rows(&mut self, rect: Rect, mut draw: impl FnMut(usize, usize, &mut [[u8; 4]])) {
+        let Some(area) = self.clip.intersection(rect) else {
+            return;
+        };
+        let x = (area.x as i64 - rect.x as i64) as usize;
+        let y = (area.y as i64 - rect.y as i64) as usize;
+        let stride = self.width as usize;
+        let mut start = area.y as usize * stride + area.x as usize;
+        let pixels = self.pixels.as_chunks_mut::<4>().0;
+        for dy in 0..area.height as usize {
+            draw(x, y + dy, &mut pixels[start..start + area.width as usize]);
+            start += stride;
+        }
+    }
+
+    /// Replaces pixels inside the current clip, including alpha.
+    pub fn clear(&mut self, color: Color) {
+        if self.recording.is_some() {
+            assert_eq!(color.a, 255, "recorders require opaque clears");
+            return self.fill(self.clip, color);
+        }
+        self.rows(self.clip, |_, _, row| row.fill(color.bytes()));
+    }
+
+    /// Moves pixels within the clipped rectangle. Negative deltas move content up.
+    /// The returned strip retains its old pixels until the caller repaints it.
+    #[must_use]
+    pub fn scroll_y(&mut self, rect: Rect, delta: i32) -> Option<Rect> {
+        let area = self.clip.intersection(rect)?;
+        let distance = delta.unsigned_abs();
+        if distance == 0 {
+            return None;
+        }
+        if self.recording.is_some() || distance >= area.height {
+            return Some(area);
+        }
+        let count = area.height - distance;
+        let mut damage = Rect {
+            height: distance,
+            ..area
+        };
+        if delta < 0 {
+            let Ok(y) = i32::try_from(area.y as i64 + count as i64) else {
+                return Some(area);
+            };
+            damage.y = y;
+        }
+
+        let stride = self.width as usize * 4;
+        let len = area.width as usize * 4;
+        let start = area.y as usize * stride + area.x as usize * 4;
+        let shifted = start + distance as usize * stride;
+        let (src, dst) = if delta < 0 {
+            (shifted, start)
+        } else {
+            (start, shifted)
+        };
+        if len == stride {
+            self.pixels
+                .copy_within(src..src + count as usize * stride, dst);
+        } else {
+            // Copy downwards from the bottom to avoid overwriting unread rows.
+            for i in 0..count {
+                let row = if delta < 0 { i } else { count - 1 - i };
+                let offset = row as usize * stride;
+                self.pixels
+                    .copy_within(src + offset..src + offset + len, dst + offset);
+            }
+        }
+        Some(damage)
+    }
+
+    pub fn fill(&mut self, rect: Rect, color: Color) {
+        if color.a != 0 {
+            if self.recording.is_some() {
+                return self.record(rect, color, 0, None, None);
+            }
+            self.rows(rect, |_, _, row| solid(row, color));
+        }
+    }
+
+    pub fn rounded(&mut self, rect: Rect, radius: u32, color: Color) {
+        if radius == 0 {
+            self.fill(rect, color);
+        } else {
+            self.shape(rect, radius, None, color);
+        }
+    }
+
+    /// Draws an inward stroke. An oversized stroke fills the entire shape.
+    pub fn border(&mut self, rect: Rect, radius: u32, thickness: u32, color: Color) {
+        if thickness != 0 {
+            self.shape(rect, radius, Some(thickness), color);
+        }
+    }
+
+    fn shape(&mut self, rect: Rect, radius: u32, stroke: Option<u32>, color: Color) {
+        if color.a == 0 {
+            return;
+        }
+        let short = rect.width.min(rect.height);
+        let radius = radius.min(short / 2) as usize;
+        let width = rect.width as usize;
+        let stroke = stroke.filter(|&t| t < short.div_ceil(2));
+        if self.recording.is_some() {
+            return self.record(rect, color, radius as u32, stroke, None);
+        }
+        self.rows(rect, |x, y, row| {
+            let depth = y.min(rect.height as usize - 1 - y);
+            let outer = Edge::new(depth, radius, 0);
+            let inner = stroke
+                .map(|t| t as usize)
+                .filter(|&t| t <= depth)
+                .map(|t| Edge::new(depth - t, radius.saturating_sub(t), t));
+
+            // Subtract the hole before blending, including where both arcs touch
+            // the same pixel. Skip its fully transparent middle in constant time.
+            let mut span = |range: Range<usize>, uniform: bool| {
+                let left = range.start.max(x);
+                let right = range.end.min(x + row.len());
+                if left >= right {
+                    return;
+                }
+                let slice = &mut row[left - x..right - x];
+                if uniform {
+                    solid(slice, color);
+                } else {
+                    for (i, pixel) in (left..right).zip(slice) {
+                        let d = i.min(width - 1 - i);
+                        let coverage =
+                            outer.coverage(d) - inner.as_ref().map_or(0, |e| e.coverage(d));
+                        blend(pixel, color, coverage);
+                    }
+                }
+            };
+            if let Some(hole) = inner.as_ref() {
+                let mut sides = |a, b, uniform| {
+                    span(a..b, uniform);
+                    span(width - b..width - a, uniform);
+                };
+                if outer.full < hole.first {
+                    sides(outer.first, outer.full, false);
+                    sides(outer.full, hole.first, true);
+                    sides(hole.first, hole.full, false);
+                } else {
+                    sides(outer.first, hole.full, false);
+                }
+            } else {
+                span(outer.first..outer.full, false);
+                span(outer.full..width - outer.full, true);
+                span(width - outer.full..width - outer.first, false);
+            }
+        });
+    }
+
+    /// Tightly packed, one coverage byte per pixel. Incomplete masks are ignored.
+    pub fn mask(&mut self, rect: Rect, alpha: &[u8], color: Color) {
+        if color.a == 0 || rect.width as u64 * rect.height as u64 > alpha.len() as u64 {
+            return;
+        }
+        if let Some(rec) = self.recording.as_mut() {
+            if self.clip.intersection(rect).is_some() {
+                let at = rec.custom(rect, alpha);
+                self.record(rect, color, 0, None, Some(at));
+            }
+            return;
+        }
+        self.rows(rect, |x, y, row| {
+            let start = y * rect.width as usize + x;
+            for (pixel, &coverage) in row.iter_mut().zip(&alpha[start..]) {
+                blend(pixel, color, coverage);
+            }
+        });
+    }
+}
+
+// Each corner scanline has a transparent prefix, a short transition and a
+// solid center. Integrate exact horizontal coverage at eight vertical midpoints.
+struct Edge {
+    first: usize,
+    full: usize,
+    insets: [f64; 8],
+}
+
+impl Edge {
+    fn new(depth: usize, radius: usize, offset: usize) -> Self {
+        if depth >= radius {
+            return Self {
+                first: offset,
+                full: offset,
+                insets: [offset as f64; 8],
+            };
+        }
+        let r = radius as f64;
+        let insets = std::array::from_fn(|i| {
+            let y = depth as f64 + (i as f64 + 0.5) / 8.0;
+            offset as f64 + r - (y * (2.0 * r - y)).sqrt()
+        });
+        Self {
+            first: insets[7].floor() as usize,
+            full: insets[0].ceil() as usize,
+            insets,
+        }
+    }
+
+    fn coverage(&self, d: usize) -> u8 {
+        if d < self.first {
+            return 0;
+        }
+        if d >= self.full {
+            return 255;
+        }
+        let sum: f64 = self
+            .insets
+            .iter()
+            .map(|&v| (d as f64 + 1.0 - v).clamp(0.0, 1.0))
+            .sum();
+        (sum * (255.0 / 8.0) + 0.5) as u8
+    }
+}
+
+fn solid(row: &mut [[u8; 4]], color: Color) {
+    if color.a == 255 {
+        row.fill(color.bytes());
+    } else {
+        for pixel in row {
+            blend(pixel, color, 255);
+        }
+    }
+}
+
+#[inline]
+fn blend(dst: &mut [u8; 4], color: Color, coverage: u8) {
+    let a = (color.a as u32 * coverage as u32 + 127) / 255;
+    if a == 0 {
+        return;
+    }
+    if a == 255 || dst[3] == 0 {
+        *dst = [color.r, color.g, color.b, a as u8];
+    } else if dst[3] == 255 {
+        for (d, s) in dst[..3].iter_mut().zip([color.r, color.g, color.b]) {
+            *d = ((s as u32 * a + *d as u32 * (255 - a) + 127) / 255) as u8;
+        }
+    } else {
+        let front = a * 255;
+        let back = dst[3] as u32 * (255 - a);
+        let total = front + back;
+        for (d, s) in dst[..3].iter_mut().zip([color.r, color.g, color.b]) {
+            *d = ((s as u32 * front + *d as u32 * back + total / 2) / total) as u8;
+        }
+        dst[3] = ((total + 127) / 255) as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests;

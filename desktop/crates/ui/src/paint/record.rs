@@ -1,0 +1,157 @@
+//! Painter's-order draw list for an opaque target. Mask coordinates are in
+//! a persistent, tightly packed R8 texture. Reset only clears the command list.
+use super::{Color, Rect, Surface};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub rect: Rect,
+    pub clip: Rect,
+    pub color: Color,
+    pub radius: u32,
+    pub stroke: Option<u32>,
+    pub mask: Option<(u32, u32)>,
+}
+
+const SIDE: u32 = 512;
+
+pub(super) struct Recorder {
+    commands: Vec<Command>,
+    atlas: Vec<u8>,
+    glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
+    x: u32,
+    y: u32,
+    bottom: u32,
+    revision: u64,
+    has_custom_masks: bool,
+}
+
+impl Recorder {
+    fn new() -> Self {
+        Self {
+            commands: Vec::with_capacity(1024),
+            atlas: vec![0; (SIDE * SIDE) as usize],
+            glyphs: HashMap::with_capacity(768),
+            x: 0,
+            y: 0,
+            bottom: 0,
+            revision: 0,
+            has_custom_masks: false,
+        }
+    }
+
+    pub(super) fn custom(&mut self, rect: Rect, alpha: &[u8]) -> (u32, u32) {
+        self.has_custom_masks = true;
+        self.insert(rect, alpha)
+    }
+
+    fn insert(&mut self, rect: Rect, alpha: &[u8]) -> (u32, u32) {
+        let Rect { width, height, .. } = rect;
+        if width > SIDE - self.x {
+            self.x = 0;
+            self.y = self.bottom;
+        }
+        assert!(
+            width <= SIDE && height <= SIDE - self.y,
+            "mask atlas exhausted"
+        );
+        let at = (self.x, self.y);
+        for (dy, line) in alpha
+            .chunks_exact(width as usize)
+            .take(height as usize)
+            .enumerate()
+        {
+            let start = (self.y as usize + dy) * SIDE as usize + self.x as usize;
+            self.atlas[start..start + line.len()].copy_from_slice(line);
+        }
+        self.x += width;
+        self.bottom = self.bottom.max(self.y + height);
+        self.revision += 1;
+        at
+    }
+}
+
+impl Surface {
+    /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
+    /// Supports the entire bundled text repertoire. Additional custom masks
+    /// use frame-local space and panic if masks exceed the atlas within one frame.
+    pub fn recorder(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            pixels: Vec::new(),
+            clip: Rect::new(0, 0, width, height),
+            recording: Some(Box::new(Recorder::new())),
+        }
+    }
+
+    /// Retain command capacity and the glyph atlas between text-only frames.
+    pub fn reset(&mut self) {
+        let rec = self.recording.as_mut().expect("requires recorder");
+        rec.commands.clear();
+        // Arbitrary caller-owned mask slices cannot serve as persistent keys.
+        // Repack after these frames to avoid accumulating stale custom masks.
+        if rec.has_custom_masks {
+            rec.glyphs.clear();
+            rec.x = 0;
+            rec.y = 0;
+            rec.bottom = 0;
+            rec.has_custom_masks = false;
+        }
+    }
+
+    pub fn commands(&self) -> &[Command] {
+        &self.recording.as_ref().expect("requires recorder").commands
+    }
+
+    pub fn atlas(&self) -> (&[u8], u32, u32) {
+        (
+            &self.recording.as_ref().expect("requires recorder").atlas,
+            SIDE,
+            SIDE,
+        )
+    }
+
+    pub fn atlas_revision(&self) -> u64 {
+        self.recording.as_ref().expect("requires recorder").revision
+    }
+
+    pub(super) fn record(
+        &mut self,
+        rect: Rect,
+        color: Color,
+        radius: u32,
+        stroke: Option<u32>,
+        mask: Option<(u32, u32)>,
+    ) {
+        if let Some(clip) = self.clip.intersection(rect) {
+            self.recording.as_mut().unwrap().commands.push(Command {
+                rect,
+                clip,
+                color,
+                radius,
+                stroke,
+                mask,
+            });
+        }
+    }
+
+    pub(crate) fn glyph(&mut self, rect: Rect, alpha: &'static [u8], color: Color) {
+        let Some(rec) = self.recording.as_mut() else {
+            return self.mask(rect, alpha, color);
+        };
+        if color.a == 0 || self.clip.intersection(rect).is_none() {
+            return;
+        }
+        // Static baked data keeps this address valid across every frame.
+        let key = (alpha.as_ptr() as usize, rect.width, rect.height);
+        let at = if let Some(&cached) = rec.glyphs.get(&key) {
+            cached
+        } else {
+            let at = rec.insert(rect, alpha);
+            rec.glyphs.insert(key, at);
+            at
+        };
+        self.record(rect, color, 0, None, Some(at));
+    }
+}
