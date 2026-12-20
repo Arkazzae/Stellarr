@@ -11,6 +11,7 @@ const DURATIONS: [(&str, &str); 6] = [
 
 #[derive(Default)]
 pub(super) struct Form {
+    pub private: bool,
     pub fields: Vec<Draft>,
     pub multiple: bool,
     pub duration: usize,
@@ -112,7 +113,17 @@ impl Tools {
         let x = left + label as i32 + 4;
         let w = r.width.saturating_sub(label + 22);
         s.with_clip(Rect::new(x, r.y, w, r.height), |s| {
-            let caret = width(&f.body[..f.caret], 15);
+            let masked;
+            let (body, at) = if self.form.private {
+                masked = "•".repeat(f.body.chars().count());
+                (
+                    masked.as_str(),
+                    f.body[..f.caret].chars().count() * '•'.len_utf8(),
+                )
+            } else {
+                (f.body.as_str(), f.caret)
+            };
+            let caret = width(&body[..at], 15);
             let start = if active {
                 x - caret.saturating_sub(w.saturating_sub(4)) as i32
             } else {
@@ -121,10 +132,22 @@ impl Tools {
             if active && f.anchor.is_some() {
                 s.fill(Rect::new(x, r.y + 7, w, 22), BRAND)
             }
-            draw(s, start, r.y + 9, &f.body, 15, INK);
+            draw(s, start, r.y + 9, body, 15, INK);
             if active {
                 s.fill(Rect::new(start + caret as i32, r.y + 8, 1, 20), LILAC)
             }
         });
+    }
+}
+
+impl Drop for Form {
+    fn drop(&mut self) {
+        if self.private {
+            for field in &mut self.fields {
+                drop(stellarr_client::social::Secret::new(std::mem::take(
+                    &mut field.body,
+                )));
+            }
+        }
     }
 }

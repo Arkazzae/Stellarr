@@ -1,7 +1,17 @@
 use super::*;
+use crate::social::Secret;
+mod credentials;
+pub(crate) use credentials::change_password;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Overview,
+    Activity,
+    Reverify,
+    Password(Secret, Secret),
+    FirstPassword(Secret),
+    Email(Secret, Option<Secret>),
+    ConfirmEmail(Secret),
+    Unlink(String, Option<Secret>),
     Enroll,
     RemoveMethod(String),
     Regenerate,
@@ -10,10 +20,14 @@ pub enum Op {
     Untrust(String),
 }
 impl Op {
-    pub fn changes_mfa(&self) -> bool {
+    pub fn restarts_session(&self) -> bool {
         matches!(
             self,
-            Self::Enroll | Self::RemoveMethod(_) | Self::Regenerate
+            Self::Enroll
+                | Self::RemoveMethod(_)
+                | Self::Regenerate
+                | Self::Reverify
+                | Self::Password(..)
         )
     }
 }
@@ -43,19 +57,55 @@ pub struct Trusted {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
+    pub has_password: bool,
+    pub identities: Vec<Identity>,
+    pub identity_providers: Vec<Provider>,
     pub methods: Vec<Method>,
     pub remaining_recovery_codes: u32,
     pub trusted_devices: Vec<Trusted>,
 }
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+}
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub display_name: String,
+}
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub kind: String,
+    pub detail: String,
+    pub created_at: String,
+    pub device: String,
+    pub ip_address: String,
+}
 #[derive(Debug)]
 pub struct View {
+    pub activity: Option<Vec<Entry>>,
+    pub message: Option<&'static str>,
     pub account: Account,
     pub sessions: Vec<Session>,
 }
 pub(super) async fn execute(api: &Api, op: Op) -> ResultWire<View> {
     let url = format!("{}/api/me/security", api.origin);
     let list = || read::<Vec<Session>>(api.session(api.client.get(format!("{url}/sessions"))));
+    let mut activity = None;
+    let mut message = None;
     let req = match op {
+        Op::Activity => {
+            activity = Some(read(api.session(api.client.get(format!("{url}/events")))).await?);
+            None
+        }
+        Op::FirstPassword(_) | Op::Email(..) | Op::ConfirmEmail(_) | Op::Unlink(..) => {
+            message = Some(credentials::apply(api, op).await?);
+            None
+        }
         Op::Overview => None,
         Op::Revoke(id)
             if valid_id(&id) && list().await?.iter().any(|s| s.id == id && !s.current) =>
@@ -70,6 +120,8 @@ pub(super) async fn execute(api: &Api, op: Op) -> ResultWire<View> {
         checked(api.session(req)).await?;
     }
     Ok(View {
+        activity,
+        message,
         account: read(api.session(api.client.get(&url))).await?,
         sessions: list().await?,
     })

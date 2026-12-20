@@ -273,7 +273,13 @@ pub(crate) async fn change_mfa(
 ) -> ResultWire<Option<HeaderValue>> {
     use crate::chat_ops::security::Op;
     let base = format!("{}/api/me/security", api.origin);
+    if let Op::Password(current, new) = action {
+        return crate::chat_ops::security::change_password(api, current, new)
+            .await
+            .map(Some);
+    }
     let url = match &action {
+        Op::Reverify => format!("{base}/mfa/reverify/start"),
         Op::Enroll => format!("{base}/mfa/enroll/start"),
         Op::RemoveMethod(id) if http::valid_id(id) => format!("{base}/mfa/{id}/remove"),
         Op::Regenerate => format!("{base}/recovery/regenerate"),
@@ -311,6 +317,11 @@ pub(crate) async fn change_mfa(
     ))
     .map_err(|_| INVALID)?;
     both.set_sensitive(true);
+    if action == Op::Reverify {
+        return challenge(&api.client, &api.origin, both, response, rx, out)
+            .await
+            .map(Some);
+    }
     let challenge: Challenge = http::decode(response).await?;
     if challenge.status != "mfa_enrollment_required" {
         return Err(INVALID);

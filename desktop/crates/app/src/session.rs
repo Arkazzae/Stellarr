@@ -269,19 +269,19 @@ impl Session {
             }
             Action::Chat(i, op) => {
                 if let stellarr_client::chat_ops::Op::Security(task) = &op
-                    && task.changes_mfa()
+                    && task.restarts_session()
                 {
-                    // MFA changes rebuild the scene and may rotate the session.
+                    // Security changes rebuild the scene and may rotate the session.
                     // Never reset a pending draft or show secrets during capture.
                     let reason =
                         if chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending) {
-                            Some("Przed konfiguracją MFA zakończ wysyłanie i zapisz szkice.")
+                            Some("Przed zmianą zabezpieczeń zakończ wysyłanie i zapisz szkice.")
                         } else if chat
                             .voice
                             .as_ref()
                             .is_some_and(|v| v.current.is_some() || v.source().is_some())
                         {
-                            Some("Przed konfiguracją MFA zakończ połączenie i udostępnianie.")
+                            Some("Przed zmianą zabezpieczeń zakończ połączenie i udostępnianie.")
                         } else {
                             None
                         };
@@ -496,14 +496,14 @@ impl Session {
                 }
             }
             Update::ChallengeWithKey(methods) => {
-                if let Some(login) = &mut self.login {
-                    login.challenge_with_key(methods)
-                }
+                self.login
+                    .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
+                    .challenge_with_key(methods);
             }
             Update::Challenge(methods) => {
-                if let Some(login) = &mut self.login {
-                    login.challenge(methods)
-                }
+                self.login
+                    .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
+                    .challenge(methods);
             }
             Update::ChallengeMessage(message) => {
                 if let Some(login) = &mut self.login {

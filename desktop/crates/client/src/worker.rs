@@ -807,7 +807,7 @@ impl Chat<'_> {
                     self.out.emit(Event::Social(view)).await;
                 }
                 Some(Command::Chat(id, Op::Security(task)))
-                    if task.changes_mfa() && self.authorized && id == self.channel() =>
+                    if task.restarts_session() && self.authorized && id == self.channel() =>
                 {
                     if direct.is_some() || transfer.is_some() {
                         self.out

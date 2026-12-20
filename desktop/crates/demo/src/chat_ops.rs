@@ -65,6 +65,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Credential(security::Step),
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
     VoiceMember(Box<admin::voice_members::Step>),
@@ -328,7 +329,21 @@ impl ChatScene {
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
-            ResultView::Security(view) => security::show(&mut self.tools, view),
+            ResultView::Security(view) => {
+                if self
+                    .voice
+                    .as_ref()
+                    .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
+                {
+                    self.tools.show(
+                        "Zakończ udostępnianie ekranu",
+                        "",
+                        vec![security::overview()],
+                    )
+                } else {
+                    security::show(&mut self.tools, view, self.geometry.w)
+                }
+            }
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
                 let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
@@ -497,6 +512,24 @@ impl ChatScene {
             Pick::Servers(step) => {
                 servers::choose(&mut self.tools, step);
                 return;
+            }
+            Pick::Credential(step) => {
+                if self
+                    .voice
+                    .as_ref()
+                    .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
+                {
+                    self.tools.show(
+                        "Zakończ udostępnianie ekranu",
+                        "",
+                        vec![security::overview()],
+                    );
+                    return;
+                }
+                let Some(task) = security::choose(&mut self.tools, step, self.geometry.w) else {
+                    return;
+                };
+                Op::Security(task)
             }
             Pick::Security(task) => {
                 let title = self.tools.choices[i].0.clone();
