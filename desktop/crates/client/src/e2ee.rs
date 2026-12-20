@@ -139,28 +139,66 @@ fn seal(key: &[u8], plain: &[u8], aad: &[u8]) -> ResultWire<Value> {
         .map_err(|_| INVALID)?;
     Ok(json!({"iv":BASE64.encode(&iv),"ciphertext":BASE64.encode(&body)}))
 }
-fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<PrivateKey> {
-    #[derive(Deserialize)]
-    struct Backup<'a> {
-        version: u8,
-        #[serde(rename = "privateKey")]
-        key: &'a str,
-    }
-    if field(answer, "accountKeyId")? != field(own, "keyId")? {
-        return Err(LOCKED);
-    }
-    let plain = open(enc, answer, b"")?;
-    let backup: Backup = serde_json::from_slice(&plain).map_err(|_| BACKUP)?;
-    let der = decode(backup.key)?;
+struct Account {
+    active: PrivateKey,
+    archived: Option<(PrivateKey, Value)>,
+    // The exact validated backup is preserved during recovery-code rotation.
+    payload: Bytes,
+}
+fn checked_private(encoded: &str, public: &str) -> ResultWire<PrivateKey> {
+    let der = decode(encoded)?;
     let private = PrivateKey::from_private_key(&X25519, der.strip_prefix(DER).ok_or(BACKUP)?)
         .map_err(|_| BACKUP)?;
-    if backup.version != 2
-        || BASE64.encode(private.compute_public_key().map_err(|_| BACKUP)?.as_ref())
-            != field(own, "publicKey")?
-    {
+    if BASE64.encode(private.compute_public_key().map_err(|_| BACKUP)?.as_ref()) != public {
         return Err(LOCKED);
     }
     Ok(private)
+}
+
+fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<Account> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Archive<'a> {
+        key_id: &'a str,
+        public_key: &'a str,
+        private_key: &'a str,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Backup<'a> {
+        version: u8,
+        private_key: &'a str,
+        #[serde(borrow)]
+        archived: Option<Archive<'a>>,
+    }
+    if field(answer, "accountKeyId")? != field(own, "keyId")? || own["algorithm"] != "x25519" {
+        return Err(LOCKED);
+    }
+    let payload = open(enc, answer, b"")?;
+    let backup: Backup = serde_json::from_slice(&payload).map_err(|_| BACKUP)?;
+    if backup.version != 2 {
+        return Err(BACKUP);
+    }
+    let active = checked_private(backup.private_key, field(own, "publicKey")?)?;
+    let archived = if let Some(old) = backup.archived {
+        if !http::valid_id(old.key_id)
+            || old.key_id == own["keyId"]
+            || old.public_key == own["publicKey"]
+        {
+            return Err(BACKUP);
+        }
+        Some((
+            checked_private(old.private_key, old.public_key)?,
+            json!({"keyId":old.key_id,"publicKey":old.public_key,"algorithm":"x25519"}),
+        ))
+    } else {
+        None
+    };
+    Ok(Account {
+        active,
+        archived,
+        payload,
+    })
 }
 
 #[derive(Deserialize)]
@@ -204,6 +242,32 @@ impl Epoch {
             .ok_or(LOCKED)?;
         crate::voice::sframe::Session::new(&self.key, &self.id, sequence, id, &self.me, peer)
     }
+    fn unwrap_material(
+        private: &PrivateKey,
+        epoch: &Value,
+        id: &str,
+        own_id: &str,
+    ) -> ResultWire<Bytes> {
+        let epoch_id = field(epoch, "id")?;
+        let envelope = epoch["envelopes"]
+            .as_array()
+            .ok_or(LOCKED)?
+            .iter()
+            .find(|e| e["recipientKeyId"] == own_id)
+            .ok_or(LOCKED)?;
+        let ephemeral = decode(field(envelope, "ephemeralPublicKey")?)?;
+        let wrap = derive(
+            private,
+            &ephemeral,
+            epoch_id.as_bytes(),
+            format!("stellarr/e2ee/wrap/v1|{id}|{own_id}").as_bytes(),
+        )?;
+        open(
+            &wrap,
+            envelope,
+            format!("{id}|{epoch_id}|{own_id}").as_bytes(),
+        )
+    }
     fn load(private: &PrivateKey, keys: Value, me: &str, peer: &str, id: &str) -> ResultWire<Self> {
         let epoch = &keys["currentEpoch"];
         let own = &keys["self"]["accountKey"];
@@ -239,24 +303,7 @@ impl Epoch {
         {
             return Err(LOCKED);
         }
-        let envelope = epoch["envelopes"]
-            .as_array()
-            .ok_or(LOCKED)?
-            .iter()
-            .find(|e| e["recipientKeyId"] == own_id)
-            .ok_or(LOCKED)?;
-        let ephemeral = decode(field(envelope, "ephemeralPublicKey")?)?;
-        let wrap = derive(
-            private,
-            &ephemeral,
-            epoch_id.as_bytes(),
-            format!("stellarr/e2ee/wrap/v1|{id}|{own_id}").as_bytes(),
-        )?;
-        let material = open(
-            &wrap,
-            envelope,
-            format!("{id}|{epoch_id}|{own_id}").as_bytes(),
-        )?;
+        let material = Self::unwrap_material(private, epoch, id, own_id)?;
         if material.len() != 64
             || BASE64.encode(&material[32..]) != field(other, "publicKey")?
             || other["publicKey"] == own["publicKey"]
@@ -323,8 +370,30 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
     .await
 }
 
+async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
+    let base = format!("{}/api/me/encryption", api.origin);
+    let params: Value = http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
+    // Never risk deleting the backup on the final attempt.
+    if params["remainingAttempts"].as_u64().unwrap_or(0) <= 1 {
+        return Err("Ostatnia próba. Sprawdź kopię w aplikacji webowej.");
+    }
+    let (proof, enc) = derive_backup(code, &params).await?;
+    let response = api
+        .session(api.client.post(format!("{base}/backup/unlock")))
+        .json(&json!({"version":2,"authKey":BASE64.encode(&proof)}))
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    if !response.status().is_success() {
+        return Err(FAILED);
+    }
+    let answer: Value = http::decode(response).await?;
+    account_key(&enc, &answer, own)
+}
 #[derive(Default)]
 pub(crate) struct Vault {
+    replacement: Option<setup::Pending>,
+    device: Option<PrivateKey>,
     active: Option<std::sync::Arc<Epoch>>,
     // The voice task subscribes without prolonging a lock or putting the
     // account private key, epoch bytes or envelopes in UI state.
@@ -338,6 +407,7 @@ impl Vault {
         self.calls.send_replace(None);
         self.active = None;
         self.older.clear();
+        self.replacement = None;
     }
     pub fn changed(&mut self, name: &str, data: &Value) -> Option<crate::social::View> {
         use crate::social::{Encryption, View};
@@ -403,31 +473,13 @@ impl Vault {
         if self.pins.get(peer).is_some_and(|known| known != &pin) {
             return Err("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.");
         }
-        let base = format!("{}/api/me/encryption", api.origin);
-        let params: Value =
-            http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
-        // Never risk deleting the backup on the final attempt.
-        if params["remainingAttempts"].as_u64().unwrap_or(0) <= 1 {
-            return Err("Ostatnia próba. Sprawdź kopię w aplikacji webowej.");
-        }
-        let (proof, enc) = derive_backup(code, &params).await?;
-        let response = api
-            .session(api.client.post(format!("{base}/backup/unlock")))
-            .json(&json!({"version":2,"authKey":BASE64.encode(&proof)}))
-            .send()
-            .await
-            .map_err(|_| NETWORK)?;
-        if !response.status().is_success() {
-            return Err(FAILED);
-        }
-        let answer: Value = http::decode(response).await?;
-        let private = account_key(&enc, &answer, &keys["self"]["accountKey"])?;
+        let private = restore(api, code, &keys["self"]["accountKey"]).await?;
         let keys = if rotate || keys["encryption"]["currentEpochId"].is_null() {
             setup::rotate(api, &keys).await?
         } else {
             keys
         };
-        let active = Epoch::load(&private, keys, me, peer, id)?;
+        let active = Epoch::load(&private.active, keys, me, peer, id)?;
         self.older = setup::history(api, &private, &active).await?;
         self.pins.insert(peer.into(), pin);
         let active = std::sync::Arc::new(active);
@@ -585,7 +637,7 @@ mod tests {
         let me = field(&keys["self"], "userId").unwrap();
         let peer = field(&keys["peer"], "userId").unwrap();
         let id = field(keys, "conversationId").unwrap();
-        let load = |directory| Epoch::load(&private, directory, me, peer, id);
+        let load = |directory| Epoch::load(&private.active, directory, me, peer, id);
         let epoch = load(keys.clone()).unwrap();
         assert_eq!(
             epoch.decrypt(peer, &f["message"]).unwrap().text,

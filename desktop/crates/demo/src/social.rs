@@ -25,12 +25,16 @@ pub(super) struct Panel {
     confirm: Option<Op>,
 }
 enum Security {
+    Renew,
+    Replacement(Secret, String),
+    Password(String),
     Backup(Secret),
     Enable,
     Compare(String),
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
+    Renew,
     Back,
     Call,
     Rotate,
@@ -69,7 +73,13 @@ impl Panel {
                 .and_then(|c| c.encryption.as_ref())
                 .is_some_and(|e| e.state == "on")
     }
+    fn backup_input(&self) -> bool {
+        matches!(self.security, Some(Security::Renew | Security::Password(_)))
+    }
     fn editable(&self) -> bool {
+        if self.backup_input() {
+            return true;
+        }
         if self.security.is_some() {
             return false;
         }
@@ -281,6 +291,7 @@ impl ChatScene {
         if matches!(
             view,
             View::Prepared(_)
+                | View::Replacement(..)
                 | View::Safety(_)
                 | View::Changed(..)
                 | View::List(_)
@@ -332,7 +343,19 @@ impl ChatScene {
                 p.security = Some(code.map_or(Security::Enable, Security::Backup))
             }
             View::Safety(code) => p.security = Some(Security::Compare(code)),
-            View::Error(msg) => p.notice = msg,
+            View::Error(msg) => {
+                if p.backup_input() {
+                    p.security = None;
+                }
+                p.notice = msg;
+            }
+            View::Replacement(code, ticket) => {
+                p.security = Some(Security::Replacement(code, ticket))
+            }
+            View::BackupSaved => {
+                p.notice = "Zmieniono kod odzyskiwania.";
+                p.security = None;
+            }
             View::Unlocked(id, page) => {
                 if p.current().is_some_and(|c| c.id == id) {
                     p.unlocked = true;
@@ -422,7 +445,26 @@ impl ChatScene {
         ];
         if let Some(security) = &p.security {
             controls.truncate(1);
+            if p.backup_input() {
+                controls.push((
+                    Button::Input,
+                    Rect::new(x, bottom + 15, width.saturating_sub(92), 42),
+                    "",
+                ));
+                controls.push((
+                    Button::Submit,
+                    Rect::new(end - 82, bottom + 15, 82, 42),
+                    if matches!(security, Security::Renew) {
+                        "Dalej"
+                    } else {
+                        "Zmień"
+                    },
+                ));
+                return controls;
+            }
             let text = match security {
+                Security::Renew | Security::Password(_) => unreachable!(),
+                Security::Replacement(..) => "Zapisano kod",
                 Security::Backup(_) => "Zapisano kod",
                 Security::Enable if p.current().is_some_and(Conversation::plain) => "Poproś o E2EE",
                 Security::Enable => "Akceptuj E2EE",
@@ -515,6 +557,7 @@ impl ChatScene {
                 ))
             }
         } else {
+            controls.push((Button::Renew, Rect::new(x, 56, 120, 28), "Kopia E2EE"));
             for (i, row) in p.entries().into_iter().enumerate() {
                 let y = 95 + i as i32 * 76 - p.scroll;
                 if y < 95 || y + 60 > bottom - 22 {
@@ -579,7 +622,9 @@ impl ChatScene {
                 return;
             }
             Event::Text(text) if p.editable() && !p.pending => {
-                if p.code() && p.field.body.len() + text.len() > 128 {
+                if (p.code() || matches!(p.security, Some(Security::Renew)))
+                    && p.field.body.len() + text.len() > 128
+                {
                     return;
                 }
                 p.field.insert(&text.replace(['\n', '\r'], " "));
@@ -609,12 +654,40 @@ impl ChatScene {
                 p.retry = None;
                 return;
             }
+            Button::Renew => {
+                if self
+                    .voice
+                    .as_ref()
+                    .is_some_and(|v| v.current.is_some() || v.source().is_some())
+                {
+                    p.notice = "Zakończ połączenie przed zmianą kodu.";
+                    return;
+                }
+                if !p.field.body.is_empty() {
+                    p.notice = "Najpierw wyczyść pole.";
+                    return;
+                }
+                p.security = Some(Security::Renew);
+                p.notice = "Obecny kod odzyskiwania · limit prób";
+                p.hover = None;
+                return;
+            }
             Button::Back if p.security.is_some() => {
+                if p.backup_input() {
+                    drop(Secret::new(std::mem::take(&mut p.field).body));
+                }
                 p.security = None;
                 p.notice = "";
                 return;
             }
             Button::Confirm => match &p.security {
+                Some(Security::Replacement(_, ticket)) => {
+                    p.security = Some(Security::Password(ticket.clone()));
+                    p.notice = "Hasło konta (puste dla kont bez hasła)";
+                    p.hover = None;
+                    return;
+                }
+                Some(Security::Renew | Security::Password(_)) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 Some(Security::Enable) => {
                     let Some(c) = p.current() else { return };
@@ -672,6 +745,14 @@ impl ChatScene {
                     return;
                 }
                 op
+            }
+            Button::Submit if p.backup_input() => {
+                let value = Secret::new(std::mem::take(&mut p.field).body);
+                match &p.security {
+                    Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
+                    Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
+                    _ => return,
+                }
             }
             Button::Submit if p.editable() => {
                 let text = if p.code() {
@@ -760,7 +841,7 @@ impl ChatScene {
         } else {
             0
         };
-        if p.security.is_none() && w as i32 > offset + 180 {
+        if p.current().is_some() && p.security.is_none() && w as i32 > offset + 180 {
             s.rounded(Rect::new(x + offset, 67, 8, 8), 4, color);
             label(s, x + offset + 16, 61, end - 86, caption, 14, color);
         }
@@ -776,6 +857,19 @@ impl ChatScene {
         s.with_clip(clip, |s| {
             if let Some(security) = &p.security {
                 let (title, details, value) = match security {
+                    Security::Renew => (
+                        "Zmień kod odzyskiwania",
+                        "Wpisz aktualny kod, aby otworzyć kopię.",
+                        "",
+                    ),
+                    Security::Replacement(code, _) => (
+                        "Zapisz nowy kod",
+                        "Zachowaj oba kody do potwierdzenia.",
+                        code.reveal(),
+                    ),
+                    Security::Password(_) => {
+                        ("Zastąp kopię E2EE", "Stary kod przestanie działać.", "")
+                    }
                     Security::Backup(code) => (
                         "Kod odzyskiwania",
                         "Zapisz go bezpiecznie przed kontynuacją.",
@@ -796,11 +890,13 @@ impl ChatScene {
                 label(s, x, 74, end, details, 12, BODY);
                 for (i, line) in value
                     .as_bytes()
-                    .chunks(if matches!(security, Security::Backup(_)) {
-                        18
-                    } else {
-                        24
-                    })
+                    .chunks(
+                        if matches!(security, Security::Backup(_) | Security::Replacement(..)) {
+                            18
+                        } else {
+                            24
+                        },
+                    )
                     .enumerate()
                 {
                     draw(
@@ -921,7 +1017,7 @@ impl ChatScene {
             if button == Button::Input {
                 s.border(r, 9, 1, BRAND);
                 let field = &p.field;
-                let (value, at) = if p.code() {
+                let (value, at) = if p.code() || p.backup_input() {
                     (
                         "•".repeat(field.body.chars().count()),
                         field.body[..field.caret].chars().count() * '•'.len_utf8(),
@@ -1065,6 +1161,42 @@ mod tests {
         scene.social_result(View::Error("Transfer przerwany."));
         assert!(scene.social.file.is_some() && !scene.social.pending);
         assert_eq!(scene.social.field.body, "draft");
+    }
+    #[test]
+    fn backup_replacement_requires_acknowledgement_and_separate_password() {
+        let mut scene = chat();
+        scene.open_social();
+        scene.social_result(View::List(state()));
+        let action = |s: &mut ChatScene, b: Button| {
+            let rect = s
+                .social_buttons()
+                .into_iter()
+                .find(|item| item.0 == b)
+                .unwrap()
+                .1;
+            click(s, rect);
+        };
+        action(&mut scene, Button::Renew);
+        assert!(scene.social.private_fields());
+        scene.event(Event::Text("old".into()), 0);
+        action(&mut scene, Button::Submit);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::RenewBackup(code))) if code.reveal()=="old")
+        );
+        scene.social_result(View::Replacement(
+            Secret::new("new".into()),
+            "ticket".into(),
+        ));
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.take_action().is_none());
+        action(&mut scene, Button::Confirm);
+        assert!(scene.social.private_fields());
+        scene.event(Event::Text("password".into()), 0);
+        action(&mut scene, Button::Submit);
+        assert!(
+            matches!(scene.take_action(),Some(Action::Social(Op::ReplaceBackup(t,pw))) if t=="ticket" && pw.reveal()=="password")
+        );
+        assert!(scene.social.field.body.is_empty());
     }
     #[test]
     fn encrypted_voice_requires_unlocked_conversation() {

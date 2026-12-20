@@ -324,6 +324,19 @@ async fn exercise(encrypted: bool) {
             submit(Op::Setup(code.clone())).await,
             View::Prepared(None)
         ));
+        let View::Replacement(new_code, ticket) = submit(Op::RenewBackup(code)).await else {
+            panic!("prepare replacement")
+        };
+        let replacement = submit(Op::ReplaceBackup(
+            ticket,
+            stellarr_client::social::Secret::new(password.clone()),
+        ))
+        .await;
+        assert!(
+            matches!(replacement, View::BackupSaved),
+            "replacement failed: {replacement:?}"
+        );
+        let code = new_code;
         assert!(matches!(submit(Op::Prepare).await, View::Prepared(None)));
         assert!(matches!(
             submit(Op::Enable(id.clone(), false)).await,

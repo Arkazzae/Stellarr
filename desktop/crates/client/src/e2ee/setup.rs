@@ -17,6 +17,9 @@ pub(crate) async fn prepare(api: &Api) -> ResultWire<Option<Secret>> {
     if account.get("accountKey") != Some(&Value::Null) {
         return Ok(None);
     }
+    Ok(Some(recovery_code()?))
+}
+fn recovery_code() -> ResultWire<Secret> {
     let raw = random::<32>()?;
     let mut code = String::with_capacity(71);
     for chunk in raw.chunks(4) {
@@ -25,7 +28,7 @@ pub(crate) async fn prepare(api: &Api) -> ResultWire<Option<Secret>> {
         }
         HEXUPPER.encode_append(chunk, &mut code);
     }
-    Ok(Some(Secret::new(code)))
+    Ok(Secret::new(code))
 }
 
 fn new_key() -> ResultWire<(PrivateKey, String)> {
@@ -45,14 +48,7 @@ pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
     body.push_str(r#"{"version":2,"privateKey":""#);
     BASE64.encode_append(&der, &mut body);
     body.push_str(r#""}"#);
-    let mut backup =
-        json!({"version":2,"iterations":600000,"salt":BASE64.encode(random::<16>()?.as_ref())});
-    let (proof, enc) = derive_backup(code, &backup).await?;
-    let sealed = seal(&enc, body.as_bytes(), b"")?;
-    backup["iv"] = sealed["iv"].clone();
-    backup["ciphertext"] = sealed["ciphertext"].clone();
-    backup["verifier"] =
-        json!(BASE64.encode(ring::digest::digest(&ring::digest::SHA256, &proof).as_ref()));
+    let backup = seal_backup(code, body.as_bytes()).await?;
     let answer: Value = http::read(
         api.session(
             api.client
@@ -158,41 +154,275 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
 
 pub(super) async fn history(
     api: &Api,
-    private: &PrivateKey,
+    private: &Account,
     active: &Epoch,
 ) -> ResultWire<HashMap<String, Epoch>> {
     let id = &active.conversation;
     let mut after = 0;
     let mut older = HashMap::new();
+    let mut seen = HashSet::new();
     for _ in 0..128 {
         let page: Value = http::read(api.session(api.client.get(format!(
             "{}/api/social/conversations/{id}/encryption/epochs?after={after}",
             api.origin
         ))))
         .await?;
+        if page["currentEpochId"] != active.id {
+            return Err(LOCKED);
+        }
         let previous = after;
         for item in page["epochs"].as_array().ok_or(INVALID)? {
-            after = after.max(item["sequence"].as_u64().ok_or(INVALID)?);
-            if item["id"] == active.id || item["version"] != 2 {
+            let sequence = item["sequence"].as_u64().ok_or(INVALID)?;
+            let epoch_id = field(item, "id")?;
+            if sequence <= after
+                || !http::valid_id(epoch_id)
+                || !seen.insert(epoch_id.to_owned())
+                || seen.len() > 4096
+            {
+                return Err(INVALID);
+            }
+            after = sequence;
+            if epoch_id == active.id {
                 continue;
             }
-            // Only historical devices may differ. Account identities and the
-            // peer public key in each sealed envelope must still match.
-            let mut keys = active.directory.clone();
-            keys["currentEpoch"] = item.clone();
-            keys["recipients"] = item["recipients"].clone();
-            keys["encryption"]["currentEpochId"] = item["id"].clone();
-            if let Ok(mut old) = Epoch::load(private, keys, &active.me, &active.peer, id) {
-                old.directory = Value::Null;
+            if let Ok(old) = historical(private, active, item) {
                 older.insert(old.id.clone(), old);
             }
         }
         if page["hasMore"] != true {
             return Ok(older);
         }
-        if after <= previous || older.len() > 4096 {
+        if after <= previous {
             return Err(INVALID);
         }
     }
     Err(INVALID)
+}
+
+// A retired account identity is never eligible for a new message or call.
+fn historical(account: &Account, active: &Epoch, item: &Value) -> ResultWire<Epoch> {
+    let recipients = item["recipients"].as_array().ok_or(INVALID)?;
+    let has_account = |key: &Value| {
+        recipients.iter().any(|r| {
+            r["kind"] == "account" && r["userId"] == active.me && r["keyId"] == key["keyId"]
+        })
+    };
+    let current = &active.directory["self"]["accountKey"];
+    let (private, own) = if has_account(current) {
+        (&account.active, current)
+    } else if let Some((private, old)) = &account.archived
+        && has_account(old)
+    {
+        (private, old)
+    } else {
+        return Err(LOCKED);
+    };
+    if item["version"] == 1 {
+        if !recipients.iter().any(|r| r["userId"] == active.peer)
+            || recipients
+                .iter()
+                .any(|r| r["userId"] != active.me && r["userId"] != active.peer)
+        {
+            return Err(LOCKED);
+        }
+        let key =
+            Epoch::unwrap_material(private, item, &active.conversation, field(own, "keyId")?)?;
+        if key.len() != 32 {
+            return Err(LOCKED);
+        }
+        return Ok(Epoch {
+            conversation: active.conversation.clone(),
+            me: active.me.clone(),
+            peer: active.peer.clone(),
+            id: field(item, "id")?.into(),
+            key,
+            directory: Value::Null,
+        });
+    }
+    // Require the same bound peer key, even for an archived self key.
+    let mut keys = active.directory.clone();
+    keys["self"]["accountKey"] = own.clone();
+    keys["currentEpoch"] = item.clone();
+    keys["recipients"] = item["recipients"].clone();
+    keys["encryption"]["currentEpochId"] = item["id"].clone();
+    let mut old = Epoch::load(
+        private,
+        keys,
+        &active.me,
+        &active.peer,
+        &active.conversation,
+    )?;
+    old.directory = Value::Null;
+    Ok(old)
+}
+
+async fn seal_backup(code: &str, body: &[u8]) -> ResultWire<Value> {
+    let mut backup =
+        json!({"version":2,"iterations":600000,"salt":BASE64.encode(random::<16>()?.as_ref())});
+    let (proof, enc) = derive_backup(code, &backup).await?;
+    let sealed = seal(&enc, body, b"")?;
+    backup["iv"] = sealed["iv"].clone();
+    backup["ciphertext"] = sealed["ciphertext"].clone();
+    backup["verifier"] =
+        json!(BASE64.encode(ring::digest::digest(&ring::digest::SHA256, &proof).as_ref()));
+
+    Ok(backup)
+}
+
+pub(super) struct Pending {
+    ticket: String,
+    account_id: String,
+    backup: Value,
+    created: std::time::Instant,
+}
+impl Vault {
+    pub async fn prepare_replacement(
+        &mut self,
+        api: &Api,
+        current: &str,
+    ) -> ResultWire<(Secret, String)> {
+        self.lock();
+        self.replacement = None;
+        let account: Value =
+            http::read(api.session(api.client.get(format!("{}/api/me/encryption", api.origin))))
+                .await?;
+        let own = &account["accountKey"];
+        let account_id = field(own, "keyId")?.to_owned();
+        if account["recoveryVersion"] != 2 {
+            return Err(BACKUP);
+        }
+        let restored = restore(api, current, own).await?;
+        let code = recovery_code()?;
+        let backup = seal_backup(code.reveal(), &restored.payload).await?;
+        let ticket = crate::new_message_id();
+        self.replacement = Some(Pending {
+            ticket: ticket.clone(),
+            account_id,
+            backup,
+            created: std::time::Instant::now(),
+        });
+        Ok((code, ticket))
+    }
+    pub async fn replace_backup(
+        &mut self,
+        api: &Api,
+        ticket: &str,
+        password: &str,
+    ) -> ResultWire<()> {
+        let pending = self
+            .replacement
+            .take()
+            .filter(|p| p.ticket == ticket && p.created.elapsed().as_secs() < 300)
+            .ok_or("Zmiana kodu wygasła.")?;
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Change<'a> {
+            current_password: &'a str,
+            account_key_id: &'a str,
+            backup: &'a Value,
+        }
+        let base = format!("{}/api/me/encryption", api.origin);
+        let put = || {
+            api.session(api.client.put(format!("{base}/backup")))
+                .json(&Change {
+                    current_password: password,
+                    account_key_id: &pending.account_id,
+                    backup: &pending.backup,
+                })
+                .send()
+        };
+        let mut reply = put().await.map_err(|_| NETWORK)?;
+        if reply.status().as_u16() == 409 {
+            let problem: Value = http::decode(reply).await?;
+            if problem["code"] != "device-missing" {
+                return Err(LOCKED);
+            }
+            // Only register for this session after password verification. The
+            // server invalidates stale epochs when the device list changes.
+            let (key, public) = new_key()?;
+            let device:Value=http::read(api.session(api.client.post(format!("{base}/devices"))).json(&json!({"algorithm":"x25519","publicKey":public,"label":"Stellarr Desktop"}))).await?;
+            if device["current"] != true
+                || device["publicKey"] != public
+                || device["algorithm"] != "x25519"
+            {
+                return Err(LOCKED);
+            }
+            self.device = Some(key);
+            reply = put().await.map_err(|_| NETWORK)?;
+        }
+        if reply.status().as_u16() == 403 {
+            return Err("Sprawdź hasło lub zaloguj się ponownie.");
+        }
+        http::status(reply.status().as_u16())?;
+        let status: Value = http::decode(reply).await?;
+        if status["failedAttempts"] != 0 || status["iterations"] != pending.backup["iterations"] {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migrated_backup_keeps_old_account_for_history_only() {
+        let f: Value =
+            serde_json::from_str(include_str!("../../tests/support/web-epoch.json")).unwrap();
+        let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
+        let old: Value = serde_json::from_slice(&open(&enc, &f["answer"], b"").unwrap()).unwrap();
+        let keys = &f["keys"];
+        let own = &keys["self"]["accountKey"];
+        let old_id = field(own, "keyId").unwrap();
+        let me = field(&keys["self"], "userId").unwrap();
+        let peer = field(&keys["peer"], "userId").unwrap();
+        let id = field(keys, "conversationId").unwrap();
+        let next = PrivateKey::from_private_key(&X25519, &[7; 32]).unwrap();
+        let next_wire = json!({"algorithm":"x25519","publicKey":BASE64.encode(next.compute_public_key().unwrap().as_ref()),"keyId":"updated"});
+        let mut payload = json!({"version":2,"privateKey":BASE64.encode(&[DER,&[7;32]].concat()),"archived":{"keyId":old_id,"publicKey":own["publicKey"],"privateKey":old["privateKey"]}});
+        let restore = |payload: &Value| {
+            let mut answer = seal(&enc, payload.to_string().as_bytes(), b"").unwrap();
+            answer["accountKeyId"] = json!("updated");
+            account_key(&enc, &answer, &next_wire)
+        };
+        let account = restore(&payload).unwrap();
+        let mut live = keys.clone();
+        live["self"]["accountKey"] = next_wire.clone();
+        assert!(Epoch::load(&account.active, live.clone(), me, peer, id).is_err());
+        let active = Epoch {
+            directory: live,
+            me: me.into(),
+            peer: peer.into(),
+            conversation: id.into(),
+            id: "next".into(),
+            key: Zeroizing::new(vec![3; 32]),
+        };
+        let historical_epoch = historical(&account, &active, &keys["currentEpoch"]).unwrap();
+        assert_eq!(
+            historical_epoch.decrypt(peer, &f["message"]).unwrap().text,
+            "Zażółć 🌌"
+        );
+        let (secret, public) = new_key().unwrap();
+        let wrap = derive(
+            &secret,
+            &decode(field(own, "publicKey").unwrap()).unwrap(),
+            b"legacy",
+            format!("stellarr/e2ee/wrap/v1|{id}|{old_id}").as_bytes(),
+        )
+        .unwrap();
+        let mut envelope =
+            seal(&wrap, &[5; 32], format!("{id}|legacy|{old_id}").as_bytes()).unwrap();
+        envelope["recipientKeyId"] = json!(old_id);
+        envelope["ephemeralPublicKey"] = json!(public);
+        let legacy = json!({"id":"legacy","version":1,"recipients":keys["recipients"],"envelopes":[envelope]});
+        assert_eq!(
+            historical(&account, &active, &legacy)
+                .unwrap()
+                .key
+                .as_slice(),
+            &[5; 32]
+        );
+        payload["archived"]["publicKey"] = next_wire["publicKey"].clone();
+        assert!(restore(&payload).is_err());
+    }
 }

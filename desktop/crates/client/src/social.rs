@@ -93,6 +93,8 @@ pub enum Op {
     Download(String, String, Value, String),
     Decline(String),
     Prepare,
+    RenewBackup(Secret),
+    ReplaceBackup(String, Secret),
     Setup(Secret),
     Enable(String, bool),
     Safety(String),
@@ -133,6 +135,8 @@ pub enum View {
     Saved,
     Declined(String),
     Prepared(Option<Secret>),
+    Replacement(Secret, String),
+    BackupSaved,
     Safety(String),
     Unlocked(String, Page),
     List(State),
@@ -285,6 +289,16 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         Op::Decline(id) => {
             crate::socket::decline(api, identifier(&id)?).await?;
             return Ok(View::Declined(id));
+        }
+        Op::RenewBackup(code) => {
+            let (code, ticket) = vault.prepare_replacement(api, code.reveal()).await?;
+            return Ok(View::Replacement(code, ticket));
+        }
+        Op::ReplaceBackup(ticket, password) => {
+            vault
+                .replace_backup(api, &ticket, password.reveal())
+                .await?;
+            return Ok(View::BackupSaved);
         }
         Op::Prepare => return Ok(View::Prepared(crate::e2ee::prepare(api).await?)),
         Op::Setup(code) => {
