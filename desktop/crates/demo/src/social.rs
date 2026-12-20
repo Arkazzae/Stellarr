@@ -16,6 +16,7 @@ pub(super) struct Panel {
     security: Option<Security>,
     verified: Option<String>,
     pending: bool,
+    transferring: bool,
     retry: Option<String>,
     notice: &'static str,
     scroll: i32,
@@ -318,6 +319,7 @@ impl ChatScene {
             return None;
         }
         p.pending = false;
+        p.transferring = false;
         p.notice = "";
         match view {
             View::Changed(..) => unreachable!(),
@@ -595,6 +597,10 @@ impl ChatScene {
             _ => return,
         };
         if p.pending {
+            if action == Button::Back && p.transferring {
+                p.transferring = false;
+                self.action = Some(Action::Social(Op::CancelTransfer));
+            }
             return;
         }
         let op = match action {
@@ -716,6 +722,7 @@ impl ChatScene {
         p.confirm = None;
         p.notice = "";
         p.pending = true;
+        p.transferring = op.is_transfer();
         p.hover = None;
         self.action = Some(Action::Social(op));
     }
@@ -872,7 +879,9 @@ impl ChatScene {
             x,
             bottom - 18,
             end,
-            if p.pending {
+            if p.transferring {
+                "Transfer… Esc · przerwij"
+            } else if p.pending {
                 "Łączenie…"
             } else if p.notice.is_empty()
                 && let Some(file) = &filename
@@ -1034,6 +1043,28 @@ mod tests {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
         }
+    }
+    #[test]
+    fn escape_cancels_an_encrypted_file_transfer_and_preserves_draft() {
+        let mut scene = chat();
+        scene.open_social();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.event(Event::Text("draft".into()), 0);
+        scene.event(Event::Drop("file".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Sealed { file: Some(_), .. }))
+        ));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::CancelTransfer))
+        );
+        scene.social_result(View::Error("Transfer przerwany."));
+        assert!(scene.social.file.is_some() && !scene.social.pending);
+        assert_eq!(scene.social.field.body, "draft");
     }
     #[test]
     fn encrypted_voice_requires_unlocked_conversation() {

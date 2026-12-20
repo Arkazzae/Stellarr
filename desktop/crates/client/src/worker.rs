@@ -601,6 +601,8 @@ impl Chat<'_> {
         commands: &mut mpsc::Receiver<Command>,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
+        use crate::social::{self, View};
+        let mut direct: Option<social::Transfer> = None;
         let mut transfer: Option<chat_ops::Transfer> = None;
         let (select, mut updates) = socket::start(self.api.clone(), self.channel().into());
         let mut rehydrate = !self.cache.is_empty();
@@ -615,7 +617,7 @@ impl Chat<'_> {
                 // Honor queued revocations and cancellation before promoting a
                 // completed upload to a non-cancellable message submission.
                 biased;
-                _ = repair.tick(), if transfer.is_none() => {
+                _ = repair.tick(), if transfer.is_none() && direct.is_none() => {
                     self.reconcile(joined).await?;
                     continue;
                 }
@@ -631,6 +633,9 @@ impl Chat<'_> {
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            if direct.take().is_some() {
+                                self.out.emit(Event::Social(View::Error("Utracono połączenie. Transfer przerwany."))).await;
+                            }
                             if transfer.take().is_some(){
                                 self.out.emit(Event::Chat(self.channel().into(), ResultView::Error("Utracono połączenie. Transfer przerwany."))).await;
                             }
@@ -645,6 +650,24 @@ impl Chat<'_> {
                     continue;
                 }
                 command = commands.recv() => command,
+                result=async {direct.as_mut().unwrap().await}, if direct.is_some()=>{
+                    direct=None;
+                    // Commit the encrypted message only after pending key
+                    // events and cancellation have had a chance to run.
+                    let result=match result {
+                        Ok(Some(post))=>post.send(&self.api,&self.vault,&self.cache.scope().user_id).await,
+                        Ok(None)=>Ok(View::Saved),
+                        Err(error)=>Err(error),
+                    };
+                    let view=match result {
+                        Ok(view)=>view,
+                        Err(SESSION)=>return Err(SESSION),
+                        Err(ACCESS)=>View::Error("Brak dostępu do pliku."),
+                        Err(error)=>View::Error(error),
+                    };
+                    self.out.emit(Event::Social(view)).await;
+                    continue;
+                }
                 result=async {transfer.as_mut().unwrap().await}, if transfer.is_some()=>{
                     transfer=None;
                     let id=self.channel().to_owned();
@@ -670,6 +693,11 @@ impl Chat<'_> {
                 None => return Ok(None),
                 Some(Command::Server(id)) if self.servers.contains(&id) => {
                     transfer = None;
+                    if direct.take().is_some() {
+                        self.out
+                            .emit(Event::Social(View::Error("Transfer przerwany.")))
+                            .await;
+                    }
                     let mut api = (*self.api).clone();
                     api.server = id;
                     match api.bootstrap().await {
@@ -699,8 +727,26 @@ impl Chat<'_> {
                         return Err(SESSION);
                     }
                 }
+                Some(Command::Social(social::Op::CancelTransfer)) => {
+                    if direct.take().is_some() {
+                        self.out
+                            .emit(Event::Social(View::Error("Transfer przerwany.")))
+                            .await;
+                    }
+                }
+                Some(Command::Social(op)) if op.is_transfer() => {
+                    if direct.is_some() {
+                        self.out
+                            .emit(Event::Social(View::Error("Trwa już transfer pliku.")))
+                            .await;
+                    } else {
+                        match social::transfer(self.api.clone(), op, &self.vault) {
+                            Ok(job) => direct = Some(job),
+                            Err(error) => self.out.emit(Event::Social(View::Error(error))).await,
+                        }
+                    }
+                }
                 Some(Command::Social(op)) => {
-                    use crate::social::{self, View};
                     let view = match social::run(
                         &self.api,
                         op,
@@ -836,6 +882,7 @@ impl Chat<'_> {
                 }
                 Some(Command::Logout) => {
                     drop(transfer);
+                    drop(direct);
                     // The sign-out screen only consumes Ended. Report both
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();

@@ -249,6 +249,18 @@ async fn exercise(encrypted: bool) {
         );
         let path = std::env::temp_dir().join(format!("stellarr-{}.txt", new_message_id()));
         std::fs::write(&path, b"opaque transfer").unwrap();
+        // A queued cancellation takes precedence over posting the message.
+        assert!(client.command(Command::Social(Op::Sealed {
+            file: Some(path.clone()),
+            conversation: id.clone(),
+            peer: peer.clone(),
+            text: "cancelled".into(),
+            key: new_message_id(),
+        })));
+        assert!(matches!(
+            submit(Op::CancelTransfer).await,
+            View::Error("Transfer przerwany.")
+        ));
         let reply = submit(Op::Sealed {
             file: Some(path.clone()),
             conversation: id.clone(),

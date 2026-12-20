@@ -34,6 +34,10 @@ impl File {
     }
 }
 
+fn transfer(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    request.timeout(crate::chat_ops::TRANSFER_TIMEOUT)
+}
+
 pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
     let (mut file, data) = tokio::task::spawn_blocking(move || {
         let meta = path.symlink_metadata().map_err(|_| ERROR)?;
@@ -85,13 +89,13 @@ pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
         .file_name("encrypted.bin")
         .mime_str("application/octet-stream")
         .map_err(|_| INVALID)?;
-    let uploaded: Value = http::read(
+    let uploaded: Value = http::read(transfer(
         api.session(
             api.client
                 .post(format!("{}/api/uploads/encrypted", api.origin)),
         )
         .multipart(Form::new().part("file", part)),
-    )
+    ))
     .await?;
     file.id = field(&uploaded, "id")?.into();
     if !http::valid_id(&file.id) || uploaded["size"] != file.size + 16 {
@@ -100,15 +104,26 @@ pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
     Ok(file)
 }
 
+// A blocking write may finish after the transfer was dropped. Leave the file
+// in Downloads only once the worker has accepted the completed save.
+struct PendingSave(Option<PathBuf>);
+impl Drop for PendingSave {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl Vault {
-    pub async fn download(
+    pub fn download(
         &self,
-        api: &Api,
+        api: std::sync::Arc<Api>,
         conversation: &str,
         author: &str,
         payload: &Value,
         id: &str,
-    ) -> ResultWire<()> {
+    ) -> ResultWire<impl Future<Output = ResultWire<()>> + Send + use<>> {
         let active = self
             .active
             .as_ref()
@@ -124,37 +139,60 @@ impl Vault {
         if !http::valid_id(id) || file.size > LIMIT {
             return Err(ERROR);
         }
-        let mut response =
-            http::checked(api.session(api.client.get(format!("{}/assets/{id}", api.origin))))
-                .await?;
-        let mut data = Zeroizing::new(Vec::new());
-        while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
-            if (data.len() + chunk.len()) as u64 > file.size + 16 {
-                return Err(INVALID);
+        let request = transfer(api.session(api.client.get(format!("{}/assets/{id}", api.origin))));
+        Ok(async move {
+            let mut response = http::checked(request).await?;
+            let mut data = Zeroizing::new(Vec::new());
+            while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
+                if (data.len() + chunk.len()) as u64 > file.size + 16 {
+                    return Err(INVALID);
+                }
+                data.extend_from_slice(&chunk)
             }
-            data.extend_from_slice(&chunk)
-        }
-        tokio::task::spawn_blocking(move || -> ResultWire<()> {
-            let nonce =
-                aead::Nonce::try_assume_unique_for_key(&decode(&file.iv)?).map_err(|_| INVALID)?;
-            let plain = aes(&decode(&file.key)?)?
-                .open_in_place(nonce, aead::Aad::empty(), &mut data)
-                .map_err(|_| INVALID)?;
-            if plain.len() as u64 != file.size {
-                return Err(INVALID);
-            }
-            let meta = Attachment {
-                id: file.id.clone(),
-                name: file.name.clone(),
-                size: file.size,
-                content_type: file.mime.clone(),
-                preview_url: None,
-            };
-            let dir = std::env::home_dir().ok_or(ERROR)?.join("Downloads");
-            crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;
+            let mut save = tokio::task::spawn_blocking(move || -> ResultWire<PendingSave> {
+                let nonce = aead::Nonce::try_assume_unique_for_key(&decode(&file.iv)?)
+                    .map_err(|_| INVALID)?;
+                let plain = aes(&decode(&file.key)?)?
+                    .open_in_place(nonce, aead::Aad::empty(), &mut data)
+                    .map_err(|_| INVALID)?;
+                if plain.len() as u64 != file.size {
+                    return Err(INVALID);
+                }
+                let meta = Attachment {
+                    id: file.id.clone(),
+                    name: file.name.clone(),
+                    size: file.size,
+                    content_type: file.mime.clone(),
+                    preview_url: None,
+                };
+                let dir = std::env::home_dir().ok_or(ERROR)?.join("Downloads");
+                let path = crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;
+                Ok(PendingSave(Some(path)))
+            })
+            .await
+            .map_err(|_| ERROR)??;
+            save.0 = None;
             Ok(())
         })
-        .await
-        .map_err(|_| ERROR)?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn encrypted_transfers_override_short_api_deadline() {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .unwrap();
+        let url = "http://127.0.0.1/";
+        for req in [client.get(url), client.post(url)] {
+            let request = transfer(req).build().unwrap();
+            assert_eq!(
+                request.timeout().copied(),
+                Some(std::time::Duration::from_secs(600))
+            );
+        }
     }
 }

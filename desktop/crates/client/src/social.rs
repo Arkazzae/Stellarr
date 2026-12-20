@@ -89,6 +89,7 @@ impl std::fmt::Debug for Secret {
 }
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
+    CancelTransfer,
     Download(String, String, Value, String),
     Decline(String),
     Prepare,
@@ -164,6 +165,90 @@ async fn page(api: &Api, id: &str, cursor: Option<String>) -> ResultWire<Page> {
     Ok(page)
 }
 
+impl Op {
+    pub fn is_transfer(&self) -> bool {
+        matches!(
+            self,
+            Self::Download(..) | Self::Sealed { file: Some(_), .. }
+        )
+    }
+}
+
+pub(crate) struct Submission {
+    conversation: String,
+    text: String,
+    key: String,
+    sealed: (Value, Vec<String>),
+}
+impl Submission {
+    pub async fn send(self, api: &Api, vault: &crate::e2ee::Vault, me: &str) -> ResultWire<View> {
+        let Self {
+            conversation,
+            text,
+            key,
+            sealed: (encrypted, ids),
+        } = self;
+        let request = api
+            .client
+            .post(format!(
+                "{}/api/social/conversations/{}/messages",
+                api.origin,
+                identifier(&conversation)?
+            ))
+            .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":ids}));
+        let mut message: Message = read(api.session(request)).await?;
+        vault.present(&mut message);
+        if message.channel_id != conversation
+            || message.author.id != me
+            || message.id != key
+            || !message.decrypted
+            || message.content != text
+        {
+            return Err(INVALID);
+        }
+        Ok(View::Sent(message))
+    }
+}
+
+pub(crate) type Transfer =
+    std::pin::Pin<Box<dyn Future<Output = ResultWire<Option<Submission>>> + Send>>;
+pub(crate) fn transfer(
+    api: std::sync::Arc<Api>,
+    op: Op,
+    vault: &crate::e2ee::Vault,
+) -> ResultWire<Transfer> {
+    match op {
+        Op::Download(id, author, data, file) => {
+            let download = vault.download(api, &id, &author, &data, &file)?;
+            Ok(Box::pin(vault.guarded(async move {
+                download.await?;
+                Ok(None)
+            })))
+        }
+        Op::Sealed {
+            conversation,
+            peer,
+            text,
+            key,
+            file: Some(file),
+        } => {
+            let sender = vault.sender()?;
+            Ok(Box::pin(vault.guarded(async move {
+                let sealed = sender
+                    .seal(&api, &conversation, &peer, &text, Some(file))
+                    .await?;
+                Ok(Some(Submission {
+                    conversation,
+                    text,
+                    key,
+                    sealed,
+                }))
+            })))
+        }
+        _ => Err(INVALID),
+    }
+}
+
 pub(crate) async fn run(
     api: &Api,
     op: Op,
@@ -196,10 +281,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     let client = &api.client;
     let rotate = matches!(op, Op::Rotate(..));
     let request = match op {
-        Op::Download(id, author, data, file) => {
-            vault.download(api, &id, &author, &data, &file).await?;
-            return Ok(View::Saved);
-        }
+        Op::Download(..) | Op::CancelTransfer => return Err(INVALID),
         Op::Decline(id) => {
             crate::socket::decline(api, identifier(&id)?).await?;
             return Ok(View::Declined(id));
@@ -236,24 +318,21 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             text,
             key,
         } => {
-            let (encrypted, ids) = vault.seal(api, &conversation, &peer, &text, file).await?;
-            let request = client
-                .post(format!(
-                    "{url}/conversations/{}/messages",
-                    identifier(&conversation)?
-                ))
-                .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":ids}));
-            let mut message: Message = read(api.session(request)).await?;
-            vault.present(&mut message);
-            if message.channel_id != conversation
-                || message.author.id != me
-                || message.id != key
-                || !message.decrypted
-                || message.content != text
-            {
+            if file.is_some() {
                 return Err(INVALID);
             }
-            return Ok(View::Sent(message));
+            let sealed = vault
+                .sender()?
+                .seal(api, &conversation, &peer, &text, None)
+                .await?;
+            return Submission {
+                conversation,
+                text,
+                key,
+                sealed,
+            }
+            .send(api, vault, me)
+            .await;
         }
         Op::Refresh => return Ok(View::List(state(api).await?)),
         Op::Invite(name) => {

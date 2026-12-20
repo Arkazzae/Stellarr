@@ -425,7 +425,7 @@ impl UploadedPost {
 
 // 64 MiB can take almost nine minutes on a 1 Mbit/s uplink. Keep the
 // ordinary 15-second deadline for metadata requests and the message POST.
-const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 pub const MAX_ATTACHMENTS: usize = 10;
 fn valid_batch(paths: &[PathBuf]) -> bool {
     (1..=MAX_ATTACHMENTS).contains(&paths.len())

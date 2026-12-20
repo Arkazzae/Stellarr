@@ -450,6 +450,26 @@ impl Vault {
             message.decrypted = true;
         }
     }
+    pub fn sender(&self) -> ResultWire<std::sync::Arc<Epoch>> {
+        self.active.clone().ok_or(LOCKED)
+    }
+    // A transfer must not outlive a lock or use a replacement key, even
+    // when the user unlocks the same conversation again.
+    pub fn guarded<T, F>(&self, job: F) -> impl Future<Output = ResultWire<T>> + Send + use<T, F>
+    where
+        F: Future<Output = ResultWire<T>> + Send + 'static,
+    {
+        let mut keys = self.calls.subscribe();
+        async move {
+            tokio::select! {
+                biased;
+                _=keys.changed()=>Err(LOCKED),
+                result=job=>result,
+            }
+        }
+    }
+}
+impl Epoch {
     pub async fn seal(
         &self,
         api: &Api,
@@ -458,22 +478,21 @@ impl Vault {
         text: &str,
         file: Option<std::path::PathBuf>,
     ) -> ResultWire<(Value, Vec<String>)> {
-        let epoch = self.active.as_ref().ok_or(LOCKED)?;
-        if epoch.conversation != id
-            || epoch.peer != peer
-            || directory(api, id).await? != epoch.directory
+        if self.conversation != id
+            || self.peer != peer
+            || directory(api, id).await? != self.directory
         {
             return Err(LOCKED);
         }
         let mut files = vec![];
         if let Some(path) = file {
             files.push(files::upload(api, path).await?);
-            if directory(api, id).await? != epoch.directory {
+            if directory(api, id).await? != self.directory {
                 return Err(LOCKED);
             }
         }
         Ok((
-            epoch.encrypt(text, &files)?,
+            self.encrypt(text, &files)?,
             files.iter().map(|f| f.id().to_owned()).collect(),
         ))
     }
@@ -486,6 +505,13 @@ mod tests {
     // implementation, including the backup proof, envelope and peer message.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/support/web-epoch.json")).unwrap()
+    }
+    #[tokio::test]
+    async fn vault_lock_preempts_even_a_ready_transfer() {
+        let mut vault = Vault::default();
+        let job = vault.guarded(async { Ok(()) });
+        vault.lock();
+        assert_eq!(job.await, Err(LOCKED));
     }
     #[test]
     fn only_a_remote_key_change_locks_the_active_epoch() {
