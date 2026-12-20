@@ -131,6 +131,141 @@ fn painting(width: u32, height: u32) {
     }
 }
 
+// Keep real wire messages shared across snapshots. Swap a prebuilt edit so
+// the measured operation includes projection and layout, excluding JSON and I/O.
+// The offline provider has no receiver, HTTP client, decoded frames or worker.
+fn live(kind: &str) {
+    use std::sync::Arc;
+    use stellarr_client::Message as Wire;
+    use stellarr_demo::Message;
+    let connected = || {
+        let mut scene =
+            ChatScene::connected(1280, 720, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
+        if matches!(kind, "provider" | "cards" | "gif") {
+            scene.gif_update(stellarr_client::gifs::offline_ready());
+        }
+        scene
+    };
+    let mut rows: Vec<_> = (0..1000)
+        .map(|i| {
+            let mut row = Wire {
+                id: format!("msg-{i:016}"),
+                channel_id: "a".into(),
+                content: format!("Kto idzie dziś na nocny spacer? Grupa {i}"),
+                created_at: format!("2026-12-19T{:02}:{:02}:00Z", i / 60, i % 60),
+                ..Wire::default()
+            };
+            row.author.id = format!("user-{}", i / 3 % 5);
+            row.author.display_name = format!("Emil {}", i / 3 % 5);
+            if kind != "plain" && i % 10 == 9 {
+                row.content = "Mapa https://mapy.example/noc".into();
+
+                if kind == "gif" {
+                    row.content = format!("https://orbit.example/g/star-{i}");
+                } else if kind == "cards" {
+                    use stellarr_client::chat_ops::Embed;
+                    row.embeds = vec![Embed {
+                        url: "https://mapy.example/noc".into(),
+                        domain: "mapy.example".into(),
+                        title: Some("Nocna wyprawa do obserwatorium".into()),
+                        description: Some("Spokojna trasa przez las. Długość 12 km.".into()),
+                        ..Embed::default()
+                    }];
+                }
+            }
+            Arc::new(row)
+        })
+        .collect();
+    let sync = |scene: &mut ChatScene, rows: &[Arc<Wire>]| {
+        scene.snapshot(
+            0,
+            rows.iter().map(|m| {
+                let like = m
+                    .reactions
+                    .iter()
+                    .find(|r| r.emoji == stellarr_client::HEART);
+                Message {
+                    raw: Some(m),
+                    id: &m.id,
+                    name: &m.author.display_name,
+                    author_id: &m.author.id,
+                    created_at: &m.created_at,
+                    content: &m.content,
+                    own: m.author.id == "me",
+                    edited: m.edited_at.is_some(),
+                    likes: like.map_or(0, |r| r.count),
+                    liked: like.is_some_and(|r| r.mine),
+                    reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
+                }
+            }),
+            false,
+        )
+    };
+    measure(
+        &format!("live {kind} / initial 1000"),
+        1,
+        connected,
+        |scene, _| {
+            sync(scene, black_box(&rows));
+        },
+    );
+    let mut scene = connected();
+    sync(&mut scene, &rows);
+    measure(
+        &format!("live {kind} / reflow 1000"),
+        1,
+        || (),
+        |_, _| {
+            scene.resize(420, 580);
+            scene.resize(1280, 720);
+            black_box(&scene);
+        },
+    );
+
+    let mut edit = rows[999].clone();
+    Arc::make_mut(&mut edit).content.insert_str(0, "Edit ");
+    for changes in [0, 1] {
+        measure(
+            &format!("live {kind} / 1000 / {changes} edits"),
+            8,
+            || (),
+            |_, _| {
+                if changes == 1 {
+                    std::mem::swap(&mut rows[999], &mut edit);
+                }
+                sync(black_box(&mut scene), black_box(&rows));
+            },
+        );
+    }
+    let mut now = 0;
+    measure(
+        &format!("live {kind} / tick"),
+        128,
+        || (),
+        |_, _| {
+            now += 16;
+            black_box(black_box(&mut scene).tick(now));
+        },
+    );
+    let mut recorder = Surface::recorder(1280, 720);
+    measure(
+        &format!("live {kind} / scroll + tick + record"),
+        32,
+        || (),
+        |_, frame| {
+            if frame == 0 {
+                scene.scroll_by(i64::MAX);
+            }
+            now += 16;
+            scene.event(Event::Scroll(-17), now);
+            black_box(scene.tick(now));
+            recorder.reset();
+            scene.draw(&mut recorder);
+            black_box(recorder.commands());
+        },
+    );
+}
+
 fn main() {
     let mut sprites = Surface::recorder(800, 60);
     let mut fallback = || {
@@ -330,6 +465,9 @@ fn main() {
             black_box(recorder.commands());
         },
     );
+    for kind in ["plain", "links", "provider", "cards", "gif"] {
+        live(kind);
+    }
     painting(1280, 720);
     painting(1920, 1080);
 }
