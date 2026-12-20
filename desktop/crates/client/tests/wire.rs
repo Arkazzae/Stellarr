@@ -1,0 +1,384 @@
+//! Exercise the public client over real HTTP and WebSocket connections.
+//! Force a disconnect between a live echo and its journal acknowledgement.
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use stellarr_client::{Client, Command, Credentials, Event, new_message_id};
+use tokio_tungstenite::tungstenite::{
+    Message, WebSocket, accept_hdr,
+    handshake::server::{Request, Response},
+};
+
+const LIMIT: Duration = Duration::from_secs(8);
+struct Server {
+    socket: TcpListener,
+    origin: String,
+}
+impl Server {
+    fn new() -> Self {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", socket.local_addr().unwrap());
+        Self { socket, origin }
+    }
+    fn accept(&self) -> TcpStream {
+        let socket = self.socket.accept().unwrap().0;
+        socket.set_read_timeout(Some(LIMIT)).unwrap();
+        socket
+    }
+    fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {
+        let mut reader = BufReader::new(stream);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        assert_eq!(first.trim(), format!("{path} HTTP/1.1"));
+        let mut headers = String::new();
+        while reader.read_line(&mut headers).unwrap() > 0 && !headers.ends_with("\r\n\r\n") {}
+        let headers = headers.to_ascii_lowercase();
+        assert!(headers.contains(&format!("origin: {}\r\n", self.origin)));
+        assert!(headers.contains("x-stellarr-client: desktop-linux\r\n"));
+        assert!(headers.contains("x-stellarr-client-version: 0.1.0\r\n"));
+        let cookie = if path.ends_with("login") {
+            "Set-Cookie: ignored=abc\r\nSet-Cookie: stellarr-dev-session=secret; path=/; httponly\r\n"
+        } else {
+            assert!(headers.contains("cookie: stellarr-dev-session=secret\r\n"));
+            assert!(headers.contains("x-stellarr-server: srv\r\n"));
+            ""
+        };
+        let len = headers
+            .lines()
+            .find_map(|s| s.strip_prefix("content-length: "))
+            .unwrap_or("0")
+            .parse()
+            .unwrap();
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body).unwrap();
+        let data = data.to_string();
+        write!(
+            reader.into_inner(),
+            "HTTP/1.1 200 OK\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{data}",
+            data.len()
+        )
+        .unwrap();
+        if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        }
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn join(&self, socket: TcpStream) -> WebSocket<TcpStream> {
+        let mut ws = accept_hdr(socket, |request: &Request, mut response: Response| {
+            assert_eq!(request.uri(), "/hubs/app?serverId=srv");
+            assert_eq!(request.headers()["origin"], self.origin);
+            assert_eq!(request.headers()["cookie"], "stellarr-dev-session=secret");
+            assert_eq!(request.headers()["sec-websocket-protocol"], "stellarr.v1");
+            response
+                .headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(response)
+        })
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"ready"}"#)).unwrap();
+        let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            call,
+            json!({"type":"call","id":1,"method":"JoinChannel","args":["general"]})
+        );
+        ws.send(Message::text(r#"{"type":"result","id":1,"value":null}"#))
+            .unwrap();
+        ws.send(Message::text(r#"{"type":"ping"}"#)).unwrap();
+        ws
+    }
+    fn client(&self, cache_dir: Option<std::path::PathBuf>) -> (Client, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        let client = Client::start(
+            Credentials {
+                origin: self.origin.clone(),
+                server_id: Some("srv".into()),
+                username: "test".into(),
+                password: "dummy".into(),
+                cache_dir,
+            },
+            move || {
+                let _ = tx.send(());
+            },
+        )
+        .unwrap();
+        (client, rx)
+    }
+}
+
+fn message(id: &str) -> Value {
+    json!({"channelId":"general","id":id,"createdAt":"2025-01-01T10:00:00Z","content":id,
+        "author":{"id":"user","displayName":"Test"}})
+}
+fn bootstrap(server: &Server) -> (TcpStream, TcpStream) {
+    let login = server.reply(server.accept(), "POST /api/auth/login", json!({}));
+    assert_eq!(
+        login,
+        json!({"username":"test","password":"dummy","keepSignedIn":false})
+    );
+    server.reply(server.accept(),"GET /api/bootstrap",json!({
+        "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Server"},
+        "channels":[{"kind":"voice","id":"v","name":"Call"},{"kind":"text","id":"general","name":"General"}]
+    }));
+    let (a, b) = (server.accept(), server.accept());
+    let mut start = [0; 9];
+    let deadline = Instant::now() + LIMIT;
+    while a.peek(&mut start).unwrap() < start.len() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    if start == *b"GET /hubs" {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
+fn script(server: Server, id: String) {
+    let (history, hub) = bootstrap(&server);
+    server.reply(
+        history,
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("1")],"syncCursor":"1","nextCursor":"a+b"}),
+    );
+    let mut ws = server.join(hub);
+    let sync = "GET /api/channels/general/messages/sync?after=1";
+    server.reply(
+        server.accept(),
+        sync,
+        json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+    );
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages?cursor=a%2Bb",
+        json!({"messages":[message("0")],"nextCursor":null,"syncCursor":"2"}),
+    );
+    let body = server.reply(
+        server.accept(),
+        "POST /api/channels/general/messages",
+        message("2"),
+    );
+    assert_eq!(body, json!({"content":"2","clientMessageId":id}));
+    ws.send(Message::text(
+        json!({"type":"event","name":"MessageCreated","data":message("2")}).to_string(),
+    ))
+    .unwrap();
+    drop(ws);
+    let mut ws = server.join(server.accept());
+    server.reply(server.accept(),sync,json!({"changes":[{"kind":"upsert","cursor":"2","messageId":"2","message":message("2")}],"nextCursor":"2","hasMore":true,"resetRequired":false}));
+    server.reply(server.accept(),"GET /api/channels/general/messages/sync?after=2",json!({"changes":[{"kind":"upsert","cursor":"3","messageId":"3","message":message("3")}],"nextCursor":"3","hasMore":false,"resetRequired":false}));
+    let mut edited = message("3");
+    edited["content"] = json!("edited");
+    edited["editedAt"] = json!("2025-01-01T10:01:00Z");
+    ws.send(Message::text(
+        json!({"type":"event","name":"MessageUpdated","data":edited}).to_string(),
+    ))
+    .unwrap();
+    ws.send(Message::text(r#"{"type":"event","name":"MessageDeleted","data":{"channelId":"general","messageId":"1"}}"#)).unwrap();
+    server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+}
+
+#[test]
+fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let id = new_message_id();
+    let send_id = id.clone();
+    let handle = std::thread::spawn(move || script(server, id));
+    let mut lives = 0;
+    let mut rows = Vec::new();
+    let mut ack = false;
+    let mut lost = false;
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        match client.try_recv().unwrap() {
+            Event::Bootstrap { channels, .. } => assert_eq!(channels.len(), 1),
+            Event::Status("Live") => {
+                lives += 1;
+                if lives == 1 {
+                    assert_eq!(rows, ["1"]);
+                    assert!(client.command(Command::Older("general".into())));
+                    assert!(client.command(Command::Send {
+                        channel_id: "general".into(),
+                        content: "2".into(),
+                        client_message_id: send_id.clone()
+                    }));
+                } else {
+                    assert!(ack && lost);
+                    assert_eq!(rows, ["0", "1", "2", "3"]);
+                }
+            }
+            Event::Status("Reconnecting") => lost = true,
+            Event::Snapshot { messages, .. } => {
+                rows = messages.iter().map(|m| m.content.clone()).collect();
+                if rows == ["0", "2", "edited"] {
+                    assert!(client.command(Command::Logout))
+                }
+            }
+            Event::Sent(id) => {
+                assert_eq!(send_id, id);
+                ack = true;
+            }
+            Event::Ended("Wylogowano.") => break,
+            Event::Status(_) => {}
+            other => panic!("Unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(lives, 2);
+    handle.join().unwrap();
+}
+
+#[test]
+fn login_never_follows_credential_redirects() {
+    let server = Server::new();
+    let trap = Server::new();
+    let (client, rx) = server.client(None);
+    let mut stream = server.accept();
+    let mut buffer = [0; 1024];
+    assert!(stream.read(&mut buffer).unwrap() > 0);
+    write!(
+        stream,
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: {}/elsewhere\r\nContent-Length: 0\r\n\r\n",
+        trap.origin
+    )
+    .unwrap();
+    for _ in 0..2 {
+        rx.recv_timeout(LIMIT).unwrap();
+    }
+    assert!(matches!(
+        client.try_recv(),
+        Some(Event::Status("Connecting"))
+    ));
+    assert!(matches!(client.try_recv(), Some(Event::Ended(_))));
+    trap.socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        trap.socket.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn authorized_warm_start_renders_before_sync_then_resets_and_purges_on_revocation() {
+    use stellarr_cache::{Cache, HistoryPage, Scope};
+    let server = Server::new();
+    let dir = std::env::temp_dir().join(new_message_id());
+    let scope = Scope {
+        origin: server.origin.clone(),
+        server_id: "srv".into(),
+        user_id: "user".into(),
+        channel_id: "general".into(),
+    };
+    let mut cache = Cache::new(scope.clone(), 1000);
+    assert!(cache.replace(HistoryPage {
+        messages: vec![serde_json::from_value(message("cached")).unwrap()],
+        next_cursor: None,
+        sync_cursor: "7".into()
+    }));
+    cache.save(&dir).unwrap();
+    let (client, rx) = server.client(Some(dir.clone()));
+    let (sync, hub) = bootstrap(&server);
+    let next = || {
+        rx.recv_timeout(LIMIT).unwrap();
+        client.try_recv().unwrap()
+    };
+    assert!(matches!(next(), Event::Status("Connecting")));
+    assert!(matches!(next(), Event::Bootstrap { .. }));
+    assert!(matches!(next(),Event::Snapshot{messages,..} if messages[0].id=="cached"));
+    server.reply(
+        sync,
+        "GET /api/channels/general/messages/sync?after=7",
+        json!({"changes":[],"nextCursor":"8","hasMore":false,"resetRequired":true}),
+    );
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("fresh")],"syncCursor":"9","nextCursor":null}),
+    );
+    let mut ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages/sync?after=9",
+        json!({"changes":[],"nextCursor":"9","hasMore":false,"resetRequired":false}),
+    );
+    assert!(matches!(next(),Event::Snapshot{messages,..} if messages.is_empty()));
+    assert!(
+        matches!(next(),Event::Snapshot{messages,..} if messages.len()==1 && messages[0].id=="fresh")
+    );
+    assert!(matches!(next(), Event::Status("Live")));
+    assert!(
+        Cache::load(&dir, scope.clone(), 1000)
+            .unwrap()
+            .get("fresh")
+            .is_some()
+    );
+    ws.send(Message::text(
+        r#"{"type":"event","name":"ServerAccessRevoked","data":{"serverId":"srv"}}"#,
+    ))
+    .unwrap();
+    assert!(matches!(next(), Event::Ended(_)));
+    assert!(Cache::load(&dir, scope, 1000).unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
+    for revoke in [false, true] {
+        let server = Server::new();
+        // A regular file in place of a directory fails consistently even
+        // under privileged test runners and on Windows.
+        let blocked = std::env::temp_dir().join(new_message_id());
+        std::fs::File::create_new(&blocked).unwrap();
+        let (client, rx) = server.client(Some(blocked.clone()));
+        let (history, hub) = bootstrap(&server);
+        let next = || {
+            rx.recv_timeout(LIMIT).unwrap();
+            client.try_recv().unwrap()
+        };
+        assert!(matches!(next(), Event::Status("Connecting")));
+        assert!(matches!(next(), Event::Bootstrap { .. }));
+        assert!(matches!(
+            next(),
+            Event::Error("Błąd lokalnej pamięci wiadomości.")
+        ));
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[],"syncCursor":"0","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=0",
+            json!({"changes":[],"nextCursor":"0","hasMore":false,"resetRequired":false}),
+        );
+        assert!(matches!(next(), Event::Snapshot { .. }));
+        assert!(matches!(next(), Event::Error(_))); // Initial cache save.
+        assert!(matches!(next(), Event::Status("Live")));
+        if revoke {
+            ws.send(Message::text(
+                r#"{"type":"event","name":"ServerAccessRevoked","data":{"serverId":"srv"}}"#,
+            ))
+            .unwrap();
+            assert!(matches!(
+                next(),
+                Event::Ended("Koniec sesji. Nie usunięto lokalnej historii.")
+            ));
+        } else {
+            assert!(client.command(Command::Logout));
+            server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+            assert!(matches!(
+                next(),
+                Event::Ended("Wylogowano. Nie usunięto lokalnej historii.")
+            ));
+        }
+        std::fs::remove_file(blocked).unwrap();
+    }
+}

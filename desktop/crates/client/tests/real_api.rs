@@ -1,0 +1,327 @@
+//! From desktop/ after building the repository API:
+//! STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --release --locked -p stellarr-client --test real_api -- --ignored --nocapture
+//! Uses only disposable loopback sessions. Never print server logs or cookies.
+use reqwest::{Client as Http, header};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    net::SocketAddr,
+    path::PathBuf,
+    process::{Child, Stdio},
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+use stellarr_client::{Client, Command, Credentials, Event, Message, new_message_id};
+use tokio::sync::Notify;
+
+struct Server {
+    dir: PathBuf,
+    child: Option<Child>,
+    origin: String,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn server() -> (Server, String) {
+    let bin = std::env::var_os("STELLARR_API_BIN")
+        .expect("set STELLARR_API_BIN to the local API executable");
+    let dir = std::env::temp_dir().join(format!("stellarr-api-test-{}", new_message_id()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).unwrap();
+    let mut server = Server {
+        dir,
+        child: None,
+        origin: String::new(),
+    };
+    let child = server.child.insert(
+        std::process::Command::new(bin)
+            .env_clear()
+            .env("STELLARR_ENVIRONMENT", "Testing")
+            .env("STELLARR_API_LISTEN", "127.0.0.1:0")
+            .env("STELLARR_DATA_ROOT", &server.dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.contains("Setup code: ") || line.contains("Now listening on: http://") {
+                let _ = tx.send(line);
+            }
+        }
+    });
+    let mut code = String::new();
+    while server.origin.is_empty() || code.is_empty() {
+        let line = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("local API did not start");
+        if let Some((_, addr)) = line.split_once("Now listening on: http://") {
+            let addr: SocketAddr = addr.trim().parse().unwrap();
+            assert!(addr.ip().is_loopback());
+            server.origin = format!("http://{addr}");
+        }
+        if let Some((_, value)) = line.split_once("Setup code: ") {
+            code = value.split('.').next().unwrap().into();
+        }
+    }
+    (server, code)
+}
+
+fn http(origin: &str, cookie: Option<header::HeaderValue>) -> Http {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(header::ORIGIN, origin.parse().unwrap());
+    headers.insert("x-stellarr-client", "desktop-linux".parse().unwrap());
+    headers.insert(
+        "x-stellarr-client-version",
+        env!("CARGO_PKG_VERSION").parse().unwrap(),
+    );
+    if let Some(cookie) = cookie {
+        headers.insert(header::COOKIE, cookie);
+    }
+    Http::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+}
+
+struct Reader {
+    client: Client,
+    wake: Arc<Notify>,
+    rows: Vec<Arc<Message>>,
+    channel: String,
+    older: bool,
+}
+
+impl Reader {
+    async fn start(server: &Server, password: &str) -> Self {
+        let wake = Arc::new(Notify::new());
+        let signal = wake.clone();
+        let client = Client::start(
+            Credentials {
+                origin: server.origin.clone(),
+                username: "owner".into(),
+                password: password.into(),
+                server_id: None,
+                cache_dir: Some(server.dir.join("cache")),
+            },
+            move || signal.notify_one(),
+        )
+        .unwrap();
+        let mut reader = Self {
+            client,
+            wake,
+            rows: vec![],
+            channel: String::new(),
+            older: false,
+        };
+        reader
+            .wait(|event, _| matches!(event, Event::Status("Live")))
+            .await;
+        assert!(!reader.channel.is_empty());
+        reader
+    }
+
+    async fn wait(&mut self, done: impl Fn(&Event, &Self) -> bool) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                while let Some(event) = self.client.try_recv() {
+                    match &event {
+                        Event::Bootstrap { channels, me, .. } => {
+                            assert_eq!(me, "Owner");
+                            self.channel = channels[0].id.clone();
+                        }
+                        Event::Snapshot {
+                            channel_id,
+                            messages,
+                            has_older,
+                        } => {
+                            assert_eq!(*channel_id, self.channel);
+                            self.rows.clone_from(messages);
+                            self.older = *has_older;
+                        }
+                        Event::Error(e) | Event::SendFailed(_, e) => panic!("client error: {e}"),
+                        _ => {}
+                    }
+                    if done(&event, self) {
+                        return;
+                    }
+                    if let Event::Ended(e) = event {
+                        panic!("client ended: {e}");
+                    }
+                }
+                self.wake.notified().await;
+            }
+        })
+        .await
+        .expect("timed out waiting for desktop event");
+    }
+
+    fn count(&self, text: &str) -> usize {
+        self.rows.iter().filter(|m| m.content == text).count()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn real_api() {
+    let (server, code) = server();
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let response=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .expect("registration session")
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let writer = http(origin, Some(cookie));
+    let bootstrap: Value = writer
+        .get(format!("{origin}/api/bootstrap"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let channel = bootstrap["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "text")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let url = format!("{origin}/api/channels/{channel}/messages");
+    let post = |text: &str| {
+        writer
+            .post(&url)
+            .json(&json!({"content":text,"clientMessageId":new_message_id()}))
+    };
+    for i in 0..53 {
+        post(&format!("seed {i}"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+    }
+    let mut reader = Reader::start(&server, &password).await;
+    assert!(reader.older);
+    assert_eq!(reader.count("seed 52"), 1);
+    assert_eq!(reader.count("seed 0"), 0);
+    assert!(reader.client.command(Command::Older(channel.into())));
+    reader.wait(|_, r| r.count("seed 0") == 1).await;
+
+    let id = new_message_id();
+    for _ in 0..2 {
+        assert!(reader.client.command(Command::Send {
+            channel_id: channel.into(),
+            content: "retry".into(),
+            client_message_id: id.clone()
+        }));
+        reader
+            .wait(|event, _| matches!(event,Event::Sent(key) if key==&id))
+            .await;
+    }
+    assert_eq!(reader.count("retry"), 1);
+    // Simulate closing the app without an explicit logout. An offline
+    // change must appear alongside the paginated rows after a warm resume.
+    drop(reader);
+    post("offline")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut reader = Reader::start(&server, &password).await;
+    assert_eq!(reader.count("offline"), 1);
+    assert_eq!(reader.count("seed 0"), 1);
+    assert_eq!(reader.count("retry"), 1);
+
+    // Time a sequential loopback POST through both HTTP completion and
+    // observation of its matching live transcript in a second session.
+    let mut samples = vec![];
+    let mut last = String::new();
+    for i in 0..43 {
+        let text = format!("live {i}");
+        let request = post(&text);
+        let start = Instant::now();
+        let response = request.send().await.unwrap().error_for_status().unwrap();
+        reader.wait(|_, r| r.count(&text) == 1).await;
+        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+        if i >= 3 {
+            samples.push(elapsed);
+        }
+        last = response.json::<Message>().await.unwrap().id;
+    }
+    let target = format!("{origin}/api/messages/{last}");
+    writer
+        .patch(&target)
+        .json(&json!({"content":"edited"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.wait(|_, r| r.count("edited") == 1).await;
+    writer
+        .delete(&target)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader
+        .wait(|_, r| r.rows.iter().all(|m| m.id != last))
+        .await;
+    assert_eq!(reader.count("retry"), 1);
+    let cached_files = || {
+        fs::read_dir(server.dir.join("cache"))
+            .unwrap()
+            .map(|dir| fs::read_dir(dir.unwrap().path()).unwrap().count())
+            .sum::<usize>()
+    };
+    assert!(cached_files() > 0);
+    assert!(reader.client.command(Command::Logout));
+    reader
+        .wait(|event, _| matches!(event, Event::Ended("Wylogowano.")))
+        .await;
+    assert_eq!(cached_files(), 0);
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "Loopback POST to observed desktop snapshot (ms), 3 warmups, 40 samples: p50={:.3} p95={:.3} max={:.3}",
+        samples[19], samples[37], samples[39]
+    );
+}

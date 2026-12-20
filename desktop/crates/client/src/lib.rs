@@ -1,0 +1,131 @@
+//! Native text chat. One worker owns the session, socket and transcript.
+//! UI calls never block on a queue, network request or disk operation.
+mod http;
+mod socket;
+mod worker;
+
+use serde::Deserialize;
+use std::{path::PathBuf, sync::Arc};
+pub use stellarr_cache::Message;
+use tokio::sync::mpsc;
+
+pub struct Credentials {
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+    pub server_id: Option<String>,
+    /// Opt in to a local plaintext transcript. Credentials are never stored.
+    pub cache_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+}
+
+pub enum Command {
+    Select(String),
+    Older(String),
+    Send {
+        channel_id: String,
+        content: String,
+        client_message_id: String,
+    },
+    Logout,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Bootstrap {
+        server: Channel,
+        me: String,
+        channels: Vec<Channel>,
+    },
+    Snapshot {
+        channel_id: String,
+        messages: Vec<Arc<Message>>,
+        has_older: bool,
+    },
+    Status(&'static str),
+    Error(&'static str),
+    Ended(&'static str),
+    Sent(String),
+    SendFailed(String, &'static str),
+}
+
+pub fn new_message_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub struct Client {
+    commands: mpsc::Sender<Command>,
+    events: std::sync::Mutex<mpsc::Receiver<Event>>,
+}
+
+struct Output {
+    events: mpsc::Sender<Event>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+impl Output {
+    async fn emit(&self, event: Event) {
+        if self.events.send(event).await.is_ok() {
+            (self.wake)()
+        }
+    }
+}
+
+impl Client {
+    pub fn start(
+        credentials: Credentials,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, &'static str> {
+        let (commands, rx) = mpsc::channel(16);
+        let (tx, events) = mpsc::channel(16);
+        std::thread::Builder::new()
+            .name("stellarr-chat".into())
+            .spawn(move || {
+                let out = Output {
+                    events: tx,
+                    wake: Box::new(wake),
+                };
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    let _ = out
+                        .events
+                        .try_send(Event::Ended("Nie udało się uruchomić sieci."));
+                    (out.wake)();
+                    return;
+                };
+                runtime.block_on(async {
+                    tokio::select! {
+                        _ = out.events.closed() => {},
+                        result = worker::run(credentials, rx, &out) => if let Err(error) = result {
+                            out.emit(Event::Ended(error)).await;
+                        }
+                    }
+                });
+                runtime.shutdown_background();
+            })
+            .map_err(|_| "Nie udało się uruchomić czatu.")?;
+        Ok(Self {
+            commands,
+            events: std::sync::Mutex::new(events),
+        })
+    }
+    pub fn try_recv(&self) -> Option<Event> {
+        self.events.try_lock().ok()?.try_recv().ok()
+    }
+    pub fn command(&self, command: Command) -> bool {
+        self.commands.try_send(command).is_ok()
+    }
+}
+
+type ResultWire<T> = Result<T, &'static str>;
+const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie.";
+const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
+const NETWORK: &str = "Brak połączenia z serwerem.";
+const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
