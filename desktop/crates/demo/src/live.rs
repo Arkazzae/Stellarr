@@ -282,6 +282,7 @@ impl ChatScene {
             self.focus.pressed,
             Some(
                 Control::Like(_)
+                    | Control::RowAt(_)
                     | Control::Reaction(_)
                     | Control::Reply(_)
                     | Control::Copy(_)
@@ -299,6 +300,7 @@ impl ChatScene {
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
         self.merge_rows(index, rows);
+        self.retain_gallery();
         self.shell.found = found.and_then(|id| {
             self.rooms[index]
                 .messages

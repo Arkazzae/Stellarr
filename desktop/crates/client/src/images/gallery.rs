@@ -78,6 +78,11 @@ fn animation<'a>(mut decoder: impl AnimationDecoder<'a> + ImageDecoder) -> Optio
     decoder.set_limits(bounds()).ok()?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
+    // Animated codecs need a compositing canvas and can retain the previous
+    // disposal frame in addition to the current frame and the scaled copies.
+    if pixels > 4_194_304 {
+        return None;
+    }
     let mut frames = Vec::new();
     let mut bytes = 0;
     for frame in decoder.into_frames() {
@@ -180,7 +185,6 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
             .as_ref()
             .try_into()
             .ok()?;
-        let decoded = picture(&bytes, format)?;
         if let Some((name, expected)) = name {
             if hash != expected {
                 return None;
@@ -196,7 +200,7 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
             chat_ops::save(&std::env::home_dir()?.join("Downloads"), &file, &bytes).ok()?;
             Some(PhotoResult::Saved)
         } else {
-            Some(PhotoResult::Loaded(decoded, hash))
+            Some(PhotoResult::Loaded(picture(&bytes, format)?, hash))
         }
     })
     .await

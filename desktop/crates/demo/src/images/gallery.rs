@@ -26,6 +26,7 @@ pub(crate) struct Gallery {
     focus: Option<Tool>,
     note: &'static str,
     saving: bool,
+    channel: bool,
 }
 impl Gallery {
     fn source(&self) -> &str {
@@ -219,6 +220,9 @@ impl ChatScene {
                         .map(|f| (format!("/assets/{}", f.id), f.name.clone()))
                         .collect();
                     self.gallery(items, &source);
+                    if let Some(g) = self.images.gallery.as_mut() {
+                        g.channel = true
+                    }
                     return true;
                 }
                 at += 84;
@@ -227,6 +231,32 @@ impl ChatScene {
             }
         }
         false
+    }
+    /// Drop images which disappeared on deletion, eviction or a visibility reset.
+    pub(crate) fn retain_gallery(&mut self) {
+        if !self.images.gallery.as_ref().is_some_and(|g| g.channel) {
+            return;
+        }
+        let allowed: std::collections::HashSet<_> = self.rooms[self.active]
+            .messages
+            .iter()
+            .filter_map(|row| row.remote.as_ref()?.raw.as_ref())
+            .flat_map(|m| m.attachments.iter())
+            .filter(|f| f.content_type.starts_with("image/"))
+            .map(|f| f.id.as_str())
+            .collect();
+        if let Some(g) = self.images.gallery.as_mut() {
+            let source = g.source().to_owned();
+            g.items.retain(|(url, _)| {
+                url.strip_prefix("/assets/")
+                    .is_some_and(|id| allowed.contains(id))
+            });
+            if let Some(index) = g.items.iter().position(|(url, _)| *url == source) {
+                g.index = index
+            } else {
+                self.images.gallery = None
+            }
+        }
     }
     fn gallery_area(&self) -> Rect {
         let inset = self.voice_inset();
@@ -475,6 +505,13 @@ mod tests {
         scene.set_wallpaper(None);
         scene.draw(&mut reference);
         assert!(reference.pixels() != out.pixels());
+    }
+    #[test]
+    fn removed_attachment_revokes_the_preview() {
+        let mut scene = viewer(390, 640);
+        scene.images.gallery.as_mut().unwrap().channel = true;
+        scene.retain_gallery();
+        assert!(!scene.gallery_open());
     }
     #[test]
     fn viewer_is_modal_paused_and_revocable() {

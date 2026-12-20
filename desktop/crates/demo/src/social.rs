@@ -1546,6 +1546,52 @@ mod tests {
         }
     }
     #[test]
+    fn direct_gallery_opens_only_plain_files_and_exits_on_trust_change() {
+        for encrypted in [false, true] {
+            let mut scene = chat();
+            scene.resize(320, 300);
+            scene.open_social();
+            let mut messages = page(encrypted);
+            messages.messages.truncate(1);
+            let mut list = state();
+            let message = &mut messages.messages[0];
+            if !encrypted {
+                message.encrypted = None;
+                list.conversations[0].encryption = Some(Encryption {
+                    state: "off".into(),
+                    requested_by_id: None,
+                    enabled_at: None,
+                    current_epoch_id: None,
+                });
+            }
+            message.attachments.push(Default::default());
+            let file = &mut message.attachments[0];
+            file["id"] = "photo".into();
+            file["name"] = "morning.gif".into();
+            file["contentType"] = "image/gif".into();
+            file["size"] = 512.into();
+            scene.social_result(View::Conversation(list, "dm".into(), messages));
+            let hit = scene
+                .social_buttons()
+                .into_iter()
+                .find(|(b, ..)| matches!(b, Button::Preview(_)));
+            if encrypted {
+                assert!(hit.is_none());
+            } else {
+                click(&mut scene, hit.unwrap().1);
+                assert!(scene.gallery_open());
+                assert!(
+                    matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.source=="/assets/photo" && photo.save.is_none())
+                );
+                scene.social_result(View::Changed(
+                    "dm".into(),
+                    state().conversations.remove(0).encryption,
+                ));
+                assert!(!scene.gallery_open());
+            }
+        }
+    }
+    #[test]
     fn escape_cancels_an_encrypted_file_transfer_and_preserves_draft() {
         let mut scene = chat();
         scene.open_social();
