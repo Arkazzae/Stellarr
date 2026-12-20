@@ -39,6 +39,7 @@ mod images;
 mod inline;
 mod shell;
 mod social;
+mod suggestions;
 use shell::*;
 mod live;
 mod view;
@@ -113,6 +114,7 @@ struct Room {
 
 pub struct ChatScene {
     appearance: Appearance,
+    suggestions: suggestions::Suggestions,
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
     tools: chat_ops::Tools,
@@ -150,6 +152,7 @@ impl ChatScene {
             .collect();
         Self {
             appearance: Appearance::initial(),
+            suggestions: Default::default(),
             live: None,
             voice: None,
             social: Default::default(),
@@ -233,6 +236,13 @@ impl ChatScene {
         if self.social.open {
             return self.social.cursor();
         }
+        if self
+            .pointer
+            .and_then(|(x, y)| self.choice_at(x, y))
+            .is_some()
+        {
+            return Cursor::Pointer;
+        }
         match self.focus.hovered {
             Some(Control::Input | Control::Query) => Cursor::Text,
             Some(Control::RowAt(_)) => Cursor::Default,
@@ -266,6 +276,27 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
+        if self.suggestion_event(&event) {
+            return true;
+        }
+        let track = matches!(
+            event,
+            Event::Down
+                | Event::Blur
+                | Event::Tab { .. }
+                | Event::Preedit(_)
+                | Event::Extend(_)
+                | Event::Key(
+                    Key::Left
+                        | Key::Right
+                        | Key::Up
+                        | Key::Down
+                        | Key::Home
+                        | Key::End
+                        | Key::SelectAll
+                        | Key::Enter
+                )
+        );
         let body_changed = matches!(
             event,
             Event::Text(_)
@@ -293,6 +324,7 @@ impl ChatScene {
                     && let Some((x, y)) = self.pointer
                 {
                     self.point_editor(x, y, true);
+                    self.complete_at_caret();
                     return true;
                 }
                 let hit = self.hit();
@@ -379,6 +411,9 @@ impl ChatScene {
         }
         if self.focus.focused != focused {
             self.preedit.clear()
+        }
+        if body_changed || track || focused != self.focus.focused {
+            self.complete_at_caret()
         }
         if self.focus.focused == Some(Query) && self.shell.last_query != self.shell.query.body {
             self.shell.last_query = self.shell.query.body.clone();

@@ -432,8 +432,11 @@ impl Session {
         }
     }
 
-    fn roster(&mut self) {
+    fn roster(&mut self, names_changed: bool) {
         if let Some(chat) = &mut self.chat {
+            if names_changed {
+                chat.mention_members(&self.members);
+            }
             for member in &self.members {
                 chat.avatar_url(
                     member.id.clone(),
@@ -529,6 +532,7 @@ impl Session {
                 me,
                 channels,
                 members,
+                permissions,
                 details,
                 servers,
                 me_id,
@@ -558,13 +562,14 @@ impl Session {
                         stellarr_client::chat_ops::Op::Appearance(None),
                     ));
                 }
+                chat.composer_permissions(permissions);
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
                 chat.servers(names, current);
                 chat.channels(details);
                 chat.unread(self.unread.clone());
                 self.chat = Some(chat);
-                self.roster();
+                self.roster(true);
             }
             Update::Direct(message) => {
                 if let Some(chat) = &mut self.chat
@@ -648,12 +653,12 @@ impl Session {
             }
             Update::Removed(id) => {
                 self.members.retain(|m| m.id != id);
-                self.roster();
+                self.roster(true);
             }
             Update::Profile(member) => {
                 if let Some(m) = self.members.iter_mut().find(|m| m.id == member.id) {
                     *m = member;
-                    self.roster();
+                    self.roster(true);
                 }
             }
             Update::Presence(id, status) => {
@@ -664,7 +669,7 @@ impl Session {
                     && m.presence != status
                 {
                     m.presence = status;
-                    self.roster();
+                    self.roster(false);
                 }
             }
             Update::Read(_) => {}

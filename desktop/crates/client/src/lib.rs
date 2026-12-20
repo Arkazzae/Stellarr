@@ -34,6 +34,8 @@ pub struct Channel {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
+    #[serde(default)]
+    pub username: String,
     pub id: String,
     pub display_name: String,
     pub presence: String,
@@ -106,6 +108,7 @@ pub enum Event {
         servers: Vec<Channel>,
         details: Vec<(String, String)>,
         members: Vec<Member>,
+        permissions: Vec<String>,
     },
     /// Fresh display order. Commands still address channels by their IDs.
     ChannelLayout {

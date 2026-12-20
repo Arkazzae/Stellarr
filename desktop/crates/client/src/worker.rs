@@ -87,6 +87,7 @@ pub async fn run(
             voice: Box::new(voice),
             me_id: scope.user_id.clone(),
             members: data.members,
+            permissions: data.permissions,
             details,
             servers: data.servers,
             server: data.server,

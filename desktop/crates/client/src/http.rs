@@ -13,6 +13,8 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct Bootstrap {
+    #[serde(default)]
+    pub permissions: Vec<String>,
     #[serde(default, rename = "channelReads")]
     pub channel_reads: std::collections::HashMap<String, String>,
     #[serde(default)]

@@ -80,6 +80,7 @@ impl ChatScene {
         let before = self.room().timeline.offset();
         self.scroll_by(delta);
         if self.appearance.open
+            || self.suggesting()
             || self.pointer.is_some()
             || self.live.is_some()
             || self.overlay()
@@ -818,6 +819,7 @@ impl ChatScene {
         if g.roster.width > 0 {
             self.paint_roster(s)
         }
+        self.paint_suggestions(s);
         self.draw_tools(s);
         if self.appearance.open {
             self.draw_appearance(s);

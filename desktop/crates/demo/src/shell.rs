@@ -253,6 +253,7 @@ impl ChatScene {
     pub fn read_channel(&self) -> Option<usize> {
         let t = &self.room().timeline;
         (!self.no_text()
+            && !self.suggesting()
             && !self.social.open
             && !self.shell.media_open
             && !self.appearance.open
@@ -634,7 +635,8 @@ impl ChatScene {
         true
     }
     pub fn dismissible(&self) -> bool {
-        self.shell.format
+        self.suggesting()
+            || self.shell.format
             || self.appearance.open
             || self.tools.is_open()
             || self.shell.drawer
