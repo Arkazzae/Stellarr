@@ -356,7 +356,24 @@ impl ChatScene {
         let limit = end - if self.live.is_some() { 50 } else { 12 };
         label(s, x + 50, h - 56, limit, me, 13, INK);
         label(s, x + 50, h - 39, limit, status, 12, DIM);
+        let shifted = self.shifted_rail(list);
+        let list = shifted
+            .as_ref()
+            .map_or(list, |preview| preview.rows.as_slice());
         for &(c, r) in list {
+            if let Some(preview) = &shifted
+                && c == preview.handle
+            {
+                let rect = preview.rect;
+                s.with_clip(rail, |s| {
+                    s.rounded(
+                        Rect::new(rect.x, rect.y + 4, rect.width, rect.height),
+                        6,
+                        CANVAS,
+                    );
+                    s.rounded(rect, 6, OVER);
+                });
+            }
             match c {
                 Server(i) => s.with_clip(self.server_clip(), |s| {
                     let on = i == self.shell.server;
@@ -578,6 +595,7 @@ impl ChatScene {
                         }
                     }
                 }),
+                Occupant(..) => {}
                 Level(n) => s.with_clip(rail, |s| {
                     let Some(v) = &self.voice else { return };
                     let Some(member) = v
@@ -637,7 +655,18 @@ impl ChatScene {
                 }
                 _ => continue,
             }
-            if self.focus.focused == Some(c) {
+            if let Some(preview) = &shifted
+                && preview.keyboard
+                && preview.handle == c
+            {
+                let mut focus = r;
+                if matches!(c, Channel(_)) {
+                    focus.width = focus.width.saturating_sub(30);
+                }
+                focus.height = focus.height.min(32);
+                s.with_clip(rail, |s| s.border(focus, 6, 2, LILAC));
+            }
+            if self.focus.focused == Some(c) && !self.dragging_rail() {
                 s.border(r, 6, 1, LILAC)
             }
         }

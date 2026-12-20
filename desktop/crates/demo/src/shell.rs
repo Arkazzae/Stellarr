@@ -20,6 +20,7 @@ pub(super) enum Control {
     Welcome(bool),
     Voice(usize),
     Level(usize),
+    Occupant(usize, usize),
     Mute,
     Deafen,
     Hangup,
@@ -492,6 +493,23 @@ impl ChatScene {
             Voice(i),
             Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
         );
+        if self.shell.navigation.is_some()
+            && let Some(members) = voice.members.get(&c.id)
+        {
+            for (n, m) in members.iter().enumerate() {
+                if m.user_id == self.shell.me_id || self.suggestions.allowed("moderateMembers") {
+                    visit(
+                        Occupant(i, n),
+                        Rect::new(
+                            r.x + 36,
+                            r.y + y + 34 + 30 * n as i32 - self.shell.rail_y,
+                            r.width.saturating_sub(44),
+                            30,
+                        ),
+                    );
+                }
+            }
+        }
         if voice.current == Some(i)
             && let Some(members) = voice.members.get(&c.id)
         {
@@ -612,8 +630,9 @@ impl ChatScene {
                     Rect::new(g.rail.x + 6, bottom - 63, g.rail.width - 56, 48),
                 ));
             }
+            let dragging = self.dragging_rail();
             self.nav(|c, r| {
-                if r.intersection(g.rail).is_some() {
+                if dragging || r.intersection(g.rail).is_some() {
                     list.push((c, r));
                     if let Group(i) = c
                         && self.shell.navigation.is_some()
@@ -723,6 +742,7 @@ impl ChatScene {
                 | Channel(_)
                 | Group(_)
                 | VoiceGroup
+                | Occupant(..)
                 | Level(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
@@ -892,6 +912,7 @@ impl ChatScene {
                 }
                 self.open_social()
             }
+            Occupant(..) => {}
             Level(i) => {
                 if let Some(v) = &mut self.voice {
                     v.cycle_level(i);

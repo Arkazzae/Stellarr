@@ -109,6 +109,22 @@ impl Input {
                 if !key.repeat && chat.record_key(&chord) {
                     return Some(Event::Key(Key::Talk(false)));
                 }
+                if chat.rail_key_focus() && !m.control_key() && !m.alt_key() && !m.super_key() {
+                    match key.logical_key {
+                        WKey::Named(NamedKey::Space) => {
+                            return (!key.repeat).then(|| Event::Text(" ".into()));
+                        }
+                        WKey::Named(NamedKey::Enter | NamedKey::Tab) if key.repeat => return None,
+                        WKey::Named(
+                            NamedKey::Enter
+                            | NamedKey::Tab
+                            | NamedKey::ArrowUp
+                            | NamedKey::ArrowDown
+                            | NamedKey::Escape,
+                        ) => return self.translate(event, scale),
+                        _ => {}
+                    }
+                }
                 if let Some(v) = chat.voice.as_ref()
                     && let Some(action) = shortcut(&v.keys, &chord)
                 {

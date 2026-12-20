@@ -216,6 +216,9 @@ impl ChatScene {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+        if (width, height) != (self.geometry.w, self.geometry.h) {
+            self.cancel_rail_drag();
+        }
         if (width >= 1024) != (self.geometry.w >= 1024) {
             self.shell.roster = None;
         }
@@ -353,6 +356,9 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
+        if self.rail_drag(&event, now_ms) {
+            return true;
+        }
         if matches!(event, Event::Key(Key::Find))
             && !self.no_text()
             && !self.overlay()
@@ -366,7 +372,7 @@ impl ChatScene {
             }
             return true;
         }
-        if self.rail_drag(&event) || self.channel_panel_event(&event) {
+        if self.channel_panel_event(&event) {
             return true;
         }
         let event = if self.focus.focused == Some(Input)
@@ -550,7 +556,8 @@ impl ChatScene {
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
-        self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms) || busy
+        self.rail_tick(now_ms) | self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms)
+            || busy
     }
 }
 

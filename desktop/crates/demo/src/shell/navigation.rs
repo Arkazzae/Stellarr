@@ -125,6 +125,26 @@ impl ChatScene {
                 }
             }
         }
+        // A server snapshot can assign every ordinal to a different item.
+        // Match focused handles by ID and fall back to a collapsed caption.
+        if let Some(old) = &self.shell.navigation {
+            let remap = |c| match c {
+                Group(i) => {
+                    let key = &old.groups.get(i)?.key;
+                    groups.iter().position(|g| &g.key == key).map(Group)
+                }
+                Channel(_) | Voice(_) => {
+                    let id = &old.layout.rooms[old.room(c)?].id;
+                    groups.iter().enumerate().find_map(|(i, g)| {
+                        let &(row, _) = g.rows.iter().find(|(_, j)| layout.rooms[*j].id == *id)?;
+                        Some(if folded.contains(&i) { Group(i) } else { row })
+                    })
+                }
+                Occupant(..) | Level(_) => None,
+                other => Some(other),
+            };
+            self.focus.focused = self.focus.focused.and_then(remap);
+        }
         let offset = self.shell.rail_y;
         self.shell.navigation = Some(Navigation {
             groups,
@@ -136,6 +156,9 @@ impl ChatScene {
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+        if let Some(c @ (Channel(_) | Voice(_) | Group(_))) = self.focus.focused {
+            self.reveal_rail(c);
+        }
         self.refresh();
     }
 

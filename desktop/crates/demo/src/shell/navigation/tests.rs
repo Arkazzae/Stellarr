@@ -216,3 +216,138 @@ fn section_tools_use_the_visible_section_and_require_manage_channels() {
     s.activate(RailSettings(None));
     assert!(s.tools.is_open());
 }
+
+fn carry(s: &mut ChatScene, c: Control) {
+    s.focus.focused = Some(c);
+    assert!(s.event(Event::Text(" ".into()), 0));
+    assert!(s.rail_drag_status().is_some());
+    s.event(Event::Key(Key::Down), 1);
+}
+
+#[test]
+fn keyboard_drop_cancel_revoke_and_resize() {
+    for finish in [
+        Event::Key(Key::Enter),
+        Event::Text(" ".into()),
+        Event::Tab { reverse: false },
+    ] {
+        let mut s = scene();
+        s.composer_permissions(vec!["manageChannels".into()]);
+        carry(&mut s, Channel(0));
+        assert!(s.rail_drag_status().unwrap().contains("two"));
+        assert!(s.event(finish, 2));
+        assert_eq!(s.focus.focused, Some(Channel(0)));
+        assert!(matches!(
+            s.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Order(Some(Change {
+                    index: 0,
+                    target: Target::Beside {
+                        other: 2,
+                        after: false
+                    },
+                    ..
+                })))
+            ))
+        ));
+    }
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    carry(&mut s, Voice(0));
+    s.event(Event::Key(Key::Escape), 2);
+    assert_eq!(s.focus.focused, Some(Voice(0)));
+    carry(&mut s, Voice(0));
+    s.resize(980, 710);
+    s.event(Event::Key(Key::Enter), 3);
+    assert!(s.rail_drag_status().is_none());
+    carry(&mut s, Voice(0));
+    s.composer_permissions(vec![]);
+    s.event(Event::Key(Key::Enter), 3);
+    assert_eq!(s.voice.as_ref().unwrap().current, None);
+    assert!(s.take_action().is_none());
+    s.focus.focused = Some(ThreadList(0));
+    s.event(Event::Text(" ".into()), 0);
+    assert!(s.rail_drag_status().is_none());
+}
+
+#[test]
+fn keyboard_section_and_voice_restore_by_id() {
+    for (before, after) in [(Group(0), Group(1)), (Voice(0), Voice(1))] {
+        let mut s = scene();
+        s.composer_permissions(vec!["manageChannels".into()]);
+        carry(&mut s, before);
+        s.event(Event::Key(Key::Enter), 2);
+        assert!(s.take_action().is_some());
+        let mut next = (*s.shell.navigation.as_ref().unwrap().layout).clone();
+        next.sections.swap(0, 1);
+        next.rooms.reverse();
+        s.navigation(Arc::new(next), &["one".into(), "two".into()]);
+        assert_eq!(s.focus.focused, Some(after));
+        assert_eq!(s.voice.as_ref().unwrap().current, None);
+    }
+    let mut s = scene();
+    s.composer_permissions(vec!["moderateMembers".into()]);
+    carry(&mut s, Occupant(0, 0));
+    s.event(Event::Key(Key::Enter), 2);
+    assert!(
+        matches!(s.take_action(),Some(Action::Chat(0,Op::Admin(Request::VoiceMembers(Some(change))))) if change.member.user_id=="Mira Lis" && change.to.as_ref().unwrap().id=="Planowanie")
+    );
+}
+
+#[test]
+fn drag_scroll_is_timed_and_bounded() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    s.geometry.rail.height = 174;
+    let r = s.geometry.rail;
+    for event in [
+        point(&s, Channel(0), 10),
+        Event::Down,
+        Event::Move(r.x + 60, r.y + 174),
+    ] {
+        s.event(event, 1);
+    }
+    assert!(s.rail_tick(16));
+    assert_eq!(s.shell.rail_y, 0);
+    assert!(s.rail_tick(17));
+    assert_eq!(s.shell.rail_y, 14);
+    for i in 2..40 {
+        s.rail_tick(1 + 16 * i);
+    }
+    assert_eq!(s.shell.rail_y, s.nav(|_, _| {}) - 174);
+    assert!(!s.rail_tick(800));
+    s.event(Event::Blur, 801);
+    assert!(!s.dragging_rail());
+    assert!(s.take_action().is_none());
+}
+
+#[test]
+#[ignore = "local CPU timing"]
+fn rail_preview_benchmark() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    let mut layout = (*s.shell.navigation.as_ref().unwrap().layout).clone();
+    for i in 0..500 {
+        layout.sections.push(admin::access::Section {
+            id: i.to_string(),
+            name: i.to_string(),
+        });
+    }
+    s.navigation(Arc::new(layout), &["one".into(), "two".into()]);
+    carry(&mut s, Channel(0));
+    let mut samples = vec![];
+    for i in 0..110 {
+        let start = std::time::Instant::now();
+        let rows = s.controls();
+        std::hint::black_box(s.shifted_rail(&rows).unwrap());
+        if i >= 10 {
+            samples.push(start.elapsed().as_micros())
+        }
+    }
+    samples.sort();
+    println!(
+        "503 sections, controls + drag preview, us p50={} p95={} max={}",
+        samples[49], samples[94], samples[99]
+    );
+}
