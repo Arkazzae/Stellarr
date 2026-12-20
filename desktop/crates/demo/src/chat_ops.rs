@@ -512,13 +512,14 @@ impl ChatScene {
                         self.tools.page.take().or(Some(Target::Inbox(None)))
                     }
                     View::Schedule(_) => Some(Target::Queue),
+                    View::AccountQueue(_) => Some(Target::AccountQueue),
                     View::Events(_) => Some(Target::Events),
                     View::Meeting(e) => Some(Target::Meeting(e.id.clone())),
                     View::People(_) => self.tools.page.take(),
                     _ => None,
                 };
                 let refresh = matches!(view, View::Changed(..));
-                agenda::show(&mut self.tools, view, self.geometry.w);
+                agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
                 self.tools.watch = watch;
                 if refresh {
                     self.choose(0);

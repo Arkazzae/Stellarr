@@ -13,6 +13,7 @@ use stellarr_cache::Scope;
 pub struct Changes {
     pub inbox: bool,
     pub queue: bool,
+    pub account_queue: bool,
     pub events: bool,
     pub commands: bool,
     pub outcome: bool,
@@ -23,6 +24,7 @@ impl Changes {
         Self {
             inbox: true,
             queue: true,
+            account_queue: true,
             events: true,
             commands: true,
             outcome: true,
@@ -38,14 +40,17 @@ impl Changes {
             {
                 self.inbox = true
             }
-            "ScheduledMessageChanged"
-                if id("id")
-                    && (data["target"]["serverId"].is_null()
-                        || data["target"]["serverId"] == scope.server_id) =>
-            {
-                self.queue = true
+            "ScheduledMessageChanged" if id("id") => {
+                self.account_queue = true;
+                let target = &data["target"];
+                self.queue |= target["kind"] == "conversation"
+                    || target["channelId"] == scope.channel_id
+                        && (target["serverId"].is_null() || target["serverId"] == scope.server_id);
             }
-            "ScheduledMessageRemoved" if id("id") => self.queue = true,
+            "ScheduledMessageRemoved" if id("id") => {
+                self.account_queue = true;
+                self.queue = true;
+            }
             "EventChanged" if server() && id("id") => self.events = true,
             "EventSignupChanged" if id("eventId") && id("occurrenceId") => self.events = true,
             "ChannelCommandsChanged" if server() => self.commands = true,
@@ -65,6 +70,7 @@ impl Changes {
 pub enum Target {
     Inbox(Option<u64>),
     Queue,
+    AccountQueue,
     Direct(String),
     Events,
     Meeting(String),
@@ -79,6 +85,7 @@ impl Target {
     pub fn affected(&self, c: Changes) -> bool {
         match self {
             Self::Inbox(_) => c.inbox,
+            Self::AccountQueue => c.account_queue,
             Self::Queue | Self::Direct(_) => c.queue,
             Self::Events | Self::Meeting(_) | Self::People(..) => c.events,
             Self::Commands | Self::Suggestions(_) => c.commands,
@@ -110,6 +117,7 @@ impl Read {
         let req = match &self.target {
             Inbox(before) => A::Inbox(*before),
             Queue => A::Schedule,
+            AccountQueue => A::AccountQueue,
             Events => A::Events,
             Meeting(id) => A::Calendar(Action::Get(id.clone())),
             People(v, cursor) => A::Calendar(Action::People(v.clone(), cursor.clone())),

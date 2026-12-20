@@ -8,6 +8,7 @@ impl ChatScene {
     pub fn invalidate(&mut self, c: Changes) {
         let p = &mut self.pending_changes;
         p.queue |= c.queue;
+        p.account_queue |= c.account_queue;
         p.commands |= c.commands;
         p.events |= c.events;
         p.inbox |= c.inbox;
@@ -115,7 +116,7 @@ impl ChatScene {
                 let first = self.tools.first;
                 match result {
                     Ok(Page::Agenda(view)) => {
-                        agenda::show(&mut self.tools, view, self.geometry.w);
+                        agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
                         self.tools.watch = Some(read.target);
                     }
                     Ok(Page::Admin(panel)) => self.admin_result(panel),

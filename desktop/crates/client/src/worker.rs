@@ -1143,6 +1143,23 @@ impl Chat<'_> {
                                     Err(e) => Err(e),
                                 }
                             }
+                        } else if let Op::Agenda(chat_ops::agenda::Request::Manage(
+                            version,
+                            change,
+                        )) = op
+                        {
+                            if disconnected {
+                                Err(NETWORK)
+                            } else {
+                                chat_ops::agenda::account::apply(
+                                    &self.api,
+                                    &self.vault,
+                                    &version,
+                                    change,
+                                )
+                                .await
+                                .map(ResultView::Agenda)
+                            }
                         } else {
                             chat_ops::run(
                                 &self.api,

@@ -1,4 +1,5 @@
 //! Account inbox, scheduled channel messages and server calendar.
+pub mod account;
 pub mod clock;
 pub mod events;
 use super::*;
@@ -12,6 +13,8 @@ pub enum Request {
     DeleteNotice(String),
     Voters(String, u32, Option<String>),
     Schedule,
+    AccountQueue,
+    Manage(Box<account::Version>, account::Change),
     Upload(Vec<PathBuf>, String, String),
     Queue(Box<Prepared>),
     Save(Option<String>, String, String),
@@ -34,6 +37,7 @@ pub enum View {
     Notification(Box<Notification>),
     Voters(String, u32, Voters),
     Schedule(Vec<Scheduled>),
+    AccountQueue(Vec<Scheduled>),
     Events(Vec<Meeting>),
     Meeting(Box<Meeting>),
     Editor(Box<events::Editor>),
@@ -90,6 +94,8 @@ pub struct Scheduled {
 #[serde(rename_all = "camelCase")]
 pub struct Destination {
     pub kind: String,
+    pub channel_name: Option<String>,
+    pub server_name: Option<String>,
     pub conversation_id: Option<String>,
     pub channel_id: Option<String>,
     pub server_id: Option<String>,
@@ -209,7 +215,10 @@ pub(crate) async fn execute(
     let url = |path: &str| format!("{}/api/{path}", api.origin);
     let get = |path: &str| api.session(api.client.get(url(path)));
     let post = |path: &str| api.session(api.client.post(url(path)));
-    let channel = if matches!(request, Inbox(_) | Read(_) | ReadAll | DeleteNotice(_)) {
+    let channel = if matches!(
+        request,
+        Inbox(_) | Read(_) | ReadAll | DeleteNotice(_) | AccountQueue
+    ) {
         ""
     } else {
         key(&scope.channel_id)?
@@ -298,6 +307,8 @@ pub(crate) async fn execute(
             }
             View::Changed("Zaplanowano wiadomość z załącznikami", Schedule)
         }
+        AccountQueue => View::AccountQueue(account::list(api).await?),
+        Manage(..) => return Err(INVALID), // Requires a vault check in the session worker.
         Schedule => {
             let msgs: Vec<Scheduled> = read(get("scheduled")).await?;
             View::Schedule(msgs.into_iter().filter(here).collect())

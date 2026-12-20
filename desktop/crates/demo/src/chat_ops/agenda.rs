@@ -2,6 +2,10 @@ mod events;
 use super::*;
 use stellarr_client::chat_ops::agenda::events::Action as Calendar;
 use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, clock};
+use stellarr_client::{
+    chat_ops::agenda::account::{Change, Version},
+    social::State,
+};
 
 #[derive(Clone)]
 pub(super) enum Step {
@@ -10,6 +14,8 @@ pub(super) enum Step {
     Delete(String),
     Invite(String, String),
     Message(Option<Scheduled>),
+    Manage(Box<Scheduled>, String),
+    EditAccount(Box<Version>),
     Submit(Option<String>),
     Files(usize),
     Upload(usize, Vec<PathBuf>),
@@ -48,7 +54,36 @@ fn copy(text: &str, width: u32) -> Vec<Choice> {
 fn stamp(value: &str) -> String {
     clock::stamp(value)
 }
-pub(super) fn show(t: &mut Tools, view: View, width: u32) {
+fn place(row: &Scheduled, social: &State) -> String {
+    let t = &row.target;
+    let label = if let Some(id) = &t.conversation_id {
+        social
+            .conversations
+            .iter()
+            .find(|c| c.id == *id)
+            .map(|c| format!("DM · {} (@{})", c.peer.display_name, c.peer.username))
+            .unwrap_or_else(|| format!("DM · {id}"))
+    } else {
+        format!(
+            "{} · #{}",
+            t.server_name
+                .as_deref()
+                .or(t.server_id.as_deref())
+                .unwrap_or("Serwer"),
+            t.channel_name
+                .as_deref()
+                .or(t.channel_id.as_deref())
+                .unwrap_or("Kanał")
+        )
+    };
+    label
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+        .collect()
+}
+pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
     let inbox = request("Wróć do powiadomień", Request::Inbox(None));
     let events = request("Wszystkie wydarzenia", Request::Events);
     let mut items = vec![];
@@ -74,6 +109,10 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
                 items.push(request("Starsze powiadomienia", Request::Inbox(Some(next))))
             }
             items.push(request("Odśwież", Request::Inbox(None)));
+            items.push(request(
+                "Wszystkie zaplanowane wiadomości",
+                Request::AccountQueue,
+            ));
             format!("Powiadomienia · {} nowych", page.unread_count)
         }
         View::Notification(n) => {
@@ -123,8 +162,36 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
             }
             "Głosujący".into()
         }
+        View::AccountQueue(rows) => {
+            if rows.is_empty() {
+                items.push(("Brak zaplanowanych wiadomości".into(), Pick::Info));
+            }
+            for row in rows {
+                let target = place(&row, social);
+                let failed = if row.state == "failed" {
+                    "Błąd · "
+                } else {
+                    ""
+                };
+                items.push(local(
+                    format!(
+                        "{failed}{} · {} · {}",
+                        stamp(&row.send_at),
+                        target,
+                        row.content.as_deref().unwrap_or("Załącznik")
+                    ),
+                    Step::Manage(Box::new(row), target),
+                ));
+            }
+            items.push(request("Odśwież", Request::AccountQueue));
+            format!("Zaplanowane na koncie · {}", clock::name())
+        }
         View::Schedule(rows) => {
             items.push(local("+ Zaplanuj wiadomość", Step::Message(None)));
+            items.push(request(
+                "Wszystkie serwery i rozmowy",
+                Request::AccountQueue,
+            ));
             for row in rows {
                 let status = if row.state == "failed" {
                     "Błąd · "
@@ -251,6 +318,55 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                     .ok()?,
             )));
         }
+        Step::Manage(row, target) => {
+            let version = row.version();
+            let at = stamp(&row.send_at);
+            let content = row.content.unwrap_or_default();
+            if row.state == "pending" {
+                fields.extend([("Wiadomość", content), ("Termin", at)]);
+                actions.push(local("Zapisz termin", Step::EditAccount(version.clone())));
+            } else {
+                admin::bots::info(&mut actions, &format!("Błąd wysyłki · {at}"), width);
+                actions.extend(copy(&content, width));
+            }
+            admin::bots::info(&mut actions, &target, width);
+            if let Some(failure) = row.failure {
+                admin::bots::info(&mut actions, &failure.code, width);
+            }
+            for file in row.attachments {
+                admin::bots::info(
+                    &mut actions,
+                    &format!("{} · {} B", file.name, file.size),
+                    width,
+                );
+            }
+            for (title, action) in [
+                ("Wyślij zapisaną wersję teraz", Change::Deliver),
+                ("Usuń z kolejki", Change::Cancel),
+            ] {
+                actions.push(local(
+                    title,
+                    Step::Confirm(
+                        format!("{title} · {target}"),
+                        Request::Manage(version.clone(), action),
+                    ),
+                ));
+            }
+            actions.push(request("Powrót", Request::AccountQueue));
+            "Zaplanowane na koncie"
+        }
+        Step::EditAccount(version) => {
+            let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
+            return Some(Op::Agenda(Request::Manage(
+                version,
+                Change::Edit(
+                    fields.next()?,
+                    clock::to_utc(&fields.next()?)
+                        .map_err(|e| t.error = e.into())
+                        .ok()?,
+                ),
+            )));
+        }
         Step::Message(row) => {
             let content = row
                 .as_ref()
@@ -299,7 +415,14 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 format!("{label}?"),
                 "",
                 vec![
-                    request("Anuluj", Request::Schedule),
+                    request(
+                        "Anuluj",
+                        if matches!(req, Request::Manage(..)) {
+                            Request::AccountQueue
+                        } else {
+                            Request::Schedule
+                        },
+                    ),
                     request("Potwierdź", req),
                 ],
             );

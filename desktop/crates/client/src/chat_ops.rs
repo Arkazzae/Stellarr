@@ -327,6 +327,13 @@ pub(crate) async fn run(
     let server_only = matches!(
         op,
         Op::Appearance(_)
+            | Op::Agenda(
+                agenda::Request::Inbox(_)
+                    | agenda::Request::Read(_)
+                    | agenda::Request::ReadAll
+                    | agenda::Request::DeleteNotice(_)
+                    | agenda::Request::AccountQueue
+            )
             | Op::Board(_)
             | Op::Servers(_)
             | Op::Admin(_)

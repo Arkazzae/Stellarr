@@ -430,4 +430,97 @@ async fn live_agenda() {
             .command(Command::Refresh(vec![read(Target::Inbox(None))]))
     );
     viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Inbox(page))) if page.unread_count==0))).await;
+
+    use stellarr_client::chat_ops::{agenda::account::Change, servers};
+    let second = std::cell::RefCell::new(None);
+    writer
+        .operation(
+            Op::Servers(servers::Request::Create("Second".into())),
+            |v| {
+                let ResultView::Servers(servers::View::Joined(entry)) = v else {
+                    return false;
+                };
+                second.replace(Some(entry.id.clone()));
+                true
+            },
+        )
+        .await;
+    assert!(
+        writer
+            .client
+            .command(Command::Server(second.into_inner().unwrap()))
+    );
+    writer
+        .wait(|e, r| r.channel != channel && matches!(e, Event::Status("Live")))
+        .await;
+    writer
+        .operation(op(Save(None, "Private plan".into(), utc_after(150))), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
+        })
+        .await;
+    viewer
+        .wait(|e, _| matches!(e,Event::Changed(c) if c.account_queue && !c.queue))
+        .await;
+    viewer
+        .operation(
+            op(Schedule),
+            |v| matches!(v,ResultView::Agenda(View::Schedule(rows)) if rows.is_empty()),
+        )
+        .await;
+    assert!(
+        viewer
+            .client
+            .command(Command::Refresh(vec![read(Target::AccountQueue)]))
+    );
+    let version = std::cell::RefCell::new(None);
+    viewer
+        .wait(|e, _| {
+            let Event::Refreshed(pair) = e else {
+                return false;
+            };
+            let Ok(Page::Agenda(View::AccountQueue(rows))) = &pair.1 else {
+                panic!("account queue unavailable")
+            };
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].target.server_name.as_deref(), Some("Second"));
+            assert_eq!(rows[0].target.channel_id.as_ref(), Some(&writer.channel));
+            version.replace(Some(rows[0].version()));
+            true
+        })
+        .await;
+    let old = version.take().unwrap();
+    viewer
+        .operation(
+            op(Manage(
+                old.clone(),
+                Change::Edit("Changed".into(), utc_after(170)),
+            )),
+            |v| matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue))),
+        )
+        .await;
+    assert!(viewer.client.command(Command::Chat(
+        channel.clone(),
+        op(Manage(old, Change::Deliver))
+    )));
+    viewer.wait(|e,_|matches!(e,Event::Chat(_,ResultView::Error(message)) if message.contains("zmieniono"))).await;
+    writer
+        .operation(op(Schedule), |v| {
+            let ResultView::Agenda(View::Schedule(rows)) = v else {
+                return false;
+            };
+            version.replace(Some(rows[0].version()));
+            rows[0].content.as_deref() == Some("Changed")
+        })
+        .await;
+    viewer
+        .operation(op(Manage(version.take().unwrap(), Change::Cancel)), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue)))
+        })
+        .await;
+    writer
+        .operation(
+            op(Schedule),
+            |v| matches!(v,ResultView::Agenda(View::Schedule(rows)) if rows.is_empty()),
+        )
+        .await;
 }
