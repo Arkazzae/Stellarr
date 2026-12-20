@@ -425,6 +425,7 @@ pub(crate) enum Purpose {
 }
 #[derive(Default)]
 pub(crate) struct Vault {
+    pub(crate) retry: Option<crate::social::Retry>,
     account: Option<Value>,
     pub(crate) opened: Option<String>,
     replacement: Option<setup::Pending>,
@@ -495,6 +496,7 @@ impl Vault {
     }
 
     pub fn lock(&mut self) {
+        self.retry = None;
         self.calls.send_replace(None);
         self.active = None;
         self.older.clear();
@@ -550,6 +552,9 @@ impl Vault {
         self.confirmed_plain.insert(id.into());
     }
     pub fn protect(&mut self, id: &str) {
+        if self.retry.as_ref().is_some_and(|r| r.plain_for(id)) {
+            self.retry = None;
+        }
         self.confirmed_plain.remove(id);
         self.protected.insert(id.into());
     }
@@ -702,6 +707,15 @@ impl Vault {
     }
 }
 impl Epoch {
+    pub(crate) async fn validate(&self, api: &Api, id: &str, peer: &str) -> ResultWire<()> {
+        if self.conversation != id
+            || self.peer != peer
+            || directory(api, id).await? != self.directory
+        {
+            return Err(LOCKED);
+        }
+        Ok(())
+    }
     pub async fn seal(
         &self,
         api: &Api,
@@ -710,13 +724,10 @@ impl Epoch {
         text: &str,
         paths: Vec<std::path::PathBuf>,
     ) -> ResultWire<(Value, Vec<String>)> {
-        if paths.len() > crate::social::MAX_ATTACHMENTS
-            || self.conversation != id
-            || self.peer != peer
-            || directory(api, id).await? != self.directory
-        {
-            return Err(LOCKED);
+        if paths.len() > crate::social::MAX_ATTACHMENTS {
+            return Err(INVALID);
         }
+        self.validate(api, id, peer).await?;
         let mut files = vec![];
         for path in paths {
             files.push(files::upload(api, path).await?);

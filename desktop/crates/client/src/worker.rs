@@ -839,7 +839,7 @@ impl Chat<'_> {
                     // Commit the encrypted message only after pending key
                     // events and cancellation have had a chance to run.
                     let result=match result {
-                        Ok(Some(post))=>post.send(&self.api,&self.vault,&self.cache.scope().user_id).await,
+                        Ok(Some(post))=>post.send(&self.api,&mut self.vault,&self.cache.scope().user_id).await,
                         Ok(None)=>Ok(View::Saved),
                         Err(error)=>Err(error),
                     };

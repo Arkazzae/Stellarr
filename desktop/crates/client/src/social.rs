@@ -225,6 +225,43 @@ impl Op {
     }
 }
 
+// Retain the upload IDs and sealed envelope only while the result of a
+// final POST is unknown. A retry is always an explicit composer action.
+// The binding avoids retaining another copy of private text or file paths.
+#[derive(Clone)]
+pub(crate) struct Retry {
+    conversation: String,
+    binding: ring::digest::Digest,
+    encrypted: Option<Value>,
+    ids: Vec<String>,
+}
+impl Retry {
+    pub(crate) fn plain_for(&self, id: &str) -> bool {
+        self.conversation == id && self.encrypted.is_none()
+    }
+    fn binding(
+        id: &str,
+        peer: &str,
+        text: &str,
+        key: &str,
+        paths: &[std::path::PathBuf],
+    ) -> ring::digest::Digest {
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        for bytes in [
+            id.as_bytes(),
+            peer.as_bytes(),
+            text.as_bytes(),
+            key.as_bytes(),
+        ]
+        .into_iter()
+        .chain(paths.iter().map(|p| p.as_os_str().as_encoded_bytes()))
+        {
+            hash.update(&bytes.len().to_le_bytes());
+            hash.update(bytes);
+        }
+        hash.finish()
+    }
+}
 pub(crate) enum Submission {
     Preview(String, String, crate::images::Picture),
     Planned {
@@ -234,23 +271,24 @@ pub(crate) enum Submission {
         at: String,
         files: Vec<String>,
     },
-    Plain {
+    Message {
         conversation: String,
         peer: String,
         text: String,
         key: String,
+        binding: Option<ring::digest::Digest>,
+        encrypted: Option<Value>,
         ids: Vec<String>,
-    },
-    Encrypted {
-        conversation: String,
-        text: String,
-        key: String,
-        sealed: (Value, Vec<String>),
     },
 }
 impl Submission {
-    pub async fn send(self, api: &Api, vault: &crate::e2ee::Vault, me: &str) -> ResultWire<View> {
-        let (conversation, text, key, encrypted, ids) = match self {
+    pub async fn send(
+        self,
+        api: &Api,
+        vault: &mut crate::e2ee::Vault,
+        me: &str,
+    ) -> ResultWire<View> {
+        let (conversation, peer, text, key, binding, encrypted, ids) = match self {
             Self::Preview(id, file, picture) => return Ok(View::Preview(id, file, picture)),
             Self::Planned {
                 conversation,
@@ -259,64 +297,53 @@ impl Submission {
                 at,
                 files,
             } => return plan::create(api, vault, conversation, peer, text, at, files).await,
-            Self::Plain {
+            Self::Message {
                 conversation,
                 peer,
                 text,
                 key,
+                binding,
+                encrypted,
                 ids,
-            } => {
-                // Revalidate immediately before submitting a plaintext body. Never
-                // retry an encrypted or unknown conversation as a plain message.
-                let list = state(api).await?;
-                if !vault.plain(&conversation)
-                    || !list
-                        .conversations
-                        .iter()
-                        .any(|c| c.id == conversation && c.peer.id == peer && c.plain())
-                {
-                    return Err("Zmieniły się zabezpieczenia rozmowy. Odśwież widok.");
-                }
-                let request = api
-                    .client
-                    .post(format!(
-                        "{}/api/social/conversations/{}/messages",
-                        api.origin,
-                        identifier(&conversation)?
-                    ))
-                    .json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}));
-                let message: Message = read(api.session(request)).await?;
-                if message.channel_id != conversation
-                    || message.id != key
-                    || message.author.id != me
-                    || message.encrypted.is_some()
-                {
-                    return Err(INVALID);
-                }
-                return Ok(View::Sent(message));
-            }
-            Self::Encrypted {
-                conversation,
-                text,
-                key,
-                sealed: (encrypted, ids),
-            } => (conversation, text, key, encrypted, ids),
+            } => (conversation, peer, text, key, binding, encrypted, ids),
         };
-        let request = api
-            .client
-            .post(format!(
-                "{}/api/social/conversations/{}/messages",
-                api.origin,
-                identifier(&conversation)?
-            ))
-            .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":ids}));
-        let mut message: Message = read(api.session(request)).await?;
+        let request = api.client.post(format!(
+            "{}/api/social/conversations/{}/messages",
+            api.origin,
+            identifier(&conversation)?
+        ));
+        let request = if let Some(payload) = &encrypted {
+            if payload["epochId"] != vault.sender()?.id() {
+                return Err(INVALID);
+            }
+            request.json(&json!({"encrypted":payload,"clientMessageId":key,"attachmentIds":ids}))
+        } else {
+            if !vault.plain(&conversation) {
+                return Err(INVALID);
+            }
+            plain_call(api, &conversation, &peer).await?;
+            request.json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}))
+        };
+        let response: ResultWire<Message> = read(api.session(request)).await;
+        vault.retry = None;
+        let mut message = match response {
+            Err(crate::NETWORK) if binding.is_some() => {
+                vault.retry = binding.map(|binding| Retry {
+                    conversation,
+                    binding,
+                    encrypted,
+                    ids,
+                });
+                return Err(crate::NETWORK);
+            }
+            other => other?,
+        };
         vault.present(&mut message);
         if message.channel_id != conversation
             || message.author.id != me
             || message.id != key
-            || !message.decrypted
-            || message.content != text
+            || message.encrypted.is_some() != encrypted.is_some()
+            || encrypted.is_some() && (!message.decrypted || message.content != text)
         {
             return Err(INVALID);
         }
@@ -376,18 +403,30 @@ pub(crate) fn transfer(
             if paths.len() > MAX_ATTACHMENTS || !vault.plain(&conversation) {
                 return Err(INVALID);
             }
+            let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
+            let retry = vault
+                .retry
+                .as_ref()
+                .filter(|r| r.binding.as_ref() == binding.as_ref() && r.plain_for(&conversation))
+                .cloned();
             Ok(Box::pin(vault.guarded(async move {
-                // Check before transferring any bytes, then again before posting.
-                let mut ids = Vec::with_capacity(paths.len());
-                for path in paths {
-                    plain_call(&api, &conversation, &peer).await?;
-                    ids.push(crate::chat_ops::upload(&api, &path).await?.id);
-                }
-                Ok(Some(Submission::Plain {
+                let ids = if let Some(retry) = retry {
+                    retry.ids
+                } else {
+                    let mut ids = Vec::with_capacity(paths.len());
+                    for path in paths {
+                        plain_call(&api, &conversation, &peer).await?;
+                        ids.push(crate::chat_ops::upload(&api, &path).await?.id);
+                    }
+                    ids
+                };
+                Ok(Some(Submission::Message {
                     conversation,
                     peer,
                     text,
                     key,
+                    binding: Some(binding),
+                    encrypted: None,
                     ids,
                 }))
             })))
@@ -408,15 +447,34 @@ pub(crate) fn transfer(
             paths,
         } => {
             let sender = vault.sender()?;
+            let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
+            let retry = vault
+                .retry
+                .as_ref()
+                .filter(|r| r.binding.as_ref() == binding.as_ref())
+                .cloned();
             Ok(Box::pin(vault.guarded(async move {
-                let sealed = sender
-                    .seal(&api, &conversation, &peer, &text, paths)
-                    .await?;
-                Ok(Some(Submission::Encrypted {
+                let (payload, ids) = if let Some(Retry {
+                    encrypted: Some(payload),
+                    ids,
+                    ..
+                }) = retry
+                {
+                    sender.validate(&api, &conversation, &peer).await?;
+                    (payload, ids)
+                } else {
+                    sender
+                        .seal(&api, &conversation, &peer, &text, paths)
+                        .await?
+                };
+                Ok(Some(Submission::Message {
                     conversation,
+                    peer,
                     text,
                     key,
-                    sealed,
+                    binding: Some(binding),
+                    encrypted: Some(payload),
+                    ids,
                 }))
             })))
         }
@@ -592,11 +650,14 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 .sender()?
                 .seal(api, &conversation, &peer, &text, paths)
                 .await?;
-            return Submission::Encrypted {
+            return Submission::Message {
                 conversation,
+                peer,
                 text,
                 key,
-                sealed,
+                binding: None,
+                encrypted: Some(sealed.0),
+                ids: sealed.1,
             }
             .send(api, vault, me)
             .await;
@@ -668,7 +729,9 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             text,
             key,
         } => {
-            return Submission::Plain {
+            return Submission::Message {
+                binding: None,
+                encrypted: None,
                 conversation,
                 peer,
                 text,
