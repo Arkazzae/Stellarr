@@ -176,14 +176,27 @@ fn main() {
             }
         },
     );
-    measure(
-        "prepare 10000 rows / 1280x720",
-        1,
-        || None,
-        |state, _| {
-            *state = Some(ChatScene::new(1280, 720, black_box(10_000)));
-        },
-    );
+    for rows in [1_000, 10_000] {
+        measure(
+            &format!("prepare {rows} rows / 1280x720"),
+            1,
+            || None,
+            |state, _| {
+                *state = Some(ChatScene::new(1280, 720, black_box(rows)));
+            },
+        );
+        let mut scene = ChatScene::new(1280, 720, rows);
+        measure(
+            &format!("reflow {rows} rows / 420px round trip"),
+            1,
+            || (),
+            |_, _| {
+                scene.resize(420, 580);
+                scene.resize(1280, 720);
+                black_box(&scene);
+            },
+        );
+    }
     let ids = (0..10_001).map(|i| i.to_string()).collect::<Vec<_>>();
     let rows = ids
         .iter()
@@ -246,16 +259,6 @@ fn main() {
             recorder.reset();
             scene.draw(&mut recorder);
             black_box(recorder.commands());
-        },
-    );
-    measure(
-        "reflow 10000 rows / 420px round trip",
-        1,
-        || (),
-        |_, _| {
-            scene.resize(420, 580);
-            scene.resize(1280, 720);
-            black_box(&scene);
         },
     );
     painting(1280, 720);
