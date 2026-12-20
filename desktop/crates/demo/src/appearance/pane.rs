@@ -259,7 +259,7 @@ impl ChatScene {
         let r = l.dialog;
         let b = l.body;
         let a = &self.appearance;
-        let t = a.current;
+        let t = &a.current;
         let hover = |rect: Rect| self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
         s.fill(
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
@@ -382,7 +382,7 @@ impl ChatScene {
                     Size(i) => t.size == i,
                     Density(compact) => t.compact == compact,
                     Contrast => t.high,
-                    Preset(i) => t.preset == i,
+                    Preset(i) => !t.own && t.preset == i,
                     _ => false,
                 };
                 let fill = if active {
@@ -441,11 +441,7 @@ impl ChatScene {
                     );
                 } else if item.target == Hex {
                     s.rounded(rect, 8, FIELD);
-                    s.rounded(
-                        Rect::new(x + 9, y + 8, 20, 20),
-                        6,
-                        color(t.accent.unwrap_or(PRESETS[t.preset].accent)),
-                    );
+                    s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, a.colors[7]);
                     draw(s, x + 37, y + 9, &format!("#{}", a.hex), 14, INK);
                 } else {
                     let save = item.target == Save;

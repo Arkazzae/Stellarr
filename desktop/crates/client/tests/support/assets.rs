@@ -33,19 +33,19 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
                     shade: 50,
                     blur: 12,
                 },
-                ..before
+                ..before.clone()
             };
             reader
                 .operation(
                     Op::Appearance(Some(Change {
                         before,
-                        after,
+                        after: after.clone(),
                         reset: false,
                     })),
                     |v| matches!(v,ResultView::Applied(theme) if theme.wallpaper==after.wallpaper),
                 )
                 .await;
-            reader.operation(Op::Appearance(None),|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.preset==4)).await;
+            reader.operation(Op::Appearance(None),|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.own && theme.selected().is_some_and(|c|c.name=="Harbor"))).await;
         }
         reader.operation(Op::Admin(Request::Picture(kind,url.take(),None)),|v|matches!(v,ResultView::Admin(Panel::Account(account)) if kind.url(account).is_none())).await;
         if kind == Picture::Wallpaper {

@@ -873,7 +873,7 @@ async fn native_settings() {
         .operation(
             Op::Appearance(Some(Change {
                 before: Theme::default(),
-                after,
+                after: after.clone(),
                 reset: false,
             })),
             |r| matches!(r,ResultView::Applied(theme) if *theme==after),
@@ -883,6 +883,28 @@ async fn native_settings() {
         .operation(
             Op::Appearance(None),
             |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==after),
+        )
+        .await;
+    let custom = Theme {
+        own: true,
+        preset: 0,
+        custom: Some(stellarr_client::chat_ops::appearance::Custom::fork(3).into()),
+        ..after.clone()
+    };
+    reader
+        .operation(
+            Op::Appearance(Some(Change {
+                before: after,
+                after: custom.clone(),
+                reset: false,
+            })),
+            |r| matches!(r,ResultView::Applied(theme) if *theme==custom),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Appearance(None),
+            |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==custom),
         )
         .await;
     reader.operation(Op::Admin(Request::Menu),|r|matches!(r,ResultView::Admin(Panel::Menu(m)) if m.permissions.iter().any(|k|k=="manageChannels"))).await;

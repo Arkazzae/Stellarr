@@ -52,6 +52,12 @@ fn contrast(a: Color, b: Color) -> f32 {
 }
 fn palette(theme: Theme, light: bool) -> [Color; 16] {
     let p = &PRESETS[theme.preset];
+    let custom = theme.selected();
+    let ramp = custom.map(|c| c.ramp(light));
+    let mut base = if light { p.light } else { p.dark };
+    if let Some(r) = ramp {
+        base.copy_from_slice(&r[..9]);
+    }
     let [
         room,
         panel,
@@ -62,8 +68,9 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         mut dim,
         over,
         canvas,
-    ] = if light { p.light } else { p.dark }.map(color);
+    ] = base.map(color);
     let black = rgb(0, 0, 0);
+    let light = light || luminance(room) > 0.179;
     let target = if light { black } else { WHITE };
     if theme.high {
         ink = target;
@@ -71,7 +78,11 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         dim = mix(dim, target, 55);
         line = mix(line, target, 40);
     }
-    let raw = color(theme.accent.unwrap_or(p.accent));
+    let raw = color(
+        theme
+            .accent
+            .unwrap_or_else(|| custom.map_or(p.accent, |c| c.accent)),
+    );
     let accent = if light { mix(raw, black, 31) } else { raw };
     let on = if contrast(accent, WHITE) >= 4.5 {
         WHITE
@@ -97,15 +108,15 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         panel,
         field,
         line,
-        ink,
+        text(ink),
         text(body),
         text(dim),
         accent,
         text(mix(raw, target, if light { 55 } else { 53 })),
-        text(color(p.success)),
+        text(color(ramp.map_or(p.success, |r| r[9]))),
         over,
         soft,
-        text(color(p.danger)),
+        text(color(ramp.map_or(p.danger, |r| r[10]))),
         canvas,
         on,
         target,
@@ -118,6 +129,7 @@ pub(super) struct Appearance {
     pub style: Type,
     current: Theme,
     saved: Theme,
+    deferred: Option<Theme>,
     system_light: bool,
     collapsed: bool,
     focus: Option<Target>,
@@ -156,8 +168,8 @@ impl Appearance {
 impl ChatScene {
     fn apply_theme(&mut self, theme: Theme) {
         let a = &mut self.appearance;
-        a.current = theme;
-        a.colors = palette(theme, a.light());
+        a.current = theme.clone();
+        a.colors = palette(theme.clone(), a.light());
         let style = Type::from(theme);
         if style != a.style {
             a.style = style;
@@ -175,7 +187,7 @@ impl ChatScene {
     pub fn system_scheme(&mut self, light: bool) {
         self.appearance.system_light = light;
         if self.appearance.current.system {
-            self.apply_theme(self.appearance.current)
+            self.apply_theme(self.appearance.current.clone())
         }
     }
     pub(super) fn receive_theme(&mut self, theme: Option<Theme>) {
@@ -187,16 +199,28 @@ impl ChatScene {
             ));
             return;
         };
-        if self.appearance.open && self.appearance.dirty() {
+        if self.appearance.open && (self.appearance.dirty() || self.appearance.hex.len() != 6) {
+            self.appearance.deferred = Some(theme);
             return;
         }
-        self.appearance.saved = theme;
+        self.appearance.deferred = None;
+        self.appearance.saved = theme.clone();
         self.apply_theme(theme);
         self.sync_hex();
     }
+    fn revert_preview(&mut self) {
+        if let Some(latest) = self.appearance.deferred.take() {
+            self.appearance.saved = latest
+        }
+        self.apply_theme(self.appearance.saved.clone());
+    }
     fn sync_hex(&mut self) {
-        let t = self.appearance.current;
-        self.appearance.hex = format!("{:06x}", t.accent.unwrap_or(PRESETS[t.preset].accent));
+        let t = self.appearance.current.clone();
+        self.appearance.hex = format!(
+            "{:06x}",
+            t.accent
+                .unwrap_or_else(|| t.selected().map_or(PRESETS[t.preset].accent, |c| c.accent))
+        );
     }
     pub fn open_appearance(&mut self) {
         self.appearance.open = true;
@@ -208,11 +232,11 @@ impl ChatScene {
     }
     fn activate_setting(&mut self, target: Target) {
         use Target::*;
-        let mut t = self.appearance.current;
+        let mut t = self.appearance.current.clone();
         match target {
             Close | Nav(_) => {
                 self.appearance.open = false;
-                self.apply_theme(self.appearance.saved);
+                self.revert_preview();
                 if let Nav(index) = target {
                     self.setting_request(index);
                 }
@@ -238,18 +262,21 @@ impl ChatScene {
                 self.appearance.open = false;
                 if self.appearance.dirty() && self.live.is_some() {
                     let change = Change {
-                        before: self.appearance.saved,
+                        before: self.appearance.saved.clone(),
                         after: t,
                         reset: self.appearance.reset,
                     };
-                    self.apply_theme(self.appearance.saved);
+                    self.revert_preview();
                     self.save_theme(change);
+                } else if self.appearance.deferred.is_some() {
+                    self.revert_preview();
                 } else {
                     self.appearance.saved = t;
                 }
                 return;
             }
             Preset(i) => {
+                t.own = false;
                 t.preset = i;
                 t.accent = None
             }
@@ -266,7 +293,10 @@ impl ChatScene {
             Density(compact) => t.compact = compact,
             Reset => {
                 self.appearance.reset = true;
-                t = Theme::default()
+                t = Theme {
+                    custom: t.custom,
+                    ..Default::default()
+                }
             }
             Hex => return,
         }
@@ -352,7 +382,7 @@ impl ChatScene {
                     && let Ok(value) = u32::from_str_radix(&a.hex, 16)
                 {
                     a.error = None;
-                    let mut t = a.current;
+                    let mut t = a.current.clone();
                     t.accent = Some(value);
                     self.apply_theme(t);
                 }
@@ -377,7 +407,7 @@ impl ChatScene {
         let Some(wall) = self.images.wallpaper.as_ref() else {
             return;
         };
-        let theme = self.appearance.current;
+        let theme = &self.appearance.current;
         if theme.high
             || theme.wallpaper.shade == 100
             || area.width == 0
@@ -486,6 +516,22 @@ mod tests {
         assert!(
             matches!(c.take_action(),Some(Action::Chat(0,Op::Appearance(Some(change)))) if change.after.preset==4&&change.after.compact&&change.after.size==1)
         );
+    }
+    #[test]
+    fn delayed_load_does_not_replace_preview_and_cancel_restores_latest() {
+        let mut c = scene(800, 600);
+        c.activate_setting(Target::Preset(4));
+        let theme = Theme {
+            own: true,
+            custom: Some(stellarr_client::chat_ops::appearance::Custom::fork(3).into()),
+            ..Default::default()
+        };
+        c.receive_theme(Some(theme.clone()));
+        assert_eq!(c.appearance.current.preset, 4);
+        c.activate_setting(Target::Close);
+        assert_eq!(c.appearance.current, theme);
+        assert_eq!(c.appearance.colors[0], color(0x1b2838));
+        assert_eq!(c.appearance.colors[6], color(0xc0c6ca));
     }
     #[test]
     fn live_scheme_changes_reflow_only_when_needed() {

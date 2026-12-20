@@ -1,0 +1,200 @@
+[
+  {
+    "name": "Midnight",
+    "colors": {
+      "accent": "#6f65d1",
+      "backgrounds": {
+        "darkest": "#09090b",
+        "dark": "#18181b",
+        "primary": "#222327",
+        "secondary": "#18181b",
+        "tertiary": "#1e1f23",
+        "hover": "#27272a",
+        "active": "#33343a",
+        "floating": "#101113"
+      },
+      "text": {
+        "normal": "#f3f4f6",
+        "muted": "#b9bec9",
+        "faint": "#747b89"
+      },
+      "borders": {
+        "subtle": "#ffffff0f",
+        "default": "#292e39",
+        "strong": "#ffffff33"
+      },
+      "semantic": {
+        "success": "#3dd68c",
+        "warning": "#f0b232",
+        "danger": "#f2555a",
+        "info": "#6ea8fe"
+      }
+    },
+    "basedOn": "midnight"
+  },
+  {
+    "name": "Slate",
+    "colors": {
+      "accent": "#6f65d1",
+      "backgrounds": {
+        "darkest": "#111214",
+        "dark": "#1e1f22",
+        "primary": "#2b2d31",
+        "secondary": "#1e1f22",
+        "tertiary": "#232428",
+        "hover": "#35373c",
+        "active": "#3f4147",
+        "floating": "#111214"
+      },
+      "text": {
+        "normal": "#f2f3f5",
+        "muted": "#b5bac1",
+        "faint": "#80848e"
+      },
+      "borders": {
+        "subtle": "#ffffff0f",
+        "default": "#3f4147",
+        "strong": "#ffffff33"
+      },
+      "semantic": {
+        "success": "#23a559",
+        "warning": "#f0b232",
+        "danger": "#f23f42",
+        "info": "#00a8fc"
+      }
+    },
+    "basedOn": "slate"
+  },
+  {
+    "name": "Evergreen",
+    "colors": {
+      "accent": "#1db954",
+      "backgrounds": {
+        "darkest": "#0a0a0a",
+        "dark": "#121212",
+        "primary": "#1a1a1a",
+        "secondary": "#121212",
+        "tertiary": "#161616",
+        "hover": "#282828",
+        "active": "#333333",
+        "floating": "#0e0e0e"
+      },
+      "text": {
+        "normal": "#e8e8e8",
+        "muted": "#a7a7a7",
+        "faint": "#6a6a6a"
+      },
+      "borders": {
+        "subtle": "#ffffff0f",
+        "default": "#282828",
+        "strong": "#ffffff2e"
+      },
+      "semantic": {
+        "success": "#1db954",
+        "warning": "#f0b232",
+        "danger": "#e91429",
+        "info": "#1db954"
+      }
+    },
+    "basedOn": "evergreen"
+  },
+  {
+    "name": "Harbor",
+    "colors": {
+      "accent": "#1a9fff",
+      "backgrounds": {
+        "darkest": "#0e1116",
+        "dark": "#171a21",
+        "primary": "#1b2838",
+        "secondary": "#171a21",
+        "tertiary": "#192330",
+        "hover": "#2a475e",
+        "active": "#335573",
+        "floating": "#111419"
+      },
+      "text": {
+        "normal": "#f1f1f1",
+        "muted": "#c7d5e0",
+        "faint": "#7d8b96"
+      },
+      "borders": {
+        "subtle": "#c7d5e014",
+        "default": "#2a475e",
+        "strong": "#66c0f461"
+      },
+      "semantic": {
+        "success": "#75b022",
+        "warning": "#e5b13a",
+        "danger": "#d94126",
+        "info": "#66c0f4"
+      }
+    },
+    "basedOn": "harbor"
+  },
+  {
+    "name": "Amethyst",
+    "colors": {
+      "accent": "#9146ff",
+      "backgrounds": {
+        "darkest": "#0a0a0c",
+        "dark": "#0e0e10",
+        "primary": "#18181b",
+        "secondary": "#0e0e10",
+        "tertiary": "#141418",
+        "hover": "#26262c",
+        "active": "#323239",
+        "floating": "#0c0c0e"
+      },
+      "text": {
+        "normal": "#efeff1",
+        "muted": "#adadb8",
+        "faint": "#7a7a85"
+      },
+      "borders": {
+        "subtle": "#ffffff0f",
+        "default": "#35353b",
+        "strong": "#ffffff33"
+      },
+      "semantic": {
+        "success": "#00f593",
+        "warning": "#ffb31a",
+        "danger": "#eb0400",
+        "info": "#00c8ff"
+      }
+    },
+    "basedOn": "amethyst"
+  },
+  {
+    "name": "Ink",
+    "colors": {
+      "accent": "#58a6ff",
+      "backgrounds": {
+        "darkest": "#010409",
+        "dark": "#0d1117",
+        "primary": "#161b22",
+        "secondary": "#0d1117",
+        "tertiary": "#121820",
+        "hover": "#1f2937",
+        "active": "#272e38",
+        "floating": "#090c10"
+      },
+      "text": {
+        "normal": "#f0f6fc",
+        "muted": "#b1bac4",
+        "faint": "#7d8590"
+      },
+      "borders": {
+        "subtle": "#f0f6fc14",
+        "default": "#30363d",
+        "strong": "#484f58"
+      },
+      "semantic": {
+        "success": "#3fb950",
+        "warning": "#d29922",
+        "danger": "#f85149",
+        "info": "#58a6ff"
+      }
+    },
+    "basedOn": "ink"
+  }
+]
