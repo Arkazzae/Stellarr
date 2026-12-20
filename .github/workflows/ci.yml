@@ -179,7 +179,7 @@ jobs:
       - name: Build bundled Opus for the Linux AppImage
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev libfido2-1 ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev libfido2-1 libpulse-dev ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
           echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
@@ -199,11 +199,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
-          cargo build --locked --release -p stellarr-desktop
+          cargo build --locked --release -p stellarr-desktop -p stellarr-monitor
           set -o pipefail
+          test -x target/release/stellarr-monitor
+          if target/release/stellarr-monitor </dev/null; then
+            echo '::error::The monitor must reject an empty request.'
+            exit 1
+          fi
           dynamic=$(readelf -d target/release/stellarr-desktop)
-          if grep -Eq 'NEEDED.*\[libopus\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
-            echo '::error::The AppImage executable requires a system Opus library.'
+          if grep -Eq 'NEEDED.*\[lib(opus|pulse)\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
+            echo '::error::The AppImage executable requires a system Opus or PulseAudio library.'
             exit 1
           fi
           required=$(readelf --version-info target/release/stellarr-desktop |
