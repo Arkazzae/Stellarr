@@ -236,40 +236,4 @@ impl ChatScene {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn card_tracks_identity_on_reorder_and_closes_on_removal() {
-        for w in [680, 1280, 1440] {
-            let mut scene =
-                ChatScene::connected(w, 700, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
-            let a = demo_member("a".into(), "Ada".into(), true);
-            let b = demo_member("b".into(), "Mira".into(), false);
-            scene.roster_members(&[a.clone(), b.clone()]);
-            if w < 1024 {
-                scene.activate(Control::Roster);
-            }
-            let (_, r) = scene
-                .controls()
-                .into_iter()
-                .find(|(c, _)| *c == Control::Person(0))
-                .unwrap();
-            for e in [Event::Move(r.x + 10, r.y + 15), Event::Down, Event::Up] {
-                scene.event(e, 0);
-            }
-            assert!(scene.shell.card.is_some());
-            scene.take_action();
-            scene.roster_members(&[b.clone(), a.clone()]);
-            scene.draw(&mut Surface::new(w, 700));
-            scene.event(Event::Tab { reverse: false }, 0);
-            scene.event(Event::Key(Key::Enter), 0);
-            assert!(
-                matches!(scene.take_action(),Some(Action::Social(stellarr_client::social::Op::Open(id))) if id=="a")
-            );
-            scene.social.open = false;
-            scene.show_card(1);
-            scene.roster_members(&[b]);
-            assert!(scene.shell.card.is_none());
-        }
-    }
-}
+mod tests;
