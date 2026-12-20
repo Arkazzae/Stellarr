@@ -868,3 +868,150 @@ fn account_echo_timeout_and_reconnect_revalidation() {
         }
     }
 }
+
+#[test]
+fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutations() {
+    use stellarr_client::{
+        chat_ops::{admin::Panel, agenda::View},
+        live::{Page, Read as LiveRead, Target},
+    };
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        for (name, data) in [
+            (
+                "NotificationInboxChanged",
+                json!({"serverId":"other","global":true}),
+            ),
+            (
+                "ScheduledMessageChanged",
+                json!({"id":"m","target":{"kind":"conversation","conversationId":"dm"}}),
+            ),
+            ("ScheduledMessageRemoved", json!({"id":"old","sent":false})),
+            ("ChannelCommandsChanged", json!({"serverId":"srv"})),
+            (
+                "CommandFinished",
+                json!({"channelId":"general","interactionId":"abc","outcome":"answered"}),
+            ),
+            (
+                "EventSignupChanged",
+                json!({"eventId":"meeting","occurrenceId":"before"}),
+            ),
+            ("EventChanged", json!({"id":"meeting","serverId":"srv"})),
+            ("EmojiChanged", json!({})),
+        ] {
+            let frame = json!({"type":"event","name":name,"data":data}).to_string();
+            for _ in 0..3 {
+                ws.send(Message::text(frame.clone())).unwrap();
+            }
+        }
+        let scheduled = |id: &str, room: &str| json!({"id":id,"content":"private","state":"pending","sendAt":"2030-01-01T10:00:00Z","target":{"kind":"conversation","conversationId":room}});
+        for (path, value) in [
+            (
+                "GET /api/notifications?beforeSequence=25",
+                json!({"unreadCount":7,"items":[]}),
+            ),
+            (
+                "GET /api/scheduled",
+                json!([scheduled("mine", "dm"), scheduled("theirs", "another")]),
+            ),
+            ("GET /api/channels/general/commands", json!({"commands":[]})),
+            (
+                "GET /api/interactions/abc",
+                json!({"interactionId":"abc","channelId":"general","outcome":"declined"}),
+            ),
+            ("GET /api/events", json!([])),
+            ("GET /api/emoji", json!([{"shortcode":":wave:"}])),
+        ] {
+            server.reply(server.accept(), path, value);
+        }
+        // The socket stays live until the last response is consumed.
+        let call: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(call["method"], "SendTyping");
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap();
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut count = 0;
+    let mut changes = 0;
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Changed(c) => {
+                changes += 1;
+                let read = |target| LiveRead {
+                    user: "user".into(),
+                    server: "srv".into(),
+                    channel: "general".into(),
+                    nonce: "menu".into(),
+                    target,
+                };
+                let mut batch = vec![
+                    LiveRead {
+                        user: "other".into(),
+                        ..read(Target::Events)
+                    },
+                    LiveRead {
+                        server: "other".into(),
+                        ..read(Target::Inbox(None))
+                    },
+                    LiveRead {
+                        channel: "other".into(),
+                        ..read(Target::Queue)
+                    },
+                ];
+                for t in [
+                    Target::Inbox(Some(25)),
+                    Target::Direct("dm".into()),
+                    Target::Commands,
+                    Target::Outcome("abc".into()),
+                    Target::Events,
+                    Target::Emoji,
+                ] {
+                    assert!(t.affected(c));
+                    batch.extend([read(t.clone()), read(t)]);
+                }
+                assert!(client.command(Command::Refresh(batch)));
+            }
+            Event::Refreshed(pair) => {
+                match (count, pair.1.unwrap()) {
+                    (0, Page::Agenda(View::Inbox(p))) => assert_eq!(p.unread_count, 7),
+                    (1, Page::Direct(rows)) => {
+                        assert_eq!(rows.len(), 1);
+                        assert_eq!(rows[0].id, "mine");
+                    }
+                    (2, Page::Admin(Panel::Commands(list))) => assert!(list.is_empty()),
+                    (3, Page::Admin(Panel::Interaction(id, state))) => {
+                        assert_eq!(id, "abc");
+                        assert_eq!(state, "declined");
+                    }
+                    (4, Page::Agenda(View::Events(rows))) => assert!(rows.is_empty()),
+                    (5, Page::Emoji(names)) => {
+                        assert_eq!(names, [":wave:"]);
+                        assert!(client.command(Command::Typing("general".into(), Instant::now())));
+                    }
+                    _ => panic!("unexpected view"),
+                }
+                count += 1;
+            }
+            Event::Ended(_) => break,
+            Event::Status(_) | Event::Bootstrap { .. } | Event::Snapshot { .. } => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!((changes, count), (1, 6));
+}
