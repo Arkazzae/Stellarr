@@ -1,6 +1,12 @@
 # Voice and video on the development branch
 
-The steps below apply to builds from `dev`. See [0.3.0](../releases/0.3.0.md) for the capabilities of the published release. The native client uses the Stellarr SFU over UDP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A change of key or call identity ends the call.
+The steps below apply to builds from `dev`. See [0.3.0](../releases/0.3.0.md) for the capabilities of the published release. The native client uses the Stellarr SFU over ICE-UDP or ICE-TCP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A change of key or call identity ends the call.
+
+## Connection fallback
+
+The client prefers UDP. If the call has not connected 350 ms after accepting the SFU answer, the next TCP connectivity checks may open up to two outbound IPv4 connections. The SFU must advertise passive TCP and UDP host candidates at the same IP address and port. The client also works if it cannot bind a local IPv4 UDP socket. Use a media port of 1024 or higher, or 443. A private, carrier-grade NAT or loopback address must match the signalling connection’s remote IP. No inbound TCP listener is needed on the desktop.
+
+TCP carries the same ICE checks, DTLS and protected media using RFC 4571 framing. It does not provide an HTTP proxy tunnel. The client only opens fallback sockets during setup. If a connected call loses its route, rejoin. Each call owns its sockets and cancels them on teardown. Reads, writes and connects time out after 45, 2 and 3 seconds respectively. The frame limit is 2048 bytes. The client queues at most 64 inbound packets and 64 outbound packets per socket. Congested outbound queues drop packets.
 
 ## Sound and image settings
 
@@ -68,7 +74,7 @@ The default portal producer is `/usr/bin/gst-launch-1.0`. Set `STELLARR_GST_LAUN
 
 ## Limits and checks
 
-Up to six remote streams can be visible at a time, including at most one screen. Smaller cameras request the SFU thumbnail layer. The client drops hidden subscriptions on page changes, closing the panel and OS occlusion notifications. A stalled video retries independently. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. There is no TURN or TCP relay fallback. Some static portal sources may time out if the compositor stops delivering frames.
+Up to six remote streams can be visible at a time, including at most one screen. Smaller cameras request the SFU thumbnail layer. The client drops hidden subscriptions on page changes, closing the panel and OS occlusion notifications. A stalled video retries independently. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. TURN relay allocations are unavailable. Some static portal sources may time out if the compositor stops delivering frames.
 
 From `desktop/`, run the hardware-free checks with a recent Node.js for web interop, FFmpeg and the Linux GStreamer packages above.
 
@@ -77,7 +83,7 @@ cargo test --locked -p stellarr-client -p stellarr-demo --lib voice
 cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
 ```
 
-These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
+The loopback transport tests start the repository SFU with disposable credentials and exercise UDP preference and blocked UDP with SFrame. These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
 
 ### Chromium loopback check
 

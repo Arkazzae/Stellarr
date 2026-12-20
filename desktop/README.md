@@ -105,7 +105,7 @@ The call grid shows up to six tiles per page. Select a person or shared screen t
 
 These focused-window defaults can be customized under **Głos i obraz → Skróty głosowe**. The first unmute for each call and microphone requires the visible microphone button. Ctrl+Shift+X and Ctrl+Shift+U remain fixed. The voice strip remains available above private conversations, settings and in-app file dialogs.
 
-**Video requires a separately installed FFmpeg executable** with libvpx and the appropriate capture drivers. Packages do not bundle or download it. For discovery paths and driver requirements see [video setup](packaging/README.md#optional-video-support). Linux portal sharing also uses PipeWire and GStreamer. Voice and text work without FFmpeg. Media requires a working UDP path to the server.
+**Video requires a separately installed FFmpeg executable** with libvpx and the appropriate capture drivers. Packages do not bundle or download it. For discovery paths and driver requirements see [video setup](packaging/README.md#optional-video-support). Linux portal sharing also uses PipeWire and GStreamer. Voice and text work without FFmpeg. Media prefers UDP and can fall back to direct IPv4 ICE-TCP during setup. See [connection fallback](docs/media.md#connection-fallback).
 
 ## Settings and moderation
 

@@ -1,3 +1,4 @@
+mod tcp;
 use super::*;
 use std::net::SocketAddr;
 use str0m::{
@@ -37,7 +38,12 @@ impl Peer {
             .enable_vp8(true)
             .enable_vp9(true)
             .build(now);
-        rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
+        if local.port() != 0 {
+            rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
+        }
+        if local.is_ipv4() {
+            rtc.add_local_candidate(tcp::candidate(local.ip())?);
+        }
         let mut changes = rtc.sdp_api();
         let mic = changes.add_media(
             MediaKind::Audio,
@@ -267,8 +273,27 @@ pub(super) async fn run(
         .local_addr()
         .map_err(|_| NETWORK)?
         .ip();
-    let socket = UdpSocket::bind((ip, 0)).await.map_err(|_| NETWORK)?;
-    let local = socket.local_addr().map_err(|_| NETWORK)?;
+    let socket = match UdpSocket::bind((ip, 0)).await {
+        Ok(s) => Some(s),
+        Err(_) if ip.is_ipv4() => None,
+        Err(_) => return Err(NETWORK),
+    };
+    let local = socket
+        .as_ref()
+        .map(UdpSocket::local_addr)
+        .transpose()
+        .map_err(|_| NETWORK)?
+        .unwrap_or(SocketAddr::new(ip, 0));
+    let mut udp_retry = Instant::now();
+    let mut tcp = tcp::Fallback::new(
+        ip,
+        link.ws
+            .get_ref()
+            .get_ref()
+            .peer_addr()
+            .map_err(|_| NETWORK)?
+            .ip(),
+    );
     let start = Instant::now();
     let (mut peer, offer) = Peer::new(local, start)?;
     if target.encrypted != crypto.is_some() {
@@ -305,7 +330,12 @@ pub(super) async fn run(
             match peer.rtc.poll_output().map_err(|_| LOST)? {
                 RtcOutput::Timeout(t) => break t,
                 RtcOutput::Transmit(t) => {
-                    if t.destination.is_ipv4() == ip.is_ipv4() {
+                    if t.proto == Protocol::Tcp {
+                        tcp.send(t, active)
+                    } else if t.proto == Protocol::Udp
+                        && t.destination.is_ipv4() == ip.is_ipv4()
+                        && let Some(socket) = &socket
+                    {
                         let _ = socket.send_to(&t.contents, t.destination).await;
                     }
                 }
@@ -446,8 +476,11 @@ pub(super) async fn run(
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
-            packet=socket.recv_from(&mut buf)=>{
-                let (n,source)=packet.map_err(|_|LOST)?;
+            packet=tcp.receive()=>tcp.input(&mut peer.rtc,packet)?,
+            packet=async{socket.as_ref().unwrap().recv_from(&mut buf).await}, if socket.is_some() && Instant::now()>=udp_retry=>{
+                // Windows may report an ICMP port rejection on the next UDP
+                // read. It must not tear down the independent TCP path.
+                let Ok((n,source))=packet else {udp_retry=Instant::now()+Duration::from_millis(100);continue};
                 if let Ok(contents)=buf[..n].try_into(){
                     let input=Input::Receive(Instant::now(),Receive{proto:Protocol::Udp,source,destination:local,contents});
                     if peer.rtc.accepts(&input){peer.rtc.handle_input(input).map_err(|_|LOST)?;}
@@ -466,8 +499,12 @@ pub(super) async fn run(
                     link.signal("subscriptions",peer.subscriptions()).await?;
                 }
                 if frame["name"]=="MediaSignal" && data["sessionId"]==link.session && data["channelId"]==link.channel && data["protocolVersion"]==1 {
-                    let payload=serde_json::from_str(data["payload"].as_str().ok_or(INVALID)?).map_err(|_|INVALID)?;
-                    for (kind,reply) in peer.signal(&link.directory,data["kind"].as_str().ok_or(INVALID)?,payload)?{
+                    let payload:Value=serde_json::from_str(data["payload"].as_str().ok_or(INVALID)?).map_err(|_|INVALID)?;
+                    let kind=data["kind"].as_str().ok_or(INVALID)?;
+                    let answer=payload["sdp"].as_str().filter(|_|kind=="answer").map(str::to_owned);
+                    let replies=peer.signal(&link.directory,kind,payload)?;
+                    if let Some(sdp)=answer{tcp.authorize(&sdp)}
+                    for (kind,reply) in replies{
                         link.signal(kind,reply).await?;
                     }
                 }

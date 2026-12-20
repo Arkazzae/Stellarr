@@ -1,0 +1,306 @@
+use super::*;
+use stellarr_media::{config::Config, server};
+use tokio::net::TcpListener;
+
+const SECRET: &str = "disposable-media-control";
+const ROOM: &str = "00000000-0000-4000-8000-000000000001";
+const IDS: [&str; 2] = [
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+];
+
+fn answer(addr: SocketAddr) -> String {
+    format!(
+        "a=candidate:1 1 udp 2113929471 {} {} typ host\r\na=candidate:2 1 tcp 1518280447 {} {} typ host tcptype passive\r\n",
+        addr.ip(),
+        addr.port(),
+        addr.ip(),
+        addr.port()
+    )
+}
+#[test]
+fn restrict_destinations() {
+    let hub = "127.0.0.1".parse().unwrap();
+    let mut list = String::new();
+    for a in [
+        "0.0.0.0:1234",
+        "169.254.169.254:8000",
+        "10.0.0.1:8000",
+        "127.0.0.1:22",
+        "224.2.3.4:49000",
+        "127.0.0.1:5000",
+        "127.0.0.1:5001",
+        "127.0.0.1:5002",
+    ] {
+        list += &answer(a.parse().unwrap())
+    }
+    assert_eq!(
+        endpoints(&list, hub),
+        [SocketAddr::new(hub, 5000), SocketAddr::new(hub, 5001)]
+    );
+    assert!(endpoints(&list, "192.0.2.2".parse().unwrap()).is_empty());
+    assert!(endpoints(&list.replace("passive", "active"), hub).is_empty());
+    assert!(endpoints(&list.replace("udp", "tcp"), hub).is_empty());
+}
+#[tokio::test]
+async fn split_frames_and_shutdown() {
+    let mut data = &[0, 0, 0, 2, 1, 2, 8, 1][..];
+    assert_eq!(read_frame(&mut data).await.unwrap(), vec![1, 2]);
+    assert!(read_frame(&mut data).await.is_err());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut tcp = Fallback::new(addr.ip(), addr.ip());
+    let send = || Transmit {
+        proto: Protocol::Tcp,
+        source: label(addr.ip()),
+        destination: addr,
+        contents: vec![1, 2].into(),
+    };
+    tcp.send(send(), false);
+    assert!(tcp.tasks.is_empty());
+    tcp.authorize(&answer(addr));
+    tcp.send(send(), false);
+    assert!(tcp.tasks.is_empty());
+    tcp.after = Some(Instant::now());
+    tcp.send(send(), true);
+    assert!(tcp.tasks.is_empty());
+    tcp.send(send(), false);
+    timeout(Duration::from_secs(2), async {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut frame = [0; 4];
+        client.read_exact(&mut frame).await.unwrap();
+        assert_eq!(frame, [0, 2, 1, 2]);
+        client.write_all(&[0]).await.unwrap();
+        tokio::task::yield_now().await;
+        client.write_all(&[2, 5, 6, 0, 1, 7, 0]).await.unwrap();
+        assert_eq!(tcp.receive().await, (addr, vec![5, 6]));
+        assert_eq!(tcp.receive().await, (addr, vec![7]));
+        drop(tcp);
+        assert_eq!(client.read(&mut frame).await.unwrap(), 0);
+    })
+    .await
+    .unwrap()
+}
+
+struct Side {
+    id: String,
+    peer: Peer,
+    directory: Directory,
+    udp: UdpSocket,
+    tcp: Fallback,
+    received: [bool; 2],
+}
+
+async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
+    let config = Config::from_lookup(|k| match k {
+        "STELLARR_MEDIA_BIND" | "STELLARR_MEDIA_CONTROL_BIND" => Some("127.0.0.1:0".into()),
+        "STELLARR_MEDIA_CONTROL_SECRET" => Some(SECRET.into()),
+        _ => None,
+    })
+    .unwrap();
+    let server = server::start(config).await.unwrap();
+    let base = format!("http://{}/v1", server.control_addr());
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let post = |path: &str, body: Value| {
+        client
+            .post(format!("{base}/sessions{path}"))
+            .bearer_auth(SECRET)
+            .json(&body)
+            .send()
+    };
+    let mut sides = vec![];
+    let begin = Instant::now();
+    for (i, user) in IDS.iter().enumerate() {
+        let other = IDS[1 - i];
+        let created: Value = post("", json!({"roomId":ROOM,"userId":user}))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = created["sessionId"].as_str().unwrap().to_owned();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        // With UDP blocked, one side cannot even bind. The other drops
+        // outbound UDP checks and must fall back while ICE is running.
+        let local = if !udp && i == 0 {
+            SocketAddr::new(addr.ip(), 0)
+        } else {
+            addr
+        };
+        let (mut peer, offer) = Peer::new(local, Instant::now()).unwrap();
+        assert!(offer["sdp"].as_str().unwrap().contains("tcptype active"));
+        peer.crypto = Some(sframe::fixture(user, other));
+        let mut directory = Directory::new(other.to_owned(), true);
+        directory.local_id = Some(user.to_string());
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":ROOM,"sequence":1,"participants":IDS.map(|id|json!({"displayName":"Test","userId":id,"muted":false}))}})).unwrap();
+        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":other,"protocolVersion":1,"kind":"state","payload":json!({"cameraStreamId":"camera","encrypted":true}).to_string()}})).unwrap();
+        assert!(directory.ready());
+        post(&format!("/{id}/offer"), offer)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        sides.push(Side {
+            id,
+            peer,
+            directory,
+            udp: socket,
+            tcp: Fallback::new(addr.ip(), addr.ip()),
+            received: [false; 2],
+        })
+    }
+    let mut seq = 0;
+    let mut last_send = 0;
+    let mut last_poll = None;
+    let mut buf = [0; 4096];
+    while begin.elapsed() < Duration::from_secs(10) {
+        let ms = begin.elapsed().as_millis() as u64;
+        if last_poll.is_none_or(|t| ms > t + 30) {
+            last_poll = Some(ms);
+            let result: Value = client
+                .get(format!(
+                    "{base}/events?epoch={}&after={seq}",
+                    server.epoch()
+                ))
+                .bearer_auth(SECRET)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            for e in result["events"].as_array().unwrap() {
+                seq = e["seq"].as_u64().unwrap();
+                let side = sides.iter_mut().find(|s| s.id == e["sessionId"]).unwrap();
+                let payload = &e["payload"];
+                let kind = e["kind"].as_str().unwrap();
+                let replies = side
+                    .peer
+                    .signal(&side.directory, kind, payload.clone())
+                    .unwrap();
+                if kind == "answer" {
+                    side.tcp.authorize(payload["sdp"].as_str().unwrap());
+                    assert_eq!(side.tcp.paths, [server.media_addr()]);
+                }
+                for (method, mut body) in replies {
+                    if method == "subscriptions" {
+                        side.peer.wanted.clone_from(&side.peer.sources);
+                        body = side.peer.subscriptions();
+                    }
+                    post(&format!("/{}/{method}", side.id), body)
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap();
+                }
+            }
+        }
+        for (i, s) in sides.iter_mut().enumerate() {
+            let other = IDS[1 - i];
+            let peer = &mut s.peer;
+            if peer.rtc.is_connected() && ms >= last_send + 20 {
+                let silence = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
+                    [0.; audio::N],
+                )));
+                let opus = peer.mixer.encode(&silence).unwrap();
+                peer.send(ms, Instant::now(), opus, false).unwrap();
+                if let Some(frame) = &frame {
+                    peer.video(Source::Camera, ms, Instant::now(), frame.clone())
+                        .unwrap();
+                }
+            }
+            if udp {
+                while let Ok((n, source)) = s.udp.try_recv_from(&mut buf) {
+                    let r = Receive::new(
+                        Protocol::Udp,
+                        source,
+                        s.udp.local_addr().unwrap(),
+                        &buf[..n],
+                    )
+                    .unwrap();
+                    peer.rtc
+                        .handle_input(Input::Receive(Instant::now(), r))
+                        .unwrap();
+                }
+            }
+            while let Ok(packet) = s.tcp.rx.try_recv() {
+                s.tcp.input(&mut peer.rtc, packet).unwrap()
+            }
+            loop {
+                match peer.rtc.poll_output().unwrap() {
+                    RtcOutput::Timeout(t) if t <= Instant::now() => peer
+                        .rtc
+                        .handle_input(Input::Timeout(Instant::now()))
+                        .unwrap(),
+                    RtcOutput::Timeout(_) => break,
+                    RtcOutput::Transmit(t) => {
+                        assert!(t.destination.ip().is_loopback());
+                        if t.proto == Protocol::Tcp {
+                            s.tcp.send(t, peer.rtc.is_connected())
+                        } else if udp {
+                            s.udp.send_to(&t.contents, t.destination).await.unwrap();
+                        }
+                    }
+                    RtcOutput::Event(RtcEvent::MediaData(data)) => {
+                        let codec = data.params.spec().codec;
+                        let session = peer.crypto.as_mut().unwrap();
+                        let plain = session.open(&data.mid, other, codec, &data.data).unwrap();
+                        assert!(session.open(&data.mid, other, codec, &data.data).is_none());
+                        if codec == Codec::Opus {
+                            assert!(!peer.mixer.decode(&data.mid, &plain, 100, false));
+                            let playback = Default::default();
+                            peer.mixer.play(&playback);
+                            assert_eq!(playback.lock().unwrap().len(), audio::N);
+                            s.received[0] = true;
+                        } else {
+                            assert_eq!(plain, *frame.as_ref().unwrap());
+                            s.received[1] = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if ms >= last_send + 20 {
+            last_send = ms
+        }
+        if sides
+            .iter()
+            .all(|s| s.received[0] && (frame.is_none() || s.received[1]))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    for s in &sides {
+        assert_eq!(s.tcp.sockets.len(), usize::from(!udp));
+        assert_eq!(s.received, [true, frame.is_some()]);
+    }
+    println!(
+        "UDP allowed={udp}, SFrame video={}, bidirectional media after {:?}",
+        frame.is_some(),
+        begin.elapsed()
+    );
+    drop(sides);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn udp_preferred_and_tcp_fallback() {
+    exchange(true, None).await;
+    exchange(false, None).await;
+}
+#[tokio::test]
+#[ignore = "optional system FFmpeg; generated frames only"]
+async fn synthetic_video_tcp_sframe() {
+    exchange(false, Some(video::keyframe())).await;
+}
