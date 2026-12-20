@@ -1,5 +1,7 @@
 use std::env;
-use stellarr_client::{Client, Command, Credentials, Event as Update, new_message_id};
+use stellarr_client::{
+    Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id,
+};
 use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction};
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
@@ -8,6 +10,8 @@ const BUSY: &str = "Kolejka jest pełna. Spróbuj ponownie.";
 struct Attempt {
     id: String,
     content: String,
+    mode: Compose,
+    pending: bool,
 }
 
 pub struct Session {
@@ -20,6 +24,16 @@ pub struct Session {
     w: u32,
     h: u32,
     signing_out: bool,
+    switching: bool,
+    live: bool,
+    me: String,
+    members: Vec<Member>,
+    servers: Vec<String>,
+    unread: Vec<u32>,
+    // Last rendered message id vs last submitted receipt, per channel.
+    latest: Vec<Option<String>>,
+    read: Vec<Option<String>>,
+    clipboard: Option<arboard::Clipboard>,
 }
 
 impl Session {
@@ -41,6 +55,15 @@ impl Session {
             ids: Vec::new(),
             attempts: Vec::new(),
             signing_out: false,
+            switching: false,
+            live: false,
+            me: String::new(),
+            members: vec![],
+            servers: vec![],
+            unread: vec![],
+            latest: vec![],
+            read: vec![],
+            clipboard: None,
         }
     }
     fn form(w: u32, h: u32) -> Login {
@@ -81,7 +104,7 @@ impl Session {
     }
 
     pub fn event(&mut self, event: Event, now: u64) -> bool {
-        if self.signing_out {
+        if self.signing_out || self.switching {
             return false;
         }
         if let Some(login) = &mut self.login {
@@ -110,6 +133,16 @@ impl Session {
                         Err(error) => login.error(error),
                     }
                 }
+                Some(LoginAction::Open { origin, path }) => {
+                    match stellarr_client::account_url(&origin, path) {
+                        Ok(url) => {
+                            if open::that_detached(url).is_err() {
+                                login.error("Nie udało się otworzyć przeglądarki.")
+                            }
+                        }
+                        Err(error) => login.error(error),
+                    }
+                }
                 Some(LoginAction::Demo) => {
                     self.login = None;
                     self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
@@ -118,7 +151,10 @@ impl Session {
             }
             return true;
         }
-        if self.client.is_none() && matches!(event, Event::Key(stellarr_demo::Key::Escape)) {
+        if self.client.is_none()
+            && !self.chat.as_ref().is_some_and(ChatScene::dismissible)
+            && matches!(event, Event::Key(stellarr_demo::Key::Escape))
+        {
             self.chat = None;
             self.login = Some(Self::form(self.w, self.h));
             return true;
@@ -130,28 +166,52 @@ impl Session {
         let Some(action) = chat.take_action() else {
             return redraw;
         };
+        if let Action::Copy(text) = action {
+            // Keep ownership of the selection alive on X11.
+            if self.clipboard.is_none() {
+                self.clipboard = arboard::Clipboard::new().ok()
+            }
+            if !self
+                .clipboard
+                .as_mut()
+                .is_some_and(|c| c.set_text(text).is_ok())
+            {
+                chat.notice("Nie udało się skopiować tekstu.");
+            }
+            return true;
+        }
         let Some(client) = &self.client else {
             return redraw;
         };
         match action {
-            Action::Send(i, content) => {
-                let id = match &self.attempts[i] {
-                    Some(a) if a.content == content => a.id.clone(),
-                    _ => new_message_id(),
-                };
-                self.attempts[i] = Some(Attempt {
-                    id: id.clone(),
-                    content: content.clone(),
-                });
-                if !client.command(Command::Send {
-                    channel_id: self.ids[i].clone(),
-                    content,
-                    client_message_id: id,
-                }) {
-                    chat.finish_send(i, Some(BUSY));
+            Action::Copy(_) => unreachable!(),
+            Action::Server(i) => {
+                if self.attempts.iter().flatten().any(|a| a.pending) {
+                    chat.notice("Poczekaj na zakończenie wysyłania.");
+                } else if chat.has_drafts() {
+                    chat.notice("Przed zmianą serwera wyślij lub usuń szkice wiadomości.");
+                } else if client.command(Command::Server(self.servers[i].clone())) {
+                    self.switching = true;
+                    chat.status("Łączenie…");
+                } else {
+                    chat.notice(BUSY)
                 }
             }
+            Action::Delete(i, id) => {
+                if !client.command(Command::Delete(self.ids[i].clone(), id)) {
+                    chat.notice(BUSY)
+                }
+            }
+            Action::Like(i, id, value) => {
+                if !client.command(Command::Like(self.ids[i].clone(), id, value)) {
+                    chat.notice(BUSY)
+                }
+            }
+            Action::Send(i, content) => self.compose(i, content, Compose::Post),
+            Action::Edit(i, target, content) => self.compose(i, content, Compose::Edit(target)),
+            Action::Reply(i, target, content) => self.compose(i, content, Compose::Reply(target)),
             Action::Select(i) => {
+                self.live = false;
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     // Never let the displayed room and the worker's subscription diverge.
                     self.end("Nie można zmienić kanału. Zaloguj się ponownie.");
@@ -179,7 +239,68 @@ impl Session {
         true
     }
 
+    fn compose(&mut self, i: usize, content: String, mode: Compose) {
+        let id = match &self.attempts[i] {
+            Some(a) if a.content == content && a.mode == mode => a.id.clone(),
+            _ => new_message_id(),
+        };
+        self.attempts[i] = Some(Attempt {
+            id: id.clone(),
+            content: content.clone(),
+            mode: mode.clone(),
+            pending: true,
+        });
+        if !self.client.as_ref().unwrap().command(Command::Compose {
+            channel_id: self.ids[i].clone(),
+            content,
+            client_message_id: id,
+            mode,
+        }) {
+            self.attempts[i].as_mut().unwrap().pending = false;
+            self.chat.as_mut().unwrap().finish_send(i, Some(BUSY));
+        }
+    }
+
+    pub fn mark_visible(&mut self) {
+        if self.switching || !self.live {
+            return;
+        }
+        if let (Some(client), Some(i)) = (
+            &self.client,
+            self.chat.as_ref().and_then(ChatScene::read_channel),
+        ) && self.latest[i].is_some()
+            && self.latest[i] != self.read[i]
+            && client.command(Command::Read(self.ids[i].clone()))
+        {
+            self.read[i].clone_from(&self.latest[i]);
+        }
+    }
+
+    fn roster(&mut self) {
+        if let Some(chat) = &mut self.chat {
+            chat.members(
+                self.members
+                    .iter()
+                    .map(|m| {
+                        (
+                            m.id.clone(),
+                            m.display_name.clone(),
+                            m.presence != "offline" && m.presence != "invisible",
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    }
+
     fn end(&mut self, reason: &str) {
+        self.switching = false;
+        self.me.clear();
+        self.members.clear();
+        self.servers.clear();
+        self.unread.clear();
+        self.latest.clear();
+        self.read.clear();
         self.signing_out = false;
         self.chat = None;
         self.client = None;
@@ -200,7 +321,18 @@ impl Session {
                 server,
                 me,
                 channels,
+                members,
+                details,
+                servers,
+                me_id,
             } => {
+                self.switching = false;
+                self.live = false;
+                self.me = me_id;
+                self.members = members;
+                self.unread = vec![0; channels.len()];
+                self.latest = vec![None; channels.len()];
+                self.read = vec![None; channels.len()];
                 if channels.is_empty() {
                     self.end("Brak dostępnych kanałów.");
                     return;
@@ -209,7 +341,56 @@ impl Session {
                 self.ids = ids;
                 self.attempts = (0..self.ids.len()).map(|_| None).collect();
                 self.login = None;
-                self.chat = Some(ChatScene::connected(self.w, self.h, server.name, me, names));
+                let mut chat = ChatScene::connected(self.w, self.h, server.name, me, names);
+                let current = servers
+                    .iter()
+                    .position(|v| v.id == server.id)
+                    .unwrap_or_default();
+                let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
+                self.servers = ids;
+                chat.me_id(self.me.clone());
+                chat.servers(names, current);
+                chat.channels(details);
+                chat.unread(self.unread.clone());
+                self.chat = Some(chat);
+                self.roster();
+            }
+            Update::SwitchFailed => {
+                self.switching = false;
+                if let Some(chat) = &mut self.chat {
+                    chat.status("Połączono");
+                    chat.notice("Nie można otworzyć serwera lub brak kanałów tekstowych.");
+                }
+            }
+            Update::Removed(id) => {
+                self.members.retain(|m| m.id != id);
+                self.roster();
+            }
+            Update::Profile(member) => {
+                if let Some(m) = self.members.iter_mut().find(|m| m.id == member.id) {
+                    *m = member;
+                    self.roster();
+                }
+            }
+            Update::Presence(id, status) => {
+                if let Some(m) = self.members.iter_mut().find(|m| m.id == id)
+                    && m.presence != status
+                {
+                    m.presence = status;
+                    self.roster();
+                }
+            }
+            Update::Activity(ref id) | Update::Read(ref id) => {
+                if let Some(i) = self.ids.iter().position(|c| c == id)
+                    && let Some(chat) = &mut self.chat
+                {
+                    self.unread[i] = if matches!(update, Update::Read(_)) {
+                        0
+                    } else {
+                        self.unread[i].saturating_add(1)
+                    };
+                    chat.unread(self.unread.clone());
+                }
             }
             Update::Snapshot {
                 channel_id,
@@ -219,14 +400,23 @@ impl Session {
                 if let Some(chat) = &mut self.chat
                     && let Some(i) = self.ids.iter().position(|id| id == &channel_id)
                 {
+                    self.latest[i] = messages.last().map(|m| m.id.clone());
                     chat.snapshot(
                         i,
-                        messages.iter().map(|m| stellarr_demo::Message {
-                            id: &m.id,
-                            name: &m.author.display_name,
-                            created_at: &m.created_at,
-                            content: &m.content,
-                            edited: m.edited_at.is_some(),
+                        messages.iter().map(|m| {
+                            let like = m.reactions.iter().find(|r| r.emoji == HEART);
+                            stellarr_demo::Message {
+                                author_id: &m.author.id,
+                                own: m.author.id == self.me,
+                                likes: like.map_or(0, |r| r.count),
+                                liked: like.is_some_and(|r| r.mine),
+                                reply: m.reply_to.as_ref().map(|q| q.preview.as_str()),
+                                id: &m.id,
+                                name: &m.author.display_name,
+                                created_at: &m.created_at,
+                                content: &m.content,
+                                edited: m.edited_at.is_some(),
+                            }
                         }),
                         has_older,
                     )
@@ -238,6 +428,7 @@ impl Session {
                 }
             }
             Update::Status(status) => {
+                self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
                     chat.status(match status {
                         "Connecting" => "Łączenie…",
@@ -261,6 +452,8 @@ impl Session {
         {
             if error.is_none() {
                 self.attempts[i] = None;
+            } else if let Some(attempt) = &mut self.attempts[i] {
+                attempt.pending = false;
             }
             chat.finish_send(i, error);
         }

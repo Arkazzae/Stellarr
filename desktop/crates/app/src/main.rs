@@ -95,6 +95,7 @@ impl State {
     fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent, mode: Mode) -> Result<()> {
         let now = self.start.elapsed().as_millis() as u64;
         match event {
+            WindowEvent::Focused(true) => self.window.request_redraw(),
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resize()?,
             WindowEvent::RedrawRequested if self.drawable => self.render(events, mode, now)?,
@@ -191,6 +192,9 @@ impl State {
         }
         match mode {
             Mode::Interactive => {
+                if self.window.has_focus() {
+                    self.scene.mark_visible();
+                }
                 let caret = self.scene.ime_position();
                 if self.ime_allowed != caret.is_some() {
                     self.ime_allowed = caret.is_some();

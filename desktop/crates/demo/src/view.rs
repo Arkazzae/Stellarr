@@ -1,12 +1,70 @@
 use super::*;
+use Control::*;
+use stellarr_ui::icons::{self, draw as icon};
+const OVER: Color = rgb(39, 39, 42);
+const SOFT: Color = rgb(46, 43, 69);
+const RED: Color = rgb(255, 131, 136);
+// identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
+// for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
+fn identity(id: &str) -> (Color, Color) {
+    const COLORS: [(Color, Color); 12] = [
+        (rgb(100, 107, 220), rgb(164, 177, 255)),
+        (rgb(149, 89, 199), rgb(210, 161, 255)),
+        (rgb(182, 74, 158), rgb(243, 150, 219)),
+        (rgb(200, 67, 105), rgb(255, 146, 171)),
+        (rgb(202, 75, 35), rgb(255, 152, 120)),
+        (rgb(186, 95, 0), rgb(246, 167, 76)),
+        (rgb(151, 119, 0), rgb(212, 186, 64)),
+        (rgb(95, 139, 0), rgb(162, 203, 99)),
+        (rgb(0, 150, 79), rgb(97, 213, 150)),
+        (rgb(0, 152, 139), rgb(0, 215, 202)),
+        (rgb(0, 143, 187), rgb(11, 208, 245)),
+        (rgb(0, 126, 216), rgb(105, 194, 255)),
+    ];
+    let hash = id.encode_utf16().fold(0x811c9dc5u32, |h, c| {
+        (h ^ u32::from(c)).wrapping_mul(0x01000193)
+    });
+    COLORS[hash as usize % 12]
+}
+fn avatar(s: &mut Surface, x: i32, y: i32, size: u32, name: &str, status: Option<bool>) {
+    let id = icons::avatar_index(name);
+    s.rounded(
+        Rect::new(x, y, size, size),
+        size / 2,
+        if status == Some(false) {
+            rgb(75, 76, 85)
+        } else {
+            identity(name).0
+        },
+    );
+    icons::avatar(s, id, x, y, size);
+    if let Some(online) = status {
+        let x = x + size as i32 - 12;
+        let y = y + size as i32 - 12;
+        s.rounded(Rect::new(x, y, 14, 14), 7, PANEL);
+        s.rounded(
+            Rect::new(x + 2, y + 2, 10, 10),
+            5,
+            if online { MINT } else { DIM },
+        );
+    }
+}
+fn label(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, size: u32, color: Color) {
+    s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, size + 8), |s| {
+        draw(s, x, y, value, size, color)
+    });
+}
 impl ChatScene {
     pub fn draw_messages(&self, s: &mut Surface) {
-        self.paint_region(s, self.geometry.viewport);
+        self.paint_region(s, self.geometry.viewport)
     }
-
     pub fn scroll_and_draw(&mut self, s: &mut Surface, delta: i64) {
         let before = self.room().timeline.offset();
         self.scroll_by(delta);
+        if self.pointer.is_some() || self.live.is_some() || self.overlay() || self.shell.drawer {
+            self.draw(s);
+            return;
+        }
         let movement = before as i64 - self.room().timeline.offset() as i64;
         let limit = self.geometry.viewport.height as i64;
         if let Some(strip) =
@@ -15,365 +73,495 @@ impl ChatScene {
             self.paint_region(s, strip);
         }
     }
-
     fn paint_region(&self, s: &mut Surface, region: Rect) {
+        let g = &self.geometry;
+        let v = g.viewport;
+        let room = self.room();
+        let left = v.x + g.padding();
+        let x = left + 52;
+        let hovered = self.hover_row();
         s.with_clip(region, |s| {
-            s.fill(self.geometry.viewport, ROOM);
-            let visible = self.room().timeline.visible();
-            let mut y = self.geometry.viewport.y + self.room().timeline.row_y(visible.start) as i32;
-            for row in visible {
-                if y >= region.y + region.height as i32 {
-                    break;
-                }
-                let row_height = self.room().timeline.height(row) as i32;
-                if y + row_height <= region.y {
-                    y += row_height;
+            s.fill(v, ROOM);
+            for i in room.timeline.visible() {
+                let y = self.row_y(i);
+                let h = room.timeline.height(i);
+                if y >= region.y + region.height as i32 || y + h as i32 <= region.y {
                     continue;
                 }
-                let msg = &self.room().messages[row];
-                let (mut name, initials, accent) = PEOPLE[msg.author];
-                let initials = if let Some(meta) = &msg.remote {
-                    name = &meta.name;
-                    &meta.initials
-                } else {
-                    initials
-                };
-                avatar(
-                    s,
-                    self.geometry.viewport.x + self.geometry.padding(),
-                    y + 14,
-                    initials,
-                    accent,
-                    40,
-                );
-                let x = self.geometry.viewport.x + self.geometry.padding() + 54;
-                let span = self
-                    .geometry
-                    .column()
-                    .saturating_sub(width(&msg.time, 12) + 14);
-                s.with_clip(Rect::new(x, y + 11, span, 22), |s| {
-                    draw(s, x, y + 11, name, 16, accent)
-                });
-                draw(
-                    s,
-                    x + width(name, 16).min(span) as i32 + 12,
-                    y + 14,
-                    &msg.time,
-                    12,
-                    DIM,
-                );
-                if msg.remote.as_ref().is_some_and(|m| m.edited) {
-                    draw(
+                let msg = &room.messages[i];
+                let active = hovered == Some(i);
+                if self.shell.found == Some(i) {
+                    s.fill(Rect::new(v.x, y, v.width, h), SOFT)
+                } else if active {
+                    s.rounded(
+                        Rect::new(
+                            x - 8,
+                            y,
+                            v.width.saturating_sub(52 + 2 * g.padding() as u32 - 16),
+                            h,
+                        ),
+                        6,
+                        rgb(41, 42, 47),
+                    )
+                }
+                let mut top = y + 9;
+                if let Some(reply) = &msg.reply {
+                    icon(s, "reply", left + 20, top, 16, DIM);
+                    label(s, x, top, g.end() - 20, reply, 13, DIM);
+                    top += 22;
+                }
+                if !msg.grouped {
+                    let user_id = msg
+                        .remote
+                        .as_ref()
+                        .map_or_else(|| msg.name(), |m| m.author_id.as_str());
+                    avatar(s, left, top + 2, 40, user_id, None);
+                    let span = g.column().saturating_sub(width(&msg.time, 12) + 8);
+                    let end = x + width(msg.name(), 16).min(span) as i32;
+                    label(s, x, top, end, msg.name(), 16, identity(user_id).1);
+                    draw(s, end + 8, top + 4, &msg.time, 12, DIM);
+                } else if active {
+                    label(
                         s,
-                        x + width(name, 16).min(span) as i32 + width(&msg.time, 12) as i32 + 18,
-                        y + 14,
-                        "(edytowano)",
+                        left,
+                        y + 4,
+                        x - 2,
+                        msg.time.rsplit(' ').next().unwrap_or(""),
                         12,
                         DIM,
-                    );
+                    )
                 }
-                let mut baseline = y + 35;
-                for line in wrap(&msg.body, 15, self.geometry.column()) {
-                    draw(s, x, baseline, line, 15, BODY);
-                    baseline += 20;
+                let mut baseline = y + msg.head() as i32 + 2;
+                for line in wrap(&msg.body, 15, g.column()) {
+                    draw(s, x, baseline, line, 15, INK);
+                    baseline += 24;
                 }
-                if let Some(count) = msg.likes {
-                    draw(s, x, baseline + 6, "Polubienia", 14, LILAC);
-                    draw(s, x + 74, baseline + 6, count, 14, INK);
+                if msg.edited {
+                    draw(s, x, baseline, "(edytowano)", 12, DIM)
                 }
-                y += row_height;
+                if msg.likes > 0 {
+                    let r = self.reaction(i);
+                    s.rounded(r, 8, if msg.liked { SOFT } else { PANEL });
+                    s.border(r, 8, 1, if msg.liked { BRAND } else { LINE });
+                    icon(s, "heart", x + 7, r.y + 4, 16, RED);
+                    draw(s, x + 29, r.y + 3, &msg.likes.to_string(), 13, INK);
+                }
+                if active {
+                    for (c, r) in self.tools(i) {
+                        s.fill(r, PANEL);
+                        self.button(
+                            s,
+                            c,
+                            r,
+                            match c {
+                                Like(_) => "heart",
+                                Reply(_) => "reply",
+                                Copy(_) => "copy",
+                                Edit(_) => "edit",
+                                _ => "trash",
+                            },
+                        );
+                    }
+                }
             }
         });
     }
-}
-fn avatar(s: &mut Surface, x: i32, y: i32, initials: &str, accent: Color, size: u32) {
-    let radius = size / 2;
-    let rect = Rect::new(x, y, size, size);
-    s.rounded(rect, radius, accent);
-    let font = if size >= 36 { 14 } else { 12 };
-    draw(
-        s,
-        x + ((size.saturating_sub(width(initials, font))) / 2) as i32,
-        y + ((size - font - 4) / 2) as i32,
-        initials,
-        font,
-        PANEL,
-    );
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
-}
-
-impl ChatScene {
-    pub fn draw(&self, s: &mut Surface) {
-        let g = &self.geometry;
-        let x = g.viewport.x;
-        let w = s.width() as i32;
-        let h = s.height() as i32;
-        let wide = x > 0;
-        s.clear(ROOM);
-        if wide {
-            s.fill(Rect::new(0, 0, x as u32, h as u32), PANEL);
-            s.fill(Rect::new(x - 1, 0, 1, h as u32), LINE);
-            s.rounded(Rect::new(22, 20, 36, 36), 11, BRAND);
-            for dy in -12i32..=12 {
-                let half = 1 + (12 - dy.abs()).pow(3) / 160;
-                s.fill(Rect::new(40 - half, 38 + dy, 2 * half as u32, 1), INK);
-            }
-            draw(s, 70, 25, "Stellarr", 20, INK);
-            draw(s, 24, 98, "KANAŁY", 12, DIM);
-            if let Some(l) = &self.live {
-                s.with_clip(Rect::new(24, 62, 220, 26), |s| {
-                    draw(s, 24, 66, &l.server, 16, INK)
-                });
-                if l.names.len() > 4 {
-                    let page = format!(
-                        "{}–{} z {}",
-                        l.start + 1,
-                        (l.start + 4).min(l.names.len()),
-                        l.names.len()
-                    );
-                    draw(s, 136, 317, &page, 12, DIM);
-                }
-                s.fill(Rect::new(16, h - 64, 232, 1), LINE);
-                s.with_clip(Rect::new(24, h - 52, 220, 36), |s| {
-                    draw(s, 24, h - 44, &l.me, 16, INK)
-                });
-            } else {
-                if h >= 640 {
-                    draw(s, 24, 336, "UCZESTNICY", 12, DIM);
-                    for (id, (name, _, _)) in PEOPLE[..4].iter().enumerate() {
-                        let y = 372 + id as i32 * 46;
-                        avatar(s, 24, y, PEOPLE[id].1, PEOPLE[id].2, 30);
-                        draw(s, 68, y + 5, name, 15, BODY);
-                    }
-                }
-                s.fill(Rect::new(16, h - 92, 232, 1), LINE);
-                avatar(s, 24, h - 68, PEOPLE[4].1, PEOPLE[4].2, 38);
-                draw(s, 76, h - 69, PEOPLE[4].0, 16, INK);
-                draw(s, 76, h - 47, "Twój profil testowy", 12, DIM);
-            }
-        }
-        let left = x + g.padding();
-        let top = if wide { 24 } else { 14 };
-        let controls = self.controls();
-        if let Some(l) = &self.live {
-            let available = (w - left - 190).max(0) as u32;
-            s.with_clip(Rect::new(left, 10, available, 34), |s| {
-                draw(s, left, 14, "#", 20, LILAC);
-                draw(s, left + 24, 14, &l.names[self.active], 20, INK);
-            });
-            for (i, label) in ["<", ">", "Starsze", "Wyloguj"].iter().enumerate() {
-                let (id, r) = controls.0[6 + i];
-                if r.width == 0 {
-                    continue;
-                }
-                s.rounded(
-                    r,
-                    8,
-                    if self.focus.hovered == Some(id) {
-                        BRAND
-                    } else {
-                        FIELD
-                    },
-                );
-                if self.focus.focused == Some(id) {
-                    s.border(r, 8, 1, LILAC);
-                }
-                draw(
-                    s,
-                    r.x + (r.width - width(label, 14)) as i32 / 2,
-                    r.y + 6,
-                    label,
-                    14,
-                    INK,
-                );
-            }
-            if !wide {
-                s.with_clip(
-                    Rect::new(130, 98, g.viewport.width.saturating_sub(140), 22),
-                    |s| draw(s, 130, 101, &format!("{} · {}", l.server, l.me), 14, BODY),
-                );
-            }
-            let y = g.viewport.y - 24;
-            let status = if l.pending[self.active].is_some() {
-                "Wysyłanie…"
-            } else {
-                &l.status
-            };
-
-            let start = left + width(status, 12) as i32 + 12;
-            let alert = rgb(255, 176, 154);
-            if start + width(&l.notice, 12) as i32 > w - 8 {
-                for (i, line) in wrap(&l.notice, 12, g.viewport.width.saturating_sub(28))
-                    .take(2)
-                    .enumerate()
-                {
-                    draw(s, left, y - 14 + 16 * i as i32, line, 12, alert);
-                }
-            } else {
-                draw(s, left, y, status, 12, MINT);
-                draw(s, start, y, &l.notice, 12, alert);
-            }
-        } else {
-            draw(s, left, top, "#", 20, LILAC);
-            draw(s, left + 24, top, CHANNELS[self.active], 20, INK);
-            if g.viewport.width >= 690 {
-                s.fill(Rect::new(x + 219, top + 2, 1, 22), LINE);
-                draw(
-                    s,
-                    x + 239,
-                    top + 4,
-                    [
-                        "Sprawy klubowe i spotkania",
-                        "Trasy, zbiórki i zdjęcia z wypraw",
-                        "Kadry, technika i inspiracje",
-                        "Wymiana i sprzedaż",
-                    ][self.active],
-                    14,
-                    DIM,
-                );
-            }
-            draw(s, w - 112, top + 5, "Demo · Esc: wróć", 12, MINT);
-        }
-        s.fill(Rect::new(x, g.viewport.y - 1, g.viewport.width, 1), LINE);
-        for (slot, &(_, r)) in controls.0[..4].iter().enumerate() {
-            if r.width == 0 {
-                continue;
-            }
-            let i = slot + self.live.as_ref().map_or(0, |l| l.start);
-            let channel = self
-                .live
-                .as_ref()
-                .map_or_else(|| CHANNELS[i], |l| l.names[i].as_str());
-            let id = Some(Control::Channel(i));
-            let active = i == self.active;
-            let bg = if active {
-                rgb(51, 47, 83)
-            } else if wide {
-                PANEL
-            } else {
-                ROOM
-            };
-            let hover = if active { rgb(68, 62, 107) } else { FIELD };
-            let pressed = self.focus.pressed == id && self.focus.hovered == id;
+    fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
+        if self.focus.hovered == Some(c) {
             s.rounded(
                 r,
-                10,
-                if pressed {
-                    BRAND
-                } else {
-                    mix(bg, hover, self.fades[slot].value())
-                },
-            );
-            if self.focus.focused == id {
-                s.border(r, 10, 1, LILAC)
-            }
-            let fg = if active || pressed { INK } else { BODY };
-            if wide {
-                draw(
-                    s,
-                    r.x + 14,
-                    r.y + 10,
-                    "#",
-                    16,
-                    if active { LILAC } else { DIM },
-                );
-                s.with_clip(r, |s| draw(s, r.x + 40, r.y + 10, channel, 16, fg));
+                6,
+                Color::rgba(255, 255, 255, (25. * self.fade.value()) as u8),
+            )
+        }
+        if self.focus.focused == Some(c) {
+            s.border(r, 6, 1, LILAC)
+        }
+        let color = match c {
+            Delete(_) => RED,
+            Like(i) if self.room().messages[i].liked => RED,
+            _ => BODY,
+        };
+        icon(
+            s,
+            name,
+            r.x + (r.width as i32 - 18) / 2,
+            r.y + (r.height as i32 - 18) / 2,
+            18,
+            color,
+        )
+    }
+    fn paint_rail(&self, s: &mut Surface, list: &[(Control, Rect)]) {
+        let g = &self.geometry;
+        let rail = g.rail;
+        let x = rail.x;
+        let end = x + rail.width as i32;
+        let h = g.h as i32;
+        s.fill(Rect::new(0, 0, x as u32, g.h), rgb(9, 9, 11));
+        s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
+        s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
+        s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
+        icon(s, "brand", (x - 32) / 2, 19, 32, INK);
+        s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
+        let (server, me, status) = self
+            .live
+            .as_ref()
+            .map_or(("Klub Nocny", PEOPLE[4].0, "Demo · Esc: wróć"), |l| {
+                (l.server.as_str(), l.me.as_str(), l.status.as_str())
+            });
+        label(s, x + 14, 13, end - 12, server, 20, INK);
+        s.fill(Rect::new(x, 51, rail.width, 1), LINE);
+        s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
+        avatar(
+            s,
+            x + 14,
+            h - 57,
+            36,
+            if self.shell.me_id.is_empty() {
+                me
             } else {
-                let label = if self.live.is_some() {
-                    channel
-                } else {
-                    ["Ogólny", "Wypady", "Zdjęcia", "Giełda"][i]
-                };
-                s.with_clip(r, |s| {
+                &self.shell.me_id
+            },
+            Some(self.live.is_none() || status.contains("Połączono")),
+        );
+        label(s, x + 62, h - 58, end - 51, me, 16, INK);
+        label(s, x + 62, h - 37, end - 48, status, 12, DIM);
+        for &(c, r) in list {
+            match c {
+                Server(i) => s.with_clip(g.servers, |s| {
+                    let on = i == self.shell.server;
+                    if on {
+                        s.rounded(Rect::new(0, r.y + 8, 4, 30), 2, BRAND)
+                    }
+                    s.rounded(
+                        Rect::new(r.x, r.y + 3, 46, 46),
+                        16,
+                        if on { BRAND } else { LINE },
+                    );
+                    s.rounded(
+                        r,
+                        16,
+                        if on {
+                            SOFT
+                        } else if self.focus.hovered == Some(c) {
+                            OVER
+                        } else {
+                            PANEL
+                        },
+                    );
+                    let initials = self.shell.servers[i]
+                        .split_whitespace()
+                        .filter_map(|s| s.chars().next())
+                        .take(2)
+                        .collect::<String>()
+                        .to_uppercase();
                     draw(
                         s,
-                        r.x + (r.width as i32 - width(label, 14) as i32).max(6) / 2,
-                        r.y + 9,
-                        label,
-                        14,
-                        fg,
+                        r.x + (46 - width(&initials, 16) as i32) / 2,
+                        r.y + 12,
+                        &initials,
+                        16,
+                        INK,
                     );
-                });
+                }),
+                Group(i) => s.with_clip(rail, |s| {
+                    icon(
+                        s,
+                        if self.shell.collapsed.contains(&i) {
+                            "caretR"
+                        } else {
+                            "caret"
+                        },
+                        r.x + 6,
+                        r.y + 4,
+                        14,
+                        DIM,
+                    );
+                    label(
+                        s,
+                        r.x + 25,
+                        r.y + 2,
+                        end - 12,
+                        &self.group(i).to_uppercase(),
+                        12,
+                        DIM,
+                    );
+                }),
+                Channel(i) => s.with_clip(rail, |s| {
+                    let on = i == self.active;
+                    if on || self.focus.hovered == Some(c) {
+                        s.rounded(r, 6, if on { ROOM } else { OVER })
+                    }
+                    let unread = self.shell.unread.get(i).copied().unwrap_or(0);
+                    let color = if on || unread > 0 { INK } else { BODY };
+                    icon(s, "hash", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
+                    label(
+                        s,
+                        r.x + 32,
+                        r.y + 7,
+                        end - if unread > 0 { 48 } else { 18 },
+                        self.channel(i),
+                        13,
+                        color,
+                    );
+                    if unread > 0 {
+                        let n = unread.min(99).to_string();
+                        s.rounded(Rect::new(end - 40, r.y + 7, 24, 18), 9, BRAND);
+                        draw(s, end - 28 - width(&n, 12) as i32 / 2, r.y + 8, &n, 12, INK)
+                    }
+                }),
+                Logout => self.button(s, c, r, "signout"),
+                _ => continue,
+            }
+            if self.focus.focused == Some(c) {
+                s.border(r, 6, 1, LILAC)
+            }
+        }
+    }
+    fn paint_roster(&self, s: &mut Surface) {
+        let g = &self.geometry;
+        let r = g.roster;
+        let x = r.x;
+        let mini = r.width == 60;
+        s.fill(r, PANEL);
+        s.fill(Rect::new(x, 0, 1, g.h), LINE);
+        s.fill(Rect::new(x, 51, r.width, 1), LINE);
+        if !mini {
+            icon(s, "users", x + 16, 16, 20, BODY);
+            draw(s, x + 46, 14, "Osoby", 18, INK)
+        }
+        self.button(
+            s,
+            Roster,
+            Rect::new(g.w as i32 - 48, 10, 32, 32),
+            if mini { "caretL" } else { "x" },
+        );
+        s.with_clip(Rect::new(x, 52, r.width, g.h.saturating_sub(52)), |s| {
+            let mut y = 64 - self.shell.roster_y;
+            let members = &self.shell.members;
+            if members.is_empty() && !mini {
+                draw(s, x + 20, y, "Nikogo tu nie ma.", 13, DIM)
+            }
+            for (online, title) in [(true, "W SIECI"), (false, "POZA SIECIĄ")] {
+                let rows = members.iter().filter(|m| m.2 == online);
+                let n = rows.clone().count();
+                if n == 0 {
+                    continue;
+                }
+                if !mini {
+                    draw(s, x + 20, y, &format!("{title}  ·  {n}"), 12, DIM);
+                    y += 22;
+                }
+                for (id, name, _) in rows {
+                    if y > g.h as i32 {
+                        return;
+                    }
+                    if y + 44 > 52 {
+                        avatar(
+                            s,
+                            x + if mini { 14 } else { 20 },
+                            y + 6,
+                            32,
+                            id,
+                            Some(online),
+                        );
+                        if !mini {
+                            label(
+                                s,
+                                x + 64,
+                                y + 12,
+                                g.w as i32 - 16,
+                                name,
+                                14,
+                                if online { INK } else { DIM },
+                            )
+                        }
+                    }
+                    y += 44;
+                }
+                if !mini {
+                    y += 16
+                }
+            }
+        });
+    }
+    fn paint_edit(&self, s: &mut Surface, c: Control, r: Rect, draft: &Draft, hint: &str) {
+        let focused = self.focus.focused == Some(c);
+        s.with_clip(r, |s| {
+            if draft.body.is_empty() && (!focused || self.preedit.is_empty()) {
+                draw(s, r.x, r.y + 1, hint, 15, DIM)
+            }
+            if focused {
+                let x = self.origin();
+                let (a, b) = draft.body.split_at(draft.caret);
+                draw(s, x, r.y + 1, a, 15, INK);
+                draw(
+                    s,
+                    x + width(a, 15) as i32,
+                    r.y + 1,
+                    &self.preedit,
+                    15,
+                    LILAC,
+                );
+                draw(s, x + self.caret(), r.y + 1, b, 15, INK);
+                s.fill(Rect::new(x + self.caret(), r.y, 1, 22), LILAC);
+            } else {
+                draw(s, r.x, r.y + 1, &draft.body, 15, INK)
+            }
+        });
+    }
+    pub fn draw(&self, s: &mut Surface) {
+        let g = &self.geometry;
+        let v = g.viewport;
+        let end = g.end();
+        let compact = v.x == 0;
+        let list = self.controls();
+        s.clear(ROOM);
+        let left = v.x + if compact { 48 } else { 20 };
+        let name = self.channel(self.active);
+        let right = end + if g.w >= 1024 { 54 } else { 0 }
+            - if self.live.as_ref().is_some_and(|l| l.older) {
+                182
+            } else {
+                112
+            };
+        icon(s, "hash", left, 17, 18, DIM);
+        label(s, left + 30, 15, right, name, 16, INK);
+        let start = left + 42 + width(name, 16) as i32;
+        if !compact
+            && right - start > 60
+            && let Some((topic, _)) = self.shell.channels.get(self.active)
+            && !topic.is_empty()
+        {
+            s.fill(Rect::new(start, 17, 1, 18), LINE);
+            label(s, start + 12, 17, right, topic, 13, DIM);
+        }
+        s.fill(Rect::new(v.x, 51, v.width, 1), LINE);
+        if self.shell.search {
+            s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
+            self.paint_edit(
+                s,
+                Query,
+                g.query,
+                &self.shell.query,
+                "Szukaj w historii kanału",
+            );
+            if self.shell.found.is_none() && !self.shell.query.body.is_empty() {
+                icon(s, "warning", end - 125, 62, 18, RED)
             }
         }
         self.draw_messages(s);
-        let draft = &self.room().draft;
-        let focused = self.focus.focused == Some(Control::Input);
-        s.rounded(g.field, 14, FIELD);
+        if let Some(mode) = &self.room().mode {
+            let y = g.field.y - 42;
+            s.rounded(Rect::new(g.field.x, y, g.field.width, 36), 10, PANEL);
+            let (text, right) = match mode {
+                Mode::Edit(..) => ("Edytujesz wiadomość".into(), end - 62),
+                Mode::Reply(_, text) => (format!("Odpowiadasz · {text}"), end - 62),
+                Mode::Delete(_, text) => (format!("Usunąć wiadomość? {text}"), end - 128),
+            };
+            label(s, g.field.x + 12, y + 9, right, &text, 13, BODY)
+        }
+        let pending = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.pending[self.active].is_some());
+        if let Some(l) = &self.live
+            && (!l.notice.is_empty() || pending || compact && l.status != "Połączono")
+        {
+            let text = if pending {
+                "Wysyłanie…"
+            } else if l.notice.is_empty() {
+                &l.status
+            } else {
+                &l.notice
+            };
+            let y = g.viewport.y + 2;
+            s.rounded(Rect::new(g.field.x, y, g.field.width, 26), 8, PANEL);
+            label(
+                s,
+                g.field.x + 10,
+                y + 4,
+                end - 22,
+                text,
+                12,
+                if l.notice.is_empty() { DIM } else { RED },
+            );
+        }
+        s.rounded(g.field, 16, FIELD);
         s.border(
             g.field,
-            14,
+            16,
             1,
-            if focused {
-                LILAC
+            if self.focus.focused == Some(Input) {
+                BRAND
             } else {
-                mix(LINE, BRAND, self.fades[4].value())
+                rgb(44, 45, 48)
             },
         );
-        let t = g.text;
-        s.with_clip(t, |s| {
-            let x = self.origin();
-            let y = t.y + 1;
-            if draft.body.is_empty() && self.preedit.is_empty() {
-                draw(
+        self.paint_edit(
+            s,
+            Input,
+            g.text,
+            &self.room().draft,
+            &format!("Napisz na #{name}"),
+        );
+        let can_send = !pending
+            && !self.room().draft.body.trim().is_empty()
+            && !matches!(self.room().mode, Some(Mode::Delete(..)));
+        s.rounded(g.send, 12, if can_send { BRAND } else { OVER });
+        for &(c, r) in &list {
+            match c {
+                Menu => self.button(s, c, r, "list"),
+                Search => self.button(s, c, r, "search"),
+                Older => {
+                    s.rounded(r, 6, OVER);
+                    draw(s, r.x + 10, r.y + 7, "Starsze", 13, BODY)
+                }
+                Roster if r.width == 60 => {
+                    if self.expanded(g.w) || self.focus.hovered == Some(c) {
+                        s.rounded(r, 6, OVER)
+                    }
+                    icon(s, "users", r.x + 9, r.y + 8, 16, BODY);
+                    draw(
+                        s,
+                        r.x + 31,
+                        r.y + 7,
+                        &self.shell.members.len().to_string(),
+                        13,
+                        INK,
+                    );
+                }
+                Prev => self.button(s, c, r, "arrowUp"),
+                Next => self.button(s, c, r, "arrowDown"),
+                Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),
+                Confirm => {
+                    s.rounded(r, 6, rgb(142, 47, 51));
+                    draw(s, r.x + 16, r.y + 6, "Usuń", 13, INK)
+                }
+                Send => self.button(
                     s,
-                    t.x + 3,
-                    y,
-                    if self.live.is_some() {
-                        "Napisz wiadomość…"
+                    c,
+                    r,
+                    if matches!(self.room().mode, Some(Mode::Edit(..))) {
+                        "tick"
                     } else {
-                        [
-                            "Napisz na #ogólny",
-                            "Napisz na #nocne-wypady",
-                            "Napisz na #fotografia",
-                            "Napisz na #giełda-sprzętu",
-                        ][self.active]
+                        "send"
                     },
-                    15,
-                    DIM,
-                );
-            } else {
-                let (before, after) = draft.body.split_at(draft.caret);
-                draw(s, x, y, before, 15, INK);
-                let start = x + width(before, 15) as i32;
-                draw(s, start, y, &self.preedit, 15, LILAC);
-                s.fill(Rect::new(start, y + 19, width(&self.preedit, 15), 1), LILAC);
-                draw(s, x + self.caret(), y, after, 15, INK);
+                ),
+                _ => {}
             }
-            if focused {
-                s.fill(Rect::new(x + self.caret(), t.y, 2, 22), LILAC)
-            }
-        });
-        let send = g.send;
-        let enabled = !draft.body.trim().is_empty()
-            && self
-                .live
-                .as_ref()
-                .is_none_or(|l| l.pending[self.active].is_none());
-        let color = if !enabled {
-            LINE
-        } else if self.focus.pressed == Some(Control::Send) {
-            LILAC
-        } else {
-            mix(BRAND, rgb(137, 125, 236), self.fades[5].value())
-        };
-        s.rounded(send, 11, color);
-        if self.focus.focused == Some(Control::Send) {
-            s.border(send, 11, 2, LILAC)
         }
-        let arrow = if enabled { INK } else { DIM };
-        s.fill(Rect::new(send.x + 17, send.y + 12, 2, 14), arrow);
-        for i in 0..7 {
-            for sign in [-1, 1] {
-                s.fill(
-                    Rect::new(send.x + 17 + sign * i, send.y + 10 + i, 2, 3),
-                    arrow,
-                );
-            }
+        if !compact {
+            self.paint_rail(s, &list)
+        }
+        if self.overlay() || self.shell.drawer {
+            s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 130));
+        }
+        if self.shell.drawer {
+            self.paint_rail(s, &list)
+        }
+        if g.roster.width > 0 {
+            self.paint_roster(s)
         }
     }
 }

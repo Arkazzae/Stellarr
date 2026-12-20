@@ -69,6 +69,22 @@ impl Input {
             } if event.state.is_pressed() && !self.composing => {
                 use NamedKey::*;
                 match event.logical_key {
+                    WKey::Character(ref key)
+                        if key.eq_ignore_ascii_case("v")
+                            && !event.repeat
+                            && !self.modifiers.alt_key()
+                            && (if cfg!(target_os = "macos") {
+                                self.modifiers.super_key()
+                            } else {
+                                self.modifiers.control_key()
+                            }) =>
+                    {
+                        let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+                        if text.len() > 300_000 {
+                            return None;
+                        }
+                        Event::Text(text)
+                    }
                     WKey::Named(Tab) => Event::Tab {
                         reverse: self.modifiers.shift_key(),
                     },

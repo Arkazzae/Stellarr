@@ -173,6 +173,11 @@ fn main() {
             created_at: "2026-01-01T10:00:00Z",
             content: body,
             edited: false,
+            own: false,
+            reply: None,
+            likes: 0,
+            liked: false,
+            author_id: "u",
         })
         .collect::<Vec<_>>();
     measure(

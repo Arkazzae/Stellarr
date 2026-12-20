@@ -1,0 +1,698 @@
+use super::*;
+use Control::*;
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Control {
+    Channel(usize),
+    Group(usize),
+    Server(usize),
+    Older,
+    Logout,
+    Menu,
+    Roster,
+    Close,
+    Search,
+    Query,
+    Prev,
+    Next,
+    Cancel,
+    Confirm,
+    RowAt(usize),
+    Reply(usize),
+    Copy(usize),
+    Like(usize),
+    Edit(usize),
+    Delete(usize),
+    Reaction(usize),
+    #[default]
+    Input,
+    Send,
+}
+
+pub(super) enum Mode {
+    Edit(String, Draft),
+    Reply(String, String),
+    Delete(String, String),
+}
+impl Room {
+    pub fn cancel(&mut self) {
+        if let Some(Mode::Edit(_, saved)) = self.mode.take() {
+            self.draft = saved
+        }
+    }
+}
+impl Row {
+    pub fn group(&mut self, prev: Option<&Row>) {
+        self.grouped = prev.is_some_and(|p| {
+            let same = match (&p.remote, &self.remote) {
+                (Some(a), Some(b)) => a.author_id == b.author_id,
+                _ => p.author == self.author,
+            };
+            let minutes = |s: &str| -> Option<i64> {
+                let (h, m) = s.rsplit(' ').next()?.split_once(':')?;
+                Some(i64::from(h.parse::<u8>().ok()?) * 60 + i64::from(m.parse::<u8>().ok()?))
+            };
+            same && self.reply.is_none()
+                && p.time.get(..10) == self.time.get(..10)
+                && (p.time == self.time
+                    || minutes(&p.time)
+                        .zip(minutes(&self.time))
+                        .is_some_and(|(a, b)| (0..5).contains(&(b - a))))
+        });
+    }
+}
+#[derive(Default)]
+pub(super) struct Shell {
+    pub drawer: bool,
+    pub roster: Option<bool>,
+    pub search: bool,
+    pub query: Draft,
+    pub last_query: String,
+    pub found: Option<usize>,
+    pub servers: Vec<String>,
+    pub server: usize,
+    pub channels: Vec<(String, String)>,
+    pub me_id: String,
+    pub members: Vec<(String, String, bool)>,
+    pub unread: Vec<u32>,
+    pub collapsed: Vec<usize>,
+    pub rail_y: i32,
+    pub server_y: i32,
+    pub roster_y: i32,
+}
+impl Shell {
+    pub fn demo() -> Self {
+        Self {
+            servers: vec!["Klub Nocny".into()],
+            members: PEOPLE
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.0.into(), p.0.into(), i != 3))
+                .collect(),
+            channels: [
+                ("Sprawy klubowe i spotkania", "Klub"),
+                ("Trasy, zbiórki i zdjęcia z wypraw", "Klub"),
+                ("Kadry, technika i inspiracje", "Sprzęt i zdjęcia"),
+                ("Wymiana i sprzedaż", "Sprzęt i zdjęcia"),
+            ]
+            .map(|(a, b)| (a.into(), b.into()))
+            .into(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) struct Geometry {
+    pub w: u32,
+    pub h: u32,
+    pub viewport: Rect,
+    pub field: Rect,
+    pub text: Rect,
+    pub send: Rect,
+    pub query: Rect,
+    pub roster: Rect,
+    pub rail: Rect,
+    pub servers: Rect,
+}
+impl Geometry {
+    pub fn new(w: u32, h: u32, expanded: bool, search: bool, mode: bool) -> Self {
+        let x = if w >= 768 { SIDE } else { 0 };
+        let roster = if expanded {
+            264
+        } else if w >= 1024 {
+            60
+        } else {
+            0
+        };
+        let width = w.saturating_sub(x as u32 + if w >= 1024 { roster } else { 0 });
+        let pad = if w >= 768 {
+            20
+        } else if w >= 360 {
+            16
+        } else {
+            12
+        };
+        let top = TOP + if search { 42 } else { 0 };
+        let field = Rect::new(
+            x + pad,
+            h as i32 - 66,
+            width.saturating_sub(2 * pad as u32),
+            54,
+        );
+        let send = Rect::new(field.x + field.width as i32 - 47, field.y + 9, 36, 36);
+        let text = Rect::new(
+            field.x + 16,
+            field.y + 16,
+            field.width.saturating_sub(68),
+            22,
+        );
+        let query = Rect::new(x + 20, TOP + 9, width.saturating_sub(148), 22);
+        let viewport = Rect::new(
+            x,
+            top,
+            width,
+            h.saturating_sub((top + FOOTER + if mode { 42 } else { 0 }) as u32),
+        );
+        let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
+        Self {
+            w,
+            h,
+            viewport,
+            field,
+            text,
+            send,
+            query,
+            roster: Rect::new(w as i32 - roster as i32, 0, roster, h),
+            rail: Rect::new(srv, TOP, rail, h.saturating_sub(130)),
+            servers: Rect::new(0, 79, srv as u32, h.saturating_sub(79)),
+        }
+    }
+    pub fn padding(&self) -> i32 {
+        if self.viewport.x == 0 { 16 } else { 20 }
+    }
+    pub fn column(&self) -> u32 {
+        self.viewport
+            .width
+            .saturating_sub(52 + 2 * self.padding() as u32)
+            .min(72 * width("0", 15))
+    }
+    pub fn end(&self) -> i32 {
+        self.viewport.x + self.viewport.width as i32
+    }
+}
+
+impl ChatScene {
+    pub fn me_id(&mut self, id: String) {
+        self.shell.me_id = id
+    }
+    pub fn members(&mut self, m: Vec<(String, String, bool)>) {
+        self.shell.roster_y = self
+            .shell
+            .roster_y
+            .min((m.len() as i32 * 44 + 148 - self.geometry.h as i32).max(0));
+        self.shell.members = m;
+    }
+    pub fn channels(&mut self, c: Vec<(String, String)>) {
+        self.shell.channels = c;
+        self.shell.collapsed.clear();
+        self.shell.rail_y = 0;
+    }
+    pub fn servers(&mut self, s: Vec<String>, i: usize) {
+        self.shell.servers = s;
+        self.shell.server = i;
+        self.shell.server_y = 0
+    }
+    pub fn unread(&mut self, u: Vec<u32>) {
+        self.shell.unread = u;
+    }
+    pub fn has_drafts(&self) -> bool {
+        self.rooms.iter().any(|room| {
+            !room.draft.body.is_empty()
+                || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
+        })
+    }
+    pub fn read_channel(&self) -> Option<usize> {
+        let t = &self.room().timeline;
+        (!self.overlay()
+            && !self.shell.drawer
+            && !self.shell.search
+            && !t.is_empty()
+            && t.row_y(t.len()) <= i64::from(self.geometry.viewport.height))
+        .then_some(self.active)
+    }
+    pub(super) fn channel(&self, i: usize) -> &str {
+        self.live
+            .as_ref()
+            .map_or_else(|| CHANNELS[i], |l| l.names[i].as_str())
+    }
+    pub(super) fn expanded(&self, w: u32) -> bool {
+        self.shell.roster.unwrap_or(w >= 1440)
+    }
+    pub(super) fn overlay(&self) -> bool {
+        self.geometry.w < 1024 && self.expanded(self.geometry.w)
+    }
+    pub(super) fn relayout(&mut self) {
+        self.resize(self.geometry.w, self.geometry.h)
+    }
+    pub(super) fn refresh(&mut self) {
+        self.focus.hovered = self.hit();
+        self.fade = Fade::settled(self.focus.hovered.is_some());
+    }
+    pub(super) fn editor_rect(&self) -> Rect {
+        if self.focus.focused == Some(Query) {
+            self.geometry.query
+        } else {
+            self.geometry.text
+        }
+    }
+    pub(super) fn editor(&self) -> &Draft {
+        if self.focus.focused == Some(Query) {
+            &self.shell.query
+        } else {
+            &self.room().draft
+        }
+    }
+    pub(super) fn editor_mut(&mut self) -> &mut Draft {
+        if self.focus.focused == Some(Query) {
+            &mut self.shell.query
+        } else {
+            &mut self.rooms[self.active].draft
+        }
+    }
+    pub(super) fn row_y(&self, i: usize) -> i32 {
+        let t = &self.room().timeline;
+        let v = self.geometry.viewport;
+        v.y + t.row_y(i) as i32 + (v.height as i64 - t.row_y(t.len())).max(0) as i32
+    }
+    pub(super) fn hover_row(&self) -> Option<usize> {
+        let (x, y) = self.pointer?;
+        if !self.geometry.viewport.contains(x, y) || self.overlay() || self.shell.drawer {
+            return None;
+        }
+        self.room()
+            .timeline
+            .visible()
+            .find(|&i| y >= self.row_y(i) && y < self.row_y(i + 1))
+    }
+    pub(super) fn tools(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> {
+        let y = self.row_y(i).max(self.geometry.viewport.y);
+        let right = self.geometry.end() - 16;
+        let own = self.room().messages[i].own();
+        [Like(i), Reply(i), Copy(i), Edit(i), Delete(i)]
+            .into_iter()
+            .take(if own { 5 } else { 3 })
+            .enumerate()
+            .map(move |(j, c)| {
+                (
+                    c,
+                    Rect::new(right - (if own { 5 } else { 3 } - j as i32) * 30, y, 30, 30),
+                )
+            })
+    }
+    pub(super) fn reaction(&self, i: usize) -> Rect {
+        Rect::new(
+            self.geometry.viewport.x + self.geometry.padding() + 52,
+            self.row_y(i + 1) - 37,
+            54,
+            24,
+        )
+    }
+    pub(super) fn group(&self, i: usize) -> &str {
+        self.shell
+            .channels
+            .get(i)
+            .map(|p| p.1.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Kanały")
+    }
+    fn nav(&self, mut visit: impl FnMut(Control, Rect)) -> i32 {
+        let r = self.geometry.rail;
+        let mut y = 12;
+        let mut folded = false;
+        for i in 0..self.rooms.len() {
+            if i == 0 || self.group(i - 1) != self.group(i) {
+                if i > 0 {
+                    y += 16;
+                }
+                folded = self.shell.collapsed.contains(&i);
+                visit(
+                    Group(i),
+                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 22),
+                );
+                y += 22;
+            }
+            if !folded {
+                visit(
+                    Channel(i),
+                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 32),
+                );
+                y += 32;
+            }
+        }
+        y + 12
+    }
+    pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
+        let g = &self.geometry;
+        let v = g.viewport;
+        let end = g.end();
+        let mut list = Vec::new();
+        if !self.shell.drawer && !self.overlay() {
+            if v.x == 0 {
+                list.push((Menu, Rect::new(8, 10, 32, 32)))
+            }
+            if self.live.as_ref().is_some_and(|l| l.older) {
+                list.push((
+                    Older,
+                    Rect::new(end - if g.w < 1024 { 178 } else { 124 }, 10, 64, 32),
+                ))
+            }
+            list.push((
+                Search,
+                Rect::new(end - if g.w < 1024 { 108 } else { 54 }, 10, 32, 32),
+            ));
+            if g.w < 1024 {
+                list.push((Roster, Rect::new(end - 72, 10, 60, 32)));
+            }
+            if self.shell.search {
+                list.push((Query, g.query));
+                list.push((Prev, Rect::new(end - 106, TOP + 4, 30, 30)));
+                list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
+                list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
+            }
+            if self.room().mode.is_some() {
+                list.push((Cancel, Rect::new(end - 55, g.field.y - 39, 30, 30)));
+                if matches!(self.room().mode, Some(Mode::Delete(..))) {
+                    list.push((Confirm, Rect::new(end - 122, g.field.y - 39, 64, 30)));
+                }
+            }
+        }
+        if self.shell.drawer || self.overlay() {
+            list.push((Close, Rect::new(0, 0, g.w, g.h)))
+        }
+        if !self.shell.drawer && g.roster.width > 0 {
+            list.push((Roster, Rect::new(g.w as i32 - 48, 10, 32, 32)));
+        }
+        if !self.overlay() && (self.shell.drawer || v.x > 0) {
+            for i in 0..self.shell.servers.len() {
+                let r = Rect::new(
+                    (g.servers.width as i32 - 46) / 2,
+                    79 + i as i32 * 56 - self.shell.server_y,
+                    46,
+                    46,
+                );
+                if r.intersection(g.servers).is_some() {
+                    list.push((Server(i), r))
+                }
+            }
+            if self.live.is_some() {
+                list.push((
+                    Logout,
+                    Rect::new(g.rail.x + g.rail.width as i32 - 50, g.h as i32 - 56, 34, 34),
+                ))
+            }
+            self.nav(|c, r| {
+                if r.intersection(g.rail).is_some() {
+                    list.push((c, r))
+                }
+            });
+        }
+        if !self.shell.drawer && !self.overlay() {
+            list.push((Input, g.field));
+            list.push((Send, g.send));
+        }
+        list
+    }
+    pub(super) fn hit(&self) -> Option<Control> {
+        let (x, y) = self.pointer?;
+        let g = &self.geometry;
+        if let Some(i) = self.hover_row() {
+            return self
+                .tools(i)
+                .find(|(_, r)| r.contains(x, y))
+                .map(|(c, _)| c)
+                .or_else(|| {
+                    Some(
+                        if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
+                            Reaction(i)
+                        } else {
+                            RowAt(i)
+                        },
+                    )
+                });
+        }
+        self.controls().into_iter().rev().find_map(|(c, r)| {
+            let ok = match c {
+                Channel(_) | Group(_) => g.rail.contains(x, y),
+                Server(_) => g.servers.contains(x, y),
+                Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
+                Close if self.overlay() => x < g.roster.x,
+                _ => true,
+            };
+            (ok && r.contains(x, y)).then_some(c)
+        })
+    }
+    pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
+        let mut list = self.controls();
+        if reverse {
+            list.reverse()
+        }
+        let n = list
+            .iter()
+            .position(|(c, _)| Some(*c) == current)
+            .map_or(0, |i| i + 1);
+        list.get(n).or_else(|| list.first()).map(|p| p.0)
+    }
+    pub(super) fn scroll_panel(&mut self, d: i64) -> bool {
+        let Some((x, _)) = self.pointer else {
+            return false;
+        };
+        let g = &self.geometry;
+        let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
+            (
+                &mut self.shell.roster_y,
+                self.shell.members.len() as i32 * 44 + 148 - g.h as i32,
+            )
+        } else if x < g.viewport.x || self.shell.drawer {
+            if x < g.rail.x {
+                (
+                    &mut self.shell.server_y,
+                    self.shell.servers.len() as i32 * 56 - g.servers.height as i32,
+                )
+            } else {
+                let max = self.nav(|_, _| {}) - g.rail.height as i32;
+                (&mut self.shell.rail_y, max)
+            }
+        } else {
+            return false;
+        };
+        *y = i64::from(*y)
+            .saturating_add(d)
+            .clamp(0, i64::from(max.max(0))) as i32;
+        true
+    }
+    pub fn dismissible(&self) -> bool {
+        self.shell.drawer || self.overlay() || self.shell.search || self.room().mode.is_some()
+    }
+    pub(super) fn dismiss(&mut self) {
+        if self.shell.drawer {
+            self.shell.drawer = false
+        } else if self.overlay() {
+            self.shell.roster = Some(false)
+        } else if self.shell.search {
+            self.shell.search = false;
+            self.shell.found = None;
+        } else if self
+            .live
+            .as_ref()
+            .is_none_or(|l| l.pending[self.active].is_none())
+        {
+            self.rooms[self.active].cancel();
+        }
+        self.focus.focused = None;
+        self.relayout()
+    }
+    pub(super) fn find(&mut self, forward: bool, reset: bool) {
+        let key = self.shell.query.body.to_lowercase();
+        let room = &mut self.rooms[self.active];
+        let n = room.messages.len();
+        let start = if reset { None } else { self.shell.found }.unwrap_or(if forward {
+            n.saturating_sub(1)
+        } else {
+            0
+        });
+        self.shell.found = if key.is_empty() {
+            None
+        } else {
+            (1..=n)
+                .map(|j| {
+                    if forward {
+                        (start + j) % n
+                    } else {
+                        (start + n - j) % n
+                    }
+                })
+                .find(|&i| room.messages[i].body.to_lowercase().contains(&key))
+        };
+        if let Some(i) = self.shell.found {
+            room.timeline
+                .scroll_by(room.timeline.row_y(i) - self.geometry.viewport.height as i64 / 3)
+        }
+    }
+}
+impl ChatScene {
+    pub(super) fn activate(&mut self, c: Control) {
+        let a = self.active;
+        let col = self.geometry.column();
+        let room = &mut self.rooms[a];
+        let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
+        match c {
+            Menu => self.shell.drawer = true,
+            Roster => {
+                self.shell.roster = Some(!self.expanded(self.geometry.w));
+                self.shell.roster_y = 0;
+            }
+            Search => {
+                self.shell.search = !self.shell.search;
+                self.shell.found = None;
+                if self.shell.search {
+                    self.focus.focused = Some(Query);
+                    self.find(false, true);
+                }
+            }
+            Query | Prev | Next => {
+                self.find(c == Next, false);
+                self.focus.focused = Some(Query);
+            }
+            Close => {
+                self.dismiss();
+                return;
+            }
+            Group(i) => {
+                if self.shell.collapsed.contains(&i) {
+                    self.shell.collapsed.retain(|&id| id != i)
+                } else {
+                    self.shell.collapsed.push(i)
+                }
+                self.shell.rail_y = self
+                    .shell
+                    .rail_y
+                    .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+            }
+            Server(i) => {
+                if i != self.shell.server {
+                    self.action = Some(Action::Server(i))
+                } else {
+                    self.shell.rail_y = 0;
+                    room.timeline.scroll_to_end();
+                    self.shell.drawer = false;
+                }
+            }
+            Channel(i) => {
+                if self.live.is_some() {
+                    self.activate_live()
+                } else {
+                    self.active = i
+                }
+                self.shell.drawer = false;
+                self.shell.search = false;
+                self.shell.found = None;
+                if self.geometry.w < 768 {
+                    self.focus.focused = Some(Input)
+                }
+            }
+            Older | Logout => self.activate_live(),
+            Cancel if !pending => {
+                room.cancel();
+                self.focus.focused = Some(Input)
+            }
+            Confirm => {
+                if let Some(Mode::Delete(id, _)) = room.mode.take() {
+                    if self.live.is_some() {
+                        self.action = Some(Action::Delete(a, id))
+                    } else if let Ok(i) = id.parse::<usize>() {
+                        room.messages.remove(i);
+                        if i < room.messages.len() {
+                            let (before, after) = room.messages.split_at_mut(i);
+                            after[0].group(before.last());
+                        }
+                        let heights: Vec<_> = room.messages.iter().map(|m| m.height(col)).collect();
+                        let offset = room.timeline.offset();
+                        let end = room.timeline.row_y(room.timeline.len())
+                            <= self.geometry.viewport.height as i64;
+                        room.timeline = Timeline::new(&heights, self.geometry.viewport.height);
+                        if !end {
+                            room.timeline.scroll_to(offset);
+                        }
+                    }
+                    self.shell.found = None;
+                }
+            }
+            RowAt(_) => self.focus.focused = None,
+            Copy(i) => {
+                self.focus.focused = None;
+                if let Some(m) = room.messages.get(i) {
+                    self.action = Some(Action::Copy(m.body.clone()))
+                }
+            }
+            Like(i) | Reaction(i) => {
+                self.focus.focused = None;
+                if let Some(m) = room.messages.get_mut(i) {
+                    if self.live.is_some() {
+                        self.action = Some(Action::Like(a, m.id(i), !m.liked))
+                    } else {
+                        m.liked = !m.liked;
+                        m.likes = m.likes.saturating_add_signed(if m.liked { 1 } else { -1 });
+                        room.timeline.set_height(i, m.height(col));
+                    }
+                }
+            }
+            Reply(i) | Edit(i) | Delete(i) if !pending => {
+                room.cancel();
+                if let Some(m) = room.messages.get(i) {
+                    let id = m.id(i);
+                    let excerpt = format!("{} · {}", m.name(), m.body);
+                    room.mode = match c {
+                        Edit(_) if m.own() => {
+                            let draft = Draft {
+                                body: m.body.clone(),
+                                caret: m.body.len(),
+                            };
+                            Some(Mode::Edit(id, std::mem::replace(&mut room.draft, draft)))
+                        }
+                        Delete(_) if m.own() => Some(Mode::Delete(id, excerpt)),
+                        Reply(_) => Some(Mode::Reply(id, excerpt)),
+                        _ => None,
+                    };
+                    self.focus.focused = if matches!(c, Delete(_)) {
+                        Some(Cancel)
+                    } else {
+                        Some(Input)
+                    };
+                }
+            }
+            Input | Send
+                if !pending
+                    && !room.draft.body.trim().is_empty()
+                    && !matches!(room.mode, Some(Mode::Delete(..))) =>
+            {
+                if self.live.is_some() {
+                    self.activate_live()
+                } else {
+                    let body = std::mem::take(&mut room.draft).body;
+                    if let Some(Mode::Edit(id, _)) = &room.mode {
+                        if let Ok(i) = id.parse::<usize>() {
+                            let m = &mut room.messages[i];
+                            m.body = body;
+                            m.edited = true;
+                            room.timeline.set_height(i, m.height(col));
+                        }
+                    } else {
+                        let reply = match &room.mode {
+                            Some(Mode::Reply(_, excerpt)) => Some(excerpt.clone()),
+                            _ => None,
+                        };
+                        let mut row = Row {
+                            author: 4,
+                            remote: None,
+                            time: "lokalnie".into(),
+                            body,
+                            reply,
+                            edited: false,
+                            likes: 0,
+                            liked: false,
+                            grouped: false,
+                        };
+                        row.group(room.messages.last());
+                        room.timeline.append(&[row.height(col)]);
+                        room.messages.push(row);
+                        room.timeline.scroll_to_end();
+                    }
+                    room.cancel();
+                    self.focus.focused = Some(Input);
+                }
+            }
+            _ => {}
+        }
+        self.relayout();
+    }
+}

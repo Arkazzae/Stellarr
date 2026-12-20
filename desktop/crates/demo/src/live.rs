@@ -8,22 +8,35 @@ pub struct Message<'a> {
     pub created_at: &'a str,
     pub content: &'a str,
     pub edited: bool,
+    pub own: bool,
+    pub author_id: &'a str,
+    pub reply: Option<&'a str>,
+    pub likes: u32,
+    pub liked: bool,
 }
 pub(super) struct Meta {
-    id: String,
+    pub id: String,
     pub name: String,
-    pub initials: String,
-    pub edited: bool,
+    pub own: bool,
+    pub author_id: String,
 }
 impl Row {
     fn update(&mut self, msg: Message<'_>, column: u32) -> Option<u32> {
         let meta = self.remote.as_mut()?;
         if meta.name != msg.name {
             meta.name = msg.name.into();
-            meta.initials = msg.name.chars().take(1).collect();
         }
-        meta.edited = msg.edited;
-        if self.body == msg.content {
+        let edited = self.edited != msg.edited;
+        self.edited = msg.edited;
+        meta.own = msg.own;
+        self.liked = msg.liked;
+        let changed =
+            edited || (self.likes > 0) != (msg.likes > 0) || self.reply.as_deref() != msg.reply;
+        self.likes = msg.likes;
+        if changed {
+            self.reply = msg.reply.map(str::to_owned);
+        }
+        if !changed && self.body == msg.content {
             return None;
         }
         self.body = msg.content.into();
@@ -40,13 +53,17 @@ impl From<Message<'_>> for Row {
             remote: Some(Box::new(Meta {
                 id: m.id.into(),
                 name: m.name.into(),
-                initials: m.name.chars().take(1).collect(),
-                edited: m.edited,
+                own: m.own,
+                author_id: m.author_id.into(),
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
             body: m.content.into(),
-            likes: None,
+            likes: m.likes,
+            liked: m.liked,
+            reply: m.reply.map(str::to_owned),
+            edited: m.edited,
+            grouped: false,
         }
     }
 }
@@ -55,6 +72,12 @@ pub enum Action {
     Select(usize),
     Older(usize),
     Logout,
+    Copy(String),
+    Server(usize),
+    Reply(usize, String, String),
+    Edit(usize, String, String),
+    Delete(usize, String),
+    Like(usize, String, bool),
     Send(usize, String),
 }
 struct Anchor {
@@ -68,10 +91,10 @@ pub(super) struct Session {
     pub names: Vec<String>,
     pub status: String,
     pub notice: String,
-    pub start: usize,
+
     pub older: bool,
     pub pending: Vec<Option<String>>,
-    action: Option<Action>,
+
     anchors: Vec<Option<Anchor>>,
 }
 impl ChatScene {
@@ -85,19 +108,22 @@ impl ChatScene {
                 messages: Vec::new(),
                 timeline: Timeline::new(&[], 0),
                 draft: Draft::default(),
+                mode: None,
             })
             .collect();
         scene.active = 0;
+        scene.shell = Shell::default();
+        scene.servers(vec![server.clone()], 0);
         scene.live = Some(Session {
             me,
             server,
             names,
-            start: 0,
+
             older: false,
             status: "Łączenie…".into(),
             notice: String::new(),
             pending: vec![None; count],
-            action: None,
+
             anchors: (0..count).map(|_| None).collect(),
         });
         scene.focus.focused = Some(Control::Input);
@@ -106,7 +132,7 @@ impl ChatScene {
     }
 
     pub fn take_action(&mut self) -> Option<Action> {
-        self.live.as_mut()?.action.take()
+        self.action.take()
     }
     pub fn status(&mut self, status: &str) {
         if let Some(l) = &mut self.live {
@@ -131,7 +157,13 @@ impl ChatScene {
         if room.draft.body == content {
             room.draft = Draft::default();
         }
-        room.timeline.scroll_to_end();
+        if !matches!(room.mode, Some(Mode::Edit(..))) {
+            room.timeline.scroll_to_end();
+        }
+        room.cancel();
+        if index == self.active {
+            self.relayout();
+        }
     }
     fn anchor(room: &Room, viewport: u32) -> Option<Anchor> {
         let t = &room.timeline;
@@ -159,6 +191,37 @@ impl ChatScene {
         }
         let Some(l) = &mut self.live else { return };
         l.older = older;
+        if matches!(
+            self.focus.pressed,
+            Some(
+                Control::Like(_)
+                    | Control::Reaction(_)
+                    | Control::Reply(_)
+                    | Control::Copy(_)
+                    | Control::Edit(_)
+                    | Control::Delete(_)
+            )
+        ) {
+            self.focus.pressed = None;
+            self.focus.focused = None;
+        }
+        let found = self
+            .shell
+            .found
+            .and_then(|i| self.rooms[index].messages.get(i))
+            .and_then(|row| row.remote.as_ref())
+            .map(|m| m.id.clone());
+        self.merge_rows(index, rows);
+        self.shell.found = found.and_then(|id| {
+            self.rooms[index]
+                .messages
+                .iter()
+                .position(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
+        });
+        self.refresh();
+    }
+    fn merge_rows<'a>(&mut self, index: usize, rows: impl IntoIterator<Item = Message<'a>>) {
+        let l = self.live.as_mut().unwrap();
         let column = self.geometry.column();
         let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[index];
@@ -178,7 +241,8 @@ impl ChatScene {
         let anchor = l.anchors[index].take();
         if i == room.messages.len() {
             for m in rows {
-                let row = Row::from(m);
+                let mut row = Row::from(m);
+                row.group(room.messages.last());
                 room.timeline.append(&[row.height(column)]);
                 room.messages.push(row);
             }
@@ -209,8 +273,15 @@ impl ChatScene {
                     let h = row.height(column);
                     (row, h)
                 };
+                let mut row = row;
+                let was = row.grouped;
+                row.group(room.messages.last());
+                heights.push(if was != row.grouped {
+                    row.height(column)
+                } else {
+                    height
+                });
                 room.messages.push(row);
-                heights.push(height);
             }
             room.timeline = Timeline::new(&heights, viewport);
             Self::restore_anchor(room, keep);
@@ -236,50 +307,11 @@ impl ChatScene {
         t.scroll_to(y);
     }
 
-    pub(super) fn controls(&self) -> Layout<Control, 10> {
-        let g = &self.geometry;
-        let x = g.viewport.x;
-        let w = x + g.viewport.width as i32;
-        let mut list = Layout(std::array::from_fn(|i| match i {
-            0..4 => (Control::Channel(i), g.channels[i]),
-            4 => (Control::Input, g.field),
-            5 => (Control::Send, g.send),
-            _ => (Control::Logout, Rect::default()),
-        }));
-        if let Some(l) = &self.live {
-            for (i, entry) in list.0[..4].iter_mut().enumerate() {
-                entry.0 = Control::Channel(l.start + i);
-                if l.start + i >= l.names.len() {
-                    entry.1 = Rect::default();
-                }
-            }
-            let y = if x == 0 { 96 } else { 310 };
-            if l.start > 0 {
-                list.0[6] = (Control::Previous, Rect::new(12, y, 52, 30))
-            }
-            if l.start + 4 < l.names.len() {
-                list.0[7] = (Control::Next, Rect::new(70, y, 52, 30))
-            }
-            if l.older {
-                list.0[8] = (Control::Older, Rect::new(w - 184, 10, 90, 32))
-            }
-            list.0[9] = (Control::Logout, Rect::new(w - 88, 10, 76, 32));
-        }
-        list
-    }
     pub(super) fn activate_live(&mut self) {
         let l = self.live.as_mut().unwrap();
         let room = &mut self.rooms[self.active];
         let height = self.geometry.viewport.height;
         match self.focus.focused {
-            Some(Control::Next | Control::Previous) => {
-                if self.focus.focused == Some(Control::Next) {
-                    l.start += 4;
-                } else {
-                    l.start -= 4;
-                }
-                self.focus.focused = Some(Control::Channel(l.start));
-            }
             Some(Control::Channel(i)) if i != self.active => {
                 l.anchors[self.active] = Self::anchor(room, height);
                 room.messages = Vec::new();
@@ -288,21 +320,28 @@ impl ChatScene {
                 l.older = false;
                 l.notice.clear();
                 l.status = "Synchronizacja…".into();
-                l.action = Some(Action::Select(i));
+                self.action = Some(Action::Select(i));
                 self.focus.focused = Some(Control::Input);
             }
-            Some(Control::Older) if l.older => l.action = Some(Action::Older(self.active)),
-            Some(Control::Logout) => l.action = Some(Action::Logout),
+            Some(Control::Older) if l.older => self.action = Some(Action::Older(self.active)),
+            Some(Control::Logout) => self.action = Some(Action::Logout),
             Some(Control::Input | Control::Send)
                 if l.pending[self.active].is_none() && !room.draft.body.trim().is_empty() =>
             {
                 l.notice.clear();
                 l.pending[self.active] = Some(room.draft.body.clone());
-                l.action = Some(Action::Send(self.active, room.draft.body.clone()));
+                self.action = Some(match &room.mode {
+                    Some(Mode::Reply(id, _)) => {
+                        Action::Reply(self.active, id.clone(), room.draft.body.clone())
+                    }
+                    Some(Mode::Edit(id, ..)) => {
+                        Action::Edit(self.active, id.clone(), room.draft.body.clone())
+                    }
+                    _ => Action::Send(self.active, room.draft.body.clone()),
+                });
                 self.focus.focused = Some(Control::Input);
             }
             _ => {}
         }
-        self.focus.hovered = self.pointer.and_then(|(x, y)| self.controls().hit(x, y));
     }
 }

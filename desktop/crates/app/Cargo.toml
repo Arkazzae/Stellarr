@@ -12,6 +12,8 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "way
 stellarr-demo = { path = "../demo" }
 stellarr-client = { path = "../client" }
 bytemuck = "1"
+arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+open = "5"
 
 [features]
 windows-gui = []

@@ -1,5 +1,8 @@
 use super::*;
 
+fn control(scene: &ChatScene, c: Control) -> Rect {
+    scene.controls().into_iter().find(|p| p.0 == c).unwrap().1
+}
 fn click(scene: &mut ChatScene, rect: Rect) {
     scene.event(Event::Move(rect.x + 1, rect.y + 1), 0);
     scene.event(Event::Down, 0);
@@ -51,7 +54,7 @@ fn tab_switch_send_and_restore() {
     click(&mut scene, send);
     assert_eq!(scene.room().messages.last().unwrap().body, "Cześć!");
     for i in [1, 3, 1] {
-        let r = scene.geometry.channels[i];
+        let r = control(&scene, Control::Channel(i));
         click(&mut scene, r);
         assert_eq!(scene.active, i);
     }
@@ -64,9 +67,9 @@ fn tab_switch_send_and_restore() {
 fn hover_interruption_and_drag_cancel() {
     let mut scene = ChatScene::new(420, 580, 1);
     assert!(!scene.tick(0));
-    assert!(scene.event(Event::Move(10, 60), 10));
+    assert!(scene.event(Event::Move(10, 20), 10));
     assert!(scene.tick(75));
-    assert!(!scene.event(Event::Move(11, 60), 76));
+    assert!(!scene.event(Event::Move(11, 20), 76));
     scene.event(Event::Down, 80);
     scene.event(Event::Leave, 90);
     scene.event(Event::Up, 100);
@@ -129,6 +132,11 @@ fn rows(ids: &[String]) -> impl Iterator<Item = Message<'_>> {
         created_at: "2026-07-14T16:30:00Z",
         content: "Witaj!",
         edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+        author_id: "u",
     })
 }
 
@@ -161,7 +169,7 @@ fn live_snapshots_reuse_heights_and_anchor_across_pages_edits_and_switches() {
     scene.snapshot(0, rows(&ids[1..]), false);
     assert_eq!(scene.room().timeline.row_y(at + 19), y);
     for i in [1, 0] {
-        let r = scene.geometry.channels[i];
+        let r = control(&scene, Control::Channel(i));
         click(&mut scene, r);
         assert!(scene.room().messages.is_empty());
         scene.snapshot(i, rows(&ids[1..]), false);
@@ -174,10 +182,13 @@ fn live_more_than_four_channels_after_resize() {
     let ids = (0..30).map(|i| i.to_string()).collect::<Vec<_>>();
     let mut scene = live_chat();
     scene.resize(420, 580);
-    let next = scene.controls().0[7].1;
-    click(&mut scene, next);
+
     for i in 4..6 {
-        let r = scene.geometry.channels[i - 4];
+        if scene.geometry.w < 768 {
+            let menu = control(&scene, Control::Menu);
+            click(&mut scene, menu);
+        }
+        let r = control(&scene, Control::Channel(i));
         click(&mut scene, r);
         assert_eq!(scene.take_action(), Some(Action::Select(i)));
         scene.snapshot(0, rows(&ids), true);
@@ -187,7 +198,7 @@ fn live_more_than_four_channels_after_resize() {
             scene.room().timeline.row_y(ids.len()),
             i64::from(scene.geometry.viewport.height)
         );
-        let older = scene.controls().0[8].1;
+        let older = control(&scene, Control::Older);
         click(&mut scene, older);
         assert_eq!(scene.take_action(), Some(Action::Older(i)));
         for (w, h) in [(320, 300), (420, 580), (720, 410), (1280, 800)] {
@@ -195,7 +206,7 @@ fn live_more_than_four_channels_after_resize() {
             scene.draw(&mut Surface::new(w, h));
         }
     }
-    let logout = scene.controls().0[9].1;
+    let logout = control(&scene, Control::Logout);
     click(&mut scene, logout);
     assert_eq!(scene.take_action(), Some(Action::Logout));
 }
@@ -259,4 +270,144 @@ fn deleted_anchor_advances_to_the_next_message() {
     scene.snapshot(0, rows(&ids[..at]).chain(rows(&ids[at + 1..])), false);
     assert_eq!(scene.room().timeline.visible().start, at);
     assert_eq!(scene.room().timeline.row_y(at), 0);
+}
+
+fn press(scene: &mut ChatScene, c: Control) {
+    let r = control(scene, c);
+    click(scene, r)
+}
+fn tool(scene: &mut ChatScene, i: usize, c: Control) {
+    let r = scene.tools(i).find(|p| p.0 == c).unwrap().1;
+    click(scene, r);
+}
+#[test]
+fn desktop_drawer_search_and_independent_rail_scroll() {
+    use Control::*;
+    let mut scene = ChatScene::connected(
+        1440,
+        900,
+        "Klub".into(),
+        "Lena".into(),
+        (0..80).map(|i| i.to_string()).collect(),
+    );
+    assert_eq!(scene.geometry.viewport.width, 860);
+    press(&mut scene, Roster);
+    assert_eq!(scene.geometry.roster.width, 60);
+    scene.resize(420, 680);
+    assert_eq!(scene.geometry.viewport.width, 420);
+    press(&mut scene, Menu);
+    press(&mut scene, Group(0));
+    assert!(
+        !scene
+            .controls()
+            .iter()
+            .any(|(c, _)| matches!(c, Channel(_)))
+    );
+    press(&mut scene, Group(0));
+    scene.event(Event::Scroll(i64::MAX), 0);
+    press(&mut scene, Channel(79));
+    assert_eq!(scene.take_action(), Some(Action::Select(79)));
+    assert!(!scene.shell.drawer);
+    let ids = (0..60).map(|i| i.to_string()).collect::<Vec<_>>();
+    scene.snapshot(79, rows(&ids), false);
+    assert_eq!(scene.read_channel(), Some(79));
+    press(&mut scene, Roster);
+    assert_eq!(scene.read_channel(), None);
+    press(&mut scene, Roster);
+    press(&mut scene, Search);
+    scene.event(Event::Text("WITAJ".into()), 0);
+    assert_eq!(scene.shell.found, Some(59));
+    press(&mut scene, Prev);
+    assert_eq!(scene.shell.found, Some(58));
+    press(&mut scene, Next);
+    assert_eq!(scene.shell.found, Some(59));
+    assert_eq!(scene.read_channel(), None);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(!scene.dismissible());
+}
+#[test]
+fn local_actions_round_trip_and_keep_draft() {
+    use Control::*;
+    let mut scene = ChatScene::new(420, 680, 8);
+    tool(&mut scene, 7, Reply(7));
+    scene.event(Event::Text("Cześć!".into()), 0);
+    press(&mut scene, Send);
+    assert!(
+        scene.room().messages[8]
+            .reply
+            .as_ref()
+            .unwrap()
+            .contains("latarki")
+    );
+    scene.event(Event::Text("szkic".into()), 0);
+    tool(&mut scene, 8, Edit(8));
+    scene.event(Event::Text("!".into()), 0);
+    press(&mut scene, Send);
+    assert_eq!(scene.room().draft.body, "szkic");
+    assert_eq!(scene.room().messages[8].body, "Cześć!!");
+    tool(&mut scene, 8, Like(8));
+    assert_eq!(scene.room().messages[8].likes, 1);
+    tool(&mut scene, 8, Copy(8));
+    assert_eq!(scene.take_action(), Some(Action::Copy("Cześć!!".into())));
+    tool(&mut scene, 8, Delete(8));
+    press(&mut scene, Cancel);
+    assert_eq!(scene.room().messages.len(), 9);
+    tool(&mut scene, 8, Delete(8));
+    press(&mut scene, Confirm);
+    assert_eq!(scene.room().messages.len(), 8);
+}
+#[test]
+fn live_actions_target_ids_after_remote_prepend() {
+    use Control::*;
+    let mut scene = live_chat();
+    let ids = ["a".to_string(), "b".to_string(), "c".to_string()];
+    let data = || {
+        rows(&ids).map(|mut m| {
+            m.own = m.id != "a";
+            m
+        })
+    };
+    scene.snapshot(0, data().skip(1), true);
+    assert!(scene.room().messages[1].grouped);
+    tool(&mut scene, 1, Reply(1));
+    scene.event(Event::Text("Hej".into()), 0);
+    press(&mut scene, Send);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Reply(0, "c".into(), "Hej".into()))
+    );
+    scene.finish_send(0, None);
+    tool(&mut scene, 1, Edit(1));
+    scene.event(Event::Text("!".into()), 0);
+    press(&mut scene, Send);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Edit(0, "c".into(), "Witaj!!".into()))
+    );
+    scene.finish_send(0, None);
+    tool(&mut scene, 1, Like(1));
+    assert_eq!(scene.take_action(), Some(Action::Like(0, "c".into(), true)));
+    tool(&mut scene, 1, Delete(1));
+    assert_eq!(scene.take_action(), None);
+    scene.snapshot(0, data(), false);
+    press(&mut scene, Confirm);
+    assert_eq!(scene.take_action(), Some(Action::Delete(0, "c".into())));
+    assert!(!scene.tools(0).any(|p| matches!(p.0, Edit(_) | Delete(_))));
+}
+#[test]
+fn replacing_rows_during_mouse_press_cancels_message_action() {
+    let mut scene = live_chat();
+    let ids = ["a".to_string(), "b".to_string()];
+    scene.snapshot(0, rows(&ids[..1]), false);
+    let r = scene.tools(0).next().unwrap().1;
+    scene.event(Event::Move(r.x + 1, r.y + 1), 0);
+    scene.event(Event::Down, 0);
+    scene.snapshot(0, rows(&ids[1..]), false);
+    scene.event(Event::Up, 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), None);
+    press(&mut scene, Control::Input);
+    scene.event(Event::Text("Szkic".into()), 0);
+    press(&mut scene, Control::Channel(1));
+    assert!(scene.has_drafts());
 }

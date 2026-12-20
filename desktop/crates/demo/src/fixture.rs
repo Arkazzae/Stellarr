@@ -93,7 +93,11 @@ impl From<Message<'_>> for Row {
             author: m.author,
             time: m.time.into(),
             body: m.body.into(),
-            likes: m.likes,
+            likes: m.likes.map_or(0, |n| n.parse().unwrap()),
+            liked: false,
+            reply: None,
+            edited: false,
+            grouped: false,
         }
     }
 }
@@ -138,7 +142,11 @@ pub(super) fn messages(channel: usize, rows: usize) -> Vec<Row> {
             author,
             time: format!("17:4{i}"),
             body: body.into(),
-            likes: None,
+            likes: 0,
+            liked: false,
+            reply: None,
+            edited: false,
+            grouped: false,
         })
         .collect()
 }
