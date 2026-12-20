@@ -25,6 +25,7 @@ pub(super) fn state(m: &Member) -> &'static str {
 }
 
 pub(super) struct Card {
+    banner: Option<Vec<u8>>,
     id: String,
     anchor: i32,
     active: usize,
@@ -236,6 +237,7 @@ impl ChatScene {
         });
         self.shell.card = Some(Card {
             id: m.id.clone(),
+            banner: stellarr_client::images::default_banner(&m.id),
             anchor,
             active: 0,
             pressed: None,
@@ -245,10 +247,22 @@ impl ChatScene {
 impl ChatScene {
     fn card_rect(&self, card: &Card) -> Rect {
         let g = &self.geometry;
-        let w = g.w.saturating_sub(16).min(304);
-        let h = g.h.saturating_sub(16).min(284);
+        let w = g.w.saturating_sub(16).min(320);
+        let detail = self
+            .shell
+            .members
+            .iter()
+            .find(|m| m.id == card.id)
+            .is_some_and(|m| {
+                m.pronouns.is_some()
+                    || m.custom_status.is_some()
+                    || m.bio.is_some()
+                    || self.call_name(&m.id).is_some()
+            });
+        let h = g.h.saturating_sub(16).min(if detail { 344 } else { 254 });
         Rect::new(
-            (g.roster.x - w as i32 - 8).max(8),
+            (g.roster.x - w as i32 + if g.roster.width == 264 { 12 } else { 0 })
+                .clamp(8, (g.w as i32 - w as i32 - 8).max(8)),
             card.anchor.min(g.h as i32 - h as i32 - 8).max(8),
             w,
             h,
@@ -260,10 +274,10 @@ impl ChatScene {
         if self.live.is_some() {
             out.push((
                 Rect::new(
-                    r.x + 14,
-                    r.y + r.height as i32 - 50,
-                    r.width.saturating_sub(28),
-                    36,
+                    r.x + 16,
+                    r.y + r.height as i32 - 60,
+                    r.width.saturating_sub(32),
+                    44,
                 ),
                 if card.id == self.shell.me_id {
                     "Mój profil i preferencje"
@@ -347,14 +361,17 @@ impl ChatScene {
                 14,
                 SOFT,
             );
-            self.member_avatar(s, x, r.y + 30, 52, m);
-            label(s, x, r.y + 88, end, &m.display_name, 18, INK);
+            if let Some(bytes) = &card.banner {
+                s.bitmap(Rect::new(r.x, r.y, r.width, 88), 320, 88, bytes, false);
+            }
+            self.member_avatar(s, x, r.y + 56, 64, m);
+            label(s, x, r.y + 136, end, &m.display_name, 20, INK);
             let mut handle = state(m).to_owned();
             if !m.username.is_empty() {
-                handle = format!("@{}  ·  {handle}", m.username);
+                handle = format!("@{}", m.username);
             }
-            label(s, x, r.y + 114, end, &handle, 13, BODY);
-            let mut y = r.y + 140;
+            label(s, x, r.y + 164, end, &handle, 13, BODY);
+            let mut y = r.y + 190;
             for detail in [
                 m.pronouns.as_deref(),
                 m.custom_status.as_deref(),
@@ -365,7 +382,7 @@ impl ChatScene {
             .flatten()
             {
                 for line in wrap(detail, 13, r.width.saturating_sub(32)) {
-                    if y + 18 > r.y + r.height as i32 - 54 {
+                    if y + 18 > r.y + r.height as i32 - 64 {
                         break;
                     }
                     label(s, x, y, end, line, 13, BODY);
@@ -374,10 +391,24 @@ impl ChatScene {
             }
             for (i, (b, name)) in self.card_buttons(card).into_iter().enumerate() {
                 if i == 0 {
-                    icon(s, name, b.x + 8, b.y + 8, 16, INK);
+                    s.rounded(b, 16, Color::rgba(0, 0, 0, 160));
+                    icon(s, name, b.x + 8, b.y + 8, 16, WHITE);
                 } else {
-                    s.rounded(b, 8, BRAND);
-                    label(s, b.x + 12, b.y + 8, end, name, 14, ON_BRAND);
+                    s.rounded(b, 10, FIELD);
+                    s.border(b, 10, 1, LINE);
+                    label(s, b.x + 12, b.y + 12, end - 38, name, 13, BODY);
+                    icon(
+                        s,
+                        if m.id == self.shell.me_id {
+                            "edit"
+                        } else {
+                            "send"
+                        },
+                        end - 30,
+                        b.y + 14,
+                        16,
+                        BODY,
+                    );
                 }
                 if i == card.active {
                     s.border(b, 8, 1, LILAC);

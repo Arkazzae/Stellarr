@@ -1,4 +1,6 @@
 //! Asset requests stay on the selected server. Scope the queue and cache to one login/server.
+mod banner;
+pub use banner::default_banner;
 pub(crate) mod gallery;
 pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
