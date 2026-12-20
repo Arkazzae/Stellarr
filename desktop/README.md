@@ -48,6 +48,8 @@ Keep a device with working keys. The desktop app cannot set up or rotate keys, v
 
 Select a speaker-marked channel in the sidebar. You join muted. Use the voice bar to enable the microphone, deafen or leave. Deafening also mutes your microphone. Enable the microphone separately after restoring playback. Opening the social panel mutes the microphone. Check its state before speaking.
 
+While the window has focus, press **Ctrl+Shift+M** to mute, **Ctrl+Shift+D** to deafen and mute, or **Ctrl+Shift+L** to leave. Use Command instead of Ctrl on macOS. Repeating a shortcut never turns the microphone back on. The voice strip stays visible in direct messages, settings and file dialogs inside the app. Select **Wycisz** while the microphone is live or **Rozłącz** to leave, even during a pending request.
+
 The app uses the system's default audio devices and mono Opus at 48 kHz. Allow microphone access in your OS and use headphones to reduce echo. The media server must be reachable over UDP. The client has no TURN or TCP relay fallback, in-app device selector, echo cancellation, noise suppression, private calls, camera or screen sharing.
 
 ## Settings and moderation

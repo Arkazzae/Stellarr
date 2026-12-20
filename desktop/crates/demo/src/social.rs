@@ -266,7 +266,7 @@ impl ChatScene {
             x,
             width: w,
             end: x + w as i32,
-            bottom: self.geometry.h as i32 - 73,
+            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 73,
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -310,7 +310,7 @@ impl ChatScene {
         } else {
             for (i, row) in p.entries().into_iter().enumerate() {
                 let y = 95 + i as i32 * 76 - p.scroll;
-                if y < 95 || y + 70 > bottom - 22 {
+                if y < 95 || y + 60 > bottom - 22 {
                     continue;
                 }
                 for (col, (text, op)) in row.actions.into_iter().enumerate() {
@@ -524,7 +524,7 @@ impl ChatScene {
                 }
                 for (i, row) in entries.iter().enumerate() {
                     let y = 95 + i as i32 * 76 - p.scroll;
-                    if y >= 95 && y + 70 <= bottom - 22 {
+                    if y >= 95 && y + 60 <= bottom - 22 {
                         label(s, x, y + 2, end, &row.text, 15, INK);
                         s.fill(Rect::new(x, y + 68, w, 1), LINE);
                     }
@@ -695,6 +695,74 @@ mod tests {
             scene.event(e, 0);
         }
     }
+    fn live_voice(w: u32, h: u32) -> ChatScene {
+        let mut scene = chat();
+        scene.resize(w, h);
+        let mut voice = stellarr_client::voice::fixture();
+        voice.select(Some(0));
+        scene.voice = Some(voice);
+        scene.voice_update(stellarr_client::voice::Update::Connected(1));
+        scene.voice.as_mut().unwrap().mute();
+        assert!(!scene.voice.as_ref().unwrap().muted);
+        scene
+    }
+
+    #[test]
+    fn voice_safety_controls_preempt_busy_tools() {
+        let mut scene = live_voice(420, 640);
+        scene.open_search();
+        scene.event(Event::Text("tekst".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(scene.take_action(), Some(Action::Chat(..))));
+        let bar = scene.voice_overlay().unwrap();
+        assert_eq!(bar, Rect::new(0, 0, 420, 42));
+        let button = |s: &ChatScene, target| {
+            s.voice_safety_buttons(bar)
+                .find(|(c, _)| *c == target)
+                .unwrap()
+                .1
+        };
+        let mut surface = Surface::new(420, 640);
+        scene.draw(&mut surface);
+        assert_eq!(&surface.pixels()[..4], &[24, 24, 27, 255]);
+        let mute = button(&scene, Control::Mute);
+        click(&mut scene, mute);
+        assert!(scene.voice.as_ref().unwrap().muted);
+        click(&mut scene, mute);
+        for key in [Key::VoiceMute, Key::VoiceDeafen, Key::VoiceDeafen] {
+            scene.event(Event::Key(key), 0);
+        }
+        assert!(scene.voice.as_ref().is_some_and(|v| v.muted && v.deaf));
+        let leave = button(&scene, Control::Hangup);
+        click(&mut scene, leave);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        assert!(scene.tools.is_open());
+        assert!(scene.take_action().is_none());
+    }
+
+    #[test]
+    fn compact_social_voice_keeps_first_contact_and_shortcuts_reachable() {
+        let mut scene = live_voice(320, 300);
+        scene.activate(Control::Social);
+        assert!(scene.voice.as_ref().unwrap().muted);
+        assert_eq!(scene.voice_overlay(), Some(Rect::new(0, 258, 320, 42)));
+        scene.social_result(View::List(state()));
+        let read = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(button, _, _)| matches!(button, Button::Run(Op::Read(..))))
+            .unwrap()
+            .1;
+        click(&mut scene, read);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Read(..)))
+        ));
+        scene.event(Event::Key(Key::VoiceLeave), 0);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        assert!(scene.social.open);
+    }
+
     #[test]
     fn private_panel_isolates_channel_draft_recipient_and_recovery_input() {
         let mut scene = chat();

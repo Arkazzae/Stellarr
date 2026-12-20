@@ -221,7 +221,12 @@ impl ChatScene {
         let rail = g.rail;
         let x = rail.x;
         let end = x + rail.width as i32;
-        let h = g.h as i32;
+        let h = g.h as i32
+            - if self.shell.drawer {
+                self.voice_inset() as i32
+            } else {
+                0
+            };
         s.fill(Rect::new(0, 0, x as u32, g.h), rgb(9, 9, 11));
         s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
@@ -513,6 +518,7 @@ impl ChatScene {
     pub fn draw(&self, s: &mut Surface) {
         if self.social.open {
             self.draw_social(s);
+            self.paint_voice_overlay(s);
             return;
         }
         let g = &self.geometry;
@@ -555,24 +561,8 @@ impl ChatScene {
                 icon(s, "warning", end - 125, 62, 18, RED)
             }
         }
-        if let Some(vs) = &self.voice
-            && let Some(i) = vs.current
-        {
-            let y = v.y - 42;
-            s.fill(Rect::new(v.x, y, v.width, 42), PANEL);
-            let status = if !vs.connected {
-                "Łączenie…"
-            } else if vs.deaf {
-                "Dźwięk wyłączony"
-            } else if vs.muted {
-                "Mikrofon wyłączony"
-            } else {
-                "Mikrofon włączony"
-            };
-            let color = if vs.muted { BODY } else { MINT };
-            icon(s, "signal", v.x + 16, y + 12, 18, color);
-            label(s, v.x + 42, y + 3, end - 128, &vs.rooms[i].name, 13, color);
-            label(s, v.x + 42, y + 21, end - 128, status, 12, color);
+        if self.voice_inset() > 0 && self.voice_overlay().is_none() {
+            self.paint_voice_status(s, Rect::new(v.x, v.y - 42, v.width, 42), end - 128);
         }
         self.draw_messages(s);
         if let Some(mode) = &self.room().mode {
@@ -726,5 +716,65 @@ impl ChatScene {
             self.paint_roster(s)
         }
         self.draw_tools(s);
+        self.paint_voice_overlay(s);
+    }
+}
+
+impl ChatScene {
+    fn paint_voice_status(&self, s: &mut Surface, r: Rect, right: i32) {
+        let Some(v) = &self.voice else { return };
+        let Some(i) = v.current else { return };
+        let status = if !v.connected {
+            "Łączenie…"
+        } else if v.deaf {
+            "Dźwięk wyłączony"
+        } else if v.muted {
+            "Mikrofon wyłączony"
+        } else {
+            "Mikrofon włączony"
+        };
+        let color = if v.muted { BODY } else { MINT };
+        s.fill(r, PANEL);
+        icon(
+            s,
+            if v.muted { "micSlash" } else { "mic" },
+            r.x + 12,
+            r.y + 12,
+            18,
+            color,
+        );
+        label(s, r.x + 36, r.y + 3, right, &v.rooms[i].name, 13, color);
+        label(s, r.x + 36, r.y + 21, right, status, 12, color);
+    }
+    fn paint_voice_overlay(&self, s: &mut Surface) {
+        let Some(r) = self.voice_overlay() else {
+            return;
+        };
+        let right = self
+            .voice_safety_buttons(r)
+            .map(|(_, b)| b.x)
+            .min()
+            .unwrap_or_default()
+            - 4;
+        self.paint_voice_status(s, r, right);
+        for (c, b) in self.voice_safety_buttons(r) {
+            let (name, bg) = if c == Mute {
+                ("Wycisz", SOFT)
+            } else {
+                ("Rozłącz", rgb(142, 47, 51))
+            };
+            s.rounded(b, 9, bg);
+            if self.voice_overlay_hit() == Some(c) {
+                s.border(b, 9, 1, LILAC);
+            }
+            draw(
+                s,
+                b.x + (b.width as i32 - width(name, 14) as i32) / 2,
+                b.y + 8,
+                name,
+                14,
+                INK,
+            );
+        }
     }
 }

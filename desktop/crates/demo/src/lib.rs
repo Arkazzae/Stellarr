@@ -114,6 +114,7 @@ pub struct ChatScene {
     geometry: Geometry,
     focus: Focus<Control>,
     pointer: Option<(i32, i32)>,
+    voice_press: Option<Control>,
     shell: Shell,
     fade: Fade,
     action: Option<Action>,
@@ -149,6 +150,7 @@ impl ChatScene {
             active: 1,
             focus: Focus::default(),
             pointer: None,
+            voice_press: None,
             shell: Shell::demo(),
             fade: Fade::default(),
             action: None,
@@ -174,9 +176,12 @@ impl ChatScene {
             self.shell.search,
             self.room().mode.is_some(),
         );
-        if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
-            next.viewport.y += 42;
-            next.viewport.height = next.viewport.height.saturating_sub(42);
+        let inset = self.voice_inset();
+        next.viewport.y += inset as i32;
+        next.viewport.height = next.viewport.height.saturating_sub(inset);
+        if self.shell.drawer {
+            next.rail.height = next.rail.height.saturating_sub(inset);
+            next.servers.height = next.servers.height.saturating_sub(inset);
         }
         self.grow_field(&mut next);
         for room in &mut self.rooms {
@@ -201,7 +206,17 @@ impl ChatScene {
         self.rooms[self.active].timeline.scroll_by(delta)
     }
 
+    fn voice_inset(&self) -> u32 {
+        if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+            42
+        } else {
+            0
+        }
+    }
     pub fn cursor(&self) -> Cursor {
+        if self.voice_overlay_hit().is_some() {
+            return Cursor::Pointer;
+        }
         if self.social.open {
             return self.social.cursor();
         }
@@ -216,6 +231,9 @@ impl ChatScene {
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
+        if self.voice_event(&event) {
+            return true;
+        }
         if self.social.open {
             self.social_event(event);
             return true;

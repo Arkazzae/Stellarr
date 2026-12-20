@@ -455,7 +455,18 @@ impl ChatScene {
                 ));
                 list.push((
                     Logout,
-                    Rect::new(g.rail.x + g.rail.width as i32 - 50, g.h as i32 - 56, 34, 34),
+                    Rect::new(
+                        g.rail.x + g.rail.width as i32 - 50,
+                        g.h as i32
+                            - if self.shell.drawer {
+                                self.voice_inset() as i32
+                            } else {
+                                0
+                            }
+                            - 56,
+                        34,
+                        34,
+                    ),
                 ))
             }
             self.nav(|c, r| {
@@ -533,9 +544,14 @@ impl ChatScene {
         };
         let g = &self.geometry;
         let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
+            let inset = if self.overlay() {
+                self.voice_inset() as i32
+            } else {
+                0
+            };
             (
                 &mut self.shell.roster_y,
-                self.shell.members.len() as i32 * 44 + 148 - g.h as i32,
+                self.shell.members.len() as i32 * 44 + 148 - g.h as i32 + inset,
             )
         } else if x < g.viewport.x || self.shell.drawer {
             if x < g.rail.x {
@@ -859,5 +875,86 @@ impl ChatScene {
                 .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
             self.relayout();
         }
+    }
+}
+
+impl ChatScene {
+    /// Keep a separate hit area above busy dialogs and outside the DM editor.
+    pub(super) fn voice_overlay(&self) -> Option<Rect> {
+        let h = self.voice_inset();
+        if h == 0 {
+            return None;
+        }
+        let g = &self.geometry;
+        let y = if self.social.open {
+            g.h.saturating_sub(h)
+        } else if self.tools.is_open() {
+            0
+        } else if self.shell.drawer || self.overlay() {
+            g.h.saturating_sub(h)
+        } else {
+            return None;
+        };
+        Some(Rect::new(0, y as i32, g.w, h))
+    }
+    pub(super) fn voice_safety_buttons(&self, r: Rect) -> impl Iterator<Item = (Control, Rect)> {
+        let live = self.voice.as_ref().is_some_and(|v| v.connected && !v.muted);
+        let x = r.width as i32;
+        [
+            (Hangup, Rect::new(x - 92, r.y + 4, 80, 34)),
+            (Mute, Rect::new(x - 178, r.y + 4, 80, 34)),
+        ]
+        .into_iter()
+        .take(if live { 2 } else { 1 })
+    }
+    pub(super) fn voice_overlay_hit(&self) -> Option<Control> {
+        let (x, y) = self.pointer?;
+        self.voice_safety_buttons(self.voice_overlay()?)
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(c, _)| c)
+    }
+    pub(super) fn voice_event(&mut self, event: &Event) -> bool {
+        let action = match event {
+            Event::Key(Key::VoiceMute) => Mute,
+            Event::Key(Key::VoiceLeave) => Hangup,
+            Event::Key(Key::VoiceDeafen) => Deafen,
+            Event::Blur | Event::Leave => {
+                self.voice_press = None;
+                self.pointer = None;
+                return false;
+            }
+            Event::Move(x, y) => {
+                if self.voice_overlay().is_some() {
+                    self.pointer = Some((*x, *y));
+                }
+                return false;
+            }
+            Event::Down => {
+                self.voice_press = self.voice_overlay_hit();
+                return self.voice_press.is_some();
+            }
+            Event::Up if self.voice_press.is_some() => {
+                let pressed = self.voice_press.take();
+                if self.voice_overlay_hit() != pressed {
+                    return true;
+                }
+                pressed.unwrap()
+            }
+            _ => return false,
+        };
+        // These are one-way safety controls. Only the normal voice bar can
+        // reactivate capture, even if a key repeats or a modal closes.
+        if let Some(v) = &mut self.voice
+            && v.current.is_some()
+        {
+            match action {
+                Hangup => self.leave_voice(),
+                Mute if !v.muted => v.mute(),
+                Deafen if !v.deaf => v.deafen(),
+                _ => {}
+            }
+            self.focus.pressed = None;
+        }
+        true
     }
 }

@@ -11,6 +11,26 @@ pub struct Input {
     composing: bool,
 }
 
+fn voice_shortcut(key: &WKey, mods: ModifiersState) -> Option<Key> {
+    let command = if cfg!(target_os = "macos") {
+        mods.super_key()
+    } else {
+        mods.control_key()
+    };
+    if !command || !mods.shift_key() || mods.alt_key() {
+        return None;
+    }
+    let WKey::Character(letter) = key else {
+        return None;
+    };
+    match letter.to_ascii_lowercase().as_str() {
+        "m" => Some(Key::VoiceMute),
+        "d" => Some(Key::VoiceDeafen),
+        "l" => Some(Key::VoiceLeave),
+        _ => None,
+    }
+}
+
 impl Input {
     pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
         Some(match event {
@@ -67,7 +87,13 @@ impl Input {
                 event,
                 is_synthetic: false,
                 ..
-            } if event.state.is_pressed() && !self.composing => {
+            } if event.state.is_pressed() => {
+                if let Some(key) = voice_shortcut(&event.logical_key, self.modifiers) {
+                    return (!event.repeat).then_some(Event::Key(key));
+                }
+                if self.composing {
+                    return None;
+                }
                 use NamedKey::*;
                 let movement = |key| {
                     if self.modifiers.shift_key() {
@@ -195,5 +221,24 @@ mod tests {
             Some(Event::Blur)
         ));
         assert!(!input.composing);
+    }
+}
+
+#[test]
+fn shortcuts_require_command_and_shift() {
+    let cmd = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    for (letter, key) in [
+        ("M", Key::VoiceMute),
+        ("d", Key::VoiceDeafen),
+        ("L", Key::VoiceLeave),
+    ] {
+        let k = WKey::Character(letter.into());
+        assert_eq!(voice_shortcut(&k, cmd | ModifiersState::SHIFT), Some(key));
+        assert_eq!(voice_shortcut(&k, cmd), None);
+        assert_eq!(voice_shortcut(&k, ModifiersState::SHIFT), None);
     }
 }
