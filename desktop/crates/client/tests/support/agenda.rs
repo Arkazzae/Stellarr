@@ -213,6 +213,7 @@ pub(super) async fn notification(
         .json()
         .await
         .unwrap();
+    waitlist(reader, host, origin).await;
     let owner = boot["members"]
         .as_array()
         .unwrap()
@@ -254,4 +255,57 @@ pub(super) async fn notification(
         })
         .await;
     reader.operation(Op::Agenda(Inbox(None)),|r|matches!(r,ResultView::Agenda(View::Inbox(page)) if page.items.iter().all(|n|n.id!=id))).await;
+}
+
+async fn waitlist(reader: &mut Reader, host: &Http, origin: &str) {
+    use stellarr_client::chat_ops::agenda::events::{Action, Draft};
+    let op = |action| Op::Agenda(Calendar(action));
+    let draft = Draft {
+        original: None,
+        name: "Waitlist".into(),
+        description: String::new(),
+        start: utc_after(150),
+        end: utc_after(180),
+        zone: "UTC".into(),
+        repeat: "none".into(),
+        voice: None,
+        place: "Club".into(),
+        announce: None,
+        seats: Some(1),
+    };
+    let saved = std::cell::RefCell::new(None);
+    reader
+        .operation(op(Action::Save(Box::new(draft))), |r| {
+            let ResultView::Agenda(View::Meeting(e)) = r else {
+                return false;
+            };
+            saved.replace(Some(e.version()));
+            true
+        })
+        .await;
+    let v = saved.take().unwrap();
+    let url = format!(
+        "{origin}/api/events/{}/occurrences/{}/signup",
+        v.id, v.occurrence
+    );
+    host.put(&url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.operation(Op::Agenda(Attend(v.id.clone(),v.occurrence.clone(),true)),|r| matches!(r,ResultView::Agenda(View::Meeting(e)) if e.mine.as_deref()==Some("waiting")&&e.my_position==Some(1))).await;
+    reader.operation(op(Action::People(v.clone(),None)),|r| matches!(r,ResultView::Agenda(View::People(p)) if p.people.len()==2&&p.people[1].position==Some(1))).await;
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        op(Action::Cancel(v.clone()))
+    )));
+    reader.wait(|event,_|matches!(event,Event::Chat(_,ResultView::Error(message)) if message.contains("zmieniło"))).await;
+    host.delete(url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    reader.operation(op(Action::Get(v.id)),|r|matches!(r,ResultView::Agenda(View::Meeting(e)) if e.mine.as_deref()==Some("signed")&&e.waiting==0)).await;
 }

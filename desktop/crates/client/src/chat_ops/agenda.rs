@@ -217,6 +217,12 @@ pub(super) async fn execute(
     let valid = |e: &Meeting| {
         e.server_id == scope.server_id && valid_id(&e.id) && valid_id(&e.occurrence_id)
     };
+    if let Cancel(id) | SendNow(id) | Save(Some(id), ..) = &request {
+        let rows: Vec<Scheduled> = read(get("scheduled")).await?;
+        if !rows.iter().any(|m| m.id == *id && here(m)) {
+            return Err("Nie ma już tej wiadomości w kolejce kanału.");
+        }
+    }
     Ok(match request {
         Inbox(before) => {
             let req = get("notifications").query(&[("beforeSequence", before)]);
