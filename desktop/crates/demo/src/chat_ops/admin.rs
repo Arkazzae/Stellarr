@@ -52,6 +52,11 @@ const PERMISSIONS: [(&str, &str); 18] = [
 ];
 
 impl ChatScene {
+    pub(crate) fn open_account_card(&mut self) {
+        self.tools
+            .show("Konto", "", vec![request("Odśwież", Request::Account)]);
+        self.choose(0)
+    }
     pub(crate) fn open_admin(&mut self) {
         if self.live.is_none() {
             return;

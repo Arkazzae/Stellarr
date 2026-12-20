@@ -445,7 +445,7 @@ mod tests {
                 name.into()
             },
             presence: "online".into(),
-            avatar_url: None,
+            ..Default::default()
         });
         scene.mention_members(&users);
         scene

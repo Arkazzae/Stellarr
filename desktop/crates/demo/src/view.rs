@@ -490,74 +490,6 @@ impl ChatScene {
             }
         }
     }
-    fn paint_roster(&self, s: &mut Surface) {
-        let g = &self.geometry;
-        let r = g.roster;
-        let x = r.x;
-        let mini = r.width == 60;
-        s.fill(r, PANEL);
-        s.fill(Rect::new(x, 0, 1, g.h), LINE);
-        s.fill(Rect::new(x, 51, r.width, 1), LINE);
-        if !mini {
-            icon(s, "users", x + 16, 16, 20, BODY);
-            draw(s, x + 46, 14, "Osoby", 18, INK)
-        }
-        self.button(
-            s,
-            Roster,
-            Rect::new(g.w as i32 - 48, 10, 32, 32),
-            if mini { "caretL" } else { "x" },
-        );
-        s.with_clip(Rect::new(x, 52, r.width, g.h.saturating_sub(52)), |s| {
-            let mut y = 64 - self.shell.roster_y;
-            let members = &self.shell.members;
-            if members.is_empty() && !mini {
-                draw(s, x + 20, y, "Nikogo tu nie ma.", 13, DIM)
-            }
-            for (online, title) in [(true, "W SIECI"), (false, "POZA SIECIĄ")] {
-                let rows = members.iter().filter(|m| m.2 == online);
-                let n = rows.clone().count();
-                if n == 0 {
-                    continue;
-                }
-                if !mini {
-                    draw(s, x + 20, y, &format!("{title}  ·  {n}"), 12, DIM);
-                    y += 22;
-                }
-                for (id, name, _) in rows {
-                    if y > g.h as i32 {
-                        return;
-                    }
-                    if y + 44 > 52 {
-                        avatar(
-                            self,
-                            s,
-                            x + if mini { 14 } else { 20 },
-                            y + 6,
-                            32,
-                            id,
-                            Some(online),
-                        );
-                        if !mini {
-                            label(
-                                s,
-                                x + 64,
-                                y + 12,
-                                g.w as i32 - 16,
-                                name,
-                                14,
-                                if online { INK } else { DIM },
-                            )
-                        }
-                    }
-                    y += 44;
-                }
-                if !mini {
-                    y += 16
-                }
-            }
-        });
-    }
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| self.paint_scene(s))
     }
@@ -836,6 +768,7 @@ impl ChatScene {
             self.paint_roster(s)
         }
         self.paint_suggestions(s);
+        self.paint_card(s);
         self.emoji.draw(s, self.picker_area());
         self.draw_tools(s);
         if self.appearance.open {

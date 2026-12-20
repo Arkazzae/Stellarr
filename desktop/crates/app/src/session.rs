@@ -462,18 +462,7 @@ impl Session {
                     member.avatar_url.clone().unwrap_or_default(),
                 );
             }
-            chat.members(
-                self.members
-                    .iter()
-                    .map(|m| {
-                        (
-                            m.id.clone(),
-                            m.display_name.clone(),
-                            m.presence != "offline" && m.presence != "invisible",
-                        )
-                    })
-                    .collect(),
-            );
+            chat.roster_members(&self.members);
         }
     }
 

@@ -38,6 +38,7 @@ mod editor;
 mod fixture;
 mod images;
 mod inline;
+mod roster;
 mod shell;
 mod social;
 mod suggestions;
@@ -272,6 +273,9 @@ impl ChatScene {
         }
         if self.social.open {
             self.social_event(event);
+            return true;
+        }
+        if self.card_event(&event) {
             return true;
         }
         if self.no_text() {

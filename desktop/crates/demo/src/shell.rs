@@ -46,6 +46,7 @@ pub(super) enum Control {
     Format,
     Style(Key),
     More(usize),
+    Person(usize),
     Roster,
     Close,
     Search,
@@ -120,7 +121,8 @@ pub(super) struct Shell {
     pub server: usize,
     pub channels: Vec<(String, String)>,
     pub me_id: String,
-    pub members: Vec<(String, String, bool)>,
+    pub members: Vec<stellarr_client::Member>,
+    pub card: Option<roster::Card>,
     pub unread: Vec<u32>,
     pub collapsed: Vec<usize>,
     pub order: Vec<usize>,
@@ -135,7 +137,7 @@ impl Shell {
             members: PEOPLE
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (p.0.into(), p.0.into(), i != 3))
+                .map(|(i, p)| roster::demo_member(p.0.into(), p.0.into(), i != 3))
                 .collect(),
             channels: [
                 ("Sprawy klubowe i spotkania", "Klub"),
@@ -234,11 +236,11 @@ impl ChatScene {
         self.shell.me_id = id
     }
     pub fn members(&mut self, m: Vec<(String, String, bool)>) {
-        self.shell.roster_y = self
-            .shell
-            .roster_y
-            .min((m.len() as i32 * 44 + 148 - self.geometry.h as i32).max(0));
-        self.shell.members = m;
+        let members = m
+            .into_iter()
+            .map(|(id, name, online)| roster::demo_member(id, name, online))
+            .collect::<Vec<_>>();
+        self.roster_members(&members);
     }
     pub fn channels(&mut self, c: Vec<(String, String)>) {
         self.shell.channels = c;
@@ -495,7 +497,8 @@ impl ChatScene {
             list.push((Close, Rect::new(0, 0, g.w, g.h)))
         }
         if !self.shell.drawer && g.roster.width > 0 {
-            list.push((Roster, Rect::new(g.w as i32 - 48, 10, 32, 32)));
+            list.push((Roster, self.roster_toggle()));
+            self.roster_rows(|i, r| list.push((Person(i), r)));
         }
         if !self.overlay() && (self.shell.drawer || v.x > 0) {
             for i in 0..self.shell.servers.len() {
@@ -612,6 +615,7 @@ impl ChatScene {
             let ok = match c {
                 Channel(_) | Group(_) | Level(_) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
+                Person(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
                 Close if self.overlay() => x < g.roster.x,
@@ -643,16 +647,14 @@ impl ChatScene {
         };
         let g = &self.geometry;
         let server_height = self.server_clip().height;
+        let roster_max = self.roster_limit();
         let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
             let inset = if self.overlay() {
                 self.voice_inset() as i32
             } else {
                 0
             };
-            (
-                &mut self.shell.roster_y,
-                self.shell.members.len() as i32 * 44 + 148 - g.h as i32 + inset,
-            )
+            (&mut self.shell.roster_y, roster_max + inset)
         } else if x < g.viewport.x || self.shell.drawer {
             if x < g.rail.x {
                 (
@@ -672,7 +674,8 @@ impl ChatScene {
         true
     }
     pub fn dismissible(&self) -> bool {
-        self.suggesting()
+        self.shell.card.is_some()
+            || self.suggesting()
             || self.emoji.is_open()
             || self.shell.format
             || self.appearance.open
@@ -783,6 +786,7 @@ impl ChatScene {
                 self.focus.focused = Some(Input);
             }
             Menu => self.shell.drawer = true,
+            Person(i) => self.show_card(i),
             Roster => {
                 self.shell.roster = Some(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;

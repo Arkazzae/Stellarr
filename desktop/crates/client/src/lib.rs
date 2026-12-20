@@ -31,7 +31,7 @@ pub struct Channel {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
     #[serde(default)]
@@ -40,6 +40,9 @@ pub struct Member {
     pub display_name: String,
     pub presence: String,
     pub avatar_url: Option<String>,
+    pub custom_status: Option<String>,
+    pub pronouns: Option<String>,
+    pub bio: Option<String>,
 }
 
 pub fn account_url(input: &str, path: &str) -> ResultWire<String> {
