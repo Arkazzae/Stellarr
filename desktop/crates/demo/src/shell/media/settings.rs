@@ -92,6 +92,16 @@ impl Settings {
                 name,
             ));
         }
+        for (i, name) in ["Tablica dźwięków", "Skróty głosowe"]
+            .into_iter()
+            .enumerate()
+        {
+            b.push((
+                Tune(24 + i as u8, true),
+                Rect::new(self.rect.x + 12, self.rect.y + 246 + 46 * i as i32, 176, 40),
+                name,
+            ));
+        }
         for (i, &id) in FIELDS[self.tab].iter().enumerate() {
             let y = self.row(i);
             match id {
@@ -176,16 +186,15 @@ impl Settings {
                 match id {
                     2 => {
                         value = if v.push_to_talk() {
-                            "Przytrzymaj F8"
+                            format!("Przytrzymaj {}", v.keys.label(4))
                         } else {
-                            "Otwarty mikrofon"
+                            "Otwarty mikrofon".into()
                         }
-                        .into()
                     }
                     4 => value = format!("WebRTC · {value}"),
                     5 => value = format!("AEC3 · {value}"),
                     6 => value = format!("AGC2 · {value}"),
-                    7 if v.push_to_talk() => value = "Pomijana przy F8".into(),
+                    7 if v.push_to_talk() => value = "Pomijana przy PTT".into(),
                     _ => {}
                 }
                 let end = right - if matches!(id, 5..=7) { 112 } else { 96 };

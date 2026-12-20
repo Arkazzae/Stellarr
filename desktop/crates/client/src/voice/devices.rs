@@ -140,7 +140,13 @@ impl Controller {
         match index {
             0 => format!("{:+} dB", t.input_gain_db),
             1 => format!("{}%", t.output_volume),
-            2 => if self.routes.ptt { "F8" } else { "Głos" }.into(),
+            2 => {
+                if self.routes.ptt {
+                    self.keys.label(4)
+                } else {
+                    "Głos".into()
+                }
+            }
             3 => {
                 if t.opus == 0 {
                     "Opus Auto".into()

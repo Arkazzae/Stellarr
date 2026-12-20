@@ -4,6 +4,7 @@ mod activities;
 mod admin;
 mod agenda;
 mod attachments;
+mod board;
 mod form;
 mod memo;
 mod moderation;
@@ -68,6 +69,7 @@ fn reaction(emoji: &str) -> &str {
 enum Pick {
     OpenWeb(String),
     Memo(memo::Step),
+    Board(Box<board::Step>),
     Credential(security::Step),
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
@@ -126,6 +128,7 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 #[derive(Default)]
 pub(super) struct Tools {
     memo: memo::Memo,
+    board: board::State,
     game: Option<activities::Game>,
     permissions: Vec<String>,
     files: Vec<PathBuf>,
@@ -437,6 +440,7 @@ impl ChatScene {
                 );
                 self.tools.error = error.into();
             }
+            ResultView::Board(view) => self.board_view(*view),
             ResultView::Memo(clip) => self.receive_memo(clip),
             ResultView::Error(e) => self.tools.error = e.into(),
             ResultView::Done => {
@@ -518,6 +522,12 @@ impl ChatScene {
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::Board(step) => {
+                let Some(req) = self.board_pick(*step) else {
+                    return;
+                };
+                Op::Board(Box::new(req))
+            }
             Pick::Memo(step) => {
                 let Some(op) = self.memo_choose(step) else {
                     return;
@@ -799,6 +809,9 @@ impl ChatScene {
     pub(super) fn tools_event(&mut self, e: &Event) -> bool {
         if self.live.is_none() {
             return false;
+        }
+        if !self.tools.busy && self.board_drop(e) {
+            return true;
         }
         if !self.tools.busy
             && let Event::Drop(path) = e

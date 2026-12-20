@@ -32,6 +32,10 @@ const PARAMS: [&str; 17] = [
 ];
 impl ChatScene {
     pub(super) fn media_action(&mut self, c: Control) {
+        if let Tune(n @ (24 | 25), _) = c {
+            self.sound_menu(n == 25);
+            return;
+        }
         let wide = self.wide_audio();
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
@@ -209,6 +213,8 @@ impl ChatScene {
                 return buttons;
             }
             if page == 4 {
+                add(Tune(24, true), "Dźwięki", 2, false);
+                add(Tune(25, true), "Skróty", 2, true);
                 add(Tune(17, true), "Zapisz lokalnie", 1, true);
                 add(Tune(18, true), "Domyślne", 1, false);
             }
@@ -313,7 +319,11 @@ impl ChatScene {
                 );
             }
             if v.sources.is_empty() && v.source().is_none() {
-                add(VideoQuality, v.quality(), 1, true);
+                if v.direct().is_none() && self.live.is_some() && !self.social.open {
+                    add(Tune(24, true), "Dźwięki", 1, true);
+                } else {
+                    add(VideoQuality, v.quality(), 1, true);
+                }
             }
             if !v.sources.is_empty() {
                 add(
@@ -412,17 +422,12 @@ impl ChatScene {
                     );
                 }
             } else if page == 4 {
-                label(
-                    s,
-                    x,
-                    bottom - 158,
-                    end,
-                    "Zapisz ustawienia i nazwy urządzeń",
-                    13,
-                    BODY,
-                );
-                label(s, x, bottom - 138, end, "na tym komputerze.", 13, BODY);
-                label(s, x, bottom - 111, end, v.save_notice, 13, MINT);
+                let message = if v.save_notice.is_empty() {
+                    "Zapis obejmuje nazwy urządzeń."
+                } else {
+                    v.save_notice
+                };
+                label(s, x, bottom - 158, end, message, 13, MINT);
             }
             for row in 0..match page {
                 4 => 1,
@@ -519,16 +524,13 @@ impl ChatScene {
                 );
             }
             if v.push_to_talk() && !v.deaf {
+                let talk = format!("Mów · {}", v.keys.label(4));
                 label(
                     s,
                     x,
                     bottom - 158,
                     mid,
-                    if v.muted {
-                        "Przytrzymaj F8"
-                    } else {
-                        "● Nadajesz"
-                    },
+                    if v.muted { &talk } else { "● Nadajesz" },
                     13,
                     MINT,
                 );
