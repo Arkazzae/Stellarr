@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 #[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
-fn atlas(size: u32) -> &'static [u8] {
+const fn atlas(size: u32) -> &'static [u8] {
     match size {
         13 => include_bytes!("text/13.bin"),
         18 => include_bytes!("text/18.bin"),
@@ -40,7 +40,7 @@ fn advance(record: &[u8]) -> u64 {
 }
 
 // Indices follow the atlas bake order, checked against CHARACTERS in tests.
-fn extended_index(c: char) -> Option<usize> {
+const fn extended_index(c: char) -> Option<usize> {
     Some(match c {
         'Ą' => 95,
         'Ć' => 96,
@@ -114,6 +114,40 @@ pub fn width(value: &str, size: u32) -> u32 {
     (pen / 64).min(u32::MAX.into()) as u32
 }
 
+// Keep the common Latin range in a small direct lookup. Zero means the
+// current line needs grapheme segmentation. All baked advances are positive.
+const fn latin(atlas: &[u8]) -> [u16; 384] {
+    let mut widths = [0; 384];
+    let mut n = 0;
+    while n < widths.len() {
+        let c = char::from_u32(n as u32).unwrap();
+        let index = match c {
+            ' '..='~' => Some(n - 32),
+            '\0'..='\x1f' | '\x7f' => Some('?' as usize - 32),
+            _ => extended_index(c),
+        };
+        if let Some(i) = index {
+            widths[n] = u16::from_le_bytes([atlas[i * 8], atlas[i * 8 + 1]]);
+        }
+        n += 1;
+    }
+    widths
+}
+fn advances(size: u32) -> &'static [u16; 384] {
+    match size {
+        12 => &const { latin(atlas(12)) },
+        13 => &const { latin(atlas(13)) },
+        15 => &const { latin(atlas(15)) },
+        16 => &const { latin(atlas(16)) },
+        18 => &const { latin(atlas(18)) },
+        19 => &const { latin(atlas(19)) },
+        20 => &const { latin(atlas(20)) },
+        25 => &const { latin(atlas(25)) },
+        28 => &const { latin(atlas(28)) },
+        _ => &const { latin(atlas(14)) },
+    }
+}
+
 /// Greedily wraps by rounded pixel advance, returning borrowed lines.
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
@@ -122,8 +156,17 @@ pub fn width(value: &str, size: u32) -> u32 {
 /// use the ordinary glyph fallback. Overlong words split at grapheme
 /// boundaries, allowing one character to exceed the limit even at zero width.
 pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str> {
+    wrap_inner(value, size, max_width, true)
+}
+
+fn wrap_inner(
+    value: &str,
+    size: u32,
+    max_width: u32,
+    mut simple: bool,
+) -> impl Iterator<Item = &str> {
     let atlas = atlas(size);
-    let simple = value.chars().all(bundled);
+    let widths = advances(size);
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
         let line = remaining.take()?.trim_start_matches(' ');
@@ -153,23 +196,52 @@ pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str
             }
             None
         };
-        let found = if simple {
-            line.char_indices()
-                .find_map(|(i, c)| scan(i, c, advance(glyph(atlas, c)), &mut pen, &mut last_space))
-        } else {
-            units(line).find_map(|(i, u)| {
-                scan(
+        if simple {
+            for (i, c) in line.char_indices() {
+                let n = widths.get(c as usize).copied().unwrap_or_else(|| {
+                    if bundled(c) {
+                        advance(glyph(atlas, c)) as u16
+                    } else {
+                        0
+                    }
+                });
+                if n == 0 {
+                    simple = false;
+                    break;
+                }
+                if let Some((head, tail)) = scan(i, c, n.into(), &mut pen, &mut last_space) {
+                    // A combining mark can change the width of the scalar
+                    // that overflowed. Recheck that line by grapheme.
+                    if !matches!(c, '\n' | '\r')
+                        && line[i + c.len_utf8()..]
+                            .chars()
+                            .next()
+                            .is_some_and(|next| !bundled(next))
+                    {
+                        simple = false;
+                        break;
+                    }
+                    remaining = Some(tail);
+                    return Some(head);
+                }
+            }
+        }
+        if !simple {
+            // Restart from the base of any extended grapheme cluster.
+            pen = 32;
+            last_space = None;
+            for (i, u) in units(line) {
+                if let Some((head, tail)) = scan(
                     i,
                     u.chars().next().unwrap(),
                     measure(atlas, size, u),
                     &mut pen,
                     &mut last_space,
-                )
-            })
-        };
-        if let Some((head, tail)) = found {
-            remaining = Some(tail);
-            return Some(head);
+                ) {
+                    remaining = Some(tail);
+                    return Some(head);
+                }
+            }
         }
         Some(line.trim_end_matches(' '))
     })
@@ -237,6 +309,35 @@ mod tests {
         for c in (0..=0x10ffff).filter_map(char::from_u32) {
             if let Some(i) = extended_index(c) {
                 assert_eq!(CHARACTERS.chars().nth(i), Some(c));
+            }
+        }
+    }
+
+    #[test]
+    fn fast_wrap_matches_grapheme_layout() {
+        for size in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28, 40] {
+            for c in (0u8..=127)
+                .map(char::from)
+                .chain(CHARACTERS.chars())
+                .filter(|&c| (c as usize) < 384)
+            {
+                assert_eq!(
+                    u64::from(advances(size)[c as usize]),
+                    advance(glyph(atlas(size), c))
+                );
+            }
+        }
+        for text in [
+            CHARACTERS,
+            "  **Żółć**   ~~a~~  \r\n \t...\n",
+            "Aa\u{301} x 👩‍💻! 12345 漢字",
+            "Wpis nr 32 · abc — „tekst”",
+        ] {
+            for limit in 0..=96 {
+                assert!(
+                    wrap(text, 15, limit).eq(wrap_inner(text, 15, limit, false)),
+                    "{text} at {limit}"
+                );
             }
         }
     }
