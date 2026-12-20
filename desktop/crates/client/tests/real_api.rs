@@ -79,7 +79,7 @@ impl Reader {
         reader
     }
 
-    async fn wait(&mut self, done: impl Fn(&Event, &Self) -> bool) {
+    async fn wait(&mut self, mut done: impl FnMut(&Event, &Self) -> bool) {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 while let Some(event) = self.client.try_recv() {
@@ -443,17 +443,21 @@ async fn real_api() {
         .await;
     reader
         .operation(
-            Op::Poll {
-                question: "Which?".into(),
-                answers: vec!["One".into(), "Two".into()],
-                duration: "1d",
-                multiple: false,
-                nonce: new_message_id(),
-            },
+            Op::ThreadPost(
+                parent.clone(),
+                Box::new(Op::Poll {
+                    question: "Which?".into(),
+                    answers: vec!["One".into(), "Two".into()],
+                    duration: "1d",
+                    multiple: false,
+                    nonce: new_message_id(),
+                }),
+            ),
             |r| matches!(r, ResultView::Done),
         )
         .await;
     let poll = reader.rows.iter().find(|r| r.poll.is_some()).unwrap();
+    assert_eq!(poll.reply_to.as_ref().unwrap().id, parent);
     let answer = poll.poll.as_ref().unwrap().answers[0].id;
     let poll_id = poll.id.clone();
     reader
@@ -475,11 +479,13 @@ async fn real_api() {
         let clip = stellarr_client::voice::memo::synthetic_voice_message();
         let id = new_message_id();
         reader
-            .operation(Op::Voice(clip, id.clone()), |r| {
-                matches!(r, ResultView::Done)
-            })
+            .operation(
+                Op::ThreadPost(parent.clone(), Box::new(Op::Voice(clip, id.clone()))),
+                |r| matches!(r, ResultView::Done),
+            )
             .await;
         let message = reader.rows.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(message.reply_to.as_ref().unwrap().id, parent);
         assert_eq!(message.attachments.len(), 1);
         let file = &message.attachments[0];
         assert!(file.is_voice_message && file.content_type == "audio/ogg");
@@ -493,18 +499,65 @@ async fn real_api() {
     image::RgbImage::new(8, 8).save(&path).unwrap();
     let second_file = server.dir.join("second_file.png");
     image::RgbImage::new(16, 16).save(&second_file).unwrap();
+    {
+        use stellarr_client::chat_ops::agenda::{Request, View, utc_after};
+        for request in [
+            Request::Save(None, "queued text".into(), utc_after(30)),
+            Request::Upload(vec![path.clone()], "queued file".into(), utc_after(60)),
+        ] {
+            reader
+                .operation(
+                    Op::ThreadPost(parent.clone(), Box::new(Op::Agenda(request))),
+                    |r| matches!(r, ResultView::Agenda(View::Changed(..))),
+                )
+                .await;
+        }
+        let mut ids = vec![];
+        assert!(
+            reader
+                .client
+                .command(Command::Chat(channel.into(), Op::Agenda(Request::Schedule)))
+        );
+        reader
+            .wait(|e, _| {
+                if let Event::Chat(_, ResultView::Agenda(View::Schedule(items))) = e {
+                    ids.extend(
+                        items
+                            .iter()
+                            .filter(|m| m.reply_to_message_id.as_ref() == Some(&parent))
+                            .map(|m| m.id.clone()),
+                    );
+                    true
+                } else {
+                    false
+                }
+            })
+            .await;
+        assert_eq!(ids.len(), 2);
+        for id in ids {
+            reader
+                .operation(Op::Agenda(Request::Cancel(id)), |r| {
+                    matches!(r, ResultView::Agenda(View::Changed(..)))
+                })
+                .await;
+        }
+    }
     reader
         .operation(
-            Op::Upload(vec![path, second_file], "sample".into(), new_message_id()),
+            Op::ThreadPost(
+                parent.clone(),
+                Box::new(Op::Upload(
+                    vec![path, second_file],
+                    "sample".into(),
+                    new_message_id(),
+                )),
+            ),
             |r| matches!(r, ResultView::Done),
         )
         .await;
-    assert!(
-        reader
-            .rows
-            .iter()
-            .any(|r| r.content == "sample" && r.attachments.len() == 2)
-    );
+    assert!(reader.rows.iter().any(|r| r.content == "sample"
+        && r.attachments.len() == 2
+        && r.reply_to.as_ref().unwrap().id == parent));
     #[cfg(unix)]
     {
         let dir = PathBuf::from(std::env::var_os("STELLARR_TEST_HOME").unwrap());

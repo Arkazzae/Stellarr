@@ -90,6 +90,7 @@ pub enum Op {
     Pins,
     Threads,
     Thread(String),
+    ThreadPost(String, Box<Op>),
     Emoji(String),
     React(String, String, bool),
     Pin(String, bool),
@@ -272,12 +273,89 @@ pub(crate) enum Finished {
 }
 pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
+impl Op {
+    pub fn transferring(&self) -> bool {
+        let op = if let Self::ThreadPost(_, inner) = self {
+            inner.as_ref()
+        } else {
+            self
+        };
+        matches!(
+            op,
+            Self::Upload(..)
+                | Self::Voice(..)
+                | Self::Download(..)
+                | Self::Listen(..)
+                | Self::Agenda(agenda::Request::Upload(..))
+        )
+    }
+    // Never strip a thread destination from an unsupported operation.
+    fn destination(self) -> ResultWire<(Self, Option<String>)> {
+        match self {
+            Self::ThreadPost(root, op)
+                if valid_id(&root)
+                    && matches!(
+                        *op,
+                        Self::Upload(..)
+                            | Self::Voice(..)
+                            | Self::Poll { .. }
+                            | Self::Agenda(
+                                agenda::Request::Upload(..) | agenda::Request::Save(None, ..)
+                            )
+                    ) =>
+            {
+                Ok((*op, Some(root)))
+            }
+            Self::ThreadPost(..) => Err(INVALID),
+            other => Ok((other, None)),
+        }
+    }
+}
+
+#[test]
+fn thread_destination_rejects_missing_roots_and_non_post_actions() {
+    let root = "00000000-0000-4000-8000-000000000001";
+    let schedule = Op::Agenda(agenda::Request::Save(
+        None,
+        "test".into(),
+        agenda::utc_after(30),
+    ));
+    assert!(
+        Op::ThreadPost(String::new(), Box::new(schedule))
+            .destination()
+            .is_err()
+    );
+    for op in [
+        Op::Pins,
+        Op::Agenda(agenda::Request::Save(
+            Some(root.into()),
+            "edit".into(),
+            agenda::utc_after(30),
+        )),
+        Op::CancelTransfer,
+    ] {
+        assert!(
+            Op::ThreadPost(root.into(), Box::new(op))
+                .destination()
+                .is_err()
+        );
+    }
+}
+
+fn reply_body(mut body: serde_json::Value, root: Option<&str>) -> serde_json::Value {
+    if let Some(id) = root {
+        body["replyToMessageId"] = json!(id)
+    }
+    body
+}
+
 pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer> {
     let scope = validate_scope(api, cache, false)?;
     let api = api.clone();
+    let (op, reply) = op.destination()?;
     match op {
         Op::Agenda(agenda::Request::Upload(paths, content, time)) => {
-            agenda::transfer(api, scope, paths, content, time)
+            agenda::transfer(api, scope, paths, content, time, reply)
         }
         Op::Upload(paths, content, nonce) => {
             if !valid_id(&nonce) || !valid_batch(&paths) {
@@ -296,6 +374,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                 }
                 Ok(Finished::Uploaded(Box::new(UploadedPost {
                     scope,
+                    reply,
                     content,
                     nonce,
                     attachments,
@@ -332,6 +411,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                 }
                 Ok(Finished::Uploaded(Box::new(UploadedPost {
                     scope,
+                    reply,
                     content: String::new(),
                     nonce,
                     attachments: vec![file.id],
@@ -389,6 +469,7 @@ pub(crate) async fn run(
     activity_updates: tokio::sync::mpsc::Sender<crate::Event>,
     out: &crate::Output,
 ) -> ResultWire<ResultView> {
+    let (op, reply) = op.destination()?;
     // Only explicitly server- or account-scoped operations may run without
     // a selected text room. Message transfers use the stricter path above.
     let server_only = matches!(
@@ -464,7 +545,7 @@ pub(crate) async fn run(
                 .map(|view| ResultView::Activity(Box::new(view)));
         }
         Op::Agenda(request) => {
-            return agenda::execute(api, &scope, request)
+            return agenda::execute_for(api, &scope, request, reply)
                 .await
                 .map(ResultView::Agenda);
         }
@@ -613,14 +694,25 @@ pub(crate) async fn run(
                 .collect();
             json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
         }
-        Op::Voice(..) | Op::Listen(..) | Op::Upload(..) | Op::Download(..) | Op::CancelTransfer => {
+        Op::ThreadPost(..)
+        | Op::Voice(..)
+        | Op::Listen(..)
+        | Op::Upload(..)
+        | Op::Download(..)
+        | Op::CancelTransfer => {
             return Err(INVALID);
         }
         Op::RetryUpload(post) => {
             return post.submit(api, cache).await;
         }
     };
+    let body = reply_body(body, reply.as_deref());
     let m: Message = read(api.session(api.client.post(api.path(channel)).json(&body))).await?;
+    if let Some(root) = reply
+        && m.reply_to.as_ref().is_none_or(|q| q.id != root)
+    {
+        return Err(INVALID);
+    }
     if m.channel_id != *channel || m.author.id != scope.user_id || !valid_id(&m.id) {
         return Err(INVALID);
     }
@@ -632,6 +724,7 @@ pub(crate) async fn run(
 // replacing the scene drops the ticket. A retry never reopens the local file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadedPost {
+    reply: Option<String>,
     scope: stellarr_cache::Scope,
     content: String,
     nonce: String,
@@ -645,15 +738,16 @@ impl UploadedPost {
         let request = api
             .client
             .post(api.path(&self.scope.channel_id))
-            .json(&json!({
+            .json(&reply_body(json!({
                 "content":self.content,"clientMessageId":self.nonce,"attachmentIds":self.attachments
-            }));
+            }),self.reply.as_deref()));
         let response = read::<Message>(api.session(request)).await;
         match response {
             Ok(m)
                 if m.channel_id == self.scope.channel_id
                     && m.author.id == self.scope.user_id
                     && m.id == self.nonce
+                    && m.reply_to.as_ref().map(|q|&q.id)==self.reply.as_ref()
                     // The server can return IDs sorted independently of upload order.
                     && m.attachments.len()==self.attachments.len()
                     && self.attachments.iter().all(|id|m.attachments.iter().any(|a|&a.id==id)) =>

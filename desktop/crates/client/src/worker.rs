@@ -1156,14 +1156,7 @@ impl Chat<'_> {
                         )
                     );
                     let result = if self.authorized && id == self.channel() {
-                        if matches!(
-                            op,
-                            Op::Voice(..)
-                                | Op::Listen(..)
-                                | Op::Upload(..)
-                                | Op::Download(..)
-                                | Op::Agenda(chat_ops::agenda::Request::Upload(..))
-                        ) {
+                        if op.transferring() {
                             if transfer.is_some() {
                                 Err("Trwa już transfer pliku.")
                             } else {

@@ -81,6 +81,7 @@ pub struct Voters {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Scheduled {
+    pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub failure: Option<Failure>,
@@ -135,6 +136,7 @@ pub struct Failure {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
+    reply: Option<String>,
     scope: stellarr_cache::Scope,
     content: String,
     at: String,
@@ -146,6 +148,7 @@ pub(super) fn transfer(
     paths: Vec<PathBuf>,
     content: String,
     time: String,
+    reply: Option<String>,
 ) -> ResultWire<Transfer> {
     if !valid_batch(&paths) {
         return Err(INVALID);
@@ -161,6 +164,7 @@ pub(super) fn transfer(
             attachments.push(file.id);
         }
         Ok(Finished::Scheduled(Box::new(Prepared {
+            reply,
             scope,
             content,
             at,
@@ -210,6 +214,14 @@ pub(crate) async fn execute(
     api: &Api,
     scope: &stellarr_cache::Scope,
     request: Request,
+) -> ResultWire<View> {
+    execute_for(api, scope, request, None).await
+}
+pub(super) async fn execute_for(
+    api: &Api,
+    scope: &stellarr_cache::Scope,
+    request: Request,
+    reply: Option<String>,
 ) -> ResultWire<View> {
     use Request::*;
     let url = |path: &str| format!("{}/api/{path}", api.origin);
@@ -295,8 +307,18 @@ pub(crate) async fn execute(
             if prepared.scope != *scope {
                 return Err(INVALID);
             }
-            let saved:Scheduled=read(post(&format!("channels/{channel}/scheduled")).json(&json!({"content":prepared.content,"sendAt":prepared.at,"attachmentIds":prepared.attachments}))).await?;
+            let payload = reply_body(
+                json!({
+                    "content":prepared.content,
+                    "sendAt":prepared.at,
+                    "attachmentIds":prepared.attachments
+                }),
+                prepared.reply.as_deref(),
+            );
+            let saved: Scheduled =
+                read(post(&format!("channels/{channel}/scheduled")).json(&payload)).await?;
             if !here(&saved)
+                || saved.reply_to_message_id != prepared.reply
                 || saved.attachments.len() != prepared.attachments.len()
                 || saved
                     .attachments
@@ -318,9 +340,15 @@ pub(crate) async fn execute(
                 None => post(&format!("channels/{channel}/scheduled")),
                 Some(k) => api.session(api.client.patch(url(&format!("scheduled/{}", key(k)?)))),
             };
-            let saved: Scheduled =
-                read(req.json(&json!({"content":content,"sendAt":utc(&at)?}))).await?;
-            if !here(&saved) || id.is_some_and(|k| k != saved.id) {
+            let saved: Scheduled = read(req.json(&reply_body(
+                json!({"content":content,"sendAt":utc(&at)?}),
+                reply.as_deref(),
+            )))
+            .await?;
+            if !here(&saved)
+                || (id.is_none() && saved.reply_to_message_id != reply)
+                || id.is_some_and(|k| k != saved.id)
+            {
                 return Err(INVALID);
             }
             View::Changed("Zapisano wiadomość", Schedule)
