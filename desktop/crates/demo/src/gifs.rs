@@ -67,6 +67,9 @@ impl Clip {
     }
 }
 impl Browser {
+    pub(super) fn active_provider(&self) -> Option<&Provider> {
+        self.provider.as_ref().filter(|_| self.enabled)
+    }
     pub(super) fn open(&self) -> bool {
         self.picker.is_some()
     }
@@ -185,7 +188,9 @@ impl ChatScene {
             Update::Media(id, mut picture) if b.serial == id => {
                 if let Some(key) = b.pending.take() {
                     let used: usize = b.visible.values().map(Clip::size).sum();
-                    if let Some(p) = &mut picture {
+                    if let Some(p) = &mut picture
+                        && !p.frames.is_empty()
+                    {
                         let bytes: usize = p.frames.iter().map(|f| f.rgba.len()).sum();
                         if used + bytes > 32 * 1024 * 1024 {
                             p.frames.truncate(1)
@@ -194,6 +199,7 @@ impl ChatScene {
                             picture = None
                         }
                     }
+                    let picture = picture.filter(|p| !p.frames.is_empty());
                     b.visible.insert(
                         key,
                         Clip {
@@ -206,31 +212,16 @@ impl ChatScene {
             _ => {}
         }
     }
-    // Only standalone canonical URLs of public channel messages qualify.
-    // Edited URLs and spoilers fall back to the regular markup renderer.
+    // Rebuild only on a provider or privacy transition. Live edits are
+    // parsed with the provider as part of the ordinary row merge.
     pub(super) fn apply_gif_cards(&mut self, index: usize) {
-        let Some(provider) = self.gifs.provider.as_ref() else {
-            return;
-        };
+        let provider = self.gifs.active_provider();
         let room = &mut self.rooms[index];
         for (i, row) in room.messages.iter_mut().enumerate() {
-            let was = row.cards().first().is_some_and(|c| c.gif.is_some());
-            if self.gifs.enabled {
-                if was || !row.body.starts_with("https://") {
-                    continue;
-                }
-                let Some(id) = provider.id(&row.body) else {
-                    continue;
-                };
-                let mut rich = Box::<inline::Rich>::default();
-                rich.cards
-                    .push(embeds::Card::gif(&row.body, id, &provider.name));
-                row.rich = Some(rich)
-            } else if was {
-                row.rich = inline::Rich::parse(&row.body)
-            } else {
+            if !row.body.contains("https://") || row.body.contains("||") {
                 continue;
             }
+            row.rich = inline::Rich::channel(&row.body, row.wire().map(|m| m.as_ref()), provider);
             room.timeline
                 .set_height(i, row.height(self.geometry.column(), self.appearance.style))
         }
@@ -279,12 +270,17 @@ impl ChatScene {
             return;
         }
         if self.social.open
+            || self.tools.is_open()
+            || self.shell.drawer
+            || self.overlay()
             || self.appearance.open
             || self.gallery_open()
             || self.stage_panel()
             || self.no_text()
         {
-            self.gifs.close();
+            if self.gifs.open() || self.gifs.pending.is_some() || !self.gifs.visible.is_empty() {
+                self.gifs.close();
+            }
             return;
         }
         let grid = self.gif_grid();
@@ -305,7 +301,8 @@ impl ChatScene {
             let room = &self.rooms[self.active];
             room.timeline
                 .visible()
-                .filter_map(|i| room.messages[i].cards().first()?.gif.as_deref())
+                .flat_map(|i| room.messages[i].cards().iter())
+                .filter_map(|card| card.gif.as_deref())
                 .collect()
         };
         b.visible.retain(|id, _| ids.contains(&id.as_str()));
@@ -338,6 +335,15 @@ impl ChatScene {
                 Request::Full(id.clone(), self.images.reduce)
             };
             b.pending = Some(id);
+            b.request(req);
+        } else if let Some(p) = b.picker.as_mut()
+            && let Some(offset) = p.more
+            && !p.failed
+            && !p.items.is_empty()
+            && grid.max_scroll(p).saturating_sub(p.scroll) <= 320
+        {
+            p.loading = true;
+            let req = Request::Search(p.query.body.clone(), language::current(), offset);
             b.request(req);
         }
     }
@@ -450,17 +456,23 @@ mod tests {
     fn channel_links_keep_anchor_and_never_resolve_spoilers() {
         let mut c = scene(320);
         let rows: Vec<_> = (0..35).map(|i| i.to_string()).collect();
+        let raw = std::sync::Arc::new(stellarr_client::Message::default());
         let sync = |c: &mut ChatScene| {
             c.snapshot(
                 0,
                 rows.iter().enumerate().map(|(i, id)| Message {
-                    raw: None,
+                    raw: Some(&raw),
                     id,
                     name: "Test",
                     created_at: "2026-12-19 18:02",
                     content: match i {
                         0 => "https://orbit.example/g/star-1",
                         1 => "||https://orbit.example/g/star-2||",
+                        2 => {
+                            "See https://orbit.example/g/star-3 and https://orbit.example/g/star-4"
+                        }
+                        3 => "[hidden](https://orbit.example/g/star-5)",
+                        4 => "`https://orbit.example/g/star-6`",
                         _ => "Hello",
                     },
                     edited: false,
@@ -485,6 +497,9 @@ mod tests {
             Some("star-1")
         );
         assert!(c.room().messages[1].cards().is_empty());
+        assert_eq!(c.room().messages[2].cards().len(), 2);
+        assert!(c.room().messages[3].cards().is_empty());
+        assert!(c.room().messages[4].cards().is_empty());
         assert_eq!(y, c.row_y(row));
         c.tick_gifs(0);
         assert!(c.gifs.pending.is_none());

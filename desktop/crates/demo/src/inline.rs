@@ -187,21 +187,46 @@ impl Prose {
 }
 
 impl Rich {
-    pub(super) fn message(m: Message<'_>) -> Option<Box<Self>> {
-        let parsed = Self::parse(m.content);
-        let Some(raw) = m
-            .raw
-            .filter(|raw| !raw.embeds.is_empty() && !m.content.contains("||"))
-        else {
+    pub(super) fn channel(
+        content: &str,
+        raw: Option<&stellarr_client::Message>,
+        provider: Option<&stellarr_client::gifs::Provider>,
+    ) -> Option<Box<Self>> {
+        let parsed = Self::parse(content);
+        let Some(raw) = raw.filter(|_| !content.contains("||")) else {
             return parsed;
         };
-        let cards: Vec<_> = raw.embeds.iter().filter_map(embeds::Card::new).collect();
+        let mut cards: Vec<_> = raw.embeds.iter().filter_map(embeds::Card::new).collect();
+        if let Some(provider) = provider
+            && let Some(rich) = parsed.as_ref()
+        {
+            // Only literal links in ordinary channel prose can resolve media.
+            // Never disclose a hidden Markdown target, code or spoiler.
+            let mut count = 0;
+            for block in &rich.blocks {
+                let Block::Text(p) = block else { continue };
+                for run in &p.runs {
+                    let Some(url) = run.href.as_deref() else {
+                        continue;
+                    };
+                    let raw = &p.text[run.range.clone()];
+                    if count == 4 || raw != url || run.style.code || run.style.spoiler.is_some() {
+                        continue;
+                    }
+                    if let Some(id) = provider.id(raw) {
+                        cards.retain(|c| c.url != url);
+                        cards.push(embeds::Card::gif(url, id, &provider.name));
+                        count += 1;
+                    }
+                }
+            }
+        }
         if cards.is_empty() {
             return parsed;
         }
         let mut rich = parsed.unwrap_or_else(|| {
             let mut r = Box::<Self>::default();
-            r.prose(m.content);
+            r.prose(content);
             r
         });
         // Close only gaps left by rendered links. Never modify the authored

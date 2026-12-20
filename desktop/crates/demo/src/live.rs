@@ -25,7 +25,13 @@ pub(super) struct Meta {
     pub author_id: String,
 }
 impl Row {
-    fn update(&mut self, msg: Message<'_>, column: u32, style: Type) -> Option<u32> {
+    fn update(
+        &mut self,
+        msg: Message<'_>,
+        column: u32,
+        style: Type,
+        provider: Option<&stellarr_client::gifs::Provider>,
+    ) -> Option<u32> {
         let meta = self.remote.as_mut()?;
         let rich_changed = match (&meta.raw, msg.raw) {
             (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
@@ -55,14 +61,14 @@ impl Row {
             return None;
         }
         if self.body != msg.content || previews_changed {
-            self.rich = inline::Rich::message(msg);
+            self.rich = inline::Rich::channel(msg.content, msg.raw.map(|m| m.as_ref()), provider);
             self.body = msg.content.into();
         }
         Some(self.height(column, style))
     }
 }
-impl From<Message<'_>> for Row {
-    fn from(m: Message<'_>) -> Self {
+impl Row {
+    fn channel(m: Message<'_>, provider: Option<&stellarr_client::gifs::Provider>) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
         let stamp = localized_stamp(&time).unwrap_or_else(|| time.clone());
         Self {
@@ -77,7 +83,7 @@ impl From<Message<'_>> for Row {
             })),
             author: m.name.bytes().fold(0usize, |a, b| a.wrapping_add(b.into())) % PEOPLE.len(),
             time,
-            rich: inline::Rich::message(m),
+            rich: inline::Rich::channel(m.content, m.raw.map(|m| m.as_ref()), provider),
             body: m.content.into(),
             likes: m.likes,
             liked: m.liked,
@@ -321,7 +327,6 @@ impl ChatScene {
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
         self.merge_rows(index, rows);
-        self.apply_gif_cards(index);
         self.retain_gallery();
         self.shell.found = found.and_then(|id| {
             self.rooms[index]
@@ -337,6 +342,7 @@ impl ChatScene {
         let style = self.appearance.style;
         let viewport = self.geometry.viewport.height;
         let room = &mut self.rooms[index];
+        let provider = self.gifs.active_provider();
         let mut rows = rows.into_iter().peekable();
         let mut i = 0;
         // A live append or edit needs no index rebuild or history allocation.
@@ -345,7 +351,9 @@ impl ChatScene {
                 .peek()
                 .is_some_and(|m| room.messages[i].remote.as_ref().unwrap().id == m.id)
         {
-            if let Some(height) = room.messages[i].update(rows.next().unwrap(), column, style) {
+            if let Some(height) =
+                room.messages[i].update(rows.next().unwrap(), column, style, provider)
+            {
                 room.timeline.set_height(i, height);
             }
             i += 1;
@@ -353,7 +361,7 @@ impl ChatScene {
         let anchor = l.anchors[index].take();
         if i == room.messages.len() {
             for m in rows {
-                let mut row = Row::from(m);
+                let mut row = Row::channel(m, provider);
                 row.group(room.messages.last());
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
@@ -378,10 +386,10 @@ impl ChatScene {
                 let (row, height) = if let Some((id, (mut row, height))) = prior.remove_entry(m.id)
                 {
                     row.remote.as_mut().unwrap().id = id;
-                    let h = row.update(m, column, style).unwrap_or(height);
+                    let h = row.update(m, column, style, provider).unwrap_or(height);
                     (row, h)
                 } else {
-                    let row = Row::from(m);
+                    let row = Row::channel(m, provider);
                     let h = row.height(column, style);
                     (row, h)
                 };

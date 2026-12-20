@@ -297,7 +297,16 @@ impl ChatScene {
                     self.confirm_link(url)
                 }
             }
-            Some(Target::Search) => p.focus = Target::Search,
+            Some(Target::Search) => {
+                p.focus = Target::Search;
+                if let Some((x, _)) = self.pointer {
+                    let left = g.input.x + 33;
+                    let shift = (width(&p.query.body[..p.query.caret], 15) + 2)
+                        .saturating_sub(g.input.width.saturating_sub(41));
+                    p.query.caret = caret_at(&p.query.body, 15, (x - left).max(0) as u32 + shift);
+                    p.query.anchor = None;
+                }
+            }
             Some(Target::More) if !p.loading => {
                 let r = Request::Search(
                     p.query.body.clone(),
@@ -553,5 +562,76 @@ impl ChatScene {
                 if active(Target::Credit) { LILAC } else { DIM },
             )
         });
+    }
+}
+
+#[test]
+fn click_targets_page_and_motion_lifecycle() {
+    for w in [320, 680, 1280] {
+        let mut c =
+            ChatScene::connected(w, 700, "Room".into(), "Me".into(), vec!["channel".into()]);
+        let (provider, page) = stellarr_client::gifs::fixture();
+        c.gifs.provider = Some(provider);
+        c.gifs.enabled = true;
+        c.relayout();
+        let controls = c.controls();
+        let rect = |t| controls.iter().find(|(k, _)| *k == t).unwrap().1;
+        let gif = rect(Control::Gif);
+        assert!(gif.x < rect(Control::Emoji).x);
+        let click = |c: &mut ChatScene, r: Rect| {
+            c.event(Event::Move(r.x + 10, r.y + 10), 0);
+            c.event(Event::Down, 0);
+            c.event(Event::Up, 0);
+        };
+        click(&mut c, gif);
+        assert!(c.gifs.open());
+        c.tick_gifs(0);
+        c.gif_update(Update::Results(c.gifs.serial, Some(page)));
+        c.tick_gifs(1);
+        let picture = Picture {
+            frames: (0..2)
+                .map(|_| stellarr_client::images::Frame {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255; 4],
+                    delay_ms: 100,
+                })
+                .collect(),
+            poster_only: false,
+        };
+        c.gif_update(Update::Media(c.gifs.serial, Some(picture)));
+        c.tick_gifs(2);
+        assert_eq!(c.gifs.deadline(), Some(102));
+        c.set_reduced_motion(true);
+        assert!(c.gifs.deadline().is_none() && c.gifs.visible.is_empty());
+        let grid = c.gif_grid();
+        let p = c.gifs.picker.as_mut().unwrap();
+        p.more = Some(24);
+        p.scroll = grid.max_scroll(p);
+        let visible = grid.visible(p);
+        for i in visible {
+            c.gifs
+                .visible
+                .insert(p.items[i].id.clone(), Clip::default());
+        }
+        c.tick_gifs(3);
+        assert!(c.gifs.picker.as_ref().unwrap().loading);
+        c.gif_update(Update::Results(c.gifs.serial, None));
+        let p = c.gifs.picker.as_ref().unwrap();
+        assert!(p.failed && p.items.len() == 24);
+        let more = grid.more(p);
+        click(&mut c, more);
+        assert!(c.gifs.picker.as_ref().unwrap().loading);
+        c.gif_update(Update::Results(
+            c.gifs.serial,
+            Some(stellarr_client::gifs::fixture().1),
+        ));
+        c.event(Event::Scroll(-10000), 0);
+        let tile = grid.tile(1, c.gifs.picker.as_ref().unwrap());
+        click(&mut c, tile);
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Send(0, "https://orbit.example/g/star-1".into()))
+        );
     }
 }
