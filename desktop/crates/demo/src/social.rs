@@ -30,7 +30,8 @@ enum Security {
     Review(String),
     Disable(Op),
     Renew,
-    Replacement(Secret, String),
+    Replacement(Secret, String, bool),
+    Migration(String),
     Password(String),
     Backup(Secret),
     Enable,
@@ -376,8 +377,8 @@ impl ChatScene {
                 }
                 p.notice = msg;
             }
-            View::Replacement(code, ticket) => {
-                p.security = Some(Security::Replacement(code, ticket))
+            View::Replacement(code, ticket, legacy) => {
+                p.security = Some(Security::Replacement(code, ticket, legacy))
             }
             View::BackupSaved => {
                 p.notice = "Zmieniono kod odzyskiwania.";
@@ -483,7 +484,9 @@ impl ChatScene {
                 controls.push((
                     Button::Submit,
                     Rect::new(end - 82, bottom + 15, 82, 42),
-                    if matches!(security, Security::Renew) {
+                    if matches!(security, Security::History) {
+                        "Otwórz"
+                    } else if matches!(security, Security::Renew) {
                         "Dalej"
                     } else {
                         "Zmień"
@@ -495,6 +498,7 @@ impl ChatScene {
                 Security::Disable(_) => "Zezwól bez E2EE",
                 Security::Renew | Security::Password(_) | Security::History => unreachable!(),
                 Security::Review(_) => "Kody zgodne",
+                Security::Migration(_) => "Przenieś klucze",
                 Security::Replacement(..) => "Zapisano kod",
                 Security::Backup(_) => "Zapisano kod",
                 Security::Enable if p.current().is_some_and(Conversation::plain) => "Poproś o E2EE",
@@ -779,7 +783,12 @@ impl ChatScene {
                     p.verified = None;
                     op
                 }
-                Some(Security::Replacement(_, ticket)) => {
+                Some(Security::Replacement(_, ticket, true)) => {
+                    p.security = Some(Security::Migration(ticket.clone()));
+                    p.hover = None;
+                    return;
+                }
+                Some(Security::Replacement(_, ticket, false) | Security::Migration(ticket)) => {
                     p.security = Some(Security::Password(ticket.clone()));
                     p.notice = "Hasło konta (puste dla kont bez hasła)";
                     p.hover = None;
@@ -979,10 +988,15 @@ impl ChatScene {
                     ),
                     Security::Renew => (
                         "Zmień kod odzyskiwania",
-                        "Wpisz aktualny kod, aby otworzyć kopię.",
+                        "Wpisz aktualny kod lub dawny PIN.",
                         "",
                     ),
-                    Security::Replacement(code, _) => (
+                    Security::Migration(_) => (
+                        "Zmieni się tożsamość E2EE",
+                        "Odłączysz inne urządzenia E2EE.",
+                        "",
+                    ),
+                    Security::Replacement(code, ..) => (
                         "Zapisz nowy kod",
                         "Zachowaj oba kody do potwierdzenia.",
                         code.reveal(),
@@ -1306,9 +1320,15 @@ mod tests {
         scene.social_result(View::Replacement(
             Secret::new("new".into()),
             "ticket".into(),
+            true,
         ));
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none());
+        action(&mut scene, Button::Confirm);
+        assert!(matches!(
+            scene.social.security,
+            Some(Security::Migration(_))
+        ));
         action(&mut scene, Button::Confirm);
         assert!(scene.social.private_fields());
         scene.event(Event::Text("password".into()), 0);

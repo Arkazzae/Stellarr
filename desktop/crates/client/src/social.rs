@@ -138,7 +138,7 @@ pub enum View {
     Saved,
     Declined(String),
     Prepared(Option<Secret>),
-    Replacement(Secret, String),
+    Replacement(Secret, String, bool),
     BackupSaved,
     Safety(String),
     Unlocked(String, Page),
@@ -301,8 +301,8 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Declined(id));
         }
         Op::RenewBackup(code) => {
-            let (code, ticket) = vault.prepare_replacement(api, code.reveal()).await?;
-            return Ok(View::Replacement(code, ticket));
+            let (code, ticket, legacy) = vault.prepare_replacement(api, code.reveal()).await?;
+            return Ok(View::Replacement(code, ticket, legacy));
         }
         Op::ReplaceBackup(ticket, password) => {
             vault

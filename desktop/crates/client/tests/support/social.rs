@@ -324,7 +324,7 @@ async fn exercise(encrypted: bool) {
             submit(Op::Setup(code.clone())).await,
             View::Prepared(None)
         ));
-        let View::Replacement(new_code, ticket) = submit(Op::RenewBackup(code)).await else {
+        let View::Replacement(new_code, ticket, false) = submit(Op::RenewBackup(code)).await else {
             panic!("prepare replacement")
         };
         let replacement = submit(Op::ReplaceBackup(
@@ -496,4 +496,101 @@ async fn exercise(encrypted: bool) {
         panic!("unblock")
     };
     assert!(list.blocked.is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable Testing API, sqlite3 and Node 24+ for web PIN migration"]
+async fn migrate_web_pin() {
+    use stellarr_client::social::Secret;
+    let (mut server, code) = server();
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let registration=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = registration
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let output = std::process::Command::new("node")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/e2ee-fixture.mjs"
+        ))
+        .arg("--legacy")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let fixture: Value = serde_json::from_slice(&output.stdout).unwrap();
+    http(origin, Some(cookie))
+        .post(format!("{origin}/api/me/encryption/account-key"))
+        .json(&fixture["setup"])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // Recreate only this disposable server's pre-upgrade backup table.
+    let mut child = server.child.take().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let hex = |field: &str| {
+        data_encoding::HEXLOWER.encode(
+            &data_encoding::BASE64
+                .decode(fixture["legacy"][field].as_str().unwrap().as_bytes())
+                .unwrap(),
+        )
+    };
+    let sql=format!("DROP TABLE ProtectedAccountKeyBackups;
+        CREATE TABLE AccountKeyBackups (UserId TEXT PRIMARY KEY, Salt BLOB, Iterations INTEGER, Verifier BLOB, Iv BLOB, Ciphertext BLOB, FailedAttempts INTEGER, UpdatedAt TEXT);
+        DELETE FROM CodeRecoveryAccounts; PRAGMA user_version=1;
+        INSERT INTO AccountKeyBackups SELECT UserId,x'{}',600000,x'{}',x'{}',x'{}',0,CreatedAt FROM AccountKeys;",hex("salt"),hex("verifier"),hex("iv"),hex("ciphertext"));
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(server.dir.join("db/stellarr.db"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    launch(&mut server, &[], "127.0.0.1:0", false);
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start(
+        Credentials {
+            origin: server.origin.clone(),
+            username: "owner".into(),
+            password: password.clone(),
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let submit = |op| call(&client, &wake, op);
+    assert!(matches!(
+        submit(Op::RenewBackup(Secret::new("04-6809".into()))).await,
+        View::Error(_)
+    ));
+    let View::Replacement(new, ticket, true) =
+        submit(Op::RenewBackup(Secret::new("046809".into()))).await
+    else {
+        panic!("legacy unlock")
+    };
+    let result = submit(Op::ReplaceBackup(ticket, Secret::new(password))).await;
+    assert!(
+        matches!(result, View::BackupSaved),
+        "migration failed: {result:?}"
+    );
+    assert!(matches!(
+        submit(Op::RenewBackup(new)).await,
+        View::Replacement(_, _, false)
+    ));
 }

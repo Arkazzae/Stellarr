@@ -37,17 +37,44 @@ fn new_key() -> ResultWire<(PrivateKey, String)> {
     Ok((private, public))
 }
 
-pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
+fn fresh_identity(archive: Option<(&Value, &[u8])>) -> ResultWire<(String, Zeroizing<String>)> {
     let raw = random::<32>()?;
     let key = PrivateKey::from_private_key(&X25519, raw.as_ref()).map_err(|_| INVALID)?;
     let public = BASE64.encode(key.compute_public_key().map_err(|_| INVALID)?.as_ref());
     let mut der = Zeroizing::new(Vec::with_capacity(DER.len() + 32));
     der.extend_from_slice(DER);
     der.extend_from_slice(raw.as_ref());
-    let mut body = Zeroizing::new(String::with_capacity(128));
+    let mut body = Zeroizing::new(String::with_capacity(512));
     body.push_str(r#"{"version":2,"privateKey":""#);
     BASE64.encode_append(&der, &mut body);
-    body.push_str(r#""}"#);
+    if let Some((own, old)) = archive {
+        let id = field(own, "keyId")?;
+        let old_public = field(own, "publicKey")?;
+        let private = PrivateKey::from_private_key(&X25519, old.strip_prefix(DER).ok_or(BACKUP)?)
+            .map_err(|_| BACKUP)?;
+        if !http::valid_id(id)
+            || own["algorithm"] != "x25519"
+            || BASE64.encode(private.compute_public_key().map_err(|_| BACKUP)?.as_ref())
+                != old_public
+            || old_public == public
+        {
+            return Err(LOCKED);
+        }
+        // Both interpolated fields are restricted to safe ASCII. Keep secret bytes in a single zeroizing buffer.
+        body.push_str(r#"","archived":{"keyId":""#);
+        body.push_str(id);
+        body.push_str(r#"","publicKey":""#);
+        body.push_str(old_public);
+        body.push_str(r#"","privateKey":""#);
+        BASE64.encode_append(old, &mut body);
+        body.push_str(r#""}}"#);
+    } else {
+        body.push_str(r#""}"#);
+    }
+    Ok((public, body))
+}
+pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
+    let (public, body) = fresh_identity(None)?;
     let backup = seal_backup(code, body.as_bytes()).await?;
     let answer: Value = http::read(
         api.session(
@@ -288,6 +315,7 @@ pub(super) struct Pending {
     ticket: String,
     account_id: String,
     backup: Value,
+    migration: Option<String>,
     created: std::time::Instant,
 }
 impl Vault {
@@ -295,7 +323,7 @@ impl Vault {
         &mut self,
         api: &Api,
         current: &str,
-    ) -> ResultWire<(Secret, String)> {
+    ) -> ResultWire<(Secret, String, bool)> {
         self.lock();
         self.replacement = None;
         let account: Value =
@@ -303,20 +331,34 @@ impl Vault {
                 .await?;
         let own = &account["accountKey"];
         let account_id = field(own, "keyId")?.to_owned();
-        if account["recoveryVersion"] != 2 {
-            return Err(BACKUP);
-        }
-        let restored = restore(api, current, own).await?;
         let code = recovery_code()?;
-        let backup = seal_backup(code.reveal(), &restored.payload).await?;
+        let (backup, migration) = if account["recoveryVersion"] == 1 {
+            let (enc, answer) = unlock_backup(api, current, 1).await?;
+            if answer["accountKeyId"] != account_id {
+                return Err(LOCKED);
+            }
+            let old = open(&enc, &answer, b"")?;
+            let (public, payload) = fresh_identity(Some((own, &old)))?;
+            (
+                seal_backup(code.reveal(), payload.as_bytes()).await?,
+                Some(public),
+            )
+        } else if account["recoveryVersion"] == 2 {
+            let restored = restore(api, current, own).await?;
+            (seal_backup(code.reveal(), &restored.payload).await?, None)
+        } else {
+            return Err(BACKUP);
+        };
+        let legacy = migration.is_some();
         let ticket = crate::new_message_id();
         self.replacement = Some(Pending {
             ticket: ticket.clone(),
             account_id,
             backup,
+            migration,
             created: std::time::Instant::now(),
         });
-        Ok((code, ticket))
+        Ok((code, ticket, legacy))
     }
     pub async fn replace_backup(
         &mut self,
@@ -337,6 +379,49 @@ impl Vault {
             backup: &'a Value,
         }
         let base = format!("{}/api/me/encryption", api.origin);
+        if let Some(public) = pending.migration {
+            #[derive(serde::Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Migrate<'a> {
+                current_password: &'a str,
+                expected_account_key_id: &'a str,
+                migrate_from_key_id: &'a str,
+                algorithm: &'a str,
+                public_key: &'a str,
+                backup: &'a Value,
+            }
+            let request = Migrate {
+                current_password: password,
+                expected_account_key_id: &pending.account_id,
+                migrate_from_key_id: &pending.account_id,
+                algorithm: "x25519",
+                public_key: &public,
+                backup: &pending.backup,
+            };
+            let reply = api
+                .session(api.client.post(format!("{base}/account-key/reset")))
+                .json(&request)
+                .send()
+                .await
+                .map_err(|_| NETWORK)?;
+            if reply.status().as_u16() == 403 {
+                return Err("Sprawdź hasło lub zaloguj się ponownie.");
+            }
+            http::status(reply.status().as_u16())?;
+            let result: Value = http::decode(reply).await?;
+            let key = &result["accountKey"];
+            let id = field(key, "keyId")?;
+            if !http::valid_id(id)
+                || id == pending.account_id
+                || key["algorithm"] != "x25519"
+                || key["publicKey"] != public
+                || result["backup"]["failedAttempts"] != 0
+                || result["backup"]["iterations"] != pending.backup["iterations"]
+            {
+                return Err(INVALID);
+            }
+            return Ok(());
+        }
         let put = || {
             api.session(api.client.put(format!("{base}/backup")))
                 .json(&Change {
@@ -392,9 +477,11 @@ mod tests {
         let me = field(&keys["self"], "userId").unwrap();
         let peer = field(&keys["peer"], "userId").unwrap();
         let id = field(keys, "conversationId").unwrap();
-        let next = PrivateKey::from_private_key(&X25519, &[7; 32]).unwrap();
-        let next_wire = json!({"algorithm":"x25519","publicKey":BASE64.encode(next.compute_public_key().unwrap().as_ref()),"keyId":"updated"});
-        let mut payload = json!({"version":2,"privateKey":BASE64.encode(&[DER,&[7;32]].concat()),"archived":{"keyId":old_id,"publicKey":own["publicKey"],"privateKey":old["privateKey"]}});
+        let der = decode(field(&old, "privateKey").unwrap()).unwrap();
+        assert!(fresh_identity(Some((own, &[DER, &[0; 32]].concat()))).is_err());
+        let (public, encoded) = fresh_identity(Some((own, &der))).unwrap();
+        let next_wire = json!({"algorithm":"x25519","publicKey":public,"keyId":"updated"});
+        let mut payload: Value = serde_json::from_str(&encoded).unwrap();
         let restore = |payload: &Value| {
             let mut answer = seal(&enc, payload.to_string().as_bytes(), b"").unwrap();
             answer["accountKeyId"] = json!("updated");

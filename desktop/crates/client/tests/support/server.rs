@@ -21,8 +21,6 @@ fn server_with(settings: &[(&str, &str)]) -> (Server, String) {
     server_at(settings, "127.0.0.1:0")
 }
 fn server_at(settings: &[(&str, &str)], listen: &str) -> (Server, String) {
-    let bin = std::env::var_os("STELLARR_API_BIN")
-        .expect("set STELLARR_API_BIN to the local API executable");
     let dir = std::env::temp_dir().join(format!("stellarr-api-test-{}", new_message_id()));
     #[cfg(unix)]
     {
@@ -36,6 +34,14 @@ fn server_at(settings: &[(&str, &str)], listen: &str) -> (Server, String) {
         child: None,
         origin: String::new(),
     };
+    let code = launch(&mut server, settings, listen, true);
+    (server, code)
+}
+fn launch(server: &mut Server, settings: &[(&str, &str)], listen: &str, initial: bool) -> String {
+    assert!(server.child.is_none());
+    server.origin.clear();
+    let bin = std::env::var_os("STELLARR_API_BIN")
+        .expect("set STELLARR_API_BIN to the local API executable");
     let child = server.child.insert(
         std::process::Command::new(bin)
             .env_clear()
@@ -59,7 +65,7 @@ fn server_at(settings: &[(&str, &str)], listen: &str) -> (Server, String) {
         }
     });
     let mut code = String::new();
-    while server.origin.is_empty() || code.is_empty() {
+    while server.origin.is_empty() || (initial && code.is_empty()) {
         let line = rx
             .recv_timeout(Duration::from_secs(30))
             .expect("local API did not start");
@@ -72,5 +78,5 @@ fn server_at(settings: &[(&str, &str)], listen: &str) -> (Server, String) {
             code = value.split('.').next().unwrap().into();
         }
     }
-    (server, code)
+    code
 }

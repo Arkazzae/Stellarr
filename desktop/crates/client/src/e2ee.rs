@@ -87,23 +87,32 @@ async fn derive_backup(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)>
 
 fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
     let mut input = Zeroizing::new(String::with_capacity(100));
-    input.push_str("stellarr/e2ee/recovery-code/v2/");
-    let prefix = input.len();
-    for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-        if !c.is_ascii_hexdigit() || input.len() >= prefix + 64 {
+    if params["version"] == 1 {
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err(FAILED);
         }
-        input.push(c.to_ascii_uppercase())
-    }
-    if input.len() != prefix + 64 {
-        return Err(FAILED);
+        input.push_str(code);
+    } else if params["version"] == 2 {
+        input.push_str("stellarr/e2ee/recovery-code/v2/");
+        let prefix = input.len();
+        for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+            if !c.is_ascii_hexdigit() || input.len() >= prefix + 64 {
+                return Err(FAILED);
+            }
+            input.push(c.to_ascii_uppercase())
+        }
+        if input.len() != prefix + 64 {
+            return Err(FAILED);
+        }
+    } else {
+        return Err(BACKUP);
     }
     let iterations = params["iterations"]
         .as_u64()
         .filter(|n| (600_000..=10_000_000).contains(n))
         .ok_or(INVALID)?;
     let salt = decode(field(params, "salt")?)?;
-    if params["version"] != 2 || salt.len() != 16 {
+    if salt.len() != 16 {
         return Err(BACKUP);
     }
     let mut master = Zeroizing::new([0u8; 32]);
@@ -382,8 +391,15 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
 }
 
 async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
+    let (enc, answer) = unlock_backup(api, code, 2).await?;
+    account_key(&enc, &answer, own)
+}
+async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes, Value)> {
     let base = format!("{}/api/me/encryption", api.origin);
     let params: Value = http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
+    if params["version"] != version {
+        return Err(BACKUP);
+    }
     // Never risk deleting the backup on the final attempt.
     if params["remainingAttempts"].as_u64().unwrap_or(0) <= 1 {
         return Err("Ostatnia próba. Sprawdź kopię w aplikacji webowej.");
@@ -391,7 +407,7 @@ async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
     let (proof, enc) = derive_backup(code, &params).await?;
     let response = api
         .session(api.client.post(format!("{base}/backup/unlock")))
-        .json(&json!({"version":2,"authKey":BASE64.encode(&proof)}))
+        .json(&json!({"version":version,"authKey":BASE64.encode(&proof)}))
         .send()
         .await
         .map_err(|_| NETWORK)?;
@@ -399,7 +415,7 @@ async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
         return Err(FAILED);
     }
     let answer: Value = http::decode(response).await?;
-    account_key(&enc, &answer, own)
+    Ok((enc, answer))
 }
 #[derive(PartialEq)]
 pub(crate) enum Purpose {

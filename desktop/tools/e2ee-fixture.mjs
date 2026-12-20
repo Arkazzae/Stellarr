@@ -29,6 +29,11 @@ async function account(){
 const [self,peer] = await Promise.all([account(),account()]);
 const seed=epoch.newEpochKey();
 const backup=await pin.sealBackup(recovery.encodeKeyBackup(await keys.exportPrivateKey(self.privateKey)),recovery.recoveryCredential(code));
+if (process.argv.includes('--legacy')) {
+  const legacy=await pin.sealBackup(await keys.exportPrivateKey(self.privateKey),'046809');
+  respond({setup:{algorithm:'x25519',publicKey:b64(self.publicKey),backup:{version:2,...wire(backup)}},legacy:wire(legacy)});
+  process.exitCode = 0;
+} else {
 if (live) {
   // Pipe protocol for tests/support/social.rs. The server sees only public
   // account keys, protected backups, wrapped epoch material and ciphertext.
@@ -80,4 +85,6 @@ const fixture={
   message:{epochId,...wire(encrypted)}
 };
 writeFileSync(new URL('../crates/client/tests/support/web-epoch.json',import.meta.url),JSON.stringify(fixture,null,2)+'\n');
+}
+
 }
