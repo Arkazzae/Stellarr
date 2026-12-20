@@ -883,7 +883,11 @@ impl ChatScene {
                     self.shell.found = None;
                 }
             }
-            RowAt(_) => self.focus.focused = None,
+            RowAt(i) => {
+                if !self.play_row_memo(i) {
+                    self.focus.focused = None;
+                }
+            }
             Copy(i) => {
                 self.focus.focused = None;
                 if let Some(m) = room.messages.get(i) {
