@@ -6,12 +6,30 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
     pub id: String,
     pub username: String,
     pub display_name: String,
+    #[serde(flatten)]
+    pub profile: Box<Profile>,
+}
+impl std::ops::Deref for User {
+    type Target = Profile;
+    fn deref(&self) -> &Profile {
+        &self.profile
+    }
+}
+#[derive(Debug, Default, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    #[serde(default)]
+    pub presence: String,
+    pub avatar_url: Option<String>,
+    pub custom_status: Option<String>,
+    pub bio: Option<String>,
+    pub pronouns: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Friend {
@@ -545,5 +563,59 @@ impl Message {
                 ),
             ))
         })
+    }
+}
+
+impl View {
+    pub(crate) fn queue_images(&self, queue: &crate::images::Sender) {
+        if let View::List(list) | View::Conversation(list, ..) = self {
+            for u in list
+                .conversations
+                .iter()
+                .map(|c| &c.peer)
+                .chain(list.friends.iter().map(|f| &f.user))
+                .chain(list.requests.iter().map(|r| &r.user))
+            {
+                if let Some(path) = &u.avatar_url {
+                    crate::images::queue(queue, path, true)
+                }
+            }
+        }
+        match self {
+            View::Conversation(_, _, page) | View::Older(_, page) => {
+                for m in page.messages.iter().rev().take(64) {
+                    m.queue_previews(queue)
+                }
+            }
+            View::Sent(m) => m.queue_previews(queue),
+            _ => {}
+        }
+    }
+}
+
+impl Message {
+    pub fn plain_files(&self) -> impl Iterator<Item = stellarr_cache::Attachment> + '_ {
+        self.attachments
+            .iter()
+            .filter(|_| self.encrypted.is_none() && !self.decrypted)
+            .filter_map(|file| {
+                serde_json::from_value::<stellarr_cache::Attachment>(file.clone()).ok()
+            })
+            .filter(|f| valid_id(&f.id))
+    }
+    pub fn preview(file: &stellarr_cache::Attachment) -> Option<String> {
+        let path = format!("/assets/{}", file.id);
+        file.preview_url
+            .as_ref()
+            .filter(|url| **url == format!("{path}/preview"))
+            .cloned()
+            .or_else(|| file.content_type.starts_with("image/").then_some(path))
+    }
+    pub(crate) fn queue_previews(&self, queue: &crate::images::Sender) {
+        for file in self.plain_files() {
+            if let Some(path) = Self::preview(&file) {
+                crate::images::queue(queue, &path, false)
+            }
+        }
     }
 }

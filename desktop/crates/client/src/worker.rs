@@ -496,6 +496,7 @@ impl Chat<'_> {
                         self.vault.protect(&message.channel_id)
                     }
                     self.vault.present(&mut message);
+                    message.queue_previews(&self.images);
                     self.out.emit(Event::Direct(message)).await;
                 }
                 return Ok(());
@@ -705,6 +706,7 @@ impl Chat<'_> {
                         Err(ACCESS)=>View::Error("Brak dostępu do pliku."),
                         Err(error)=>View::Error(error),
                     };
+                    view.queue_images(&self.images);
                     self.out.emit(Event::Social(view)).await;
                     continue;
                 }
@@ -801,6 +803,7 @@ impl Chat<'_> {
                         Err(ACCESS) => View::Error("Brak dostępu do tej rozmowy."),
                         Err(error) => View::Error(error),
                     };
+                    view.queue_images(&self.images);
                     self.out.emit(Event::Social(view)).await;
                 }
                 Some(Command::Chat(id, Op::Security(task)))
