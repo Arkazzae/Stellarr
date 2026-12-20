@@ -532,7 +532,7 @@ impl ChatScene {
                 return;
             }
             Pick::Confirm(title, task) => {
-                self.tools.confirmation(title, task);
+                self.tools.confirmation(title, task, self.geometry.w);
                 return;
             }
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),

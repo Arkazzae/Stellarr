@@ -71,6 +71,8 @@ pub struct Menu {
     #[serde(default)]
     pub sections: Vec<access::Section>,
     pub permissions: Vec<String>,
+    #[serde(default)]
+    members: Vec<Identity>,
     user: Identity,
 }
 #[derive(Debug, Deserialize)]
@@ -144,6 +146,9 @@ pub struct Field {
 }
 
 impl Menu {
+    pub(super) fn contains_member(&self, id: &str) -> bool {
+        self.members.iter().any(|m| m.id == id)
+    }
     pub(super) fn matches(&self, scope: &Scope) -> bool {
         self.server.id == scope.server_id
             && self.user.id == scope.user_id

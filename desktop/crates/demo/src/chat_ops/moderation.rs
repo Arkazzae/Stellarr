@@ -54,20 +54,44 @@ impl Tools {
                     choices,
                 )
             }
+            View::Friends(invite, server, people) => {
+                let mut choices = vec![task("Wróć do zaproszeń", Task::Invites)];
+                if people.is_empty() {
+                    choices.push(("Brak znajomych".into(), Pick::Info))
+                }
+                for (user, joined) in people {
+                    let person = format!("@{} · {}", user.username, user.display_name);
+                    if joined {
+                        choices.push((format!("Już na serwerze · {person}"), Pick::Info));
+                    } else {
+                        choices.push(confirm(
+                            format!("Zaproś @{} na serwer {server}", user.username),
+                            Task::SendInvite(invite.clone(), user.id),
+                        ));
+                        choices.push((user.display_name, Pick::Info));
+                    }
+                }
+                self.show("Zaproś znajomych", "", choices)
+            }
             View::Invites(invites) => {
                 let mut choices = vec![];
                 for item in invites {
+                    let tag: String = item.id.chars().take(8).collect();
                     choices.push((
                         format!(
-                            "Kopiuj link   ·   {}   ·   użycia {}",
+                            "Kopiuj · {tag} · {} · użycia {}",
                             item.created_by_name, item.uses
                         ),
                         Pick::Copy(item.url.clone()),
                     ));
+                    choices.push(task(
+                        format!("Zaproś znajomych… · {tag}"),
+                        Task::InviteFriends(item.id.clone()),
+                    ));
                     choices.push(confirm(
                         format!(
-                            "Unieważnij link   ·   {}",
-                            item.url.rsplit('/').next().unwrap_or("")
+                            "Unieważnij · {tag} · {} · użycia {}",
+                            item.created_by_name, item.uses
                         ),
                         Task::Revoke(item.id),
                     ));
@@ -144,7 +168,14 @@ impl Tools {
         }
         self.show(user.display_name, "", choices)
     }
-    pub(super) fn confirmation(&mut self, title: String, task: Task) {
+    pub(super) fn confirmation(&mut self, title: String, task: Task, width: u32) {
+        if matches!(task, Task::SendInvite(..)) {
+            let mut rows = vec![("Anuluj".into(), Pick::Close)];
+            admin::bots::info(&mut rows, &title, width);
+            rows.push(("Wyślij zaproszenie".into(), Pick::Apply(task)));
+            self.show("Wysłać zaproszenie?", "", rows);
+            return;
+        }
         let hint = if matches!(task, Task::Ban(..)) {
             "Powód blokady (opcjonalnie)"
         } else {
@@ -174,18 +205,18 @@ fn cancel_never_emits_mutation() {
     ] {
         scene
             .tools
-            .confirmation("Potwierdzenie".into(), task.clone());
+            .confirmation("Potwierdzenie".into(), task.clone(), 420);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none());
         scene
             .tools
-            .confirmation("Potwierdzenie".into(), task.clone());
+            .confirmation("Potwierdzenie".into(), task.clone(), 420);
         scene.event(Event::Key(Key::Down), 0);
         scene.event(Event::Key(Key::Escape), 0);
         assert!(scene.take_action().is_none());
         scene
             .tools
-            .confirmation("Potwierdzenie".into(), task.clone());
+            .confirmation("Potwierdzenie".into(), task.clone(), 420);
         scene.event(Event::Key(Key::Down), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(
