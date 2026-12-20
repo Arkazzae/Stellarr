@@ -117,6 +117,8 @@ pub struct Thread {
     channel_id: String,
     pub root: Quote,
     pub reply_count: u32,
+    #[serde(default)]
+    last_reply_at: String,
 }
 
 #[derive(Debug)]
@@ -161,6 +163,67 @@ fn verify(channel: &str, rows: &[Message]) -> ResultWire<()> {
     }
 }
 
+pub(crate) async fn catalogue(api: &Api, channel: &str) -> ResultWire<ResultView> {
+    if !valid_id(channel) {
+        return Err(INVALID);
+    }
+    let mut threads: Vec<Thread> = read(
+        api.session(
+            api.client
+                .get(format!("{}/api/channels/{channel}/threads", api.origin)),
+        ),
+    )
+    .await?;
+    order_threads(channel, &mut threads)?;
+    Ok(ResultView::Threads(threads))
+}
+
+fn order_threads(channel: &str, threads: &mut [Thread]) -> ResultWire<()> {
+    if !threads
+        .iter()
+        .all(|t| t.channel_id == channel && valid_id(&t.root.id))
+    {
+        return Err(INVALID);
+    }
+    // The server breaks ties by descending UUID. Match the web rail.
+    threads.sort_by_cached_key(|t| {
+        (
+            std::cmp::Reverse(
+                time::OffsetDateTime::parse(
+                    &t.last_reply_at,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok(),
+            ),
+            t.root.id.clone(),
+        )
+    });
+    Ok(())
+}
+
+#[test]
+fn thread_catalogue_matches_web_order_and_scope() {
+    let channel = "00000000-0000-4000-8000-000000000001";
+    let entry = |id: u8, stamp: &str| Thread {
+        channel_id: channel.into(),
+        root: Quote {
+            id: format!("00000000-0000-4000-8000-{id:012}"),
+            author_name: String::new(),
+            preview: String::new(),
+        },
+        reply_count: 1,
+        last_reply_at: stamp.into(),
+    };
+    let mut list = [
+        entry(3, "2026-01-03T11:00:00Z"),
+        entry(2, "2026-01-03T12:00:00+01:00"),
+        entry(1, "2026-01-03T11:01:00Z"),
+    ];
+    order_threads(channel, &mut list).unwrap();
+    assert!(list[0].root.id.ends_with('1') && list[1].root.id.ends_with('2'));
+    assert!(order_threads("other", &mut list).is_err());
+}
+
 async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> {
     if !valid_id(id) {
         return Err(INVALID);
@@ -171,7 +234,11 @@ async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> 
     ))))
     .await?;
     verify(channel, &rows.messages)?;
-    if !rows.messages.iter().any(|m| m.id == id) {
+    let mut ids = std::collections::HashSet::new();
+    if rows.messages.iter().any(|m| {
+        !ids.insert(m.id.as_str()) || (m.id != id && m.reply_to.as_ref().is_none_or(|q| q.id != id))
+    }) || !ids.contains(id)
+    {
         return Err(INVALID);
     }
     Ok(rows.messages)
@@ -446,17 +513,7 @@ pub(crate) async fn run(
             verify(channel, &rows.messages)?;
             return Ok(ResultView::Rows(rows.messages, None));
         }
-        Op::Threads => {
-            let threads: Vec<Thread> =
-                read(api.session(api.client.get(format!("{base}/threads")))).await?;
-            if !threads
-                .iter()
-                .all(|t| t.channel_id == *channel && valid_id(&t.root.id))
-            {
-                return Err(INVALID);
-            }
-            return Ok(ResultView::Threads(threads));
-        }
+        Op::Threads => return catalogue(api, channel).await,
         Op::Thread(id) => {
             return Ok(ResultView::Thread(
                 id.clone(),
