@@ -19,6 +19,8 @@ pub(super) enum Control {
     Deafen,
     Hangup,
     Media,
+    AudioPage,
+    Tune(u8, bool),
     Devices,
     InputRoute,
     OutputRoute,
@@ -94,6 +96,7 @@ impl Row {
 #[derive(Default)]
 pub(super) struct Shell {
     pub media_open: bool,
+    pub sound_page: Option<u8>,
     pub devices_open: bool,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
@@ -698,9 +701,11 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
-            Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality | StopVideo
-            | Camera | PublishCamera | Share | ShareTarget | ShareAudio | ConfirmShare | Watch
-            | ListenShare | MicToggle | SoundToggle => self.media_action(c),
+            Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
+            | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
+            | ShareAudio | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
+                self.media_action(c)
+            }
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -930,6 +935,7 @@ impl ChatScene {
 impl ChatScene {
     pub fn leave_voice(&mut self) {
         self.shell.media_open = false;
+        self.shell.sound_page = None;
         self.shell.share_warning = false;
         self.shell.devices_open = false;
         self.shell.media_focus = None;
@@ -952,6 +958,7 @@ impl ChatScene {
             }
             if !v.connected || error.is_some() {
                 self.shell.media_open = false;
+                self.shell.sound_page = None;
                 self.shell.share_warning = false;
                 self.shell.devices_open = false;
                 self.shell.media_focus = None;
@@ -1088,15 +1095,21 @@ impl ChatScene {
             }
             _ => return panel,
         };
+        if self.voice.as_ref().is_some_and(|v| v.current.is_none())
+            && matches!(action, Media | AudioPage | Tune(..))
+        {
+            self.media_action(action);
+            return true;
+        }
         // Safety shortcuts are one-way. Only explicitly activated call controls can start capture.
         if let Some(v) = &mut self.voice
             && v.current.is_some()
         {
             match action {
                 Hangup => self.leave_voice(),
-                Media | Devices | InputRoute | OutputRoute | CameraRoute | VideoQuality
-                | StopVideo | Camera | PublishCamera | Share | ShareTarget | ShareAudio
-                | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
+                Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
+                | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
+                | ShareAudio | ConfirmShare | Watch | ListenShare | MicToggle | SoundToggle => {
                     self.media_action(action)
                 }
                 Mute if !v.muted => v.mute(),
