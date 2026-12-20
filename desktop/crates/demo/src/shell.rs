@@ -545,9 +545,9 @@ impl ChatScene {
                 if g.field.width < 480
                     && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
                 {
-                    list.push((CodeMode, Rect::new(g.field.x + 180, g.field.y + 6, 32, 30)));
+                    list.push((CodeMode, Rect::new(g.field.x + 214, g.field.y + 6, 32, 30)));
                 }
-                list.push((Spoiler, Rect::new(g.field.x + 214, g.field.y + 6, 32, 30)));
+                list.push((Spoiler, Rect::new(g.field.x + 180, g.field.y + 6, 32, 30)));
                 list.push((Mention, Rect::new(g.field.x + 146, g.field.y + 6, 32, 30)));
                 for (n, k) in [Key::Bold, Key::Italic, Key::Strike, Key::Code]
                     .into_iter()
