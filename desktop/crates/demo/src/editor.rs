@@ -1,5 +1,6 @@
 use super::*;
 use std::ops::Range;
+use stellarr_ui::text::mono;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Draft {
@@ -58,7 +59,8 @@ impl Draft {
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
     }
-    fn lines(&self, r: Rect) -> Vec<Range<usize>> {
+    fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
+        let width = if code { mono::width } else { width };
         let mut lines = Vec::new();
         let mut offset = 0;
         for paragraph in self.body.split('\n') {
@@ -78,9 +80,10 @@ impl Draft {
         }
         lines
     }
-    fn layout(&self, r: Rect, multi: bool) -> Lines {
+    fn layout(&self, r: Rect, multi: bool, code: bool) -> Lines {
+        let width = if code { mono::width } else { width };
         let lines = if multi {
-            self.lines(r)
+            self.lines(r, code)
         } else {
             std::iter::once(0..self.body.len()).collect()
         };
@@ -88,6 +91,7 @@ impl Draft {
         let x = width(&self.body[lines[current].start..self.caret], 15) as i32;
         let first = (current + 1).saturating_sub((r.height / 22).max(1) as usize);
         Lines {
+            code,
             lines,
             current,
             first,
@@ -96,14 +100,29 @@ impl Draft {
     }
 }
 struct Lines {
+    code: bool,
     lines: Vec<Range<usize>>,
     current: usize,
     first: usize,
     x: i32,
 }
 impl Lines {
+    fn measure(&self, text: &str, size: u32) -> u32 {
+        if self.code {
+            mono::width(text, size)
+        } else {
+            width(text, size)
+        }
+    }
+    fn caret(&self, text: &str, size: u32, x: u32) -> usize {
+        if self.code {
+            mono::caret_at(text, size, x)
+        } else {
+            caret_at(text, size, x)
+        }
+    }
     fn origin(&self, r: Rect, ime: &str) -> i32 {
-        r.x - (self.x + width(ime, 15) as i32 + 2 - r.width as i32).max(0)
+        r.x - (self.x + self.measure(ime, 15) as i32 + 2 - r.width as i32).max(0)
     }
     fn y(&self, r: Rect) -> i32 {
         r.y + 22 * (self.current - self.first) as i32
@@ -154,7 +173,11 @@ impl ChatScene {
             g.text.x += 32;
             g.text.width = g.text.width.saturating_sub(32);
         }
-        let count = self.room().draft.lines(g.text).len() as u32;
+        let count = self
+            .room()
+            .draft
+            .lines(g.text, self.room().language().is_some())
+            .len() as u32;
         let dy = 22
             * (count - 1)
                 .min(5)
@@ -175,23 +198,29 @@ impl ChatScene {
             return None;
         }
         let r = self.editor_rect();
-        let l = self
-            .editor()
-            .layout(r, self.focus.focused == Some(Control::Input));
+        let l = self.editor().layout(
+            r,
+            self.focus.focused == Some(Control::Input),
+            self.focus.focused == Some(Control::Input) && self.room().language().is_some(),
+        );
         Some((
-            l.origin(r, &self.preedit) + l.x + width(&self.preedit, 15) as i32,
+            l.origin(r, &self.preedit) + l.x + l.measure(&self.preedit, 15) as i32,
             l.y(r) + 22,
         ))
     }
     pub(super) fn point_editor(&mut self, x: i32, y: i32, extend: bool) {
         let r = self.editor_rect();
         let draft = self.editor();
-        let l = draft.layout(r, self.focus.focused == Some(Control::Input));
+        let l = draft.layout(
+            r,
+            self.focus.focused == Some(Control::Input),
+            self.focus.focused == Some(Control::Input) && self.room().language().is_some(),
+        );
         let i =
             (l.first as i32 + (y - r.y).div_euclid(22)).clamp(0, l.lines.len() as i32 - 1) as usize;
         let range = &l.lines[i];
         let pos = range.start
-            + caret_at(
+            + l.caret(
                 &draft.body[range.clone()],
                 15,
                 (x - l.origin(r, "")).max(0) as u32,
@@ -202,6 +231,7 @@ impl ChatScene {
         use Key::*;
         let multi = self.focus.focused == Some(Control::Input);
         let r = self.editor_rect();
+        let code = multi && self.room().language().is_some();
         let draft = self.editor_mut();
         let sel = draft.selection();
         match key {
@@ -217,7 +247,7 @@ impl ChatScene {
                 self.action = Some(Action::Copy(data))
             }
             Home | End | Up | Down if multi => {
-                let l = draft.layout(r, true);
+                let l = draft.layout(r, true, code);
                 let current = &l.lines[l.current];
                 let pos = match key {
                     Home => current.start,
@@ -228,7 +258,7 @@ impl ChatScene {
                             .saturating_add_signed(if key == Up { -1 } else { 1 })
                             .min(l.lines.len() - 1);
                         let range = &l.lines[next];
-                        range.start + caret_at(&draft.body[range.clone()], 15, l.x as u32)
+                        range.start + l.caret(&draft.body[range.clone()], 15, l.x as u32)
                     }
                 };
                 draft.jump(pos, extend)
@@ -262,7 +292,12 @@ impl ChatScene {
     ) {
         let focused = self.focus.focused == Some(c);
         let ime = if focused { self.preedit.as_str() } else { "" };
-        let l = draft.layout(r, c == Control::Input);
+        let l = draft.layout(
+            r,
+            c == Control::Input,
+            c == Control::Input && self.room().language().is_some(),
+        );
+        let draw = if l.code { mono::draw } else { draw };
         let sel = draft.selection();
         s.with_clip(r, |s| {
             if draft.body.is_empty() && ime.is_empty() {
@@ -282,7 +317,7 @@ impl ChatScene {
                     r.x
                 };
                 let offset = |p: usize| {
-                    width(
+                    l.measure(
                         &draft.body[range.start..p.clamp(range.start, range.end)],
                         15,
                     ) as i32
@@ -306,7 +341,7 @@ impl ChatScene {
                     let (a, b) = draft.body[range.clone()].split_at(draft.caret - range.start);
                     draw(s, x, y + 1, a, 15, INK);
                     draw(s, x + l.x, y + 1, ime, 15, LILAC);
-                    let end = x + l.x + width(ime, 15) as i32;
+                    let end = x + l.x + l.measure(ime, 15) as i32;
                     draw(s, end, y + 1, b, 15, INK);
                     s.fill(Rect::new(end, y, 1, 22), LILAC)
                 } else {
@@ -363,4 +398,22 @@ impl ChatScene {
         }
         self.relayout();
     }
+}
+#[test]
+fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
+    let mut scene = ChatScene::connected(
+        320,
+        680,
+        "Serwer".into(),
+        "Ja".into(),
+        vec!["ogólny".into()],
+    );
+    scene.activate(Control::CodeMode);
+    scene.event(Event::Text("iW界a\u{301}👋🏽".into()), 0);
+    let r = scene.geometry.text;
+    assert_eq!(scene.ime_position().unwrap().0, r.x + 7 * 9);
+    scene.point_editor(r.x + 18, r.y, false);
+    scene.point_editor(r.x + 45, r.y, true);
+    scene.event(Event::Key(Key::Copy), 0);
+    assert_eq!(scene.take_action(), Some(Action::Copy("界a\u{301}".into())));
 }

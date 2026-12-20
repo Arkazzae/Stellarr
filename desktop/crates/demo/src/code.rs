@@ -89,6 +89,7 @@ pub(super) fn highlight(
     size: u32,
     lang: &str,
 ) {
+    use stellarr_ui::text::mono::{draw, width};
     if lang.is_empty() || line.len() > 4096 {
         draw(s, x, y, line, size, INK);
         return;

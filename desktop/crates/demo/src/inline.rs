@@ -343,14 +343,12 @@ impl Canvas<'_> {
         self.y += 30;
         let max = self.column.saturating_sub(20);
         for row in source.split('\n') {
-            let indent =
-                width(&row[..row.len() - row.trim_start_matches(' ').len()], size).min(max / 2);
-            for line in wrap(row, size, max - indent) {
+            for line in stellarr_ui::text::mono::wrap(row, size, max) {
                 if self.visible()
                     && let Some(s) = self.surface.as_deref_mut()
                 {
                     s.fill(Rect::new(self.x, self.y, self.column, leading), PANEL);
-                    code::highlight(s, self.x + 10 + indent as i32, self.y, line, size, lang);
+                    code::highlight(s, self.x + 10, self.y, line, size, lang);
                 }
                 self.y += leading as i32;
             }
