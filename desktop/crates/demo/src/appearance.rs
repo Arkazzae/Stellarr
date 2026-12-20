@@ -685,6 +685,38 @@ mod tests {
         assert_eq!(c.appearance.colors[6], color(0xc0c6ca));
     }
     #[test]
+    fn import_is_a_preview_and_late_files_do_not_cross_dialogs() {
+        let path = std::env::temp_dir().join(format!(
+            "{}.stellarr-theme.json",
+            stellarr_client::new_message_id()
+        ));
+        Theme {
+            preset: 4,
+            ..Default::default()
+        }
+        .export(&path)
+        .unwrap();
+        let mut c = scene(800, 600);
+        for cancel in [true, false] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            c.theme_file(path.clone(), false, move || tx.send(()).unwrap());
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            if cancel {
+                c.activate_setting(Target::Close);
+                c.open_appearance();
+                assert!(!c.receive_theme_file());
+                assert_eq!(c.appearance.current, Theme::default());
+            } else {
+                assert!(c.receive_theme_file());
+                assert_eq!(c.appearance.current.selected().unwrap().name, "Amethyst");
+                assert!(c.take_action().is_none());
+                c.activate_setting(Target::Close);
+                assert_eq!(c.appearance.current, Theme::default());
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn edit_roles_apply_tokens_save_and_reset() {
         for (w, h) in [(320, 320), (320, 620), (1280, 800)] {
             let mut c = scene(w, h);

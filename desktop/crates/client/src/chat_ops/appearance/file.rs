@@ -84,6 +84,19 @@ fn file_is_palette_only_and_never_clobbers() {
     assert_eq!(imported.custom.accent, 0xabcdef);
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(v.get("contrast").is_none());
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4, 3)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let data = BASE64.encode(png.get_ref());
+    v["wallpaper"] = json!({"image":format!("data:image/png;base64,{data}"),"shade":37,"blur":8});
+    std::fs::write(&path, v.to_string()).unwrap();
+    let (wall, settings) = Imported::load(&path).unwrap().wallpaper.unwrap();
+    assert_eq!(settings, Backdrop { shade: 37, blur: 8 });
+    assert_eq!(wall.layers[0].width, 4);
+    v["wallpaper"]["image"] = json!("https://example.test/never-fetch");
+    std::fs::write(&path, v.to_string()).unwrap();
+    assert!(Imported::load(&path).unwrap().wallpaper.is_none());
     v["colors"]["text"]["normal"] = json!("url(http://example.test)");
     std::fs::write(&path, v.to_string()).unwrap();
     assert!(Imported::load(&path).is_none());
