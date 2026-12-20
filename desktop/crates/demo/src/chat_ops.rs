@@ -1,6 +1,7 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
 mod admin;
+mod agenda;
 mod form;
 mod moderation;
 use std::{path::PathBuf, sync::Arc};
@@ -59,6 +60,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Agenda(Box<agenda::Step>),
     Member(Box<moderation::Target>),
     Confirm(String, Task),
     Apply(Task),
@@ -252,7 +254,10 @@ impl ChatScene {
                 ),
                 run("Wątki", Op::Threads),
                 run("Przypięte wiadomości", Op::Pins),
-            ],
+            ]
+            .into_iter()
+            .chain(agenda::menu())
+            .collect(),
         )
     }
     pub(super) fn open_search(&mut self) {
@@ -285,6 +290,13 @@ impl ChatScene {
                 self.notice("Przerwano transfer pliku.")
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
+            ResultView::Agenda(view) => {
+                let refresh = matches!(view, stellarr_client::chat_ops::agenda::View::Changed(..));
+                agenda::show(&mut self.tools, view, self.geometry.w);
+                if refresh {
+                    self.choose(0);
+                }
+            }
             ResultView::Admin(panel) => self.admin_result(panel),
             ResultView::UploadPending(post, error) => {
                 // The server may have committed the original caption. Until
@@ -379,6 +391,12 @@ impl ChatScene {
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
+            }
+            Pick::Agenda(step) => {
+                let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
+                    return;
+                };
+                op
             }
             Pick::Run(op) => op,
             Pick::Copy(value) => {

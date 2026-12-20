@@ -855,6 +855,8 @@ mod social;
 
 #[path = "support/access.rs"]
 mod access;
+#[path = "support/agenda.rs"]
+mod agenda;
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "uses a disposable loopback API"]
@@ -940,6 +942,7 @@ async fn native_settings() {
         .await;
     let role = role.into_inner().unwrap();
     access::exercise(&mut reader, channel.clone(), role.clone()).await;
+    agenda::exercise(&mut reader).await;
     reader
         .operation(
             Op::Admin(Request::Role(
