@@ -882,3 +882,6 @@ mod tests {
         assert!(epoch.decrypt(peer, &outbound).is_err());
     }
 }
+
+#[cfg(test)]
+mod retry_tests;
