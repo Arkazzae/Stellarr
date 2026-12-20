@@ -89,6 +89,7 @@ impl std::fmt::Debug for Secret {
 }
 #[derive(PartialEq, Eq, Clone)]
 pub enum Op {
+    Download(String, String, Value, String),
     Decline(String),
     Prepare,
     Setup(Secret),
@@ -97,6 +98,7 @@ pub enum Op {
     Rotate(String, String, Secret),
     Unlock(String, String, Secret),
     Sealed {
+        file: Option<std::path::PathBuf>,
         conversation: String,
         peer: String,
         text: String,
@@ -127,6 +129,7 @@ impl std::fmt::Debug for Op {
 #[derive(Debug)]
 pub enum View {
     Changed(String, Option<Encryption>),
+    Saved,
     Declined(String),
     Prepared(Option<Secret>),
     Safety(String),
@@ -193,6 +196,10 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     let client = &api.client;
     let rotate = matches!(op, Op::Rotate(..));
     let request = match op {
+        Op::Download(id, author, data, file) => {
+            vault.download(api, &id, &author, &data, &file).await?;
+            return Ok(View::Saved);
+        }
         Op::Decline(id) => {
             crate::socket::decline(api, identifier(&id)?).await?;
             return Ok(View::Declined(id));
@@ -223,18 +230,19 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Unlocked(id, data));
         }
         Op::Sealed {
+            file,
             conversation,
             peer,
             text,
             key,
         } => {
-            let encrypted = vault.seal(api, &conversation, &peer, &text).await?;
+            let (encrypted, ids) = vault.seal(api, &conversation, &peer, &text, file).await?;
             let request = client
                 .post(format!(
                     "{url}/conversations/{}/messages",
                     identifier(&conversation)?
                 ))
-                .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":[]}));
+                .json(&json!({"encrypted":encrypted,"clientMessageId":key,"attachmentIds":ids}));
             let mut message: Message = read(api.session(request)).await?;
             vault.present(&mut message);
             if message.channel_id != conversation
@@ -356,5 +364,24 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
         Ok(())
     } else {
         Err("Połączenie wymaga rozmowy bez E2EE.")
+    }
+}
+
+impl Message {
+    pub fn downloads(&self) -> impl Iterator<Item = (&str, Op)> {
+        self.attachments.iter().filter_map(|file| {
+            if !self.decrypted {
+                return None;
+            }
+            Some((
+                file["name"].as_str()?,
+                Op::Download(
+                    self.channel_id.clone(),
+                    self.author.id.clone(),
+                    self.encrypted.clone()?,
+                    file["id"].as_str()?.into(),
+                ),
+            ))
+        })
     }
 }

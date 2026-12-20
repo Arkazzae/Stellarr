@@ -47,7 +47,7 @@ pub(crate) async fn setup(api: &Api, code: &str) -> ResultWire<()> {
     body.push_str(r#""}"#);
     let mut backup =
         json!({"version":2,"iterations":600000,"salt":BASE64.encode(random::<16>()?.as_ref())});
-    let (proof, enc) = backup_keys(code, &backup)?;
+    let (proof, enc) = derive_backup(code, &backup).await?;
     let sealed = seal(&enc, body.as_bytes(), b"")?;
     backup["iv"] = sealed["iv"].clone();
     backup["ciphertext"] = sealed["ciphertext"].clone();

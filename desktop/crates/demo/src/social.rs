@@ -12,6 +12,7 @@ pub(super) struct Panel {
     field: Draft,
     unlocked: bool,
     rotate: bool,
+    file: Option<std::path::PathBuf>,
     security: Option<Security>,
     verified: Option<String>,
     pending: bool,
@@ -188,7 +189,11 @@ impl Panel {
                         )
                     }));
                 }
-                if !message.attachments.is_empty() {
+                if message.decrypted {
+                    for (name, _) in message.downloads() {
+                        rows.push((format!("Pobierz   ·   {name}"), MINT, None))
+                    }
+                } else if !message.attachments.is_empty() {
                     rows.push((
                         format!("Załączniki · {}", message.attachments.len()),
                         BODY,
@@ -266,6 +271,7 @@ impl ChatScene {
                 p.field = Draft::default();
                 p.security = None;
                 p.retry = None;
+                p.file = None;
                 p.unlocked = false;
                 p.rotate = false;
                 p.notice = "Zmiana zabezpieczeń rozmowy.";
@@ -276,6 +282,7 @@ impl ChatScene {
         p.notice = "";
         match view {
             View::Changed(..) => unreachable!(),
+            View::Saved => p.notice = "Zapisano plik w Downloads.",
             View::Declined(id) => {
                 p.ringing.remove(&id);
                 p.notice = "Połączenie odrzucone.";
@@ -309,6 +316,7 @@ impl ChatScene {
                 p.scroll = 0;
                 p.field = Draft::default();
                 p.retry = None;
+                p.file = None;
                 p.unread = p.list.conversations.iter().any(|c| c.unread > 0);
             }
             View::Conversation(list, id, page) => {
@@ -317,6 +325,7 @@ impl ChatScene {
                 p.rotate = false;
                 p.field = Draft::default();
                 p.retry = None;
+                p.file = None;
                 p.list = list;
                 p.scroll = 0;
                 let mark = p
@@ -341,6 +350,7 @@ impl ChatScene {
                 p.append(message);
                 p.field = Draft::default();
                 p.retry = None;
+                p.file = None;
                 p.scroll = 0;
             }
             View::Marked(_) => {}
@@ -435,6 +445,25 @@ impl ChatScene {
             ));
         }
         if let Some((id, page)) = &p.conversation {
+            if p.unlocked {
+                let lines = p.lines(width);
+                let top = 95 + (bottom - 117).max(1) - 22 * lines.len() as i32 + p.scroll;
+                for ((i, _), (_, op)) in lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, color, _))| *color == MINT)
+                    .zip(page.messages.iter().flat_map(Message::downloads))
+                {
+                    let y = top + i as i32 * 22;
+                    if y >= 95 && y + 22 <= bottom - 22 {
+                        controls.push((
+                            Button::Run(op),
+                            Rect::new(x + 48, y, width.saturating_sub(48), 22),
+                            "",
+                        ));
+                    }
+                }
+            }
             if let Some(cursor) = &page.next_cursor {
                 controls.push((
                     Button::Run(Op::Read(id.clone(), Some(cursor.clone()))),
@@ -500,6 +529,12 @@ impl ChatScene {
                 p.hover = None;
                 return;
             }
+            Event::Drop(path) if p.unlocked && !p.pending && p.security.is_none() => {
+                p.notice = "";
+                p.file = Some(path);
+                p.retry = None;
+                return;
+            }
             Event::Text(text) if p.editable() && !p.pending => {
                 if p.code() && p.field.body.len() + text.len() > 128 {
                     return;
@@ -522,6 +557,11 @@ impl ChatScene {
             return;
         }
         let op = match action {
+            Button::Back if p.file.is_some() && p.security.is_none() => {
+                p.file = None;
+                p.retry = None;
+                return;
+            }
             Button::Back if p.security.is_some() => {
                 p.security = None;
                 p.notice = "";
@@ -572,6 +612,12 @@ impl ChatScene {
             Button::Refresh => p
                 .current()
                 .map_or(Op::Refresh, |c| Op::Read(c.id.clone(), None)),
+            Button::Run(Op::Prepare)
+                if self.voice.as_ref().is_some_and(|v| v.source().is_some()) =>
+            {
+                p.notice = "Zakończ udostępnianie przed konfiguracją E2EE.";
+                return;
+            }
             Button::Run(op) => {
                 if matches!(op, Op::Block(_) | Op::Remove(_)) && p.confirm.as_ref() != Some(&op) {
                     p.confirm = Some(op);
@@ -586,7 +632,7 @@ impl ChatScene {
                 } else {
                     p.field.body.trim().to_owned()
                 };
-                if text.is_empty() {
+                if text.is_empty() && p.file.is_none() {
                     return;
                 }
                 if let Some(c) = p.current() {
@@ -605,6 +651,7 @@ impl ChatScene {
                             .clone();
                         if p.unlocked {
                             Op::Sealed {
+                                file: p.file.clone(),
                                 conversation,
                                 peer,
                                 text,
@@ -665,13 +712,19 @@ impl ChatScene {
         } else {
             0
         };
-        if w as i32 > offset + 180 {
+        if p.security.is_none() && w as i32 > offset + 180 {
             s.rounded(Rect::new(x + offset, 67, 8, 8), 4, color);
             label(s, x + offset + 16, 61, end - 86, caption, 14, color);
         }
-        s.fill(Rect::new(x, 88, w, 1), LINE);
+        if p.security.is_none() {
+            s.fill(Rect::new(x, 88, w, 1), LINE);
+        }
         let visible = (bottom - 117).max(1);
-        let clip = Rect::new(x, 95, w, visible as u32);
+        let clip = if p.security.is_some() {
+            Rect::new(x, 52, w, (bottom - 70).max(1) as u32)
+        } else {
+            Rect::new(x, 95, w, visible as u32)
+        };
         s.with_clip(clip, |s| {
             if let Some(security) = &p.security {
                 let (title, details, value) = match security {
@@ -691,15 +744,23 @@ impl ChatScene {
                         code.as_str(),
                     ),
                 };
-                label(s, x, 100, end, title, 17, INK);
-                label(s, x, 128, end, details, 13, BODY);
-                for (i, line) in value.as_bytes().chunks(24).enumerate() {
+                label(s, x, 53, end, title, 15, INK);
+                label(s, x, 74, end, details, 12, BODY);
+                for (i, line) in value
+                    .as_bytes()
+                    .chunks(if matches!(security, Security::Backup(_)) {
+                        18
+                    } else {
+                        24
+                    })
+                    .enumerate()
+                {
                     draw(
                         s,
                         x,
-                        156 + i as i32 * 24,
+                        93 + i as i32 * 17,
                         std::str::from_utf8(line).unwrap_or_default(),
-                        15,
+                        13,
                         MINT,
                     )
                 }
@@ -759,6 +820,12 @@ impl ChatScene {
                 BODY,
             );
         }
+        let filename = p.file.as_ref().map(|path| {
+            format!(
+                "Esc · usuń plik   {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )
+        });
         label(
             s,
             x,
@@ -766,8 +833,14 @@ impl ChatScene {
             end,
             if p.pending {
                 "Łączenie…"
+            } else if p.notice.is_empty()
+                && let Some(file) = &filename
+            {
+                file
             } else if p.rotate && p.notice.is_empty() {
                 "Nowy klucz rozmowy · wpisz kod odzyskiwania"
+            } else if p.unlocked && p.notice.is_empty() && p.security.is_none() {
+                "Upuść plik, aby dodać zaszyfrowany załącznik."
             } else if p.code() && p.notice.is_empty() {
                 "Kod odzyskiwania E2EE · limit prób"
             } else {
@@ -778,6 +851,12 @@ impl ChatScene {
         );
         for (button, r, text) in self.social_buttons() {
             let hovered = p.hover.as_ref() == Some(&button);
+            if matches!(button, Button::Run(Op::Download(..))) {
+                if hovered {
+                    s.border(r, 4, 1, MINT)
+                }
+                continue;
+            }
             s.rounded(
                 r,
                 9,

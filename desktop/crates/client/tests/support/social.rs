@@ -209,6 +209,7 @@ async fn exercise(encrypted: bool) {
         );
         let key = new_message_id();
         let sealed = || Op::Sealed {
+            file: None,
             conversation: id.clone(),
             peer: peer.clone(),
             text: "Rust → web".into(),
@@ -246,16 +247,34 @@ async fn exercise(encrypted: bool) {
                 .iter()
                 .any(|m| m.decrypted && m.content == "Zażółć 🌌")
         );
-        let View::Sent(reply) = submit(Op::Sealed {
+        let path = std::env::temp_dir().join(format!("stellarr-{}.txt", new_message_id()));
+        std::fs::write(&path, b"opaque transfer").unwrap();
+        let reply = submit(Op::Sealed {
+            file: Some(path.clone()),
             conversation: id.clone(),
             peer: peer.clone(),
             text: "rotated".into(),
             key: new_message_id(),
         })
-        .await
-        else {
-            panic!("rotated send")
+        .await;
+        std::fs::remove_file(&path).unwrap();
+        let View::Sent(reply) = reply else {
+            panic!("rotated send: {reply:?}")
         };
+        assert_eq!(reply.attachments.len(), 1);
+        assert!(reply.attachments[0].get("key").is_none());
+        let file_id = reply.attachments[0]["id"].as_str().unwrap();
+        let bytes = owner
+            .get(format!("{origin}/assets/{file_id}"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(bytes.len(), 15 + 16);
         let keys = owner
             .get(format!("{base}/encryption/keys"))
             .send()
@@ -269,7 +288,7 @@ async fn exercise(encrypted: bool) {
         writeln!(
             input,
             "{}",
-            json!({"epoch":keys["currentEpoch"],"safety":safety,"reply":reply.encrypted})
+            json!({"epoch":keys["currentEpoch"],"safety":safety,"reply":reply.encrypted,"file":data_encoding::BASE64.encode(&bytes)})
         )
         .unwrap();
         drop(input);

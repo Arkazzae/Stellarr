@@ -65,6 +65,10 @@ if (live) {
   const opened=await epoch.deriveAccountEpoch(material.slice(0,32),peer,self,conversationId,context.epochId);
   const second=await messages.decryptPayload(opened.key,{...context,authorId:self.userId},bytes.fromBase64(rotated.reply.iv),bytes.fromBase64(rotated.reply.ciphertext));
   if (second.text!=='rotated') throw new Error('Rotated message invalid');
+  const {decryptFile}=await load('attachment');
+  const [file]=second.attachments;
+  const clear=await decryptFile(bytes.fromBase64(rotated.file),file.key,file.iv);
+  if (new TextDecoder().decode(clear)!=='opaque transfer') throw new Error('Invalid attachment');
   process.exitCode=0;
 } else {
 const person=({userId,keyId,publicKey})=>({userId,accountKey:{keyId,algorithm:'x25519',publicKey:b64(publicKey)}});

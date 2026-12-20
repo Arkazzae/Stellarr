@@ -1,5 +1,6 @@
 //! Native v2 account backups and conversation epochs. Private account keys
 //! are discarded after opening the conversation.
+mod files;
 mod setup;
 use crate::{
     INVALID, NETWORK, ResultWire,
@@ -76,6 +77,14 @@ fn derive(key: &PrivateKey, public: &[u8], salt: &[u8], info: &[u8]) -> ResultWi
 
 /// The domain-separated recovery credential is local. The API receives
 /// only the independent HKDF authentication output required by its contract.
+async fn derive_backup(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
+    let code = Zeroizing::new(code.to_owned());
+    let params = params.clone();
+    tokio::task::spawn_blocking(move || backup_keys(&code, &params))
+        .await
+        .map_err(|_| INVALID)?
+}
+
 fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
     let mut input = Zeroizing::new(String::with_capacity(100));
     input.push_str("stellarr/e2ee/recovery-code/v2/");
@@ -154,6 +163,12 @@ fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<PrivateKey
     Ok(private)
 }
 
+#[derive(Deserialize)]
+struct Body {
+    v: u8,
+    text: String,
+    attachments: Vec<files::File>,
+}
 struct Epoch {
     conversation: String,
     me: String,
@@ -239,29 +254,33 @@ impl Epoch {
             directory: keys,
         })
     }
-    fn decrypt(&self, author: &str, payload: &Value) -> ResultWire<String> {
+    fn decrypt(&self, author: &str, payload: &Value) -> ResultWire<Body> {
         if (author != self.peer && author != self.me) || payload["epochId"] != self.id {
             return Err(LOCKED);
         }
         let aad = format!("{}|{}|{author}", self.conversation, self.id);
         let plain = open(&self.key, payload, aad.as_bytes())?;
-        #[derive(Deserialize)]
-        struct Body {
-            v: u8,
-            text: String,
-            attachments: Vec<serde::de::IgnoredAny>,
-        }
         let body: Body = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
-        if body.v != 1 || !body.attachments.is_empty() {
+        if body.v != 1 || body.attachments.len() > 64 {
             return Err(LOCKED);
         }
-        Ok(body.text)
+        Ok(body)
     }
-    fn encrypt(&self, text: &str) -> ResultWire<Value> {
+    fn encrypt(&self, text: &str, attachments: &[files::File]) -> ResultWire<Value> {
         let aad = format!("{}|{}|{}", self.conversation, self.id, self.me);
+        #[derive(serde::Serialize)]
+        struct Payload<'a> {
+            v: u8,
+            text: &'a str,
+            attachments: &'a [files::File],
+        }
         let plain = Zeroizing::new(
-            serde_json::to_vec(&json!({"v":1,"text":text,"attachments":[]}))
-                .map_err(|_| INVALID)?,
+            serde_json::to_vec(&Payload {
+                v: 1,
+                text,
+                attachments,
+            })
+            .map_err(|_| INVALID)?,
         );
         let mut result = seal(&self.key, &plain, aad.as_bytes())?;
         result["epochId"] = json!(self.id);
@@ -336,7 +355,7 @@ impl Vault {
         if params["remainingAttempts"].as_u64().unwrap_or(0) <= 1 {
             return Err("Ostatnia próba. Sprawdź kopię w aplikacji webowej.");
         }
-        let (proof, enc) = backup_keys(code, &params)?;
+        let (proof, enc) = derive_backup(code, &params).await?;
         let response = api
             .session(api.client.post(format!("{base}/backup/unlock")))
             .json(&json!({"version":2,"authKey":BASE64.encode(&proof)}))
@@ -366,13 +385,21 @@ impl Vault {
             && let Some(epoch) = data["epochId"]
                 .as_str()
                 .map(|id| self.older.get(id).unwrap_or(epoch))
-            && let Ok(text) = epoch.decrypt(&message.author.id, data)
+            && let Ok(body) = epoch.decrypt(&message.author.id, data)
         {
-            message.content = text;
+            message.content = body.text;
+            message.attachments = body.attachments.iter().map(files::File::metadata).collect();
             message.decrypted = true;
         }
     }
-    pub async fn seal(&self, api: &Api, id: &str, peer: &str, text: &str) -> ResultWire<Value> {
+    pub async fn seal(
+        &self,
+        api: &Api,
+        id: &str,
+        peer: &str,
+        text: &str,
+        file: Option<std::path::PathBuf>,
+    ) -> ResultWire<(Value, Vec<String>)> {
         let epoch = self.active.as_ref().ok_or(LOCKED)?;
         if epoch.conversation != id
             || epoch.peer != peer
@@ -380,7 +407,17 @@ impl Vault {
         {
             return Err(LOCKED);
         }
-        epoch.encrypt(text)
+        let mut files = vec![];
+        if let Some(path) = file {
+            files.push(files::upload(api, path).await?);
+            if directory(api, id).await? != epoch.directory {
+                return Err(LOCKED);
+            }
+        }
+        Ok((
+            epoch.encrypt(text, &files)?,
+            files.iter().map(|f| f.id().to_owned()).collect(),
+        ))
     }
 }
 
@@ -404,7 +441,10 @@ mod tests {
         let id = field(keys, "conversationId").unwrap();
         let load = |directory| Epoch::load(&private, directory, me, peer, id);
         let epoch = load(keys.clone()).unwrap();
-        assert_eq!(epoch.decrypt(peer, &f["message"]).unwrap(), "Zażółć 🌌");
+        assert_eq!(
+            epoch.decrypt(peer, &f["message"]).unwrap().text,
+            "Zażółć 🌌"
+        );
         assert!(epoch.decrypt(me, &f["message"]).is_err());
         let mut tampered = f["message"].clone();
         tampered["epochId"] = json!(crate::new_message_id());
@@ -420,8 +460,8 @@ mod tests {
         let mut changed = keys.clone();
         changed["recipients"][0]["keyId"] = json!(crate::new_message_id());
         assert!(load(changed).is_err());
-        let outbound = epoch.encrypt("próba").unwrap();
-        assert_eq!(epoch.decrypt(me, &outbound).unwrap(), "próba");
+        let outbound = epoch.encrypt("próba", &[]).unwrap();
+        assert_eq!(epoch.decrypt(me, &outbound).unwrap().text, "próba");
         assert!(epoch.decrypt(peer, &outbound).is_err());
     }
 }
