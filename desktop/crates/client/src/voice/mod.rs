@@ -75,6 +75,8 @@ type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
     choices: Option<devices::Choices>,
+    probe: Option<audio::probe::Probe>,
+    scan: Option<std::thread::JoinHandle<devices::Choices>>,
     screens: Vec<video::Screen>,
     share_audio: bool,
     pub sources: Vec<Track>,
@@ -126,6 +128,8 @@ pub(super) fn controller(
             video_epoch: 0,
             routes: Default::default(),
             choices: None,
+            probe: None,
+            scan: None,
             screens: Vec::new(),
             share_audio: false,
         },
@@ -243,6 +247,7 @@ impl Controller {
         self.send();
     }
     pub fn select(&mut self, room: Option<usize>) {
+        self.stop_probe();
         if let Some((_, permit)) = self.capture.take() {
             permit.stop();
         }

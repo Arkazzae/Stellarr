@@ -1,5 +1,6 @@
 //! CPAL streams run only for an active, negotiated channel. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+pub(super) mod probe;
 mod processing;
 mod share;
 use super::{DEVICE, ResultWire};

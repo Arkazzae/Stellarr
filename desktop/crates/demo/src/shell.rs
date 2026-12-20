@@ -956,7 +956,8 @@ impl ChatScene {
             if frame {
                 return;
             }
-            if !v.connected || error.is_some() {
+            if (!v.connected && v.current.is_some()) || error.is_some() {
+                v.stop_probe();
                 self.shell.media_open = false;
                 self.shell.sound_page = None;
                 self.shell.share_warning = false;
@@ -1037,7 +1038,10 @@ impl ChatScene {
                     v.talk(*down);
                     return true;
                 }
-                Event::Blur => v.talk(false),
+                Event::Blur => {
+                    v.talk(false);
+                    v.stop_probe();
+                }
                 _ => {}
             }
         }

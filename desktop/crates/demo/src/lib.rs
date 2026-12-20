@@ -387,7 +387,8 @@ impl ChatScene {
         true
     }
     pub fn tick(&mut self, now_ms: u64) -> bool {
-        self.fade.tick(now_ms)
+        let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
+        self.fade.tick(now_ms) || busy
     }
 }
 
