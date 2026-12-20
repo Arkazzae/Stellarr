@@ -57,7 +57,7 @@ fn allowed(addr: SocketAddr, hub: IpAddr) -> bool {
 
 // Only the first session answer can authorize destinations. A participant
 // state update, peer-reflexive check or subsequent offer cannot add one.
-fn endpoints(answer: &str, hub: IpAddr) -> Vec<SocketAddr> {
+fn hosts(answer: &str, hub: IpAddr) -> (Vec<SocketAddr>, Vec<SocketAddr>) {
     let mut udp = vec![];
     let mut tcp = vec![];
     for line in answer
@@ -84,7 +84,7 @@ fn endpoints(answer: &str, hub: IpAddr) -> Vec<SocketAddr> {
     }
     tcp.retain(|addr| udp.contains(addr));
     tcp.truncate(MAX_PATHS);
-    tcp
+    (udp, tcp)
 }
 
 type Packet = (SocketAddr, Vec<u8>);
@@ -114,11 +114,14 @@ impl Fallback {
             tasks: JoinSet::new(),
         }
     }
-    pub fn authorize(&mut self, answer: &str) {
+    pub fn authorize(&mut self, answer: &str) -> Vec<SocketAddr> {
         if self.after.is_none() && self.local.is_ipv4() {
-            self.paths = endpoints(answer, self.hub);
+            let (udp, tcp) = hosts(answer, self.hub);
+            self.paths = tcp;
             self.after = Some(Instant::now() + GRACE);
+            return udp;
         }
+        vec![]
     }
     pub fn send(&mut self, packet: Transmit, connected: bool) {
         let addr = packet.destination;

@@ -1,3 +1,4 @@
+use super::super::turn::{self, Relay, config::Mode};
 use super::*;
 use stellarr_media::{config::Config, server};
 use tokio::net::TcpListener;
@@ -20,6 +21,7 @@ fn answer(addr: SocketAddr) -> String {
 }
 #[test]
 fn restrict_destinations() {
+    let endpoints = |sdp: &str, hub| hosts(sdp, hub).1;
     let hub = "127.0.0.1".parse().unwrap();
     let mut list = String::new();
     for a in [
@@ -88,10 +90,12 @@ struct Side {
     directory: Directory,
     udp: UdpSocket,
     tcp: Fallback,
+    relay: Relay,
     received: [bool; 2],
 }
 
-async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
+async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
+    let mut servers = vec![];
     let config = Config::from_lookup(|k| match k {
         "STELLARR_MEDIA_BIND" | "STELLARR_MEDIA_CONTROL_BIND" => Some("127.0.0.1:0".into()),
         "STELLARR_MEDIA_CONTROL_SECRET" => Some(SECRET.into()),
@@ -152,6 +156,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
             peer,
             directory,
             udp: socket,
+            relay: Relay::new(),
             tcp: Fallback::new(addr.ip(), addr.ip()),
             received: [false; 2],
         })
@@ -188,8 +193,15 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
                     .signal(&side.directory, kind, payload.clone())
                     .unwrap();
                 if kind == "answer" {
-                    side.tcp.authorize(payload["sdp"].as_str().unwrap());
+                    let hosts = side.tcp.authorize(payload["sdp"].as_str().unwrap());
+                    assert!(hosts.contains(&server.media_addr()));
                     assert_eq!(side.tcp.paths, [server.media_addr()]);
+                    if let Some(mode) = mode {
+                        let (route, task) = turn::fixture::launch(server.media_addr(), mode).await;
+                        servers.push(task);
+                        side.relay
+                            .start(route.peer.ip(), async move { Some(route) });
+                    }
                 }
                 for (method, mut body) in replies {
                     if method == "subscriptions" {
@@ -232,6 +244,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
                         .unwrap();
                 }
             }
+            s.relay.drain(&mut peer.rtc);
             while let Ok(packet) = s.tcp.rx.try_recv() {
                 s.tcp.input(&mut peer.rtc, packet).unwrap()
             }
@@ -244,10 +257,20 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
                     RtcOutput::Timeout(_) => break,
                     RtcOutput::Transmit(t) => {
                         assert!(t.destination.ip().is_loopback());
-                        if t.proto == Protocol::Tcp {
+                        if mode.is_some() {
+                            if t.proto == Protocol::Udp {
+                                s.relay.send(t)
+                            }
+                        } else if t.proto == Protocol::Tcp {
                             s.tcp.send(t, peer.rtc.is_connected())
                         } else if udp {
                             s.udp.send_to(&t.contents, t.destination).await.unwrap();
+                        }
+                    }
+                    RtcOutput::Event(RtcEvent::Connected) => s.relay.connected(),
+                    RtcOutput::Event(RtcEvent::PeerStats(stats)) if peer.rtc.is_connected() => {
+                        if let Some(pair) = stats.selected_candidate_pair {
+                            s.relay.selected(pair.local.addr)
                         }
                     }
                     RtcOutput::Event(RtcEvent::MediaData(data)) => {
@@ -282,7 +305,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     for s in &sides {
-        assert_eq!(s.tcp.sockets.len(), usize::from(!udp));
+        assert_eq!(s.tcp.sockets.len(), usize::from(!udp && mode.is_none()));
         assert_eq!(s.received, [true, frame.is_some()]);
     }
     println!(
@@ -291,16 +314,41 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>) {
         begin.elapsed()
     );
     drop(sides);
+    for task in servers {
+        timeout(Duration::from_secs(2), task)
+            .await
+            .expect("allocation still open after call ended")
+            .unwrap();
+    }
     server.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn udp_preferred_and_tcp_fallback() {
-    exchange(true, None).await;
-    exchange(false, None).await;
+    exchange(true, None, None).await;
+    exchange(false, None, None).await;
 }
 #[tokio::test]
 #[ignore = "optional system FFmpeg; generated frames only"]
 async fn synthetic_video_tcp_sframe() {
-    exchange(false, Some(video::keyframe())).await;
+    exchange(false, Some(video::keyframe()), None).await;
+}
+
+#[tokio::test]
+async fn turn_tcp_without_direct_routes() {
+    exchange(false, None, Some(Mode::Tcp)).await;
+}
+#[tokio::test]
+async fn turn_udp_without_direct_routes() {
+    exchange(false, None, Some(Mode::Udp)).await;
+}
+#[tokio::test]
+#[ignore = "optional system FFmpeg; generated frames only"]
+async fn synthetic_video_turn_sframe() {
+    exchange(false, Some(video::keyframe()), Some(Mode::Tcp)).await;
+}
+
+#[tokio::test]
+async fn turn_tls_without_direct_routes() {
+    exchange(false, None, Some(Mode::Tls)).await;
 }

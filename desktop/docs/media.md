@@ -8,6 +8,14 @@ The client prefers UDP. If the call has not connected 350 ms after accepting the
 
 TCP carries the same ICE checks, DTLS and protected media using RFC 4571 framing. It does not provide an HTTP proxy tunnel. The client only opens fallback sockets during setup. If a connected call loses its route, rejoin. Each call owns its sockets and cancels them on teardown. Reads, writes and connects time out after 45, 2 and 3 seconds respectively. The frame limit is 2048 bytes. The client queues at most 64 inbound packets and 64 outbound packets per socket. Congested outbound queues drop packets.
 
+### Instance TURN relay
+
+If a join is still waiting after 1.2 seconds, the client requests fresh RTC settings from the signed-in instance over HTTPS. On IPv4 it can open one TURN allocation for the SFU. The configured media hostname must resolve to an approved UDP host candidate in the accepted answer, at the configured media port. The relay URL must use that same host, and the allocated address must have the same IP. The same private address restrictions as ICE-TCP apply. The client never uses participant-supplied relay URLs.
+
+The client prefers TURN over TLS with WebPKI roots and a matching certificate name. If the instance advertises only plain TURN, the client prefers TCP to UDP. It never retries a failed TLS login in cleartext. Use ports 1024 or higher, or 443 for TLS. Only the desktop-to-relay leg can use TCP or TLS. The relay needs UDP access to the SFU. Media encryption and the mute, sharing and key checks are unchanged.
+
+Credentials must identify the signed-in user and have 5–65 minutes left. They are scoped to one join. The client gives configuration and connect/handshake three seconds each and allocation plus permission five seconds. It keeps at most 64 packets per direction, with the same 2048-byte media limit. The relay shuts down on exit, direct route selection or credential expiry. UDP release is best effort. If the call depends on the relay, rejoin when its credential expires (normally one hour). There is no automatic call restart, alternate relay retry or HTTP proxy tunnel.
+
 ## Sound and image settings
 
 Open **Głos i obraz** in settings. Wide windows show three tabs. The in-call shortcut Ctrl+Shift+U and narrow windows use a compact panel. Use Tab, Shift+Tab and Enter to navigate. Click a level bar or use the − and + buttons. Escape closes the panel or goes back.
@@ -74,7 +82,7 @@ The default portal producer is `/usr/bin/gst-launch-1.0`. Set `STELLARR_GST_LAUN
 
 ## Limits and checks
 
-Up to six remote streams can be visible at a time, including at most one screen. Smaller cameras request the SFU thumbnail layer. The client drops hidden subscriptions on page changes, closing the panel and OS occlusion notifications. A stalled video retries independently. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. TURN relay allocations are unavailable. Some static portal sources may time out if the compositor stops delivering frames.
+Up to six remote streams can be visible at a time, including at most one screen. Smaller cameras request the SFU thumbnail layer. The client drops hidden subscriptions on page changes, closing the panel and OS occlusion notifications. A stalled video retries independently. System audio captures the default output as a whole. It cannot isolate an application. Screen and camera encoding use software codecs. Some static portal sources may time out if the compositor stops delivering frames.
 
 From `desktop/`, run the hardware-free checks with a recent Node.js for web interop, FFmpeg and the Linux GStreamer packages above.
 
@@ -83,7 +91,7 @@ cargo test --locked -p stellarr-client -p stellarr-demo --lib voice
 cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
 ```
 
-The loopback transport tests start the repository SFU with disposable credentials and exercise UDP preference and blocked UDP with SFrame. These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
+The loopback transport tests start the repository SFU with disposable credentials and exercise UDP preference and blocked UDP with SFrame. The TURN tests block both direct paths and use disposable local turn-server-proto relays over TCP, UDP and TLS. They verify bidirectional encrypted silence, allocation teardown and rejection of untrusted or misnamed certificates. These checks use synthetic frames and silent samples, including concurrent camera, screen, microphone and display-audio tracks over the real SFU core with three channel peers and two encrypted peers. They cover consent, stop, stale previews, portal format conversion on Linux and encrypted media. Real device permissions, desktop portal dialogs, window capture, physical loopback and live browser calls still require on-device validation.
 
 ### Chromium loopback check
 

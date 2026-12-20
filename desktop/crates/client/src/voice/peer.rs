@@ -1,4 +1,5 @@
 mod tcp;
+mod turn;
 use super::*;
 use std::net::SocketAddr;
 use str0m::{
@@ -33,6 +34,7 @@ struct Peer {
 impl Peer {
     fn new(local: SocketAddr, now: Instant) -> ResultWire<(Self, Value)> {
         let mut rtc = Rtc::builder()
+            .set_stats_interval(Some(Duration::from_secs(2)))
             .clear_codecs()
             .enable_opus(true, false)
             .enable_vp8(true)
@@ -285,15 +287,15 @@ pub(super) async fn run(
         .map_err(|_| NETWORK)?
         .unwrap_or(SocketAddr::new(ip, 0));
     let mut udp_retry = Instant::now();
-    let mut tcp = tcp::Fallback::new(
-        ip,
-        link.ws
-            .get_ref()
-            .get_ref()
-            .peer_addr()
-            .map_err(|_| NETWORK)?
-            .ip(),
-    );
+    let hub = link
+        .ws
+        .get_ref()
+        .get_ref()
+        .peer_addr()
+        .map_err(|_| NETWORK)?
+        .ip();
+    let mut tcp = tcp::Fallback::new(ip, hub);
+    let mut relay = turn::Relay::new();
     let start = Instant::now();
     let (mut peer, offer) = Peer::new(local, start)?;
     if target.encrypted != crypto.is_some() {
@@ -332,6 +334,8 @@ pub(super) async fn run(
                 RtcOutput::Transmit(t) => {
                     if t.proto == Protocol::Tcp {
                         tcp.send(t, active)
+                    } else if t.proto == Protocol::Udp && t.source != local {
+                        relay.send(t)
                     } else if t.proto == Protocol::Udp
                         && t.destination.is_ipv4() == ip.is_ipv4()
                         && let Some(socket) = &socket
@@ -339,9 +343,15 @@ pub(super) async fn run(
                         let _ = socket.send_to(&t.contents, t.destination).await;
                     }
                 }
+                RtcOutput::Event(RtcEvent::PeerStats(stats)) if active => {
+                    if let Some(pair) = stats.selected_candidate_pair {
+                        relay.selected(pair.local.addr)
+                    }
+                }
                 RtcOutput::Event(RtcEvent::Connected) => {
                     devices.update(muted, deaf)?;
                     active = true;
+                    relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
                         .await;
                 }
@@ -476,6 +486,7 @@ pub(super) async fn run(
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
+            packet=relay.receive()=>relay.input(&mut peer.rtc,packet)?,
             packet=tcp.receive()=>tcp.input(&mut peer.rtc,packet)?,
             packet=async{socket.as_ref().unwrap().recv_from(&mut buf).await}, if socket.is_some() && Instant::now()>=udp_retry=>{
                 // Windows may report an ICMP port rejection on the next UDP
@@ -503,7 +514,10 @@ pub(super) async fn run(
                     let kind=data["kind"].as_str().ok_or(INVALID)?;
                     let answer=payload["sdp"].as_str().filter(|_|kind=="answer").map(str::to_owned);
                     let replies=peer.signal(&link.directory,kind,payload)?;
-                    if let Some(sdp)=answer{tcp.authorize(&sdp)}
+                    if let Some(sdp)=answer && !active {
+                        let hosts=tcp.authorize(&sdp);
+                        relay.start(ip,turn::config::refresh(link.api.clone(),link.directory.local_id.clone(),hosts));
+                    }
                     for (kind,reply) in replies{
                         link.signal(kind,reply).await?;
                     }
