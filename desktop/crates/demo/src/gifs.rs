@@ -341,9 +341,9 @@ impl ChatScene {
             }
             return;
         }
-        let grid = self.gif_grid();
+        let grid = self.gifs.open().then(|| self.gif_grid());
         let b = &mut self.gifs;
-        let ids: Vec<_> = if let Some(p) = &mut b.picker {
+        let ids: Vec<_> = if let (Some(grid), Some(p)) = (grid.as_ref(), &mut b.picker) {
             if p.due.is_some_and(|t| t <= now) {
                 p.due = None;
                 p.loading = true;
@@ -371,6 +371,11 @@ impl ChatScene {
             .pending
             .as_ref()
             .is_some_and(|key| !ids.contains(&key.as_str()));
+        // A visible in-flight request already owns the single download slot.
+        // Avoid cloning another ID on every frame until that slot is free.
+        if !cancel && b.pending.is_some() {
+            return;
+        }
         let next = ids
             .into_iter()
             .find(|id| !b.visible.contains_key(*id))
@@ -378,10 +383,9 @@ impl ChatScene {
         if cancel {
             b.cancel()
         }
-        if b.pending.is_some()
-            || b.picker
-                .as_ref()
-                .is_some_and(|p| p.loading || p.due.is_some())
+        if b.picker
+            .as_ref()
+            .is_some_and(|p| p.loading || p.due.is_some())
         {
             return;
         }
@@ -394,7 +398,7 @@ impl ChatScene {
             };
             b.pending = Some(id);
             b.request(req);
-        } else if let Some(p) = b.picker.as_mut()
+        } else if let (Some(grid), Some(p)) = (grid, b.picker.as_mut())
             && let Some(offset) = p.more
             && !p.failed
             && !p.items.is_empty()
@@ -561,6 +565,17 @@ mod tests {
         assert_eq!(y, c.row_y(row));
         c.tick_gifs(0);
         assert!(c.gifs.pending.is_none());
+        c.scroll_by(i64::MIN);
+        c.tick_gifs(16);
+        assert_eq!(c.gifs.pending.as_deref(), Some("star-1"));
+        let request = c.gifs.serial;
+        c.tick_gifs(32);
+        assert_eq!(c.gifs.serial, request);
+        c.scroll_by(i64::MAX);
+        c.tick_gifs(48);
+        assert!(c.gifs.pending.is_none());
+        assert!(c.gifs.visible.is_empty());
+        assert!(c.gifs.serial > request);
     }
     #[test]
     #[ignore = "benchmark synthetic GIF scene"]
