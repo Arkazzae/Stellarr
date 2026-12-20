@@ -44,15 +44,12 @@ pub(super) struct Routes {
     pub selected: [Option<String>; 3],
     pub scan: u64,
     pub quality: u8,
+    pub screen: video::Screen,
 }
 impl Controller {
     pub fn can_share_screen(&self) -> bool {
         // Detached fixtures exercise the UI without opening hardware.
-        self.tx.is_closed()
-            || cfg!(windows)
-            || (cfg!(target_os = "linux")
-                && std::env::var_os("WAYLAND_DISPLAY").is_none()
-                && std::env::var_os("DISPLAY").is_some())
+        self.tx.is_closed() || cfg!(any(windows, target_os = "linux"))
     }
     pub fn discover(&mut self) {
         if self.connected {

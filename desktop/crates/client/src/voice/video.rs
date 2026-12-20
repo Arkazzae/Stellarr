@@ -1,6 +1,10 @@
 //! One opt-in capture and one viewer. Only compressed IVF frames cross
 //! the codec boundary. Signalling, RTP, subscriptions and display stay native.
 use super::*;
+#[cfg(target_os = "linux")]
+mod portal;
+mod screen;
+pub(super) use screen::Screen;
 use std::{
     env,
     io::{Read, Write},
@@ -75,15 +79,48 @@ fn command() -> ResultWire<Command> {
 // A UI stop can close the device even if the network task is stuck in a
 // signalling write. A revoked permit can never start another child.
 #[derive(Debug, Default)]
-pub(super) struct Permit(Mutex<(bool, Option<Child>)>);
+pub(super) struct Permit {
+    children: Mutex<Children>,
+    stopped: watch::Sender<bool>,
+}
+#[derive(Debug, Default)]
+struct Children {
+    producer: Option<Child>,
+    codec: Option<Child>,
+}
 impl Permit {
     pub fn stop(&self) {
-        let mut guard = self.0.lock().unwrap();
-        guard.0 = true;
-        if let Some(mut child) = guard.1.take() {
+        let mut guard = self.children.lock().unwrap();
+        self.stopped.send_replace(true);
+        for mut child in [guard.producer.take(), guard.codec.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+    fn revoked(&self) -> bool {
+        *self.stopped.borrow()
+    }
+    fn launch(
+        &self,
+        mut cmd: Command,
+        producer: bool,
+    ) -> ResultWire<(std::process::ChildStdout, Option<std::process::ChildStdin>)> {
+        let mut guard = self.children.lock().unwrap();
+        if self.revoked() || guard.codec.is_some() || (producer && guard.producer.is_some()) {
+            return Err(ERROR);
+        }
+        let mut child = cmd.spawn().map_err(|_| ERROR)?;
+        let stdout = child.stdout.take().unwrap();
+        let stdin = child.stdin.take();
+        if producer {
+            guard.producer = Some(child);
+        } else {
+            guard.codec = Some(child);
+        }
+        Ok((stdout, stdin))
     }
 }
 struct Process(Arc<Permit>);
@@ -92,31 +129,18 @@ impl Drop for Process {
         self.0.stop();
     }
 }
-impl Process {
-    fn spawn(
-        mut cmd: Command,
-        permit: Arc<Permit>,
-    ) -> ResultWire<(
-        Self,
-        std::process::ChildStdout,
-        Option<std::process::ChildStdin>,
-    )> {
-        let mut guard = permit.0.lock().unwrap();
-        if guard.0 || guard.1.is_some() {
-            return Err(ERROR);
-        }
-        let mut child = cmd.spawn().map_err(|_| ERROR)?;
-        let stdout = child.stdout.take().unwrap();
-        let stdin = child.stdin.take();
-        guard.1 = Some(child);
-        drop(guard);
-        Ok((Self(permit), stdout, stdin))
+fn preset(quality: u8) -> (u32, u32, &'static str, &'static str) {
+    match quality {
+        1 => (1280, 720, "15", "1600k"),
+        2 => (640, 360, "8", "450k"),
+        _ => (960, 540, "12", "900k"),
     }
 }
 pub(super) struct Capture {
-    _process: Process,
+    process: Process,
+    screen: Option<Screen>,
     frames: Receiver<Vec<u8>>,
-    last: Instant,
+    deadline: Instant,
 }
 impl Capture {
     pub fn start(
@@ -124,6 +148,12 @@ impl Capture {
         permit: Arc<Permit>,
         routes: &devices::Routes,
     ) -> ResultWire<Self> {
+        if source == Source::Screen && routes.screen.portal() {
+            #[cfg(target_os = "linux")]
+            return portal::choose(permit, routes.quality);
+            #[cfg(not(target_os = "linux"))]
+            return Err(ERROR);
+        }
         let mut cmd = command()?;
         let selected = routes.selected[2]
             .clone()
@@ -137,7 +167,15 @@ impl Capture {
                 }
             }
             Source::Screen if cfg!(windows) => {
-                cmd.args(["-f", "gdigrab", "-framerate", "12", "-i", "desktop"]);
+                let input = routes.screen.gdi_input()?;
+                cmd.args([
+                    "-f",
+                    "gdigrab",
+                    "-framerate",
+                    preset(routes.quality).2,
+                    "-i",
+                    &input,
+                ]);
             }
             Source::Camera if cfg!(target_os = "linux") => {
                 let device = selected.unwrap_or_else(|| "/dev/video0".into());
@@ -150,7 +188,7 @@ impl Capture {
                 cmd.args(["-f", "v4l2", "-i", &device]);
             }
             Source::Screen if cfg!(target_os = "linux") => {
-                if env::var_os("WAYLAND_DISPLAY").is_some() {
+                if !routes.screen.desktop() || screen::wayland() {
                     return Err(ERROR);
                 }
                 cmd.args([
@@ -164,14 +202,36 @@ impl Capture {
             }
             _ => return Err(ERROR),
         }
-        Self::encode(cmd, permit, routes.quality)
+        let mut capture = Self::encode(cmd, permit, routes.quality)?;
+        if source == Source::Screen {
+            capture.screen = Some(routes.screen.clone());
+        }
+        Ok(capture)
     }
-    fn encode(mut cmd: Command, permit: Arc<Permit>, quality: u8) -> ResultWire<Self> {
-        let (width, height, fps, bitrate) = match quality {
-            1 => (1280, 720, "15", "1600k"),
-            2 => (640, 360, "8", "450k"),
-            _ => (960, 540, "12", "900k"),
-        };
+    fn pipe(permit: Arc<Permit>, seconds: u64) -> (Self, SyncSender<Vec<u8>>) {
+        let (tx, frames) = mpsc::sync_channel(2);
+        (
+            Self {
+                process: Process(permit),
+                frames,
+                deadline: Instant::now() + Duration::from_secs(seconds),
+                screen: None,
+            },
+            tx,
+        )
+    }
+    fn encode(cmd: Command, permit: Arc<Permit>, quality: u8) -> ResultWire<Self> {
+        let (capture, tx) = Self::pipe(permit.clone(), 8);
+        Self::encode_to(cmd, &permit, quality, tx)?;
+        Ok(capture)
+    }
+    fn encode_to(
+        mut cmd: Command,
+        permit: &Permit,
+        quality: u8,
+        tx: SyncSender<Vec<u8>>,
+    ) -> ResultWire<()> {
+        let (width, height, fps, bitrate) = preset(quality);
         let scale = SCALE
             .replace("960", &width.to_string())
             .replace("540", &height.to_string());
@@ -201,8 +261,7 @@ impl Capture {
             "ivf",
             "pipe:1",
         ]);
-        let (process, mut reader, _) = Process::spawn(cmd, permit)?;
-        let (tx, frames) = mpsc::sync_channel(2);
+        let (mut reader, _) = permit.launch(cmd, false)?;
         thread::Builder::new()
             .spawn(move || {
                 let mut header = [0; 32];
@@ -225,19 +284,18 @@ impl Capture {
                 }
             })
             .map_err(|_| ERROR)?;
-        Ok(Self {
-            _process: process,
-            frames,
-            last: Instant::now(),
-        })
+        Ok(())
     }
     pub fn packet(&mut self) -> ResultWire<Option<Vec<u8>>> {
+        if self.process.0.revoked() || self.screen.as_ref().is_some_and(|s| !s.valid()) {
+            return Err(ERROR);
+        }
         match self.frames.try_recv() {
             Ok(data) => {
-                self.last = Instant::now();
+                self.deadline = Instant::now() + Duration::from_secs(8);
                 Ok(Some(data))
             }
-            Err(TryRecvError::Empty) if self.last.elapsed() < Duration::from_secs(8) => Ok(None),
+            Err(TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
             _ => Err(ERROR),
         }
     }
@@ -284,7 +342,8 @@ impl Decoder {
             "rawvideo",
             "pipe:1",
         ]);
-        let (process, mut reader, writer) = Process::spawn(cmd, Default::default())?;
+        let process = Process(Default::default());
+        let (mut reader, writer) = process.0.launch(cmd, false)?;
         let mut writer = writer.unwrap();
         let (input, rx) = mpsc::sync_channel::<Vec<u8>>(3);
         let (tx, frames) = mpsc::sync_channel(1);
@@ -369,7 +428,7 @@ fn synthetic_video_round_trip() {
                 start.elapsed()
             );
             permit.stop();
-            assert!(permit.0.lock().unwrap().1.is_none());
+            assert!(permit.children.lock().unwrap().codec.is_none());
             return;
         }
     }

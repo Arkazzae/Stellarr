@@ -74,6 +74,7 @@ type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
     choices: Option<devices::Choices>,
+    screens: Vec<video::Screen>,
     pub sources: Vec<Track>,
     pub picture: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
@@ -121,6 +122,7 @@ pub(super) fn controller(
             video_epoch: 0,
             routes: Default::default(),
             choices: None,
+            screens: Vec::new(),
         },
         rx,
     )
@@ -194,6 +196,8 @@ impl Controller {
         }
         self.watching = None;
         self.sources.clear();
+        self.screens.clear();
+        self.routes.screen = Default::default();
         self.picture = None;
         if self.direct {
             let removed = self.rooms.pop().unwrap();

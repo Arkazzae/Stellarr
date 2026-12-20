@@ -175,7 +175,7 @@ jobs:
       - name: Build bundled Opus for the Linux AppImage
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev ffmpeg
+          sudo apt-get update && sudo apt-get install -y cmake libasound2-dev ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
           echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
