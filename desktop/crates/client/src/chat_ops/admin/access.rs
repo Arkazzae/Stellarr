@@ -70,7 +70,7 @@ pub enum View {
     Audit(Vec<Entry>),
 }
 
-async fn menu(api: &Api, scope: &Scope) -> ResultWire<Menu> {
+pub(super) async fn menu(api: &Api, scope: &Scope) -> ResultWire<Menu> {
     let menu: Menu =
         read(api.session(api.client.get(format!("{}/api/bootstrap", api.origin)))).await?;
     if !menu.matches(scope) || menu.server.id != api.server {

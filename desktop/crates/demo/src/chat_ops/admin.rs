@@ -1,5 +1,6 @@
 mod access;
 pub(super) mod bots;
+pub(super) mod webhooks;
 use super::*;
 use stellarr_client::chat_ops::admin::access::{Action as Access, Rule, Section, Target};
 use stellarr_client::chat_ops::admin::{
@@ -57,6 +58,7 @@ impl ChatScene {
     pub(super) fn admin_result(&mut self, p: Panel) {
         let t = &mut self.tools;
         match p {
+            Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
             Panel::Menu(menu) => {
@@ -84,6 +86,7 @@ impl ChatScene {
                 access::choices(&menu, allowed, &mut choices);
                 if allowed("manageServer") {
                     choices.push(bots::menu());
+                    choices.push(webhooks::menu());
                     choices.push(task("Aktywne zaproszenia", Task::Invites));
                     choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
                 }

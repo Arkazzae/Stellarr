@@ -3,6 +3,7 @@
 //! at write time, including role hierarchy and fresh authentication.
 pub mod access;
 pub mod bots;
+pub mod webhooks;
 use super::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -10,6 +11,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    Webhooks(webhooks::Action),
     Bots(bots::Action),
     Access(access::Action),
     Menu,
@@ -37,6 +39,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    Webhooks(webhooks::View),
     Bots(std::sync::Arc<bots::Catalogue>),
     Access(access::View),
     Menu(Menu),
@@ -224,6 +227,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
+        Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),
         Access(action)=>Panel::Access(access::execute(api,scope,action).await?),
         Menu=>{

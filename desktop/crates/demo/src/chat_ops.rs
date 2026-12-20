@@ -63,6 +63,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Webhook(Box<admin::webhooks::Step>),
     Info,
     Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
@@ -403,6 +404,19 @@ impl ChatScene {
         let op = match pick {
             Pick::Close => {
                 self.tools = Tools::default();
+                return;
+            }
+            Pick::Webhook(step) => {
+                if let Some(value) = admin::webhooks::choose(
+                    &mut self.tools,
+                    *step,
+                    self.geometry.w,
+                    self.voice.as_ref().is_some_and(|v| {
+                        v.source() == Some(stellarr_client::voice::Source::Screen)
+                    }),
+                ) {
+                    self.action = Some(Action::Copy(value));
+                }
                 return;
             }
             Pick::Info => return,

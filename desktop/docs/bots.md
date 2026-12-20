@@ -8,3 +8,9 @@ Właściciel serwera może otworzyć **Ustawienia → Boty serwera**. Katalog za
 4. **Odinstaluj…** usuwa instalację z bieżącego serwera po potwierdzeniu. Poprzednie odpowiedzi pozostają w historii.
 
 Na kanale tekstowym otwórz **Ustawienia → Polecenia botów**. Wybierz polecenie i wypełnij pola z gwiazdką. Dla wartości logicznych wpisz `tak` lub `nie`. Po wysłaniu wybierz **Sprawdź wynik**, jeśli bot jeszcze przetwarza polecenie.
+
+## Webhooki przychodzące
+
+W **Ustawienia → Webhooki przychodzące** wybierz kanał tekstowy i nazwę. Po utworzeniu lub wymianie adresu możesz skopiować go tylko raz. Zamknięcie okna kończy dostęp. Każdy posiadacz adresu może publikować na tym kanale. Przekaż go wyłącznie zaufanej usłudze i wyczyść historię schowka. Podczas udostępniania ekranu w aplikacji kopiowanie jest zablokowane.
+
+Jeśli adres zaginął lub wyciekł, wybierz **Wymień adres…** i zaktualizuj integrację. Potwierdzenie wymiany lub usunięcia unieważnia stary adres.
