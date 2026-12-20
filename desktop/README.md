@@ -93,12 +93,18 @@ Use Command on macOS. Repeating mute, deafen or leave never enables the micropho
 
 ## Settings and moderation
 
-Choose the gear beside the server name. **Wygląd** previews six palettes, a six-digit hex accent, high contrast, message size and spacing. Select dark, light or system mode. Choose **Zapisz** to sync these settings to the account or Escape to cancel. The native renderer uses 14, 15 and 16 pixel message masks. Web-only fields such as custom palette definitions and wallpaper survive edits but are not rendered. The sidebar button collapses the settings rail. On narrow windows, use the icons along the top.
+Choose the gear beside the server name. **Wygląd** previews six palettes, a six-digit hex accent, high contrast, message size and spacing. Select dark, light or system mode. Choose **Zapisz** to sync these settings to the account or Escape to cancel. The native renderer uses 14, 15 and 16 pixel message masks. Custom palette definitions and wallpaper survive appearance edits. The native renderer does not display them yet. The sidebar button collapses the settings rail. On narrow windows, use the icons along the top.
 
-**Konto** edits the display name, custom status, bio and pronouns and saves account preferences on the server. These switches can affect other clients. Saving a setting such as email or push notifications does not establish a delivery service.
+**Konto** edits the display name, custom status, bio and pronouns and saves account preferences on the server. Use its privacy switches to control direct messages, friend requests and presence across clients. Review blocked users under **Znajomi → Zablokowani**. Saving a setting such as email or push notifications does not establish a delivery service.
 
-Choose **Bezpieczeństwo** to review methods, remaining MFA backup codes, trusted devices and sessions. Check the device, network address and time before confirming a revocation. MFA changes require a recent sign-in and reload the chat. Finish pending transfers and sends, send or clear drafts and leave calls first.
+Under **Konto**, select or remove a PNG, JPEG, GIF or WebP avatar (up to 4 MiB), banner or private wallpaper (up to 8 MiB each). Public avatars and banners keep the original file, so strip location data before uploading. Desktop converts wallpaper up to 32 megapixels to a JPEG with a maximum side of 2560 pixels and syncs it for clients that display it.
 
+Choose **Bezpieczeństwo** to review sign-in methods, remaining backup codes, trusted devices and sessions. Stop screen sharing before opening this pane. Check the device, network address and time before confirming a revocation. Finish pending transfers and sends, send or save drafts elsewhere and leave calls before changing a password, changing MFA or repeating verification. These actions can reload chat.
+
+- **Historia zabezpieczeń** shows recent security activity. Choose **Ponownie potwierdź MFA** if a sensitive change requires a fresh check. After verification, repeat the change manually. Desktop clears submitted credentials.
+- **Zmień hasło** asks for your current password. If you have none, use **Ustaw pierwsze hasło** after a recent sign-in or MFA check.
+- **Zmień e-mail** requests a confirmation message. Stay signed in and paste the full link from your own mailbox into **Potwierdź link z poczty**. Desktop checks the server address and confirmation path. Keep the link private and clear it from your clipboard.
+- Check the provider and date before unlinking an identity. Keep another sign-in method. Linking and reauthentication through an external provider require the same browser session that started the operation, so complete those steps in the web client.
 - Choose **Dodaj metodę MFA** to enroll. Choose **Dodaj klucz dostępu** for a passkey.
 - Choose **Zastąp kody zapasowe** and confirm to invalidate the previous set immediately. Save both pages of new codes privately before acknowledging.
 - Choose **Usuń MFA** next to a TOTP, email or passkey method and check the method name and identifier before confirming. Passkey removal here leaves the credential on the authenticator. Removal ends other sessions and revokes trusted devices. Removing the last method invalidates all backup codes. Server policy can require retaining a method.
