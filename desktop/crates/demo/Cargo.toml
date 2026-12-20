@@ -9,6 +9,7 @@ name = "engine"
 harness = false
 
 [dependencies]
+accesskit = "0.25.2"
 stellarr-ui = { path = "../ui" }
 stellarr-client = { path = "../client" }
 unicode-segmentation = "1"

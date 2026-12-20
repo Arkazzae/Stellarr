@@ -230,6 +230,7 @@ jobs:
             cmp ../release/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
             cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
             cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
+            cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
           )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
       - name: Package and verify the Windows installer
@@ -240,8 +241,8 @@ jobs:
           cargo build --locked --release -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force target/dist
-          Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/SONORA.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
-          Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/SONORA.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
+          Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
+          Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/ACCESSKIT.txt,target/dist/SONORA.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           7z x target/dist/Stellarr-Setup-x64.exe -otarget/verify -y

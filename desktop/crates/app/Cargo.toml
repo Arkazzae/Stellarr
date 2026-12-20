@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+accesskit = "0.25.2"
+accesskit_winit = "0.34.3"
 stellarr-ui = { path = "../ui" }
 pollster = "0.4"
 wgpu = { version = "26", default-features = false, features = ["std", "metal", "dx12", "vulkan", "gles", "wgsl"] }
