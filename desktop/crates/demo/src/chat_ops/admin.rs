@@ -1,6 +1,7 @@
 mod access;
 pub(super) mod bots;
 pub(super) mod order;
+pub(super) mod voice_members;
 pub(super) mod webhooks;
 use super::*;
 use stellarr_client::chat_ops::admin::access::{Action as Access, Rule, Section, Target};
@@ -60,6 +61,7 @@ impl ChatScene {
         let t = &mut self.tools;
         match p {
             Panel::Order(layout) => order::show(t, order::Step::List(layout), self.geometry.w),
+            Panel::VoiceMembers(roster) => voice_members::list(t, roster),
             Panel::Webhooks(view) => webhooks::show(t, view, self.geometry.w),
             Panel::Bots(catalogue) => bots::list(t, catalogue),
             Panel::Access(view) => access::show(t, view),
@@ -81,6 +83,9 @@ impl ChatScene {
                 }
                 if allowed("manageMembers") || allowed("moderateMembers") || allowed("manageBans") {
                     choices.push(task("Zarządzaj członkami", Task::Members))
+                }
+                if allowed("moderateMembers") {
+                    choices.push(voice_members::menu());
                 }
                 if allowed("manageBans") {
                     choices.push(task("Blokady", Task::Bans))

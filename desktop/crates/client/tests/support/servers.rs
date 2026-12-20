@@ -38,7 +38,8 @@ async fn discover_join_and_create() {
         .parse()
         .unwrap();
     cookie.set_sensitive(true);
-    let writer = http(origin, Some(cookie));
+    let writer = http(origin, Some(cookie.clone()));
+    voice_members::exercise(&mut reader, origin, &writer, cookie).await;
     let mut ids = vec![];
     for (name, public) in [("Public", true), ("Private", false)] {
         let dto: Value = writer

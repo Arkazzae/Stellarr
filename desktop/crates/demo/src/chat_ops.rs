@@ -63,6 +63,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    VoiceMember(Box<admin::voice_members::Step>),
     Order(Box<admin::order::Step>),
     Webhook(Box<admin::webhooks::Step>),
     Info,
@@ -405,6 +406,10 @@ impl ChatScene {
         let op = match pick {
             Pick::Close => {
                 self.tools = Tools::default();
+                return;
+            }
+            Pick::VoiceMember(step) => {
+                admin::voice_members::choose(&mut self.tools, *step, self.geometry.w);
                 return;
             }
             Pick::Order(step) => {

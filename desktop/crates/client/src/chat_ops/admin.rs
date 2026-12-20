@@ -4,6 +4,7 @@
 pub mod access;
 pub mod bots;
 pub mod order;
+pub mod voice_members;
 pub mod webhooks;
 use super::*;
 use serde::Serialize;
@@ -12,6 +13,7 @@ use stellarr_cache::Scope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    VoiceMembers(Option<Box<voice_members::Change>>),
     Order(Option<order::Change>),
     Webhooks(webhooks::Action),
     Bots(bots::Action),
@@ -41,6 +43,7 @@ pub enum Request {
 }
 #[derive(Debug)]
 pub enum Panel {
+    VoiceMembers(voice_members::Roster),
     Order(std::sync::Arc<order::Layout>),
     Webhooks(webhooks::View),
     Bots(std::sync::Arc<bots::Catalogue>),
@@ -237,6 +240,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
+        VoiceMembers(change)=>Panel::VoiceMembers(voice_members::execute(api,scope,change).await?),
         Order(change)=>Panel::Order(order::execute(api,scope,change).await?),
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),

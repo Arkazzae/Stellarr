@@ -975,5 +975,7 @@ mod servers;
 
 #[path = "support/bots.rs"]
 mod bots;
+#[path = "support/voice_members.rs"]
+mod voice_members;
 #[path = "support/webhooks.rs"]
 mod webhooks;
