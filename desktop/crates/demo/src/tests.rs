@@ -485,3 +485,63 @@ fn covered_transcripts_wait_for_visibility_before_read_receipts() {
     scene.shell.media_open = false;
     assert_eq!(scene.read_channel(), Some(0));
 }
+
+#[test]
+fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
+    for (w, h) in [(320, 300), (1280, 800)] {
+        let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec![]);
+        c.voice = Some(stellarr_client::voice::fixture());
+        c.status("Połączono");
+        for event in [
+            Event::Text("hidden".into()),
+            Event::Key(Key::Enter),
+            Event::Drop("file".into()),
+        ] {
+            c.event(event, 0);
+        }
+        assert!(c.take_action().is_none() && !c.has_drafts() && c.read_channel().is_none());
+        assert!(!c.controls().iter().any(|(target, _)| matches!(
+            target,
+            Control::Input | Control::Attach | Control::Send | Control::Channel(_)
+        )));
+        let mut s = Surface::new(w, h);
+        c.draw(&mut s);
+        if w < 768 {
+            let menu = control(&c, Control::Menu);
+            click(&mut c, menu);
+        }
+        for target in [
+            Control::Admin,
+            Control::Voice(0),
+            Control::Social,
+            Control::Logout,
+        ] {
+            control(&c, target);
+        }
+        let gear = control(&c, Control::Admin);
+        click(&mut c, gear);
+        assert!(c.appearance.open);
+        c.event(Event::Key(Key::Escape), 0);
+        let friends = control(&c, Control::Welcome(false));
+        click(&mut c, friends);
+        assert!(c.social.open);
+    }
+}
+
+#[test]
+fn sidebar_reorder_preserves_composer_and_message_targets() {
+    let mut c = ChatScene::connected(
+        1280,
+        800,
+        "Klub".into(),
+        "Ja".into(),
+        vec!["a".into(), "b".into()],
+    );
+    c.channels(vec![Default::default(); 2]);
+    c.event(Event::Text("szkic".into()), 0);
+    c.channel_order(vec![(1, "Nowa".into()), (0, "Stara".into())], vec![]);
+    assert!(control(&c, Control::Channel(1)).y < control(&c, Control::Channel(0)).y);
+    assert_eq!(c.group(0), "Stara");
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.take_action(), Some(Action::Send(0, "szkic".into())));
+}

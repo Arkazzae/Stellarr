@@ -47,6 +47,12 @@ struct Reader {
 
 impl Reader {
     async fn start(server: &Server, password: &str) -> Self {
+        let reader = Self::connect(server, password).await;
+        assert!(!reader.channel.is_empty());
+        reader
+    }
+
+    async fn connect(server: &Server, password: &str) -> Self {
         let wake = Arc::new(Notify::new());
         let signal = wake.clone();
         let client = Client::start(
@@ -70,7 +76,6 @@ impl Reader {
         reader
             .wait(|event, _| matches!(event, Event::Status("Live")))
             .await;
-        assert!(!reader.channel.is_empty());
         reader
     }
 
@@ -97,7 +102,10 @@ impl Reader {
                             assert!(servers.iter().any(|s| s.id == server.id));
                             assert_eq!(channels.len(), details.len());
                             assert_eq!(me, "Owner");
-                            self.channel = channels[0].id.clone();
+                            self.channel =
+                                channels.first().map(|c| c.id.clone()).unwrap_or_default();
+                            self.rows.clear();
+                            self.older = false;
                         }
                         Event::Snapshot {
                             channel_id,
@@ -1009,3 +1017,6 @@ mod bots;
 mod voice_members;
 #[path = "support/webhooks.rs"]
 mod webhooks;
+
+#[path = "support/empty.rs"]
+mod empty;
