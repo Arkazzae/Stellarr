@@ -1,5 +1,5 @@
 use super::*;
-use stellarr_client::chat_ops::admin::access::{Action, Rule, Target, View};
+use stellarr_client::chat_ops::admin::access::{Action, Rule, Subject, Target, View};
 
 fn access(label: impl Into<String>, action: Action) -> Choice {
     request(label, Request::Access(action))
@@ -42,20 +42,47 @@ pub(super) fn show(t: &mut Tools, view: View) {
     let back = request("Wróć do ustawień", Request::Menu);
     match view {
         View::Section(s) => t.show(format!("Zapisano sekcję {}", s.name), "", vec![back]),
-        View::Saved(target) => t.show(
+        View::Saved(target, subject) => t.show(
             "Zapisano uprawnienia",
             "",
-            vec![access("Uprawnienia ról", Action::List(target)), back],
+            vec![
+                match subject {
+                    Subject::Member { .. } => access("Uprawnienia osób", Action::Members(target)),
+                    Subject::Role { .. } => access("Uprawnienia ról", Action::List(target)),
+                },
+                back,
+            ],
         ),
-        View::Rules(target, roles, rules) => {
-            let mut items = vec![];
+        View::Members(target, title, rows) => {
+            let mut items = vec![access("Wróć do ról", Action::List(target.clone()))];
+            for (user, rule) in rows {
+                let label = format!(
+                    "@{} · {} · +{} / −{}",
+                    user.username,
+                    user.display_name,
+                    rule.allow.len(),
+                    rule.deny.len()
+                );
+                items.push(edit(
+                    label,
+                    Edit::Rule(
+                        target.clone(),
+                        format!("@{} · {title}", user.username),
+                        rule,
+                    ),
+                ));
+            }
+            t.show(format!("Osoby · {title}"), "", items)
+        }
+        View::Rules(target, title, roles, rules) => {
+            let mut items = vec![access("Uprawnienia osób", Action::Members(target.clone()))];
             for role in roles.into_iter().filter(|r| !r.is_owner) {
                 let rule = rules
                     .iter()
-                    .find(|r| r.role_id == role.id)
+                    .find(|r| matches!(&r.subject,Subject::Role{role_id} if role_id==&role.id))
                     .cloned()
                     .unwrap_or_else(|| Rule {
-                        role_id: role.id,
+                        subject: Subject::Role { role_id: role.id },
                         allow: vec![],
                         deny: vec![],
                     });
@@ -65,10 +92,13 @@ pub(super) fn show(t: &mut Tools, view: View) {
                     rule.allow.len(),
                     rule.deny.len()
                 );
-                items.push(edit(label, Edit::Rule(target.clone(), role.name, rule)));
+                items.push(edit(
+                    label,
+                    Edit::Rule(target.clone(), format!("{} · {title}", role.name), rule),
+                ));
             }
             items.push(back);
-            t.show("Uprawnienia ról", "", items)
+            t.show(format!("Role · {title}"), "", items)
         }
         View::Audit(entries) => {
             let next = entries
@@ -125,7 +155,9 @@ fn rule_cycles_without_changing_other_permissions() {
         target.clone(),
         "role".into(),
         Rule {
-            role_id: "role".into(),
+            subject: Subject::Role {
+                role_id: "role".into(),
+            },
             allow: vec![],
             deny: vec!["sendMessages".into()],
         },
@@ -143,4 +175,36 @@ fn rule_cycles_without_changing_other_permissions() {
         assert_eq!(rule.deny.contains(&"viewChannel".into()), deny);
         assert!(rule.deny.contains(&"sendMessages".into()));
     }
+}
+
+#[test]
+fn member_editor_preserves_subject_and_target() {
+    let mut t = Tools::default();
+    let target = Target::Channel("room".into());
+    let subject = Subject::Member {
+        user_id: "person".into(),
+    };
+    t.editor_form(Box::new(Edit::Rule(
+        target.clone(),
+        "@anna · #room".into(),
+        Rule {
+            subject: subject.clone(),
+            allow: vec![],
+            deny: vec![],
+        },
+    )));
+    assert!(t.title.contains("@anna · #room"));
+    for _ in 0..2 {
+        t.permission(0, "viewChannel", "Dostęp");
+    }
+    let (_, Pick::Submit(edit)) = &t.choices[t.choices.len() - 2] else {
+        panic!()
+    };
+    let Request::Access(Action::Save(place, rule)) = t.request(edit).unwrap() else {
+        panic!()
+    };
+    assert_eq!(place, target);
+    assert_eq!(rule.subject, subject);
+    assert_eq!(rule.deny, ["viewChannel"]);
+    assert!(rule.allow.is_empty());
 }

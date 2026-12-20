@@ -217,7 +217,7 @@ impl Tools {
                         Pick::Permission(key, label),
                     ));
                 }
-                format!("Uprawnienia · {name}")
+                name.clone()
             }
             Edit::Profile(a) => {
                 add("Nazwa", &a.display_name);

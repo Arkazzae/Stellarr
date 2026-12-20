@@ -137,6 +137,7 @@ impl Menu {
         self.server.id == scope.server_id
             && self.user.id == scope.user_id
             && self.channels.iter().all(|c| valid_id(&c.id))
+            && self.sections.iter().all(|s| valid_id(&s.id))
     }
 }
 impl BotCommand {
@@ -220,7 +221,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
     let post = |suffix: &str, body: Value| api.session(api.client.post(url(suffix)).json(&body));
     let commands = format!("channels/{}/commands", id(&scope.channel_id)?);
     let result=match request{
-        Access(action)=>Panel::Access(access::execute(api,action).await?),
+        Access(action)=>Panel::Access(access::execute(api,scope,action).await?),
         Menu=>{
             let m:self::Menu=read(get("bootstrap")).await?;
             if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}
