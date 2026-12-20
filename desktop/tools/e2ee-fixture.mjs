@@ -2,6 +2,7 @@
 // ever enter the client fixture. The wire values come from the web client.
 import { registerHooks } from 'node:module';
 import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 const lib = new URL('../../web/src/stellarr/lib/', import.meta.url);
 registerHooks({
   resolve(specifier, context, next) {
@@ -14,7 +15,13 @@ const load = name => import(new URL('e2ee/'+name+'.ts', lib));
 const [keys,epoch,pin,recovery,messages,bytes] = await Promise.all(['keys','epoch','pin','recovery','message','bytes'].map(load));
 const b64 = bytes.toBase64;
 const code = '12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF';
-const conversationId = crypto.randomUUID(), epochId = crypto.randomUUID();
+let conversationId = crypto.randomUUID();
+const epochId = crypto.randomUUID();
+const wire=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,v instanceof Uint8Array?b64(v):v]));
+const live=process.argv.includes('--interop');
+const input=live ? createInterface({input:process.stdin})[Symbol.asyncIterator]() : null;
+const receive=async()=>JSON.parse((await input.next()).value);
+const respond=obj=>process.stdout.write(JSON.stringify(obj)+'\n');
 async function account(){
   const pair=await keys.generateKeyPair(true);
   return {userId:crypto.randomUUID(),publicKey:await keys.exportPublicKey(pair.publicKey),keyId:crypto.randomUUID(), privateKey:pair.privateKey};
@@ -22,11 +29,31 @@ async function account(){
 const [self,peer] = await Promise.all([account(),account()]);
 const seed=epoch.newEpochKey();
 const backup=await pin.sealBackup(recovery.encodeKeyBackup(await keys.exportPrivateKey(self.privateKey)),recovery.recoveryCredential(code));
+if (live) {
+  // Pipe protocol for tests/support/social.rs. The server sees only public
+  // account keys, protected backups, wrapped epoch material and ciphertext.
+  const peerBackup=await pin.sealBackup(recovery.encodeKeyBackup(await keys.exportPrivateKey(peer.privateKey)),recovery.recoveryCredential(recovery.generateRecoveryCode()));
+  const setup=(account,box)=>({algorithm:'x25519',publicKey:b64(account.publicKey),backup:{version:2,...wire(box)}});
+  respond({guest:setup(self,backup),owner:setup(peer,peerBackup)});
+  const ids=await receive();
+  conversationId=ids.id;
+  self.userId=ids.guest;
+  peer.userId=ids.owner;
+  self.keyId=ids.guestKey;
+  peer.keyId=ids.ownerKey;
+}
 const {authKey}=await pin.derivePinKeys(recovery.recoveryCredential(code),backup.salt,backup.iterations);
 const envelope=await epoch.wrapEpochKey(bytes.concatBytes(seed,peer.publicKey),self.publicKey,{conversationId,epochId,recipientKeyId:self.keyId});
 const {key}=await epoch.deriveAccountEpoch(seed,peer,self,conversationId,epochId);
 const encrypted=await messages.encryptPayload(key,{conversationId,epochId,authorId:peer.userId},{v:1,text:'Zażółć 🌌',attachments:[]});
-const wire=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,v instanceof Uint8Array?b64(v):v]));
+if (live) {
+  const other=await epoch.wrapEpochKey(bytes.concatBytes(seed,self.publicKey),peer.publicKey,{conversationId,epochId,recipientKeyId:peer.keyId});
+  respond({epoch:{epochId,version:2,previousEpochId:null,envelopes:[wire(envelope),wire(other)],deviceKeyIds:[]},message:{epochId,...wire(encrypted)}});
+  const reply=await receive();
+  const plain=await messages.decryptPayload(key,{conversationId,epochId,authorId:self.userId},bytes.fromBase64(reply.iv),bytes.fromBase64(reply.ciphertext));
+  if (plain.text!=='Rust → web' || plain.attachments.length!==0) throw new Error('Invalid desktop payload');
+  process.exitCode=0;
+} else {
 const person=({userId,keyId,publicKey})=>({userId,accountKey:{keyId,algorithm:'x25519',publicKey:b64(publicKey)}});
 const recipients=[self,peer].map(({userId,keyId})=>({userId,keyId,kind:'account'}));
 const fixture={
@@ -36,3 +63,4 @@ const fixture={
   message:{epochId,...wire(encrypted)}
 };
 writeFileSync(new URL('../crates/client/tests/support/web-epoch.json',import.meta.url),JSON.stringify(fixture,null,2)+'\n');
+}

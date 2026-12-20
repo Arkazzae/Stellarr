@@ -22,6 +22,16 @@ async fn call(client: &Client, notify: &Notify, op: Op) -> View {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
 async fn friends_and_messages() {
+    exercise(false).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires Node 24+, STELLARR_API_BIN and loopback sockets"]
+async fn encrypted_messages() {
+    exercise(true).await
+}
+
+async fn exercise(encrypted: bool) {
     let (server, code) = server();
     let origin = &server.origin;
     let password = format!("Qa7!{}", new_message_id());
@@ -51,9 +61,21 @@ async fn friends_and_messages() {
         .await
         .unwrap();
     let code = invite["url"].as_str().unwrap().rsplit('/').next().unwrap();
-    let guest=http(origin,None).post(format!("{origin}/api/auth/register"))
+    let registered=http(origin,None).post(format!("{origin}/api/auth/register"))
         .json(&json!({"username":"guestuser","displayName":"Guest","email":"guest@example.test","password":password,"inviteCode":code}))
-        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = registered
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let account = http(origin, Some(cookie));
+    let guest = registered.json::<Value>().await.unwrap();
     let wake = Arc::new(Notify::new());
     let signal = wake.clone();
     let client = Client::start(
@@ -106,6 +128,115 @@ async fn friends_and_messages() {
     assert_eq!(history.messages.len(), 1);
     assert_eq!(history.messages[0].content, "private text");
     assert_eq!(history.messages[0].author.id, guest["id"]);
+    if encrypted {
+        use std::io::Write;
+        use stellarr_client::social::Secret;
+        let mut web = std::process::Command::new("node")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/e2ee-fixture.mjs"
+            ))
+            .arg("--interop")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Node 24+");
+        let mut input = web.stdin.take().unwrap();
+        let mut output = BufReader::new(web.stdout.take().unwrap()).lines();
+        let mut read =
+            || serde_json::from_str::<Value>(&output.next().expect("web client").unwrap()).unwrap();
+        let setup = read();
+        let url = format!("{origin}/api/me/encryption/account-key");
+        let setup_key = |client: &Http, body: &Value| client.post(&url).json(body).send();
+        let guest_key = setup_key(&account, &setup["guest"])
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let owner_key = setup_key(&owner, &setup["owner"])
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let peer = &request.user.id;
+        writeln!(input,"{}",json!({"id":id,"guest":guest["id"],"owner":peer,"guestKey":guest_key["accountKey"]["keyId"],"ownerKey":owner_key["accountKey"]["keyId"]})).unwrap();
+        let wire = read();
+        let base = format!("{origin}/api/social/conversations/{id}");
+        for (client, action) in [(&owner, "request"), (&account, "confirm")] {
+            client
+                .post(format!("{base}/encryption/{action}"))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        }
+        owner
+            .post(format!("{base}/encryption/epochs"))
+            .json(&wire["epoch"])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let url = format!("{base}/messages");
+        owner.post(&url).json(&json!({"encrypted":wire["message"],"attachmentIds":[],"clientMessageId":new_message_id()})).send().await.unwrap().error_for_status().unwrap();
+        assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
+        let fixture: Value = serde_json::from_str(include_str!("web-epoch.json")).unwrap();
+        let code = Secret::new(fixture["code"].as_str().unwrap().to_string());
+        let View::Unlocked(_, page) = submit(Op::Unlock(id.clone(), peer.clone(), code)).await
+        else {
+            panic!("backup did not unlock")
+        };
+        assert!(
+            page.messages
+                .iter()
+                .any(|m| m.decrypted && m.content == "Zażółć 🌌")
+        );
+        let key = new_message_id();
+        let sealed = || Op::Sealed {
+            conversation: id.clone(),
+            peer: peer.clone(),
+            text: "Rust → web".into(),
+            key: key.clone(),
+        };
+        assert!(matches!(submit(sealed()).await, View::Sent(_)));
+        let history = owner
+            .get(&url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let message = history["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == key)
+            .unwrap();
+        assert_eq!(message["content"], "");
+        writeln!(input, "{}", message["encrypted"]).unwrap();
+        drop(input);
+        assert!(web.wait().unwrap().success());
+        owner
+            .post(format!("{base}/encryption/disable"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert!(matches!(submit(sealed()).await, View::Error(_)));
+        assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
+    }
     assert!(matches!(submit(Op::Mark(id)).await, View::Marked(_)));
     let View::List(list) = submit(Op::Block(request.user.id.clone())).await else {
         panic!("block")
