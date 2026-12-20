@@ -1,5 +1,6 @@
 //! Voice messages have independent local queues and no connection to the SFU.
 //! Only a completed clip can be passed to the upload operation.
+mod webm;
 use super::*;
 use crate::voice::Controller;
 use ogg::{
@@ -42,7 +43,9 @@ impl Clip {
         Ok(self.bytes.as_ref().clone())
     }
     pub(crate) fn received(bytes: Vec<u8>) -> ResultWire<Self> {
-        if bytes.len() > BYTES || !bytes.starts_with(b"OggS") {
+        if bytes.len() > BYTES
+            || !(bytes.starts_with(b"OggS") || bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]))
+        {
             return Err(INVALID);
         }
         Ok(Self {
@@ -225,6 +228,12 @@ impl Controller {
     }
 }
 fn decode(bytes: &[u8], mut feed: impl FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()> {
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return webm::decode(bytes, feed);
+    }
+    if !bytes.starts_with(b"OggS") {
+        return Err(INVALID);
+    }
     let mut reader = PacketReader::new(Cursor::new(bytes));
     let mut next = || reader.read_packet().map_err(|_| INVALID)?.ok_or(INVALID);
     let head = next()?;
