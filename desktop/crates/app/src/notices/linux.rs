@@ -22,7 +22,7 @@ impl Drop for Handle {
 pub(super) fn show(label: &'static str, reply: Reply) -> Option<Handle> {
     // A stalled daemon must not grow the number of threads/connections.
     WORKERS
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             (n < 4).then_some(n + 1)
         })
         .ok()?;
