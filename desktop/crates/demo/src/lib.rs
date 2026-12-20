@@ -256,6 +256,9 @@ impl ChatScene {
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
+        if matches!(event, Event::Blur) {
+            self.blur_memo();
+        }
         if self.voice_event(&event) {
             return true;
         }
@@ -433,7 +436,7 @@ impl ChatScene {
     }
     pub fn tick(&mut self, now_ms: u64) -> bool {
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
-        self.fade.tick(now_ms) || busy
+        self.memo_tick() | self.fade.tick(now_ms) || busy
     }
 }
 

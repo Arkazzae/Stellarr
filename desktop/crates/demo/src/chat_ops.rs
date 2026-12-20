@@ -5,6 +5,7 @@ mod admin;
 mod agenda;
 mod attachments;
 mod form;
+mod memo;
 mod moderation;
 mod security;
 mod servers;
@@ -65,6 +66,7 @@ fn reaction(emoji: &str) -> &str {
 
 #[derive(Clone)]
 enum Pick {
+    Memo(memo::Step),
     Credential(security::Step),
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
@@ -122,6 +124,7 @@ fn react(m: &Wire, emoji: &str) -> Choice {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    memo: memo::Memo,
     game: Option<activities::Game>,
     permissions: Vec<String>,
     files: Vec<PathBuf>,
@@ -188,6 +191,12 @@ impl Tools {
         }
         agenda::voters(&mut items, &m);
         for f in &m.attachments {
+            if f.is_voice_message {
+                items.push(run(
+                    "Odtwórz nagranie",
+                    Op::Listen(id.clone(), f.id.clone()),
+                ));
+            }
             items.push(run(
                 format!("Pobierz   ·   {}", f.name),
                 Op::Download(id.clone(), f.id.clone()),
@@ -411,6 +420,7 @@ impl ChatScene {
                 );
                 self.tools.error = error.into();
             }
+            ResultView::Memo(clip) => self.receive_memo(clip),
             ResultView::Error(e) => self.tools.error = e.into(),
             ResultView::Done => {
                 self.tools = Tools::default();
@@ -491,6 +501,12 @@ impl ChatScene {
         let text = self.tools.edit.body.trim();
         let nonce = self.tools.nonce.clone();
         let op = match pick {
+            Pick::Memo(step) => {
+                let Some(op) = self.memo_choose(step) else {
+                    return;
+                };
+                op
+            }
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
@@ -723,7 +739,9 @@ impl ChatScene {
         };
         self.tools.transferring = matches!(
             op,
-            Op::Upload(..)
+            Op::Voice(..)
+                | Op::Listen(..)
+                | Op::Upload(..)
                 | Op::Download(..)
                 | Op::Agenda(stellarr_client::chat_ops::agenda::Request::Upload(..))
         );
@@ -1055,7 +1073,15 @@ impl ChatScene {
                         s,
                         x + if image { 86 } else { 0 },
                         y + 4,
-                        &format!("{}   ·   {} KB", f.name, f.size.div_ceil(1024)),
+                        &format!(
+                            "{}   ·   {} KB",
+                            if f.is_voice_message {
+                                "▶ Wiadomość głosowa"
+                            } else {
+                                &f.name
+                            },
+                            f.size.div_ceil(1024)
+                        ),
                         14,
                         LILAC,
                     );

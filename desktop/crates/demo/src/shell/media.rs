@@ -30,10 +30,6 @@ const PARAMS: [&str; 17] = [
     "Ekran",
 ];
 impl ChatScene {
-    pub fn recorder_available(&self) -> bool {
-        false
-    }
-    pub fn open_recorder(&mut self) {}
     pub(super) fn media_action(&mut self, c: Control) {
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
