@@ -305,6 +305,7 @@ impl ChatScene {
         }
     }
     pub(super) fn open_social(&mut self) {
+        stellarr_ui::text::clear_cache();
         self.shell.drawer = false;
         self.focus = Focus::default();
         self.social = Panel {
@@ -349,6 +350,20 @@ impl ChatScene {
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
+        // Shaped runs can contain an entire decrypted line or private draft.
+        // Evict before early returns, including stale or background key events.
+        if matches!(
+            &view,
+            View::AccountChanged
+                | View::Changed(..)
+                | View::History(..)
+                | View::List(_)
+                | View::Conversation(..)
+                | View::Unlocked(..)
+                | View::BackupSaved
+        ) {
+            stellarr_ui::text::clear_cache();
+        }
         if let View::List(list) | View::Conversation(list, ..) | View::Sync(list) = &view {
             for user in list
                 .friends
@@ -382,6 +397,7 @@ impl ChatScene {
                 } else {
                     // The conversation disappeared (e.g. a block). Never
                     // reinterpret private input as a username or another DM.
+                    stellarr_ui::text::clear_cache();
                     if let Some(v) = self
                         .voice
                         .as_mut()
@@ -1187,6 +1203,7 @@ impl ChatScene {
                 return;
             }
             Button::Back if p.security.is_some() => {
+                stellarr_ui::text::clear_cache();
                 if p.backup_input() {
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                 }
@@ -1263,6 +1280,7 @@ impl ChatScene {
                 return;
             }
             Button::Back if p.conversation.is_none() => {
+                stellarr_ui::text::clear_cache();
                 self.social = Panel {
                     unread: p.unread,
                     ringing: std::mem::take(&mut p.ringing),
@@ -1886,6 +1904,7 @@ impl ChatScene {
                 return None;
             }
             self.social.open = false;
+            stellarr_ui::text::clear_cache();
             self.focus.focused = Some(Control::Channel(i));
             self.activate(Control::Channel(i));
         } else {

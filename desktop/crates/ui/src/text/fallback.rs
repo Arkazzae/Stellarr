@@ -16,8 +16,31 @@ struct Fonts {
     count: usize,
 }
 thread_local! {
-    static FONTS:RefCell<Fonts>=RefCell::new(Fonts{system:FontSystem::new(),cache:SwashCache::new(),runs:HashMap::new(),count:0});
+    static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
+
+/// Release shaped strings, scratch buffers and raster images on this UI
+/// thread. Keep the system font catalogue to avoid rescanning the disk.
+pub fn clear_cache() {
+    FONTS.with_borrow_mut(|slot| {
+        if let Some(fonts) = slot.take() {
+            let (locale, db) = fonts.system.into_locale_and_db();
+            *slot = Some(Fonts::new(FontSystem::new_with_locale_and_db(locale, db)));
+        }
+    });
+}
+
+impl Fonts {
+    fn new(system: FontSystem) -> Self {
+        Self {
+            system,
+            cache: SwashCache::new(),
+            runs: HashMap::new(),
+            count: 0,
+        }
+    }
+}
+
 pub(super) fn render(
     value: &str,
     size: u32,
@@ -76,7 +99,8 @@ fn with_run<T>(
         _ => 14,
     };
     let h = size + 4;
-    FONTS.with_borrow_mut(|fonts| {
+    FONTS.with_borrow_mut(|slot| {
+        let fonts = slot.get_or_insert_with(|| Fonts::new(FontSystem::new()));
         let Fonts {
             system,
             cache,
@@ -166,5 +190,38 @@ impl Run {
                 false,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_releases_text_and_rasters_and_allows_redraw() {
+        let mut surface = Surface::new(240, 32);
+        let text = "סודי 123";
+        let w = directional(
+            text,
+            16,
+            Some((&mut surface, 0, 0, Color::rgb(255, 255, 255))),
+            |_| {},
+        );
+        FONTS.with_borrow(|slot| {
+            assert!(
+                slot.as_ref()
+                    .unwrap()
+                    .runs
+                    .values()
+                    .any(|map| map[text].image.is_some())
+            );
+        });
+        clear_cache();
+        FONTS.with_borrow(|slot| {
+            let fonts = slot.as_ref().unwrap();
+            assert!(fonts.runs.is_empty());
+            assert_eq!(fonts.count, 0);
+        });
+        assert_eq!(directional(text, 16, None, |_| {}), w);
     }
 }

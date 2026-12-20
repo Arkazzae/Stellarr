@@ -3,6 +3,7 @@
 //! System fonts shape unbaked graphemes and bidirectional prose.
 pub mod bidi;
 mod fallback;
+pub use fallback::clear_cache;
 pub mod mono;
 use crate::paint::{Color, Rect, Surface};
 use unicode_segmentation::UnicodeSegmentation;

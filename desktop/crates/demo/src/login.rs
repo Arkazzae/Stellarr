@@ -209,6 +209,12 @@ pub struct Login {
     shown: bool,
     pointer: i32,
 }
+impl Drop for Login {
+    fn drop(&mut self) {
+        stellarr_ui::text::clear_cache();
+    }
+}
+
 impl Login {
     pub fn new(w: u32, h: u32, origin: String) -> Self {
         let mut fields: [Draft; 3] = Default::default();
@@ -244,6 +250,7 @@ impl Login {
         self.focus.hovered = None;
     }
     fn page(&mut self, route: Route, origin: String) {
+        stellarr_ui::text::clear_cache();
         self.fields = Default::default();
         self.fields[0].caret = origin.len();
         self.fields[0].body = origin;
@@ -286,6 +293,7 @@ impl Login {
         }
     }
     pub fn enrollment(&mut self, state: Enrollment) {
+        stellarr_ui::text::clear_cache();
         self.fields[2] = Draft::default();
         self.shown = false;
         self.challenge(vec![(
@@ -305,6 +313,7 @@ impl Login {
         self.focus.focused = Some(PASSKEY);
     }
     pub fn challenge(&mut self, methods: Vec<(String, bool)>) {
+        stellarr_ui::text::clear_cache();
         self.shown = false;
         drop(Secret::new(std::mem::take(&mut self.fields[2]).body));
         self.key_available = false;
@@ -321,6 +330,7 @@ impl Login {
         };
     }
     pub fn error(&mut self, msg: &str) {
+        stellarr_ui::text::clear_cache();
         if matches!(self.enrollment, Some(Enrollment::Key(_))) {
             drop(Secret::new(std::mem::take(&mut self.fields[2]).body));
         }
@@ -587,6 +597,9 @@ impl Login {
             DEMO => return Some(LoginAction::Demo),
             TOGGLE => {
                 self.shown = !self.shown;
+                if !self.shown {
+                    stellarr_ui::text::clear_cache();
+                }
                 self.focus.focused = Some(2);
                 return None;
             }

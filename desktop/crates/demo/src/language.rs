@@ -15,6 +15,8 @@ pub fn sign_in(locale: Locale) {
     reset();
 }
 pub fn reset() {
+    // Session::end and Session::form both restore sign-in state here.
+    stellarr_ui::text::clear_cache();
     activate(SIGN_IN.get());
 }
 
