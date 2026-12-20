@@ -1,5 +1,6 @@
 //! Parse markup on content changes. Layout, hit testing and paint all wrap
 //! the same visible text. Plain rows keep the allocation-free wrapping path.
+pub(crate) mod profile;
 use super::*;
 use std::ops::Range;
 use std::sync::Arc;
@@ -62,9 +63,39 @@ impl Prose {
             href,
         });
     }
-    // A single neutral baked em dash reserves one indivisible visual cell.
-    // The run, never the character, identifies an image during painting.
-    fn replace_emoji(&mut self, icons: &Catalog) {
+    // Two neutral atlas advances approximate the web image cell. Never split
+    // the pair on a hard wrap. An authored pair remains ordinary text.
+    fn lines(&self, size: u32, column: u32) -> impl Iterator<Item = &str> {
+        let mut lines = wrap(&self.text, size, column);
+        let mut done = false;
+        std::iter::from_fn(move || {
+            if done {
+                return None;
+            }
+            let line = lines.next()?;
+            if !line.ends_with('—') {
+                return Some(line);
+            }
+            let start = line.as_ptr() as usize - self.text.as_ptr() as usize;
+            let end = start + line.len();
+            let index = self.runs.partition_point(|r| r.range.end <= end);
+            if let Some(run) = self.runs.get(index)
+                && run.icon.is_some()
+                && run.range.start < end
+            {
+                let split = if run.range.start == start {
+                    run.range.end
+                } else {
+                    run.range.start
+                };
+                done = split == self.text.len();
+                lines = wrap(&self.text[split..], size, column);
+                return Some(&self.text[start..split]);
+            }
+            Some(line)
+        })
+    }
+    fn replace_emoji(&mut self, icons: &Catalog, profile: bool) {
         if icons.is_empty() || !self.text.contains(':') {
             return;
         }
@@ -72,7 +103,10 @@ impl Prose {
         for run in &self.runs {
             let text = &self.text[run.range.clone()];
             let mut start = 0;
-            if !run.style.code && run.href.is_none() {
+            if !run.style.code
+                && run.href.is_none()
+                && !(profile && (run.style.strong || run.style.italic))
+            {
                 let mut pos = 0;
                 while let Some(i) = text[pos..].find(':') {
                     let open = pos + i;
@@ -89,7 +123,7 @@ impl Prose {
                     pos += len + 1;
                     if let Some(icon) = icons.get(code) {
                         shown.push(&text[start..open], run.style, None);
-                        shown.push("—", run.style, None);
+                        shown.push("—•", run.style, None);
                         shown.runs.last_mut().unwrap().icon = Some(icon.clone());
                         start = pos;
                     }
@@ -235,14 +269,7 @@ impl Rich {
         provider: Option<&stellarr_client::gifs::Provider>,
         emoji: &Catalog,
     ) -> Option<Box<Self>> {
-        let mut parsed = Self::parse_catalog(content, Some(emoji));
-        if let Some(rich) = &mut parsed {
-            for block in &mut rich.blocks {
-                if let Block::Text(p) = block {
-                    p.replace_emoji(emoji);
-                }
-            }
-        }
+        let parsed = Self::parse_catalog(content, Some(emoji));
         let Some(raw) = raw else { return parsed };
         if raw.embeds.is_empty() && (provider.is_none() || parsed.is_none()) {
             return parsed;
@@ -378,8 +405,16 @@ impl Rich {
             }
         }
         rich.prose(&text[start..]);
-        if !emoji.is_some_and(|e| !e.is_empty() && text.contains(':'))
-            && matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
+        if let Some(icons) = emoji.filter(|e| !e.is_empty())
+            && text.matches(':').nth(1).is_some()
+        {
+            for block in &mut rich.blocks {
+                if let Block::Text(p) = block {
+                    p.replace_emoji(icons, false)
+                }
+            }
+        }
+        if matches!(&rich.blocks[..],[Block::Text(p)] if p.text==text && p.runs.iter().all(|r|r.href.is_none()))
         {
             return None;
         }
@@ -410,7 +445,7 @@ impl Canvas<'_> {
     }
     fn prose(&mut self, p: &Prose, revealed: &[bool]) {
         let Type { size, leading, .. } = self.style;
-        for line in wrap(&p.text, size, self.column) {
+        for line in p.lines(size, self.column) {
             if self.visible() {
                 let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
                 let end = offset + line.len();
@@ -722,7 +757,7 @@ fn transcript_mentions() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn scene(w: u32, h: u32, rows: &[&str]) -> ChatScene {
+    pub(super) fn scene(w: u32, h: u32, rows: &[&str]) -> ChatScene {
         let mut scene = ChatScene::connected(
             w,
             h,
@@ -941,3 +976,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod catalog_tests;

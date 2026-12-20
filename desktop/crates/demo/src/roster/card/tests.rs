@@ -33,6 +33,10 @@ fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
     let m = &mut members[1];
     m.custom_status = Some("W górach".into());
     m.bio = Some("Lubię fotografię i nocne spacery.".into());
+    if relation == "emoji" {
+        m.custom_status = Some("W górach :sun:".into());
+        m.bio = Some("**Fotografia** i *spacery* :sun: [Album](https://example.org)".into());
+    }
     m.pronouns = Some("on/jego".into());
     let user = User {
         id: m.id.clone(),
@@ -65,6 +69,21 @@ fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
             created_at: format!("2026-12-19 18:4{i}"),
             ..Default::default()
         };
+        if relation == "emoji" {
+            m.content = [
+                "Spacer :sun: dziś? :unknown:",
+                "Tak! :sun: :sun:",
+                "Kod `:sun:` i ||:sun:||",
+            ][i]
+                .into();
+            if i == 0 {
+                m.reactions.push(stellarr_client::Reaction {
+                    emoji: ":sun:".into(),
+                    count: 2,
+                    mine: false,
+                });
+            }
+        }
         m.author.id = members[i].id.clone();
         m.author.display_name = members[i].display_name.clone();
         std::sync::Arc::new(m)
@@ -225,4 +244,54 @@ fn profile_facts_are_scoped_to_the_current_person() {
     let c = scene.shell.card.as_ref().unwrap();
     assert_eq!(c.id, scene.shell.members[2].id);
     assert!(c.facts.is_none());
+}
+
+#[test]
+#[ignore = "matched synthetic catalog captures"]
+fn emoji_capture() {
+    use stellarr_client::images::emoji::{Catalog, Icon};
+    let Some(dir) = std::env::var_os("STELLARR_EMOJI_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    let mut pixels = vec![];
+    for y in -12..12 {
+        for x in -12..12 {
+            let d = x * x + y * y;
+            let color = if d > 121 {
+                [0, 0, 0, 0]
+            } else if ((x == -4 || x == 4) && (-4..=-1).contains(&y))
+                || (x * x <= 25 && y == 5 - x * x / 9)
+            {
+                [40, 22, 10, 255]
+            } else if d > 85 {
+                [255, 133, 33, 255]
+            } else {
+                [255, 213, 45, 255]
+            };
+            pixels.extend_from_slice(&color);
+        }
+    }
+    std::fs::write(dir.join("sun.rgba"), &pixels).unwrap();
+    let icon = std::sync::Arc::new(Icon {
+        width: 24,
+        height: 24,
+        pixels,
+    });
+    for (w, h) in [(320, 700), (1280, 800)] {
+        let mut scene = fixture(w, h, "emoji");
+        scene.emoji_images(Catalog::from([("sun".into(), icon.clone())]));
+        for view in ["profile", "chat", "picker"] {
+            if view == "chat" {
+                scene.shell.card = None;
+            }
+            if view == "picker" {
+                scene.emoji.open();
+                scene.channel_emoji(&[":sun:".into()]);
+            }
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            std::fs::write(dir.join(format!("native-{view}-{w}.rgba")), s.pixels()).unwrap();
+        }
+    }
 }

@@ -26,11 +26,12 @@ enum Button {
     More,
     Edit,
     Relation(Op),
+    Link(String),
 }
 struct Layout {
     rect: Rect,
     buttons: Vec<(Rect, Button, &'static str)>,
-    lines: Vec<String>,
+    lines: inline::profile::Profile,
     since: Option<String>,
     note: Vec<&'static str>,
     max_scroll: i32,
@@ -118,22 +119,17 @@ impl ChatScene {
             .iter()
             .find(|f| f.user.id == c.id)
             .and_then(|f| profile_date(f.since.as_deref()?));
-        let lines: Vec<_> = [
+        let lines = inline::profile::Profile::new(
+            w.saturating_sub(32).max(16),
+            &self.images.emoji,
             m.custom_status.as_deref(),
             m.bio.as_deref(),
             self.call_name(&c.id),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|t| !t.trim().is_empty())
-        .flat_map(|t| wrap(t, 14, w.saturating_sub(32).max(16)))
-        .take(128)
-        .map(str::to_owned)
-        .collect();
+        );
         let touch = g.w < 768 || self.shell.coarse;
         let field = if touch { 52 } else { 42 };
         let full = 194
-            + lines.len() as u32 * 26
+            + lines.height()
             + if c.facts.is_some() { 80 } else { 0 }
             + if since.is_some() { 32 } else { 0 }
             + note.len() as u32 * 22
@@ -238,6 +234,20 @@ impl ChatScene {
                 .iter()
                 .find(|(r, ..)| r.contains(x, y))
                 .map(|(_, b, _)| b.clone())
+                .or_else(|| {
+                    let r = l.rect;
+                    if !r.contains(x, y) || l.input().is_some_and(|input| y >= input.y - 14) {
+                        return None;
+                    }
+                    l.lines
+                        .layout(
+                            r.x + 16,
+                            r.y - c.scroll.min(l.max_scroll) + 184,
+                            None,
+                            Some((x, y)),
+                        )
+                        .map(Button::Link)
+                })
         });
         let c = self.shell.card.as_mut().unwrap();
         let editing = c.active == Button::Input && l.input().is_some();
@@ -335,6 +345,7 @@ impl ChatScene {
             Some(Button::Send) => {
                 self.message_from_card(c.id.clone(), c.draft.body.trim().to_owned())
             }
+            Some(Button::Link(url)) => self.confirm_link(url),
             Some(Button::More) => self.person_actions(c.id.clone()),
             Some(Button::Edit) => self.open_account_card(),
             Some(Button::Relation(op)) => self.relationship(c.id.clone(), op),
@@ -378,11 +389,8 @@ impl ChatScene {
                         handle.push_str(t);
                     }
                     label(s, x, top + 158, end, &handle, 14, BODY);
-                    let mut y = top + 184;
-                    for line in &l.lines {
-                        label(s, x, y, end, line, 14, BODY);
-                        y += 26;
-                    }
+                    l.lines.layout(x, top + 184, Some(s), None);
+                    let mut y = top + 184 + l.lines.height() as i32;
                     if let Some(facts) = &c.facts {
                         let date = &facts.joined_at;
                         let mid = x + (end - x) / 2;

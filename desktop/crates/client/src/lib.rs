@@ -17,7 +17,7 @@ mod worker;
 
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
-pub use stellarr_cache::{Message, Quote};
+pub use stellarr_cache::{Message, Quote, Reaction};
 use tokio::sync::mpsc;
 
 pub struct Credentials {
