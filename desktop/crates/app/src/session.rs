@@ -38,6 +38,13 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn shortcut_scene(&mut self) -> Option<&mut ChatScene> {
+        if self.login.is_some() {
+            return None;
+        }
+        self.chat.as_mut()
+    }
+
     pub fn new(wake: EventLoopProxy<()>, demo: bool, smoke: bool) -> Self {
         let (w, h) = (1280, 800);
         Self {

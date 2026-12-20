@@ -115,7 +115,11 @@ impl State {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resize()?,
             WindowEvent::RedrawRequested if self.drawable => self.render(events, mode, now)?,
             _ if mode == Mode::Interactive => {
-                if let Some(action) = self.input.translate(event, self.window.scale_factor()) {
+                if let Some(action) = self.input.route(
+                    event,
+                    self.window.scale_factor(),
+                    self.scene.shortcut_scene(),
+                ) {
                     if self.scene.event(action, now) {
                         self.window.request_redraw();
                     }

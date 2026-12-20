@@ -91,6 +91,7 @@ impl Controller {
         *current = list.get(index).cloned();
         if kind == DeviceKind::Microphone {
             self.muted = true;
+            self.opened_mic = false;
         }
         if kind == DeviceKind::Camera && self.source() == Some(Source::Camera) {
             self.capture(None);

@@ -310,6 +310,9 @@ impl ChatScene {
         }
         false
     }
+    pub fn block_talk(&self) -> bool {
+        self.tools.is_open() || self.social.private_fields()
+    }
     pub fn record_key(&mut self, c: &Chord) -> bool {
         let t = &mut self.tools;
         let Some(i) = t.board.pending else {

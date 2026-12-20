@@ -1125,6 +1125,33 @@ impl ChatScene {
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
         if let Some(v) = &mut self.voice {
             match event {
+                Event::Key(Key::VoiceCommand(n)) => {
+                    let free = !self.tools.is_open() && !self.social.open;
+                    if v.connected {
+                        match n {
+                            0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
+                            0 if free && !self.shell.media_open => self.media_action(Media),
+                            1 if !v.deaf || free => v.deafen(),
+                            2 if v.source() == Some(stellarr_client::voice::Source::Camera) => {
+                                self.media_action(StopVideo)
+                            }
+                            2 if free
+                                && v.source().is_none()
+                                && self.shell.sound_page.is_none()
+                                && !self.shell.share_warning
+                                && !self.shell.devices_open =>
+                            {
+                                if self.shell.media_open {
+                                    self.media_action(Camera)
+                                } else {
+                                    self.media_action(Media)
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return true;
+                }
                 Event::Key(Key::Talk(down)) => {
                     v.talk(*down);
                     return true;

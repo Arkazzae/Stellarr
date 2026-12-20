@@ -24,6 +24,7 @@ pub enum Key {
     VoiceLeave,
     VoiceStopVideo,
     VoicePanel,
+    VoiceCommand(u8),
     SelectAll,
     Copy,
     Cut,

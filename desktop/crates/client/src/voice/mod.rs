@@ -82,6 +82,7 @@ type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
 pub struct Controller {
     pub keys: keys::Bindings,
+    opened_mic: bool,
     board: board::Controls,
     board_next: Option<Instant>,
     pub save_notice: &'static str,
@@ -127,6 +128,7 @@ fn fresh_controller(
     (
         Controller {
             keys: Default::default(),
+            opened_mic: false,
             board: Default::default(),
             board_next: None,
             tx,
@@ -291,6 +293,7 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
+        self.opened_mic = false;
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
         self.muted = true;
@@ -314,10 +317,15 @@ impl Controller {
             self.send();
         }
     }
+    /// The first unmute for each seat/input requires the visible microphone button.
+    pub fn can_toggle_by_key(&self) -> bool {
+        !self.muted || self.opened_mic
+    }
     pub fn mute(&mut self) {
         if self.connected && !self.deaf && !(self.routes.ptt && self.muted) {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
+            self.opened_mic |= !self.muted;
             self.send();
         }
     }

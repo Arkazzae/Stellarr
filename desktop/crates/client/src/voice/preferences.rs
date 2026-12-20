@@ -111,6 +111,7 @@ impl Controller {
         let epoch = self.routes.input_epoch + 1;
         self.capture(None);
         self.muted = true;
+        self.opened_mic = false;
         self.routes = devices::Routes {
             input_epoch: epoch,
             ..Default::default()

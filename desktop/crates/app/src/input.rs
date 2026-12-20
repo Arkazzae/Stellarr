@@ -1,4 +1,5 @@
-use stellarr_demo::{Event, Key};
+use stellarr_client::voice::keys::{Bindings, Chord};
+use stellarr_demo::{ChatScene, Event, Key};
 use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key as WKey, ModifiersState, NamedKey},
@@ -9,31 +10,84 @@ pub struct Input {
     modifiers: ModifiersState,
     remainder: f64,
     composing: bool,
+    talk: Option<winit::keyboard::PhysicalKey>,
 }
 
-fn voice_shortcut(key: &WKey, mods: ModifiersState) -> Option<Key> {
-    let command = if cfg!(target_os = "macos") {
-        mods.super_key()
-    } else {
-        mods.control_key()
-    };
-    if !command || !mods.shift_key() || mods.alt_key() {
-        return None;
+fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
+    if c.ctrl && c.shift && !c.meta && !c.alt {
+        match c.code.as_str() {
+            "KeyX" => return Some(Key::VoiceStopVideo),
+            "KeyU" => return Some(Key::VoicePanel),
+            _ => {}
+        }
     }
-    let WKey::Character(letter) = key else {
-        return None;
-    };
-    match letter.to_ascii_lowercase().as_str() {
-        "m" => Some(Key::VoiceMute),
-        "d" => Some(Key::VoiceDeafen),
-        "l" => Some(Key::VoiceLeave),
-        "x" => Some(Key::VoiceStopVideo),
-        "u" => Some(Key::VoicePanel),
-        _ => None,
-    }
+    let i = keys.0.iter().position(|k| k.as_ref() == Some(c))?;
+    Some(match i {
+        3 => Key::VoiceLeave,
+        4 => Key::Talk(true),
+        _ => Key::VoiceCommand(i as u8),
+    })
 }
-
 impl Input {
+    pub fn route(
+        &mut self,
+        event: WindowEvent,
+        scale: f64,
+        chat: Option<&mut ChatScene>,
+    ) -> Option<Event> {
+        if let WindowEvent::ModifiersChanged(mods) = &event
+            && self.talk.is_some()
+            && self.modifiers != mods.state()
+        {
+            self.talk = None;
+            self.modifiers = mods.state();
+            return Some(Event::Key(Key::Talk(false)));
+        }
+        if let WindowEvent::KeyboardInput {
+            event: key,
+            is_synthetic,
+            ..
+        } = &event
+        {
+            if !key.state.is_pressed() && self.talk == Some(key.physical_key) {
+                self.talk = None;
+                return Some(Event::Key(Key::Talk(false)));
+            }
+            if key.state.is_pressed()
+                && !*is_synthetic
+                && !self.composing
+                && let Some(chat) = chat
+                && let winit::keyboard::PhysicalKey::Code(code) = key.physical_key
+            {
+                let m = self.modifiers;
+                let chord = Chord {
+                    code: format!("{code:?}"),
+                    ctrl: m.control_key(),
+                    alt: m.alt_key(),
+                    shift: m.shift_key(),
+                    meta: m.super_key(),
+                };
+                if !key.repeat && chat.record_key(&chord) {
+                    return Some(Event::Key(Key::Talk(false)));
+                }
+                if let Some(v) = chat.voice.as_ref()
+                    && let Some(action) = shortcut(&v.keys, &chord)
+                {
+                    if key.repeat {
+                        return None;
+                    }
+                    if action == Key::Talk(true) {
+                        if !v.connected || !v.push_to_talk() || v.deaf || chat.block_talk() {
+                            return None;
+                        }
+                        self.talk = Some(key.physical_key);
+                    }
+                    return Some(Event::Key(action));
+                }
+            }
+        }
+        self.translate(event, scale)
+    }
     pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
         Some(match event {
             WindowEvent::DroppedFile(path) => Event::Drop(path),
@@ -87,28 +141,9 @@ impl Input {
             }
             WindowEvent::KeyboardInput {
                 event,
-                is_synthetic,
-                ..
-            } if event.physical_key == winit::keyboard::KeyCode::F8 => {
-                let pressed = event.state.is_pressed();
-                if pressed
-                    && (is_synthetic
-                        || event.repeat
-                        || !self.modifiers.is_empty()
-                        || self.composing)
-                {
-                    return None;
-                }
-                Event::Key(Key::Talk(pressed))
-            }
-            WindowEvent::KeyboardInput {
-                event,
                 is_synthetic: false,
                 ..
             } if event.state.is_pressed() => {
-                if let Some(key) = voice_shortcut(&event.logical_key, self.modifiers) {
-                    return (!event.repeat).then_some(Event::Key(key));
-                }
                 if self.composing {
                     return None;
                 }
@@ -246,22 +281,19 @@ mod tests {
 }
 
 #[test]
-fn shortcuts_require_command_and_shift() {
-    let cmd = if cfg!(target_os = "macos") {
-        ModifiersState::SUPER
-    } else {
-        ModifiersState::CONTROL
-    };
-    for (letter, key) in [
-        ("M", Key::VoiceMute),
-        ("d", Key::VoiceDeafen),
-        ("L", Key::VoiceLeave),
-        ("X", Key::VoiceStopVideo),
-        ("U", Key::VoicePanel),
-    ] {
-        let k = WKey::Character(letter.into());
-        assert_eq!(voice_shortcut(&k, cmd | ModifiersState::SHIFT), Some(key));
-        assert_eq!(voice_shortcut(&k, cmd), None);
-        assert_eq!(voice_shortcut(&k, ModifiersState::SHIFT), None);
-    }
+fn physical_voice_bindings_require_exact_modifiers_and_respect_clears() {
+    let mut b = Bindings::default();
+    let mut c = b.0[0].clone().unwrap();
+    assert_eq!(shortcut(&b, &c), Some(Key::VoiceCommand(0)));
+    c.alt = true;
+    assert_eq!(shortcut(&b, &c), None);
+    c.alt = false;
+    b.assign(0, None).unwrap();
+    assert_eq!(shortcut(&b, &c), None);
+    c.code = "KeyX".into();
+    assert_eq!(shortcut(&b, &c), Some(Key::VoiceStopVideo));
+    assert_eq!(
+        shortcut(&b, b.0[4].as_ref().unwrap()),
+        Some(Key::Talk(true))
+    );
 }
