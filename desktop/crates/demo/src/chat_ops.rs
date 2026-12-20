@@ -50,19 +50,24 @@ impl Row {
                 .map_or(0, |p| 34 + 28 * p.answers.len() as u32)
     }
 }
-const REACTIONS: [(&str, &str); 9] = [
-    ("👍", "Super"),
-    ("❤️", "Serce"),
-    ("😂", "Śmiech"),
-    ("🔥", "Ogień"),
-    ("🎉", "Świętowanie"),
-    ("👀", "Patrzę"),
-    ("😮", "Wow"),
-    ("😢", "Smutek"),
-    ("👎", "Nie podoba mi się"),
-];
+fn reactions() -> [(&'static str, &'static str); 9] {
+    [
+        ("👍", tr!("Super", "Great", "Super")),
+        ("❤️", tr!("Serce", "Heart", "Herz")),
+        ("😂", tr!("Śmiech", "Laugh", "Lachen")),
+        ("🔥", tr!("Ogień", "Fire", "Feuer")),
+        ("🎉", tr!("Świętowanie", "Celebrate", "Feiern")),
+        ("👀", tr!("Patrzę", "Watching", "Augen")),
+        ("😮", "Wow"),
+        ("😢", tr!("Smutek", "Sad", "Traurig")),
+        (
+            "👎",
+            tr!("Nie podoba mi się", "Dislike", "Gefällt mir nicht"),
+        ),
+    ]
+}
 fn reaction(emoji: &str) -> &str {
-    REACTIONS
+    reactions()
         .iter()
         .find(|r| r.0 == emoji)
         .map_or(emoji, |r| r.1)
@@ -126,7 +131,7 @@ fn react(m: &Wire, emoji: &str) -> Choice {
     run(
         format!(
             "{}   {}    {}",
-            if add { "+" } else { "Usuń" },
+            if add { "+" } else { web!("common.remove") },
             reaction(emoji),
             r.map_or(0, |r| r.count)
         ),
@@ -165,7 +170,7 @@ impl Tools {
         !self.choices.is_empty()
     }
     fn show(&mut self, title: impl Into<String>, hint: &str, mut choices: Vec<Choice>) {
-        choices.push(("Zamknij".into(), Pick::Close));
+        choices.push((web!("e2ee.safety.close").into(), Pick::Close));
         *self = Self {
             title: title.into(),
             hint: hint.into(),
@@ -194,7 +199,11 @@ impl Tools {
                 items.push(run(
                     format!(
                         "{}   {}   ·   {}",
-                        if selected { "Cofnij głos" } else { "Głosuj" },
+                        if selected {
+                            tr!("Cofnij głos", "Undo vote", "Stimme zurückziehen")
+                        } else {
+                            tr!("Głosuj", "Vote", "Abstimmen")
+                        },
                         a.text,
                         a.votes
                     ),
@@ -202,28 +211,39 @@ impl Tools {
                 ))
             }
             if m.author.id == me {
-                items.push(run("Zakończ ankietę", Op::End(id.clone())))
+                items.push(run(
+                    tr!("Zakończ ankietę", "End poll", "Umfrage beenden"),
+                    Op::End(id.clone()),
+                ))
             }
         }
         agenda::voters(&mut items, &m);
         for f in &m.attachments {
             if f.is_voice_message {
                 items.push(run(
-                    "Odtwórz nagranie",
+                    tr!("Odtwórz nagranie", "Play recording", "Aufnahme abspielen"),
                     Op::Listen(id.clone(), f.id.clone()),
                 ));
             }
             items.push(run(
-                format!("Pobierz   ·   {}", f.name),
+                tr_fmt!(
+                    "Pobierz   ·   {}",
+                    "Download   ·   {}",
+                    "Herunterladen   ·   {}",
+                    f.name
+                ),
                 Op::Download(id.clone(), f.id.clone()),
             ))
         }
-        items.push(("Dodaj reakcję".into(), Pick::Palette(m.clone())));
+        items.push((
+            tr!("Dodaj reakcję", "Add reaction", "Reaktion hinzufügen").into(),
+            Pick::Palette(m.clone()),
+        ));
         for r in &m.reactions {
             items.push(react(&m, &r.emoji))
         }
         items.push(run(
-            "Otwórz wątek",
+            web!("message.action.thread"),
             Op::Thread(
                 m.reply_to
                     .as_ref()
@@ -232,18 +252,26 @@ impl Tools {
         ));
         items.push(run(
             if m.pinned_at.is_some() {
-                "Odepnij"
+                web!("room.unpin")
             } else {
-                "Przypnij"
+                web!("message.action.pin")
             },
             Op::Pin(id, m.pinned_at.is_none()),
         ));
         if !m.content.is_empty() {
-            items.push(("Kopiuj wiadomość".into(), Pick::Copy(m.content.clone())));
+            items.push((
+                tr!("Kopiuj wiadomość", "Copy message", "Nachricht kopieren").into(),
+                Pick::Copy(m.content.clone()),
+            ));
         }
         for e in &m.embeds {
             items.push((
-                format!("Kopiuj link   ·   {}", e.domain),
+                tr_fmt!(
+                    "Kopiuj link   ·   {}",
+                    "Copy link   ·   {}",
+                    "Link kopieren   ·   {}",
+                    e.domain
+                ),
                 Pick::Copy(e.url.clone()),
             ))
         }
@@ -283,7 +311,7 @@ fn results(rows: Vec<Wire>) -> Vec<Choice> {
 }
 impl ChatScene {
     pub(super) fn confirm_link(&mut self, url: String) {
-        let mut rows = vec![("Anuluj".into(), Pick::Close)];
+        let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
         admin::bots::info(&mut rows, &url, self.geometry.w);
         if self.held_giphy(&url) {
             rows.push((
@@ -296,9 +324,24 @@ impl ChatScene {
                 Pick::ShowGif(url.clone()),
             ));
         }
-        rows.push(("Kopiuj adres".into(), Pick::Copy(url.clone())));
-        rows.push(("Otwórz w przeglądarce".into(), Pick::OpenWeb(url)));
-        self.tools.show("Link zewnętrzny", "", rows);
+        rows.push((
+            web!("srv.webhooks.issued.copy").into(),
+            Pick::Copy(url.clone()),
+        ));
+        rows.push((
+            tr!(
+                "Otwórz w przeglądarce",
+                "Open in browser",
+                "Im Browser öffnen"
+            )
+            .into(),
+            Pick::OpenWeb(url),
+        ));
+        self.tools.show(
+            tr!("Link zewnętrzny", "External link", "Externer Link"),
+            "",
+            rows,
+        );
     }
     pub(super) fn open_more(&mut self, i: usize) {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
@@ -342,14 +385,18 @@ impl ChatScene {
     }
     pub(super) fn open_account_menu(&mut self) {
         self.tools.show(
-            "Konto",
+            web!("settings.group.account"),
             "",
             vec![
                 admin::request(
-                    "Mój profil i preferencje",
+                    tr!(
+                        "Mój profil i preferencje",
+                        "My profile and preferences",
+                        "Profil und Einstellungen"
+                    ),
                     stellarr_client::chat_ops::admin::Request::Account,
                 ),
-                ("Wyloguj się".into(), Pick::SignOut),
+                (web!("common.logout").into(), Pick::SignOut),
             ],
         );
     }
@@ -358,8 +405,11 @@ impl ChatScene {
     }
     pub(super) fn open_notifications(&mut self) {
         let op = Op::Agenda(stellarr_client::chat_ops::agenda::Request::Inbox(None));
-        self.tools
-            .show("Powiadomienia", "", vec![run("Odśwież", op)]);
+        self.tools.show(
+            web!("channel.notifications"),
+            "",
+            vec![run(tr!("Odśwież", "Refresh", "Aktualisieren"), op)],
+        );
         self.choose(0);
     }
     pub(super) fn open_attach(&mut self) {
@@ -376,19 +426,41 @@ impl ChatScene {
                 )
             });
         self.tools.show(
-            "Przeciągnij plik do okna czatu",
+            tr!(
+                "Przeciągnij plik do okna czatu",
+                "Drag a file to the chat window",
+                "Datei ins Chatfenster ziehen"
+            ),
             "",
             compact
                 .into_iter()
                 .chain([
-                    ("Utwórz ankietę".into(), Pick::Poll),
-                    ("Wybierz pliki z komputera".into(), Pick::Browse),
+                    (
+                        tr!("Utwórz ankietę", "Create poll", "Umfrage erstellen").into(),
+                        Pick::Poll,
+                    ),
+                    (
+                        tr!(
+                            "Wybierz pliki z komputera",
+                            "Choose files from computer",
+                            "Dateien vom Computer wählen"
+                        )
+                        .into(),
+                        Pick::Browse,
+                    ),
                     run(
-                        "/  Polecenia botów",
+                        tr!("/  Polecenia botów", "/  Bot commands", "/  Bot-Befehle"),
                         Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
                     ),
-                    run("Wątki", Op::Threads),
-                    run("Przypięte wiadomości", Op::Pins),
+                    run(tr!("Wątki", "Threads", "Threads"), Op::Threads),
+                    run(
+                        tr!(
+                            "Przypięte wiadomości",
+                            "Pinned messages",
+                            "Angeheftete Nachrichten"
+                        ),
+                        Op::Pins,
+                    ),
                 ])
                 .chain(agenda::menu())
                 .chain(activities::menu(self))
@@ -398,9 +470,16 @@ impl ChatScene {
     }
     pub(super) fn panel_reply(&mut self, id: String) {
         self.tools.show(
-            "Wątek",
-            "Odpowiedz w wątku",
-            vec![("Wyślij odpowiedź".into(), Pick::Reply(id))],
+            web!("room.thread"),
+            tr!(
+                "Odpowiedz w wątku",
+                "Reply in thread",
+                "Im Thread antworten"
+            ),
+            vec![(
+                tr!("Wyślij odpowiedź", "Send reply", "Antwort senden").into(),
+                Pick::Reply(id),
+            )],
         );
     }
     pub(super) fn slash_form(&mut self, command: suggestions::Command) {
@@ -442,12 +521,16 @@ impl ChatScene {
                 return;
             }
         };
-        self.tools
-            .show("Polecenie", "", vec![run("Spróbuj ponownie", op)]);
+        self.tools.show(
+            tr!("Polecenie", "Command", "Befehl"),
+            "",
+            vec![run(web!("room.retry"), op)],
+        );
         self.choose(0);
     }
     pub(super) fn submit_rail_move(&mut self, req: stellarr_client::chat_ops::admin::Request) {
-        self.tools.show("Przenoszenie…", "", vec![]);
+        self.tools
+            .show(tr!("Przenoszenie…", "Moving…", "Verschiebe…"), "", vec![]);
         self.tools.busy = true;
         self.tools.rail_move = true;
         self.action = Some(Action::Chat(self.active, Op::Admin(req)));
@@ -490,7 +573,12 @@ impl ChatScene {
         }
         self.tools.transferring = false;
         if matches!(result, ResultView::Posting) {
-            self.tools.title = "Potwierdzanie wiadomości…".into();
+            self.tools.title = tr!(
+                "Potwierdzanie wiadomości…",
+                "Confirming message…",
+                "Nachricht wird bestätigt…"
+            )
+            .into();
             return;
         }
         self.tools.busy = false;
@@ -510,7 +598,11 @@ impl ChatScene {
             }
             ResultView::Cancelled => {
                 self.tools = Tools::default();
-                self.notice("Przerwano transfer pliku.")
+                self.notice(tr!(
+                    "Przerwano transfer pliku.",
+                    "File transfer stopped.",
+                    "Dateiübertragung abgebrochen."
+                ))
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
@@ -521,7 +613,11 @@ impl ChatScene {
                     .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
                 {
                     self.tools.show(
-                        "Zakończ udostępnianie ekranu",
+                        tr!(
+                            "Zakończ udostępnianie ekranu",
+                            "Stop screen sharing",
+                            "Bildschirmfreigabe beenden"
+                        ),
                         "",
                         vec![security::overview()],
                     )
@@ -556,9 +652,20 @@ impl ChatScene {
                 // The server may have committed the original caption. Until
                 // acknowledged, only allow replay of that exact submission.
                 self.tools.show(
-                    "Brak potwierdzenia wysyłki",
+                    tr!(
+                        "Brak potwierdzenia wysyłki",
+                        "Send unconfirmed",
+                        "Versand nicht bestätigt"
+                    ),
                     "",
-                    vec![run("Ponów tę samą wiadomość", Op::RetryUpload(post))],
+                    vec![run(
+                        tr!(
+                            "Ponów tę samą wiadomość",
+                            "Retry the same message",
+                            "Nachricht erneut senden"
+                        ),
+                        Op::RetryUpload(post),
+                    )],
                 );
                 self.tools.error = error.into();
             }
@@ -570,23 +677,35 @@ impl ChatScene {
                 self.notice("");
             }
             ResultView::Saved(path) => self.tools.show(
-                "Zapisano w Downloads",
+                tr!(
+                    "Zapisano w Downloads",
+                    "Saved to Downloads",
+                    "In Downloads gespeichert"
+                ),
                 "",
                 vec![(
-                    format!("Kopiuj ścieżkę   ·   {}", path.display()),
+                    tr_fmt!(
+                        "Kopiuj ścieżkę   ·   {}",
+                        "Copy path   ·   {}",
+                        "Pfad kopieren   ·   {}",
+                        path.display()
+                    ),
                     Pick::Copy(path.display().to_string()),
                 )],
             ),
             ResultView::Rows(rows, next) => {
                 let mut items = results(rows);
                 if let Some(next) = next {
-                    items.push(run("Następna strona", next))
+                    items.push(run(
+                        tr!("Następna strona", "Next page", "Nächste Seite"),
+                        next,
+                    ))
                 }
                 self.tools.show(
                     if items.is_empty() {
-                        "Brak wyników"
+                        web!("friends.queryEmptyTitle")
                     } else {
-                        "Wiadomości"
+                        web!("dm.messages")
                     },
                     "",
                     items,
@@ -598,8 +717,15 @@ impl ChatScene {
                     .map(|t| {
                         run(
                             format!(
-                                "{} odpowiedzi   ·   {}   ·   {}",
-                                t.reply_count, t.root.author_name, t.root.preview
+                                "{}   ·   {}   ·   {}",
+                                language::counted(
+                                    t.reply_count,
+                                    ["odpowiedź", "odpowiedzi", "odpowiedzi"],
+                                    ["reply", "replies"],
+                                    ["Antwort", "Antworten"]
+                                ),
+                                t.root.author_name,
+                                t.root.preview
                             ),
                             Op::Thread(t.root.id),
                         )
@@ -607,18 +733,29 @@ impl ChatScene {
                     .collect::<Vec<_>>();
                 self.tools.show(
                     if items.is_empty() {
-                        "Brak wątków"
+                        tr!("Brak wątków", "No threads", "Keine Threads")
                     } else {
-                        "Wątki"
+                        tr!("Wątki", "Threads", "Threads")
                     },
                     "",
                     items,
                 )
             }
             ResultView::Thread(id, rows) => {
-                let mut items = vec![("Wyślij odpowiedź".into(), Pick::Reply(id))];
+                let mut items = vec![(
+                    tr!("Wyślij odpowiedź", "Send reply", "Antwort senden").into(),
+                    Pick::Reply(id),
+                )];
                 items.extend(results(rows));
-                self.tools.show("Wątek", "Odpowiedz w wątku", items)
+                self.tools.show(
+                    web!("room.thread"),
+                    tr!(
+                        "Odpowiedz w wątku",
+                        "Reply in thread",
+                        "Im Thread antworten"
+                    ),
+                    items,
+                )
             }
             ResultView::Emoji(id, emoji) => {
                 if let Some(m) = self.tools.message.clone().filter(|m| m.id == id) {
@@ -728,7 +865,12 @@ impl ChatScene {
                 if let agenda::Step::Files(target) | agenda::Step::Upload(target, ..) = &*step
                     && *target != self.active
                 {
-                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    self.tools.error = tr!(
+                        "Zmieniono kanał. Wybierz pliki ponownie.",
+                        "Channel changed. Select files again.",
+                        "Kanal gewechselt. Dateien neu wählen."
+                    )
+                    .into();
                     return;
                 }
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
@@ -747,7 +889,11 @@ impl ChatScene {
                     .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
                 {
                     self.tools.show(
-                        "Zakończ udostępnianie ekranu",
+                        tr!(
+                            "Zakończ udostępnianie ekranu",
+                            "Stop screen sharing",
+                            "Bildschirmfreigabe beenden"
+                        ),
                         "",
                         vec![security::overview()],
                     );
@@ -762,9 +908,31 @@ impl ChatScene {
                 let title = self.tools.choices[i].0.clone();
                 use stellarr_client::chat_ops::security::Op as Task;
                 let (confirm, warning) = match &task {
-                    Task::RemoveMethod(_) => ("Potwierdź usunięcie MFA", "Inne sesje wygasną."),
-                    Task::Regenerate => ("Wygeneruj nowe kody", "Stare kody wygasną."),
-                    _ => ("Potwierdź", ""),
+                    Task::RemoveMethod(_) => (
+                        tr!(
+                            "Potwierdź usunięcie MFA",
+                            "Confirm MFA removal",
+                            "MFA-Entfernung bestätigen"
+                        ),
+                        tr!(
+                            "Inne sesje wygasną.",
+                            "Other sessions will expire.",
+                            "Andere Sitzungen laufen ab."
+                        ),
+                    ),
+                    Task::Regenerate => (
+                        tr!(
+                            "Wygeneruj nowe kody",
+                            "Generate new codes",
+                            "Neue Codes erstellen"
+                        ),
+                        tr!(
+                            "Stare kody wygasną.",
+                            "Old codes will expire.",
+                            "Alte Codes laufen ab."
+                        ),
+                    ),
+                    _ => (web!("e2ee.card.confirm"), ""),
                 };
                 self.tools.show(
                     title,
@@ -792,14 +960,24 @@ impl ChatScene {
             }
             Pick::Upload => {
                 if self.tools.upload_target != Some(self.active) {
-                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    self.tools.error = tr!(
+                        "Zmieniono kanał. Wybierz pliki ponownie.",
+                        "Channel changed. Select files again.",
+                        "Kanal gewechselt. Dateien neu wählen."
+                    )
+                    .into();
                     return;
                 }
                 Op::Upload(self.tools.files.clone(), text.into(), nonce)
             }
             Pick::RemoveFile(index) => {
                 if self.tools.upload_target != Some(self.active) {
-                    self.tools.error = "Zmieniono kanał. Wybierz pliki ponownie.".into();
+                    self.tools.error = tr!(
+                        "Zmieniono kanał. Wybierz pliki ponownie.",
+                        "Channel changed. Select files again.",
+                        "Kanal gewechselt. Dateien neu wählen."
+                    )
+                    .into();
                     return;
                 }
                 self.tools.files.remove(index);
@@ -808,7 +986,8 @@ impl ChatScene {
             }
             Pick::Reply(id) => {
                 if text.is_empty() {
-                    self.tools.error = "Wpisz odpowiedź.".into();
+                    self.tools.error =
+                        tr!("Wpisz odpowiedź.", "Enter a reply.", "Antwort eingeben.").into();
                     return;
                 }
                 Op::Reply(id, text.into(), nonce)
@@ -818,17 +997,33 @@ impl ChatScene {
                 return;
             }
             Pick::Palette(m) => {
-                let mut items = vec![run("Emoji serwera", Op::Emoji(m.id.clone()))];
-                items.extend(REACTIONS.iter().map(|(e, _)| react(&m, e)));
-                items.push(("Użyj wpisanego emoji".into(), Pick::Custom(m.clone())));
-                self.tools
-                    .show("Reakcje", "Wklej emoji lub wpisz :nazwę:", items);
+                let mut items = vec![run(web!("emoji.server"), Op::Emoji(m.id.clone()))];
+                items.extend(reactions().iter().map(|(e, _)| react(&m, e)));
+                items.push((
+                    tr!(
+                        "Użyj wpisanego emoji",
+                        "Use entered emoji",
+                        "Eingegebenes Emoji verwenden"
+                    )
+                    .into(),
+                    Pick::Custom(m.clone()),
+                ));
+                self.tools.show(
+                    tr!("Reakcje", "Reactions", "Reaktionen"),
+                    tr!(
+                        "Wklej emoji lub wpisz :nazwę:",
+                        "Paste emoji or type :name:",
+                        "Emoji einfügen oder :Name: eingeben"
+                    ),
+                    items,
+                );
                 self.tools.message = Some(m);
                 return;
             }
             Pick::Custom(m) => {
                 if text.is_empty() {
-                    self.tools.error = "Wpisz emoji.".into();
+                    self.tools.error =
+                        tr!("Wpisz emoji.", "Enter emoji.", "Emoji eingeben.").into();
                     return;
                 }
                 let (_, Pick::Run(op)) = react(&m, text) else {
@@ -1129,13 +1324,13 @@ impl ChatScene {
         s.with_clip(Rect::new(x, r.y, w, r.height), |s| {
             if t.transferring {
                 let button = self.transfer_button();
-                draw(s, x + 8, r.y + 17, "Transfer pliku…", 18, INK);
+                draw(s, x + 8, r.y + 17, tr!("Transfer pliku…", "Transferring file…", "Datei wird übertragen…"), 18, INK);
                 s.rounded(button, 8, BRAND);
                 draw(
                     s,
                     button.x + 10,
                     button.y + 9,
-                    "Anuluj transfer   ·   Esc",
+                    tr!("Anuluj transfer   ·   Esc", "Cancel transfer   ·   Esc", "Transfer abbrechen   ·   Esc"),
                     15,
                     INK,
                 );
@@ -1181,12 +1376,11 @@ impl ChatScene {
                 );
             }
             let hint = if t.busy {
-                "Wysyłanie żądania…".to_string()
+                tr!("Wysyłanie żądania…", "Sending request…", "Anfrage wird gesendet…").to_string()
             } else if !t.error.is_empty() {
                 t.error.clone()
             } else {
-                format!(
-                    "{} / {}     Enter   wybierz     Esc   zamknij",
+                tr_fmt!("{} / {}     Enter   wybierz     Esc   zamknij", "{} / {}     Enter   select     Esc   close", "{} / {}     Enter   wählen     Esc   schließen",
                     t.selected + 1,
                     t.choices.len()
                 )
@@ -1214,7 +1408,18 @@ impl ChatScene {
             Rect::new(x, y, w, self.room().messages[i].extra_height(w)),
             |s| {
                 if m.pinned_at.is_some() {
-                    draw(s, x, y, "Przypięta wiadomość", 13, LILAC);
+                    draw(
+                        s,
+                        x,
+                        y,
+                        tr!(
+                            "Przypięta wiadomość",
+                            "Pinned message",
+                            "Angeheftete Nachricht"
+                        ),
+                        13,
+                        LILAC,
+                    );
                     y += 24;
                 }
                 if let Some(p) = &m.poll {
@@ -1223,11 +1428,16 @@ impl ChatScene {
                         x,
                         y,
                         &format!(
-                            "{}   ·   {} głosujących{}",
+                            "{}   ·   {}{}",
                             p.question,
-                            p.voters,
+                            language::counted(
+                                p.voters,
+                                ["głosujący", "głosujących", "głosujących"],
+                                ["voter", "voters"],
+                                ["Stimme", "Stimmen"]
+                            ),
                             if p.ended_at.is_some() {
-                                "   ·   koniec"
+                                tr!("   ·   koniec", "   ·   ended", "   ·   beendet")
                             } else {
                                 ""
                             }
@@ -1254,7 +1464,11 @@ impl ChatScene {
                             y + 3,
                             &format!(
                                 "{}{}   ·   {}",
-                                if mine { "Twój głos   " } else { "" },
+                                if mine {
+                                    tr!("Twój głos   ", "Your vote   ", "Deine Stimme   ")
+                                } else {
+                                    ""
+                                },
                                 a.votes,
                                 a.text
                             ),
@@ -1282,7 +1496,11 @@ impl ChatScene {
                         &format!(
                             "{}   ·   {} KB",
                             if f.is_voice_message {
-                                "▶ Wiadomość głosowa"
+                                tr!(
+                                    "▶ Wiadomość głosowa",
+                                    "▶ Voice message",
+                                    "▶ Sprachnachricht"
+                                )
                             } else {
                                 &f.name
                             },

@@ -163,3 +163,40 @@ fn first_frame_reserves_space_for_actions_and_wrapped_hints() {
     }
     sign_in(Locale::Pl);
 }
+
+/// Cardinal numbers in Polish distinguish 2–4 (except 12–14) from other plurals.
+pub(super) fn counted(n: u32, pl: [&str; 3], en: [&str; 2], de: [&str; 2]) -> String {
+    let word = match current() {
+        Locale::Pl if n == 1 => pl[0],
+        Locale::Pl if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => pl[1],
+        Locale::Pl => pl[2],
+        Locale::En => en[usize::from(n != 1)],
+        Locale::De => de[usize::from(n != 1)],
+    };
+    format!("{n} {word}")
+}
+#[test]
+fn cardinal_forms() {
+    let count = |n| {
+        counted(
+            n,
+            ["głos", "głosy", "głosów"],
+            ["vote", "votes"],
+            ["Stimme", "Stimmen"],
+        )
+    };
+    for (n, s) in [
+        (0, "0 głosów"),
+        (1, "1 głos"),
+        (12, "12 głosów"),
+        (22, "22 głosy"),
+        (112, "112 głosów"),
+    ] {
+        assert_eq!(count(n), s);
+    }
+    sign_in(Locale::De);
+    assert_eq!(count(1), "1 Stimme");
+    sign_in(Locale::En);
+    assert_eq!(count(2), "2 votes");
+    sign_in(Locale::Pl);
+}

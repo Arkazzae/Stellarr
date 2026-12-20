@@ -9,7 +9,7 @@ pub(super) mod webhooks;
 use super::*;
 use stellarr_client::chat_ops::admin::access::{Action as Access, Rule, Section, Target};
 use stellarr_client::chat_ops::admin::{
-    Account, BotCommand, PREFS, Panel, Request, Role, Room as Channel, Server,
+    Account, BotCommand, Panel, Request, Role, Room as Channel, Server, preference_labels,
 };
 
 #[derive(Clone)]
@@ -30,26 +30,48 @@ pub(super) fn request(name: impl Into<String>, r: Request) -> Choice {
 fn edit(name: impl Into<String>, item: Edit) -> Choice {
     (name.into(), Pick::Edit(Box::new(item)))
 }
-const PERMISSIONS: [(&str, &str); 18] = [
-    ("viewChannel", "Dostęp do kanału"),
-    ("sendMessages", "Wysyłanie wiadomości"),
-    ("attachFiles", "Załączniki"),
-    ("addReactions", "Reakcje"),
-    ("connect", "Kanały głosowe"),
-    ("createInvite", "Zaproszenia"),
-    ("createEvents", "Tworzenie wydarzeń"),
-    ("mentionEveryone", "Wzmianki do wszystkich"),
-    ("manageEvents", "Zarządzanie wydarzeniami"),
-    ("manageMessages", "Moderacja czatu"),
-    ("manageChannels", "Kanały"),
-    ("manageRoles", "Role"),
-    ("manageMembers", "Członkowie"),
-    ("moderateMembers", "Moderacja członków"),
-    ("manageBans", "Blokady"),
-    ("viewAuditLog", "Dziennik zdarzeń"),
-    ("manageServer", "Ustawienia serwera"),
-    ("administrator", "Administrator"),
-];
+fn permission_labels() -> [(&'static str, &'static str); 18] {
+    [
+        (
+            "viewChannel",
+            tr!("Dostęp do kanału", "Channel access", "Kanalzugriff"),
+        ),
+        ("sendMessages", web!("settings.permission.sendMessages")),
+        ("attachFiles", tr!("Załączniki", "Attachments", "Anhänge")),
+        ("addReactions", tr!("Reakcje", "Reactions", "Reaktionen")),
+        ("connect", web!("srv.roles.groupVoice")),
+        ("createInvite", web!("srv.audit.kind.invites")),
+        ("createEvents", web!("settings.permission.createEvents")),
+        (
+            "mentionEveryone",
+            tr!(
+                "Wzmianki do wszystkich",
+                "Mention everyone",
+                "Alle erwähnen"
+            ),
+        ),
+        ("manageEvents", web!("settings.permission.manageEvents")),
+        (
+            "manageMessages",
+            tr!("Moderacja czatu", "Moderate chat", "Chat moderieren"),
+        ),
+        ("manageChannels", web!("srv.audit.f.channels")),
+        ("manageRoles", web!("srv.audit.kind.roles")),
+        ("manageMembers", web!("srv.audit.kind.members")),
+        (
+            "moderateMembers",
+            tr!(
+                "Moderacja członków",
+                "Moderate members",
+                "Mitglieder moderieren"
+            ),
+        ),
+        ("manageBans", tr!("Blokady", "Bans", "Sperren")),
+        ("viewAuditLog", web!("srv.nav.audit")),
+        ("manageServer", web!("server.settings")),
+        ("administrator", "Administrator"),
+    ]
+}
 
 impl ChatScene {
     pub(crate) fn create_rail_room(&mut self, kind: &'static str) {
@@ -57,26 +79,38 @@ impl ChatScene {
     }
     pub(crate) fn open_rail_section(&mut self, section: Section) {
         self.tools.show(
-            "Sekcja",
+            web!("srv.audit.f.section"),
             "",
             vec![request(
-                "Odśwież",
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
                 Request::Access(Access::Arrange(section)),
             )],
         );
         self.choose(0);
     }
     pub(crate) fn open_account_card(&mut self) {
-        self.tools
-            .show("Konto", "", vec![request("Odśwież", Request::Account)]);
+        self.tools.show(
+            web!("settings.group.account"),
+            "",
+            vec![request(
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::Account,
+            )],
+        );
         self.choose(0)
     }
     pub(crate) fn open_admin(&mut self) {
         if self.live.is_none() {
             return;
         }
-        self.tools
-            .show("Ustawienia", "", vec![request("Odśwież", Request::Menu)]);
+        self.tools.show(
+            tr!("Ustawienia", "Settings", "Einstellungen"),
+            "",
+            vec![request(
+                tr!("Odśwież", "Refresh", "Aktualisieren"),
+                Request::Menu,
+            )],
+        );
         self.choose(0)
     }
     pub(super) fn admin_result(&mut self, p: Panel) {
@@ -92,10 +126,20 @@ impl ChatScene {
             Panel::Access(view) => access::show(t, view),
             Panel::Menu(menu) => {
                 let mut choices = vec![
-                    request("Mój profil i preferencje", Request::Account),
+                    request(
+                        tr!(
+                            "Mój profil i preferencje",
+                            "My profile and preferences",
+                            "Profil und Einstellungen"
+                        ),
+                        Request::Account,
+                    ),
                     servers::menu(),
                     security::overview(),
-                    request("Polecenia botów", Request::Commands),
+                    request(
+                        tr!("Polecenia botów", "Bot commands", "Bot-Befehle"),
+                        Request::Commands,
+                    ),
                 ];
                 let allowed = |key: &str| {
                     menu.permissions
@@ -104,40 +148,89 @@ impl ChatScene {
                 };
                 use moderation::task;
                 if allowed("createInvite") {
-                    choices.push(task("Utwórz zaproszenie", Task::CreateInvite))
+                    choices.push(task(
+                        tr!("Utwórz zaproszenie", "Create invite", "Einladung erstellen"),
+                        Task::CreateInvite,
+                    ))
                 }
                 if allowed("manageMembers") || allowed("moderateMembers") || allowed("manageBans") {
-                    choices.push(task("Zarządzaj członkami", Task::Members))
+                    choices.push(task(
+                        tr!(
+                            "Zarządzaj członkami",
+                            "Manage members",
+                            "Mitglieder verwalten"
+                        ),
+                        Task::Members,
+                    ))
                 }
                 if allowed("moderateMembers") {
                     choices.push(voice_members::menu());
                 }
                 if allowed("manageBans") {
-                    choices.push(task("Blokady", Task::Bans))
+                    choices.push(task(tr!("Blokady", "Bans", "Sperren"), Task::Bans))
                 }
                 access::choices(&menu, allowed, &mut choices);
                 if allowed("manageServer") {
                     choices.push(notices::defaults());
                     choices.push(assets::menu());
                     choices.push(ownership::menu());
-                    choices.push(task("Aktywne zaproszenia", Task::Invites));
-                    choices.push(edit("Nazwa i opis serwera", Edit::Server(menu.server)))
+                    choices.push(task(
+                        tr!(
+                            "Aktywne zaproszenia",
+                            "Active invites",
+                            "Aktive Einladungen"
+                        ),
+                        Task::Invites,
+                    ));
+                    choices.push(edit(
+                        tr!(
+                            "Nazwa i opis serwera",
+                            "Server name and description",
+                            "Servername und Beschreibung"
+                        ),
+                        Edit::Server(menu.server),
+                    ))
                 }
                 if allowed("manageRoles") {
-                    choices.push(request("Role i uprawnienia", Request::Roles))
+                    choices.push(request(
+                        tr!(
+                            "Role i uprawnienia",
+                            "Roles and permissions",
+                            "Rollen und Rechte"
+                        ),
+                        Request::Roles,
+                    ))
                 }
                 if allowed("manageChannels") {
-                    choices.push(request("Kolejność i sekcje kanałów", Request::Order(None)));
-                    choices.push(edit("+ Kanał tekstowy", Edit::Create("text")));
-                    choices.push(edit("+ Kanał głosowy", Edit::Create("voice")));
+                    choices.push(request(
+                        tr!(
+                            "Kolejność i sekcje kanałów",
+                            "Channel order and sections",
+                            "Kanalreihenfolge und Bereiche"
+                        ),
+                        Request::Order(None),
+                    ));
+                    choices.push(edit(
+                        tr!("+ Kanał tekstowy", "+ Text channel", "+ Textkanal"),
+                        Edit::Create("text"),
+                    ));
+                    choices.push(edit(
+                        tr!("+ Kanał głosowy", "+ Voice channel", "+ Sprachkanal"),
+                        Edit::Create("voice"),
+                    ));
                     for room in menu.channels {
                         choices.push(edit(
-                            format!("Edytuj kanał    ·    {}", room.name),
+                            tr_fmt!(
+                                "Edytuj kanał    ·    {}",
+                                "Edit channel    ·    {}",
+                                "Kanal bearbeiten    ·    {}",
+                                room.name
+                            ),
                             Edit::Room(room),
                         ))
                     }
                 }
-                t.show("Ustawienia", "", choices)
+                t.show(tr!("Ustawienia", "Settings", "Einstellungen"), "", choices)
             }
             Panel::Startup(on) => {
                 let label = if on {
@@ -164,7 +257,7 @@ impl ChatScene {
             }
             Panel::Account(a) => {
                 let mut choices = vec![
-                    edit("Edytuj profil", Edit::Profile(a.clone())),
+                    edit(web!("profile.editTitle"), Edit::Profile(a.clone())),
                     notices::personal(),
                 ];
                 if cfg!(any(windows, target_os = "linux")) {
@@ -186,25 +279,52 @@ impl ChatScene {
                     choices.insert(2, (label.into(), Pick::Giphy(!on)));
                 }
                 assets::pictures(&mut choices, &a);
-                for (key, label) in PREFS {
+                for (key, label) in preference_labels() {
                     if let Some(value) = a.preferences.get(key) {
                         choices.push(request(
-                            format!("{}    ·    {label}", if *value { "Tak" } else { "Nie" }),
+                            format!(
+                                "{}    ·    {label}",
+                                if *value {
+                                    tr!("Tak", "Yes", "Ja")
+                                } else {
+                                    tr!("Nie", "No", "Nein")
+                                }
+                            ),
                             Request::Preference(key, !value),
                         ));
                     }
                 }
-                t.show("Preferencje konta", "", choices)
+                t.show(
+                    tr!(
+                        "Preferencje konta",
+                        "Account preferences",
+                        "Kontoeinstellungen"
+                    ),
+                    "",
+                    choices,
+                )
             }
             Panel::Roles(roles) => {
-                let mut choices = vec![edit("+ Nowa rola", Edit::Role(None))];
+                let mut choices = vec![edit(
+                    tr!("+ Nowa rola", "+ New role", "+ Neue Rolle"),
+                    Edit::Role(None),
+                )];
                 for role in roles.into_iter().filter(|r| !r.is_owner) {
                     choices.push(edit(
-                        format!("{}    ·    {} uprawnień", role.name, role.permissions.len()),
+                        format!(
+                            "{}    ·    {}",
+                            role.name,
+                            language::counted(
+                                role.permissions.len() as u32,
+                                ["uprawnienie", "uprawnienia", "uprawnień"],
+                                ["permission", "permissions"],
+                                ["Recht", "Rechte"]
+                            )
+                        ),
                         Edit::Role(Some(role)),
                     ));
                 }
-                t.show("Role", "", choices)
+                t.show(web!("srv.audit.kind.roles"), "", choices)
             }
             Panel::Commands(commands) => {
                 let items = commands
@@ -221,9 +341,13 @@ impl ChatScene {
                     .collect::<Vec<_>>();
                 t.show(
                     if items.is_empty() {
-                        "Brak poleceń na tym kanale"
+                        tr!(
+                            "Brak poleceń na tym kanale",
+                            "No commands in this channel",
+                            "Keine Befehle in diesem Kanal"
+                        )
                     } else {
-                        "Polecenia botów"
+                        tr!("Polecenia botów", "Bot commands", "Bot-Befehle")
                     },
                     "",
                     items,
@@ -232,14 +356,29 @@ impl ChatScene {
             }
             Panel::Interaction(id, state) => {
                 let label = match state.as_str() {
-                    "answered" => "Bot odpowiedział",
-                    "declined" => "Bot odmówił",
-                    "timeout" => "Upłynął czas oczekiwania",
-                    "pending" => "Bot przetwarza polecenie",
-                    _ => "Błędna odpowiedź bota",
+                    "answered" => tr!("Bot odpowiedział", "Bot replied", "Bot hat geantwortet"),
+                    "declined" => tr!("Bot odmówił", "Bot declined", "Bot hat abgelehnt"),
+                    "timeout" => tr!(
+                        "Upłynął czas oczekiwania",
+                        "Request timed out",
+                        "Zeitüberschreitung"
+                    ),
+                    "pending" => tr!(
+                        "Bot przetwarza polecenie",
+                        "Bot is processing the command",
+                        "Bot verarbeitet den Befehl"
+                    ),
+                    _ => tr!(
+                        "Błędna odpowiedź bota",
+                        "Invalid bot response",
+                        "Ungültige Bot-Antwort"
+                    ),
                 };
                 let choices = if state == "pending" {
-                    vec![request("Sprawdź wynik", Request::Status(id.clone()))]
+                    vec![request(
+                        tr!("Sprawdź wynik", "Check result", "Ergebnis prüfen"),
+                        Request::Status(id.clone()),
+                    )]
                 } else {
                     vec![]
                 };
@@ -249,14 +388,31 @@ impl ChatScene {
                 }
             }
             Panel::UpdatedRole(role) => t.show(
-                format!("Zapisano rolę {}", role.name),
+                tr_fmt!(
+                    "Zapisano rolę {}",
+                    "Saved role {}",
+                    "Rolle {} gespeichert",
+                    role.name
+                ),
                 "",
-                vec![request("Wszystkie role", Request::Roles)],
+                vec![request(web!("srv.roles.back"), Request::Roles)],
             ),
             Panel::UpdatedChannel(room) => t.show(
-                format!("Zapisano kanał {}", room.name),
+                tr_fmt!(
+                    "Zapisano kanał {}",
+                    "Saved channel {}",
+                    "Kanal {} gespeichert",
+                    room.name
+                ),
                 "",
-                vec![request("Wróć do ustawień", Request::Menu)],
+                vec![request(
+                    tr!(
+                        "Wróć do ustawień",
+                        "Back to settings",
+                        "Zurück zu Einstellungen"
+                    ),
+                    Request::Menu,
+                )],
             ),
             Panel::UpdatedServer(server) => {
                 if let Some(l) = &mut self.live {
@@ -266,9 +422,20 @@ impl ChatScene {
                     *name = server.name;
                 }
                 t.show(
-                    "Zapisano ustawienia serwera",
+                    tr!(
+                        "Zapisano ustawienia serwera",
+                        "Server settings saved",
+                        "Servereinstellungen gespeichert"
+                    ),
                     "",
-                    vec![request("Wróć do ustawień", Request::Menu)],
+                    vec![request(
+                        tr!(
+                            "Wróć do ustawień",
+                            "Back to settings",
+                            "Zurück zu Einstellungen"
+                        ),
+                        Request::Menu,
+                    )],
                 )
             }
             Panel::UpdatedProfile(a) => {
@@ -276,9 +443,16 @@ impl ChatScene {
                     l.me = a.display_name;
                 }
                 t.show(
-                    "Zapisano profil",
+                    tr!("Zapisano profil", "Profile saved", "Profil gespeichert"),
                     "",
-                    vec![request("Preferencje konta", Request::Account)],
+                    vec![request(
+                        tr!(
+                            "Preferencje konta",
+                            "Account preferences",
+                            "Kontoeinstellungen"
+                        ),
+                        Request::Account,
+                    )],
                 )
             }
         }
@@ -291,14 +465,17 @@ impl Tools {
         let mut extra = vec![];
         let mut add = |name: &str, value: &str| fields.push((name.into(), value.into()));
         let mut permissions = Vec::new();
-        let mut submit = "Zapisz";
+        let mut submit = web!("settings.save");
         let title = match &*edit {
             Edit::Section(section) => {
-                add("Nazwa", section.as_ref().map_or("", |s| &s.name));
-                "Sekcja".into()
+                add(
+                    web!("srv.audit.f.name"),
+                    section.as_ref().map_or("", |s| &s.name),
+                );
+                web!("srv.audit.f.section").into()
             }
             Edit::Rule(_, name, rule) => {
-                for (key, label) in PERMISSIONS.into_iter().filter(|(k, _)| {
+                for (key, label) in permission_labels().into_iter().filter(|(k, _)| {
                     !matches!(*k, "administrator" | "createEvents" | "manageEvents")
                 }) {
                     extra.push((
@@ -309,51 +486,59 @@ impl Tools {
                 name.clone()
             }
             Edit::Profile(a) => {
-                add("Nazwa", &a.display_name);
+                add(web!("srv.audit.f.name"), &a.display_name);
                 add("Status", &a.custom_status);
-                add("O mnie", &a.bio);
-                add("Zaimki", &a.pronouns);
-                "Mój profil".into()
+                add(web!("account.aboutMe"), &a.bio);
+                add(web!("account.pronouns"), &a.pronouns);
+                tr!("Mój profil", "My profile", "Mein Profil").into()
             }
             Edit::Server(s) => {
-                add("Nazwa", &s.name);
-                add("Opis", &s.description);
-                "Serwer".into()
+                add(web!("srv.audit.f.name"), &s.name);
+                add(web!("srv.audit.f.description"), &s.description);
+                web!("srv.audit.kind.server").into()
             }
             Edit::Room(r) => {
-                add("Nazwa", &r.name);
-                add("Temat", &r.topic);
-                "Edytuj kanał".into()
+                add(web!("srv.audit.f.name"), &r.name);
+                add(web!("srv.audit.f.topic"), &r.topic);
+                tr!("Edytuj kanał", "Edit channel", "Kanal bearbeiten").into()
             }
             Edit::Create(kind) => {
-                add("Nazwa", "");
-                submit = "Utwórz kanał";
+                add(web!("srv.audit.f.name"), "");
+                submit = web!("channel.create");
                 if *kind == "text" {
-                    "Kanał tekstowy".into()
+                    web!("shell.starterTextChannel").into()
                 } else {
-                    "Kanał głosowy".into()
+                    web!("voice.mediaSessionChannel").into()
                 }
             }
             Edit::Role(r) => {
-                add("Nazwa", r.as_ref().map_or("", |r| &r.name));
-                add("Kolor", r.as_ref().map_or("#818cf8", |r| &r.color));
+                add(web!("srv.audit.f.name"), r.as_ref().map_or("", |r| &r.name));
+                add(
+                    web!("srv.audit.f.color"),
+                    r.as_ref().map_or("#818cf8", |r| &r.color),
+                );
                 permissions = r
                     .as_ref()
                     .map(|r| r.permissions.clone())
                     .unwrap_or_default();
-                for (key, label) in PERMISSIONS {
+                for (key, label) in permission_labels() {
                     extra.push((
                         permission_label(&permissions, key, label),
                         Pick::Permission(key, label),
                     ));
                 }
-                "Rola i uprawnienia".into()
+                tr!(
+                    "Rola i uprawnienia",
+                    "Role and permissions",
+                    "Rolle und Rechte"
+                )
+                .into()
             }
             Edit::Invoke(cmd) => {
                 for opt in &cmd.options {
                     let suffix = match opt.kind.as_str() {
-                        "integer" => " (liczba)",
-                        "boolean" => " (tak/nie)",
+                        "integer" => tr!(" (liczba)", " (number)", " (Zahl)"),
+                        "boolean" => tr!(" (tak/nie)", " (yes/no)", " (ja/nein)"),
                         _ => "",
                     };
                     add(
@@ -365,7 +550,11 @@ impl Tools {
                         "",
                     );
                 }
-                submit = "Wyślij polecenie do bota";
+                submit = tr!(
+                    "Wyślij polecenie do bota",
+                    "Send command to bot",
+                    "Befehl an Bot senden"
+                );
                 format!("/{}   ·   {}", cmd.name, cmd.bot.name)
             }
         };
@@ -377,12 +566,22 @@ impl Tools {
         choices.extend(extra);
         let delete = match &*edit {
             Edit::Room(r) => Some(moderation::confirm(
-                format!("Usuń kanał #{}", r.name),
+                tr_fmt!(
+                    "Usuń kanał #{}",
+                    "Delete channel #{}",
+                    "Kanal #{} löschen",
+                    r.name
+                ),
                 Task::DeleteChannel(r.id.clone()),
             )),
             Edit::Role(Some(role)) if !role.is_system && !role.is_owner => {
                 Some(moderation::confirm(
-                    format!("Usuń rolę {}", role.name),
+                    tr_fmt!(
+                        "Usuń rolę {}",
+                        "Delete role {}",
+                        "Rolle {} löschen",
+                        role.name
+                    ),
                     Task::DeleteRole(role.id.clone()),
                 ))
             }
@@ -421,11 +620,17 @@ impl Tools {
             .map(|f| f.body.trim().into())
             .collect();
         let mut args = values.iter().cloned();
-        let mut next = || args.next().ok_or("Brak pola formularza.");
+        let mut next = || {
+            args.next().ok_or(tr!(
+                "Brak pola formularza.",
+                "Form field missing.",
+                "Formularfeld fehlt."
+            ))
+        };
         if !matches!(edit, Edit::Invoke(_) | Edit::Rule(..))
             && values.first().is_none_or(String::is_empty)
         {
-            return Err("Wpisz nazwę.");
+            return Err(tr!("Wpisz nazwę.", "Enter a name.", "Namen eingeben."));
         }
         Ok(match edit {
             Edit::Section(section) => Request::Access(Access::Section(
@@ -458,9 +663,9 @@ fn permission_label(permissions: &[String], key: &str, label: &str) -> String {
     format!(
         "{}   ·   {label}",
         if permissions.iter().any(|p| p == key) {
-            "Tak"
+            tr!("Tak", "Yes", "Ja")
         } else {
-            "Nie"
+            tr!("Nie", "No", "Nein")
         }
     )
 }

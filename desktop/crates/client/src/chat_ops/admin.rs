@@ -237,21 +237,86 @@ impl BotCommand {
         })
     }
 }
-pub const PREFS: [(&str, &str); 13] = [
-    ("allowDirectMessages", "Wiadomości prywatne"),
-    ("allowFriendRequests", "Zaproszenia do znajomych"),
-    ("showPresence", "Pokaż obecność"),
-    ("desktopNotifications", "Powiadomienia na komputerze"),
-    ("emailNotifications", "E-mail"),
-    ("pushNotifications", "Powiadomienia push"),
-    ("mentionsOnly", "Tylko wzmianki"),
-    ("mentionPopups", "Wyskakujące wzmianki"),
-    ("messageSound", "Dźwięk wiadomości"),
-    ("joinLeaveSound", "Dźwięk dołączenia i wyjścia"),
-    ("callRingtone", "Dzwonek połączenia"),
-    ("developerMode", "Tryb programisty"),
-    ("reducedMotion", "Ogranicz ruch"),
-];
+pub fn preference_labels() -> [(&'static str, &'static str); 13] {
+    [
+        (
+            "allowDirectMessages",
+            crate::tr!(
+                "Wiadomości prywatne",
+                "Direct messages",
+                "Direktnachrichten"
+            ),
+        ),
+        (
+            "allowFriendRequests",
+            crate::tr!(
+                "Zaproszenia do znajomych",
+                "Friend requests",
+                "Freundschaftsanfragen"
+            ),
+        ),
+        (
+            "showPresence",
+            crate::tr!("Pokaż obecność", "Show presence", "Status anzeigen"),
+        ),
+        (
+            "desktopNotifications",
+            crate::tr!(
+                "Powiadomienia na komputerze",
+                "Desktop notifications",
+                "Desktop-Mitteilungen"
+            ),
+        ),
+        (
+            "emailNotifications",
+            crate::tr!("E-mail", "Email", "E-Mail"),
+        ),
+        (
+            "pushNotifications",
+            crate::tr!(
+                "Powiadomienia push",
+                "Push notifications",
+                "Push-Mitteilungen"
+            ),
+        ),
+        (
+            "mentionsOnly",
+            crate::tr!("Tylko wzmianki", "Mentions only", "Nur Erwähnungen"),
+        ),
+        (
+            "mentionPopups",
+            crate::tr!(
+                "Wyskakujące wzmianki",
+                "Mention pop-ups",
+                "Pop-ups für Erwähnungen"
+            ),
+        ),
+        (
+            "messageSound",
+            crate::tr!("Dźwięk wiadomości", "Message sound", "Nachrichtenton"),
+        ),
+        (
+            "joinLeaveSound",
+            crate::tr!(
+                "Dźwięk dołączenia i wyjścia",
+                "Join and leave sounds",
+                "Töne beim Beitritt und Verlassen"
+            ),
+        ),
+        (
+            "callRingtone",
+            crate::tr!("Dzwonek połączenia", "Call ringtone", "Klingelton"),
+        ),
+        (
+            "developerMode",
+            crate::tr!("Tryb programisty", "Developer mode", "Entwicklermodus"),
+        ),
+        (
+            "reducedMotion",
+            crate::tr!("Ogranicz ruch", "Reduce motion", "Bewegung reduzieren"),
+        ),
+    ]
+}
 
 fn id(value: &str) -> ResultWire<&str> {
     valid_id(value).then_some(value).ok_or(INVALID)
@@ -302,7 +367,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns}))).await?),
         Preference(key,enabled)=>{
-            if !PREFS.iter().any(|p|p.0==key){return Err(INVALID)}
+            if !preference_labels().iter().any(|p|p.0==key){return Err(INVALID)}
             let data:Value=read(patch("me/preferences",json!({(key):enabled}))).await?;
             if data[key]!=enabled{return Err(INVALID)}
             Panel::Account(read(get("me")).await?)
