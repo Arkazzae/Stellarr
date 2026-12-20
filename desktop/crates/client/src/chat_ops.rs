@@ -467,7 +467,7 @@ async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBu
     save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w Downloads.")
 }
 
-fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Result<PathBuf> {
+pub(crate) fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Result<PathBuf> {
     // Restrict extensions to passive media and never open downloads automatically.
     let ext = match file.content_type.as_str() {
         "image/png" => "png",
