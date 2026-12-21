@@ -9,6 +9,9 @@ pub struct Quads {
     atlas: Option<(w::Texture, w::Texture, w::BindGroup, u64)>,
     instances: Vec<Instance>,
     buffer: w::Buffer,
+    /// Bytes the last frame wrote to the GPU: atlas rows, sprites and
+    /// instances.
+    uploaded: u64,
 }
 
 impl Quads {
@@ -58,11 +61,17 @@ impl Quads {
             atlas: None,
             instances: Vec::new(),
             buffer: vertex_buffer(device, 65536),
+            uploaded: 0,
         }
     }
 
     pub fn reset(&mut self) {
         self.atlas = None;
+    }
+
+    /// Bytes the last frame wrote to the GPU.
+    pub fn uploaded(&self) -> u64 {
+        self.uploaded
     }
 
     /// What its textures and buffer hold on the GPU, in bytes.
@@ -87,6 +96,7 @@ impl Quads {
         target: &w::TextureView,
         list: &Surface,
     ) {
+        self.uploaded = 0;
         let (data, width, height) = list.atlas();
         let (atlas, sprites, group, revision) = self.atlas.get_or_insert_with(|| {
             let atlas = device.create_texture(&w::TextureDescriptor {
@@ -117,6 +127,7 @@ impl Quads {
                 usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
+            self.uploaded += ART.len() as u64;
             queue.write_texture(
                 art.as_image_copy(),
                 ART,
@@ -173,6 +184,7 @@ impl Quads {
             let rows = if *revision == clean { rows } else { 0..height };
             let mut dest = atlas.as_image_copy();
             dest.origin.y = rows.start;
+            self.uploaded += u64::from(rows.len() as u32 * width);
             queue.write_texture(
                 dest,
                 &data[(rows.start * width) as usize..(rows.end * width) as usize],
@@ -197,6 +209,7 @@ impl Quads {
             }
             let mut dest = sprites.as_image_copy();
             dest.origin.y = start as u32;
+            self.uploaded += (width * height * 4) as u64;
             queue.write_texture(
                 dest,
                 &data[start * stride..],
@@ -265,6 +278,7 @@ impl Quads {
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = vertex_buffer(device, bytes.len().next_power_of_two() as u64);
         }
+        self.uploaded += bytes.len() as u64;
         queue.write_buffer(&self.buffer, 0, bytes);
         let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
             label: Some("Chat"),

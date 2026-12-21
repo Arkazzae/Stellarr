@@ -170,6 +170,11 @@ impl Gpu {
         canvas + chain + self.quads.bytes()
     }
 
+    /// Bytes the last frame wrote to the GPU.
+    pub fn uploaded(&self) -> u64 {
+        self.quads.uploaded()
+    }
+
     pub fn wait(&self) -> Result<()> {
         self.shared.device.poll(w::PollType::Wait)?;
         Ok(())

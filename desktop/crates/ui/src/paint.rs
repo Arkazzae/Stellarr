@@ -141,6 +141,7 @@ impl Surface {
         }
         if let Some(rec) = self.recording.as_mut() {
             if rec.images.len() + rgba.len() > 2048 * 2048 * 4 {
+                rec.refused += 1;
                 return false;
             }
             let start = rec.images.len() / 4;
@@ -201,6 +202,7 @@ impl Surface {
         if let Some(rec) = self.recording.as_mut() {
             let size = (4 * cw * ch) as usize;
             if rec.images.len() + size > 2048 * 2048 * 4 {
+                rec.refused += 1;
                 return false;
             }
             let start = rec.images.len() / 4;

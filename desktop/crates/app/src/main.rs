@@ -34,6 +34,82 @@ enum Mode {
     Interactive,
     Smoke,
     Benchmark,
+    /// The demo left alone, drawing on demand as an interactive session
+    /// does, while [Probe] counts what it costs.
+    Idle,
+}
+
+impl Mode {
+    /// Draws on demand and keeps time by the clock, as a person sees it.
+    fn live(self) -> bool {
+        matches!(self, Mode::Interactive | Mode::Idle)
+    }
+}
+
+/// What a window costs while nobody touches it: unfocused, then focused,
+/// then hidden, each for `STELLARR_IDLE_SECONDS` (20 by default).
+struct Probe {
+    phase: usize,
+    started: Instant,
+    seconds: u64,
+    wakeups: u64,
+    frames: usize,
+    cpu: Option<u64>,
+}
+
+impl Probe {
+    const PHASES: [&str; 3] = ["unfocused", "focused", "hidden"];
+
+    fn new(frames: usize) -> Self {
+        let seconds = std::env::var("STELLARR_IDLE_SECONDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20);
+        Self {
+            phase: 0,
+            started: Instant::now(),
+            seconds,
+            wakeups: 0,
+            frames,
+            cpu: cpu_ms(),
+        }
+    }
+
+    fn deadline(&self) -> Instant {
+        self.started + Duration::from_secs(self.seconds)
+    }
+
+    /// Reports the phase that ended and starts the next; false after the last.
+    fn advance(&mut self, frames: usize) -> bool {
+        let minutes = self.started.elapsed().as_secs_f64() / 60.;
+        let cpu = match (self.cpu, cpu_ms()) {
+            (Some(a), Some(b)) => {
+                format!("{:.1} ms of CPU a second", (b - a) as f64 / (minutes * 60.))
+            }
+            _ => "CPU unknown".into(),
+        };
+        println!(
+            "idle {}: {:.0} wakeups a minute, {:.0} frames a minute, {cpu}",
+            Self::PHASES[self.phase],
+            self.wakeups as f64 / minutes,
+            (frames - self.frames) as f64 / minutes,
+        );
+        self.phase += 1;
+        self.started = Instant::now();
+        self.wakeups = 0;
+        self.frames = frames;
+        self.cpu = cpu_ms();
+        self.phase < Self::PHASES.len()
+    }
+}
+
+/// The process's user and system time so far, where the system says it.
+fn cpu_ms() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+    // Linux counts in hundredths of a second.
+    Some(ticks * 10)
 }
 
 enum Wake {
@@ -176,6 +252,10 @@ struct Win {
     title: String,
     frames: usize,
     times: Vec<[Duration; 4]>,
+    /// Bytes each benchmark frame uploaded, and the pictures it left out.
+    uploads: Vec<(u64, usize)>,
+    /// How long each resize that laid the view out again took.
+    resizes: Vec<Duration>,
 }
 
 impl Win {
@@ -223,6 +303,8 @@ impl Win {
             title,
             frames: 0,
             times: Vec::new(),
+            uploads: Vec::new(),
+            resizes: Vec::new(),
         })
     }
 
@@ -240,6 +322,7 @@ impl Win {
     }
 
     fn resize(&mut self, scene: &mut Session) -> Result<()> {
+        let started = Instant::now();
         let size = self.window.inner_size();
         self.drawable = size.width > 0 && size.height > 0;
         if self.drawable {
@@ -254,6 +337,9 @@ impl Win {
                     (Role::Popout, Some(chat)) => chat.popout_resize(w, h),
                     (Role::Pip, Some(chat)) => chat.pip_resize(w, h),
                     _ => {}
+                }
+                if self.resizes.len() < 1024 {
+                    self.resizes.push(started.elapsed());
                 }
             }
             self.window.request_redraw();
@@ -340,6 +426,7 @@ struct State {
     start: Instant,
     ticked: Option<(u64, bool)>,
     stage_bench: bool,
+    probe: Option<Probe>,
 }
 
 impl State {
@@ -359,8 +446,9 @@ impl State {
             wake.clone(),
             None,
         )?;
-        let mut scene = Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke);
-        let stage_bench = mode == Mode::Benchmark && stage_bench::setup(&mut scene);
+        let demo = matches!(mode, Mode::Benchmark | Mode::Idle);
+        let mut scene = Session::new(wake, demo, mode == Mode::Smoke);
+        let stage_bench = demo && stage_bench::setup(&mut scene);
         let mut state = Self {
             main,
             popout: None,
@@ -369,6 +457,7 @@ impl State {
             start: Instant::now(),
             ticked: None,
             stage_bench,
+            probe: None,
         };
         state
             .scene
@@ -772,12 +861,12 @@ impl State {
     }
 
     fn render(&mut self, events: &ActiveEventLoop, role: Role, mode: Mode, now: u64) -> Result<()> {
-        let now = if mode == Mode::Interactive {
+        let now = if mode.live() {
             now
         } else {
             self.main.frames as u64 * 16
         };
-        let stage_bench = self.stage_bench;
+        let stage_bench = self.stage_bench && mode == Mode::Benchmark;
         if role == Role::Main && stage_bench {
             stage_bench::feed(&mut self.scene, self.main.frames);
         }
@@ -825,7 +914,7 @@ impl State {
         let drawn = Instant::now();
         win.gpu.submit(&frame, &win.canvas);
         let submitted = Instant::now();
-        if mode != Mode::Interactive {
+        if !mode.live() {
             win.gpu.wait()?;
         }
         let completed = Instant::now();
@@ -848,7 +937,7 @@ impl State {
         }
         let mut done = false;
         match mode {
-            Mode::Interactive => {
+            Mode::Interactive | Mode::Idle => {
                 if role == Role::Main {
                     let caret = scene.ime_position();
                     if win.ime_allowed != caret.is_some() {
@@ -877,6 +966,14 @@ impl State {
                     submitted - started,
                     completed - submitted,
                 ]);
+                win.uploads
+                    .push((win.gpu.uploaded(), win.canvas.refused_images()));
+                // `STELLARR_BENCH_RESIZE=1` moves the right edge 40 px every
+                // frame, so each frame follows a resize.
+                if role == Role::Main && std::env::var_os("STELLARR_BENCH_RESIZE").is_some() {
+                    let width = 1280 - 40 * (win.frames % 2) as u32;
+                    let _ = win.window.request_inner_size(LogicalSize::new(width, 800));
+                }
                 done = role == Role::Main && win.times.len() == 120;
                 if !done {
                     win.window.request_redraw();
@@ -889,6 +986,53 @@ impl State {
             events.exit();
         }
         Ok(())
+    }
+
+    /// One turn of the idle probe: counts the wakeup, and at the end of a
+    /// phase reports it and sets the window up for the next. False when
+    /// done.
+    fn idle(&mut self, events: &ActiveEventLoop, mode: Mode) -> bool {
+        let frames = self.main.frames;
+        // The first frames and the stage's start are not idle.
+        let settled = self.start + Duration::from_secs(3);
+        if self.probe.is_none() && Instant::now() < settled {
+            let at = match events.control_flow() {
+                ControlFlow::WaitUntil(at) => at.min(settled),
+                _ => settled,
+            };
+            events.set_control_flow(ControlFlow::WaitUntil(at));
+            return true;
+        }
+        let probe = self.probe.get_or_insert_with(|| Probe::new(frames));
+        probe.wakeups += 1;
+        let next = if Instant::now() < probe.deadline() {
+            None
+        } else if probe.advance(frames) {
+            Some(Probe::PHASES[probe.phase])
+        } else {
+            return false;
+        };
+        match next {
+            None => {}
+            Some("focused") => self.main.window.focus_window(),
+            Some(_) => {
+                // As the system says it when the window is covered.
+                let id = self.main.window.id();
+                if let Err(err) = self.handle(events, id, WindowEvent::Occluded(true), mode) {
+                    eprintln!("{err}");
+                    return false;
+                }
+            }
+        }
+        let deadline = self.probe.as_ref().map(Probe::deadline);
+        if let Some(deadline) = deadline {
+            let at = match events.control_flow() {
+                ControlFlow::WaitUntil(at) => at.min(deadline),
+                _ => deadline,
+            };
+            events.set_control_flow(ControlFlow::WaitUntil(at));
+        }
+        true
     }
 
     fn report(&mut self) {
@@ -942,6 +1086,30 @@ impl State {
                         win.times[at(99)][i].as_micros()
                     );
                 }
+            }
+            let n = win.resizes.len();
+            if n > 1 {
+                // The first one is the window opening.
+                let resizes = &mut win.resizes[1..];
+                resizes.sort_unstable();
+                let at = |q: usize| ((n - 1) * q).div_ceil(100) - 1;
+                println!(
+                    "{prefix}resize, {} samples: p50={} p95={} us",
+                    n - 1,
+                    resizes[at(50)].as_micros(),
+                    resizes[at(95)].as_micros()
+                );
+            }
+            let n = win.uploads.len();
+            if n > 0 {
+                let at = |q: usize| (n * q).div_ceil(100) - 1;
+                let left_out = win.uploads.iter().map(|u| u.1).max().unwrap_or(0);
+                win.uploads.sort_unstable();
+                println!(
+                    "{prefix}uploaded a frame: p50={} p95={} KiB, pictures left out: {left_out}",
+                    win.uploads[at(50)].0 / 1024,
+                    win.uploads[at(95)].0 / 1024,
+                );
             }
             held.push(format!("{:?} {} KiB", win.role, win.gpu.bytes() / 1024));
         }
@@ -1020,7 +1188,7 @@ impl ApplicationHandler<Wake> for App {
         }
         match State::new(events, self.mode, self.wake.clone()) {
             Ok(state) => {
-                if self.mode != Mode::Interactive {
+                if !self.mode.live() {
                     events.set_control_flow(ControlFlow::WaitUntil(
                         state.start + Duration::from_secs(60),
                     ));
@@ -1069,12 +1237,15 @@ impl ApplicationHandler<Wake> for App {
                     .notifications(&s.main.window, s.main.hidden || !s.main.drawable);
             }
             s.sync_windows(events, &self.wake, self.mode);
-            if interactive {
+            if self.mode.live() {
                 s.sync_stage();
                 s.schedule(events);
             }
+            if self.mode == Mode::Idle && !s.idle(events, self.mode) {
+                events.exit();
+            }
         }
-        if interactive {
+        if self.mode.live() {
             return;
         }
         if self
@@ -1093,7 +1264,8 @@ fn main() -> Result<()> {
         [] => Mode::Interactive,
         [arg] if arg == "--smoke-test" => Mode::Smoke,
         [arg] if arg == "--benchmark" => Mode::Benchmark,
-        _ => return Err("Usage: stellarr-desktop [--smoke-test | --benchmark]".into()),
+        [arg] if arg == "--idle" => Mode::Idle,
+        _ => return Err("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle]".into()),
     };
     // Only an interactive session keeps encryption keys between sign-ins.
     if matches!(mode, Mode::Interactive) {
@@ -1112,7 +1284,7 @@ fn main() -> Result<()> {
         return Err(error);
     }
     let required = match mode {
-        Mode::Interactive => 0,
+        Mode::Interactive | Mode::Idle => 0,
         Mode::Smoke => 8,
         Mode::Benchmark => 130,
     };

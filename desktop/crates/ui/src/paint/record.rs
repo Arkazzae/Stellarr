@@ -36,6 +36,8 @@ struct CachedGlyph {
 
 pub(super) struct Recorder {
     pub(super) images: Vec<u8>,
+    /// Pictures this frame left out because the sprite space was full.
+    pub(super) refused: usize,
     commands: Vec<Command>,
     atlas: Vec<u8>,
     hot: Box<[CachedGlyph]>,
@@ -57,6 +59,7 @@ impl Recorder {
     fn new() -> Self {
         Self {
             images: Vec::new(),
+            refused: 0,
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * SIDE) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
@@ -158,6 +161,7 @@ impl Surface {
         let rec = self.recording.as_mut().expect("requires recorder");
         rec.commands.clear();
         rec.images.clear();
+        rec.refused = 0;
         rec.dirty = 0..0;
         rec.clean = rec.revision;
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
@@ -195,6 +199,11 @@ impl Surface {
     pub fn atlas_rows(&self) -> (u64, Range<u32>) {
         let rec = self.recording.as_ref().expect("requires recorder");
         (rec.clean, rec.dirty.clone())
+    }
+
+    /// Pictures this frame left out because the sprite space was full.
+    pub fn refused_images(&self) -> usize {
+        self.recording.as_ref().expect("requires recorder").refused
     }
 
     /// Glyphs that missed their hot slot and asked the map, counted since
