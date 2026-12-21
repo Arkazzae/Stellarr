@@ -595,7 +595,9 @@ fn covers_and_icons_come_with_the_list() {
     c.image(art(BOARD, "icon"), 192, 192, solid(192, 192, blue));
     assert_eq!(pixel(&c, picture(quiz)), red);
     assert_eq!(pixel(&c, mark(quiz)), green);
-    assert_eq!(pixel(&c, picture(board)), blue);
+    // The board does not run here: its picture is dimmed with its card.
+    let [r, g, b] = pixel(&c, picture(board));
+    assert!(b < blue[2] && b > 4 * r.max(g), "{:?}", [r, g, b]);
     // The card's corners stay round over its picture.
     assert_ne!(pixel(&c, (quiz.x, quiz.y)), red);
     shot(&c, "art-1280");
