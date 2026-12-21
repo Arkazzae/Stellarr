@@ -1275,6 +1275,62 @@ fn friends_get_the_servers_link_one_by_one() {
 }
 
 #[test]
+fn a_short_dialogs_title_wraps_where_settings_cut_theirs() {
+    use stellarr_ui::text::width;
+    let mut s = befriended(&["manageServer"]);
+    s.resize(320, 680);
+    let i = s.shell.server;
+    s.shell.servers[i] = "Klub miłośników planszówek i długich wieczorów".into();
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    // `.am-head`: every word of the title and the sentence stays, on as many
+    // lines as they need, clear of the close button.
+    let f = s.sheet_frame();
+    let words = |size: u32| {
+        f.head
+            .iter()
+            .filter(|l| l.3 == size)
+            .map(|l| l.2.as_str())
+            .collect::<Vec<_>>()
+    };
+    let title = words(20);
+    assert!(title.len() > 1, "{title:?}");
+    assert_eq!(title.join(" "), s.invite_title());
+    let detail = words(13);
+    assert_eq!(detail.join(" "), s.invite_detail());
+    for (x, y, line, size, _) in &f.head {
+        assert!(!line.contains('…'));
+        assert!(*x + width(line, *size) as i32 <= f.bar.x + f.bar.width as i32 - 56);
+        assert!(*y + *size as i32 <= f.bar.y + f.bar.height as i32);
+    }
+    // The bar grows by the added lines and the body starts under it.
+    assert_eq!(
+        f.bar.height,
+        68 + (title.len() as u32 - 1) * 25 + (detail.len() as u32 - 1) * 19
+    );
+    assert_eq!(f.main.y, f.bar.y + f.bar.height as i32);
+    // Settings keep one line each, cut as the web's settings bar cuts it.
+    s.sheet_act(Act::CloseDialog);
+    assert!(s.open_server_settings(Pane::Room));
+    let f = s.sheet_frame();
+    assert!(f.head.is_empty());
+    assert_eq!(f.bar.height, 68);
+}
+
+#[test]
+fn find_servers_centres_its_head_as_on_the_web() {
+    let s = discovering(1280, 800);
+    let f = s.sheet_frame();
+    let middle = f.bar.x + f.bar.width as i32 / 2;
+    assert_eq!(f.head.len(), 2);
+    for (x, _, line, size, _) in &f.head {
+        let w = stellarr_ui::text::width(line, *size) as i32;
+        assert!((x + w / 2 - middle).abs() <= 1, "{line} is off centre");
+    }
+    assert_eq!(f.head[0].3, 25);
+    assert_eq!(f.bar.height, 90);
+}
+
+#[test]
 fn invite_faces_carry_the_web_status_dot() {
     let mut s = scene(1280, 800, &["manageServer"], "me");
     s.social.list.friends = from_json(

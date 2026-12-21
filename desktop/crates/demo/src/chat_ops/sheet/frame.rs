@@ -66,6 +66,8 @@ pub(super) enum Paint {
     Radio(Rect, bool),
     Sticker(Rect, &'static str),
 }
+/// One line of a dialog's head: where it starts, its words, size and ink.
+pub(super) type HeadLine = (i32, i32, String, u32, Color);
 pub(super) struct Frame {
     pub dialog: Rect,
     pub full: bool,
@@ -88,6 +90,8 @@ pub(super) struct Frame {
     pub wave: Option<Rect>,
     /// The create dialog's preview column.
     pub aside: Option<Rect>,
+    /// A short dialog's title and sentence, wrapped.
+    pub head: Vec<HeadLine>,
 }
 impl Frame {
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
@@ -223,6 +227,17 @@ impl ChatScene {
             Rect::new(bar.x, top, bar.width, (bottom - top).max(0) as u32)
         };
         let (mut bar, mut main) = (bar, main);
+        // A title or sentence too long for one line wraps, and the bar grows
+        // by the lines it adds.
+        let head = if create && !making {
+            let (lines, grow) = self.dialog_head(bar, full, pad);
+            bar.height += grow;
+            main.y += grow as i32;
+            main.height = main.height.saturating_sub(grow);
+            lines
+        } else {
+            vec![]
+        };
         let aside = (making && !full).then(|| {
             let r = Rect::new(
                 dialog.x + dialog.width as i32 - 380,
@@ -253,6 +268,7 @@ impl ChatScene {
             sorts: vec![],
             wave: None,
             aside,
+            head,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -364,6 +380,73 @@ impl ChatScene {
         }
         placed.reverse();
         f.targets.extend(placed);
+    }
+    /// `.am-head`: a short dialog's title at 1.25 and its sentence at 1.45,
+    /// 6 px apart, wrapping instead of being cut. Find servers centres both,
+    /// as the web does for a dialog that is a list to pick from. Returns the
+    /// lines and the height they add to the bar.
+    fn dialog_head(&self, bar: Rect, full: bool, pad: i32) -> (Vec<HeadLine>, u32) {
+        let centered = self.sheet.scope == Scope::Discover;
+        // The centred 24 px title takes the nearest drawn size, 25.
+        let (title_size, detail_size) = match (full, centered) {
+            (false, true) => (25, 14),
+            (false, false) => (20, 14),
+            (true, _) => (20, 13),
+        };
+        let (title_lh, detail_lh) = (title_size * 5 / 4, (detail_size * 29 + 10) / 20);
+        // 64 px clear of the close button, and as much on the left when
+        // centred; 56 on a narrow window.
+        let side = if centered && full { 56 } else { 64 };
+        let left = if centered {
+            bar.x + side
+        } else if full {
+            bar.x + 16
+        } else {
+            bar.x + pad
+        };
+        let room = (bar.x + bar.width as i32 - side - left).max(1) as u32;
+        let (title, detail) = self.bar_text();
+        let titles: Vec<&str> = wrap(&title, title_size, room).collect();
+        // A centred sentence keeps to `max-width: 42ch`.
+        let detail_room = if centered {
+            room.min(42 * width("0", detail_size))
+        } else {
+            room
+        };
+        let details: Vec<&str> = if detail.is_empty() {
+            vec![]
+        } else {
+            wrap(detail, detail_size, detail_room).collect()
+        };
+        let at = |line: &str, size: u32| {
+            if centered {
+                bar.x + (bar.width as i32 - width(line, size) as i32) / 2
+            } else {
+                left
+            }
+        };
+        let mut lines = vec![];
+        let mut y = bar.y + if full { 14 } else { 26 };
+        for line in &titles {
+            lines.push((at(line, title_size), y, (*line).to_owned(), title_size, INK));
+            y += title_lh as i32;
+        }
+        y += (title_size + 6) as i32 - title_lh as i32;
+        for line in &details {
+            lines.push((
+                at(line, detail_size),
+                y,
+                (*line).to_owned(),
+                detail_size,
+                BODY,
+            ));
+            y += detail_lh as i32;
+        }
+        let more = |n: usize| n.max(1) as u32 - 1;
+        (
+            lines,
+            more(titles.len()) * title_lh + more(details.len()) * detail_lh,
+        )
     }
     /// The save bar's two buttons; a create dialog cancels and creates.
     fn bar_labels(&self) -> (&'static str, &'static str) {
@@ -1115,26 +1198,35 @@ impl ChatScene {
             (20, 13, b.x + f.pad, b.y + 26)
         };
         let room = (b.width as i32 - (tx - b.x) - 70).max(0) as u32;
-        s.with_clip(Rect::new(tx, b.y, room, b.height), |s| {
-            if sheet.scope == Scope::NewServer {
-                // The step line: the mark's bars, the step and its name.
-                let (lit, label, name) = self.making_steps();
-                for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
-                    let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
-                    s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
+        if !f.head.is_empty() {
+            s.with_clip(b, |s| {
+                for (x, y, line, size, ink) in &f.head {
+                    draw(s, *x, *y, line, *size, *ink);
                 }
-                draw(s, tx + 31, ty + 2, &label, 13, BODY);
-                let after = tx + 31 + width(&label, 13) as i32;
-                draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
-                return;
-            }
-            // A narrow window cuts them with an ellipsis, not mid-letter.
-            let (title, detail) = self.bar_text();
-            let title = crate::shell::ellipsize(&title, title_size, room);
-            let detail = crate::shell::ellipsize(detail, detail_size, room);
-            draw(s, tx, ty, &title, title_size, INK);
-            draw(s, tx, ty + title_size as i32 + 6, &detail, detail_size, DIM);
-        });
+            });
+        } else {
+            s.with_clip(Rect::new(tx, b.y, room, b.height), |s| {
+                if sheet.scope == Scope::NewServer {
+                    // The step line: the mark's bars, the step and its name.
+                    let (lit, label, name) = self.making_steps();
+                    for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
+                        let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
+                        s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
+                    }
+                    draw(s, tx + 31, ty + 2, &label, 13, BODY);
+                    let after = tx + 31 + width(&label, 13) as i32;
+                    draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
+                    return;
+                }
+                // Settings cut them with an ellipsis on a narrow window, as the
+                // web's settings bar does, not mid-letter.
+                let (title, detail) = self.bar_text();
+                let title = crate::shell::ellipsize(&title, title_size, room);
+                let detail = crate::shell::ellipsize(detail, detail_size, room);
+                draw(s, tx, ty, &title, title_size, INK);
+                draw(s, tx, ty + title_size as i32 + 6, &detail, detail_size, DIM);
+            });
+        }
         if let Some(r) = target(&Hit::Close) {
             if hover_at(r) {
                 s.rounded(r, 8, OVER);
