@@ -1,11 +1,9 @@
 //! The shared tools dialog owns the entire wizard. Only the mask ever reaches Draft.
 mod sheet;
-use super::{
-    Action, ChatScene, Choice, Event, Key, Op, Pick, Request, ResultView, Tools, new_message_id,
-};
+use super::{Action, ChatScene, Choice, Event, Key, Op, Pick, ResultView, Tools, new_message_id};
 use std::collections::{HashMap, HashSet};
 use stellarr_client::chat_ops::servers::{
-    self,
+    self, Request,
     import::{
         Entry, History as Mode, Kind, Options as Plan, Preview, Reply, Sources as Catalog, State,
         Status, Task, Token, View, cutoff,

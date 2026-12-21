@@ -1167,7 +1167,17 @@ impl ChatScene {
                 op
             }
             Pick::Servers(step) => {
-                servers::choose(&mut self.tools, step);
+                match step {
+                    servers::Step::Menu => servers::list(&mut self.tools),
+                    servers::Step::Find => {
+                        self.tools = Tools::default();
+                        self.open_server_discovery();
+                    }
+                    servers::Step::New => {
+                        self.tools = Tools::default();
+                        self.open_server_create();
+                    }
+                }
                 return;
             }
             Pick::AccountSecurity => {

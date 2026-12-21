@@ -1,6 +1,6 @@
 # Import serwera z Discorda
 
-W menu **Serwery · znajdź lub utwórz** wybierz **Importuj z Discorda**. Wejście do kreatora sprawdza ostatnie zadanie zalogowanego użytkownika. Import tworzy nowy serwer. Uprawnienie do zarządzania aktualnym serwerem nie jest wymagane.
+W menu **Serwery · znajdź lub utwórz** albo w pierwszym kroku okna **Utwórz serwer** wybierz **Importuj z Discorda**. Wejście do kreatora sprawdza ostatnie zadanie zalogowanego użytkownika. Import tworzy nowy serwer. Uprawnienie do zarządzania aktualnym serwerem nie jest wymagane.
 
 ## Przed rozpoczęciem
 

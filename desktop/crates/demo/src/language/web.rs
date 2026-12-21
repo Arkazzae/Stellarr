@@ -1276,7 +1276,6 @@ macro_rules! web {
     ("srv.webhooks.title") => { tr!("Webhooki", "Webhooks", "Webhooks") };
     ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
     ("stage.hidePeople") => { tr!("Schowaj osoby", "Hide people", "Personen ausblenden") };
-    ("stage.previewCode") => { tr!("Kod zaproszenia", "Invite code", "Einladungscode") };
     ("stage.showPeople") => { tr!("Pokaż osoby", "Show people", "Personen anzeigen") };
     ("theme.wallpaper.change") => { tr!("Zmień obraz", "Change picture", "Bild ändern") };
     ("theme.wallpaper.choose") => { tr!("Wybierz obraz", "Choose a picture", "Bild auswählen") };
