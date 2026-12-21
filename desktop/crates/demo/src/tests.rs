@@ -38,8 +38,14 @@ fn edit_polish_text_and_commit_once() {
 #[test]
 fn tab_switch_send_and_restore() {
     let mut scene = ChatScene::new(1280, 800, 100);
-    scene.event(Event::Tab { reverse: true }, 0);
-    scene.event(Event::Tab { reverse: true }, 0);
+    // Shift+Tab from the end passes send and the composer actions, then
+    // reaches the field, as on web.
+    for _ in 0..8 {
+        scene.event(Event::Tab { reverse: true }, 0);
+        if scene.focus.focused == Some(Control::Input) {
+            break;
+        }
+    }
     assert!(scene.ime_position().is_some());
     scene.event(Event::Text("szkic".into()), 0);
     scene.event(Event::Key(Key::PageUp), 0);

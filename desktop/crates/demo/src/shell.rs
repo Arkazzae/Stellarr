@@ -749,12 +749,16 @@ impl ChatScene {
                 );
             }
         }
-        list.sort_by_key(|(c, _)| {
-            !matches!(
-                c,
-                Format | Style(_) | Record | Gif | Emoji | Spoiler | CodeMode | Language
-            )
-        });
+        // The composer keeps its place in the page; only its own controls
+        // follow the web order among themselves.
+        let at: Vec<usize> = (0..list.len())
+            .filter(|&i| self.tab_rank(list[i].0) != usize::MAX)
+            .collect();
+        let mut block: Vec<_> = at.iter().map(|&i| list[i]).collect();
+        block.sort_by_key(|&(c, _)| self.tab_rank(c));
+        for (&i, item) in at.iter().zip(block) {
+            list[i] = item;
+        }
         if reverse {
             list.reverse()
         }

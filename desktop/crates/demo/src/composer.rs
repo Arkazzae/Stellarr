@@ -397,6 +397,53 @@ impl ChatScene {
             self.shell.format = false
         }
     }
+    /// Up in an empty channel draft edits your latest message. Web lacks
+    /// this; it is the desktop chat habit.
+    pub(super) fn edit_last_on_up(&mut self) -> bool {
+        let room = self.room();
+        if !room.draft.body.is_empty()
+            || room.mode.is_some()
+            || room.language().is_some()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|l| l.pending[self.active].is_some())
+        {
+            return false;
+        }
+        let live = self.live.is_some();
+        let Some(i) = room
+            .messages
+            .iter()
+            .rposition(|m| m.own() && (!live || m.remote.is_some()))
+        else {
+            return false;
+        };
+        self.activate(Control::Edit(i));
+        true
+    }
+    /// Tab order of the composer, as in the web DOM: plus, field, code
+    /// language, actions, send, then the formatting bar.
+    pub(super) fn tab_rank(&self, c: Control) -> usize {
+        use Control::*;
+        match c {
+            Attach => 0,
+            Input => 1,
+            Language => 2,
+            Send => 3 + self.geometry.slots.len(),
+            Style(Key::Bold) => 20,
+            Style(Key::Italic) => 21,
+            Style(Key::Strike) => 22,
+            Spoiler => 23,
+            Style(_) => 24,
+            _ => self
+                .geometry
+                .slots
+                .iter()
+                .position(|p| p.0 == c)
+                .map_or(usize::MAX, |i| 3 + i),
+        }
+    }
     fn composer_focused(&self) -> bool {
         use Control::*;
         matches!(

@@ -140,6 +140,7 @@ macro_rules! web {
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
+    ("composer.cancelReply") => { tr!("Anuluj odpowiedź", "Cancel reply", "Antwort abbrechen") };
     ("composer.codePlaceholder") => { tr!("Wklej albo wpisz kod", "Paste or type code", "Code eingeben oder einfügen") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
     ("composer.command.code.label") => { tr!("Kod", "Code", "Code") };
@@ -151,6 +152,7 @@ macro_rules! web {
     ("composer.command.poll.name") => { tr!("ankieta", "poll", "umfrage") };
     ("composer.command.schedule.name") => { tr!("zaplanuj", "schedule", "planen") };
     ("composer.commands.group.message") => { tr!("Wiadomość", "Message", "Nachricht") };
+    ("composer.commands.open") => { tr!("Komendy i dodawanie", "Commands and attachments", "Befehle und Anhänge") };
     ("composer.event.announce") => { tr!("Ogłoś na kanale", "Announce in a channel", "In einem Kanal ankündigen") };
     ("composer.event.announceNone") => { tr!("Nie ogłaszaj", "Do not announce", "Nicht ankündigen") };
     ("composer.event.create") => { tr!("Utwórz wydarzenie", "Create event", "Veranstaltung erstellen") };
@@ -185,10 +187,16 @@ macro_rules! web {
     ("composer.event.when") => { tr!("Kiedy", "When", "Wann") };
     ("composer.event.where") => { tr!("Gdzie", "Where", "Wo") };
     ("composer.format") => { tr!("Formatowanie", "Formatting", "Formatierung") };
+    ("composer.formatBold") => { tr!("Pogrubienie", "Bold", "Fett") };
+    ("composer.formatCode") => { tr!("Kod w tekście", "Inline code", "Inline-Code") };
+    ("composer.formatItalic") => { tr!("Kursywa", "Italic", "Kursiv") };
+    ("composer.formatSpoiler") => { tr!("Spoiler", "Spoiler", "Spoiler") };
+    ("composer.formatStrike") => { tr!("Przekreślenie", "Strikethrough", "Durchgestrichen") };
     ("composer.poll.duration.1d") => { tr!("1 dzień", "1 day", "1 Tag") };
     ("composer.poll.duration.3d") => { tr!("3 dni", "3 days", "3 Tage") };
     ("composer.poll.question") => { tr!("Pytanie", "Question", "Frage") };
     ("composer.poll.title") => { tr!("Nowa ankieta", "New poll", "Neue Umfrage") };
+    ("composer.recordVoice") => { tr!("Nagraj wiadomość głosową", "Record a voice message", "Sprachnachricht aufnehmen") };
     ("composer.replyingTo") => { tr!("Odpowiadasz", "Replying to", "Antwort an") };
     ("composer.schedule.confirm") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.limit") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
@@ -197,6 +205,7 @@ macro_rules! web {
     ("composer.schedule.passed") => { tr!("Ten termin już minął. Wybierz nowy.", "That time has passed. Choose another.", "Dieser Zeitpunkt ist vorbei. Wählen Sie einen neuen.") };
     ("composer.schedule.refused.content") => { tr!("Wiadomość jest pusta albo za długa.", "The message is empty or too long.", "Die Nachricht ist leer oder zu lang.") };
     ("composer.schedule.tooFar") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
+    ("composer.send") => { tr!("Wyślij", "Send", "Senden") };
     ("confirm.banDescription") => { tr!("Nie wróci na serwer, dopóki ban nie zostanie zdjęty.", "They cannot return to the server until the ban is removed.", "Diese Person kann dem Server erst wieder beitreten, wenn die Sperre aufgehoben ist.") };
     ("confirm.banHint") => { tr!("Widać go na liście banów w ustawieniach serwera.", "It shows on the bans list in the server settings.", "Es wird in der Sperrliste in den Servereinstellungen angezeigt.") };
     ("confirm.banTitle") => { tr!("Zbanować tę osobę?", "Ban this person?", "Diese Person sperren?") };
@@ -246,6 +255,7 @@ macro_rules! web {
     ("e2ee.settings.unlock") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("e2ee.switch.off") => { tr!("Włączy się, gdy potwierdzicie je oboje. Wcześniejsze wiadomości zostaną niezaszyfrowane.", "It starts once you have both confirmed it. Earlier messages stay unencrypted.", "Die Verschlüsselung beginnt, sobald Sie beide zugestimmt haben. Frühere Nachrichten bleiben unverschlüsselt.") };
     ("e2ee.switch.title") => { tr!("Szyfrowanie end-to-end", "End-to-end encryption", "Ende-zu-Ende-Verschlüsselung") };
+    ("emoji.open") => { tr!("Emoji", "Emoji", "Emoji") };
     ("emoji.search") => { tr!("Szukaj emoji", "Search emoji", "Suche Emoji") };
     ("emoji.server") => { tr!("Emoji serwera", "Server emoji", "Server-Emoji") };
     ("event.cancel") => { tr!("Odwołaj wydarzenie", "Cancel the event", "Veranstaltung absagen") };

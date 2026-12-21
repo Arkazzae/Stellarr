@@ -1066,6 +1066,7 @@ impl ChatScene {
         let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
+        let text = composing.then(|| self.dm_row(area.x, area.width).text);
         let event = match self.composer_event(event, &controls) {
             Some(e) => e,
             None => return,
@@ -1162,7 +1163,14 @@ impl ChatScene {
                 return;
             }
             Event::Key(key) if p.editable() && !p.pending => {
-                p.field.edit(key);
+                // The message row moves by visual line like the channel field.
+                if let Some(r) = text {
+                    if let Some(data) = p.field.key_at(r, true, false, key, false) {
+                        self.action = Some(Action::Copy(data))
+                    }
+                } else {
+                    p.field.edit(key);
+                }
                 if matches!(key, Key::Delete | Key::Backspace) {
                     p.retry = None;
                 }

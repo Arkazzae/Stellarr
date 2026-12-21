@@ -582,3 +582,61 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         assert!(matches!(c.take_action(), Some(Action::Social(_))), "{w}");
     }
 }
+
+#[test]
+fn tab_walks_plus_field_actions_and_send_in_web_order() {
+    use Control::*;
+    let mut c = channel(1280, 800);
+    c.event(Event::Text("Dobranoc".into()), 0);
+    let mut order = vec![Attach];
+    for _ in 0..6 {
+        order.push(c.next(order.last().copied(), false).unwrap());
+    }
+    assert_eq!(order, [Attach, Input, Format, CodeMode, Gif, Emoji, Record]);
+    assert_eq!(c.next(Some(Record), false), Some(Send));
+    assert_eq!(c.next(Some(Input), true), Some(Attach));
+    c.activate(Format);
+    assert_eq!(c.next(Some(Send), false), Some(Style(Key::Bold)));
+}
+
+#[test]
+fn up_in_an_empty_draft_edits_the_latest_own_message() {
+    let mut c = channel(1280, 800);
+    c.event(Event::Text("szkic".into()), 0);
+    c.event(Event::Key(Key::Up), 0);
+    assert!(c.room().mode.is_none(), "a draft keeps Up for the caret");
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Key(Key::Backspace), 0);
+    c.event(Event::Key(Key::Up), 0);
+    assert!(matches!(&c.room().mode, Some(Mode::Edit(id, _)) if id == "2"));
+    assert_eq!(c.room().draft.body, "Do zobaczenia przy bramie!");
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.room().mode.is_none());
+    assert_eq!(c.room().draft.body, "", "Escape restores the empty draft");
+}
+
+#[test]
+fn escape_closes_the_formatting_bar_before_the_reply() {
+    let mut c = channel(1280, 800);
+    c.activate(Control::Reply(1));
+    c.activate(Control::Format);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.shell.format);
+    assert!(matches!(c.room().mode, Some(Mode::Reply(..))));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.room().mode.is_none());
+}
+
+#[test]
+fn direct_row_moves_the_caret_by_line() {
+    let mut c = direct(1280, 700);
+    c.event(Event::Text("Hej\ndruga".into()), 0);
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Key(Key::Home), 0);
+    c.event(Event::Text(">".into()), 0);
+    assert_eq!(c.dm_probe().3, ">Hej\ndruga");
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::End), 0);
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(c.dm_probe().3, ">Hej\ndruga!");
+}

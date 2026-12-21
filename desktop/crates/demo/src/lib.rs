@@ -560,6 +560,7 @@ impl ChatScene {
             }
             Event::Key(Key::PageUp) => self.scroll_by(-i64::from(self.geometry.viewport.height)),
             Event::Key(Key::PageDown) => self.scroll_by(i64::from(self.geometry.viewport.height)),
+            Event::Key(Key::Up) if focused == Some(Input) && self.edit_last_on_up() => {}
             Event::Key(key) if editing => self.edit_key(key, false),
             Event::Key(Key::Up) => self.scroll_by(-48),
             Event::Key(Key::Down) => self.scroll_by(48),

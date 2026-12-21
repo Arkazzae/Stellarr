@@ -407,16 +407,24 @@ impl ChatScene {
                 Send if matches!(self.room().mode, Some(Mode::Edit(..))) => {
                     tr!("Zapisz", "Save", "Speichern")
                 }
-                Send => tr!("Wyślij", "Send", "Senden"),
-                Attach => tr!("Załącz plik", "Attach file", "Datei anhängen"),
-                Record => tr!("Nagraj", "Record", "Aufnehmen"),
-                Emoji => "Emoji",
+                Send => web!("composer.send"),
+                Attach => web!("composer.commands.open"),
+                Record => web!("composer.recordVoice"),
+                Emoji => web!("emoji.open"),
                 Gif => "GIF",
-                Format => tr!("Formatowanie", "Formatting", "Formatierung"),
-                CodeMode => tr!("Kod", "Code", "Code"),
+                Format => web!("composer.format"),
+                CodeMode => web!("composer.command.code.label"),
                 Language => tr!("Język", "Language", "Sprache"),
-                Spoiler => "Spoiler",
+                Spoiler => web!("composer.formatSpoiler"),
+                Style(Key::Bold) => web!("composer.formatBold"),
+                Style(Key::Italic) => web!("composer.formatItalic"),
+                Style(Key::Strike) => web!("composer.formatStrike"),
+                Style(_) => web!("composer.formatCode"),
+                Cancel if matches!(self.room().mode, Some(Mode::Reply(..))) => {
+                    web!("composer.cancelReply")
+                }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
+                Confirm => web!("common.remove"),
                 _ => continue,
             };
             let Some(r) = r.intersection(clip).and_then(|r| r.intersection(window)) else {
