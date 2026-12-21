@@ -54,7 +54,17 @@ Managers can add a file by dropping it into the upload dialog, specifying the na
 
 Outside a call, open the microphone button with an empty channel draft. The button stays visible but inactive while the draft has text. Choose **Włącz mikrofon i nagraj** to begin. Stop within ten minutes, review the clip locally and choose **Wyślij do #…** to upload it. Escape or focus loss cancels an active recording. The recorder encodes mono Ogg Opus in memory.
 
-Select a voice message to download and play it through the chosen output. Playback supports Ogg Opus and single-track WebM Opus with unlaced blocks, including Chromium MediaRecorder output. It does not need FFmpeg. The limits are 16 MiB and ten minutes. Recording in direct messages, simultaneous playback during calls, seeking and other codecs are unavailable.
+A voice message plays in its message like any other sound file; see below. Recording in direct messages is unavailable.
+
+## Sound and video in messages
+
+A sound or video file in a channel message or a thread plays in place, as on the web. A video card is up to 420 px wide and 400 px tall, in the proportions the server measured at upload, or 16:9 without them. It shows the uploaded poster until it plays. A sound card has the play button, 56 bars of waveform and the time, with the file's name and size, mute, volume and **Pobierz** under them. A voice message says **Wiadomość głosowa** there instead and has no buttons in that line. Other files keep their file card.
+
+Nothing downloads until you press play. The first press fetches the whole file from this instance, up to 25 MiB of sound or 100 MiB of video, the server's default limits. A larger file stays a file card. Until then the waveform is flat and the time comes from the upload. The web measures the waveform of files up to 12 MiB as soon as the message appears. Sound plays through the chosen speaker. During a call it goes into the call's output after your playback level, so it also plays while deafened. Several files play at once, as on the web, and there is no playback speed. Leaving the channel, or the message leaving the loaded history, stops its player.
+
+Click or drag the waveform or a video's bar to seek. **Pełny ekran** shows the video alone over the whole window. Escape, or **Opuść pełny ekran**, returns to the message with the keyboard on that button. Tab reaches every control. On a waveform Left and Right move five seconds, and Home and End go to the start and end. A video's bar moves 1 % per arrow and 10 % per Page Up or Page Down. Volume moves 1 per arrow and 10 per page key. Readers hear the web's names, such as **Odtwórz wiadomość głosową** and **Pozycja odtwarzania: …**, with the time as **0:05 z 0:12**.
+
+The client decodes sound without FFmpeg: mono or stereo WAV PCM, MP3, Vorbis or Opus in Ogg, Opus in single-track WebM with unlaced blocks, and AAC in ADTS or M4A. Stereo is mixed to mono, and more channels are refused. The server also accepts WebM with Vorbis, M4A with ALAC and other codecs, which this client cannot play. Such a file shows **Błąd odtwarzania** in place of the time. Save it with **Pobierz** on the card or in the message menu. Videos need [FFmpeg](../packaging/README.md#optional-video-support), which reads the file from a private temporary copy that goes when the player does. Pictures are scaled to at most 960 px a side at 30 frames a second. A video that does not play, also for want of FFmpeg, says **Nie można odtworzyć …** over its poster, with **Pobierz** under it. Direct messages and the channel panel's **Multimedia** tab still download these files. In a thread the controls take clicks only, without dragging or the keyboard.
 
 ## Camera and screen controls
 
