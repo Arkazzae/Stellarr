@@ -77,10 +77,12 @@ impl Surface {
     /// Draws `frame` in `rect`. Cover crops it about its middle; Contain keeps it whole, centred.
     /// Corners round by `radius` on `rect`'s edges as `rounded` rounds them, so a contained
     /// picture is cut only where it reaches them. False, with nothing drawn, for a malformed frame.
+    /// `rect` and `radius` are logical; the picture is scaled straight to device pixels.
     pub fn video(&mut self, rect: Rect, frame: &Yuv, fit: Fit, radius: u32) -> bool {
         let Some(planes) = frame.planes() else {
             return false;
         };
+        let (rect, radius) = (self.device(rect), self.device_length(radius));
         if rect.width == 0 || rect.height == 0 {
             return true;
         }
@@ -92,11 +94,15 @@ impl Surface {
             return true;
         };
         let radius = radius.min(rect.width.min(rect.height) / 2);
+        // The clip, in device pixels, narrowed to the picture while it draws.
+        let previous = self.clip;
         if self.recording.is_some() {
             // A transparent placeholder holds the video's place in
             // painter's order; its clip is the drawn area.
             let command = self.commands().len();
-            self.with_clip(dest, |s| s.record(rect, Color::default(), 0, None, None));
+            self.clip = previous.intersection(dest).unwrap_or_default();
+            self.record(rect, Color::default(), 0, None, None);
+            self.clip = previous;
             debug_assert_eq!(self.commands().get(command).map(|c| c.clip), Some(area));
             let rec = self.recording.as_mut().unwrap();
             rec.videos.push(Video {
@@ -122,29 +128,29 @@ impl Surface {
         );
         let (width, height) = (rect.width as usize, rect.height as usize);
         let radius = radius as usize;
-        self.with_clip(dest, |s| {
-            s.rows(rect, |x, y, pixels| {
-                let edge = Edge::new(y.min(height - 1 - y), radius, 0);
-                let line = y - first_y;
-                for (i, pixel) in pixels.iter_mut().enumerate() {
-                    let coverage = edge.coverage((x + i).min(width - 1 - (x + i)));
-                    if coverage == 0 {
-                        continue;
-                    }
-                    let column = x + i - first_x;
-                    let [luma, u, v] = std::array::from_fn(|p| {
-                        sample(
-                            planes[p],
-                            sizes[p].0 as usize,
-                            columns[p].at(column),
-                            lines[p].at(line),
-                        )
-                    });
-                    let [r, g, b] = rgb(luma, u, v);
-                    blend(pixel, Color::rgba(r, g, b, 255), coverage);
+        self.clip = previous.intersection(dest).unwrap_or_default();
+        self.rows(rect, |x, y, pixels| {
+            let edge = Edge::new(y.min(height - 1 - y), radius, 0);
+            let line = y - first_y;
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let coverage = edge.coverage((x + i).min(width - 1 - (x + i)));
+                if coverage == 0 {
+                    continue;
                 }
-            })
+                let column = x + i - first_x;
+                let [luma, u, v] = std::array::from_fn(|p| {
+                    sample(
+                        planes[p],
+                        sizes[p].0 as usize,
+                        columns[p].at(column),
+                        lines[p].at(line),
+                    )
+                });
+                let [r, g, b] = rgb(luma, u, v);
+                blend(pixel, Color::rgba(r, g, b, 255), coverage);
+            }
         });
+        self.clip = previous;
         true
     }
 
@@ -443,6 +449,34 @@ mod tests {
         assert!(rec.sprites().is_empty());
         rec.reset();
         assert!(rec.videos().is_empty() && rec.commands().is_empty());
+    }
+
+    /// At a HiDPI scale the picture lands on device pixels, as every other
+    /// op does: the CPU fills each device pixel of the rectangle, and the
+    /// recorder holds the device's rectangle and radius.
+    #[test]
+    fn a_scaled_surface_draws_the_picture_at_device_pixels() {
+        let flat = frame(16, 9, |_, _| 180, (128, 128));
+        let mut s = Surface::scaled(50, 30, 2.);
+        assert!(s.video(Rect::new(3, 5, 40, 20), &flat, Fit::Cover, 0));
+        let width = s.device_width();
+        let at = |x: u32, y: u32| s.pixels().as_chunks::<4>().0[(y * width + x) as usize];
+        assert_eq!(at(6, 10), grey(180));
+        assert_eq!(at(85, 49), grey(180));
+        assert_eq!(at(86, 49), [0; 4]);
+        assert_eq!(at(6, 50), [0; 4]);
+        assert_eq!(at(5, 10), [0; 4]);
+
+        let mut rec = Surface::scaled_recorder(100, 100, 1.5, 4096);
+        let rect = Rect::new(10, 11, 60, 33);
+        assert!(rec.video(rect, &flat, Fit::Contain, 4));
+        let device = rec.device(rect);
+        assert_eq!(device, Rect::new(15, 17, 90, 49));
+        let [video] = rec.videos() else {
+            panic!("{:?}", rec.videos());
+        };
+        assert_eq!((video.rect, video.radius), (device, 6));
+        assert_eq!(rec.commands()[video.command].rect, device);
     }
 
     #[test]
