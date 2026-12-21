@@ -397,6 +397,20 @@ impl Controller {
     pub fn level(&self, user: &str) -> u8 {
         self.gain.get(user).copied().unwrap_or(100)
     }
+    /// Receiver level for a remote person in the current call, 0 to 200 percent.
+    pub fn set_level(&mut self, user: &str, level: u8) -> bool {
+        if !self.participants().iter().any(|m| m.user_id == user) {
+            return false;
+        }
+        let level = level.min(200) / 5 * 5;
+        if level == 100 {
+            self.gain.remove(user);
+        } else {
+            self.gain.insert(user.into(), level);
+        }
+        self.send();
+        true
+    }
     pub fn cycle_level(&mut self, member: usize) {
         let Some(id) = self
             .current

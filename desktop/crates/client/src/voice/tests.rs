@@ -351,3 +351,17 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
     ui.update(Update::Preview(1, ui.video_epoch, vec![45; 960 * 540 * 4]));
     assert!(ui.preview.is_none());
 }
+
+#[test]
+fn receiver_level_is_bounded_and_only_for_people_in_the_current_call() {
+    let mut ui = fixture();
+    assert!(!ui.set_level("Mira Lis", 150));
+    ui.current = Some(0);
+    assert!(!ui.set_level("Someone else", 150));
+    assert!(ui.set_level("Mira Lis", 153));
+    assert_eq!(ui.level("Mira Lis"), 150);
+    assert!(ui.set_level("Mira Lis", 255));
+    assert_eq!(ui.level("Mira Lis"), 200);
+    assert!(ui.set_level("Mira Lis", 100));
+    assert!(!ui.gain.contains_key("Mira Lis"));
+}
