@@ -710,7 +710,15 @@ pub(super) async fn run(
                     for (i,kind) in [Source::Camera,Source::Screen].into_iter().enumerate(){
                         let (slot,epoch)=if i==0{(&mut current.capture,current.video_epoch)}else{(&mut current.sharing,current.share_epoch)};
                         let Some(permit)=slot.as_ref() else {continue};
-                        if permit.revoked(){continue}
+                        if permit.revoked(){
+                            // Ended on the system's side, as by a cancelled
+                            // portal: it stops quietly, and the window learns.
+                            *slot=None;
+                            captures[i]=None;
+                            if std::mem::take(&mut published[i]){link.state(muted,published,peer.watching.as_ref()).await?;}
+                            out.emit(Event::Voice(Update::VideoEnded(target.generation,epoch,kind))).await;
+                            continue
+                        }
                         let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
                         let mut failed=false;
                         if captures[i].is_none(){

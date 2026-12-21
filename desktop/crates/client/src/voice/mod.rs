@@ -101,6 +101,8 @@ pub enum Update {
     /// Your own shared screen as the others see it, for its tile.
     SharePreview(u64, u64, Vec<u8>),
     VideoError(u64, u64, Source),
+    /// The system ended a capture, as a cancelled screen picker does.
+    VideoEnded(u64, u64, Source),
     Speakers(u64, Vec<String>),
     /// Round trip in milliseconds and the worse direction's loss fraction.
     Link(u64, Option<u32>, f32),
@@ -770,6 +772,17 @@ impl Controller {
                 self.stop(kind);
                 self.save_notice = video::ERROR;
                 self.problem = Some(problem::Problem::video(kind, video::ERROR));
+            }
+            Update::VideoEnded(g, epoch, kind)
+                if g == self.generation
+                    && epoch
+                        == if kind == Source::Camera {
+                            self.video_epoch
+                        } else {
+                            self.share_epoch
+                        } =>
+            {
+                self.stop(kind)
             }
             Update::Roster(r)
                 if self.rooms.iter().any(|c| c.id == r.channel_id)
