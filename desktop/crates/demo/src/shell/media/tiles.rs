@@ -117,6 +117,8 @@ pub(super) struct StageLayout {
     /// A direct call with nobody's picture in the middle: the other person's face.
     pub who: Option<Rect>,
     pub direct: bool,
+    /// The tiles as `Controller::tiles` lists them, read once per layout.
+    pub seats: Vec<Seat>,
 }
 
 /// How a person's tile is drawn: on the stage, small in its strip, small in
@@ -174,7 +176,7 @@ impl ChatScene {
         let act = self.shell.stage.activity.as_ref();
         let focused = self.focus_index(v, &tiles);
         if v.direct().is_some() && !self.screen_full() {
-            return self.dm_layout(v, area, &tiles, focused);
+            return self.dm_layout(v, area, tiles, focused);
         }
         let mut others: Vec<usize> = (0..tiles.len()).filter(|&i| Some(i) != focused).collect();
         if act.is_some() && focused.is_some() {
@@ -276,6 +278,7 @@ impl ChatScene {
             shown,
             who: None,
             direct: v.direct().is_some(),
+            seats: tiles,
         }
     }
 
@@ -283,7 +286,7 @@ impl ChatScene {
     /// The focused tile and a share that ended take no click of their own,
     /// and inside an activity only a screen does.
     pub(super) fn stage_controls(&self, v: &Controller, layout: &StageLayout) -> Vec<Button> {
-        let tiles = v.tiles();
+        let tiles = &layout.seats;
         let area = layout.area;
         let full = self.screen_full();
         let act = self.shell.stage.activity.as_ref();
@@ -323,6 +326,15 @@ impl ChatScene {
             } else {
                 0
             };
+            // Each word chip is measured once.
+            let measured: Vec<(&str, u32)> = row
+                .iter()
+                .map(|r| r.1)
+                .chain(left)
+                .chain(handle)
+                .map(|t| (t, chip(t)))
+                .collect();
+            let chip = |t: &str| measured.iter().find(|m| m.0 == t).map_or(0, |m| m.1);
             let handle_w = |t: &str| chip(t) + if faces > 0 { 2 + faces * 14 + 6 } else { 0 };
             // Words while they fit beside the handle, icons when they do not.
             let chrome = |compact: bool| {
@@ -386,7 +398,7 @@ impl ChatScene {
                     out.push((Unwatch, b, title));
                 }
             }
-            if self.takes_click(v, layout, &tiles, i)
+            if self.takes_click(v, layout, tiles, i)
                 && let Some(hit) = r.intersection(area)
             {
                 out.push((Tile(i), hit, ""));
@@ -451,7 +463,7 @@ impl ChatScene {
         layout: &StageLayout,
         controls: &[Button],
     ) {
-        let tiles = v.tiles();
+        let tiles = &layout.seats;
         let st = &self.shell.stage;
         let pointer = self.pointer;
         let inside = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
@@ -475,6 +487,10 @@ impl ChatScene {
                 self.paint_who(s, v, r, layout.area.width);
             }
             for &(i, r) in &layout.tiles {
+                // Tiles scrolled out of view cost nothing.
+                if r.intersection(layout.area).is_none() {
+                    continue;
+                }
                 let focus = Some(i) == layout.focused;
                 let small = (strip || layout.direct) && !focus && !full;
                 let look = match () {
@@ -1193,6 +1209,30 @@ mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_none() && v.watching().is_none() && !v.listening());
         }
+    }
+
+    /// A picture that stalls, or whose decoder restarts with an empty
+    /// picture, keeps its last frame on the tile, with no note over it.
+    #[test]
+    fn voice_stalled_picture_keeps_its_last_frame() {
+        let mut scene = crowd(1280, 800, 2, 2);
+        feed(&mut scene);
+        let person = index(&scene, "Osoba 0", false);
+        let frame = |scene: &ChatScene| {
+            let v = scene.voice.as_ref().unwrap();
+            v.frame(&v.tiles()[person]).map(<[u8]>::to_vec)
+        };
+        let before = frame(&scene);
+        assert!(before.is_some());
+        let track = sources(&scene)
+            .into_iter()
+            .find(|t| t.user == "Osoba 0" && t.source == Source::Camera)
+            .unwrap();
+        scene.voice_update(Update::Picture(1, track, vec![]));
+        scene.tick(60_000);
+        assert_eq!(frame(&scene), before);
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
     }
 
     #[test]

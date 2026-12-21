@@ -48,7 +48,7 @@ impl ChatScene {
         &self,
         v: &Controller,
         area: Rect,
-        tiles: &[Seat],
+        tiles: Vec<Seat>,
         middle: Option<usize>,
     ) -> StageLayout {
         let narrow = area.width < NARROW;
@@ -120,6 +120,7 @@ impl ChatScene {
             shown: (0, tiles.len()),
             who: middle.is_none().then_some(stage),
             direct: true,
+            seats: tiles,
         }
     }
 

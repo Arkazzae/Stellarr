@@ -40,7 +40,7 @@ impl ChatScene {
     fn stage_tab_order(&self, v: &Controller, layout: &StageLayout) -> Vec<Control> {
         let mut order = vec![];
         let mut done = false;
-        let tiles = v.tiles();
+        let tiles = &layout.seats;
         for (c, _, _) in self.media_buttons() {
             match c {
                 Tile(_) if done => {}
@@ -51,7 +51,7 @@ impl ChatScene {
                             .tiles
                             .iter()
                             .map(|t| t.0)
-                            .filter(|&i| self.takes_click(v, layout, &tiles, i))
+                            .filter(|&i| self.takes_click(v, layout, tiles, i))
                             .map(Tile),
                     );
                 }
@@ -603,6 +603,12 @@ mod tests {
         scene.event(Event::Key(Key::Menu), 0);
         let id = scene.shell.menu.as_ref().map(|m| m.id.clone());
         assert_eq!(id.as_deref(), Some("Norbert Rak"));
+        // Escape gives the keyboard back to the tile.
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.shell.menu.is_none() && scene.stage_panel());
+        assert_eq!(scene.shell.media_focus, Some(Tile(person)));
+        scene.event(Event::Key(Key::Menu), 0);
+        assert!(scene.shell.menu.is_some());
         // They leave the call: their menu goes with their tile.
         let v = scene.voice.as_ref().unwrap();
         let mut people = v.participants().to_vec();

@@ -1,3 +1,4 @@
+use super::tiles::StageLayout;
 use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
@@ -69,8 +70,10 @@ impl ChatScene {
         )
     }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
-        let layout = self.stage_layout(v, self.stage_area(v));
-        let mut buttons = self.stage_controls(v, &layout);
+        self.stage_buttons_in(v, &self.stage_layout(v, self.stage_area(v)))
+    }
+    fn stage_buttons_in(&self, v: &Controller, layout: &StageLayout) -> Vec<Button> {
+        let mut buttons = self.stage_controls(v, layout);
         if self.screen_full() {
             return buttons;
         }
@@ -170,7 +173,7 @@ impl ChatScene {
     }
     pub(super) fn paint_stage(&self, s: &mut Surface, v: &Controller) {
         let layout = self.stage_layout(v, self.stage_area(v));
-        let buttons = self.stage_buttons(v);
+        let buttons = self.stage_buttons_in(v, &layout);
         if self.screen_full() {
             s.clear(CANVAS);
             self.paint_tiles(s, v, &layout, &buttons);
