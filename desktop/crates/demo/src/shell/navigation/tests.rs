@@ -831,14 +831,13 @@ fn row_cog_and_header_invite_follow_permissions() {
         .unwrap()
         .1;
     assert_eq!(invite.x - edit.x, 36);
-    // Without the right to invite, the button opens the invite list.
+    // As on the web, managing the server shows the button; creating the
+    // link also takes the right to invite, so without it nothing opens.
     s.activate(Invite);
-    assert_eq!(
-        s.sheet_target().map(|t| (t.0, t.1)),
-        Some((Scope::Server, Pane::Invites))
-    );
-    let _ = s.take_action();
-    s.close_server_settings();
+    assert!(s.sheet_target().is_none() && !s.tools.is_open());
+    assert!(s.take_action().is_none());
+    s.composer_permissions(vec!["manageChannels".into(), "createInvite".into()]);
+    assert!(s.controls().iter().all(|(c, _)| *c != Invite));
     s.composer_permissions(vec![
         "manageChannels".into(),
         "manageServer".into(),

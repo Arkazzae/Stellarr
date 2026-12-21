@@ -31,11 +31,10 @@ impl ChatScene {
 }
 
 impl ChatScene {
-    /// Header and channel menu: a new invite link to copy. Someone who
-    /// manages the server without the right to invite gets its invite list
-    /// instead. The drawer gives way to either.
+    /// Header and channel menu: a new invite link to copy, for anyone who
+    /// may invite. The drawer gives way to the dialog.
     pub(crate) fn open_server_invites(&mut self) {
-        if self.open_invite() || self.open_server_settings(sheet::Pane::Invites) {
+        if self.open_invite() {
             self.shell.drawer = false;
         }
     }
