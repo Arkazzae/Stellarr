@@ -1,0 +1,150 @@
+//! The way back to the newest message of a conversation, as a channel has
+//! it (`.tr-jump`): a round arrow while the reader is up in the history,
+//! the named pill once something arrived below them, and a press takes
+//! them down to the end and back to the field.
+use super::*;
+use crate::reading::jump_size;
+
+impl ChatScene {
+    /// Something arrived below a reader up in the history.
+    pub(super) fn dm_missed(&self) -> bool {
+        let p = &self.social;
+        p.scroll > 0
+            && p.conversation
+                .as_ref()
+                .and_then(|(_, page)| page.messages.last())
+                .is_some_and(|m| p.left_at.as_deref() != Some(m.id.as_str()))
+    }
+    /// The way down, 10 px over the transcript's bottom and in its middle,
+    /// while the end is off screen.
+    pub(super) fn dm_latest_rect(&self) -> Option<Rect> {
+        let p = &self.social;
+        if p.scroll <= 0
+            || p.conversation.is_none()
+            || p.security.is_some()
+            || self.rail_only()
+            || self.overlay_open()
+        {
+            return None;
+        }
+        let area = self.social_area();
+        let visible = area.file_grid(p.files.len()).2;
+        let (w, h) = jump_size(self.dm_missed());
+        if visible < h as i32 + 10 || area.width < w {
+            return None;
+        }
+        Some(Rect::new(
+            area.x + (area.width as i32 - w as i32) / 2,
+            room::TOP + visible - 10 - h as i32,
+            w,
+            h,
+        ))
+    }
+    pub(super) fn paint_dm_latest(&self, s: &mut Surface) {
+        let Some(r) = self.dm_latest_rect() else {
+            return;
+        };
+        let p = &self.social;
+        let lit = p.hover.as_ref() == Some(&Button::Latest);
+        let focused = p.home.focus.as_ref() == Some(&Button::Latest);
+        self.paint_jump(s, r, self.dm_missed(), lit, focused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::social::tests::{chat, page, person, state};
+    use stellarr_client::social::Encryption;
+
+    /// A plain conversation long enough to scroll.
+    fn open() -> ChatScene {
+        let mut scene = chat();
+        scene.open_social();
+        scene.take_action();
+        let mut list = state();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        let mut page = page(true);
+        page.messages = (0..30)
+            .map(|i| Message {
+                id: format!("m{i}"),
+                content: format!("Wiadomość numer {i}"),
+                created_at: format!("2026-12-19T18:{i:02}:00Z"),
+                ..arrival("")
+            })
+            .collect();
+        scene.social_result(View::Conversation(list, "dm".into(), page));
+        scene
+    }
+    /// A message from the other person, as the live connection brings it.
+    fn arrival(id: &str) -> Message {
+        Message {
+            id: id.into(),
+            channel_id: "dm".into(),
+            author: person("maja"),
+            content: "Jesteś?".into(),
+            created_at: "2026-12-19T19:00:00Z".into(),
+            encrypted: None,
+            decrypted: false,
+            system: None,
+            attachments: vec![],
+        }
+    }
+    /// The wheel over the transcript, where it scrolls the history.
+    fn wheel(scene: &mut ChatScene, delta: i64) {
+        let area = scene.social_area();
+        scene.event(Event::Move(area.x + 100, room::TOP + 100), 0);
+        scene.event(Event::Scroll(delta), 0);
+    }
+    fn press(scene: &mut ChatScene, r: Rect) {
+        let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        for e in [Event::Move(x, y), Event::Down, Event::Up] {
+            scene.event(e, 0);
+        }
+    }
+
+    #[test]
+    fn the_way_down_shows_up_in_the_history_and_names_what_arrived() {
+        let mut scene = open();
+        assert_eq!(scene.dm_latest_rect(), None, "at the end");
+        wheel(&mut scene, -200);
+        assert!(scene.social.scroll > 0);
+        let arrow = scene.dm_latest_rect().unwrap();
+        assert_eq!((arrow.width, arrow.height), (34, 34));
+        assert!(!scene.dm_missed());
+        // Something arrives below: the reader stays where they were and
+        // the arrow becomes the named pill.
+        let scroll = scene.social.scroll;
+        scene.incoming(arrival("m30"));
+        assert!(scene.social.scroll > scroll);
+        assert!(scene.dm_missed());
+        let pill = scene.dm_latest_rect().unwrap();
+        assert_eq!(pill.height, 30);
+        assert!(pill.width > 34);
+        // The press goes down to the end and back to the field.
+        press(&mut scene, pill);
+        assert_eq!(scene.social.scroll, 0);
+        assert_eq!(scene.dm_latest_rect(), None);
+        assert!(scene.social.home.focus.is_none());
+        // Up again later: nothing new is missed.
+        wheel(&mut scene, -200);
+        assert!(!scene.dm_missed());
+        // Scrolling back to the end puts it away too.
+        wheel(&mut scene, 2000);
+        assert_eq!(scene.dm_latest_rect(), None);
+    }
+
+    #[test]
+    fn a_reader_at_the_end_follows_it_and_sees_no_pill() {
+        let mut scene = open();
+        scene.incoming(arrival("m30"));
+        assert_eq!(scene.social.scroll, 0);
+        assert_eq!(scene.dm_latest_rect(), None);
+        assert!(!scene.dm_missed());
+    }
+}

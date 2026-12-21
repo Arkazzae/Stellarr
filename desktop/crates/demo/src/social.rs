@@ -10,6 +10,7 @@ mod home;
 mod incoming;
 mod keys;
 mod later;
+mod latest;
 mod message_menu;
 mod notices;
 mod panel;
@@ -68,6 +69,9 @@ pub(super) struct Panel {
     retry: Option<String>,
     notice: &'static str,
     scroll: i32,
+    /// The newest message when the reader left the end; anything after it
+    /// arrived below them (`useArrivals`).
+    left_at: Option<String>,
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
@@ -165,6 +169,8 @@ enum Button {
     /// A control of the rail's footer, the server rail's own: your own
     /// activity's row, the call's dock and the panel it opens.
     Footer(Control),
+    /// The way back to the newest message (`.tr-jump`).
+    Latest,
 }
 struct BoxArea {
     x: i32,
@@ -478,6 +484,7 @@ impl ChatScene {
         }
     }
     pub fn incoming(&mut self, message: Message) -> Option<String> {
+        let width = self.social_area().width;
         let p = &mut self.social;
         if message.author.id == self.shell.me_id {
             return None;
@@ -493,7 +500,13 @@ impl ChatScene {
             })
             && (message.encrypted.is_none() || message.decrypted);
         let id = message.channel_id.clone();
+        let before = (p.scroll > 0).then(|| p.lines(width).len());
         p.append(message);
+        // A reader up in the history stays where they are; the web's list
+        // follows the end only for a reader at it.
+        if let Some(before) = before {
+            p.scroll += 22 * p.lines(width).len().saturating_sub(before) as i32;
+        }
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
@@ -1188,6 +1201,9 @@ impl ChatScene {
             ));
         }
         if let Some((id, page)) = &p.conversation {
+            if let Some(r) = self.dm_latest_rect() {
+                controls.push((Button::Latest, r, "caret"));
+            }
             {
                 let (columns, start, visible) = self.social_area().file_grid(p.files.len());
                 let cell = width / columns as u32;
@@ -1334,10 +1350,14 @@ impl ChatScene {
                 .unwrap_or(Button::Submit),
             Event::Scroll(delta) => {
                 let visible = area.file_grid(p.files.len()).2;
-                if p.conversation.is_some() {
+                if let Some((_, page)) = &p.conversation {
                     let lines = p.lines(area.width).len() as i32;
+                    let was = p.scroll;
                     p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
-                        .clamp(0, (22 * lines - visible).max(0))
+                        .clamp(0, (22 * lines - visible).max(0));
+                    if was == 0 && p.scroll > 0 {
+                        p.left_at = page.messages.last().map(|m| m.id.clone());
+                    }
                 } else {
                     p.hover = None;
                     self.friends_scroll(delta);
@@ -1652,6 +1672,13 @@ impl ChatScene {
                 p.friends.refused = p.current().map(|c| c.peer.id.clone());
                 return;
             }
+            // Down to the end and back to the field, as the web's catch-up.
+            Button::Latest => {
+                p.scroll = 0;
+                p.hover = None;
+                p.home.focus = None;
+                return;
+            }
             Button::CloseNotice => {
                 p.friends.refused = None;
                 return;
@@ -1888,6 +1915,7 @@ impl ChatScene {
                 }
             }
         });
+        self.paint_dm_latest(s);
         self.draw_refusal(s);
         self.draw_composer_off(s);
         let filename = match p.hover.as_ref().or(p.home.focus.as_ref()) {

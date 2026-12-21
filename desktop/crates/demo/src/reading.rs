@@ -66,6 +66,16 @@ impl Reading {
     }
 }
 
+/// The way back down's size: the named pill once something arrived below,
+/// the round arrow before.
+pub(crate) fn jump_size(missed: bool) -> (u32, u32) {
+    if missed {
+        (width(web!("message.unread"), 13) + 42, 30)
+    } else {
+        (34, 34)
+    }
+}
+
 pub(super) fn outside() -> &'static str {
     tr!(
         "Wiadomość poza dostępną historią.",
@@ -231,11 +241,7 @@ impl ChatScene {
             return None;
         }
         let v = self.geometry.viewport;
-        let (w, h) = if l.reading.missed {
-            (width(web!("message.unread"), 13) + 42, 30)
-        } else {
-            (34, 34)
-        };
+        let (w, h) = jump_size(l.reading.missed);
         Some(Rect::new(
             v.x + (v.width as i32 - w as i32) / 2,
             v.y + v.height as i32 - 10 - h as i32,
@@ -247,9 +253,26 @@ impl ChatScene {
     /// `r` is the arrow's place in this frame's control list, if it has one.
     pub(super) fn paint_latest(&self, s: &mut Surface, r: Option<Rect>) {
         let Some(r) = r else { return };
-        let lit = self.focus.hovered == Some(Control::Latest);
+        self.paint_jump(
+            s,
+            r,
+            self.live.as_ref().is_some_and(|l| l.reading.missed),
+            self.focus.hovered == Some(Control::Latest),
+            self.focus.focused == Some(Control::Latest),
+        );
+    }
+    /// The way back down at `r` (`.tr-jump`), for a channel and for a
+    /// conversation alike.
+    pub(crate) fn paint_jump(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        missed: bool,
+        lit: bool,
+        focused: bool,
+    ) {
         let round = r.height / 2;
-        if self.live.as_ref().is_some_and(|l| l.reading.missed) {
+        if missed {
             s.rounded(r, round, BRAND);
             if lit {
                 s.rounded(r, round, Color::rgba(255, 255, 255, 25));
@@ -276,7 +299,7 @@ impl ChatScene {
                 if lit { INK } else { DIM },
             );
         }
-        if self.focus.focused == Some(Control::Latest) {
+        if focused {
             s.border(r, round, 1, LILAC)
         }
     }

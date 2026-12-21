@@ -329,6 +329,8 @@ impl ChatScene {
                 )
             }
             Button::ClearSearch => web!("friends.clearSearch").into(),
+            Button::Latest if self.dm_missed() => web!("message.unread").into(),
+            Button::Latest => web!("message.goLatest").into(),
             _ => return None,
         })
     }
