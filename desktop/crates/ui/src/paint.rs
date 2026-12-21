@@ -5,7 +5,9 @@
 //! RGBA8 channel values.
 
 use std::ops::Range;
+mod kept;
 mod record;
+pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
 pub use record::Command;
 pub(crate) use record::{ICON_SOURCE, PER_SOURCE};
 mod video;
@@ -288,11 +290,51 @@ impl Surface {
         true
     }
 
+    /// [Surface::bitmap] for a picture kept on the GPU between frames.
+    pub fn kept_bitmap(&mut self, r: Rect, picture: Picture, round: bool) -> bool {
+        if !picture.valid() {
+            return false;
+        }
+        let r = self.device(r);
+        if r.intersection(self.clip).is_some()
+            && let Some(rec) = self.recording.as_mut()
+        {
+            let whole = Rect::new(0, 0, picture.width, picture.height);
+            if let Some(source) = rec.kept.place(&picture, whole) {
+                self.record_image(r, source, 1 + u32::from(round));
+                return true;
+            }
+        }
+        self.device_bitmap(r, picture.width, picture.height, picture.rgba, round)
+    }
+
+    /// [Surface::cover] for a picture kept on the GPU between frames; the
+    /// crop is kept, so one picture covering two shapes is kept twice.
+    pub fn kept_cover(&mut self, r: Rect, picture: Picture, radius: u32) -> bool {
+        if !picture.valid() {
+            return false;
+        }
+        let (w, h, rgba) = (picture.width, picture.height, picture.rgba);
+        self.cover_from(r, w, h, rgba, radius, Some(&picture))
+    }
+
     /// Draws `rgba`, `w` by `h`, so that it covers `r`: cropped about its
     /// middle to `r`'s shape, never stretched beyond a squeeze under 1/64
     /// of its width, with corners rounded by `radius` as `rounded` rounds
     /// them. Only the cropped part is copied.
     pub fn cover(&mut self, r: Rect, w: u32, h: u32, rgba: &[u8], radius: u32) -> bool {
+        self.cover_from(r, w, h, rgba, radius, None)
+    }
+
+    fn cover_from(
+        &mut self,
+        r: Rect,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        radius: u32,
+        kept: Option<&Picture>,
+    ) -> bool {
         if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (4 * w * h) as usize {
             return false;
         }
@@ -317,6 +359,11 @@ impl Surface {
         };
         let radius = radius.min(r.width.min(r.height) / 2);
         if let Some(rec) = self.recording.as_mut() {
+            let part = Rect::new(cx as i32, cy as i32, cw, ch);
+            if let Some(source) = kept.and_then(|picture| rec.kept.place(picture, part)) {
+                self.record_rounded_image(r, source, radius);
+                return true;
+            }
             let size = (4 * cw * ch) as usize;
             if rec.images.len() + size > 2048 * 2048 * 4 {
                 rec.refused += 1;

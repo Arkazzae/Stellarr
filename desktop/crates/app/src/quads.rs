@@ -1,6 +1,6 @@
 //! One ordered, instanced triangle strip draw for all shapes and glyphs.
 use std::collections::HashMap;
-use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, Surface};
+use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, SPRITE_ROWS, SPRITE_SIDE, Surface};
 use stellarr_ui::paint::{Video, Yuv};
 use wgpu as w;
 
@@ -15,6 +15,8 @@ pub struct Quads {
     /// instances.
     uploaded: u64,
     videos: Videos,
+    /// The revision of the kept pictures the sprite texture holds.
+    kept: u64,
 }
 
 impl Quads {
@@ -66,11 +68,13 @@ impl Quads {
             buffer: vertex_buffer(device, 65536),
             uploaded: 0,
             videos: Videos::new(device),
+            kept: u64::MAX,
         }
     }
 
     pub fn reset(&mut self) {
         self.atlas = None;
+        self.kept = u64::MAX;
     }
 
     /// Bytes the last frame wrote to the GPU.
@@ -103,6 +107,13 @@ impl Quads {
     ) {
         self.uploaded = 0;
         let (data, width, height) = list.atlas();
+        let (kept, kept_rows, kept_used, kept_revision) = list.kept();
+        // Kept pictures outgrew the sprite texture: all of it starts over.
+        if let Some((_, sprites, ..)) = &self.atlas
+            && sprites.height() != SPRITE_ROWS + kept_rows
+        {
+            self.reset();
+        }
         let (atlas, sprites, group, revision) = self.atlas.get_or_insert_with(|| {
             let atlas = device.create_texture(&w::TextureDescriptor {
                 label: Some("Glyph atlas"),
@@ -145,8 +156,8 @@ impl Quads {
             let sprites = device.create_texture(&w::TextureDescriptor {
                 label: Some("Dynamic RGBA sprites"),
                 size: w::Extent3d {
-                    width: 2048,
-                    height: 2048,
+                    width: SPRITE_SIDE,
+                    height: SPRITE_ROWS + kept_rows,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -228,6 +239,36 @@ impl Quads {
                     depth_or_array_layers: 1,
                 },
             );
+        }
+        if self.kept != kept_revision {
+            // Holding the revision this frame started from, the texture
+            // needs only the kept rows the frame wrote.
+            let (clean, rows) = list.kept_rows();
+            let rows = if self.kept == clean {
+                rows
+            } else {
+                0..kept_used
+            };
+            let row = SPRITE_SIDE as usize * 4;
+            if !rows.is_empty() {
+                let mut dest = sprites.as_image_copy();
+                dest.origin.y = SPRITE_ROWS + rows.start;
+                self.uploaded += (rows.len() * row) as u64;
+                queue.write_texture(
+                    dest,
+                    &kept[rows.start as usize * row..rows.end as usize * row],
+                    w::TexelCopyBufferLayout {
+                        bytes_per_row: Some(row as u32),
+                        ..Default::default()
+                    },
+                    w::Extent3d {
+                        width: SPRITE_SIDE,
+                        height: rows.len() as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            self.kept = kept_revision;
         }
         self.instances.clear();
         // Commands are in device pixels, one to a pixel of the target; what

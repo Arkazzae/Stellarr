@@ -69,6 +69,8 @@ pub(super) struct Recorder {
     /// A mask found no room this frame; see [Surface::atlas_overflowed].
     overflowed: bool,
     pub(super) images: Vec<u8>,
+    /// Pictures kept on the GPU between frames, below `images`.
+    pub(super) kept: super::kept::Kept,
     /// Pictures this frame left out because the sprite space was full.
     pub(super) refused: usize,
     /// This frame's videos, each at the index of its placeholder command.
@@ -98,6 +100,7 @@ impl Recorder {
             keyed: HashMap::new(),
             overflowed: false,
             images: Vec::new(),
+            kept: super::kept::Kept::new(largest),
             refused: 0,
             videos: Vec::new(),
             commands: Vec::with_capacity(1024),
@@ -247,6 +250,7 @@ impl Surface {
         let rec = self.recording.as_mut().expect("requires recorder");
         rec.commands.clear();
         rec.images.clear();
+        rec.kept.begin();
         rec.refused = 0;
         rec.videos.clear();
         rec.dirty = 0..0;

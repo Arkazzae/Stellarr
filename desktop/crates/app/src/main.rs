@@ -325,11 +325,12 @@ impl Win {
             access.label(Some(title.clone()));
         }
         // The main view starts at the session's size; the others take theirs
-        // from the window.
-        let canvas = match role {
-            Role::Main => Surface::recorder(1280, 800),
-            _ => Surface::recorder(1, 1),
+        // from the window. The GPU's largest texture bounds its kept pictures.
+        let (width, height) = match role {
+            Role::Main => (1280, 800),
+            _ => (1, 1),
         };
+        let canvas = Surface::scaled_recorder(width, height, 1., gpu.largest_texture());
         Ok(Self {
             role,
             adapter,

@@ -1,0 +1,374 @@
+//! Pictures kept for the GPU from frame to frame. A picture drawn with
+//! [Surface::kept_bitmap] or [Surface::kept_cover] is copied once into the
+//! rows below the frame's own sprites and stays there while it is drawn
+//! again with the same id and version; only rows written since a frame
+//! began are uploaded. Each picture lies in one run of pixels, row after
+//! row, as the frame's own sprites do, so the GPU samples both alike.
+
+use super::{Rect, Surface};
+use std::{collections::HashMap, ops::Range};
+
+/// The sprite texture's width, and the rows the frame's own sprites take
+/// above the kept ones.
+pub const SPRITE_SIDE: u32 = 2048;
+pub const SPRITE_ROWS: u32 = 2048;
+/// Rows the kept space starts with once a picture needs it.
+const FIRST_ROWS: u32 = 256;
+/// The most rows the kept space grows to, under the GPU's own bound.
+const MOST_ROWS: u32 = 4 * SPRITE_SIDE;
+
+/// A picture that keeps its place on the GPU: drawn again with the same
+/// `id` and `version`, it is neither copied nor uploaded again. A caller
+/// gives a new version when the pixels change.
+#[derive(Clone, Copy)]
+pub struct Picture<'a> {
+    pub id: u64,
+    pub version: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed RGBA8, `width` × `height`.
+    pub rgba: &'a [u8],
+}
+
+impl Picture<'_> {
+    pub(super) fn valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.width <= SPRITE_SIDE
+            && self.height <= SPRITE_SIDE
+            && self.rgba.len() == 4 * self.width as usize * self.height as usize
+    }
+}
+
+// A picture's pixels would fill any log or failed assertion that printed them.
+impl std::fmt::Debug for Picture<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Picture")
+            .field("id", &self.id)
+            .field("version", &self.version)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The part of a picture kept: all of it, or the crop a cover drew.
+type Key = (u64, [u32; 4]);
+
+struct Entry {
+    version: u64,
+    /// The first pixel, counted row after row from the kept space's start.
+    start: usize,
+    used: u64,
+}
+
+pub(super) struct Kept {
+    /// RGBA8, [SPRITE_SIDE] pixels a row: what the GPU's copy must hold.
+    pixels: Vec<u8>,
+    rows: u32,
+    most: u32,
+    entries: HashMap<Key, Entry>,
+    /// The first free pixel.
+    next: usize,
+    /// Pixels of the pictures this frame drew, each counted once.
+    drawn: usize,
+    frame: u64,
+    revision: u64,
+    /// The revision the frame began from, and the rows written since.
+    clean: u64,
+    dirty: Range<u32>,
+}
+
+impl Kept {
+    /// A kept space for a GPU whose largest texture side is `largest`.
+    pub(super) fn new(largest: u32) -> Self {
+        Self {
+            pixels: Vec::new(),
+            rows: 0,
+            most: largest.saturating_sub(SPRITE_ROWS).min(MOST_ROWS),
+            entries: HashMap::new(),
+            next: 0,
+            drawn: 0,
+            frame: 0,
+            revision: 0,
+            clean: 0,
+            dirty: 0..0,
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.rows as usize * SPRITE_SIDE as usize
+    }
+
+    /// Starts a frame. A space mostly taken is emptied, grown first if the
+    /// last frame alone drew more than half of it, so it keeps what the
+    /// frames draw now, not what they once drew.
+    pub(super) fn begin(&mut self) {
+        if self.next > self.capacity() / 4 * 3 {
+            if self.drawn * 2 > self.capacity() {
+                self.grow(self.drawn * 2);
+            }
+            self.entries.clear();
+            self.next = 0;
+        }
+        self.frame += 1;
+        self.drawn = 0;
+        self.clean = self.revision;
+        self.dirty = 0..0;
+    }
+
+    /// Makes room for `pixels` in all, up to the most rows. False when that
+    /// is too few.
+    fn grow(&mut self, pixels: usize) -> bool {
+        let side = SPRITE_SIDE as usize;
+        let mut rows = self.rows.max(FIRST_ROWS.min(self.most));
+        while (rows as usize) * side < pixels && rows < self.most {
+            rows = (rows * 2).min(self.most);
+        }
+        if (rows as usize) * side < pixels {
+            return false;
+        }
+        if rows != self.rows {
+            self.rows = rows;
+            self.pixels.resize(4 * self.capacity(), 0);
+            // A larger texture takes all of it again.
+            self.revision += 1;
+        }
+        true
+    }
+
+    /// Where `part` of `picture` lies, as a sprite source: copied there
+    /// unless it already is, at this version. None when the space is full.
+    pub(super) fn place(&mut self, picture: &Picture, part: Rect) -> Option<Rect> {
+        let crop = [part.x as u32, part.y as u32, part.width, part.height];
+        let size = part.width as usize * part.height as usize;
+        let start = match self.entries.get_mut(&(picture.id, crop)) {
+            Some(entry) if entry.version == picture.version => {
+                if entry.used != self.frame {
+                    entry.used = self.frame;
+                    self.drawn += size;
+                }
+                entry.start
+            }
+            _ => {
+                if self.next + size > self.capacity() && !self.grow(self.next + size) {
+                    return None;
+                }
+                let start = self.next;
+                let (x, y) = (part.x as usize, part.y as usize);
+                let (width, row) = (picture.width as usize, 4 * part.width as usize);
+                for line in 0..part.height as usize {
+                    let from = 4 * ((y + line) * width + x);
+                    let to = 4 * start + line * row;
+                    self.pixels[to..to + row].copy_from_slice(&picture.rgba[from..from + row]);
+                }
+                let side = SPRITE_SIDE as usize;
+                let rows = (start / side) as u32..(start + size).div_ceil(side) as u32;
+                self.dirty = if self.dirty.is_empty() {
+                    rows
+                } else {
+                    self.dirty.start.min(rows.start)..self.dirty.end.max(rows.end)
+                };
+                self.revision += 1;
+                self.next += size;
+                self.drawn += size;
+                let version = picture.version;
+                let used = self.frame;
+                self.entries.insert(
+                    (picture.id, crop),
+                    Entry {
+                        version,
+                        start,
+                        used,
+                    },
+                );
+                start
+            }
+        };
+        let side = SPRITE_SIDE as usize;
+        Some(Rect::new(
+            (start % side) as i32,
+            (SPRITE_ROWS as usize + start / side) as i32,
+            part.width,
+            part.height,
+        ))
+    }
+}
+
+impl Surface {
+    /// The kept pictures' pixels, [SPRITE_SIDE] to a row; the rows the
+    /// space takes below the frame's own sprites and those holding
+    /// pictures; and their revision.
+    pub fn kept(&self) -> (&[u8], u32, u32, u64) {
+        let kept = &self.recording.as_ref().expect("requires recorder").kept;
+        let used = kept.next.div_ceil(SPRITE_SIDE as usize) as u32;
+        (&kept.pixels, kept.rows, used, kept.revision)
+    }
+
+    /// The kept rows this frame wrote and the revision they were written
+    /// over. A copy that holds that revision needs only these rows.
+    pub fn kept_rows(&self) -> (u64, Range<u32>) {
+        let kept = &self.recording.as_ref().expect("requires recorder").kept;
+        (kept.clean, kept.dirty.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paint::Color;
+
+    fn picture(rgba: &[u8], id: u64, version: u64) -> Picture<'_> {
+        Picture {
+            id,
+            version,
+            width: 4,
+            height: 2,
+            rgba,
+        }
+    }
+
+    fn pixels(seed: u8) -> Vec<u8> {
+        (0..32).map(|i| seed.wrapping_add(i as u8 * 7)).collect()
+    }
+
+    /// The pixels a recorded picture's source points at, as the GPU reads
+    /// them: one run, row after row.
+    fn sampled(s: &Surface, source: Rect) -> Vec<u8> {
+        let (data, ..) = s.kept();
+        let side = SPRITE_SIDE as usize;
+        let start = (source.y as usize - SPRITE_ROWS as usize) * side + source.x as usize;
+        let size = (source.width * source.height) as usize;
+        data[4 * start..4 * (start + size)].to_vec()
+    }
+
+    #[test]
+    fn a_kept_picture_is_copied_once_and_again_for_a_new_version() {
+        let mut s = Surface::recorder(64, 64);
+        let first = pixels(1);
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 4), picture(&first, 7, 1), false));
+        let source = s.commands()[0].picture.unwrap();
+        assert_eq!(sampled(&s, source), first);
+        let (_, rows, _, revision) = s.kept();
+        assert!(rows > 0);
+        assert_eq!(s.kept_rows().1, 0..1);
+        assert!(s.sprites().is_empty());
+        // Drawn again, twice, elsewhere: nothing to copy or upload.
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(10, 0, 8, 4), picture(&first, 7, 1), false));
+        assert!(s.kept_bitmap(Rect::new(20, 0, 4, 2), picture(&first, 7, 1), true));
+        assert_eq!(s.kept().3, revision);
+        assert!(s.kept_rows().1.is_empty());
+        assert!(s.commands().iter().all(|c| c.picture == Some(source)));
+        // A new version takes new room with its own pixels.
+        let second = pixels(90);
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 4), picture(&second, 7, 2), false));
+        let moved = s.commands()[0].picture.unwrap();
+        assert_ne!(moved, source);
+        assert_eq!(sampled(&s, moved), second);
+        assert!(s.kept().3 > revision);
+        assert!(!s.kept_rows().1.is_empty());
+    }
+
+    #[test]
+    fn a_kept_cover_keeps_the_crop_it_draws() {
+        let mut s = Surface::recorder(64, 64);
+        let rgba = pixels(3);
+        s.reset();
+        // A square from a 4 × 2 picture: its middle two columns.
+        assert!(s.kept_cover(Rect::new(0, 0, 8, 8), picture(&rgba, 9, 1), 0));
+        let source = s.commands()[0].picture.unwrap();
+        assert_eq!((source.width, source.height), (2, 2));
+        let middle = [&rgba[4..12], &rgba[20..28]].concat();
+        assert_eq!(sampled(&s, source), middle);
+        // Wide, it is the whole picture: a part of its own.
+        assert!(s.kept_cover(Rect::new(0, 10, 16, 8), picture(&rgba, 9, 1), 2));
+        let whole = s.commands()[1].picture.unwrap();
+        assert_eq!(sampled(&s, whole), rgba);
+    }
+
+    #[test]
+    fn kept_pictures_draw_as_the_cpu_draws_them() {
+        let rgba = pixels(5);
+        let draw = |s: &mut Surface| {
+            s.clear(Color::rgb(10, 20, 30));
+            s.kept_bitmap(Rect::new(1, 1, 9, 5), picture(&rgba, 1, 1), false);
+            s.kept_bitmap(Rect::new(12, 1, 6, 6), picture(&rgba, 1, 1), true);
+            s.kept_cover(Rect::new(1, 9, 7, 7), picture(&rgba, 1, 1), 3);
+        };
+        let mut cpu = Surface::new(24, 18);
+        draw(&mut cpu);
+        let mut kept = Surface::new(24, 18);
+        kept.clear(Color::rgb(10, 20, 30));
+        kept.bitmap(Rect::new(1, 1, 9, 5), 4, 2, &rgba, false);
+        kept.bitmap(Rect::new(12, 1, 6, 6), 4, 2, &rgba, true);
+        kept.cover(Rect::new(1, 9, 7, 7), 4, 2, &rgba, 3);
+        assert_eq!(cpu.pixels(), kept.pixels());
+        // Recorded, each samples the same pixels the transient copy does.
+        let mut rec = Surface::recorder(24, 18);
+        draw(&mut rec);
+        let mut transient = Surface::recorder(24, 18);
+        transient.clear(Color::rgb(10, 20, 30));
+        transient.bitmap(Rect::new(1, 1, 9, 5), 4, 2, &rgba, false);
+        transient.bitmap(Rect::new(12, 1, 6, 6), 4, 2, &rgba, true);
+        transient.cover(Rect::new(1, 9, 7, 7), 4, 2, &rgba, 3);
+        assert_eq!(rec.commands().len(), transient.commands().len());
+        for (a, b) in rec.commands().iter().zip(transient.commands()) {
+            let (pa, pb) = (a.picture, b.picture);
+            assert_eq!(
+                (a.rect, a.clip, a.radius, a.stroke),
+                (b.rect, b.clip, b.radius, b.stroke)
+            );
+            assert_eq!(
+                pa.map(|p| (p.width, p.height)),
+                pb.map(|p| (p.width, p.height))
+            );
+            if let (Some(pa), Some(pb)) = (pa, pb) {
+                let side = SPRITE_SIDE as usize;
+                let start = 4 * (pb.y as usize * side + pb.x as usize);
+                let size = 4 * (pb.width * pb.height) as usize;
+                assert_eq!(sampled(&rec, pa), transient.sprites()[start..start + size]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_space_grows_then_starts_over_with_what_frames_draw() {
+        // A GPU whose largest side leaves 512 kept rows.
+        let mut s = Surface::scaled_recorder(64, 64, 1., SPRITE_ROWS + 512);
+        let big = vec![7; 4 * 1024 * 1024];
+        let at = |id| Picture {
+            id,
+            version: 0,
+            width: 1024,
+            height: 1024,
+            rgba: &big,
+        };
+        s.reset();
+        // Each takes 512 rows' worth of pixels: the first fits once grown,
+        // the second does not and goes to the frame's own sprites.
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), at(1), false));
+        assert_eq!(s.kept().1, 512);
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), at(2), false));
+        assert_eq!(s.sprites().len(), big.len());
+        let first = s.commands()[0].picture.unwrap();
+        assert!(first.y >= SPRITE_ROWS as i32);
+        // Full, the next frame starts over: the second now fits, kept.
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), at(2), false));
+        assert!(s.sprites().is_empty());
+        assert!(s.commands()[0].picture.unwrap().y >= SPRITE_ROWS as i32);
+    }
+
+    #[test]
+    fn a_gpu_without_room_draws_kept_pictures_as_sprites() {
+        let mut s = Surface::scaled_recorder(64, 64, 1., SPRITE_ROWS);
+        let rgba = pixels(8);
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 4), picture(&rgba, 1, 1), false));
+        assert_eq!(s.kept().1, 0);
+        assert_eq!(s.sprites(), rgba);
+    }
+}
