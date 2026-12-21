@@ -17,6 +17,8 @@ const MAX_ABOUT: usize = 1000;
 const MAX_SEATS: u32 = 999;
 const DAYS_AHEAD: i64 = 365;
 const INPUT: u32 = 42;
+/// Three rows of the description, as the web's textarea.
+const AREA: u32 = 84;
 const OPTION: u32 = 56;
 const CHIP: u32 = 32;
 const ROW: u32 = 36;
@@ -317,7 +319,7 @@ impl EventSheet {
         let (text, limit) = match field {
             Field::Name => (line.clone(), MAX_NAME),
             Field::Place => (line.clone(), MAX_PLACE),
-            Field::About => (line.clone(), MAX_ABOUT),
+            Field::About => (value.replace("\r\n", "\n").replace('\r', "\n"), MAX_ABOUT),
             Field::Start | Field::End => (clean(|c| c.is_ascii_digit() || c == ':'), 5),
             Field::Count => (clean(|c| c.is_ascii_digit()), 3),
             _ => return,
@@ -460,16 +462,14 @@ impl Layout {
             .find(|(_, r)| r.contains(x, y))
             .map(|(f, _)| Target::Field(*f))
     }
-    /// Tab order: the controls top to bottom, the open month after its day.
+    /// Tab order: the controls top to bottom; an open month keeps Tab to itself.
     fn order(&self) -> Vec<Field> {
-        let mut list = vec![];
-        for (f, _) in &self.items {
-            list.push(*f);
-            if *f == Field::Day && self.calendar.is_some() {
-                list.extend([Part::Prev, Part::Next, Part::Grid].map(Field::Calendar))
-            }
+        if self.calendar.is_some() {
+            return [Part::Prev, Part::Next, Part::Grid]
+                .map(Field::Calendar)
+                .into();
         }
-        list
+        self.items.iter().map(|(f, _)| *f).collect()
     }
     fn rect(&self, field: Field) -> Option<Rect> {
         match field {
@@ -524,6 +524,38 @@ fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &s
         }
         if focused {
             s.fill(Rect::new(left + caret as i32, y - 1, 1, 20), LILAC);
+        }
+    });
+}
+/// A field of several rows: wrapped text, scrolled to keep the caret in view.
+fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
+    s.rounded(r, 10, FIELD);
+    s.border(r, 10, 1, if focused { LILAC } else { LINE });
+    let inner = Rect::new(
+        r.x + 12,
+        r.y + 10,
+        r.width.saturating_sub(24),
+        r.height - 20,
+    );
+    let base = d.body.as_ptr() as usize;
+    let lines: Vec<(usize, &str)> = wrap(&d.body, 14, inner.width.max(1))
+        .map(|l| ((l.as_ptr() as usize).saturating_sub(base), l))
+        .collect();
+    let at = lines
+        .iter()
+        .rposition(|(start, _)| *start <= d.caret)
+        .unwrap_or(0);
+    let rows = (inner.height / 20).max(1) as usize;
+    let first = (at + 1).saturating_sub(rows);
+    s.with_clip(inner, |s| {
+        for (i, (start, line)) in lines.iter().enumerate().skip(first).take(rows) {
+            let y = inner.y + ((i - first) * 20) as i32;
+            draw(s, inner.x, y + 1, line, 14, INK);
+            if focused && i == at {
+                let end = (d.caret - start).min(line.len());
+                let x = inner.x + width(&line[..end], 14) as i32;
+                s.fill(Rect::new(x, y, 1, 20), LILAC);
+            }
         }
     });
 }
@@ -663,20 +695,12 @@ impl ChatScene {
             Rect::new(times_x + field_w as i32 + until, times_y, field_w, INPUT),
         ));
         if sheet.open {
-            // Under the day, or under the times where they stand below it.
-            let r = Rect::new(
-                10,
-                times_y + INPUT as i32 + 16,
-                inner.min(300).saturating_sub(20),
-                0,
-            );
-            let h = sheet.calendar.height(r.width);
-            calendar = Some(Rect::new(r.x, r.y, r.width, h));
+            // A popover hanging off the day field, over whatever lies below.
+            let w = inner.min(300).saturating_sub(20);
+            let top = y + INPUT as i32 + 16;
+            calendar = Some(Rect::new(10, top, w, sheet.calendar.height(w)));
         }
         y = times_y + INPUT as i32 + 8;
-        if let Some(r) = calendar {
-            y = y.max(r.y + r.height as i32 + 20);
-        }
         let (hint, problem) = sheet.hint();
         lines(
             &mut texts,
@@ -687,8 +711,8 @@ impl ChatScene {
         );
         y += GAP;
         caption(&mut texts, &mut y, web!("composer.event.description"), true);
-        items.push((Field::About, Rect::new(0, y, inner, INPUT)));
-        y += INPUT as i32 + GAP;
+        items.push((Field::About, Rect::new(0, y, inner, AREA)));
+        y += AREA as i32 + GAP;
         caption(&mut texts, &mut y, web!("composer.event.seats"), false);
         let mut x = 0;
         for (on, name) in [
@@ -775,7 +799,8 @@ impl ChatScene {
             x += bw as i32 + 8;
         }
         y += BUTTON as i32;
-        let content = y.max(0) as u32;
+        let reach = calendar.map_or(0, |r| r.y + r.height as i32 + 10);
+        let content = y.max(reach).max(0) as u32;
         let inset = self.voice_inset();
         let available = g.h.saturating_sub(inset + 24);
         let h = (content + 2 * pad).min(available.max(120));
@@ -841,7 +866,8 @@ impl ChatScene {
                         focused,
                         web!("composer.event.placePlaceholder"),
                     ),
-                    f @ (Field::Start | Field::End | Field::About | Field::Count) => {
+                    Field::About => area_box(s, *r, &sheet.about, focused),
+                    f @ (Field::Start | Field::End | Field::Count) => {
                         input_box(s, *r, sheet.draft(f).unwrap(), focused, "")
                     }
                     Field::Kind(voice) => {
@@ -1077,6 +1103,17 @@ impl ChatScene {
             }
             Event::Down => {
                 sheet.down = self.pointer.and_then(|(x, y)| layout.hit(sheet, x, y));
+                // A press outside the open month closes it; its own field
+                // toggles it on release instead.
+                let inside = self
+                    .pointer
+                    .is_some_and(|(x, y)| layout.calendar.is_some_and(|r| r.contains(x, y)));
+                if sheet.open && !inside && sheet.down != Some(Target::Field(Field::Day)) {
+                    sheet.open = false;
+                    if matches!(sheet.focus, Field::Calendar(_)) {
+                        sheet.focus = Field::Day
+                    }
+                }
             }
             Event::Up => {
                 let hit = self.pointer.and_then(|(x, y)| layout.hit(sheet, x, y));
@@ -1127,6 +1164,11 @@ impl ChatScene {
                 };
                 if let Some(field) = order.get(next).copied() {
                     self.focus_event(field, true)
+                }
+            }
+            Event::Key(Key::Enter) if focus == Field::About => {
+                if let Some(d) = sheet.input(Field::About) {
+                    put(d, "\n", MAX_ABOUT)
                 }
             }
             Event::Key(Key::Enter | Key::Submit) => self.press_event(focus),
@@ -1319,6 +1361,53 @@ mod tests {
         assert_eq!(form.name.body, "Raid II", "the typed change survives");
         assert!(c.tools.error.contains("zmieniło"));
         assert!(!c.tools.busy);
+    }
+    #[test]
+    fn the_month_is_a_popover_and_the_description_takes_lines() {
+        let mut c = ChatScene::connected(680, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        super::super::events::editor_at(
+            &mut c.tools,
+            editor(None),
+            warsaw(),
+            Some(at("2026-11-26T15:30:00Z")),
+        );
+        fn form(c: &mut ChatScene) -> &mut EventSheet {
+            c.tools
+                .agenda
+                .as_deref_mut()
+                .unwrap()
+                .event
+                .as_deref_mut()
+                .unwrap()
+        }
+        form(&mut c).press(Field::Day);
+        let l = c.event_layout().unwrap();
+        let day = l.rect(Field::Day).unwrap();
+        let month = l.calendar.unwrap();
+        assert!(
+            month.y > day.y && month.y < day.y + 80,
+            "hangs off the day field"
+        );
+        // Tab stays inside the open month.
+        for _ in 0..5 {
+            c.event(Event::Tab { reverse: false }, 0);
+            assert!(matches!(form(&mut c).focus, Field::Calendar(_)));
+        }
+        // A press elsewhere closes it.
+        let name = l.rect(Field::Name).unwrap();
+        c.event(Event::Move(name.x + 4, name.y + 4), 0);
+        c.event(Event::Down, 0);
+        assert!(!form(&mut c).open);
+        c.event(Event::Up, 0);
+        assert_eq!(form(&mut c).focus, Field::Name);
+        form(&mut c).focus = Field::About;
+        c.event(Event::Text("Koc".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        c.event(Event::Text("Termos".into()), 0);
+        assert_eq!(form(&mut c).about.body, "Koc\nTermos");
+        form(&mut c).name = picker::draft("Piknik".into());
+        assert!(c.draw_event_sheet(&mut Surface::new(680, 800)));
+        assert_eq!(form(&mut c).data().unwrap().description, "Koc\nTermos");
     }
     #[test]
     fn sheet_takes_keys_pointer_and_saves() {
