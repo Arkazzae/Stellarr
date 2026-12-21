@@ -7,7 +7,12 @@
 #   bash tools/apt-install.sh cmake libasound2-dev ...
 set -euo pipefail
 
-apt=(sudo DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -q
+# Root in a container has no sudo, and needs none.
+sudo=()
+if (( EUID != 0 )); then
+  sudo=(sudo)
+fi
+apt=("${sudo[@]}" env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -q
   -o Acquire::Retries=3
   -o Acquire::http::Timeout=30
   -o Acquire::https::Timeout=30
@@ -19,7 +24,7 @@ for attempt in 1 2 3; do
   fi
   echo "::warning::apt-get attempt $attempt of 3 failed."
   # An install stopped by the deadline can leave packages half configured.
-  sudo DEBIAN_FRONTEND=noninteractive timeout 120 dpkg --configure -a || true
+  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive timeout 120 dpkg --configure -a || true
   sleep 15
 done
 echo "::error::apt-get could not install: $*"

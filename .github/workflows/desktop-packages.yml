@@ -1,8 +1,9 @@
 name: Desktop packages
 
-# Builds the Linux AppImage and the Windows installer and portable ZIP from
-# desktop/, checks them and uploads them as the Stellarr-Linux-x64 and
-# Stellarr-Windows-x64 artifacts. ci.yml calls it for every desktop change.
+# Builds the Linux AppImage, deb and rpm and the Windows installer and
+# portable ZIP from desktop/, checks them and uploads them as the
+# Stellarr-Linux-x64 and Stellarr-Windows-x64 artifacts. The deb and rpm are
+# then installed, started and removed on the Linux systems they target. ci.yml calls it for every desktop change.
 # desktop-release.yml calls it for a desktop tag with release set, so the
 # packages of a release never come from a cache another run wrote.
 on:
@@ -24,7 +25,8 @@ jobs:
         # Fixed images, so a new runner image cannot change a package unseen.
         os: [ubuntu-22.04, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The activity engine makes every package a few hundred megabytes to pack.
+    timeout-minutes: 90
     env:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       # Compile the bundled static Opus, never the host's shared library.
@@ -98,7 +100,7 @@ jobs:
           }
       - name: Package and smoke-test the Linux AppImage
         if: runner.os == 'Linux'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           desktop-file-validate packaging/linux/online.stellarr.Stellarr.desktop
           set -o pipefail
@@ -135,9 +137,78 @@ jobs:
             cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
           )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
+      - name: Install the deb and rpm tools
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: bash tools/apt-install.sh rpm lintian
+      - name: Build and check the deb and rpm
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        env:
+          RELEASE: ${{ inputs.release }}
+          RUN: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          if [[ $RELEASE == true ]]; then
+            # A release carries the engine and FFmpeg, or fails.
+            export STELLARR_PACKAGES_COMPLETE=1
+          else
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+            # Below the release itself in both dpkg's and rpm's order.
+            export STELLARR_PACKAGE_VERSION="$version~dev.$RUN"
+          fi
+          bash packaging/linux/packages.sh
+          # The same files must give the same packages.
+          bash packaging/linux/packages.sh target/ship target/again
+          deb=$(ls target/dist/stellarr-desktop_*_amd64.deb)
+          rpm=$(ls target/dist/stellarr-desktop-*.x86_64.rpm)
+          cmp "$deb" "target/again/${deb##*/}"
+          cmp "$rpm" "target/again/${rpm##*/}"
+          ls -l "$deb" "$rpm"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb" | tee target/deb-contents.txt | grep -v '/engine/locales/'
+          rpm -qpi "$rpm"
+          rpm -qp --requires "$rpm"
+          rpm -qp --scripts --filetriggers "$rpm"
+          if grep -Eq 'chrome-sandbox|^[-a-z]{3}[sS]|^[-a-z]{6}[sS]' target/deb-contents.txt; then
+            echo '::error::The deb holds chrome-sandbox or a setuid or setgid file.'
+            exit 1
+          fi
+          # The rpm offers nothing but itself, never the libraries it carries.
+          provides=$(rpm -qp --provides "$rpm" | sed 's/ .*//' | sort -u | paste -sd ' ')
+          if [[ $provides != 'stellarr-desktop stellarr-desktop(x86-64)' ]]; then
+            echo "::error::The rpm provides $provides."
+            exit 1
+          fi
+          # Every package carries the same app as the AppImage.
+          dpkg-deb --fsys-tarfile "$deb" | tar -xOf - ./usr/lib/stellarr/stellarr-desktop | cmp - target/ship/stellarr-desktop
+          rpm2cpio "$rpm" | cpio --quiet -i --to-stdout ./usr/lib/stellarr/stellarr-desktop | cmp - target/ship/stellarr-desktop
+          # Debian's own checker, for reading; its findings do not fail CI.
+          lintian --no-tag-display-limit --suppress-tags embedded-library "$deb" || true
+      - name: Sign a copy of the rpm with a test key
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          # A throwaway key, so the signing path runs on every build and the
+          # install tests can check the signature as rpm on Fedora does.
+          export GNUPGHOME=$(mktemp -d)
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'Stellarr test packages <test@stellarr.invalid>' rsa4096 sign 1d
+          fingerprint=$(gpg --list-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+          mkdir -p target/install-test
+          gpg --armor --export "$fingerprint" > target/install-test/test-key.asc
+          cp target/dist/stellarr-desktop_*_amd64.deb target/dist/stellarr-desktop-*.x86_64.rpm target/install-test/
+          bash packaging/linux/sign-rpm.sh "$fingerprint" target/install-test/test-key.asc target/install-test/*.rpm
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Stellarr-Linux-install-test
+          path: desktop/target/install-test/
+          if-no-files-found: error
+          retention-days: 3
       - name: Package the Windows executable
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           packaging/windows.ps1
           # The same executable must give the same packages.
@@ -149,10 +220,87 @@ jobs:
           }
       - name: Install, run and uninstall the Windows packages
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: packaging/windows-test.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Stellarr-${{ runner.os }}-x64
           path: desktop/target/dist/
           if-no-files-found: error
+
+  # Installs the deb and rpm the way users do, checks the files, the AppArmor
+  # profile and the libraries they link, starts the app and removes it again.
+  linux-install:
+    needs: package
+    name: install (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # AppArmor 4 with Ubuntu's restriction on user namespaces: the
+          # profile must be installed and loaded.
+          - name: Ubuntu 24.04
+            runner: ubuntu-24.04
+            profile: loaded
+          # AppArmor 3 cannot parse the profile: it must stay out.
+          - name: Ubuntu 22.04
+            runner: ubuntu-22.04
+            profile: absent
+          - name: Ubuntu 26.04
+            runner: ubuntu-24.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+          - name: Debian 12
+            runner: ubuntu-24.04
+            image: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+          - name: Debian 13
+            runner: ubuntu-24.04
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+          - name: Fedora 44
+            runner: ubuntu-24.04
+            image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+          - name: Fedora 45
+            runner: ubuntu-24.04
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+          - name: openSUSE Tumbleweed
+            runner: ubuntu-24.04
+            image: opensuse/tumbleweed@sha256:dd7e9edd19338c24d47f6cc6b3f256abb2792e7f143de8b796e3e27a131a7a4d
+          - name: openSUSE Leap 16.0
+            runner: ubuntu-24.04
+            image: opensuse/leap:16.0@sha256:4aabe81160354b70500ec91944ae99f8cbc6686a1846b58691e10995baeda9f8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Stellarr-Linux-install-test
+          path: packages
+      - name: Install, run and remove on the runner
+        if: ${{ !matrix.image }}
+        timeout-minutes: 20
+        env:
+          EXPECT_PROFILE: ${{ matrix.profile }}
+          VALIDATE_METADATA: ${{ matrix.profile == 'loaded' && '1' || '' }}
+        run: |
+          if [[ $EXPECT_PROFILE == loaded ]]; then
+            # As on a desktop install of Ubuntu 24.04, whatever the runner sets.
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          bash packaging/linux/install-test.sh ../packages
+      - name: Install, run and remove in a container
+        if: ${{ matrix.image }}
+        timeout-minutes: 20
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          # These systems' kernels do not restrict user namespaces as
+          # Ubuntu's does, and Docker's own filters would block them too.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work/desktop \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size=1g \
+            "$IMAGE" bash packaging/linux/install-test.sh /work/packages

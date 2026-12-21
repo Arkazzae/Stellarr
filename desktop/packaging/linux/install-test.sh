@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Installs the deb or the rpm, checks what it put where, starts the app once
+# and removes it again, checking that nothing stays behind. Runs from
+# desktop/, as root in a container or as a user with sudo on a CI machine.
+#
+#   bash packaging/linux/install-test.sh <package directory>
+#
+# The directory holds the deb, the rpm signed with a test key and that key as
+# test-key.asc. EXPECT_PROFILE=loaded or absent checks the AppArmor profile of
+# the engine helper on a machine with AppArmor; containers have none.
+# VALIDATE_METADATA=1 also checks the installed desktop entry and AppStream
+# file with the system's validators.
+# Installing and removing packages changes the system: run it only on a
+# throwaway machine.
+set -euo pipefail
+dir=$(cd "$1" && pwd)
+expect_profile=${EXPECT_PROFILE:-}
+lib=/usr/lib/stellarr
+
+as_root() {
+    if (( EUID == 0 )); then "$@"; else sudo "$@"; fi
+}
+fail() {
+    echo "::error::$*" >&2
+    exit 1
+}
+is_elf() {
+    [[ $(head -c 4 "$1" | od -An -tx1 | tr -d ' \n') == 7f454c46 ]]
+}
+
+. /etc/os-release
+case " $ID ${ID_LIKE:-} " in
+    *' debian '* | *' ubuntu '*) format=deb ;;
+    *' fedora '* | *' suse '* | *' opensuse '*) format=rpm ;;
+    *) fail "no package format known for $PRETTY_NAME" ;;
+esac
+echo "Testing the $format on $PRETTY_NAME"
+
+# Install the package, with an X server and software rendering for the smoke
+# test and a user to run it as.
+case $format in
+deb)
+    deb=$(ls "$dir"/stellarr-desktop_*_amd64.deb)
+    extra=()
+    [[ ${VALIDATE_METADATA:-} == 1 ]] && extra=(appstream desktop-file-utils)
+    bash tools/apt-install.sh "$deb" xvfb mesa-vulkan-drivers libgl1-mesa-dri passwd "${extra[@]}"
+    ;;
+rpm)
+    rpm=$(ls "$dir"/stellarr-desktop-*.x86_64.rpm)
+    as_root rpm --import "$dir/test-key.asc"
+    rpm -K "$rpm" | tee /dev/stderr | grep -q ': digests signatures OK$' ||
+        fail 'the rpm does not carry a good signature by the test key'
+    if command -v dnf >/dev/null; then
+        as_root dnf -y install "$rpm" xorg-x11-server-Xvfb mesa-dri-drivers mesa-vulkan-drivers \
+            mesa-libEGL shadow-utils util-linux
+    else
+        as_root zypper --non-interactive install "$rpm" xorg-x11-server-Xvfb Mesa-dri Mesa-libEGL1 \
+            libvulkan_lvp shadow util-linux
+    fi
+    ;;
+esac
+
+# The files.
+[[ $(readlink -f /usr/bin/stellarr-desktop) == "$lib/stellarr-desktop" ]] ||
+    fail '/usr/bin/stellarr-desktop does not lead to the app'
+grep -qx "format=$format" "$lib/packaged" || fail "$lib/packaged does not name the $format"
+for file in /usr/share/applications/online.stellarr.Stellarr.desktop \
+    /usr/share/metainfo/online.stellarr.Stellarr.metainfo.xml \
+    /usr/share/icons/hicolor/scalable/apps/online.stellarr.Stellarr.svg \
+    /usr/share/icons/hicolor/256x256/apps/online.stellarr.Stellarr.png; do
+    [[ -f $file ]] || fail "$file is missing"
+done
+if [[ -n $(find "$lib" \( -name chrome-sandbox -o -perm /6000 \) -print -quit) ]]; then
+    fail "$lib holds chrome-sandbox or a setuid or setgid file"
+fi
+# Every library each executable and library links must be on the system.
+missing=0
+while read -r file; do
+    is_elf "$file" || continue
+    if out=$(ldd "$file" 2>&1); then
+        if grep 'not found' <<< "$out"; then
+            echo "::error::$file links libraries the system lacks"
+            missing=1
+        fi
+    fi
+done < <(find "$lib" -type f)
+(( missing == 0 )) || exit 1
+if [[ ${VALIDATE_METADATA:-} == 1 ]]; then
+    appstreamcli validate --no-net /usr/share/metainfo/online.stellarr.Stellarr.metainfo.xml
+    desktop-file-validate /usr/share/applications/online.stellarr.Stellarr.desktop
+fi
+
+# The AppArmor profile goes with the helper, and only where AppArmor 4 is.
+profile=/etc/apparmor.d/stellarr-engine-helper
+if [[ -f $lib/stellarr-engine-helper ]]; then
+    case $expect_profile in
+    loaded)
+        [[ -f $profile ]] || fail "$profile is missing"
+        as_root aa-status | grep -q stellarr-engine-helper || fail 'the profile is not loaded'
+        ;;
+    absent)
+        [[ ! -e $profile ]] || fail "$profile was installed where AppArmor cannot parse it"
+        ;;
+    esac
+fi
+
+# Start the app once, as an ordinary user, on a virtual screen.
+run=()
+if (( EUID == 0 )); then
+    id tester >/dev/null 2>&1 || useradd --create-home tester
+    run=(runuser -u tester --)
+fi
+Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+xvfb=$!
+for _ in $(seq 50); do
+    [[ -S /tmp/.X11-unix/X99 ]] && break
+    sleep 0.2
+done
+[[ -S /tmp/.X11-unix/X99 ]] || { cat /tmp/xvfb.log; fail 'Xvfb did not start'; }
+status=0
+output=$(cd /tmp && "${run[@]}" env DISPLAY=:99 timeout 120 stellarr-desktop --smoke-test 2>&1) || status=$?
+kill "$xvfb" 2>/dev/null || true
+echo "$output"
+(( status == 0 )) && grep -q '^smoke-test OK' <<< "$output" ||
+    fail "the installed app's smoke test ended with $status"
+
+# Remove it again.
+case $format in
+deb) as_root env DEBIAN_FRONTEND=noninteractive apt-get purge -y stellarr-desktop ;;
+rpm)
+    if command -v dnf >/dev/null; then
+        as_root dnf -y remove stellarr-desktop
+    else
+        as_root zypper --non-interactive remove stellarr-desktop
+    fi
+    ;;
+esac
+for path in "$lib" /usr/share/stellarr /usr/bin/stellarr-desktop "$profile" \
+    /usr/share/applications/online.stellarr.Stellarr.desktop; do
+    [[ ! -e $path && ! -L $path ]] || fail "$path is still there after removal"
+done
+if [[ $expect_profile == loaded ]] && as_root aa-status | grep -q stellarr-engine-helper; then
+    fail 'the profile is still loaded after removal'
+fi
+echo "The $format installs, starts and leaves cleanly on $PRETTY_NAME."
