@@ -100,8 +100,9 @@ impl Panel {
             .parked
             .get(conversation)
             .is_some_and(|d| d.retry.is_some())
+            && let Some(sent) = self.parked.remove(conversation)
         {
-            self.parked.remove(conversation);
+            self.delivered.extend(sent.files);
         }
     }
 }

@@ -42,6 +42,9 @@ pub(super) struct Panel {
     unlocked: bool,
     history: bool,
     files: Vec<std::path::PathBuf>,
+    /// Files a confirmed send carried, for the app to remove what it wrote
+    /// for them.
+    delivered: Vec<std::path::PathBuf>,
     security: Option<Security>,
     /// What this device keeps about each person's safety code, as the core
     /// last answered. A code said to differ blocks writing and calls until
@@ -1019,7 +1022,7 @@ impl ChatScene {
                 if here == Some(message.channel_id.as_str()) {
                     p.field = Draft::default();
                     p.retry = None;
-                    p.files.clear();
+                    p.delivered.append(&mut p.files);
                     p.scroll = 0;
                 } else {
                     p.sent_from_parked(&message.channel_id);
@@ -3023,6 +3026,20 @@ mod tests {
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,paths,..}))if conversation=="dm"&&peer=="maja"&&paths==[std::path::Path::new("first.png"), std::path::Path::new("second.png")])
         );
+        // Once the send is confirmed, its files are handed back for the app
+        // to remove what it wrote for them.
+        assert!(scene.take_delivered_files().is_empty());
+        let mut sent = page(false).messages.remove(0);
+        sent.channel_id = "dm".into();
+        scene.social_result(View::Sent(sent));
+        assert_eq!(
+            scene.take_delivered_files(),
+            [
+                std::path::PathBuf::from("first.png"),
+                std::path::PathBuf::from("second.png")
+            ]
+        );
+        assert!(scene.take_delivered_files().is_empty());
     }
     #[test]
     fn escape_in_a_conversation_keeps_it_open_with_its_draft_and_files() {

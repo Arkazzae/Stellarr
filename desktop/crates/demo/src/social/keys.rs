@@ -29,9 +29,13 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
 }
 
 impl ChatScene {
+    /// The files of the conversations' confirmed sends since the last look.
+    pub fn take_delivered_files(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.social.delivered)
+    }
     /// Whether a paste in the conversation brings files: the field has the
     /// keyboard and takes them as a drop would.
-    pub(crate) fn dm_pastes(&self) -> bool {
+    pub fn dm_pastes(&self) -> bool {
         let p = &self.social;
         self.dm_composing()
             && !p.pending

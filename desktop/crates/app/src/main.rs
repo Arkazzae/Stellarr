@@ -7,6 +7,7 @@ mod input;
 mod instance;
 mod journal;
 mod notices;
+mod pasted;
 mod pointer;
 mod quads;
 mod session;
@@ -123,6 +124,8 @@ enum Wake {
     Gpu,
     /// A second start handed over: the main window comes forward.
     Raise,
+    /// A picture pasted into a conversation is on disk, ready to go in.
+    Pasted(std::path::PathBuf),
 }
 
 /// Wakes the loop with [Wake::Gpu] from the thread a GPU callback runs on.
@@ -472,6 +475,9 @@ struct State {
     /// for an activity page.
     focused: Option<Role>,
     holding: Option<Role>,
+    /// Pictures pasted into conversations, on disk while they wait.
+    pasted: pasted::Pasted,
+    wake: EventLoopProxy<crate::Wake>,
 }
 
 impl State {
@@ -499,7 +505,9 @@ impl State {
             None,
         )?;
         let demo = matches!(mode, Mode::Benchmark | Mode::Idle);
-        let mut scene = Session::new(wake, demo, mode == Mode::Smoke);
+        // Pictures an earlier run left behind go, away from the first frame.
+        std::thread::spawn(|| pasted::Pasted::default().sweep());
+        let mut scene = Session::new(wake.clone(), demo, mode == Mode::Smoke);
         let stage_bench = demo && stage_bench::setup(&mut scene);
         let mut state = Self {
             main,
@@ -513,12 +521,44 @@ impl State {
             recovery: None,
             focused: None,
             holding: None,
+            pasted: pasted::Pasted::default(),
+            wake,
         };
         state
             .scene
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
         state.main.resize(&mut state.scene)?;
         Ok(state)
+    }
+
+    /// A conversation sends files from disk: the picture becomes a PNG
+    /// file away from the window's thread and goes in as a dropped file
+    /// once written.
+    fn paste_into_conversation(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+        let Ok(path) = self.pasted.slot() else {
+            return;
+        };
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            if pasted::write(&path, width, height, &rgba).is_ok() {
+                let _ = wake.send_event(Wake::Pasted(path));
+            }
+        });
+    }
+    /// A pasted picture is written: it joins the conversation's files if
+    /// the field still takes them, and is removed otherwise.
+    fn pasted_written(&mut self, path: std::path::PathBuf, now: u64) {
+        if self
+            .scene
+            .shortcut_scene()
+            .is_some_and(|chat| chat.dm_pastes())
+        {
+            if self.scene.event(Event::Drop(path), now) {
+                self.redraw(Cause::Input);
+            }
+        } else {
+            self.pasted.forget(&[path]);
+        }
     }
 
     fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
@@ -753,7 +793,11 @@ impl State {
                 if let Some((width, height, rgba)) = self.main.input.picture.take()
                     && let Some(chat) = self.scene.shortcut_scene()
                 {
-                    pasted |= chat.paste_picture(width, height, rgba);
+                    if chat.dm_pastes() {
+                        self.paste_into_conversation(width, height, rgba);
+                    } else {
+                        pasted |= chat.paste_picture(width, height, rgba);
+                    }
                 }
                 if pasted {
                     self.redraw(Cause::Input);
@@ -1469,7 +1513,12 @@ impl ApplicationHandler<Wake> for App {
         let now = s.start.elapsed().as_millis() as u64;
         match event {
             Wake::Client => {
-                if s.scene.receive(now) {
+                // A confirmed send's pasted pictures are no longer needed.
+                let received = s.scene.receive(now);
+                if let Some(chat) = s.scene.shortcut_scene() {
+                    s.pasted.forget(&chat.take_delivered_files());
+                }
+                if received {
                     let cause = if s.scene.take_stage_only() {
                         Cause::Pictures
                     } else {
@@ -1489,6 +1538,7 @@ impl ApplicationHandler<Wake> for App {
                     window.request_user_attention(Some(UserAttentionType::Informational));
                 }
             }
+            Wake::Pasted(path) => s.pasted_written(path, now),
         }
     }
 
