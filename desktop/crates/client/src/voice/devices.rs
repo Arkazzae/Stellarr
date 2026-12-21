@@ -2,7 +2,7 @@
 //! names are resolved again at open. A device that is missing or lost gives
 //! way to the system's, as on the web, and the microphone's switch is told.
 use super::*;
-use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::traits::HostTrait;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceKind {
@@ -20,6 +20,10 @@ pub enum Fallback {
     Unavailable,
     /// It works again.
     Back,
+    /// The chosen device went away while the call was not using it, as
+    /// while muted: the choice is forgotten without a word, as the web
+    /// forgets it.
+    Forgotten,
 }
 #[derive(Debug, Default)]
 pub struct Choices([Vec<String>; 3]);
@@ -27,20 +31,8 @@ impl Choices {
     pub(super) fn scan() -> Self {
         let host = cpal::default_host();
         let mut lists = [
-            host.input_devices()
-                .ok()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.name().ok())
-                .take(128)
-                .collect(),
-            host.output_devices()
-                .ok()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.name().ok())
-                .take(128)
-                .collect(),
+            audio::names(host.input_devices().ok().into_iter().flatten()),
+            audio::names(host.output_devices().ok().into_iter().flatten()),
             video::cameras(),
         ];
         for names in &mut lists {
@@ -117,10 +109,10 @@ impl Controller {
     pub(super) fn fell_back(&mut self, kind: DeviceKind, change: Fallback) {
         let mic = kind == DeviceKind::Microphone;
         match change {
-            Fallback::Switched => {
+            Fallback::Switched | Fallback::Forgotten => {
                 self.routes.selected[kind as usize] = None;
                 self.save_choices();
-                if mic {
+                if mic && change == Fallback::Switched {
                     self.problem = Some(problem::Problem::device(problem::SWITCHED));
                 }
                 self.send();

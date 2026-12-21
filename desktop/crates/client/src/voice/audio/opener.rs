@@ -1,18 +1,32 @@
-//! The thread a call's microphone and speaker are opened and held on.
-//! Opening a device can take the system a good while, and the call's loop,
-//! which plays and sends every few milliseconds, must not wait for it. The
+//! The thread a call's microphone and speaker are opened, held and listed
+//! on. Opening a device, or asking the system which are plugged in, can take
+//! it a good while, and the call's loop, which plays and sends every few
+//! milliseconds, must not wait for it. The
 //! streams stay on this thread, which made them, as CPAL asks; the call
 //! feeds and reads them through the rings it is handed, and a stream closes
 //! here once the call lets go of what it was handed. One thread serves every
 //! call in turn, so one call's devices close before the next call's open.
 use super::{Flag, sink::Sink, source::Source};
+use cpal::traits::{DeviceTrait, HostTrait};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
-        mpsc::{Receiver, SendError, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, SendError, Sender, channel},
     },
+    time::{Duration, Instant},
+};
+
+/// How often the devices are listed while a call watches them, to follow
+/// devices plugged in or out. Not on Linux: ALSA lists a device only by
+/// opening it, which can take it from the sound server for a moment, and
+/// the sound server moves a stream on the system's route to a new device
+/// itself; a device unplugged there shows as its stream's error.
+const EVERY: Option<Duration> = if cfg!(target_os = "linux") {
+    None
+} else {
+    Some(Duration::from_secs(2))
 };
 
 /// An open a call asks for.
@@ -39,6 +53,28 @@ pub(in crate::voice) enum Answer<O> {
         ticket: u64,
         opened: Option<O>,
     },
+    Listed(Listing),
+}
+
+/// The devices plugged in, microphones then speakers, by name and sorted,
+/// and the system's own of each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::voice) struct Listing {
+    pub names: [Vec<String>; 2],
+    pub defaults: [Option<String>; 2],
+}
+
+/// The names of `devices` as the device menu lists them.
+pub(in crate::voice) fn names(devices: impl Iterator<Item = cpal::Device>) -> Vec<String> {
+    let mut names: Vec<String> = devices.filter_map(|d| d.name().ok()).take(128).collect();
+    tidy(&mut names);
+    names
+}
+
+fn tidy(names: &mut Vec<String>) {
+    names.retain(|n| !n.is_empty() && n.len() < 512);
+    names.sort();
+    names.dedup();
 }
 
 /// What a call is handed for an open device.
@@ -82,6 +118,8 @@ pub(in crate::voice) trait Backend {
     type Stream;
     type Opened: Send + 'static;
     fn open(&mut self, ask: &Ask, held: Held) -> Option<(Self::Stream, Self::Opened)>;
+    /// None when the system could not say, which is not the same as none.
+    fn list(&mut self) -> Option<Listing>;
 }
 
 enum Job<O> {
@@ -91,6 +129,8 @@ enum Job<O> {
         answer: Sender<Answer<O>>,
     },
     Close(u64),
+    /// Lists the devices on this, every little while, until it is gone.
+    Watch(Sender<Answer<O>>),
 }
 
 /// The thread, started on first use and again if it is ever gone.
@@ -98,18 +138,21 @@ pub(in crate::voice) struct Opener<O, M> {
     jobs: Mutex<Option<Sender<Job<O>>>>,
     /// Makes the backend, on the thread itself.
     make: M,
+    /// How often devices are listed for a call that watches them, if at all.
+    every: Option<Duration>,
     ids: AtomicU64,
 }
 
 /// The thread every call's devices open on.
 pub(in crate::voice) static DEVICES: Opener<Opened, fn() -> Cpal> =
-    Opener::new(system as fn() -> Cpal);
+    Opener::new(system as fn() -> Cpal, EVERY);
 
 impl<O, M> Opener<O, M> {
-    pub const fn new(make: M) -> Self {
+    pub const fn new(make: M, every: Option<Duration>) -> Self {
         Self {
             jobs: Mutex::new(None),
             make,
+            every,
             ids: AtomicU64::new(0),
         }
     }
@@ -145,7 +188,7 @@ where
                     ask = back;
                     *self.lock() = None;
                 }
-                Err(SendError(Job::Close(_))) => return,
+                Err(SendError(_)) => return,
             }
         }
         let _ = answer.send(Answer::Opened {
@@ -154,6 +197,15 @@ where
             opened: None,
         });
     }
+    /// Lists the devices on `answer` every little while, for as long as it
+    /// is answered. The first list is sent at once.
+    pub fn watch(&self, answer: &Sender<Answer<O>>) {
+        if self.every.is_some()
+            && let Some(jobs) = self.jobs()
+        {
+            let _ = jobs.send(Job::Watch(answer.clone()));
+        }
+    }
     fn lock(&self) -> MutexGuard<'_, Option<Sender<Job<O>>>> {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -161,10 +213,10 @@ where
         let mut jobs = self.lock();
         if jobs.is_none() {
             let (send, receive) = channel();
-            let make = self.make.clone();
+            let (make, every) = (self.make.clone(), self.every);
             std::thread::Builder::new()
                 .name("stellarr-audio".into())
-                .spawn(move || serve(make(), receive))
+                .spawn(move || serve(make(), receive, every))
                 .ok()?;
             *jobs = Some(send);
         }
@@ -172,10 +224,53 @@ where
     }
 }
 
-/// Opens and closes in the order asked, until nothing can ask any more.
-fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>) {
-    let mut held = Vec::new();
-    while let Ok(job) = jobs.recv() {
+/// A stream open on the thread, and what it is open on.
+struct Holding<S> {
+    id: u64,
+    input: bool,
+    device: Option<String>,
+    _stream: S,
+}
+
+/// Opens and closes in the order asked, and lists the devices for the
+/// calls that watch them while nothing waits, until nothing can ask any more.
+fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>, every: Option<Duration>) {
+    let mut held: Vec<Holding<B::Stream>> = Vec::new();
+    let mut watchers: Vec<Sender<Answer<B::Opened>>> = Vec::new();
+    let mut due = Instant::now();
+    loop {
+        let job = match every {
+            Some(every) if !watchers.is_empty() => {
+                match jobs.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                    Ok(job) => job,
+                    Err(RecvTimeoutError::Timeout) => {
+                        due = Instant::now() + every;
+                        let Ok(Some(mut listing)) =
+                            catch_unwind(AssertUnwindSafe(|| backend.list()))
+                        else {
+                            continue;
+                        };
+                        // A device held open is plugged in, though a busy one
+                        // may not be listed.
+                        for Holding { input, device, .. } in &held {
+                            if let Some(name) = device {
+                                listing.names[usize::from(!*input)].push(name.clone());
+                            }
+                        }
+                        listing.names.iter_mut().for_each(tidy);
+                        // Sent every time, so a call that is gone is noticed
+                        // and the listing stops with the last one.
+                        watchers.retain(|w| w.send(Answer::Listed(listing.clone())).is_ok());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            _ => match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => break,
+            },
+        };
         match job {
             Job::Open {
                 ask,
@@ -191,7 +286,12 @@ fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>) {
                     .ok()
                     .flatten()
                     .map(|(stream, opened)| {
-                        held.push((id, stream));
+                        held.push(Holding {
+                            id,
+                            input: ask.input,
+                            device: ask.request.device.clone(),
+                            _stream: stream,
+                        });
                         opened
                     });
                 // A call gone meanwhile drops what it was sent, which closes
@@ -203,7 +303,11 @@ fn serve<B: Backend>(mut backend: B, jobs: Receiver<Job<B::Opened>>) {
                 });
             }
             Job::Close(id) => {
-                let _ = catch_unwind(AssertUnwindSafe(|| held.retain(|(h, _)| *h != id)));
+                let _ = catch_unwind(AssertUnwindSafe(|| held.retain(|h| h.id != id)));
+            }
+            Job::Watch(answer) => {
+                watchers.push(answer);
+                due = Instant::now();
             }
         }
     }
@@ -231,13 +335,30 @@ impl Backend for Cpal {
             Some((stream, Opened::Speaker(sink)))
         }
     }
+    fn list(&mut self) -> Option<Listing> {
+        let host = cpal::default_host();
+        let name = |device: Option<cpal::Device>| device.and_then(|d| d.name().ok());
+        Some(Listing {
+            names: [
+                names(host.input_devices().ok()?),
+                names(host.output_devices().ok()?),
+            ],
+            defaults: [
+                name(host.default_input_device()),
+                name(host.default_output_device()),
+            ],
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{
-        sync::{Arc, atomic::AtomicBool},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize},
+        },
         thread::ThreadId,
         time::{Duration, Instant},
     };
@@ -249,6 +370,9 @@ mod tests {
         closed: Arc<Mutex<Vec<(String, ThreadId)>>>,
         /// Holds a "slow" device's open until the test lets it go.
         gate: Arc<Mutex<Option<Receiver<()>>>>,
+        /// What the system lists, or none when it cannot say.
+        listing: Arc<Mutex<Option<Listing>>>,
+        lists: Arc<AtomicUsize>,
     }
 
     struct Fake(World);
@@ -290,10 +414,15 @@ mod tests {
             };
             Some((stream, (name, held)))
         }
+        fn list(&mut self) -> Option<Listing> {
+            let listing = self.0.listing.lock().unwrap().clone();
+            self.0.lists.fetch_add(1, Ordering::Relaxed);
+            listing
+        }
     }
 
     fn opener(world: World) -> Opener<(String, Held), impl Fn() -> Fake + Clone + Send> {
-        Opener::new(move || Fake(world.clone()))
+        Opener::new(move || Fake(world.clone()), Some(Duration::from_millis(5)))
     }
 
     fn ask(device: Option<&str>, ticket: u64) -> Ask {
@@ -309,8 +438,10 @@ mod tests {
     }
 
     fn opened(answer: Answer<(String, Held)>) -> (u64, Option<(String, Held)>) {
-        let Answer::Opened { ticket, opened, .. } = answer;
-        (ticket, opened)
+        match answer {
+            Answer::Opened { ticket, opened, .. } => (ticket, opened),
+            Answer::Listed(_) => panic!("listed unasked"),
+        }
     }
 
     fn until(what: impl Fn() -> bool) {
@@ -389,5 +520,66 @@ mod tests {
         devices.open(ask(Some("USB"), 1), &answer);
         let (ticket, usb) = opened(answers.recv().unwrap());
         assert_eq!((ticket, usb.map(|u| u.0)), (1, Some("USB".into())));
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// Waits for the next list, taking what comes before it.
+    fn listed(
+        answers: &Receiver<Answer<(String, Held)>>,
+        kept: &mut Vec<(String, Held)>,
+    ) -> Listing {
+        loop {
+            match answers.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Answer::Listed(listing) => return listing,
+                Answer::Opened { opened, .. } => kept.extend(opened),
+            }
+        }
+    }
+
+    #[test]
+    fn a_watching_call_is_listed_to_with_its_held_devices_until_it_goes() {
+        let world = World::default();
+        let system = Listing {
+            names: [names(&["Built-in"]), names(&["Speakers"])],
+            defaults: [Some("Built-in".into()), Some("Speakers".into())],
+        };
+        *world.listing.lock().unwrap() = Some(system.clone());
+        let devices = opener(world.clone());
+        let (answer, answers) = channel();
+        let mut kept = vec![];
+        devices.watch(&answer);
+        assert_eq!(listed(&answers, &mut kept), system);
+        // A device held open counts as plugged in, though a busy one may not
+        // be listed.
+        devices.open(ask(Some("USB"), 1), &answer);
+        let with_usb = loop {
+            let listing = listed(&answers, &mut kept);
+            if !kept.is_empty() {
+                break listing;
+            }
+        };
+        assert_eq!(with_usb.names[0], names(&["Built-in", "USB"]));
+        assert_eq!(with_usb.names[1], names(&["Speakers"]));
+        // A list the system could not give is skipped, not sent as empty.
+        *world.listing.lock().unwrap() = None;
+        let lists = |n| {
+            let at = world.lists.load(Ordering::Relaxed) + n;
+            until(|| world.lists.load(Ordering::Relaxed) >= at);
+        };
+        // Two more lists, so the last one read before is out.
+        lists(2);
+        while answers.try_recv().is_ok() {}
+        lists(2);
+        assert!(answers.try_recv().is_err());
+        // A call that is gone stops the listing once it is noticed.
+        *world.listing.lock().unwrap() = Some(system);
+        drop(answers);
+        lists(1);
+        let after = world.lists.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(world.lists.load(Ordering::Relaxed) <= after + 1);
     }
 }

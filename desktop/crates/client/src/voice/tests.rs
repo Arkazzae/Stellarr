@@ -170,6 +170,25 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
 }
 
 #[test]
+fn a_microphone_gone_while_muted_is_forgotten_without_a_word() {
+    let (mut ui, rx) = controls();
+    ui.routes.selected = [Some("Headset".into()), Some("Speakers".into()), None];
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    ui.update(Update::Device(
+        1,
+        DeviceKind::Microphone,
+        Fallback::Forgotten,
+    ));
+    let sent = rx.borrow().clone().unwrap();
+    assert_eq!(
+        sent.routes.selected[..2],
+        [None, Some("Speakers".to_string())]
+    );
+    assert!(ui.problem.is_none() && ui.current.is_some());
+}
+
+#[test]
 fn message_sounds_and_the_ring_play_during_a_call() {
     use audio::memo::AlertRoute::{Call, Speaker};
     let (mut ui, rx) = controls();

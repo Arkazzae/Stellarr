@@ -2,9 +2,9 @@
 //! buffer with loss repair, the resampler and downmix that fit any device to
 //! 48 kHz mono, and the rule for which device to open when one fails.
 //!
-//! Every voice plays through its buffer and the speaker's resampler, and the
-//! microphone comes in through the downmix and the resampler; the rule's
-//! device watch is not wired yet.
+//! Every voice plays through its buffer and the speaker's resampler, the
+//! microphone comes in through the downmix and the resampler, and the rule
+//! follows the devices the device thread lists.
 #![allow(dead_code)]
 
 pub(super) mod downmix;

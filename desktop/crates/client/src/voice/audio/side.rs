@@ -3,7 +3,8 @@
 //! device that fails gives way or is retried; only a join's first
 //! microphone may end the call, as on the web. Opens are asked for and
 //! answered later, off the call's loop; an answer to an open the call has
-//! since given up on is dropped.
+//! since given up on is dropped. On the system's route the call follows the
+//! system to another device of its own, as a browser's default device does.
 use super::{
     super::{
         devices::Fallback,
@@ -34,6 +35,8 @@ pub(in crate::voice) struct Side<S> {
     ticket: u64,
     failed: Flag,
     asked: Option<Asked>,
+    /// The system's own device as last listed, once listed.
+    system: Option<Option<String>>,
 }
 
 impl<S> Side<S> {
@@ -44,6 +47,7 @@ impl<S> Side<S> {
             ticket: 0,
             failed: Flag::default(),
             asked: None,
+            system: None,
         }
     }
     pub fn close(&mut self) {
@@ -108,6 +112,22 @@ impl<S> Side<S> {
         let step = self.route.opened(ticket, result, now);
         self.settle(step, ask, changes)
     }
+    /// The devices now plugged in, sorted, and the system's own.
+    pub fn inventory(
+        &mut self,
+        names: Vec<String>,
+        system: Option<String>,
+        ask: Ask<'_>,
+        changes: &mut Vec<Fallback>,
+    ) {
+        let moved = self.system.as_ref().is_some_and(|s| *s != system);
+        self.system = Some(system);
+        let mut step = self.route.inventory(names);
+        if step.open.is_none() && moved && self.stream.is_some() && self.route.chosen().is_none() {
+            step = self.route.choose(None);
+        }
+        let _ = self.settle(step, ask, changes);
+    }
     fn give_up(&mut self) {
         if let Some(asked) = self.asked.take() {
             asked.wanted.store(false, Ordering::Relaxed);
@@ -118,6 +138,7 @@ impl<S> Side<S> {
             Some(Notice::Missing(_) | Notice::Lost(_)) => Some(Fallback::Switched),
             Some(Notice::Unavailable | Notice::Denied) => Some(Fallback::Unavailable),
             Some(Notice::Back) => Some(Fallback::Back),
+            None if step.forget => Some(Fallback::Forgotten),
             None => None,
         });
         if step.abort.is_some() {
@@ -355,5 +376,102 @@ mod tests {
         mic.keep(false, t, &mut |r| asked.push_back(r), &mut changes);
         assert_eq!((asked.len(), Rc::strong_count(&usb)), (1, 1));
         assert!(changes.is_empty());
+    }
+
+    impl Host {
+        /// Lists the devices to a side as the device thread does, then
+        /// answers what it asked for.
+        fn inventory(
+            &mut self,
+            side: &mut Side<()>,
+            names: &[&str],
+            system: Option<&str>,
+            changes: &mut Vec<Fallback>,
+        ) {
+            let names = names.iter().map(|n| n.to_string()).collect();
+            let system = system.map(str::to_string);
+            side.inventory(names, system, &mut |r| self.asked.push_back(r), changes);
+            self.answer(side, Instant::now(), changes);
+        }
+    }
+
+    #[test]
+    fn the_systems_route_follows_the_system_and_a_named_choice_stays() {
+        let t = Instant::now();
+        let mut host = Host::with(&[None, Some("USB")]);
+        let mut speaker = Side::<()>::new(Route::speaker(None));
+        let mut changes = vec![];
+        host.keep(&mut speaker, true, t, &mut changes);
+        // The first list is only learnt.
+        host.inventory(&mut speaker, &["Built-in"], Some("Built-in"), &mut changes);
+        assert_eq!(host.opened.len(), 1);
+        // The system moving to another device of its own moves the call, and
+        // the stream it leaves closes before the next is asked for.
+        let mut asked = VecDeque::new();
+        let (names, system) = (vec!["Built-in".to_string()], Some("Dock".to_string()));
+        speaker.inventory(names, system, &mut |r| asked.push_back(r), &mut changes);
+        assert!(speaker.stream.is_none() && asked.len() == 1);
+        host.asked = asked;
+        host.answer(&mut speaker, t, &mut changes);
+        assert!(speaker.stream.is_some());
+        // So does a device plugged in, which may have become the system's.
+        host.inventory(
+            &mut speaker,
+            &["Built-in", "USB"],
+            Some("Dock"),
+            &mut changes,
+        );
+        assert_eq!((host.opened.len(), changes.len()), (3, 0));
+        // A named choice is left alone.
+        let mut mic = Side::<()>::new(Route::microphone(Some("USB".into())));
+        host.keep(&mut mic, true, t, &mut changes);
+        host.inventory(
+            &mut mic,
+            &["Built-in", "USB"],
+            Some("Built-in"),
+            &mut changes,
+        );
+        host.inventory(&mut mic, &["Built-in", "USB"], Some("Dock"), &mut changes);
+        host.inventory(
+            &mut mic,
+            &["Built-in", "Dock", "USB"],
+            Some("Dock"),
+            &mut changes,
+        );
+        assert_eq!(host.last(), Some(Some("USB")));
+        assert_eq!((host.opened.len(), changes.len()), (4, 0));
+    }
+
+    #[test]
+    fn a_choice_gone_while_unused_is_forgotten_without_a_word() {
+        let t = Instant::now();
+        let mut host = Host::with(&[None, Some("USB")]);
+        let mut mic = Side::<()>::new(Route::microphone(Some("USB".into())));
+        let mut changes = vec![];
+        host.keep(&mut mic, true, t, &mut changes);
+        host.inventory(
+            &mut mic,
+            &["Built-in", "USB"],
+            Some("Built-in"),
+            &mut changes,
+        );
+        // Muted, it goes: the choice is forgotten and nothing is opened.
+        mic.close();
+        host.inventory(&mut mic, &["Built-in"], Some("Built-in"), &mut changes);
+        assert_eq!(changes, [Fallback::Forgotten]);
+        assert_eq!((mic.route.chosen(), host.opened.len()), (None, 1));
+        // In use, its going is told, and the system's takes its place.
+        let mut mic = Side::<()>::new(Route::microphone(Some("USB".into())));
+        host.plugged.insert(Some("USB".into()));
+        host.keep(&mut mic, true, t, &mut changes);
+        host.inventory(
+            &mut mic,
+            &["Built-in", "USB"],
+            Some("Built-in"),
+            &mut changes,
+        );
+        host.inventory(&mut mic, &["Built-in"], Some("Built-in"), &mut changes);
+        assert_eq!(changes, [Fallback::Forgotten, Fallback::Switched]);
+        assert_eq!(host.last(), Some(None));
     }
 }

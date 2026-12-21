@@ -21,7 +21,8 @@ use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use opener::{Answer, Ask, Opened, Request};
+pub(super) use opener::names;
+use opener::{Answer, Ask, Listing, Opened, Request};
 pub(super) use processing::{Noise, RATES, Tuning};
 pub(super) use share::Share;
 use std::{
@@ -59,6 +60,7 @@ pub(super) struct Devices {
 impl Default for Devices {
     fn default() -> Self {
         let (answer, answers) = channel();
+        opener::DEVICES.watch(&answer);
         Self {
             speaker: side::Side::new(Route::speaker(None)),
             microphone: side::Side::new(Route::microphone(None)),
@@ -114,32 +116,46 @@ impl Devices {
     pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
         let now = Instant::now();
         let joining = !std::mem::replace(&mut self.started, true);
-        let mut changes = vec![];
+        let (mut changes, mut speaker_changes) = (vec![], vec![]);
         let mut ended = None;
         let answer = &self.answer;
-        while let Ok(Answer::Opened {
-            input,
-            ticket,
-            opened,
-        }) = self.answers.try_recv()
-        {
-            if input {
-                let source = opened.and_then(Opened::microphone);
-                let mut ask = asking(answer, true);
-                let failure = self
-                    .microphone
-                    .opened(ticket, source, now, &mut ask, &mut changes);
-                ended = ended.or(failure);
-                self.changes
-                    .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
-            } else {
-                let sink = opened.and_then(Opened::speaker);
-                self.speaker
-                    .opened(ticket, sink, now, &mut asking(answer, false), &mut changes);
-                self.changes
-                    .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
+        while let Ok(told) = self.answers.try_recv() {
+            match told {
+                Answer::Opened {
+                    input: true,
+                    ticket,
+                    opened,
+                } => {
+                    let source = opened.and_then(Opened::microphone);
+                    let mut ask = asking(answer, true);
+                    let failure =
+                        self.microphone
+                            .opened(ticket, source, now, &mut ask, &mut changes);
+                    ended = ended.or(failure);
+                }
+                Answer::Opened { ticket, opened, .. } => {
+                    let sink = opened.and_then(Opened::speaker);
+                    let mut ask = asking(answer, false);
+                    self.speaker
+                        .opened(ticket, sink, now, &mut ask, &mut speaker_changes);
+                }
+                Answer::Listed(Listing {
+                    names: [inputs, outputs],
+                    defaults: [input, output],
+                }) => {
+                    let mut ask = asking(answer, true);
+                    self.microphone
+                        .inventory(inputs, input, &mut ask, &mut changes);
+                    let mut ask = asking(answer, false);
+                    self.speaker
+                        .inventory(outputs, output, &mut ask, &mut speaker_changes);
+                }
             }
         }
+        self.changes
+            .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
+        self.changes
+            .extend(speaker_changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         if closed || deaf {
             self.microphone.close();
         }
