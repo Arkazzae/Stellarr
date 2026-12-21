@@ -31,11 +31,15 @@ const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 const CHANGED: &str = crate::encryption::CODE_CHANGED;
 const CODE: &str = crate::encryption::NO_KEPT_KEY;
 const GAVE_UP: &str = crate::encryption::GAVE_UP;
+const SEND_FAILED: &str = crate::encryption::SEND_FAILED;
 const NO_HISTORY: &str = "Brak dostępnych kluczy historii.";
 // Someone else's key or epoch arrived between two reads of the keys. The
 // next round reads them again; the rounds end in GAVE_UP, so it is never
 // shown.
 const MOVED: &str = "moved";
+// A new epoch refused because encryption is off. A message shows
+// SEND_FAILED for it and a call LOCKED, so it is never shown either.
+const OFF: &str = "off";
 // The web's rounds and refusal codes (client.ts 147–150): a new epoch
 // refused with ROTATE_CODES and a message refused with SEND_CODES start
 // another round with the keys read again. A message whose answer was lost is
@@ -438,23 +442,44 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
     .await
 }
 
-// The answer, or None when the server refused with a 409 naming one of
-// `codes`. Any other refusal is worded as for every request.
+// A conversation's encryption as views carry it: none once it is off.
+fn state_of(encryption: &Value) -> Option<crate::social::Encryption> {
+    serde_json::from_value::<crate::social::Encryption>(encryption.clone())
+        .ok()
+        .filter(|e| e.state != "off")
+}
+
+// How a request the server may refuse with a code came back.
+enum Answer<T> {
+    Taken(T),
+    // A 409 naming one of the codes asked about.
+    Refused,
+    // A 409 saying encryption is off (client.ts 648, 1204–1207).
+    Off,
+    // The request itself failed, the only failure the web's transport calls
+    // a network error (transport.ts 92–107): nothing came back at all.
+    Unsent,
+}
+// Any other refusal is worded as for every request; a server error or an
+// answer cut short is not a request that failed to go out.
 async fn coded<T: serde::de::DeserializeOwned>(
     request: reqwest::RequestBuilder,
     codes: &[&str],
-) -> ResultWire<Option<T>> {
-    let response = request.send().await.map_err(|_| NETWORK)?;
+) -> ResultWire<Answer<T>> {
+    let Ok(response) = request.send().await else {
+        return Ok(Answer::Unsent);
+    };
     let status = response.status().as_u16();
     if status == 409 {
         let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
-        if refusal["code"].as_str().is_some_and(|c| codes.contains(&c)) {
-            return Ok(None);
-        }
-        return http::status(status).map(|_| None);
+        return match refusal["code"].as_str() {
+            Some(code) if codes.contains(&code) => Ok(Answer::Refused),
+            Some("encryption-off") => Ok(Answer::Off),
+            _ => http::status(status).map(|_| Answer::Refused),
+        };
     }
     http::status(status)?;
-    http::decode(response).await.map(Some)
+    http::decode(response).await.map(Answer::Taken)
 }
 
 /// What an encrypted message carries besides its text: the files, uploaded
@@ -565,6 +590,9 @@ pub(crate) struct Vault {
     pub(crate) calls: tokio::sync::watch::Sender<Option<std::sync::Weak<Epoch>>>,
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
+    // The conversation the last send or call start locked, and the state
+    // its keys were read in.
+    locked_in: Option<(String, Option<crate::social::Encryption>)>,
     locker: Locker,
     reading: Option<String>,
     protected: HashSet<String>,
@@ -654,6 +682,7 @@ impl Vault {
 
     pub fn lock(&mut self) {
         self.retry = None;
+        self.locked_in = None;
         self.calls.send_replace(None);
         self.unlocked = None;
         self.active = None;
@@ -675,10 +704,43 @@ impl Vault {
         self.open_for(id).is_none()
     }
     // Keys that no longer belong to this conversation lock it, as a key
-    // event would.
-    fn revoke(&mut self, id: &str) {
+    // event would, in the state they were read in.
+    fn revoke(&mut self, id: &str, keys: &Value) {
         self.lock();
         self.protect(id);
+        self.locked_in = Some((id.into(), state_of(&keys["encryption"])));
+    }
+    /// The view a send or call start that locked `id` leaves: the
+    /// conversation changed, in the state its keys were just read in, so
+    /// encryption switched off says off.
+    pub(crate) fn locked(&mut self, id: &str) -> Option<crate::social::View> {
+        let (locked, state) = self.locked_in.take().filter(|(locked, _)| locked == id)?;
+        self.revoked(&locked)
+            .then(|| crate::social::View::Changed(locked, state))
+    }
+    /// The epoch an encrypted call starts with, as the web's
+    /// sendingCallKeys (client.ts 798–806): the one the next message would
+    /// go out with. When deciding it locked the conversation, the view that
+    /// says so comes with it.
+    pub(crate) async fn call_keys(
+        &mut self,
+        api: &Api,
+        id: &str,
+        peer: &str,
+    ) -> (
+        ResultWire<std::sync::Arc<Epoch>>,
+        Option<crate::social::View>,
+    ) {
+        let result = match self.sending(api, id, peer).await {
+            Err(OFF) => Err(LOCKED),
+            other => other,
+        };
+        let locked = if result.is_err() {
+            self.locked(id)
+        } else {
+            None
+        };
+        (result, locked)
     }
     pub async fn changed(
         &mut self,
@@ -686,7 +748,7 @@ impl Vault {
         name: &str,
         data: &Value,
     ) -> Option<crate::social::View> {
-        use crate::social::{Encryption, View};
+        use crate::social::View;
         let id = data["conversationId"].as_str()?;
         if self.reading.as_deref() == Some(id) {
             self.lock();
@@ -727,10 +789,7 @@ impl Vault {
             self.lock();
         }
         self.protect(id);
-        let state = serde_json::from_value::<Encryption>(encryption)
-            .ok()
-            .filter(|e| e.state != "off");
-        Some(View::Changed(id.to_owned(), state))
+        Some(View::Changed(id.to_owned(), state_of(&encryption)))
     }
     // Whether the conversation open for sending goes on after a key event:
     // a new epoch, ours or one that opens here under a code that may be
@@ -1121,7 +1180,7 @@ impl Vault {
                 || keys["self"]["accountKey"] != own
                 || keys["encryption"]["state"] != "on"
             {
-                self.revoke(id);
+                self.revoke(id, &keys);
                 return Err(LOCKED);
             }
             let pin = setup::safety(&keys)?;
@@ -1132,7 +1191,7 @@ impl Vault {
                 return Ok(active.clone());
             }
             let Some(private) = self.locker.account(&own).await? else {
-                self.revoke(id);
+                self.revoke(id, &keys);
                 return Err(LOCKED);
             };
             let current = (!keys["encryption"]["currentEpochId"].is_null())
@@ -1174,9 +1233,10 @@ impl Vault {
     /// 1162–1212): each round decides the epoch and posts with the same
     /// client message id; a refusal because the epoch is no longer current
     /// or no longer covers every key, after a key event this device missed,
-    /// starts another round, at most four. A lost answer is posted again,
-    /// twice at most and without counting the round, so the server takes it
-    /// as the same message.
+    /// starts another round, at most four. A request that did not go out
+    /// is posted again, twice at most and without counting the round, so
+    /// the server takes it as the same message (client.ts 1199–1203). A
+    /// server error or an answer cut short is not posted again.
     pub(crate) async fn post(
         &mut self,
         api: &Api,
@@ -1186,18 +1246,24 @@ impl Vault {
         let url = format!("{}/api/social/conversations/{id}/messages", api.origin);
         let (mut rounds, mut lost) = (0, 0);
         while rounds < MAX_ATTEMPTS {
-            let epoch = self.sending(api, id, peer).await?;
+            let epoch = match self.sending(api, id, peer).await {
+                Err(OFF) => return Err(SEND_FAILED),
+                other => other?,
+            };
             let payload = outgoing.seal(&epoch, text)?;
             let request = api.session(api.client.post(&url)).json(&json!({
                 "encrypted": payload,
                 "clientMessageId": key,
                 "attachmentIds": outgoing.ids(),
             }));
-            match coded(request, &SEND_CODES).await {
-                Ok(Some(message)) => return Ok(message),
-                Ok(None) => rounds += 1,
-                Err(NETWORK) if lost < NETWORK_RETRIES => lost += 1,
-                Err(error) => return Err(error),
+            match coded(request, &SEND_CODES).await? {
+                Answer::Taken(message) => return Ok(message),
+                Answer::Refused => rounds += 1,
+                Answer::Unsent if lost < NETWORK_RETRIES => lost += 1,
+                Answer::Unsent => return Err(NETWORK),
+                // As the web's send (client.ts 1204–1207); the next send
+                // reads the keys again and finds encryption off.
+                Answer::Off => return Err(SEND_FAILED),
             }
         }
         Err(GAVE_UP)

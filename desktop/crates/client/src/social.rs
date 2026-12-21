@@ -361,17 +361,17 @@ impl Submission {
         ));
         let response: ResultWire<Message> = if let Some(outgoing) = encrypted.as_mut() {
             // The epoch is decided now, with the keys read again.
-            let state = vault.encryption(&conversation);
-            match vault
+            let result = vault
                 .post(api, [&conversation, &peer, &text, &key], outgoing)
-                .await
+                .await;
+            // The keys no longer belong here: locked, as a key event does,
+            // in the state they were read in.
+            if result.is_err()
+                && let Some(changed) = vault.locked(&conversation)
             {
-                // The keys no longer belong here: locked, as a key event does.
-                Err(_) if state.is_some() && vault.revoked(&conversation) => {
-                    return Ok(View::Changed(conversation, state));
-                }
-                other => other,
+                return Ok(changed);
             }
+            result
         } else {
             if !vault.plain(&conversation) {
                 return Err(INVALID);

@@ -996,17 +996,13 @@ impl Chat<'_> {
                     continue;
                 }
                 Some((id, peer, reply)) = call_keys.recv() => {
-                    // As the web's sendingCallKeys (client.ts 798–806): an
-                    // encrypted call starts with the epoch the next message
-                    // would go out with.
-                    let state = self.vault.encryption(&id);
-                    let result = self.vault.sending(&self.api, &id, &peer).await;
+                    let (result, locked) = self.vault.call_keys(&self.api, &id, &peer).await;
                     let _ = reply.send(result.clone());
                     if matches!(result, Err(SESSION)) {
                         return Err(SESSION);
                     }
-                    if result.is_err() && state.is_some() && self.vault.revoked(&id) {
-                        self.out.emit(Event::Social(View::Changed(id, state))).await;
+                    if let Some(locked) = locked {
+                        self.out.emit(Event::Social(locked)).await;
                     }
                     continue;
                 }

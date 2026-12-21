@@ -192,8 +192,11 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
         .json(&body);
     // As the web's decideEpoch: someone else's epoch or key came first, so
     // the keys are read again.
-    let Some(answer) = coded::<Value>(request, &ROTATE_CODES).await? else {
-        return Err(MOVED);
+    let answer = match coded::<Value>(request, &ROTATE_CODES).await? {
+        Answer::Taken(answer) => answer,
+        Answer::Refused => return Err(MOVED),
+        Answer::Unsent => return Err(NETWORK),
+        Answer::Off => return Err(OFF),
     };
     if &answer["id"] != epoch || answer["version"] != 2 {
         return Err(LOCKED);

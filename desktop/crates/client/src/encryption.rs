@@ -71,6 +71,11 @@ pub const CODE_CHANGED: &str = "Zmiana kodu bezpieczeństwa. Sprawdź tożsamoś
 /// gives up. Nothing is wrong with the code; trying again usually works.
 pub const GAVE_UP: &str = "Klucze rozmowy wciąż się zmieniają. Spróbuj ponownie.";
 
+/// A message refused because encryption was switched off meanwhile, in the
+/// web's words for a failed send. The next send reads the keys again, finds
+/// encryption off and says the conversation changed.
+pub const SEND_FAILED: &str = "Nie udało się wysłać wiadomości. Spróbuj ponownie.";
+
 /// What this device keeps about a person's safety code, as the web keeps
 /// its verifications.
 #[derive(Debug, Clone, PartialEq, Eq)]

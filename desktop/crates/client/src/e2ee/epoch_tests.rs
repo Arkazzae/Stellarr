@@ -27,6 +27,10 @@ enum Before {
     Off,
     /// The connection closes before the message is stored.
     HangUp,
+    /// The server fails with a 500 before the message is stored.
+    Fail,
+    /// The message is stored and its answer cut short.
+    Cut,
 }
 
 /// The conversation as the server keeps it, answering as the real one does
@@ -262,6 +266,11 @@ impl Stand {
             ("POST", p) if p.ends_with("/messages") => {
                 match self.before_messages.pop_front() {
                     Some(Before::HangUp) => return (0, Value::Null),
+                    Some(Before::Fail) => return (500, json!({})),
+                    Some(Before::Cut) => {
+                        self.post(&body);
+                        return (1, Value::Null);
+                    }
                     Some(Before::Theirs) => {
                         self.theirs();
                     }
@@ -308,6 +317,13 @@ fn serve(stand: Arc<Mutex<Stand>>) -> Arc<Api> {
             let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let (status, reply) = stand.lock().unwrap().reply(method, path, body);
             if status == 0 {
+                continue;
+            }
+            if status == 1 {
+                // Fewer bytes than announced, then the connection closes.
+                let cut =
+                    "HTTP/1.1 200 X\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"id\"";
+                let _ = stream.into_inner().write_all(cut.as_bytes());
                 continue;
             }
             let reply = reply.to_string();
@@ -543,6 +559,21 @@ async fn a_lost_answer_is_posted_again_twice_without_counting_a_round() {
 }
 
 #[tokio::test]
+async fn only_a_request_that_did_not_go_out_is_posted_again() {
+    // As the web's transport (transport.ts 92–107): a server error or an
+    // answer cut short is no network error, so the send ends there and the
+    // composer keeps it to try again.
+    for before in [Before::Fail, Before::Cut] {
+        let mut chat = Chat::new(false).await;
+        assert_eq!(chat.unlock("").await, Ok(true));
+        chat.before_messages(&[before]);
+        assert_eq!(chat.send("once").await.unwrap_err(), NETWORK, "{before:?}");
+        assert_eq!(chat.messages().len(), 1, "{before:?}");
+        assert!(chat.vault.retry.is_some(), "{before:?}");
+    }
+}
+
+#[tokio::test]
 async fn four_rounds_and_no_more() {
     let mut chat = Chat::new(true).await;
     assert_eq!(chat.unlock("").await, Ok(true));
@@ -561,9 +592,49 @@ async fn four_rounds_and_no_more() {
     let mut chat = Chat::new(true).await;
     assert_eq!(chat.unlock("").await, Ok(true));
     chat.before_epochs(&[Before::Off]);
-    assert!(chat.send("x").await.is_err());
+    assert_eq!(chat.send("x").await.unwrap_err(), SEND_FAILED);
     assert_eq!(chat.epochs().len(), 1);
     assert_eq!(chat.refused(), ["encryption-off"]);
+}
+
+#[tokio::test]
+async fn encryption_switched_off_meanwhile_is_said_as_on_the_web() {
+    // The message is refused: the web's words for a failed send, and the
+    // conversation stays as it was (client.ts 1204–1207).
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.before_messages(&[Before::Off]);
+    assert_eq!(chat.send("refused").await.unwrap_err(), SEND_FAILED);
+    assert_eq!(chat.refused(), ["encryption-off"]);
+    assert!(!chat.vault.revoked(&chat.id));
+    // The next send reads the keys again and finds encryption off: the
+    // conversation changed, and the view says off, not the state before.
+    let id = chat.id.clone();
+    let next = chat.send("next").await;
+    assert!(
+        matches!(&next, Ok(View::Changed(changed, None)) if *changed == id),
+        "{next:?}"
+    );
+    assert_eq!(chat.messages().len(), 1);
+
+    // A call start that finds it off says so the same way.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.stand.lock().unwrap().keys["encryption"]["state"] = json!("off");
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let (result, locked) = chat.vault.call_keys(&api, &id, &peer).await;
+    assert!(matches!(result, Err(LOCKED)));
+    assert!(matches!(&locked, Some(View::Changed(changed, None)) if *changed == id));
+    // Nothing more to say once it was said, nor for a refusal that does
+    // not lock.
+    assert!(chat.vault.locked(&id).is_none());
+    let mut chat = Chat::new(true).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.before_epochs(&[Before::Off]);
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let (result, locked) = chat.vault.call_keys(&api, &id, &peer).await;
+    assert!(matches!(result, Err(LOCKED)));
+    assert!(locked.is_none() && !chat.vault.revoked(&chat.id));
 }
 
 #[tokio::test]
