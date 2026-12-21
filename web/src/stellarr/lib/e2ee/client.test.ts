@@ -204,7 +204,7 @@ describe("encryption client", () => {
       expect((await ola.client.decode(stored(server))).content).toBe("reply");
     });
 
-    it("reads a legacy account envelope but never reuses it for messages or calls", async () => {
+    it("opens no epoch sealed the old way, a key to each recipient, and never sends under one", async () => {
       const { server, ada, ola, send } = await pair();
       const id = server.conversationId;
       const epochId = crypto.randomUUID();
@@ -215,8 +215,9 @@ describe("encryption client", () => {
         const e = await wrapEpochKey(raw, fromBase64(accountKey!.publicKey), { conversationId: id, epochId, recipientKeyId });
         return { recipientKeyId, ephemeralPublicKey: toBase64(e.ephemeralPublicKey), iv: toBase64(e.iv), ciphertext: toBase64(e.ciphertext) };
       }));
+      // However it is labelled, an envelope holding the key itself is not one.
       server.epochs.push({
-        epoch: { id: epochId, sequence: 1, previousEpochId: null, createdById: ada.userId,
+        epoch: { version: 2, id: epochId, sequence: 1, previousEpochId: null, createdById: ada.userId,
           createdAt: new Date().toISOString(), recipients: keys.recipients, envelopes: [] },
         envelopes,
       });
@@ -227,12 +228,14 @@ describe("encryption client", () => {
         clientMessageId: crypto.randomUUID(), attachmentIds: [],
         encrypted: { epochId, iv: toBase64(body.iv), ciphertext: toBase64(body.ciphertext) },
       });
-      expect((await ola.client.decode(wire)).content).toBe("archive");
+      const read = await ola.client.decode(wire);
+      expect(read.sealed).toBeDefined();
+      expect(read.content).toBe("");
       expect(await ola.client.callEpoch(id, 1)).toBeNull();
-      // Even a relabelled legacy envelope, already cached for reading, cannot supply a live key.
-      server.epochs[0]!.epoch.version = 2;
+
       await send(ola, "current");
-      expect(server.epochs[1]?.epoch.version).toBe(2);
+      expect(server.epochs).toHaveLength(2);
+      expect(stored(server).encrypted?.epochId).toBe(server.epochs[1]?.epoch.id);
       expect((await ada.client.decode(stored(server))).content).toBe("current");
     });
 
