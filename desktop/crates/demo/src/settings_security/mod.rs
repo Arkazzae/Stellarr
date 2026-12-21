@@ -63,6 +63,8 @@ pub(crate) enum Target {
     Send,
     Copy,
     Saved,
+    /// The box that remembers this device with the new method.
+    Remember,
 }
 impl Target {
     /// A number for the settings sheet, which knows controls by it. It stays
@@ -166,6 +168,8 @@ pub enum Ceremony {
     Password(Secret),
     /// Sign in again at the provider at this index of the step's list.
     Provider(usize),
+    /// Remember this device with the new method, as the web's box.
+    Remember(bool),
     Acknowledge,
     Cancel,
 }
@@ -185,6 +189,10 @@ pub(crate) struct Pane {
     shown: bool,
     copied: bool,
     way: Option<Way>,
+    /// The days a new method may remember this device for, as the running
+    /// change said, and whether the box is ticked.
+    trust: Option<u32>,
+    remember: bool,
     /// The step dialog's keyboard and pointer; the sheet keeps its own.
     focus: Option<Target>,
     pressed: Option<Target>,
@@ -308,6 +316,8 @@ impl ChatScene {
         let a = &mut self.account;
         if task.restarts_session() {
             a.busy = true;
+            a.trust = None;
+            a.remember = false;
             a.set_step(Some(Step::Waiting));
         } else {
             a.loading = true;
@@ -387,6 +397,14 @@ impl ChatScene {
         };
         a.set_step(Some(step));
         answer
+    }
+    /// The running change may remember this device for `days` with the
+    /// method it sets up, as the web's form offers.
+    pub fn security_trust(&mut self, days: u32) {
+        let a = &mut self.account;
+        if a.busy {
+            a.trust = Some(days);
+        }
     }
     /// The change needs the account's password; `problem` says why it is
     /// asked again.
@@ -1044,6 +1062,11 @@ impl ChatScene {
                 let index = c.chosen;
                 let code = take(&mut a.inputs[0]);
                 self.ceremony(Ceremony::Verify(index, code, None))
+            }
+            (Step::Passkey | Step::Enter(_), Target::Remember) if a.trust.is_some() => {
+                a.remember = !a.remember;
+                let on = a.remember;
+                self.ceremony(Ceremony::Remember(on))
             }
             (Step::Passkey, Target::Primary) => {
                 let named = name(&mut a.inputs[1]);

@@ -207,6 +207,64 @@ fn a_wrong_code_keeps_the_step_and_clears_the_code() {
 }
 
 #[test]
+fn a_new_method_can_remember_this_device_as_on_the_web() {
+    let mut c = scene(680, 800, Page::Login);
+    click(&mut c, Target::Way(Way::Passkey));
+    c.take_action();
+    c.security_enrollment(choose(true, true));
+    assert!(matches!(c.account.step, Some(Step::Passkey)));
+    // Only once the change offers it.
+    assert!(!targets(&c).contains(&Target::Remember));
+    c.security_trust(14);
+    let order = targets(&c);
+    let at = |t: Target| order.iter().position(|&o| o == t).unwrap();
+    assert!(
+        at(Target::Step(1)) < at(Target::Remember) && at(Target::Remember) < at(Target::Primary)
+    );
+    let said = |c: &ChatScene| {
+        let (_, list) = c.step_pieces().unwrap();
+        list.iter().find_map(|p| match p {
+            Piece::Check(_, Target::Remember, on, label) => Some((*on, label.clone())),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        said(&c),
+        Some((
+            false,
+            "Nie pytaj o kod na tym urządzeniu przez 14 dni".into()
+        ))
+    );
+    click(&mut c, Target::Remember);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Remember(true)))
+    );
+    assert_eq!(said(&c).map(|s| s.0), Some(true));
+    click(&mut c, Target::Primary);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Passkey(None)))
+    );
+    // An app or mail code goes by itself at its sixth digit, so the box,
+    // still ticked, comes before it.
+    c.security_enrollment(enter());
+    let order = targets(&c);
+    let at = |t: Target| order.iter().position(|&o| o == t).unwrap();
+    assert!(
+        at(Target::Step(1)) < at(Target::Remember) && at(Target::Remember) < at(Target::Step(0))
+    );
+    assert_eq!(said(&c).map(|s| s.0), Some(true));
+    // The next change starts unticked and asks again.
+    c.chat_result(0, ResultView::Security(Box::new(view())));
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_enrollment(choose(true, true));
+    c.security_enrollment(enter());
+    assert!(!targets(&c).contains(&Target::Remember));
+}
+
+#[test]
 fn an_expired_step_ends_the_change_but_not_the_session() {
     let mut c = scene(680, 700, Page::Login);
     click(&mut c, Target::Regenerate);
@@ -779,6 +837,7 @@ fn preview_security() {
             click(c, Target::Way(Way::Totp));
             c.take_action();
             c.security_enrollment(choose(false, false));
+            c.security_trust(14);
             c.security_enrollment(enter());
         }),
         ("providers", 1280, 800, Page::Login, |c| {

@@ -724,6 +724,24 @@ impl ChatScene {
             }
             f.y += 46;
         };
+        // The web's box that remembers this device with the new method.
+        let remember = |f: &mut Flow| {
+            let Some(days) = a.trust else { return };
+            let label = tr_fmt!(
+                "Nie pytaj o kod na tym urządzeniu przez {} dni",
+                "Don't ask for a code on this device for {} days",
+                "Auf diesem Gerät {} Tage lang nicht nach einem Code fragen",
+                days
+            );
+            let lines = wrap(&label, 14, fw.saturating_sub(30)).count().max(1) as i32;
+            f.list.push(Piece::Check(
+                Rect::new(fx, f.y, fw, (lines * 20 + 4) as u32),
+                Target::Remember,
+                a.remember,
+                label,
+            ));
+            f.y += lines * 20 + 16;
+        };
         let cancel = Some(web!("common.cancel"));
         match step {
             Step::Waiting => {
@@ -908,6 +926,7 @@ impl ChatScene {
                 );
                 field(&mut f, 1, web!("auth.enroll.name"));
                 f.y = f.para(fx, f.y - 4, fw, web!("auth.enroll.nameHint"), 13, DIM) + 12;
+                remember(&mut f);
                 actions(
                     &mut f,
                     Some((web!("auth.enroll.createPasskey"), Tone::Primary)),
@@ -963,6 +982,8 @@ impl ChatScene {
                 }
                 field(&mut f, 1, web!("auth.enroll.name"));
                 f.y = f.para(fx, f.y - 4, fw, web!("auth.enroll.nameHint"), 13, DIM) + 12;
+                // Above the code, which goes as soon as its last digit is in.
+                remember(&mut f);
                 f.y = f.para(fx, f.y, fw, web!("auth.enroll.codeHint"), 13, DIM) + 6;
                 cells(&mut f, 6);
                 error(&mut f, enter.error);

@@ -359,6 +359,7 @@ impl Session {
             Ceremony::SendEmail(index) => vec![Command::SendEmail(index)],
             Ceremony::Password(given) => vec![Command::Enroll(Enroll::Password(given))],
             Ceremony::Provider(index) => vec![Command::Enroll(Enroll::Provider(index))],
+            Ceremony::Remember(on) => vec![Command::Enroll(Enroll::Remember(on))],
             Ceremony::Acknowledge => vec![Command::Enroll(Enroll::Acknowledge)],
             Ceremony::Cancel => vec![Command::Enroll(Enroll::Cancel)],
         };
@@ -1246,11 +1247,12 @@ impl Session {
                     .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
                     .challenge(methods);
             }
-            // The sign-in's step shows the web's box and button.
+            // Setting a method up in the settings offers the web's box; the
+            // sign-in's step shows it and the button.
             Update::TrustedDevice { days, known } => {
-                if !self.chat.as_ref().is_some_and(|c| c.security_waiting())
-                    && let Some(login) = &mut self.login
-                {
+                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
+                    chat.security_trust(days)
+                } else if let Some(login) = &mut self.login {
                     login.trusted_device(days, known)
                 }
             }
