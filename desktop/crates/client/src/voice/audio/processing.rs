@@ -5,6 +5,8 @@ use sonora::{
     AudioProcessing, Config, StreamConfig,
     config::{GainController2, NoiseSuppression, NoiseSuppressionLevel},
 };
+use std::collections::VecDeque;
+use stellarr_denoise::{Rnnoise, Speex};
 
 /// Noise suppression, as the web names and stores its modes.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -100,51 +102,133 @@ impl Tuning {
             && self.eq.iter().all(|n| (-24..=24).contains(n))
     }
 }
+/// The microphone's path, in the web's order: the echo canceller and the
+/// built-in suppressor on the device's own signal, as the browser runs them
+/// before the page sees it; then the input gain; then a compiled suppressor,
+/// where the web runs its worklet; then automatic gain, where the web's
+/// leveller sits; then the gate.
 pub(super) struct Capture {
-    processor: Option<Box<AudioProcessing>>,
+    front: Option<Box<AudioProcessing>>,
     gain: f32,
+    engine: Option<Engine>,
+    level: Option<Box<AudioProcessing>>,
     threshold: f32,
     hold: u8,
 }
+enum Engine {
+    Speex(Box<SpeexFraming>),
+    Rnnoise(Box<Rnnoise>),
+}
+/// Speex runs on the web's render quanta of 128 samples, which a 20 ms frame
+/// does not divide: 960 is 7.5 of them. Cleaned quanta wait in `output`,
+/// which starts with the least silence that never leaves a frame short.
+struct SpeexFraming {
+    speex: Speex,
+    quantum: [f32; Speex::FRAME],
+    filled: usize,
+    output: VecDeque<f32>,
+}
+const SPEEX_DELAY: usize = (Speex::FRAME - N % Speex::FRAME) % Speex::FRAME;
+impl SpeexFraming {
+    fn new() -> Self {
+        let mut output = VecDeque::with_capacity(N + Speex::FRAME);
+        output.extend([0.; SPEEX_DELAY]);
+        Self {
+            speex: Speex::new(48000),
+            quantum: [0.; Speex::FRAME],
+            filled: 0,
+            output,
+        }
+    }
+    fn process(&mut self, frame: &mut [f32; N]) {
+        for &x in frame.iter() {
+            self.quantum[self.filled] = x;
+            self.filled += 1;
+            if self.filled == Speex::FRAME {
+                self.speex.process(&mut self.quantum);
+                self.output.extend(self.quantum);
+                self.filled = 0;
+            }
+        }
+        for y in frame.iter_mut() {
+            *y = self.output.pop_front().unwrap_or(0.);
+        }
+    }
+}
+fn processor(config: Config) -> Box<AudioProcessing> {
+    let format = StreamConfig::new(48000, 1);
+    Box::new(
+        AudioProcessing::builder()
+            .config(config)
+            .capture_config(format)
+            .render_config(format)
+            .build(),
+    )
+}
+/// Runs a frame through a processor in its 10 ms blocks; false when it fails.
+fn run(p: &mut AudioProcessing, frame: &mut [f32; N]) -> bool {
+    for block in frame.as_chunks_mut::<480>().0 {
+        let mut out = [0.; 480];
+        if p.process_capture_f32(&[block], &mut [&mut out]).is_err() {
+            return false;
+        }
+        *block = out;
+    }
+    true
+}
 impl Capture {
     pub fn new(t: Tuning, ptt: bool) -> Self {
-        let mut processor = None;
-        if t.auto_gain_control || t.echo_cancellation || t.noise.built_in() {
-            let config = Config {
+        let front = (t.echo_cancellation || t.noise.built_in()).then(|| {
+            processor(Config {
                 echo_canceller: t.echo_cancellation.then(Default::default),
-                gain_controller2: t.auto_gain_control.then(|| GainController2 {
-                    adaptive_digital: Some(Default::default()),
-                    ..Default::default()
-                }),
                 noise_suppression: t.noise.built_in().then(|| NoiseSuppression {
                     level: NoiseSuppressionLevel::High,
                     ..Default::default()
                 }),
                 ..Default::default()
-            };
-            let format = StreamConfig::new(48000, 1);
-            processor = Some(Box::new(
-                AudioProcessing::builder()
-                    .config(config)
-                    .capture_config(format)
-                    .render_config(format)
-                    .build(),
-            ));
-        }
-        let threshold = if t.input_gate && !ptt {
+            })
+        });
+        let engine = match t.noise {
+            Noise::Speex => Some(Engine::Speex(Box::new(SpeexFraming::new()))),
+            Noise::Rnnoise => Some(Engine::Rnnoise(Box::new(Rnnoise::new()))),
+            _ => None,
+        };
+        let level = t.auto_gain_control.then(|| {
+            processor(Config {
+                gain_controller2: Some(GainController2 {
+                    adaptive_digital: Some(Default::default()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        });
+        let mut capture = Self {
+            front,
+            gain: 1.,
+            engine,
+            level,
+            threshold: 0.,
+            hold: 0,
+        };
+        capture.retune(t, ptt);
+        capture
+    }
+    /// Whether a change from `a` to `b` needs new processors; the gain and the
+    /// gate change in place, without losing what the processors have learnt.
+    pub fn rebuilds(a: Tuning, b: Tuning) -> bool {
+        (a.noise, a.echo_cancellation, a.auto_gain_control)
+            != (b.noise, b.echo_cancellation, b.auto_gain_control)
+    }
+    pub fn retune(&mut self, t: Tuning, ptt: bool) {
+        self.gain = 10f32.powf(t.input_gain_db as f32 / 20.);
+        self.threshold = if t.input_gate && !ptt {
             10f32.powf((-24. - 0.42 * t.vad_sensitivity as f32) / 20.)
         } else {
             0.
         };
-        Self {
-            processor,
-            gain: 10f32.powf(t.input_gain_db as f32 / 20.),
-            threshold,
-            hold: 0,
-        }
     }
     pub fn reference(&mut self, frame: &[f32; N], delay: i32) {
-        if let Some(p) = &mut self.processor {
+        if let Some(p) = &mut self.front {
             let _ = p.set_stream_delay_ms(delay);
             for src in frame.as_chunks::<480>().0 {
                 let _ = p.process_render_f32(&[src], &mut [&mut [0.; 480]]);
@@ -152,21 +236,37 @@ impl Capture {
         }
     }
     pub fn process(&mut self, frame: &mut [f32; N]) -> bool {
-        for block in frame.as_chunks_mut::<480>().0 {
-            for x in block.iter_mut() {
-                *x = if x.is_finite() {
-                    (*x * self.gain).clamp(-1., 1.)
-                } else {
-                    0.
-                };
+        for x in frame.iter_mut() {
+            if !x.is_finite() {
+                *x = 0.;
             }
-            if let Some(p) = &mut self.processor {
-                let mut out = [0.; 480];
-                if p.process_capture_f32(&[block], &mut [&mut out]).is_err() {
-                    return false;
+        }
+        if let Some(p) = &mut self.front
+            && !run(p, frame)
+        {
+            return false;
+        }
+        // Unclamped, as the web's gain node: the suppressors clamp on their
+        // way in, and the end of the chain clamps for the encoder.
+        for x in frame.iter_mut() {
+            *x *= self.gain;
+        }
+        match &mut self.engine {
+            Some(Engine::Speex(s)) => s.process(frame),
+            Some(Engine::Rnnoise(r)) => {
+                for block in frame.as_chunks_mut::<{ Rnnoise::FRAME }>().0 {
+                    r.process(block);
                 }
-                block.copy_from_slice(&out);
             }
+            None => {}
+        }
+        if let Some(p) = &mut self.level
+            && !run(p, frame)
+        {
+            return false;
+        }
+        for x in frame.iter_mut() {
+            *x = x.clamp(-1., 1.);
         }
         let rms = (frame.iter().map(|x| x * x).sum::<f32>() / N as f32).sqrt();
         if rms >= self.threshold {
@@ -352,31 +452,115 @@ mod tests {
             assert!(out.iter().all(|v| v.is_finite()));
         }
     }
+    /// A seeded hum with noise on it, loud enough for every stage to work.
+    fn signal(frames: usize) -> Vec<f32> {
+        let mut seed = 7u32;
+        (0..frames * N)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = (seed >> 8) as f32 / (1 << 24) as f32 - 0.5;
+                0.3 * (i as f32 * 0.05).sin() + 0.1 * noise
+            })
+            .collect()
+    }
+    #[test]
+    fn every_mode_cleans_20ms_frames() {
+        for noise in Noise::ORDER {
+            let mut p = Capture::new(Tuning { noise, ..full() }, false);
+            for chunk in signal(10).as_chunks::<N>().0 {
+                let mut frame = *chunk;
+                p.reference(&frame, 30);
+                assert!(p.process(&mut frame), "{noise:?}");
+                assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.));
+            }
+        }
+        assert!(Capture::new(Tuning::default(), false).front.is_some());
+        let off = Capture::new(
+            Tuning {
+                noise: Noise::Off,
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(off.front.is_none() && off.engine.is_none() && off.level.is_none());
+        // GTCRN has no engine here: it runs the built-in suppressor.
+        let gtcrn = Capture::new(
+            Tuning {
+                noise: Noise::Gtcrn,
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(gtcrn.front.is_some() && gtcrn.engine.is_none());
+    }
+    #[test]
+    fn the_engines_put_out_what_they_make_of_the_frames() {
+        // With nothing else in the chain, the capture's output is the
+        // engine's own, sample for sample: Speex late by the framing, RNNoise
+        // on time.
+        let input = signal(12);
+        let only = |noise| Tuning {
+            noise,
+            ..Default::default()
+        };
+        let mut speex = Speex::new(48000);
+        let mut expected = vec![0.; SPEEX_DELAY];
+        for chunk in input.as_chunks::<{ Speex::FRAME }>().0 {
+            let mut quantum = *chunk;
+            speex.process(&mut quantum);
+            expected.extend(quantum.map(|v| v.clamp(-1., 1.)));
+        }
+        let mut rnnoise = Rnnoise::new();
+        let mut cleaned = vec![];
+        for chunk in input.as_chunks::<{ Rnnoise::FRAME }>().0 {
+            let mut block = *chunk;
+            rnnoise.process(&mut block);
+            cleaned.extend(block.map(|v| v.clamp(-1., 1.)));
+        }
+        for (noise, expected) in [(Noise::Speex, expected), (Noise::Rnnoise, cleaned)] {
+            let mut p = Capture::new(only(noise), false);
+            let mut out = vec![];
+            for chunk in input.as_chunks::<N>().0 {
+                let mut frame = *chunk;
+                assert!(p.process(&mut frame));
+                out.extend(frame);
+            }
+            assert!(
+                out.iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{noise:?}"
+            );
+        }
+    }
     #[test]
     #[ignore = "release CPU benchmark without devices"]
     fn bench_voice_dsp() {
-        let mut c = Capture::new(full(), false);
-        let mut eq = Playback::new(full());
-        let mut pcm = [0.; N];
-        let mut seed = 79u32;
-        let mut times = vec![];
-        for i in 0..550 {
-            for v in &mut pcm {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                *v = (seed as i32 as f32) * 1e-10;
+        for noise in Noise::ORDER {
+            let tuning = Tuning { noise, ..full() };
+            let mut c = Capture::new(tuning, false);
+            let mut eq = Playback::new(tuning);
+            let mut pcm = [0.; N];
+            let mut seed = 79u32;
+            let mut times = vec![];
+            for i in 0..550 {
+                for v in &mut pcm {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *v = (seed as i32 as f32) * 1e-10;
+                }
+                let start = std::time::Instant::now();
+                eq.process(&mut pcm);
+                c.reference(&pcm, 30);
+                assert!(c.process(std::hint::black_box(&mut pcm)));
+                if i >= 50 {
+                    times.push(start.elapsed().as_micros())
+                }
             }
-            let start = std::time::Instant::now();
-            eq.process(&mut pcm);
-            c.reference(&pcm, 30);
-            assert!(c.process(std::hint::black_box(&mut pcm)));
-            if i >= 50 {
-                times.push(start.elapsed().as_micros())
-            }
+            times.sort();
+            eprintln!(
+                "20ms full DSP with {noise:?}, n=500, p50={} p95={} p99={} us",
+                times[249], times[474], times[494]
+            );
         }
-        times.sort();
-        eprintln!(
-            "20ms full DSP, n=500, p50={} p95={} p99={} us",
-            times[249], times[474], times[494]
-        );
     }
 }

@@ -4458,6 +4458,7 @@ dependencies = [
  "serde_json",
  "sonora",
  "stellarr-cache",
+ "stellarr-denoise",
  "stellarr-media",
  "str0m",
  "symphonia",
