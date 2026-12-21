@@ -11,10 +11,10 @@ use unicode_segmentation::UnicodeSegmentation;
 #[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
-/// A baked atlas and its source number in the glyph cache, see
+/// A baked cut and its source number in the glyph cache, see
 /// paint::PER_SOURCE. The regular sizes are sources 0 to 9.
-type Atlas = (u32, &'static [u8]);
-const SEMIBOLD: Atlas = (10, versioned(include_bytes!("text/15-semibold.bin")));
+type Atlas = (u32, &'static Cut);
+const SEMIBOLD: Atlas = (10, &const { cut(include_bytes!("text/15-semibold.bin")) });
 /// The channel author uses Outfit 600 at the same size as regular chat.
 pub fn author_width(value: &str) -> u32 {
     measured(value, 15, SEMIBOLD.1)
@@ -42,15 +42,9 @@ pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32,
 }
 const fn heavy(size: u32) -> Atlas {
     match size {
-        11 => (
-            11,
-            const { versioned(include_bytes!("text/11-semibold.bin")) },
-        ),
-        13 => (
-            12,
-            const { versioned(include_bytes!("text/13-semibold.bin")) },
-        ),
-        14 => (13, const { versioned(include_bytes!("text/14-bold.bin")) }),
+        11 => (11, &const { cut(include_bytes!("text/11-semibold.bin")) }),
+        13 => (12, &const { cut(include_bytes!("text/13-semibold.bin")) }),
+        14 => (13, &const { cut(include_bytes!("text/14-bold.bin")) }),
         15 => SEMIBOLD,
         _ => (source(size), atlas(size)),
     }
@@ -84,30 +78,30 @@ pub fn draw_weighted(
 }
 const fn weighted(size: u32, weight: u16) -> Atlas {
     match (size, weight) {
-        (10, 700) => (14, const { versioned(include_bytes!("text/10-700.bin")) }),
-        (11, 500) => (15, const { versioned(include_bytes!("text/11-500.bin")) }),
-        (13, 550) => (16, const { versioned(include_bytes!("text/13-550.bin")) }),
-        (14, 500) => (17, const { versioned(include_bytes!("text/14-500.bin")) }),
-        (14, 600) => (18, const { versioned(include_bytes!("text/14-600.bin")) }),
-        (16, 550) => (19, const { versioned(include_bytes!("text/16-550.bin")) }),
+        (10, 700) => (14, &const { cut(include_bytes!("text/10-700.bin")) }),
+        (11, 500) => (15, &const { cut(include_bytes!("text/11-500.bin")) }),
+        (13, 550) => (16, &const { cut(include_bytes!("text/13-550.bin")) }),
+        (14, 500) => (17, &const { cut(include_bytes!("text/14-500.bin")) }),
+        (14, 600) => (18, &const { cut(include_bytes!("text/14-600.bin")) }),
+        (16, 550) => (19, &const { cut(include_bytes!("text/16-550.bin")) }),
         (_, 600..) => heavy(size),
         _ => (source(size), atlas(size)),
     }
 }
 
-const fn atlas(size: u32) -> &'static [u8] {
+const fn atlas(size: u32) -> &'static Cut {
     match size {
-        13 => const { versioned(include_bytes!("text/13.bin")) },
-        18 => const { versioned(include_bytes!("text/18.bin")) },
-        19 => const { versioned(include_bytes!("text/19.bin")) },
-        25 => const { versioned(include_bytes!("text/25.bin")) },
-        28 => const { versioned(include_bytes!("text/28.bin")) },
+        13 => &const { cut(include_bytes!("text/13.bin")) },
+        18 => &const { cut(include_bytes!("text/18.bin")) },
+        19 => &const { cut(include_bytes!("text/19.bin")) },
+        25 => &const { cut(include_bytes!("text/25.bin")) },
+        28 => &const { cut(include_bytes!("text/28.bin")) },
 
-        12 => const { versioned(include_bytes!("text/12.bin")) },
-        15 => const { versioned(include_bytes!("text/15.bin")) },
-        16 => const { versioned(include_bytes!("text/16.bin")) },
-        20 => const { versioned(include_bytes!("text/20.bin")) },
-        _ => const { versioned(include_bytes!("text/14.bin")) },
+        12 => &const { cut(include_bytes!("text/12.bin")) },
+        15 => &const { cut(include_bytes!("text/15.bin")) },
+        16 => &const { cut(include_bytes!("text/16.bin")) },
+        20 => &const { cut(include_bytes!("text/20.bin")) },
+        _ => &const { cut(include_bytes!("text/14.bin")) },
     }
 }
 
@@ -137,15 +131,61 @@ pub(crate) const FONT_CUTS: u32 = 20;
 const GLYPHS: usize = 130;
 pub(crate) const PHASES: usize = 4;
 const RECORDS: usize = 4 + 2 * GLYPHS;
-const fn versioned(bin: &'static [u8]) -> &'static [u8] {
+/// One baked cut, its header and records read into typed tables while
+/// compiling, so drawing a glyph reads one entry instead of decoding bytes.
+struct Cut {
+    glyphs: [Glyph; GLYPHS],
+    bytes: &'static [u8],
+}
+#[derive(Clone, Copy)]
+struct Glyph {
+    advance: u16,
+    places: [Place; PHASES],
+}
+/// Where a mask starts in the cut's bytes and where it sits from the pen.
+#[derive(Clone, Copy)]
+struct Place {
+    offset: u32,
+    left: i8,
+    top: i8,
+    w: u8,
+    h: u8,
+}
+const fn cut(bin: &'static [u8]) -> Cut {
     assert!(bin[0] == 2 && bin[1] as usize == PHASES && bin[2] as usize == GLYPHS && bin[3] == 0);
-    bin
+    let first = place(bin, RECORDS);
+    let mut glyphs = [Glyph {
+        advance: 0,
+        places: [first; PHASES],
+    }; GLYPHS];
+    let mut k = 0;
+    while k < GLYPHS * PHASES {
+        let i = k / PHASES;
+        glyphs[i].advance = u16::from_le_bytes([bin[4 + 2 * i], bin[5 + 2 * i]]);
+        glyphs[i].places[k % PHASES] = place(bin, RECORDS + k * 8);
+        k += 1;
+    }
+    Cut { glyphs, bytes: bin }
 }
-const fn advance_at(atlas: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([atlas[4 + 2 * i], atlas[5 + 2 * i]])
+const fn place(bin: &[u8], g: usize) -> Place {
+    let offset = u32::from_le_bytes([bin[g], bin[g + 1], bin[g + 2], bin[g + 3]]);
+    let (left, top, w, h) = (bin[g + 4] as i8, bin[g + 5] as i8, bin[g + 6], bin[g + 7]);
+    Place {
+        offset,
+        left,
+        top,
+        w,
+        h,
+    }
 }
-fn advance(atlas: &[u8], ch: char) -> u64 {
-    advance_at(atlas, index(ch)).into()
+impl Place {
+    fn mask(self, cut: &Cut) -> &'static [u8] {
+        let (bytes, offset) = (cut.bytes, self.offset as usize);
+        &bytes[offset..offset + usize::from(self.w) * usize::from(self.h)]
+    }
+}
+fn advance(atlas: &Cut, ch: char) -> u64 {
+    atlas.glyphs[index(ch)].advance.into()
 }
 /// Size and bytes of every baked mask, all cuts and phases.
 #[cfg(test)]
@@ -161,24 +201,10 @@ pub(crate) fn every_mask() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
         (16, 550),
     ];
     let other = other.map(|(size, weight)| weighted(size, weight).1);
-    cuts.into_iter().chain(heavy).chain(other).flat_map(|data| {
-        (0..GLYPHS * PHASES).map(move |k| {
-            let (offset, _, _, w, h) = placement(data, k / PHASES, k % PHASES);
-            (w, h, &data[offset..offset + (w * h) as usize])
-        })
+    cuts.into_iter().chain(heavy).chain(other).flat_map(|cut| {
+        let places = cut.glyphs.iter().flat_map(|g| g.places);
+        places.map(move |p| (p.w.into(), p.h.into(), p.mask(cut)))
     })
-}
-/// Mask offset, left, top, width and height of one character at a phase.
-fn placement(atlas: &[u8], i: usize, phase: usize) -> (usize, i32, i32, u32, u32) {
-    let g = &atlas[RECORDS + (i * PHASES + phase) * 8..][..8];
-    let offset = u32::from_le_bytes([g[0], g[1], g[2], g[3]]) as usize;
-    (
-        offset,
-        (g[4] as i8).into(),
-        (g[5] as i8).into(),
-        g[6].into(),
-        g[7].into(),
-    )
 }
 fn index(ch: char) -> usize {
     if (' '..='~').contains(&ch) {
@@ -239,7 +265,7 @@ fn baked(unit: &str) -> Option<char> {
     let c = unit.chars().next()?;
     (unit.len() == c.len_utf8() && bundled(c)).then_some(c)
 }
-fn measure(atlas: &[u8], size: u32, unit: &str) -> u64 {
+fn measure(atlas: &Cut, size: u32, unit: &str) -> u64 {
     if let Some(ch) = baked(unit) {
         advance(atlas, ch)
     } else {
@@ -251,7 +277,7 @@ fn measure(atlas: &[u8], size: u32, unit: &str) -> u64 {
 pub fn width(value: &str, size: u32) -> u32 {
     measured(value, size, atlas(size))
 }
-fn measured(value: &str, size: u32, atlas: &[u8]) -> u32 {
+fn measured(value: &str, size: u32, atlas: &Cut) -> u32 {
     let mut pen = 32_u64;
     if value.chars().all(bundled) {
         for c in value.chars() {
@@ -269,7 +295,7 @@ fn measured(value: &str, size: u32, atlas: &[u8]) -> u32 {
 
 // Keep the common Latin range in a small direct lookup. Zero means the
 // current line needs grapheme segmentation. All baked advances are positive.
-const fn latin(atlas: &[u8]) -> [u16; 384] {
+const fn latin(atlas: &Cut) -> [u16; 384] {
     let mut widths = [0; 384];
     let mut n = 0;
     while n < widths.len() {
@@ -280,7 +306,7 @@ const fn latin(atlas: &[u8]) -> [u16; 384] {
             _ => extended_index(c),
         };
         if let Some(i) = index {
-            widths[n] = advance_at(atlas, i);
+            widths[n] = atlas.glyphs[i].advance;
         }
         n += 1;
     }
@@ -474,25 +500,28 @@ fn draw_with_atlas(
     value: &str,
     size: u32,
     color: Color,
-    (source, atlas): (u32, &'static [u8]),
+    (source, cut): Atlas,
 ) {
     let color = surface.resolve(color);
     let mut pen = x;
+    let slots = source * PHASES as u32 * PER_SOURCE;
     let draw_glyph = |surface: &mut Surface, pen: i64, ch| {
         let i = index(ch);
+        let glyph = &cut.glyphs[i];
         let quarter = (pen + 8) >> 4;
-        let phase = (quarter & 3) as usize;
-        let (offset, bx, top, w, h) = placement(atlas, i, phase);
-        let left = (quarter >> 2) + i64::from(bx);
+        let phase = (quarter & 3) as u32;
+        let p = glyph.places[phase as usize];
+        let left = (quarter >> 2) + i64::from(p.left);
         if left > i64::from(i32::MAX) {
             return 0;
         }
-        if w > 0 && left >= i64::from(i32::MIN) {
-            let rect = Rect::new(left as i32, y.saturating_add(top), w, h);
-            let id = (source * PHASES as u32 + phase as u32) * PER_SOURCE + i as u32;
-            surface.glyph(rect, id, &atlas[offset..offset + (w * h) as usize], color);
+        if p.w > 0 && left >= i64::from(i32::MIN) {
+            let top = y.saturating_add(p.top.into());
+            let rect = Rect::new(left as i32, top, p.w.into(), p.h.into());
+            let id = slots + phase * PER_SOURCE + i as u32;
+            surface.glyph(rect, id, p.mask(cut), color);
         }
-        advance_at(atlas, i).into()
+        glyph.advance.into()
     };
     if value.chars().all(bundled) {
         for c in value.chars() {
@@ -833,19 +862,18 @@ mod tests {
             // Masks follow the records phase by phase, in character order.
             let mut next = RECORDS + GLYPHS * PHASES * 8;
             for phase in 0..PHASES {
-                for (i, ch) in CHARACTERS.chars().enumerate() {
-                    assert!(advance_at(data, i) > 0);
-                    let (offset, _, top, w, h) = placement(data, i, phase);
-                    assert_eq!(offset, next);
-                    assert!(top >= 0 && top as u32 + h <= size + 4);
-                    let end = next + (w * h) as usize;
+                for (glyph, ch) in data.glyphs.iter().zip(CHARACTERS.chars()) {
+                    let p = glyph.places[phase];
+                    assert!(glyph.advance > 0);
+                    assert_eq!(p.offset as usize, next);
+                    assert!(p.top >= 0 && p.top as u32 + u32::from(p.h) <= size + 4);
+                    next += p.mask(data).len();
                     if ch != ' ' {
-                        assert!(data[next..end].iter().any(|&a| a > 0 && a < 255));
+                        assert!(p.mask(data).iter().any(|&a| a > 0 && a < 255));
                     }
-                    next = end;
                 }
             }
-            assert_eq!(next, data.len());
+            assert_eq!(next, data.bytes.len());
         }
         assert!(heavy_width("Kanał", 13) > width("Kanał", 13));
         assert_eq!(heavy_width("Kanał", 18), width("Kanał", 18));
