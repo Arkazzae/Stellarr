@@ -31,6 +31,8 @@ pub(super) enum Target {
     Exit,
     Leave,
     More,
+    /// The host's menu: swap the activity for another, or end it.
+    Change,
     End,
     Cancel,
     Confirm,
@@ -234,14 +236,15 @@ impl ChatScene {
                     let more = targets.iter().find(|(t, _)| *t == Target::More).unwrap().1;
                     let w = 288.min(frame.width.saturating_sub(16));
                     let note = self.handover();
-                    let h = 4 + 36 + 6 + line_count(&note, 12, w - 16) * 17 + 8;
+                    let h = 4 + 36 + 36 + 6 + line_count(&note, 12, w - 16) * 17 + 8;
                     let r = Rect::new(
                         (more.x + more.width as i32 - w as i32).max(frame.x + 8),
                         more.y - 8 - h as i32,
                         w,
                         h,
                     );
-                    targets.push((Target::End, Rect::new(r.x + 4, r.y + 4, w - 8, 36)));
+                    targets.push((Target::Change, Rect::new(r.x + 4, r.y + 4, w - 8, 36)));
+                    targets.push((Target::End, Rect::new(r.x + 4, r.y + 40, w - 8, 36)));
                     r
                 });
                 Parts {
@@ -644,7 +647,7 @@ impl ChatScene {
                     s.body.blur();
                     return false;
                 }
-                if s.menu && !matches!(hit, Some(Target::More | Target::End)) {
+                if s.menu && !matches!(hit, Some(Target::More | Target::Change | Target::End)) {
                     s.menu = false;
                 }
                 let in_settings = parts
@@ -821,6 +824,10 @@ impl ChatScene {
         }
     }
     pub(super) fn session_fire(&mut self, t: Target, now: u64) {
+        if t == Target::Change {
+            self.change_activity();
+            return;
+        }
         let wide = self.geometry.w >= 768;
         let Some(s) = self.activity.session.as_mut() else {
             return;
@@ -832,7 +839,7 @@ impl ChatScene {
             s.settings = false;
         }
         match t {
-            Target::Body | Target::Grab | Target::Size | Target::Volume => {}
+            Target::Body | Target::Grab | Target::Size | Target::Volume | Target::Change => {}
             Target::Cancel => {
                 if !s.ending {
                     s.confirm = false
@@ -1254,6 +1261,27 @@ impl ChatScene {
             );
             s.rounded(m, 12, OVER);
             s.border(m, 12, 1, LINE);
+            let change = parts
+                .targets
+                .iter()
+                .find(|(t, _)| *t == Target::Change)
+                .unwrap()
+                .1;
+            if lit(Target::Change) {
+                s.rounded(change, 8, SOFT)
+            }
+            icon(s, "game", change.x + 10, change.y + 10, 15, INK);
+            draw(
+                s,
+                change.x + 34,
+                change.y + 10,
+                web!("activities.change"),
+                13,
+                INK,
+            );
+            if session.focused && session.focus == Some(Target::Change) {
+                s.border(change, 8, 2, LILAC)
+            }
             let end = parts
                 .targets
                 .iter()

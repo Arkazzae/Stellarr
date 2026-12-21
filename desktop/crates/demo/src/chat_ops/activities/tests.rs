@@ -551,6 +551,108 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
 }
 
 #[test]
+fn the_host_swaps_the_activity_after_a_question() {
+    const KOMETA: &str = "8e9f0a1b-2c3d-4e5f-9a0b-1c2d3e4f5a6b";
+    let mut c = scene(1280);
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    let hosting = state(
+        Presence {
+            host: true,
+            others: true,
+            roster: vec![("me".into(), "Ja".into()), ("iga".into(), "Iga".into())],
+            ..people()
+        },
+        board(),
+    );
+    deliver(&mut c, View::Playing(VOICE.into(), handle, hosting));
+    let mut lib = library(Some(live(QUIZ, &["me", "iga"], "me")));
+    lib.activities.insert(
+        1,
+        entry(
+            KOMETA,
+            "Kometa",
+            "[native:quiz-v1] Pytania o komety.",
+            &["quiz"],
+            true,
+        ),
+    );
+    let change = |c: &mut ChatScene| {
+        let more = session_target(c, window::Target::More).unwrap();
+        click(c, more);
+        shot(c, "room-voice-change-menu-1280");
+        let change = session_target(c, window::Target::Change).unwrap();
+        click(c, change);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(_, Op::Activity(Request::List(p)))) if p == VOICE
+        ));
+        deliver(c, View::Catalogue(VOICE.into(), lib.clone()));
+    };
+    change(&mut c);
+    let p = c.activity.picker.as_ref().unwrap();
+    assert!(p.change);
+    // The row on top names who is inside; no card offers Solo meanwhile.
+    assert_eq!(c.others_inside(p), ["Iga"]);
+    assert!(picker_target(&c, picker::Target::Solo(0)).is_none());
+    assert!(picker_target(&c, picker::Target::Show).is_some());
+    shot(&c, "change-1280");
+    // The running one only goes back to it.
+    let orbita = picker_target(&c, picker::Target::Card(0)).unwrap();
+    click(&mut c, orbita);
+    assert!(c.activity.picker.is_none());
+    assert!(c.take_action().is_none());
+    change(&mut c);
+    // Another asks first, and Cancel keeps everything as it was.
+    let kometa = picker_target(&c, picker::Target::Card(1)).unwrap();
+    click(&mut c, kometa);
+    let card = c.swap_card().unwrap();
+    assert!(card.title.join(" ").contains("Orbita"));
+    assert!(card.detail.join(" ").contains("Kometa"));
+    assert!(card.inside.contains("Iga"));
+    shot(&c, "swap-1280");
+    click(&mut c, card.cancel);
+    assert!(c.swap_card().is_none());
+    assert!(c.take_action().is_none());
+    let swap = |c: &mut ChatScene| {
+        click(c, kometa);
+        let card = c.swap_card().unwrap();
+        click(c, card.confirm);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(_, Op::Activity(Request::Replace(p, e))))
+                if p == VOICE && e.install == KOMETA
+        ));
+    };
+    swap(&mut c);
+    // Refused: the card says why and the running room stays as it was.
+    let refusal = "Tylko prowadzący może zmienić aktywność.";
+    deliver(
+        &mut c,
+        View::Refused(VOICE.into(), Some(KOMETA.into()), refusal),
+    );
+    let p = c.activity.picker.as_ref().unwrap();
+    assert_eq!(p.refused, [(KOMETA.to_string(), refusal)]);
+    assert!(c.activity.replacing.is_none());
+    assert!(c.activity.session.is_some());
+    swap(&mut c);
+    // The new room takes the old one's place; the old one ends silently.
+    let (next, _next_rx) = Handle::fixture("room-2", KOMETA, "Kometa");
+    deliver(&mut c, View::Playing(VOICE.into(), next, playing()));
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+    deliver(&mut c, View::Closed("room-1".into(), STOPPED));
+    assert!(c.activity.notice.is_none());
+    assert!(c.activity.picker.is_none());
+    assert_eq!(c.activity.session.as_ref().unwrap().handle.title, "Kometa");
+    // The old room may close before the new one opens: still no word.
+    let (handle, _rx) = Handle::fixture("room-3", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    c.activity.replacing = Some("room-3".into());
+    deliver(&mut c, View::Closed("room-3".into(), STOPPED));
+    assert!(c.activity.session.is_none());
+    assert!(c.activity.notice.is_none());
+}
+
+#[test]
 fn surfaces_over_the_activity_take_the_input_first() {
     let mut c = scene(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
@@ -712,6 +814,7 @@ fn tones_and_initials_match_the_web_client() {
     assert_eq!(initials("  "), "?");
     assert_eq!(oklch(1.0, 0.0, 0), rgb(255, 255, 255));
     assert_eq!(listed(&["A".into(), "B".into(), "C".into()]), "A, B i C");
+    assert_eq!(listed(&["A".into(), "B".into()]), "A i B");
     assert_eq!(picker::players(Some(2), Some(2)), "2 gracze");
     assert_eq!(picker::players(None, Some(5)), "Do 5 graczy");
 }

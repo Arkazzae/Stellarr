@@ -159,6 +159,7 @@ messages! {
     ("Ta wersja aktywności nie obsługuje natywnego quizu.", "This activity version does not support native quizzes.", "Diese Version der Aktivität unterstützt kein natives Quiz."),
     ("Ten skrót ma już przypisaną czynność.", "Shortcut already assigned.", "Tastenkürzel bereits vergeben."),
     ("Tylko prowadzący może zakończyć grę.", "Only the host can end the game.", "Nur die Spielleitung kann das Spiel beenden."),
+    ("Tylko prowadzący może zmienić aktywność.", "Only the host can change the activity.", "Nur die Spielleitung kann die Aktivität ändern."),
     ("Usuń #1 lub #2. Godzina jest jednoznaczna.", "Remove #1 or #2. This time is unambiguous.", "#1 oder #2 entfernen. Die Uhrzeit ist eindeutig."),
     ("Użyj klawisza F1–F24 lub niezajętego skrótu z Ctrl albo Alt.", "Use F1–F24 or an unused shortcut with Ctrl or Alt.", "F1–F24 oder ein freies Tastenkürzel mit Strg oder Alt verwenden."),
     ("Wpisz czas UTC jako RRRR-MM-DD GG:MM.", "Enter UTC time as YYYY-MM-DD HH:MM.", "UTC-Zeit als JJJJ-MM-TT HH:MM eingeben."),

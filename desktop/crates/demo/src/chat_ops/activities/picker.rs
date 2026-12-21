@@ -54,6 +54,10 @@ pub(super) struct Picker {
     pub(super) shift: u32,
     pub(super) focus: Option<Target>,
     pressed: Option<Target>,
+    /// Opened by the host to swap the channel's activity for another.
+    pub(super) change: bool,
+    /// The question before a swap, over the picker.
+    pub(super) swap: Option<swap::Swap>,
 }
 impl Picker {
     pub(super) fn new(place: String, channel: String) -> Self {
@@ -72,6 +76,8 @@ impl Picker {
             shift: 0,
             focus: None,
             pressed: None,
+            change: false,
+            swap: None,
         }
     }
     pub(super) fn voice(&self) -> bool {
@@ -96,7 +102,7 @@ impl Picker {
         self.refused.retain(|(i, _)| *i != install);
         self.refused.push((install, reason));
     }
-    fn entries(&self) -> &[Entry] {
+    pub(super) fn entries(&self) -> &[Entry] {
         self.library.as_ref().map_or(&[], |l| &l.activities)
     }
     /// "all", the categories present in order, and "other" for the unsorted.
@@ -575,49 +581,71 @@ impl ChatScene {
                 primary,
             )
         };
-        let (caption, install, name, detail, buttons, note) = if p.voice() {
-            let live = p.library.as_ref()?.live.as_ref()?;
-            if a.session.as_ref().is_some_and(|s| s.place == p.place) {
-                return None;
-            }
-            let entry = p.entries().iter().find(|e| e.install == live.install);
-            let name = entry.map_or(live.name.clone(), |e| e.name.clone());
-            let (buttons, note) = if let Some(reason) =
-                entry.map_or(Some(web!("activities.unsupported.desktop")), unsupported)
-            {
-                (vec![], Some(reason.to_owned()))
-            } else if live.full(&self.shell.me_id) {
-                (vec![], Some(web!("activities.full").to_owned()))
-            } else {
+        let here = a.session.as_ref().filter(|s| s.place == p.place);
+        let (caption, install, name, detail, buttons, note) =
+            if let Some(s) = here.filter(|_| p.change) {
+                // The host came to swap what runs here: it stays one click away.
+                let others = self.others_inside(p);
                 (
-                    vec![button(Target::Join, web!("activities.join"), true)],
-                    p.refusal(&live.install)
-                        .map(language::worker_message)
-                        .map(str::to_owned),
+                    Some(web!("activities.runningHere")),
+                    s.handle.install.clone(),
+                    s.handle.title.clone(),
+                    if others.is_empty() {
+                        web!("activities.youHost").to_owned()
+                    } else {
+                        tr_fmt!(
+                            "Prowadzisz. W środku też {}.",
+                            "You host. Also inside: {}.",
+                            "Sie leiten die Aktivität. Ebenfalls dabei: {}.",
+                            listed(&others)
+                        )
+                    },
+                    vec![button(Target::Show, web!("activities.back"), false)],
+                    None,
+                )
+            } else if p.voice() {
+                let live = p.library.as_ref()?.live.as_ref()?;
+                if here.is_some() {
+                    return None;
+                }
+                let entry = p.entries().iter().find(|e| e.install == live.install);
+                let name = entry.map_or(live.name.clone(), |e| e.name.clone());
+                let (buttons, note) = if let Some(reason) =
+                    entry.map_or(Some(web!("activities.unsupported.desktop")), unsupported)
+                {
+                    (vec![], Some(reason.to_owned()))
+                } else if live.full(&self.shell.me_id) {
+                    (vec![], Some(web!("activities.full").to_owned()))
+                } else {
+                    (
+                        vec![button(Target::Join, web!("activities.join"), true)],
+                        p.refusal(&live.install)
+                            .map(language::worker_message)
+                            .map(str::to_owned),
+                    )
+                };
+                (
+                    Some(web!("activities.runningHere")),
+                    live.install.clone(),
+                    name,
+                    inside(live.participants.len()),
+                    buttons,
+                    note,
+                )
+            } else {
+                let s = a.session.as_ref().filter(|s| !s.voice())?;
+                (
+                    None,
+                    s.handle.install.clone(),
+                    s.handle.title.clone(),
+                    web!("activities.runningBackground").to_owned(),
+                    vec![
+                        button(Target::Stop, web!("activities.close"), false),
+                        button(Target::Show, web!("activities.back"), true),
+                    ],
+                    None,
                 )
             };
-            (
-                Some(web!("activities.runningHere")),
-                live.install.clone(),
-                name,
-                inside(live.participants.len()),
-                buttons,
-                note,
-            )
-        } else {
-            let s = a.session.as_ref().filter(|s| !s.voice())?;
-            (
-                None,
-                s.handle.install.clone(),
-                s.handle.title.clone(),
-                web!("activities.runningBackground").to_owned(),
-                vec![
-                    button(Target::Stop, web!("activities.close"), false),
-                    button(Target::Show, web!("activities.back"), true),
-                ],
-                None,
-            )
-        };
         let caption_h = if caption.is_some() { 24 } else { 0 };
         let actions: u32 = buttons.iter().map(|b| b.1.width + 8).sum();
         let wrapped = small && actions > 0;
@@ -699,7 +727,7 @@ impl ChatScene {
             out.push((Pill::Live, inside(live.participants.len())))
         }
         out.push((Pill::Players, players(e.min_players, e.seats)));
-        if p.voice() && e.solo {
+        if p.voice() && e.solo && !p.change {
             out.push((Pill::Solo, web!("activities.soloPill").to_owned()))
         }
         out
@@ -756,6 +784,9 @@ impl ChatScene {
         }
     }
     pub(super) fn picker_cursor(&self) -> Cursor {
+        if let Some(card) = self.swap_card() {
+            return card.cursor(self.pointer);
+        }
         let layout = self.picker_layout();
         match self.pointer.and_then(|xy| layout.hit(xy)) {
             Some(Target::Search) => Cursor::Text,
@@ -778,6 +809,15 @@ impl ChatScene {
         p.entries().get(i).is_none_or(|e| unsupported(e).is_some())
     }
     pub(super) fn picker_event(&mut self, event: &Event) {
+        if self
+            .activity
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.swap.is_some())
+        {
+            self.swap_event(event);
+            return;
+        }
         let layout = self.picker_layout();
         let pointer = self.pointer;
         let p = self.activity.picker.as_mut().unwrap();
@@ -938,13 +978,13 @@ impl ChatScene {
         } else {
             p.place.clone()
         };
-        if self
-            .activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.place == place && s.handle.install == entry.install)
-        {
+        let here = self.activity.session.as_ref().filter(|s| s.place == place);
+        if here.is_some_and(|s| s.handle.install == entry.install) {
             self.show_activity();
+            return;
+        }
+        if p.change && !solo && here.is_some() {
+            self.activity.picker.as_mut().unwrap().swap = Some(swap::Swap::new(entry));
             return;
         }
         self.launch(place, &entry)
@@ -1094,6 +1134,7 @@ impl ChatScene {
                 LINE,
             )
         }
+        self.paint_swap(s);
     }
     fn paint_groups(&self, s: &mut Surface, p: &Picker, l: &Layout, lit: &dyn Fn(Target) -> bool) {
         let tabs = p.tabs();

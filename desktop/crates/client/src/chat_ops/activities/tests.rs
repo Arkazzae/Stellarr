@@ -47,10 +47,9 @@ fn state_of(view: View) -> State {
 fn quiz(state: &State) -> Board {
     state.quiz().expect("a quiz").clone()
 }
-#[tokio::test]
-#[ignore = "uses disposable STELLARR_API_BIN and sqlite3"]
-async fn real_activity() {
-    let (_server, code, origin, db) = fixture::start();
+/// A disposable server with its owner signed in, and its database.
+async fn signed_in() -> (impl Drop, Api, stellarr_cache::Scope, PathBuf) {
+    let (server, code, origin, db) = fixture::start();
     let mut headers = reqwest::header::HeaderMap::new();
     for (key, value) in [
         ("x-stellarr-client", "desktop-linux"),
@@ -111,26 +110,45 @@ async fn real_activity() {
         server_id: boot["server"]["id"].as_str().unwrap().into(),
         origin: api.origin.clone(),
     };
-    let install = new_message_id().to_uppercase();
-    let id = &install;
-    let digest = "b".repeat(64);
+    (server, api, scope, db)
+}
+fn sql(db: &Path, query: String) {
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(db)
+            .arg(query)
+            .status()
+            .unwrap()
+            .success()
+    )
+}
+fn orbita() -> (PathBuf, String) {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/activities/orbita");
     let manifest = fs::read_to_string(package.join("stellarr.json"))
         .unwrap()
         .replace('\'', "''");
-    let sql = |query: String| {
-        assert!(
-            std::process::Command::new("sqlite3")
-                .arg(&db)
-                .arg(query)
-                .status()
-                .unwrap()
-                .success()
-        )
-    };
-    sql(format!("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{id}','https://github.com/test/demo','orbita','{digest}',1);
+    (package, manifest)
+}
+/// Installs the example quiz under `activity`, declared as the manifest
+/// says, and gives back the install.
+fn install_quiz(db: &Path, activity: &str) -> String {
+    let id = new_message_id().to_uppercase();
+    let digest = "b".repeat(64);
+    let (package, manifest) = orbita();
+    let manifest = manifest.replace("\"orbita\"", &format!("\"{activity}\""));
+    sql(db, format!("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{id}','https://github.com/test/{activity}','{activity}','{digest}',1);
  INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{id}','{digest}','commit','release','{manifest}',200);
  INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','quiz.json',readfile('{}'));",package.join("quiz.json").display()));
+    id
+}
+#[tokio::test]
+#[ignore = "uses disposable STELLARR_API_BIN and sqlite3"]
+async fn real_activity() {
+    let (_server, api, scope, db) = signed_in().await;
+    let install = install_quiz(&db, "orbita");
+    let digest = "b".repeat(64);
+    let (package, manifest) = orbita();
+    let sql = |query: String| sql(&db, query);
     let (tx, mut rx) = mpsc::channel(4);
     let run = |request| execute(&api, &scope, request, tx.clone());
     let list = || run(Request::List("personal".into()));
@@ -221,6 +239,114 @@ async fn real_activity() {
     assert!(library.activities.iter().all(|e| !e.running));
 }
 
+/// The host swaps the voice channel's activity for another: the one that
+/// ran ends for the people in it and the channel lists the new one.
+#[tokio::test]
+#[ignore = "uses disposable STELLARR_API_BIN and sqlite3"]
+async fn real_activity_swap_on_a_voice_channel() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let (_server, api, scope, db) = signed_in().await;
+    let first = install_quiz(&db, "orbita");
+    let second = install_quiz(&db, "kometa");
+    let channel: Value = read(
+        api.session(
+            api.client
+                .post(format!("{}/api/admin/channels", api.origin))
+                .json(&json!({"name":"Głos","kind":"voice"})),
+        ),
+    )
+    .await
+    .unwrap();
+    let voice = channel["id"].as_str().unwrap().to_owned();
+    // A seat in the voice channel, held by the hub connection.
+    let url = format!(
+        "{}/hubs/app?serverId={}",
+        api.origin.replace("http://", "ws://"),
+        scope.server_id
+    );
+    let mut request = url.into_client_request().unwrap();
+    for (key, value) in [
+        ("host", "chat.test"),
+        ("origin", "https://chat.test"),
+        ("x-forwarded-host", "chat.test"),
+        ("x-forwarded-proto", "https"),
+        ("sec-websocket-protocol", "stellarr.v1"),
+        ("x-stellarr-client", "desktop-linux"),
+        ("x-stellarr-client-version", env!("CARGO_PKG_VERSION")),
+    ] {
+        request.headers_mut().insert(key, value.parse().unwrap());
+    }
+    request.headers_mut().insert("cookie", api.cookie.clone());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(Ok(Message::Text(data))) = socket.next().await {
+            let frame: Value = serde_json::from_str(&data).unwrap();
+            match frame["type"].as_str() {
+                Some("ready") => socket
+                    .send(Message::text(
+                        json!({"type":"call","id":1,"method":"JoinVoice","args":[voice]})
+                            .to_string(),
+                    ))
+                    .await
+                    .unwrap(),
+                Some("error") => panic!("could not join voice: {frame}"),
+                Some("result") if frame["id"] == 1 => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("no voice seat");
+    let (tx, mut rx) = mpsc::channel(8);
+    let run = |request| execute(&api, &scope, request, tx.clone());
+    let View::Catalogue(_, library) = run(Request::List(voice.clone())).await.unwrap() else {
+        panic!()
+    };
+    let pick = |install: &str| {
+        library
+            .activities
+            .iter()
+            .find(|e| e.install.eq_ignore_ascii_case(install))
+            .unwrap()
+            .clone()
+    };
+    let (orbita, kometa) = (pick(&first), pick(&second));
+    let View::Playing(_, running, state) = run(Request::Launch(voice.clone(), Box::new(orbita)))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(state.presence.host);
+    // Another activity is never launched over the running one by accident.
+    let refused = run(Request::Launch(voice.clone(), Box::new(kometa.clone())))
+        .await
+        .unwrap();
+    assert!(matches!(refused, View::Refused(_, Some(_), RUNNING)));
+    let View::Playing(_, swapped, state) = run(Request::Replace(voice.clone(), Box::new(kometa)))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(state.presence.host);
+    assert!(swapped.install.eq_ignore_ascii_case(&second));
+    // The app leaves the old room as it opens the new one; that leave must
+    // not take the seat in the new one.
+    running.submit(Input::Leave);
+    let closed = until(&mut rx, |v| matches!(v, View::Closed(..))).await;
+    assert!(matches!(closed, View::Closed(ref id, _) if *id == running.id));
+    let View::Catalogue(_, library) = run(Request::List(voice.clone())).await.unwrap() else {
+        panic!()
+    };
+    let live = library.live.unwrap();
+    assert!(live.install.eq_ignore_ascii_case(&second));
+    assert!(live.participants.contains(&scope.user_id));
+    drop(swapped);
+    let _ = socket.close(None).await;
+}
+
 /// A room server in miniature: one activity of the declared kind, a channel
 /// list whose host the test changes, and a switch that drops every request
 /// as a lost connection would.
@@ -247,6 +373,12 @@ mod scripted {
         pub(super) gone: bool,
         /// The quiz file no longer loads.
         pub(super) broken: bool,
+        /// Another activity runs on the channel: its install.
+        pub(super) running: Option<String>,
+        /// The hosting moved to somebody else after the list was read.
+        pub(super) taken: bool,
+        /// Launch bodies in the order they came.
+        pub(super) launches: Vec<Value>,
     }
     pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
     pub(super) const QUIZ: &str = "[native:quiz-v1] Quiz.";
@@ -273,14 +405,28 @@ mod scripted {
         if path.ends_with("/list") {
             script.renewals += usize::from(!body["lease"].is_null());
             let mut e = entry(&script.description);
-            e["running"] = json!(!script.inside.is_empty());
-            let live = (!script.inside.is_empty()).then(|| json!({"install":INSTALL,"name":"Orbita","host":script.host,"participants":script.inside,"seats":8}));
+            e["running"] = json!(!script.inside.is_empty() && script.running.is_none());
+            let install = script.running.as_deref().unwrap_or(INSTALL);
+            let live = (!script.inside.is_empty()).then(|| json!({"install":install,"name":"Orbita","host":script.host,"participants":script.inside,"seats":8}));
             return (
                 200,
                 json!({"activities":[e],"live":live,"voiceOnly":[],"owner":null}).to_string(),
             );
         }
         if path.ends_with("/launch") {
+            script.launches.push(body.clone());
+            if let Some(other) = script.running.clone()
+                && body["install"] != other.as_str()
+            {
+                if body["replace"] != true {
+                    return (409, json!({"code":"activity-running"}).to_string());
+                }
+                if script.host != "me" || script.taken {
+                    return (403, json!({"code":"not-host"}).to_string());
+                }
+                script.running = None;
+                script.inside.clear();
+            }
             if !script.inside.contains(&"me".to_string()) {
                 script.inside.push("me".into());
             }
@@ -507,6 +653,49 @@ fn count(state: &State) -> u64 {
 }
 fn update(wanted: fn(&State) -> bool) -> impl Fn(&View) -> bool {
     move |v: &View| matches!(v, View::Update(_, s) if wanted(s))
+}
+
+/// Only the host swaps what runs on a voice channel, and only when asked to.
+#[tokio::test]
+async fn only_the_host_swaps_the_running_activity() {
+    let script = shared(scripted::Script {
+        host: "ola".into(),
+        inside: vec!["ola".into()],
+        running: Some("5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b".into()),
+        description: scripted::PROBE.into(),
+        ..Default::default()
+    });
+    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
+    let (tx, _rx) = mpsc::channel(4);
+    let entry: Entry = serde_json::from_value(scripted::entry(scripted::PROBE)).unwrap();
+    let run = |request| execute(&api, &scope, request, tx.clone());
+    let refused = |view: View| match view {
+        View::Refused(_, Some(_), reason) => reason,
+        other => panic!("{other:?}"),
+    };
+    let launch = || Request::Launch(PLACE.into(), Box::new(entry.clone()));
+    let replace = |place: &str| Request::Replace(place.into(), Box::new(entry.clone()));
+    // A launch never swaps, and somebody else hosts: both are refused before
+    // any request, and a personal activity has nothing to swap.
+    assert_eq!(refused(run(launch()).await.unwrap()), RUNNING);
+    assert_eq!(refused(run(replace(PLACE)).await.unwrap()), NOT_HOST_SWAP);
+    assert_eq!(refused(run(replace("personal")).await.unwrap()), INVALID);
+    assert!(script.lock().unwrap().launches.is_empty());
+    // The hosting moved after the list: the server says no.
+    {
+        let mut s = script.lock().unwrap();
+        s.host = "me".into();
+        s.taken = true;
+    }
+    assert_eq!(refused(run(replace(PLACE)).await.unwrap()), NOT_HOST_SWAP);
+    script.lock().unwrap().taken = false;
+    let View::Playing(..) = run(replace(PLACE)).await.unwrap() else {
+        panic!("not playing")
+    };
+    let s = script.lock().unwrap();
+    assert_eq!(s.launches.len(), 2);
+    assert!(s.launches.iter().all(|b| b["replace"] == true));
+    assert!(s.running.is_none());
 }
 
 /// The host rule, a dropped connection and the room's moves, run against

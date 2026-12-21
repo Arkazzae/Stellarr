@@ -24,7 +24,9 @@ Aplikacja rysuje stan aktywności nad nią, w każdym trybie. **Ponowne łączen
 
 ## Prowadzący
 
-Prowadzi osoba, która uruchomiła aktywność na kanale. Tylko ona widzi przy **Wyjdź** strzałkę z poleceniem **Zakończ dla wszystkich**. To menu mówi też, kto przejmie prowadzenie po jej wyjściu: osoba, która jest w środku najdłużej. Gdy w środku nie ma nikogo innego, wyjście kończy aktywność. Zakończenie dla wszystkich trzeba potwierdzić. Gdy prowadzący wyjdzie w trakcie rundy, pasek pokazuje nowego prowadzącego, a odpowiedzi zostają.
+Prowadzi osoba, która uruchomiła aktywność na kanale. Tylko ona widzi przy **Wyjdź** strzałkę z poleceniami **Zmień aktywność** i **Zakończ dla wszystkich**. To menu mówi też, kto przejmie prowadzenie po jej wyjściu: osoba, która jest w środku najdłużej. Gdy w środku nie ma nikogo innego, wyjście kończy aktywność. Zakończenie dla wszystkich trzeba potwierdzić. Gdy prowadzący wyjdzie w trakcie rundy, pasek pokazuje nowego prowadzącego, a odpowiedzi zostają.
+
+**Zmień aktywność** otwiera wybór dla tego kanału. Na górze jest to, co trwa, z osobami w środku i przyciskiem **Wróć**. Karta trwającej aktywności też wraca do niej. Inna karta najpierw pyta, czy zamienić jedną aktywność na drugą: stara zakończy się u wszystkich na kanale, a w jej miejsce uruchomi się nowa. Po potwierdzeniu klient prosi serwer o zamianę. Stara aktywność znika bez komunikatu, a nowa zajmuje pokój. Zamiany nie zrobi nikt poza prowadzącym. Gdy prowadzenie przejdzie na kogoś innego, zanim serwer odpowie, karta pokazuje odmowę, a dotychczasowa aktywność trwa dalej. W trakcie zamiany karty nie mają przycisku **Solo**.
 
 ## Quiz
 
@@ -61,4 +63,4 @@ Plik może mieć do 64 KiB i od 1 do 64 pytań. Każde pytanie ma do 300 bajtów
 
 Interfejs desktopowy w Rust działa na serwerach HTTPS z pakietami w tej samej domenie. Wymaga zgodności identyfikatora wydania z indeksem plików. Pobiera wyłącznie `quiz.json` z ustalonej ścieżki sesji, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu obsługuje wyłącznie klient WWW. Osobna domena aktywności, osadzone odtwarzacze, kamera, mikrofon i dowolne aplikacje JavaScript pozostają poza zakresem tej wersji.
 
-Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Karty nie pobierają okładek ani ikon pakietów i pokazują inicjały na kolorze aktywności, tak jak klient WWW dla aktywności bez grafiki. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Kamera i mikrofon aktywności oraz zmiana aktywności na kanale bez wychodzenia są dostępne tylko w kliencie WWW. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.
+Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Karty nie pobierają okładek ani ikon pakietów i pokazują inicjały na kolorze aktywności, tak jak klient WWW dla aktywności bez grafiki. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Kamera i mikrofon aktywności są dostępne tylko w kliencie WWW. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.

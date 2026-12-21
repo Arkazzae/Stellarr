@@ -11,6 +11,7 @@ use stellarr_ui::icons::draw as icon;
 mod body;
 mod picker;
 mod quiz;
+mod swap;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -38,6 +39,8 @@ pub(crate) struct Activities {
     launching: Option<(String, String)>,
     /// Sessions left on purpose; their outcome is shown once.
     leaving: Vec<String>,
+    /// The room a swap ends; it goes without a word.
+    replacing: Option<String>,
     notice: Option<Notice>,
     /// Where the personal window stood last.
     frame: Option<Rect>,
@@ -261,6 +264,7 @@ pub(super) fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
+        [first, second] => tr_fmt!("{} i {}", "{} and {}", "{} und {}", first, second),
         [rest @ .., last] => {
             let head = rest.join(", ");
             tr_fmt!("{} i {}", "{}, and {}", "{} und {}", head, last)
@@ -343,6 +347,7 @@ impl ChatScene {
                 let a = &mut self.activity;
                 if a.launching.as_ref() == Some(&(place, install.clone())) {
                     a.launching = None;
+                    a.replacing = None;
                 }
                 match a.picker.as_mut() {
                     Some(p) => {
@@ -376,7 +381,12 @@ impl ChatScene {
             }
             View::Closed(id, reason) => {
                 let a = &mut self.activity;
-                if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
+                if a.replacing.as_ref() == Some(&id) {
+                    a.replacing = None;
+                    if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
+                        a.session = None;
+                    }
+                } else if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
                     a.session = None;
                     a.say(language::worker_message(reason));
                 } else if let Some(i) = a.leaving.iter().position(|l| *l == id) {
@@ -399,7 +409,9 @@ impl ChatScene {
         a.picker = None;
         if let Some(old) = a.session.take() {
             old.handle.submit(Input::Leave);
-            a.leaving.push(old.handle.id.clone());
+            if a.replacing.as_ref() != Some(&old.handle.id) {
+                a.leaving.push(old.handle.id.clone());
+            }
         }
         let mode = if window { Mode::Window } else { Mode::Room };
         let mut body = body::body(state.content, &handle.title);
@@ -442,6 +454,7 @@ impl ChatScene {
             return false;
         };
         if let Some((_, install)) = a.launching.take() {
+            a.replacing = None;
             p.refuse(install, error);
             return true;
         }
@@ -673,6 +686,10 @@ impl ChatScene {
         }
     }
     fn launch(&mut self, place: String, entry: &Entry) {
+        self.request_launch(place, entry, false)
+    }
+    /// Launches here, or with `replace` swaps what runs here for it.
+    fn request_launch(&mut self, place: String, entry: &Entry, replace: bool) {
         let a = &mut self.activity;
         if a.launching.is_some() || self.live.is_none() {
             return;
@@ -681,10 +698,67 @@ impl ChatScene {
             p.refused.retain(|(i, _)| *i != entry.install);
         }
         a.launching = Some((place.clone(), entry.install.clone()));
-        self.action = Some(Action::Chat(
-            self.active,
-            Op::Activity(Request::Launch(place, Box::new(entry.clone()))),
-        ));
+        let entry = Box::new(entry.clone());
+        let request = if replace {
+            a.replacing = a
+                .session
+                .as_ref()
+                .filter(|s| s.place == place)
+                .map(|s| s.handle.id.clone());
+            Request::Replace(place, entry)
+        } else {
+            Request::Launch(place, entry)
+        };
+        self.action = Some(Action::Chat(self.active, Op::Activity(request)));
+    }
+    /// The host's "Change activity": the picker, to swap what runs here.
+    pub(super) fn change_activity(&mut self) {
+        let Some(s) = self.activity.session.as_mut() else {
+            return;
+        };
+        if !(s.voice() && s.presence.host) {
+            return;
+        }
+        s.menu = false;
+        let (place, channel) = (s.place.clone(), s.channel.clone());
+        self.open_activities(place, channel);
+        if let Some(p) = self.activity.picker.as_mut() {
+            p.change = true;
+        }
+    }
+    /// The names of the others inside the activity that runs where the
+    /// picker is, as the channel list has them.
+    pub(super) fn others_inside(&self, p: &picker::Picker) -> Vec<String> {
+        let Some(s) = self
+            .activity
+            .session
+            .as_ref()
+            .filter(|s| s.place == p.place)
+        else {
+            return vec![];
+        };
+        let me = &self.shell.me_id;
+        let roster = &s.presence.roster;
+        let live = p
+            .library
+            .as_ref()
+            .and_then(|l| l.live.as_ref())
+            .filter(|l| l.install.eq_ignore_ascii_case(&s.handle.install));
+        match live {
+            Some(l) => l
+                .participants
+                .iter()
+                .filter(|id| *id != me)
+                .filter_map(|id| roster.iter().find(|(i, _)| i == id))
+                .map(|(_, n)| n.clone())
+                .filter(|n| !n.is_empty())
+                .collect(),
+            None => roster
+                .iter()
+                .filter(|(id, n)| id != me && !n.is_empty())
+                .map(|(_, n)| n.clone())
+                .collect(),
+        }
     }
     /// The room column, where the chat would be.
     pub(super) fn room_column(&self) -> Rect {

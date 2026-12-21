@@ -40,6 +40,7 @@ macro_rules! web {
     ("activities.category.party") => { tr!("Imprezowe", "Party", "Party") };
     ("activities.category.quiz") => { tr!("Quizy", "Quizzes", "Quiz") };
     ("activities.category.tools") => { tr!("Narzędzia", "Tools", "Werkzeuge") };
+    ("activities.change") => { tr!("Zmień aktywność", "Change activity", "Aktivität ändern") };
     ("activities.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear search", "Suche zurücksetzen") };
     ("activities.close") => { tr!("Zamknij", "Close", "Schließen") };
     ("activities.emptyOther") => { tr!("Dodaje je właściciel instancji.", "The instance owner adds them.", "Der Instanzbesitzer fügt sie hinzu.") };
@@ -56,6 +57,7 @@ macro_rules! web {
     ("activities.gameMuted") => { tr!("Wyciszony", "Muted", "Stumm") };
     ("activities.hintSolo") => { tr!("Kliknij kartę, żeby otworzyć ją w oknie.", "Click a card to open it in a window.", "Klicke auf eine Karte, um sie in einem Fenster zu öffnen.") };
     ("activities.hintVoice") => { tr!("Kliknij kartę, żeby uruchomić ją na kanale. Solo otwiera ją w oknie, tylko u Ciebie.", "Click a card to start it on the channel. Solo opens it in a window, for you alone.", "Klicke auf eine Karte, um sie im Kanal zu starten. Solo öffnet sie in einem Fenster, nur für dich.") };
+    ("activities.insideOnlyYou") => { tr!("W środku tylko Ty", "Only you inside", "Nur Sie sind dabei") };
     ("activities.join") => { tr!("Dołącz", "Join", "Beitreten") };
     ("activities.launching") => { tr!("Uruchamianie…", "Starting…", "Wird gestartet…") };
     ("activities.leaveShort") => { tr!("Wyjdź", "Leave", "Verlassen") };
@@ -72,8 +74,10 @@ macro_rules! web {
     ("activities.settings") => { tr!("Ustawienia aktywności", "Activity settings", "Aktivitätseinstellungen") };
     ("activities.settingsDetail") => { tr!("Tylko u Ciebie, inni mają swoje", "Only for you; everyone keeps their own", "Nur für dich, alle anderen behalten ihre eigenen") };
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
+    ("activities.swap") => { tr!("Zamień", "Swap", "Tauschen") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };
+    ("activities.youHost") => { tr!("Prowadzisz.", "You host.", "Sie leiten die Aktivität.") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };
     ("auth.enroll.emailName") => { tr!("E-mail", "Email", "E-Mail-Adresse") };

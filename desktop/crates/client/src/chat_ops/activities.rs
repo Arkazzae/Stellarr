@@ -16,6 +16,7 @@ const CHANGED: &str = "Katalog się zmienił. Odśwież i wybierz aktywność po
 const RUNNING: &str = "Na kanale trwa inna aktywność.";
 const FULL: &str = "Wszystkie miejsca są zajęte.";
 const NOT_HOST: &str = "Tylko prowadzący może zakończyć grę.";
+const NOT_HOST_SWAP: &str = "Tylko prowadzący może zmienić aktywność.";
 pub const LEFT: &str = "Opuszczono aktywność.";
 pub const FINISHED: &str = "Zakończono aktywność.";
 pub const TAKEN: &str = "Twoje miejsce przejęło inne urządzenie.";
@@ -33,6 +34,9 @@ const RENEW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 pub enum Request {
     List(String),
     Launch(String, Box<Entry>),
+    /// Swap the activity running on a voice channel for this one, which only
+    /// its host may do. The one that ran ends for everybody in it.
+    Replace(String, Box<Entry>),
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -384,7 +388,7 @@ pub(super) async fn execute(
 ) -> ResultWire<View> {
     let (place, install) = match &request {
         Request::List(p) => (p.clone(), None),
-        Request::Launch(p, e) => (p.clone(), Some(e.install.clone())),
+        Request::Launch(p, e) | Request::Replace(p, e) => (p.clone(), Some(e.install.clone())),
     };
     match launch(api, scope, request, updates).await {
         Err(crate::SESSION) => Err(crate::SESSION),
@@ -401,14 +405,19 @@ async fn launch(
     if !api.origin.starts_with("https://") && !cfg!(test) {
         return Err("Katalog aktywności wymaga HTTPS.");
     }
-    let place = match &request {
-        Request::List(p) | Request::Launch(p, _) => p.clone(),
+    let (place, wanted, replace) = match request {
+        Request::List(p) => (p, None, false),
+        Request::Launch(p, e) => (p, Some(e), false),
+        Request::Replace(p, e) => (p, Some(e), true),
     };
-    if place != "personal" && uuid::Uuid::parse_str(&place).is_err() {
+    // Only a voice channel runs one activity that can be swapped.
+    if (place != "personal" && uuid::Uuid::parse_str(&place).is_err())
+        || (replace && place == "personal")
+    {
         return Err(INVALID);
     }
     // An undeclared package is refused here, before any request.
-    if let Request::Launch(_, entry) = &request
+    if let Some(entry) = &wanted
         && !entry.native()
     {
         return Err(entry.support().reason());
@@ -419,7 +428,7 @@ async fn launch(
         me: scope.user_id.clone(),
     };
     let catalogue = host.list(None).await?;
-    let Request::Launch(_, entry) = request else {
+    let Some(entry) = wanted else {
         return Ok(View::Catalogue(place, catalogue));
     };
     let Some(entry) = catalogue.activities.iter().find(|e| e.same(&entry)) else {
@@ -429,19 +438,24 @@ async fn launch(
         return Err(entry.support().reason());
     }
     if let Some(live) = &catalogue.live {
-        if live.install != entry.install {
+        if live.install == entry.install {
+            if live.full(&host.me) {
+                return Err(FULL);
+            }
+        } else if !replace {
             return Err(RUNNING);
-        }
-        if live.full(&host.me) {
-            return Err(FULL);
+        } else if live.host != host.me {
+            return Err(NOT_HOST_SWAP);
         }
     }
-    let launch = host
-        .post(
-            "launch",
-            json!({"install":entry.install,"device":"desktop"}),
-        )
-        .await?;
+    let mut body = json!({"install":entry.install,"device":"desktop"});
+    if replace {
+        body["replace"] = json!(true);
+    }
+    let launch = host.post("launch", body).await.map_err(|e| match e {
+        NOT_HOST if replace => NOT_HOST_SWAP,
+        e => e,
+    })?;
     let lease = json!({"install":launch["install"],"access":launch["access"]});
     let mut room = Room {
         push: false,
