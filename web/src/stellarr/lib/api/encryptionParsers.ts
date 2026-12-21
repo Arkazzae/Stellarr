@@ -156,10 +156,10 @@ function parseEnvelope(value: unknown, path: string): EpochEnvelope {
 
 export function parseEpoch(value: unknown, path: string): EncryptionEpoch {
   const record = expectRecord(value, path);
-  const version = record["version"];
-  if (version !== undefined && version !== 1 && version !== 2) throw new ApiError("malformed", "Unknown epoch version");
+  // An epoch of any other kind is not one this client reads.
+  if (record["version"] !== 2) throw new ApiError("malformed", "Unknown epoch version");
   return {
-    ...(version === undefined ? {} : { version }),
+    version: 2,
     id: expectString(record, "id", path),
     sequence: expectNumber(record, "sequence", path),
     previousEpochId: nullableString(record, "previousEpochId", path),

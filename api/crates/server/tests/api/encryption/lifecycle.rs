@@ -72,15 +72,15 @@ async fn assert_laptop_is_gone(scene: &Scene, before: &str) {
     let seen = scene.maja_devices_as_ada_sees_them().await;
     assert!(!seen.contains(&scene.laptop_device), "{seen:?}");
     let recipients = crowd.recipients(&crowd.ada.client, &scene.conversation).await;
-    assert!(!recipients.contains(&scene.laptop_device), "{recipients:?}");
-    // An epoch that is still wrapped for it is refused as wrapped for what does not belong.
+    assert!(!recipients.all().contains(&scene.laptop_device), "{recipients:?}");
+    // An epoch that still names it is refused as naming what does not belong.
     let current = crowd.keys(&crowd.ada.client, &scene.conversation).await["encryption"]["currentEpochId"].as_str().unwrap().to_string();
     let mut with_it = recipients.clone();
-    with_it.push(scene.laptop_device.clone());
+    with_it.devices.push(scene.laptop_device.clone());
     let refused = post_epoch(&crowd.ada.client, &scene.conversation, &epoch_body(&Id::random().to_string(), Some(&current), &with_it)).await;
     assert_eq!(refusal(&refused), (409, Some("epoch-coverage".into())));
     assert_eq!(refused.json::<Value>()["extra"][0], scene.laptop_device.as_str());
-    // And one wrapped for the keys that are left is taken.
+    // And one made for the keys that are left is taken.
     let fresh = post_epoch(&crowd.ada.client, &scene.conversation, &epoch_body(&Id::random().to_string(), Some(&current), &recipients)).await;
     assert_eq!(fresh.status, 201, "{}", fresh.text());
 }

@@ -580,8 +580,8 @@ export interface EpochEnvelope {
 }
 
 export interface EncryptionEpoch {
-  /** Omitted by legacy servers. */
-  version?: 1 | 2;
+  /** The one kind there is: a seed sealed to both account keys. */
+  version: 2;
   id: string;
   sequence: number;
   previousEpochId: string | null;

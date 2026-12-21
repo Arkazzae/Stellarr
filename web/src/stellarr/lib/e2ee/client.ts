@@ -18,7 +18,7 @@ import type { UploadMediaMetadata } from "@/lib/media/probe";
 
 import { decryptFile, encryptFile, OPAQUE_TYPE, shownType } from "./attachment";
 import { concatBytes, fromBase64, sameBytes, toBase64, type Bytes } from "./bytes";
-import { deriveAccountEpoch, newEpochKey, unwrapEpochKey, unwrapEpochMaterial, wrapEpochKey, type OpenedEpoch } from "./epoch";
+import { deriveAccountEpoch, newEpochKey, unwrapEpochMaterial, wrapEpochKey, type OpenedEpoch } from "./epoch";
 import {
   exportPrivateKey,
   exportPublicKey,
@@ -184,7 +184,6 @@ interface ConversationState {
   epochsLoad: Promise<void> | null;
   /** Epoch ids looked for and not found since the last change. */
   missing: Set<string>;
-  legacyKeys: Map<string, OpenedEpoch>;
   accountEpochs: Map<string, {
     privateKey: CryptoKey;
     envelope: EpochEnvelope;
@@ -243,6 +242,11 @@ export function createE2eeClient(options: E2eeClientOptions) {
   const conversations = new Map<string, ConversationState>();
   /** Decrypted message plaintext by message id; plaintext never changes. */
   const payloads = new Map<string, MessagePayload>();
+  /**
+   * The copy of each message first read here, by message id: one id stands
+   * for one message, so another copy under it is a replay.
+   */
+  const delivered = new Map<string, string>();
   /** Object URLs of decrypted files by upload id. */
   const objectUrls = new Map<string, string>();
   const decrypting = new Map<string, Promise<string | null>>();
@@ -292,7 +296,6 @@ export function createE2eeClient(options: E2eeClientOptions) {
         listedSequence: 0,
         epochsLoad: null,
         missing: new Set(),
-        legacyKeys: new Map(),
         accountEpochs: new Map(),
         queue: Promise.resolve(),
       };
@@ -495,7 +498,7 @@ export function createE2eeClient(options: E2eeClientOptions) {
   }
 
   async function openAccountEpoch(conversationId: string, epoch: EncryptionEpoch, current?: AccountPair) {
-    if (epoch.version !== 2 || accountKey === null) return null;
+    if (accountKey === null) return null;
     const user = requireUser();
     const accounts = epoch.recipients.filter((r) => r.kind === "account");
     // The retired PIN-era key is available exclusively to the history reader.
@@ -537,39 +540,6 @@ export function createE2eeClient(options: E2eeClientOptions) {
     }
   }
 
-  async function openEpoch(conversationId: string, epoch: EncryptionEpoch): Promise<OpenedEpoch | null> {
-    const state = conversation(conversationId);
-    if (epoch.version === 2) return openAccountEpoch(conversationId, epoch);
-    const opened = state.legacyKeys.get(epoch.id);
-    if (opened !== undefined) return opened;
-    const context = { conversationId, epochId: epoch.id };
-    const attempts: [EpochEnvelope | undefined, CryptoKey | undefined][] = [
-      [epoch.envelopes.find((envelope) => envelope.recipientKeyId === device?.id), device?.privateKey],
-      [epoch.envelopes.find((envelope) => envelope.recipientKeyId === accountKey?.keyId), accountKey?.privateKey],
-      [epoch.envelopes.find((envelope) => envelope.recipientKeyId === archivedKey?.keyId), archivedKey?.privateKey],
-    ];
-    for (const [envelope, privateKey] of attempts) {
-      if (envelope === undefined || privateKey === undefined) continue;
-      try {
-        const key: OpenedEpoch = await unwrapEpochKey(
-          {
-            recipientKeyId: envelope.recipientKeyId,
-            ephemeralPublicKey: fromBase64(envelope.ephemeralPublicKey),
-            iv: fromBase64(envelope.iv),
-            ciphertext: fromBase64(envelope.ciphertext),
-          },
-          privateKey,
-          context,
-        );
-        state.legacyKeys.set(epoch.id, key);
-        return key;
-      } catch {
-        // Not for this key, or changed on the way; try the other.
-      }
-    }
-    return null;
-  }
-
   function sealedReason(epoch: EncryptionEpoch | null): SealedReason {
     if (support !== "supported") return "unsupported";
     const current = account.accountKey?.keyId;
@@ -605,7 +575,7 @@ export function createE2eeClient(options: E2eeClientOptions) {
       version: 2, epochId, previousEpochId: keys.encryption.currentEpochId, envelopes,
       deviceKeyIds: keys.recipients.filter((r) => r.kind === "device").map((r) => r.keyId),
     });
-    if (epoch.id !== epochId || epoch.version !== 2) throw new E2eeError("key-changed");
+    if (epoch.id !== epochId) throw new E2eeError("key-changed");
     remember(conversation(conversationId), epoch);
     keys.currentEpoch = epoch;
     keys.encryption = { ...keys.encryption, currentEpochId: epoch.id };
@@ -758,6 +728,10 @@ export function createE2eeClient(options: E2eeClientOptions) {
     };
   }
 
+  /** What makes a copy of an encrypted message this one and no other. */
+  const copyOf = (message: Message, body: NonNullable<Message["encrypted"]>): string =>
+    JSON.stringify([message.channelId, message.author.id, message.createdAt, body.epochId, body.iv, body.ciphertext]);
+
   const sealed = (message: Message, reason: SealedReason): Message => ({
     ...withoutCiphertext(message),
     content: "",
@@ -852,6 +826,7 @@ export function createE2eeClient(options: E2eeClientOptions) {
       account = { accountKey: null, backup: null, device: null };
       conversations.clear();
       payloads.clear();
+      delivered.clear();
       lazyFiles.clear();
       failedFiles.clear();
       for (const url of objectUrls.values()) URL.revokeObjectURL(url);
@@ -1094,19 +1069,25 @@ export function createE2eeClient(options: E2eeClientOptions) {
     async decode(message: Message): Promise<Message> {
       if (message.line !== undefined || message.encrypted === undefined) return message;
       await ready;
+      // The ciphertext is bound to the message's id, so it opens under no
+      // other; the same id with another time, author or ciphertext than the
+      // copy read first is a message delivered again, and does not open.
+      const copy = copyOf(message, message.encrypted);
+      const first = delivered.get(message.id);
+      if (first !== undefined && first !== copy) return sealed(message, "lost");
       const known = payloads.get(message.id);
       if (known !== undefined) return present(message, known);
       if (support !== "supported") return sealed(message, "unsupported");
       const { epochId, iv, ciphertext } = message.encrypted;
       const conversationId = message.channelId;
       const epoch = await epochFor(conversationId, epochId);
-      const opened = epoch === null ? null : await openEpoch(conversationId, epoch);
+      const opened = epoch === null ? null : await openAccountEpoch(conversationId, epoch);
       if (opened === null) return sealed(message, sealedReason(epoch));
       let payload: MessagePayload;
       try {
         payload = await decryptPayload(
           opened.key,
-          { conversationId, epochId, authorId: message.author.id },
+          { conversationId, epochId, authorId: message.author.id, messageId: message.id },
           fromBase64(iv),
           fromBase64(ciphertext),
         );
@@ -1117,6 +1098,10 @@ export function createE2eeClient(options: E2eeClientOptions) {
       const listed = new Set(message.attachments.map((attachment) => attachment.id));
       const named = payload.attachments.flatMap((item) => [item.id, ...(item.poster ? [item.poster.id] : []), ...(item.preview ? [item.preview.id] : [])]);
       if (named.some((id) => !listed.has(id))) return sealed(message, "lost");
+      // Another copy may have been read while this one was decrypted.
+      const settled = delivered.get(message.id);
+      if (settled !== undefined && settled !== copy) return sealed(message, "lost");
+      delivered.set(message.id, copy);
       payloads.set(message.id, payload);
       return present(message, payload);
     },
@@ -1179,16 +1164,26 @@ export function createE2eeClient(options: E2eeClientOptions) {
       const payload: MessagePayload = { v: 1, text: input.text, attachments: input.uploads.map((upload) => upload.payload) };
       const attachmentIds = input.uploads.flatMap((upload) => upload.attachmentIds);
       let networkRetries = 0;
+      const messageId = input.clientMessageId;
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
         const { epochId, opened } = await epochForSending(conversationId);
-        const body = await encryptPayload(opened.key, { conversationId, epochId, authorId: user }, payload);
+        const body = await encryptPayload(opened.key, { conversationId, epochId, authorId: user, messageId }, payload);
         try {
           const message = await api.sendEncryptedDirectMessage(conversationId, {
-            clientMessageId: input.clientMessageId,
+            clientMessageId: messageId,
             attachmentIds,
             encrypted: { epochId, iv: toBase64(body.iv), ciphertext: toBase64(body.ciphertext) },
           });
-          payloads.set(message.id, payload);
+          // The server keeps the id it was given; under any other the
+          // message opens for nobody, and it is not taken as sent.
+          if (message.id !== messageId || message.channelId !== conversationId || message.encrypted === undefined) {
+            return sealed(message, "lost");
+          }
+          const copy = copyOf(message, message.encrypted);
+          const first = delivered.get(messageId);
+          if (first !== undefined && first !== copy) return sealed(message, "lost");
+          delivered.set(messageId, copy);
+          payloads.set(messageId, payload);
           return present(message, payload);
         } catch (error) {
           const code = codeOf(error);
@@ -1267,7 +1262,7 @@ export function createE2eeClient(options: E2eeClientOptions) {
         found = find();
       }
       if (found === undefined) return null;
-      if (accountKey === null || found.version !== 2) return null;
+      if (accountKey === null) return null;
       const pair = accountPair(await keysOf(conversationId));
       await checkVerification(pair.self, pair.peer);
       const opened = await openAccountEpoch(conversationId, found, pair);
