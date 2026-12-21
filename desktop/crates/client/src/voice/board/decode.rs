@@ -69,76 +69,90 @@ pub(super) fn decode(bytes: Vec<u8>) -> ResultWire<Pcm> {
         return Err(BAD);
     }
     let mut mono = Vec::new();
-    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
-        || (bytes.starts_with(b"OggS") && bytes.get(28..36) == Some(b"OpusHead"))
-    {
-        memo::decode(&bytes, |block| {
-            if mono.len() + block.len() > MAX_FRAMES {
-                return Err(BAD);
-            }
-            mono.extend_from_slice(block);
-            Ok(())
-        })?;
-    } else {
-        let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-        let opts = MetadataOptions::default()
-            .limit_tag_bytes(Limit::Maximum(8192))
-            .limit_visual_bytes(Limit::Maximum(0));
-        let mut format = symphonia::default::get_probe()
-            .probe(&Hint::new(), stream, Default::default(), opts)
-            .map_err(|_| BAD)?;
-        let t = format.default_track(TrackType::Audio).ok_or(BAD)?;
-        let id = t.id;
-        let mut decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(
-                t.codec_params.as_ref().and_then(|p| p.audio()).ok_or(BAD)?,
-                &Default::default(),
-            )
-            .map_err(|_| BAD)?;
-        let mut samples = Vec::<f32>::new();
-        let mut rate = None;
-        let mut phase = 0usize;
-        let mut previous = None;
-        let mut count = 0;
-        while let Some(packet) = format.next_packet().map_err(|_| BAD)? {
-            count += 1;
-            if count > 16384 || packet.track_id != id {
-                return Err(BAD);
-            }
-            let buf = decoder.decode(&packet).map_err(|_| BAD)?;
-            let hz = buf.spec().rate() as usize;
-            let channels = buf.spec().channels().count();
-            if !(8000..=192000).contains(&hz)
-                || *rate.get_or_insert(hz) != hz
-                || !(1..=2).contains(&channels)
-                || buf.samples_interleaved() > 384000
-            {
-                return Err(BAD);
-            }
-            samples.resize(buf.samples_interleaved(), 0.);
-            buf.copy_to_slice_interleaved(&mut samples);
-            for frame in samples.chunks_exact(channels) {
-                let next = (frame.iter().sum::<f32>() / channels as f32).clamp(-1., 1.);
-                let prev = previous.replace(next).unwrap_or(next);
-                while phase < HZ {
-                    if mono.len() >= MAX_FRAMES {
-                        return Err(BAD);
-                    }
-                    mono.push(if hz == HZ {
-                        next
-                    } else {
-                        prev + (next - prev) * (phase as f32 / HZ as f32)
-                    });
-                    phase += hz;
-                }
-                phase -= HZ;
-            }
+    stream(&bytes, |block| {
+        if mono.len() + block.len() > MAX_FRAMES {
+            return Err(BAD);
         }
-    }
+        mono.extend_from_slice(block);
+        Ok(())
+    })
+    .map_err(|_| BAD)?;
     if mono.is_empty() || mono.iter().any(|v| !v.is_finite()) {
         return Err(BAD);
     }
     Ok(Pcm(mono.into()))
+}
+
+/// Any sound this client reads, as mono at 48 kHz, a packet at a time:
+/// Opus in Ogg or WebM through the voice messages' decoder, the rest
+/// through Symphonia. `feed` may stop it with an error of its own.
+pub(in crate::voice) fn stream(
+    bytes: &[u8],
+    mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
+) -> ResultWire<()> {
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+        || (bytes.starts_with(b"OggS") && bytes.get(28..36) == Some(b"OpusHead"))
+    {
+        return memo::decode(bytes, feed);
+    }
+    let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let opts = MetadataOptions::default()
+        .limit_tag_bytes(Limit::Maximum(8192))
+        .limit_visual_bytes(Limit::Maximum(0));
+    let mut format = symphonia::default::get_probe()
+        .probe(&Hint::new(), stream, Default::default(), opts)
+        .map_err(|_| BAD)?;
+    let t = format.default_track(TrackType::Audio).ok_or(BAD)?;
+    let id = t.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(
+            t.codec_params.as_ref().and_then(|p| p.audio()).ok_or(BAD)?,
+            &Default::default(),
+        )
+        .map_err(|_| BAD)?;
+    let mut samples = Vec::<f32>::new();
+    let mut mono = Vec::<f32>::new();
+    let mut rate = None;
+    let mut phase = 0usize;
+    let mut previous = None;
+    while let Some(packet) = format.next_packet().map_err(|_| BAD)? {
+        if packet.track_id != id {
+            continue;
+        }
+        let buf = decoder.decode(&packet).map_err(|_| BAD)?;
+        let hz = buf.spec().rate() as usize;
+        let channels = buf.spec().channels().count();
+        if !(8000..=192000).contains(&hz)
+            || *rate.get_or_insert(hz) != hz
+            || !(1..=2).contains(&channels)
+            || buf.samples_interleaved() > 384000
+        {
+            return Err(BAD);
+        }
+        samples.resize(buf.samples_interleaved(), 0.);
+        buf.copy_to_slice_interleaved(&mut samples);
+        mono.clear();
+        for frame in samples.chunks_exact(channels) {
+            let next = (frame.iter().sum::<f32>() / channels as f32).clamp(-1., 1.);
+            let prev = previous.replace(next).unwrap_or(next);
+            while phase < HZ {
+                mono.push(if hz == HZ {
+                    next
+                } else {
+                    prev + (next - prev) * (phase as f32 / HZ as f32)
+                });
+                phase += hz;
+            }
+            phase -= HZ;
+        }
+        if mono.iter().any(|v| !v.is_finite()) {
+            return Err(BAD);
+        }
+        if !mono.is_empty() {
+            feed(&mono)?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
