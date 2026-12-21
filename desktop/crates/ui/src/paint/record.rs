@@ -36,6 +36,8 @@ pub(super) struct Recorder {
     commands: Vec<Command>,
     atlas: Vec<u8>,
     hot: Box<[CachedGlyph]>,
+    /// Hot slots filled since the last repack, the only ones it must empty.
+    filled: Vec<u32>,
     glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
     x: u32,
     y: u32,
@@ -52,6 +54,7 @@ impl Recorder {
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * SIDE) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
+            filled: Vec::new(),
             glyphs: HashMap::with_capacity(768),
             x: 0,
             y: 0,
@@ -60,6 +63,33 @@ impl Recorder {
             has_custom_masks: false,
             lookups: 0,
         }
+    }
+
+    /// Finds a glyph that missed its hot slot in the map, packing it if
+    /// it is new, and puts it in the slot. Kept apart so the hit path
+    /// stays short.
+    #[cold]
+    #[inline(never)]
+    fn miss(
+        &mut self,
+        slot: usize,
+        key: (usize, u32, u32),
+        rect: Rect,
+        alpha: &[u8],
+    ) -> (u32, u32) {
+        self.lookups += 1;
+        let at = if let Some(&cached) = self.glyphs.get(&key) {
+            cached
+        } else {
+            let at = self.insert(rect, alpha);
+            self.glyphs.insert(key, at);
+            at
+        };
+        if self.hot[slot].key.0 == 0 {
+            self.filled.push(slot as u32);
+        }
+        self.hot[slot] = CachedGlyph { key, at };
+        at
     }
 
     pub(super) fn custom(&mut self, rect: Rect, alpha: &[u8]) -> (u32, u32) {
@@ -117,7 +147,9 @@ impl Surface {
         // Repack after these frames to avoid accumulating stale custom masks.
         if rec.has_custom_masks {
             rec.glyphs.clear();
-            rec.hot.fill(CachedGlyph::default());
+            for slot in rec.filled.drain(..) {
+                rec.hot[slot as usize] = CachedGlyph::default();
+            }
             rec.x = 0;
             rec.y = 0;
             rec.bottom = 0;
@@ -221,16 +253,7 @@ impl Surface {
         let at = if hit.key == key {
             hit.at
         } else {
-            rec.lookups += 1;
-            let at = if let Some(&cached) = rec.glyphs.get(&key) {
-                cached
-            } else {
-                let at = rec.insert(rect, alpha);
-                rec.glyphs.insert(key, at);
-                at
-            };
-            rec.hot[slot] = CachedGlyph { key, at };
-            at
+            rec.miss(slot, key, rect, alpha)
         };
         // The text run already resolved the role and clipping above
         // rejected invisible glyphs before touching the mask atlas.

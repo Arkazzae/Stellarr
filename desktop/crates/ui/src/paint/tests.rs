@@ -210,6 +210,37 @@ fn recorder_caches_every_baked_glyph_and_matches_masks() {
 }
 
 #[test]
+fn a_repack_empties_every_slot_filled_before_it() {
+    let mut s = Surface::recorder(64, 32);
+    let draw = |s: &mut Surface| crate::text::draw(s, 0, 0, "Ab", 16, WHITE);
+    draw(&mut s);
+    s.reset();
+    draw(&mut s);
+    assert_eq!(s.glyph_lookups(), 2, "a packing keeps its hits");
+    s.mask(Rect::new(0, 0, 1, 1), &[7], WHITE);
+    s.reset();
+    // The repacked atlas puts a frame's own mask where the letters were.
+    s.mask(Rect::new(0, 0, 30, 20), &[9; 600], WHITE);
+    draw(&mut s);
+    assert_eq!(
+        s.glyph_lookups(),
+        4,
+        "slots from before the repack never hit"
+    );
+    let (atlas, stride, _) = s.atlas();
+    for c in &s.commands()[1..] {
+        let (x, y) = c.mask.unwrap();
+        assert!(x >= 30 || y >= 20);
+        let row = (y * stride + x) as usize;
+        assert!(
+            atlas[row..row + c.rect.width as usize]
+                .iter()
+                .any(|&a| a != 9)
+        );
+    }
+}
+
+#[test]
 fn reset_reclaims_custom_mask_space() {
     let mut surface = Surface::recorder(512, 512);
     let alpha = vec![200; 512 * 512];
