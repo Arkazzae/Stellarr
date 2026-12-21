@@ -244,6 +244,40 @@ impl Body for Quiz {
             .zip(self.labels().into_iter().map(str::to_owned))
             .collect()
     }
+    fn current(&self) -> Option<usize> {
+        self.focus
+    }
+    fn focus_stop(&mut self, index: usize) -> bool {
+        let there = index < self.labels().len();
+        if there {
+            self.focus = Some(index);
+        }
+        there
+    }
+    /// The score, the question and who plays; the score in words, not as
+    /// the "1 / 4" it draws.
+    fn reading(&self, area: Rect) -> Vec<(Rect, String)> {
+        let b = &self.board;
+        let q = self.layout(area);
+        let line = |y: i32, h: u32| Rect::new(q.x, y, q.width, h);
+        let score = tr_fmt!(
+            "{}, wynik {} z {}",
+            "{}, score {} of {}",
+            "{}, Punkte: {} von {}",
+            self.title,
+            b.score,
+            b.total
+        );
+        let prompt_h = q.prompt.len().max(1) as u32 * 34;
+        let mut out = vec![
+            (line(q.status, 22), score),
+            (line(q.prompt_y, prompt_h), q.prompt.join(" ")),
+        ];
+        if !self.players.is_empty() {
+            out.push((line(q.roster, 22), self.players.join(", ")));
+        }
+        out
+    }
     fn paint(&self, s: &mut Surface, area: Rect, pointer: Option<(i32, i32)>, focused: bool) {
         let b = &self.board;
         let q = self.layout(area);

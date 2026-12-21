@@ -1,7 +1,7 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
 mod activities;
-pub(crate) use activities::Activities;
+pub(crate) use activities::{Activities, Layer as ActivityLayer, Stop as ActivityStop};
 mod admin;
 mod agenda;
 mod attachments;

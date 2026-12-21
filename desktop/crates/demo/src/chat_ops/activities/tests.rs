@@ -1135,3 +1135,218 @@ fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
         Some(language::worker_message("Ktoś odpowiedział wcześniej."))
     );
 }
+
+/// The tree a screen reader gets now.
+fn read(c: &ChatScene) -> crate::accessibility::Snapshot {
+    crate::accessibility::Snapshot::new(1., None, Some(c))
+}
+fn named(c: &ChatScene, label: &str) -> bool {
+    read(c).items.iter().any(|i| i.node.label() == Some(label))
+}
+/// Presses what the tree names so, as a screen reader does: the focus
+/// goes there, then Enter.
+fn press(c: &mut ChatScene, label: &str) {
+    let tree = read(c);
+    let item = tree.items.iter().find(|i| i.node.label() == Some(label));
+    assert!(
+        item.unwrap_or_else(|| panic!("{label}"))
+            .focus(None, Some(&mut *c))
+    );
+    c.event(Event::Key(Key::Enter), 0);
+}
+fn focused(c: &ChatScene) -> Option<String> {
+    let tree = read(c);
+    let item = tree.items.into_iter().find(|i| i.focused)?;
+    item.node.label().map(str::to_owned)
+}
+
+#[test]
+fn screen_readers_read_the_picker_and_the_swap_question() {
+    use accesskit::Role;
+    let mut c = scene(1280);
+    c.open_activities(VOICE.into(), "Głośny".into());
+    c.take_action();
+    assert!(named(&c, "Wczytywanie…"));
+    deliver(
+        &mut c,
+        View::Catalogue(VOICE.into(), library(Some(live(QUIZ, &["a", "b"], "a")))),
+    );
+    // The picker is all there is: the chat under it is not read.
+    let tree = read(&c);
+    assert_eq!(tree.items[0].node.role(), Role::Dialog);
+    assert_eq!(tree.items[0].node.label(), Some("Aktywności"));
+    assert!(
+        tree.items
+            .iter()
+            .all(|i| i.node.role() != Role::MultilineTextInput)
+    );
+    let web = tree.items.iter().find(|i| {
+        i.node
+            .label()
+            .is_some_and(|l| l.starts_with("Whiteboard, "))
+    });
+    assert!(web.unwrap().node.is_disabled());
+    assert!(named(&c, "Dołącz do Orbita"));
+    assert!(named(&c, "Uruchom Orbita solo, w oknie"));
+    // A card says what a press does and does it.
+    press(&mut c, "Orbita, Uruchom na kanale Głośny");
+    assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
+    // The host's change: the running card goes back, another asks first.
+    const KOMETA: &str = "8e9f0a1b-2c3d-4e5f-9a0b-1c2d3e4f5a6b";
+    let mut c = scene(1280);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    let hosting = Presence {
+        host: true,
+        others: true,
+        roster: vec![("me".into(), "Ja".into()), ("iga".into(), "Iga".into())],
+        ..people()
+    };
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, state(hosting, board())),
+    );
+    press(&mut c, "Więcej");
+    assert_eq!(focused(&c).as_deref(), Some("Więcej"));
+    press(&mut c, "Zmień aktywność");
+    c.take_action();
+    let mut lib = library(Some(live(QUIZ, &["me", "iga"], "me")));
+    let kometa = entry(
+        KOMETA,
+        "Kometa",
+        "[native:quiz-v1] O kometach.",
+        &["quiz"],
+        true,
+    );
+    lib.activities.insert(1, kometa);
+    deliver(&mut c, View::Catalogue(VOICE.into(), lib));
+    assert!(named(&c, "Orbita, Wróć"));
+    assert!(named(&c, "Wróć do Orbita"));
+    press(&mut c, "Kometa, Zamień");
+    let tree = read(&c);
+    assert_eq!(tree.items.len(), 3);
+    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    assert_eq!(
+        tree.items[0].node.label(),
+        Some("Zamienić Orbita na Kometa?")
+    );
+    assert!(tree.items[0].node.description().unwrap().contains("Iga"));
+    assert_eq!(focused(&c).as_deref(), Some("Anuluj"));
+    press(&mut c, "Zamień");
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(_, Op::Activity(Request::Replace(p, e)))) if p == VOICE && e.install == KOMETA
+    ));
+}
+
+#[test]
+fn screen_readers_read_and_press_a_room_activity_and_its_bar() {
+    use accesskit::Role;
+    let mut c = scene(1280);
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    let hosting = Presence {
+        host: true,
+        successor: "Ola".into(),
+        others: true,
+        ..people()
+    };
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, state(hosting, board())),
+    );
+    // The activity takes the room's place; the channels stay beside it.
+    let tree = read(&c);
+    let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
+    assert_eq!(frame.unwrap().node.label(), Some("Orbita"));
+    let says =
+        |c: &ChatScene, words: &str| read(c).items.iter().any(|i| i.node.value() == Some(words));
+    assert!(says(&c, "Jak długo światło ze Słońca leci na Ziemię?"));
+    assert!(says(&c, "Orbita, wynik 1 z 4"));
+    assert!(named(&c, "ogólny"));
+    assert!(
+        tree.items
+            .iter()
+            .all(|i| i.node.role() != Role::MultilineTextInput)
+    );
+    assert!(named(&c, "Wyjdź z aktywności"));
+    // An answer is pressed like any button.
+    press(&mut c, "Około 8 minut");
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
+    assert_eq!(focused(&c).as_deref(), Some("Około 8 minut"));
+    // The host's menu, then the question before ending.
+    press(&mut c, "Więcej");
+    assert!(named(&c, "Zmień aktywność"));
+    assert!(says(&c, &c.handover()));
+    press(&mut c, "Zakończ dla wszystkich");
+    let tree = read(&c);
+    assert_eq!(tree.items.len(), 3);
+    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    assert_eq!(focused(&c).as_deref(), Some("Anuluj"));
+    press(&mut c, "Anuluj");
+    assert!(!c.activity.session.as_ref().unwrap().confirm);
+    // Settings: the game's sound as a slider and a switch.
+    press(&mut c, "Ustawienia aktywności");
+    let tree = read(&c);
+    let slider = tree.items.iter().find(|i| i.node.role() == Role::Slider);
+    assert_eq!(slider.unwrap().node.numeric_value(), Some(100.));
+    press(&mut c, "Wycisz dźwięk gry");
+    assert!(c.activity.session.as_ref().unwrap().muted);
+    // Something drawn over the activity hides it, and the chat is not read
+    // through it either.
+    c.appearance.open = true;
+    assert!(!named(&c, "Orbita"));
+    c.appearance.open = false;
+    assert!(named(&c, "Orbita"));
+}
+
+#[test]
+fn screen_readers_read_a_window_the_pill_and_full_screen() {
+    use accesskit::Role;
+    let mut c = scene(1280);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    // A window floats over the chat, which is read with it.
+    assert!(named(
+        &c,
+        "Przesuń Orbita: przeciągnij albo użyj strzałek, ze Shiftem zmieniają rozmiar"
+    ));
+    assert!(named(&c, "Zamknij Orbita"));
+    let tree = read(&c);
+    let input = tree
+        .items
+        .iter()
+        .find(|i| i.node.role() == Role::MultilineTextInput)
+        .unwrap();
+    // The chat takes the keyboard back from the window.
+    press(&mut c, "Dźwięk gry");
+    assert!(c.activity.session.as_ref().unwrap().focused);
+    assert!(input.focus(None, Some(&mut c)));
+    assert!(!c.activity.session.as_ref().unwrap().focused);
+    press(&mut c, "Zminimalizuj");
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    assert!(!named(&c, "Orbita"));
+    press(&mut c, "Wróć do Orbita");
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    // Full screen: the dock is reached even while it is down.
+    press(&mut c, "Aktywność na pełnym ekranie");
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
+    c.activity.session.as_mut().unwrap().dock = false;
+    let tree = read(&c);
+    assert!(
+        tree.items
+            .iter()
+            .all(|i| i.node.role() != Role::MultilineTextInput)
+    );
+    press(&mut c, "Wyjdź z pełnego ekranu (Esc)");
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    press(&mut c, "Zamknij Orbita");
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+    // A name that looks like an address is not read.
+    let mut c = scene(1280);
+    let (handle, _rx) = Handle::fixture("room-2", QUIZ, "orbita.example.com");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    let tree = read(&c);
+    let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
+    assert_eq!(frame.unwrap().node.label(), Some("Ukryto"));
+}

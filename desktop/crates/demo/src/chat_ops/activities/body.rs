@@ -68,6 +68,19 @@ pub(crate) trait Body: Send {
     /// Its stops in Tab order, with their boxes and names, for assistive
     /// tech and for whatever must find them.
     fn stops(&self, area: Rect) -> Vec<(Rect, String)>;
+    /// Which of its stops has the focus.
+    fn current(&self) -> Option<usize> {
+        None
+    }
+    /// Puts the focus on one of its stops, as a screen reader asks. False
+    /// when there is no such stop.
+    fn focus_stop(&mut self, _index: usize) -> bool {
+        false
+    }
+    /// What it says besides its stops, in reading order, for assistive tech.
+    fn reading(&self, _area: Rect) -> Vec<(Rect, String)> {
+        vec![]
+    }
     /// Draws into `area`, already clipped. `pointer` is set only while the
     /// pointer is over the body and nothing of the app covers it.
     fn paint(&self, s: &mut Surface, area: Rect, pointer: Option<(i32, i32)>, focused: bool);

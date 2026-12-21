@@ -8,6 +8,7 @@ use stellarr_client::chat_ops::activities::{
 use stellarr_client::live::Target;
 use stellarr_ui::icons::draw as icon;
 
+mod access;
 mod body;
 mod picker;
 mod quiz;
@@ -15,6 +16,7 @@ mod swap;
 #[cfg(test)]
 mod tests;
 mod window;
+pub(crate) use access::{Layer, Stop};
 pub(crate) use body::{Body, Tab};
 
 pub(super) const PERSONAL: &str = "personal";
@@ -715,12 +717,6 @@ impl ChatScene {
         if loading != s.loading.is_some() {
             s.loading = loading.then_some(now);
         }
-    }
-    /// Whether an activity covers the chat, so assistive tech skips the chat.
-    pub(crate) fn activity_overlay(&self) -> bool {
-        self.activity.picker.is_some()
-            || self.activity.session.as_ref().is_some_and(|s| s.confirm)
-            || matches!(self.activity_mode(), Some(Mode::Room | Mode::Full))
     }
     /// The call banner and the voice bar are drawn over everything, the
     /// activity included: the pointer over them is theirs.

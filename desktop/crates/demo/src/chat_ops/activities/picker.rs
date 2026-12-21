@@ -4,6 +4,8 @@
 use super::*;
 use stellarr_ui::text::line_count;
 
+mod access;
+
 /// The picker's own order of categories, the rest go under "other".
 const CATEGORIES: [&str; 6] = ["games", "party", "drawing", "media", "quiz", "tools"];
 /// A search field from this many activities.

@@ -52,6 +52,7 @@ macro_rules! web {
     ("activities.endForAll") => { tr!("Zakończ dla wszystkich", "End for everyone", "Für alle beenden") };
     ("activities.ending") => { tr!("Kończenie…", "Ending…", "Wird beendet…") };
     ("activities.full") => { tr!("Komplet", "Full", "Voll") };
+    ("activities.fullscreen") => { tr!("Aktywność na pełnym ekranie", "Activity full screen", "Aktivität im Vollbild") };
     ("activities.gameAudio") => { tr!("Dźwięk gry", "Game audio", "Spielton") };
     ("activities.gameMute") => { tr!("Wycisz dźwięk gry", "Mute game audio", "Spielton stummschalten") };
     ("activities.gameMuted") => { tr!("Wyciszony", "Muted", "Stumm") };
@@ -59,8 +60,11 @@ macro_rules! web {
     ("activities.hintVoice") => { tr!("Kliknij kartę, żeby uruchomić ją na kanale. Solo otwiera ją w oknie, tylko u Ciebie.", "Click a card to start it on the channel. Solo opens it in a window, for you alone.", "Klicke auf eine Karte, um sie im Kanal zu starten. Solo öffnet sie in einem Fenster, nur für dich.") };
     ("activities.insideOnlyYou") => { tr!("W środku tylko Ty", "Only you inside", "Nur Sie sind dabei") };
     ("activities.join") => { tr!("Dołącz", "Join", "Beitreten") };
+    ("activities.launchSolo") => { tr!("Otwórz w oknie", "Open in a window", "In einem Fenster öffnen") };
     ("activities.launching") => { tr!("Uruchamianie…", "Starting…", "Wird gestartet…") };
+    ("activities.leave") => { tr!("Wyjdź z aktywności", "Leave activity", "Aktivität verlassen") };
     ("activities.leaveShort") => { tr!("Wyjdź", "Leave", "Verlassen") };
+    ("activities.more") => { tr!("Więcej", "More", "Mehr") };
     ("activities.owner") => { tr!("Właściciel instancji", "Instance owner", "Instanzinhaber") };
     ("activities.placeSolo") => { tr!("Solo, w oknie", "Solo, in a window", "Allein, im Fenster") };
     ("activities.players.any") => { tr!("Bez limitu", "Any number", "Beliebig viele") };
@@ -77,6 +81,9 @@ macro_rules! web {
     ("activities.swap") => { tr!("Zamień", "Swap", "Tauschen") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };
+    ("activities.window.maximize") => { tr!("Powiększ", "Enlarge", "Vergrößern") };
+    ("activities.window.minimize") => { tr!("Zminimalizuj", "Minimise", "Minimieren") };
+    ("activities.window.restore") => { tr!("Zmniejsz do okna", "Back to a window", "Zurück ins Fenster") };
     ("activities.youHost") => { tr!("Prowadzisz.", "You host.", "Sie leiten die Aktivität.") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };

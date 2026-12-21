@@ -60,9 +60,10 @@ pub(super) struct Parts {
     pub(super) content: Rect,
     bar: Option<Rect>,
     foot: Option<Rect>,
-    dock: Option<Rect>,
+    pub(super) dock: Option<Rect>,
     identity: Option<Rect>,
-    menu: Option<Rect>,
+    /// The host's menu, over the bar.
+    pub(super) menu: Option<Rect>,
     /// The settings, over the bar.
     pub(super) settings: Option<Rect>,
     /// The card over content that is loading or failed, with its lines.
@@ -268,9 +269,8 @@ impl ChatScene {
             Mode::Full => {
                 let frame = Rect::new(0, 0, g.w, g.h);
                 let dock = s.dock.then(|| {
-                    let r = Rect::new(g.w as i32 / 2 - 46, g.h as i32 - 14 - 50, 92, 50);
-                    targets.push((Target::Exit, Rect::new(r.x + 5, r.y + 5, 40, 40)));
-                    targets.push((Target::Leave, Rect::new(r.x + 47, r.y + 5, 40, 40)));
+                    let (r, buttons) = self.dock_box();
+                    targets.extend(buttons);
                     r
                 });
                 Parts {
@@ -292,6 +292,15 @@ impl ChatScene {
             self.settings_box(s, &mut parts);
         }
         Some(parts)
+    }
+    /// The dock at the bottom of full screen, with its way back and out,
+    /// where it shows when it shows.
+    pub(super) fn dock_box(&self) -> (Rect, [(Target, Rect); 2]) {
+        let g = &self.geometry;
+        let r = Rect::new(g.w as i32 / 2 - 46, g.h as i32 - 14 - 50, 92, 50);
+        let exit = Rect::new(r.x + 5, r.y + 5, 40, 40);
+        let leave = Rect::new(r.x + 47, r.y + 5, 40, 40);
+        (r, [(Target::Exit, exit), (Target::Leave, leave)])
     }
     /// The card over content that is loading or failed. A failure offers a
     /// reload and the way out.

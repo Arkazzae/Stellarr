@@ -2,6 +2,7 @@
 //! draw commands: they also contain background panels, secrets and drafts.
 use super::*;
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
+use chat_ops::ActivityLayer;
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +26,7 @@ pub(super) enum Target {
     /// The settings sheet, and a control of its open pane by position.
     Settings,
     Setting(usize),
+    Activity(chat_ops::ActivityStop),
 }
 
 #[derive(PartialEq)]
@@ -63,7 +65,13 @@ impl Snapshot {
         self.scope == other.scope
     }
 
-    fn push(&mut self, target: Target, r: Rect, mut node: Node, focused: bool) -> &mut Node {
+    pub(super) fn push(
+        &mut self,
+        target: Target,
+        r: Rect,
+        mut node: Node,
+        focused: bool,
+    ) -> &mut Node {
         let k = self.scale;
         node.set_bounds(accesskit::Rect::new(
             r.x as f64 * k,
@@ -151,13 +159,20 @@ impl Item {
                     && chat.shell.menu.is_none() =>
             {
                 chat.blur_panel();
+                chat.blur_activity();
                 chat.focus.focused = Some(*c);
                 chat.focus.pressed = None;
             }
             (Target::Panel(t), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
             {
+                chat.blur_activity();
                 return chat.focus_panel(*t);
+            }
+            (Target::Activity(stop), None, Some(chat))
+                if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
+            {
+                return chat.focus_activity(*stop);
             }
             _ => return false,
         }
@@ -281,6 +296,12 @@ impl ChatScene {
         if self.shell.menu.is_some() {
             return self.accessible_menu(tree);
         }
+        // The picker, a question or full screen is all there is; a window, the
+        // pill or an activity in the room column is read before the chat.
+        let layer = self.activity_layer();
+        if layer == ActivityLayer::Alone {
+            return self.accessible_activity(tree);
+        }
         // The stage is drawn over everything but an incoming call.
         if self.stage_panel() && self.banner().is_none() {
             self.accessible_stage(tree);
@@ -299,6 +320,9 @@ impl ChatScene {
         {
             return self.accessible_settings(tree);
         }
+        if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
+            self.accessible_activity(tree);
+        }
         if self.social.open
             || self.stage_panel()
             || self.shell.media_open
@@ -309,7 +333,6 @@ impl ChatScene {
             || self.panel.reading()
             || self.emoji.is_open()
             || self.gifs.open()
-            || self.activity_overlay()
             || self.banner().is_some()
         {
             return;
@@ -332,6 +355,8 @@ impl ChatScene {
         let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
         let hint = self.drag_hint();
         let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        // An activity in the room column lies over the room's own controls.
+        let under = self.activity_room();
         for &(c, mut r) in list {
             let clip = match c {
                 Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_) => {
@@ -449,6 +474,9 @@ impl ChatScene {
                 Confirm => web!("common.remove"),
                 _ => continue,
             };
+            if under.is_some_and(|column| r.intersection(column) == Some(r)) {
+                continue;
+            }
             let Some(r) = r.intersection(clip).and_then(|r| r.intersection(window)) else {
                 continue;
             };
@@ -488,7 +516,7 @@ impl ChatScene {
             self.accessible_drag(tree);
         }
         self.accessible_panel(tree);
-        if self.overlay() || self.shell.drawer || self.no_text() {
+        if self.overlay() || self.shell.drawer || self.no_text() || under.is_some() {
             return;
         }
         let room = self.room();
