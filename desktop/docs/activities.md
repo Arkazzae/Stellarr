@@ -63,8 +63,24 @@ Umieść `quiz.json` w katalogu głównym pakietu. Pole `correct` wskazuje odpow
 
 Plik może mieć do 64 KiB i od 1 do 64 pytań. Każde pytanie ma do 300 bajtów UTF-8 i od 2 do 6 różnych odpowiedzi po maksymalnie 60 bajtów. Dodatkowe pola, znaki sterujące i puste teksty powodują odrzucenie pliku. Stan pokoju ma postać `{"answers":[]}` z kolejnymi indeksami odpowiedzi. Prywatny rekord ma postać `{"quizBest":3}`. Odpowiedzi są jawne w pakiecie. Quiz służy do wspólnej zabawy.
 
+## Strony pakietów
+
+Pakiet HTML i JavaScript, czyli aktywność bez deklaracji `[native:…]`, działa w aplikacji tylko wtedy, gdy obok niej jest silnik aktywności: program `stellarr-engine-helper` i katalog `engine` z biblioteką `libcef.so`, a w Windows `stellarr-engine-helper.exe` i `libcef.dll`. Zmienne `STELLARR_ENGINE_HELPER` i `STELLARR_ENGINE_DIR` z bezwzględną ścieżką wskazują je w innym miejscu. Żadne wydanie aplikacji nie zawiera jeszcze silnika. Bez niego karta takiej aktywności mówi, że działa ona tylko w kliencie WWW, a quiz działa jak dotąd.
+
+Silnik to Chromium bez własnego okna, w osobnym procesie. Aplikacja uruchamia go przy otwarciu strony i zamyka razem z aktywnością, przy wylogowaniu i przy zamknięciu aplikacji. Strona wczytuje się pod adresem instancji, w ramce z tymi samymi `sandbox` i `allow` co w kliencie WWW. Aplikacja pokazuje jej obraz w oknie, w pokoju, na scenie rozmowy i na pełnym ekranie, a pasek, dok i stany rysuje nad nim sama. Schowana strona działa dalej, tylko nie jest rysowana. Odczyty i zapisy pokoju, wspólne pliki i GIF-y strona zleca aplikacji, która wykonuje je na Twojej sesji. Ciasteczka i tokeny konta nie trafiają do silnika. Pobrany plik trafia do folderu Pobrane, a aplikacja podaje jego nazwę. Strona może zająć dolną krawędź pełnego ekranu, jak w kliencie WWW.
+
+Strona dostaje klawiaturę po kliknięciu w nią, po Tabie albo, na scenie, po Enterze na miejscu aktywności. Polskie znaki i metoda wprowadzania działają. Esc zawsze należy do aplikacji. Gdy silnik się nie uruchomi albo przestanie działać, w miejscu strony jest powód i **Wczytaj grę ponownie**.
+
+Ta wersja ma granice:
+
+- Dźwięk strony jeszcze nie gra. Głośność gry trafia do strony, jak w kliencie WWW, ale aplikacja nie odtwarza jej dźwięku.
+- Aplikacja wysyła każdy klawisz jako naciśnięcie i puszczenie naraz, więc gry, które liczą czas przytrzymania klawisza, nie działają.
+- Blokada wskaźnika, rozwijane listy `<select>` i pełny ekran, o który prosi sama strona, nie działają.
+- Obraz strony ma rozdzielczość logiczną, więc na ekranie ze skalą większą niż 1 jest rozciągany. Pole większe niż 1920 × 1080 pikseli też dostaje mniejszy obraz, rozciągnięty do pola.
+- Silnik działa na razie tylko na Linuksie, bez piaskownicy Chromium. W Windows jeszcze go nie uruchamiano.
+
 ## Granice obsługi
 
-Interfejs desktopowy w Rust działa na serwerach HTTPS z pakietami w tej samej domenie. Wymaga zgodności identyfikatora wydania z indeksem plików. Pobiera wyłącznie `quiz.json` z ustalonej ścieżki sesji, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu obsługuje wyłącznie klient WWW. Osobna domena aktywności, osadzone odtwarzacze, kamera, mikrofon i dowolne aplikacje JavaScript pozostają poza zakresem tej wersji.
+Interfejs desktopowy w Rust działa na serwerach HTTPS z pakietami w tej samej domenie. Wymaga zgodności identyfikatora wydania z indeksem plików. Dla quizu pobiera wyłącznie `quiz.json` z ustalonej ścieżki sesji, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu uruchamia tylko silnik aktywności opisany wyżej. Bez silnika obsługuje je wyłącznie klient WWW. Osobna domena aktywności, kamera i mikrofon pozostają poza zakresem tej wersji. Odtwarzaczy osadzonych w stronie jeszcze nie sprawdzono.
 
 Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Kamera i mikrofon aktywności są dostępne tylko w kliencie WWW, więc ustawienia nie mają listy urządzeń, z których może korzystać gra. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.
