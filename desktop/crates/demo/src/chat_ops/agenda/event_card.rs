@@ -6,6 +6,7 @@ use super::*;
 use stellarr_client::chat_ops::agenda::{
     Meeting,
     clock::{Date, TimeZone, Timestamp},
+    events::{Page as Signups, Version},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +86,25 @@ fn on_channel(n: u64) -> String {
         ["osoba na kanale", "osoby na kanale", "osób na kanale"],
         ["person in the channel", "people in the channel"],
         ["Person im Kanal", "Personen im Kanal"],
+    )
+}
+/// Web `event.notJoined`: signed up, not on the running event's channel.
+fn not_joined(n: u64) -> String {
+    language::counted(
+        n,
+        [
+            "zapisana osoba jeszcze nie dołączyła",
+            "zapisane osoby jeszcze nie dołączyły",
+            "zapisanych osób jeszcze nie dołączyło",
+        ],
+        [
+            "person who signed up has not joined yet",
+            "people who signed up have not joined yet",
+        ],
+        [
+            "angemeldete Person ist noch nicht da",
+            "angemeldete Personen sind noch nicht da",
+        ],
     )
 }
 fn waiting(n: u64) -> String {
@@ -274,12 +294,22 @@ enum Pending {
     Cancel,
     Edit,
 }
+/// Which sign-ups a list of who holds a seat answers for, as the web keys
+/// its read: the event, its occurrence and how many signed up.
+type Seats = (String, String, u64);
+fn seats(e: &Meeting) -> Seats {
+    (e.id.clone(), e.occurrence_id.clone(), e.signed_up)
+}
 /// One event's card on its own, over the room.
 #[derive(Default)]
 pub(in crate::chat_ops) struct Card {
     id: String,
     /// None while it is read, and after it could not be: then it is gone.
     pub event: Option<Meeting>,
+    /// The sign-ups last asked who holds a seat, and who did, for a running
+    /// voice event's count of those not on its channel yet.
+    asked: Option<Seats>,
+    seated: Option<(Seats, Vec<String>)>,
     menu: bool,
     confirm: bool,
     pending: Option<Pending>,
@@ -368,6 +398,57 @@ impl ChatScene {
         e.created_by.as_deref() == Some(self.shell.me_id.as_str()) && !self.shell.me_id.is_empty()
             || self.suggestions.allowed("manageEvents")
             || self.suggestions.allowed("manageServer")
+    }
+    /// How many who hold a seat are not on a running voice event's channel,
+    /// once the card has read who they are for the sign-ups it shows.
+    fn signed_absent(&self, card: &Card, e: &Meeting) -> Option<u64> {
+        let channel = e.place.channel_id.as_ref()?;
+        if phase(e, card.now()) != Phase::Live {
+            return None;
+        }
+        let (_, ids) = card.seated.as_ref().filter(|(k, _)| *k == seats(e))?;
+        let present = self.voice.as_ref().and_then(|v| v.members.get(channel));
+        let here = |id: &String| present.is_some_and(|m| m.iter().any(|p| p.user_id == *id));
+        Some(ids.iter().filter(|id| !here(id)).count() as u64)
+    }
+    /// The event whose seats the card wants read: a running voice event
+    /// whose sign-ups changed since it last asked. Read once per change, in
+    /// the background, one page as the web reads it.
+    pub(in crate::chat_ops) fn seats_wanted(&self) -> Option<Version> {
+        let card = self.event_card()?;
+        let e = card.event.as_ref()?;
+        e.place.channel_id.as_ref()?;
+        (phase(e, card.now()) == Phase::Live && card.asked.as_ref() != Some(&seats(e)))
+            .then(|| e.version())
+    }
+    pub(in crate::chat_ops) fn seats_asked(&mut self) {
+        if let Some(card) = self.event_card_mut()
+            && let Some(e) = &card.event
+        {
+            card.asked = Some(seats(e))
+        }
+    }
+    /// Who holds a seat, for the sign-ups the card asked about.
+    pub(in crate::chat_ops) fn seats_read(&mut self, page: &Signups) {
+        let Some(card) = self.event_card_mut() else {
+            return;
+        };
+        let Some(asked) = card.asked.clone() else {
+            return;
+        };
+        if page
+            .event
+            .as_ref()
+            .is_some_and(|v| v.id == asked.0 && v.occurrence == asked.1)
+        {
+            let ids = page
+                .people
+                .iter()
+                .filter(|p| p.state == "signed")
+                .map(|p| p.user.id.clone())
+                .collect();
+            card.seated = Some((asked, ids));
+        }
     }
     /// The voice channel's name and how many are on it, when the reader has it.
     fn voice_room(&self, id: &str) -> Option<(usize, String, u64)> {
@@ -543,7 +624,11 @@ impl ChatScene {
             if own_row {
                 status_w = w as i32 - 28 - faces_w as i32;
             }
-            let lines: Vec<String> = wrap(&status(e, now), 13, status_w.max(40) as u32)
+            let said = match self.signed_absent(card, e) {
+                Some(n) if n > 0 => not_joined(n),
+                _ => status(e, now),
+            };
+            let lines: Vec<String> = wrap(&said, 13, status_w.max(40) as u32)
                 .map(str::to_owned)
                 .collect();
             let text_h = lines.len() as i32 * 19;
@@ -1810,6 +1895,118 @@ pub(super) mod tests {
         assert_eq!(list.rows.len(), 3);
         assert_eq!(list.focus, Some(Item::Row(0)), "still on event b");
     }
+    /// Who holds a seat or waits, as the sign-ups read answers.
+    fn signups(e: &Meeting, people: &[(&str, &str)]) -> Signups {
+        use stellarr_client::chat_ops::agenda::events::Entry;
+        Signups {
+            people: people
+                .iter()
+                .map(|(id, state)| Entry {
+                    user: Person {
+                        id: (*id).into(),
+                        display_name: (*id).into(),
+                    },
+                    state: (*state).into(),
+                    position: None,
+                })
+                .collect(),
+            next_cursor: None,
+            event: Some(e.version()),
+        }
+    }
+    /// A voice event running on the fixture's channel, where Mira Lis,
+    /// Norbert Rak and Stefan Król are.
+    fn running(signed_up: u64) -> Meeting {
+        let mut e = meeting("v", "2026-11-26T11:00:00Z", None);
+        e.place = Place {
+            channel_id: Some("Przy ognisku".into()),
+            text: None,
+        };
+        e.signed_up = signed_up;
+        e
+    }
+    fn foot(c: &ChatScene) -> Vec<String> {
+        let l = c.event_card_layout().unwrap();
+        l.inks
+            .into_iter()
+            .filter_map(|i| match i {
+                Ink::Text(_, _, s, 13, _) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn a_running_voice_event_counts_who_signed_up_and_is_not_there() {
+        use stellarr_client::live::{Page, Target};
+        sign_in(Locale::Pl);
+        let channels = ["general".to_string()];
+        let mut c = scene();
+        c.voice = Some(stellarr_client::voice::fixture());
+        let e = running(4);
+        opened(&mut c, e.clone());
+        // Read in the background, once for these sign-ups, as the web keys it.
+        let read = c
+            .reads("me", "S", &channels, false)
+            .into_iter()
+            .find(|r| matches!(r.target, Target::People(..)))
+            .expect("who holds a seat");
+        assert_eq!(read.target, Target::People(e.version(), None));
+        assert!(!c.tools.busy);
+        c.seats_asked();
+        assert!(c.seats_wanted().is_none());
+        assert!(foot(&c).contains(&"4 osoby zapisane".to_string()));
+        let people = [
+            ("Mira Lis", "signed"),
+            ("Ola", "signed"),
+            ("Ewa", "signed"),
+            ("Jan", "waiting"),
+        ];
+        let page = View::People(signups(&e, &people));
+        c.refreshed(&channels, read, Ok(Page::Agenda(page)));
+        // Mira is on the channel and Jan only waits: two are missing.
+        let said = foot(&c).join(" ");
+        assert!(
+            said.contains("2 zapisane osoby jeszcze nie dołączyły"),
+            "{said}"
+        );
+        // New sign-ups: the old answer no longer counts, and it is read again.
+        let mut more = e.clone();
+        more.signed_up = 5;
+        c.invalidate(stellarr_client::live::Changes {
+            events: true,
+            ..Default::default()
+        });
+        let card_read = c
+            .reads("me", "S", &channels, false)
+            .into_iter()
+            .find(|r| r.target == Target::Meeting("v".into()))
+            .unwrap();
+        let view = View::Meeting(Box::new(more.clone()));
+        c.refreshed(&channels, card_read, Ok(Page::Agenda(view)));
+        assert!(foot(&c).contains(&"5 osób zapisanych".to_string()));
+        assert_eq!(c.seats_wanted(), Some(more.version()));
+        c.seats_asked();
+        let everyone = [("Mira Lis", "signed"), ("Norbert Rak", "signed")];
+        let mut page = signups(&more, &everyone);
+        c.seats_read(&page);
+        // All on the channel: the count of sign-ups stays.
+        assert!(foot(&c).contains(&"5 osób zapisanych".to_string()));
+        // Another event's answer is not this one's.
+        page.event = Some(running(5).version());
+        page.event.as_mut().unwrap().id = "other".into();
+        page.people = signups(&more, &[("Ola", "signed")]).people;
+        c.seats_read(&page);
+        assert!(foot(&c).contains(&"5 osób zapisanych".to_string()));
+        // Coming or elsewhere than a voice channel: nothing to read.
+        let mut c = scene();
+        opened(&mut c, meeting("p", "2026-11-26T11:00:00Z", None));
+        assert!(c.seats_wanted().is_none());
+        let mut c = scene();
+        let mut soon = running(4);
+        soon.starts_at = "2026-11-27T11:00:00Z".into();
+        opened(&mut c, soon);
+        assert!(c.seats_wanted().is_none());
+    }
     #[test]
     fn a_loading_card_still_closes_with_escape() {
         let mut c = scene();
@@ -1878,11 +2075,15 @@ pub(super) mod tests {
         let mut live = e.clone();
         live.starts_at = "2026-11-26T11:00:00Z".into();
         live.ends_at = None;
-        live.place.channel_id = Some("v1".into());
+        live.place.channel_id = Some("Przy ognisku".into());
         live.place.text = None;
         live.mine = None;
         let mut c = sized(680, 700);
-        opened(&mut c, live);
+        c.voice = Some(stellarr_client::voice::fixture());
+        opened(&mut c, live.clone());
+        c.seats_asked();
+        let seated = [("Mira Lis", "signed"), ("Ola", "signed"), ("Ewa", "signed")];
+        c.seats_read(&signups(&live, &seated));
         let mut s = Surface::new(680, 700);
         c.draw(&mut s);
         write(&dir, "card-live-680", &s);

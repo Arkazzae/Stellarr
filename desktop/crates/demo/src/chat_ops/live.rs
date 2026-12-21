@@ -4,6 +4,9 @@ use stellarr_client::{
     live::{Changes, Page, Read, Target},
 };
 
+/// The card's own read of who holds a seat, apart from any list it opens.
+const SEATS: &str = "seats";
+
 impl ChatScene {
     pub fn invalidate(&mut self, c: Changes) {
         let p = &mut self.pending_changes;
@@ -31,12 +34,16 @@ impl ChatScene {
         channels: &[String],
     ) {
         let changes = self.pending_changes;
-        if changes == Changes::default() {
+        let seats = self.seats_wanted().is_some();
+        if changes == Changes::default() && !seats {
             return;
         }
         let busy = self.tools.busy || self.social.refresh_pending();
         let reads = self.reads(user, server, channels, busy);
         if reads.is_empty() || client.command(stellarr_client::Command::Refresh(reads)) {
+            if seats {
+                self.seats_asked();
+            }
             if busy {
                 self.pending_changes.inbox = self.tools.busy && changes.inbox;
             } else {
@@ -86,6 +93,17 @@ impl ChatScene {
         // A badge-only read has no authority to open or replace a menu.
         if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
             add(Target::Inbox(None), "");
+        }
+        // Who holds a seat on a running voice event, for its card's count
+        // of those not on the channel yet: once per change of sign-ups.
+        if let Some(version) = self.seats_wanted() {
+            reads.push(Read {
+                target: Target::People(version, None),
+                nonce: SEATS.into(),
+                user: user.into(),
+                server: server.into(),
+                channel: channels.get(self.active).cloned().unwrap_or_default(),
+            });
         }
         // The author's scheduled messages, everywhere, feed the bars over
         // the fields and the inbox's tab. The hub reports each change, so
@@ -138,6 +156,9 @@ impl ChatScene {
             return;
         }
         match (&read.target, result) {
+            (Target::People(..), Ok(Page::Agenda(View::People(page)))) if read.nonce == SEATS => {
+                self.seats_read(&page)
+            }
             (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
                 self.receive_commands(*token, list)
             }
