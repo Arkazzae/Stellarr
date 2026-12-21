@@ -4,6 +4,7 @@
 //! (`tests/probe`) logs each finding to the console as `probe <what> <json>`;
 //! the test drives it and prints a report. Needs the engine pack,
 //! `STELLARR_API_BIN` and `sqlite3`.
+#![cfg(target_os = "linux")]
 
 mod support;
 

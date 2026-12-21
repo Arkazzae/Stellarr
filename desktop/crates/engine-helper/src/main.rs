@@ -2,6 +2,7 @@
 //! again for each of its own child processes.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(target_os = "linux", windows))]
 fn main() {
     // SAFETY: this process's own module handle and no sandbox information.
     let code = unsafe {
@@ -12,4 +13,12 @@ fn main() {
         )
     };
     std::process::exit(code);
+}
+
+/// The engine has no bindings for this system; the app treats this code as
+/// a missing engine.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn main() {
+    eprintln!("stellarr-engine-helper: no engine for this system");
+    std::process::exit(70);
 }

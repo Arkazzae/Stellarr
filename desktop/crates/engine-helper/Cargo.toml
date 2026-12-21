@@ -12,7 +12,8 @@ crate-type = ["rlib", "cdylib"]
 name = "stellarr-engine-helper"
 path = "src/main.rs"
 
-[dependencies]
+# The bindings exist for Linux and Windows; elsewhere the crate is empty.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 stellarr-engine = { path = "../engine" }
 libloading = "0.8.9"
 serde_json = "1"
@@ -20,7 +21,8 @@ serde_json = "1"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
-[dev-dependencies]
+# The real-engine tests run on Linux only for now.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 stellarr-ui = { path = "../ui" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

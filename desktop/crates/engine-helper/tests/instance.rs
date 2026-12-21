@@ -3,6 +3,7 @@
 //! the instance's own origin under the instance's unchanged headers, its
 //! calls performed by the owner's client, its state read by a second
 //! participant. Needs the engine pack, `STELLARR_API_BIN` and `sqlite3`.
+#![cfg(target_os = "linux")]
 
 #[path = "../../engine/tests/common/scene.rs"]
 mod scene;

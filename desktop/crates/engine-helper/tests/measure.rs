@@ -3,6 +3,7 @@
 //! one small box at 1280×720 and 2560×1440. Prints `MEASURE` lines; asserts
 //! only that the numbers exist. Needs the engine pack, `STELLARR_API_BIN`
 //! and `sqlite3`; Linux only (reads `/proc`).
+#![cfg(target_os = "linux")]
 
 mod support;
 

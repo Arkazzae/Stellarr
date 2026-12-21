@@ -1,4 +1,5 @@
 //! The real engine: start, first picture, sandbox. Needs the engine pack.
+#![cfg(target_os = "linux")]
 
 mod support;
 

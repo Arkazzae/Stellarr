@@ -7,6 +7,9 @@
 //! `<instance>/_stellarr/host/` so that the page has the instance's origin and
 //! may frame the activity under the instance's own headers. Everything else
 //! the page and the activity load comes from the network unchanged.
+//!
+//! The bindings exist for Linux and Windows; elsewhere the crate is empty.
+#![cfg(any(target_os = "linux", windows))]
 
 pub mod cef;
 
@@ -17,7 +20,9 @@ mod browser;
 mod host;
 
 use cef::{Ref, Text, call, lib, zeroed};
-use std::ffi::{CString, c_char, c_int, c_void};
+#[cfg(not(windows))]
+use std::ffi::CString;
+use std::ffi::{c_char, c_int, c_void};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
