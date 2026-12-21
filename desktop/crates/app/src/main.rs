@@ -115,6 +115,18 @@ fn cpu_ms() -> Option<u64> {
 enum Wake {
     Client,
     Accessibility(accesskit_winit::Event),
+    /// The GPU device was lost; the next turn builds a new one.
+    Gpu,
+}
+
+/// Wakes the loop with [Wake::Gpu] from the thread a GPU callback runs on.
+fn gpu_waker(wake: EventLoopProxy<Wake>) -> gpu::Waker {
+    let wake = std::sync::Mutex::new(wake);
+    Arc::new(move || {
+        if let Ok(wake) = wake.lock() {
+            let _ = wake.send_event(Wake::Gpu);
+        }
+    })
 }
 
 impl From<accesskit_winit::Event> for Wake {
@@ -242,7 +254,8 @@ struct Win {
     adapter: accesskit_winit::Adapter,
     access: accessibility::Bridge,
     window: Arc<Window>,
-    gpu: gpu::Gpu,
+    /// None while a lost device is being replaced.
+    gpu: Option<gpu::Gpu>,
     canvas: Surface,
     input: input::Input,
     drawable: bool,
@@ -259,8 +272,9 @@ struct Win {
 }
 
 impl Win {
-    /// Opens a window. Its reader adapter comes before it shows, and a
-    /// window after the first draws with the first one's device.
+    /// Opens a window. Its reader adapter comes before it shows. The main
+    /// window makes the device; the others draw with `first`, the main
+    /// one's.
     fn open(
         events: &ActiveEventLoop,
         role: Role,
@@ -272,11 +286,13 @@ impl Win {
         let window = Arc::new(
             events.create_window(attributes.with_visible(false).with_title(title.as_str()))?,
         );
-        let adapter = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake);
+        let adapter =
+            accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
         window.set_visible(true);
-        let gpu = match first {
-            Some(gpu) => gpu.another(window.clone())?,
-            None => pollster::block_on(gpu::Gpu::new(window.clone()))?,
+        let gpu = match (role, first) {
+            (Role::Main, _) => pollster::block_on(gpu::Gpu::new(window.clone(), gpu_waker(wake)))?,
+            (_, Some(gpu)) => gpu.another(window.clone())?,
+            (_, None) => return Err("The GPU is being restored".into()),
         };
         let mut access = accessibility::Bridge::default();
         if role == Role::Pip {
@@ -293,7 +309,7 @@ impl Win {
             adapter,
             access,
             window,
-            gpu,
+            gpu: Some(gpu),
             canvas,
             input: Default::default(),
             drawable: false,
@@ -329,7 +345,9 @@ impl Win {
             let logical = size.to_logical::<u32>(self.window.scale_factor());
             let (fw, fh) = self.role.floor();
             let (w, h) = (logical.width.max(fw), logical.height.max(fh));
-            self.gpu.resize(size, w, h)?;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.resize(size, w, h)?;
+            }
             if (self.canvas.width(), self.canvas.height()) != (w, h) {
                 self.canvas = Surface::recorder(w, h);
                 match (self.role, scene.shortcut_scene()) {
@@ -427,6 +445,9 @@ struct State {
     ticked: Option<(u64, bool)>,
     stage_bench: bool,
     probe: Option<Probe>,
+    /// When the next attempt to replace a lost GPU device is due, and how
+    /// many have failed so far.
+    recovery: Option<(Instant, u32)>,
 }
 
 impl State {
@@ -458,12 +479,91 @@ impl State {
             ticked: None,
             stage_bench,
             probe: None,
+            recovery: None,
         };
         state
             .scene
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
         state.main.resize(&mut state.scene)?;
         Ok(state)
+    }
+
+    fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
+        [
+            Some(&mut self.main),
+            self.popout.as_mut(),
+            self.pip.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Whether a window has no device or a lost one.
+    fn gpu_lost(&self) -> bool {
+        [Some(&self.main), self.popout.as_ref(), self.pip.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|w| w.gpu.as_ref().is_none_or(gpu::Gpu::lost))
+    }
+
+    /// Replaces a lost device for every window at once, since they share
+    /// it. The old surfaces go first: a window takes one swap chain at a
+    /// time. Until a new device comes up the windows keep their last
+    /// picture, and the attempts space out.
+    fn recover(&mut self, wake: &EventLoopProxy<Wake>) {
+        if !self.gpu_lost() {
+            self.recovery = None;
+            return;
+        }
+        let now = Instant::now();
+        if self.recovery.is_some_and(|(at, _)| now < at) {
+            return;
+        }
+        for win in self.windows_mut() {
+            win.gpu = None;
+        }
+        match self.rebuild(wake) {
+            Ok(()) => {
+                println!("A new GPU device took over");
+                self.recovery = None;
+                self.redraw(Cause::Input);
+            }
+            Err(err) => {
+                for win in self.windows_mut() {
+                    win.gpu = None;
+                }
+                let tries = self.recovery.map_or(0, |(_, n)| n) + 1;
+                let wait = Duration::from_millis(250 << tries.min(4));
+                eprintln!("No GPU device yet ({err}); trying again in {wait:?}");
+                self.recovery = Some((now + wait, tries));
+            }
+        }
+    }
+
+    fn rebuild(&mut self, wake: &EventLoopProxy<Wake>) -> Result<()> {
+        let window = self.main.window.clone();
+        let main = pollster::block_on(gpu::Gpu::new(window, gpu_waker(wake.clone())))?;
+        for win in [self.popout.as_mut(), self.pip.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            win.gpu = Some(main.another(win.window.clone())?);
+        }
+        self.main.gpu = Some(main);
+        let Self {
+            main,
+            popout,
+            pip,
+            scene,
+            ..
+        } = self;
+        for win in [Some(main), popout.as_mut(), pip.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            win.resize(scene)?;
+        }
+        Ok(())
     }
 
     fn role(&self, id: WindowId) -> Option<Role> {
@@ -705,7 +805,7 @@ impl State {
                     attributes,
                     "Stellarr".into(),
                     wake.clone(),
-                    Some(&self.main.gpu),
+                    self.main.gpu.as_ref(),
                 )
                 .and_then(|mut win| win.resize(&mut self.scene).map(|()| win))
                 {
@@ -746,7 +846,7 @@ impl State {
                     attributes,
                     title,
                     wake.clone(),
-                    Some(&self.main.gpu),
+                    self.main.gpu.as_ref(),
                 )
                 .and_then(|mut win| win.resize(&mut self.scene).map(|()| win))
                 {
@@ -855,6 +955,9 @@ impl State {
                 }
             }
         }
+        if let Some((at, _)) = self.recovery {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         if let Some(deadline) = next {
             events.set_control_flow(ControlFlow::WaitUntil(deadline));
         }
@@ -889,9 +992,16 @@ impl State {
                 None => return Ok(()),
             },
         };
-        let Some(frame) = win.gpu.acquire()? else {
-            win.window.request_redraw();
+        // A lost device waits for its replacement, which redraws.
+        let Some(gpu) = win.gpu.as_mut().filter(|gpu| !gpu.lost()) else {
             return Ok(());
+        };
+        let frame = match gpu.acquire() {
+            gpu::Acquired::Frame(frame) => frame,
+            gpu::Acquired::Retry => {
+                win.window.request_redraw();
+                return Ok(());
+            }
         };
         let started = Instant::now();
         if role == Role::Main {
@@ -912,29 +1022,36 @@ impl State {
         win.canvas.reset();
         paint(role, scene, &mut win.canvas);
         let drawn = Instant::now();
-        win.gpu.submit(&frame, &win.canvas);
+        gpu.submit(&frame, &win.canvas);
         let submitted = Instant::now();
         if !mode.live() {
-            win.gpu.wait()?;
+            gpu.wait()?;
         }
         let completed = Instant::now();
         win.window.pre_present_notify();
         frame.present();
         win.frames += 1;
-        win.sync_access(scene);
+        let uploaded = gpu.uploaded();
         if mode == Mode::Smoke && role == Role::Main {
             let mut reference = Surface::new(win.canvas.width(), win.canvas.height());
             paint(role, scene, &mut reference);
-            win.gpu.verify(&reference)?;
+            gpu.verify(&reference)?;
+            // `STELLARR_SMOKE_LOSE_GPU=n` loses the device after frame n,
+            // as a driver reset would; the frames after it must match too.
+            if std::env::var("STELLARR_SMOKE_LOSE_GPU").ok() == Some(win.frames.to_string()) {
+                println!("Losing the GPU device after frame {}", win.frames);
+                gpu.lose();
+            }
         } else if stage_bench && win.frames == 1 {
             // Each window's first picture read back against the CPU's.
             let mut reference = Surface::new(win.canvas.width(), win.canvas.height());
             paint(role, scene, &mut reference);
             print!("{role:?} window: ");
-            if let Err(err) = win.gpu.verify(&reference) {
+            if let Err(err) = gpu.verify(&reference) {
                 println!("{err}");
             }
         }
+        win.sync_access(scene);
         let mut done = false;
         match mode {
             Mode::Interactive | Mode::Idle => {
@@ -966,8 +1083,7 @@ impl State {
                     submitted - started,
                     completed - submitted,
                 ]);
-                win.uploads
-                    .push((win.gpu.uploaded(), win.canvas.refused_images()));
+                win.uploads.push((uploaded, win.canvas.refused_images()));
                 // `STELLARR_BENCH_RESIZE=1` moves the right edge 40 px every
                 // frame, so each frame follows a resize.
                 if role == Role::Main && std::env::var_os("STELLARR_BENCH_RESIZE").is_some() {
@@ -1111,7 +1227,8 @@ impl State {
                     win.uploads[at(95)].0 / 1024,
                 );
             }
-            held.push(format!("{:?} {} KiB", win.role, win.gpu.bytes() / 1024));
+            let bytes = win.gpu.as_ref().map_or(0, gpu::Gpu::bytes);
+            held.push(format!("{:?} {} KiB", win.role, bytes / 1024));
         }
         println!("GPU memory by window: {}", held.join(", "));
         if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
@@ -1217,6 +1334,8 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             Wake::Accessibility(e) => s.access_event(e, self.mode, now),
+            // The next turn sees the loss and recovers.
+            Wake::Gpu => {}
         }
     }
 
@@ -1232,6 +1351,7 @@ impl ApplicationHandler<Wake> for App {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let interactive = self.mode == Mode::Interactive;
         if let Some(s) = &mut self.state {
+            s.recover(&self.wake);
             if interactive {
                 s.scene
                     .notifications(&s.main.window, s.main.hidden || !s.main.drawable);
@@ -1247,6 +1367,9 @@ impl ApplicationHandler<Wake> for App {
         }
         if self.mode.live() {
             return;
+        }
+        if let Some((at, _)) = self.state.as_ref().and_then(|s| s.recovery) {
+            events.set_control_flow(ControlFlow::WaitUntil(at));
         }
         if self
             .state

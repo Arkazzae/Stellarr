@@ -1,9 +1,15 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use stellarr_ui::paint::Surface;
 use wgpu::{self as w, util::TextureBlitterBuilder};
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::Result;
+
+/// Wakes the event loop from the thread a GPU callback runs on.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// The adapter and device every window draws with.
 #[derive(Clone)]
@@ -12,11 +18,24 @@ struct Shared {
     adapter: w::Adapter,
     device: w::Device,
     queue: w::Queue,
+    /// Set when the device is gone, by a driver reset, a driver update, a
+    /// GPU unplugged or memory run out. Every window then waits for a new
+    /// one, see [Gpu::lost].
+    lost: Arc<AtomicBool>,
+}
+
+/// What asking the surface for the next frame gave.
+pub enum Acquired {
+    Frame(w::SurfaceTexture),
+    /// No frame this time: the surface timed out, was out of date or
+    /// failed for a moment. Try again a little later.
+    Retry,
 }
 
 /// One window's surface and canvas on the shared device.
 pub struct Gpu {
     shared: Shared,
+    window: Arc<Window>,
     surface: w::Surface<'static>,
     config: w::SurfaceConfiguration,
     quads: crate::quads::Quads,
@@ -26,9 +45,11 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    pub async fn new(window: Arc<Window>) -> Result<Self> {
+    /// The first window, on a device of its own. `wake` runs when the
+    /// device is lost.
+    pub async fn new(window: Arc<Window>, wake: Waker) -> Result<Self> {
         let instance = w::Instance::new(&w::InstanceDescriptor::from_env_or_default());
-        let surface = instance.create_surface(window)?;
+        let surface = instance.create_surface(window.clone())?;
         let adapter = instance
             .request_adapter(&w::RequestAdapterOptions {
                 // A browser draws ordinary pages on the integrated GPU and
@@ -54,28 +75,70 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let lose = {
+            let lost = lost.clone();
+            move || {
+                lost.store(true, Ordering::Release);
+                wake();
+            }
+        };
+        device.set_device_lost_callback({
+            let lose = lose.clone();
+            move |reason, message| {
+                eprintln!("The GPU device was lost ({reason:?}): {message}");
+                lose()
+            }
+        });
+        // Without a handler wgpu panics. A validation error is a bug to
+        // report, not a reason to close; running out of memory or an
+        // internal failure leaves the device unusable, so it goes as a
+        // lost one does.
+        device.on_uncaptured_error(Box::new(move |error| {
+            eprintln!("GPU error: {error}");
+            if matches!(
+                error,
+                w::Error::OutOfMemory { .. } | w::Error::Internal { .. }
+            ) {
+                lose()
+            }
+        }));
         Self::with(
             Shared {
                 instance,
                 adapter,
                 device,
                 queue,
+                lost,
             },
+            window,
             surface,
         )
+    }
+
+    /// Whether the device is gone and every window needs a new one.
+    pub fn lost(&self) -> bool {
+        self.shared.lost.load(Ordering::Acquire)
+    }
+
+    /// Ends the device as a driver reset would, for the smoke test. The
+    /// lost callback may come later, so the flag goes up now.
+    pub fn lose(&self) {
+        self.shared.device.destroy();
+        self.shared.lost.store(true, Ordering::Release);
     }
 
     /// Another window on the same device: its own surface, canvas and
     /// atlases, sharing the adapter, device and queue.
     pub fn another(&self, window: Arc<Window>) -> Result<Self> {
-        let surface = self.shared.instance.create_surface(window)?;
+        let surface = self.shared.instance.create_surface(window.clone())?;
         if !self.shared.adapter.is_surface_supported(&surface) {
             return Err("The GPU cannot draw into another window".into());
         }
-        Self::with(self.shared.clone(), surface)
+        Self::with(self.shared.clone(), window, surface)
     }
 
-    fn with(shared: Shared, surface: w::Surface<'static>) -> Result<Self> {
+    fn with(shared: Shared, window: Arc<Window>, surface: w::Surface<'static>) -> Result<Self> {
         let Shared {
             adapter, device, ..
         } = &shared;
@@ -108,6 +171,7 @@ impl Gpu {
         Ok(Self {
             quads: crate::quads::Quads::new(device),
             shared,
+            window,
             surface,
             config,
             blitter,
@@ -122,9 +186,7 @@ impl Gpu {
         {
             return Err("Window exceeds GPU texture limit".into());
         }
-        self.config.width = size.width;
-        self.config.height = size.height;
-        self.surface.configure(&self.shared.device, &self.config);
+        self.configure(size);
         if (width, height) != (self.image.width(), self.image.height()) {
             self.quads.reset();
             (self.image, self.view) =
@@ -133,15 +195,52 @@ impl Gpu {
         Ok(())
     }
 
-    pub fn acquire(&self) -> Result<Option<w::SurfaceTexture>> {
-        match self.surface.get_current_texture() {
-            Ok(frame) => Ok(Some(frame)),
-            Err(w::SurfaceError::Lost | w::SurfaceError::Outdated) => {
-                self.surface.configure(&self.shared.device, &self.config);
-                Ok(None)
+    /// Sets the surface to `size`. A refusal is reported, not fatal: the
+    /// next acquire fails and tries again.
+    fn configure(&mut self, size: PhysicalSize<u32>) -> bool {
+        let limit = self.shared.device.limits().max_texture_dimension_2d;
+        self.config.width = size.width.clamp(1, limit);
+        self.config.height = size.height.clamp(1, limit);
+        let device = &self.shared.device;
+        device.push_error_scope(w::ErrorFilter::Validation);
+        self.surface.configure(device, &self.config);
+        match pollster::block_on(device.pop_error_scope()) {
+            Some(error) => {
+                eprintln!("The window's surface was refused: {error}");
+                false
             }
-            Err(w::SurfaceError::Timeout) => Ok(None),
-            Err(error) => Err(error.into()),
+            None => true,
+        }
+    }
+
+    pub fn acquire(&mut self) -> Acquired {
+        match self.surface.get_current_texture() {
+            Ok(frame) if frame.suboptimal => {
+                // Presentable, but the next one should match the window.
+                let size = self.window.inner_size();
+                if (size.width, size.height) != (self.config.width, self.config.height) {
+                    drop(frame);
+                    self.configure(size);
+                    return Acquired::Retry;
+                }
+                Acquired::Frame(frame)
+            }
+            Ok(frame) => Acquired::Frame(frame),
+            Err(w::SurfaceError::Timeout) => Acquired::Retry,
+            Err(w::SurfaceError::OutOfMemory) => {
+                // Nothing on this device can be trusted to recover.
+                self.shared.lost.store(true, Ordering::Release);
+                Acquired::Retry
+            }
+            Err(error) => {
+                // Lost, out of date or another failure: the window may have
+                // changed since the surface was set, so take its size now.
+                if !matches!(error, w::SurfaceError::Lost | w::SurfaceError::Outdated) {
+                    eprintln!("The window's next frame failed: {error}");
+                }
+                self.configure(self.window.inner_size());
+                Acquired::Retry
+            }
         }
     }
 
