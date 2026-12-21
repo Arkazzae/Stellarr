@@ -1,8 +1,10 @@
 name: Desktop release
 
 # A desktop-vX.Y.Z tag builds the packages from the tagged commit, without the
-# shared Rust cache, and opens a draft release with the AppImage, the Windows
-# installer and portable ZIP, and SHA256SUMS. The draft stays unpublished
+# shared Rust cache, and opens a draft release with the AppImage, the deb and
+# rpm, the Windows installer and portable ZIP, and SHA256SUMS. With the
+# signing key in the repository's secrets, the rpm and SHA256SUMS are signed
+# and the public key goes with them. The draft stays unpublished
 # until the owner reads it and publishes it by hand. Every crate in desktop/
 # must carry version X.Y.Z, and desktop/releases/X.Y.Z.md holds the notes.
 # A tag that already has a release, a draft included, fails instead of
@@ -57,8 +59,8 @@ jobs:
 
   draft:
     needs: packages
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -66,6 +68,9 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      # Signing is optional until the key is in the repository's secrets;
+      # once it is, a signing failure fails the release.
+      SIGNING: ${{ secrets.STELLARR_PACKAGE_SIGNING_KEY != '' && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -74,19 +79,70 @@ jobs:
         with:
           pattern: Stellarr-*-x64
           path: built
-      - name: Collect the three packages and sum them
+      - name: Collect the five packages
         run: |
+          version=${TAG#desktop-v}
           mkdir release
           cp built/Stellarr-Linux-x64/Stellarr-x86_64.AppImage \
+            "built/Stellarr-Linux-x64/stellarr-desktop_${version}_amd64.deb" \
+            "built/Stellarr-Linux-x64/stellarr-desktop-${version}-1.x86_64.rpm" \
             built/Stellarr-Windows-x64/Stellarr-Setup-x64.exe \
             built/Stellarr-Windows-x64/Stellarr-Portable-x64.zip release/
+      - name: Install the rpm signing tools
+        if: env.SIGNING == 'yes'
+        timeout-minutes: 15
+        run: bash desktop/tools/apt-install.sh rpm
+      - name: Sign the rpm and sum the packages
+        env:
+          KEY: ${{ secrets.STELLARR_PACKAGE_SIGNING_KEY }}
+          PASSPHRASE: ${{ secrets.STELLARR_PACKAGE_SIGNING_PASSPHRASE }}
+        run: |
+          set -o pipefail
           cd release
-          sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip > SHA256SUMS
+          if [[ $SIGNING == yes ]]; then
+            export GNUPGHOME=$RUNNER_TEMP/gnupg
+            install -d -m 700 "$GNUPGHOME"
+            printf '%s\n' "$KEY" | gpg --batch --import
+            mapfile -t keys < <(gpg --list-secret-keys --with-colons | awk -F: '/^sec/ { getline; print $10 }')
+            if (( ${#keys[@]} != 1 )); then
+              echo "::error::STELLARR_PACKAGE_SIGNING_KEY holds ${#keys[@]} secret keys, not one."
+              exit 1
+            fi
+            fingerprint=${keys[0]}
+            unlock=()
+            if [[ -n $PASSPHRASE ]]; then
+              (umask 077 && printf '%s' "$PASSPHRASE" > "$RUNNER_TEMP/passphrase")
+              export STELLARR_SIGNING_PASSPHRASE_FILE=$RUNNER_TEMP/passphrase
+              unlock=(--pinentry-mode loopback --passphrase-file "$STELLARR_SIGNING_PASSPHRASE_FILE")
+            fi
+            gpg --armor --export "$fingerprint" > stellarr-packages.asc
+            committed=../desktop/packaging/linux/stellarr-packages.asc
+            if [[ -f $committed ]]; then
+              published=$(gpg --show-keys --with-colons "$committed" | awk -F: '/^fpr/ { print $10; exit }')
+              if [[ $published != "$fingerprint" ]]; then
+                echo "::error::The signing key $fingerprint is not the published key $published."
+                exit 1
+              fi
+            fi
+            bash ../desktop/packaging/linux/sign-rpm.sh "$fingerprint" stellarr-packages.asc stellarr-desktop-*.rpm
+          else
+            echo '::warning::STELLARR_PACKAGE_SIGNING_KEY is not set: the rpm and SHA256SUMS go out unsigned.'
+          fi
+          sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip \
+            stellarr-desktop_*_amd64.deb stellarr-desktop-*.x86_64.rpm > SHA256SUMS
           sha256sum --check SHA256SUMS
           cat SHA256SUMS
+          if [[ $SIGNING == yes ]]; then
+            gpg --batch "${unlock[@]}" --local-user "$fingerprint" --armor --detach-sign SHA256SUMS
+            # Check it as a user would, with the published key alone.
+            gpg --dearmor < stellarr-packages.asc > "$RUNNER_TEMP/stellarr-packages.gpg"
+            gpgv --keyring "$RUNNER_TEMP/stellarr-packages.gpg" SHA256SUMS.asc SHA256SUMS
+            rm -f "$RUNNER_TEMP/passphrase"
+            echo "Signed with $fingerprint." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: release/Stellarr-*
+          subject-path: release/[Ss]tellarr-*
       - name: Open the draft release
         run: |
           version=${TAG#desktop-v}
@@ -99,7 +155,5 @@ jobs:
           # The server releases keep the Latest label; publishing the draft
           # can move it.
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false \
-            --title "Stellarr Desktop $version" --notes-file "desktop/releases/$version.md" \
-            release/Stellarr-x86_64.AppImage release/Stellarr-Setup-x64.exe \
-            release/Stellarr-Portable-x64.zip release/SHA256SUMS
+            --title "Stellarr Desktop $version" --notes-file "desktop/releases/$version.md" release/*
           echo "Draft release for $TAG is ready for review on the Releases page." >> "$GITHUB_STEP_SUMMARY"
