@@ -17,6 +17,7 @@ const EPOCH = "4f2a8c7e-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
 const RECIPIENT = "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4";
 const AUTHOR = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const OTHER = "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c";
+const MESSAGE = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const FEW_ITERATIONS = 1_000;
 
 const flip = (bytes: Uint8Array, at = 0) => {
@@ -56,7 +57,7 @@ describe("epochs", () => {
     expect([forA.key.extractable, forA.callBase.extractable]).toEqual([false, false]);
 
     const payload: MessagePayload = { v: 1, text: "ok", attachments: [] };
-    const message = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR };
+    const message = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR, messageId: MESSAGE };
     const sealed = await encryptPayload(forA.key, message, payload);
     expect(await decryptPayload(forB.key, message, sealed.iv, sealed.ciphertext)).toEqual(payload);
 
@@ -85,7 +86,7 @@ describe("epochs", () => {
 });
 
 describe("message encryption", () => {
-  const context = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR };
+  const context = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR, messageId: MESSAGE };
   const payload: MessagePayload = {
     v: 1,
     text: "login: klub.kajakowy",
@@ -100,13 +101,36 @@ describe("message encryption", () => {
     expect(opened.attachments[0]).toMatchObject({ id: "u-1", name: "a_b.png", width: 2 });
   });
 
-  it("refuses another epoch key, another author or conversation, and changed bytes", async () => {
+  it("binds conversation|epoch|author|message as UTF-8, and nothing else opens it", async () => {
+    const raw = newEpochKey();
+    const key = await importEpochKey(raw);
+    const iv = new Uint8Array(12).fill(4);
+    const plain = utf8(JSON.stringify(payload));
+    // Sealed here without the module, with the associated data spelled out.
+    const ciphertext = bytesOf(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: utf8(`${CONVERSATION}|${EPOCH}|${AUTHOR}|${MESSAGE}`) },
+        key,
+        plain,
+      ),
+    );
+    expect((await decryptPayload(key, context, iv, ciphertext)).text).toBe(payload.text);
+    // The three parts it had before, without the message, open nothing.
+    const before = bytesOf(
+      await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8(`${CONVERSATION}|${EPOCH}|${AUTHOR}`) }, key, plain),
+    );
+    await expect(decryptPayload(key, context, iv, before)).rejects.toThrow();
+  });
+
+  it("refuses another epoch key, another author, message or conversation, and changed bytes", async () => {
     const key = await importEpochKey(newEpochKey());
     const sealed = await encryptPayload(key, context, payload);
     await expect(
       decryptPayload(await importEpochKey(newEpochKey()), context, sealed.iv, sealed.ciphertext),
     ).rejects.toThrow();
     await expect(decryptPayload(key, { ...context, authorId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
+    await expect(decryptPayload(key, { ...context, messageId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
+    await expect(decryptPayload(key, { ...context, epochId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
     await expect(
       decryptPayload(key, { ...context, conversationId: OTHER }, sealed.iv, sealed.ciphertext),
     ).rejects.toThrow();

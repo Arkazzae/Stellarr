@@ -100,7 +100,7 @@ describe("encryption client", () => {
       const epochId = keys.encryption.currentEpochId ?? "";
       const forged = await (async () => {
         const raw = crypto.getRandomValues(new Uint8Array(32));
-        const sealed = await encryptPayload(await importEpochKey(raw), { conversationId: server.conversationId, epochId, authorId: ada.userId }, {
+        const sealed = await encryptPayload(await importEpochKey(raw), { conversationId: server.conversationId, epochId, authorId: ada.userId, messageId: "forged" }, {
           v: 1,
           text: "x",
           attachments: [{ id: "someone-elses", key: toBase64(raw), iv: toBase64(raw.slice(0, 12)), name: "a", type: "image/png", size: 1 }],
@@ -108,6 +108,82 @@ describe("encryption client", () => {
         return { ...wire, id: "forged", encrypted: { epochId, iv: toBase64(sealed.iv), ciphertext: toBase64(sealed.ciphertext) } };
       })();
       expect((await ola.client.decode(forged)).sealed?.reason).toBe("lost");
+    });
+
+    it("opens a message only under the id it was sent with", async () => {
+      const { server, ada, ola, send } = await pair();
+      await send(ada, "przelew 10 zł");
+      const wire = stored(server);
+
+      // The same ciphertext shown again as a new message does not open.
+      const replayed: Message = { ...wire, id: crypto.randomUUID(), createdAt: "2026-12-21T12:00:00.000Z" };
+      expect((await ola.client.decode(replayed)).sealed).toEqual({ reason: "lost", count: 1 });
+      expect((await ola.client.decode(wire)).content).toBe("przelew 10 zł");
+    });
+
+    it("reads one copy under each id and seals any other, whichever arrives later", async () => {
+      const { server, ada, ola, send } = await pair();
+      await send(ada, "one");
+      const wire = stored(server);
+      expect((await ola.client.decode(wire)).content).toBe("one");
+
+      // The same message moved to another time, or put under another author,
+      // is not the one read first.
+      const moved: Message = { ...wire, createdAt: "2026-12-21T12:00:00.000Z" };
+      expect((await ola.client.decode(moved)).sealed?.reason).toBe("lost");
+      expect((await ola.client.decode({ ...wire, author: { ...wire.author, id: ola.userId } })).sealed?.reason).toBe("lost");
+      expect((await ola.client.decode(wire)).content).toBe("one");
+      // The author's own browser holds the copy the server answered with.
+      expect((await ada.client.decode(moved)).sealed?.reason).toBe("lost");
+
+      // A second ciphertext of a message, from a send whose answer was lost
+      // and which went out again, opens; but one id stands for one message.
+      server.loseNextAnswer("sendEncryptedDirectMessage");
+      const clientMessageId = crypto.randomUUID();
+      const sent = await send(ada, "two", clientMessageId);
+      const [first, retry] = sendCalls(server).slice(-2).map((entry) => (entry.input as { encrypted: Message["encrypted"] }).encrypted!);
+      expect(first?.ciphertext).not.toBe(retry?.ciphertext);
+      // The server keeps the first and answers the retry with it.
+      expect(sent.content).toBe("two");
+      expect(stored(server).encrypted).toEqual(first);
+      const again: Message = { ...stored(server), encrypted: retry };
+      const fresh = browser(server, ola.userId, ola.session, ola.store);
+      await fresh.client.start(ola.userId);
+      expect((await fresh.client.decode(again)).content).toBe("two");
+      expect((await fresh.client.decode(stored(server))).sealed?.reason).toBe("lost");
+      expect((await ola.client.decode(stored(server))).content).toBe("two");
+      expect((await ola.client.decode(again)).sealed?.reason).toBe("lost");
+    });
+
+    it("takes a message as sent only under the id it was sent with", async () => {
+      const { server, ada, ola } = await pair();
+      const api = server.api(ada.userId, ada.session);
+      const renamed = browser(server, ada.userId, ada.session, ada.store, {
+        api: {
+          ...api,
+          sendEncryptedDirectMessage: async (conversationId, input) => ({
+            ...(await api.sendEncryptedDirectMessage(conversationId, input)),
+            id: crypto.randomUUID(),
+          }),
+        },
+      });
+      await renamed.client.start(ada.userId);
+
+      const sent = await renamed.client.send(server.conversationId, { text: "x", uploads: [], clientMessageId: crypto.randomUUID() });
+
+      expect(sent.sealed?.reason).toBe("lost");
+      expect((await ola.client.decode(stored(server))).content).toBe("x");
+    });
+
+    it("refuses a message id the server already holds for someone else", async () => {
+      const { server, ada, ola, send } = await pair();
+      const clientMessageId = crypto.randomUUID();
+      await send(ada, "mine", clientMessageId);
+
+      await expect(send(ola, "theirs", clientMessageId)).rejects.toMatchObject({ status: 409 });
+
+      expect(server.messages).toHaveLength(1);
+      expect((await ola.client.decode(stored(server))).content).toBe("mine");
     });
 
     it("passes a plain message and a timeline line through untouched", async () => {
@@ -222,10 +298,11 @@ describe("encryption client", () => {
         envelopes,
       });
       server.encryption = { ...server.encryption, currentEpochId: epochId };
-      const body = await encryptPayload(await importEpochKey(raw), { conversationId: id, epochId, authorId: ada.userId },
+      const messageId = crypto.randomUUID();
+      const body = await encryptPayload(await importEpochKey(raw), { conversationId: id, epochId, authorId: ada.userId, messageId },
         { v: 1, text: "archive", attachments: [] });
       const wire = await server.api(ada.userId, ada.session).sendEncryptedDirectMessage(id, {
-        clientMessageId: crypto.randomUUID(), attachmentIds: [],
+        clientMessageId: messageId, attachmentIds: [],
         encrypted: { epochId, iv: toBase64(body.iv), ciphertext: toBase64(body.ciphertext) },
       });
       const read = await ola.client.decode(wire);
