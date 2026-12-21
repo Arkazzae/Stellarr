@@ -15,6 +15,7 @@ pub use fx::Fx;
 pub use stage::Tile;
 pub use video::{Picture, Source};
 mod audio;
+pub use audio::level;
 pub use audio::memo;
 pub use audio::player;
 pub use audio::tap;
@@ -160,6 +161,8 @@ pub(super) struct Target {
     focus: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
+    /// An activity hears the microphone's level.
+    meter: Option<Arc<level::Meter>>,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
@@ -184,6 +187,10 @@ pub struct Controller {
     pub save_notice: &'static str,
     choices: Option<devices::Choices>,
     probe: Option<audio::probe::Probe>,
+    /// The microphone's level for an activity, and the microphone open for
+    /// it while there is no call.
+    meter: Option<Arc<level::Meter>>,
+    gauge: Option<level::Gauge>,
     scan: Option<std::thread::JoinHandle<devices::Choices>>,
     screens: Vec<video::Screen>,
     share_audio: bool,
@@ -283,6 +290,8 @@ fn fresh_controller(
             choices: None,
             save_notice: "",
             probe: None,
+            meter: None,
+            gauge: None,
             scan: None,
             screens: Vec::new(),
             share_audio: false,
@@ -678,7 +687,7 @@ impl Controller {
         if !self.tx.is_closed() {
             audio::tap::choose_speaker(self.routes.selected[1].as_deref());
         }
-        let _ = self.tx.send(self.current.map(|i| Target {
+        let target = self.current.map(|i| Target {
             me: self.me.clone(),
             fx: self.fx.iter().copied().collect(),
             board: self.board.clone(),
@@ -716,7 +725,10 @@ impl Controller {
                 monitor: self.routes.monitor && !self.stage.hidden,
                 ..self.routes.clone()
             },
-        }));
+            meter: self.meter.clone(),
+        });
+        self.mute_level(target.as_ref());
+        let _ = self.tx.send(target);
     }
     pub fn update(&mut self, u: Update) -> Option<&'static str> {
         match u {

@@ -117,6 +117,7 @@ pub(super) struct Capture {
     gtcrn: Option<Box<GtcrnFrames>>,
     quanta: Box<Quanta>,
     sensitivity: u8,
+    level: f32,
 }
 /// The capture failed in a processor and has no frame to give.
 #[derive(Debug)]
@@ -277,6 +278,7 @@ impl Capture {
             gtcrn: (t.noise == Noise::Gtcrn).then(|| Box::new(GtcrnFrames::new())),
             quanta: Box::new(Quanta::new(t.noise == Noise::Speex, detector)),
             sensitivity: t.vad_sensitivity,
+            level: 0.,
         };
         capture.retune(t);
         capture
@@ -314,6 +316,11 @@ impl Capture {
     pub fn speaking(&self) -> bool {
         self.quanta.detector.speaking()
     }
+    /// How loud the last frame was, 0 to 1, where the browser would hand the
+    /// microphone's track to the page.
+    pub fn level(&self) -> f32 {
+        self.level
+    }
     /// Cleans a frame, and says whether it carries anything to send: with a
     /// gate, a frame it shut entirely does not. `held` is push to talk's
     /// hold on the gate, as the web holds its detector's gate rather than
@@ -327,6 +334,7 @@ impl Capture {
         if let Some(p) = &mut self.front {
             run(p, frame)?;
         }
+        self.level = super::level::loudness(frame);
         // Unclamped, as the web's gain node: the suppressors and the
         // detector clamp on their way in, and the end of the chain clamps
         // for the encoder.

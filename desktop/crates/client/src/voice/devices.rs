@@ -118,6 +118,9 @@ impl Controller {
                 self.send();
             }
             Fallback::Unavailable if mic => {
+                if let Some(meter) = &self.meter {
+                    meter.lose()
+                }
                 self.problem = Some(problem::Problem::device(DEVICE));
             }
             Fallback::Back

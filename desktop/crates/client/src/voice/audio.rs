@@ -1,5 +1,6 @@
 //! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
+pub mod level;
 pub mod memo;
 mod opener;
 pub mod player;
@@ -531,6 +532,11 @@ impl Mixer {
             self.capture.retune(now);
         }
         Ok(())
+    }
+    /// How loud the microphone was in the frame last cleaned, for an
+    /// activity that hears its level.
+    pub fn level(&self) -> f32 {
+        self.capture.level()
     }
     /// Hands the capture a noise mode that has stayed chosen long enough.
     fn settle(&mut self) {

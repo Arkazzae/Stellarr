@@ -1013,7 +1013,9 @@ pub(super) async fn run(
                     if talk::Talk::microphone(&current) && !deaf && let Some(frames)=devices.microphone(){
                         // Between sessions the voice goes nowhere, and its
                         // clock goes on for the next.
-                        for spoken in peer.mixer.encode(frames,talk.hold(&current,now),now){if session_up{peer.speak(spoken)?;}}
+                        let spoken=peer.mixer.encode(frames,talk.hold(&current,now),now);
+                        if let Some(meter)=current.meter.as_ref().filter(|_| !spoken.is_empty()){meter.hear(peer.mixer.level())}
+                        for spoken in spoken{if session_up{peer.speak(spoken)?;}}
                         if peer.mixer.speaking{active_voices.insert(String::new(),now);}
                     }
                     if voice_tick.elapsed()>=Duration::from_millis(100){
