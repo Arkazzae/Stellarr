@@ -175,6 +175,75 @@ fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
     );
 }
 
+/// The alpha `paint_toolbar` leaves at `(x, y)` on a clear surface.
+fn toolbar_alpha(c: &ChatScene, x: i32, y: i32) -> u8 {
+    let mut s = Surface::new(c.geometry.w, c.geometry.h);
+    c.paint_toolbar(&mut s);
+    s.pixels()[(y as usize * c.geometry.w as usize + x as usize) * 4 + 3]
+}
+
+#[test]
+fn toolbar_fades_in_and_the_one_left_fades_out_under_it() {
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
+    );
+    let e = c.entry_rect(1);
+    c.event(Event::Move(e.x + 20, e.y + 4), 1000);
+    // A frame drawn before any tick shows it whole.
+    assert_eq!(c.toolbar_level(1), 255);
+    assert!(c.toolbar_tick(1000));
+    assert_eq!(c.toolbar_level(1), 0);
+    c.toolbar_tick(1045);
+    let rising = c.toolbar_level(1);
+    assert!(rising > 0 && rising < 255, "{rising}");
+    assert!(!c.toolbar_tick(1090));
+    assert_eq!(c.toolbar_level(1), 255);
+    let bar = c.toolbar_rect(1).unwrap();
+    let (x, y) = (bar.x + bar.width as i32 / 2, bar.y + bar.height as i32 - 3);
+    let whole = toolbar_alpha(&c, x, y);
+    // To the row above: the old pill goes out as the new one comes in.
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 20, e.y + 4), 2000);
+    assert_eq!(c.toolbar_row(), Some(0));
+    assert!(c.toolbar_tick(2000));
+    assert!(c.toolbar_tick(2045));
+    let (coming, going) = (c.toolbar_level(0), c.toolbar_level(1));
+    assert!(coming > 0 && coming < 255, "{coming}");
+    assert!(going > 0 && going < 255, "{going}");
+    let fading = toolbar_alpha(&c, x, y);
+    assert!(fading > 0 && fading < whole, "{fading} of {whole}");
+    assert!(!c.toolbar_tick(2090));
+    assert_eq!(c.toolbar_level(1), 0);
+    assert_eq!((c.toolbar_level(0), toolbar_alpha(&c, x, y)), (255, 0));
+    // Off the transcript it goes out too, and then asks for no frames.
+    c.event(Event::Leave, 3000);
+    assert_eq!(c.toolbar_row(), None);
+    assert!(c.toolbar_tick(3000));
+    assert!(!c.toolbar_tick(3090));
+    assert!(!c.toolbar_tick(4000));
+    assert_eq!(c.toolbar_level(0), 0);
+}
+
+#[test]
+fn reduced_motion_shows_and_hides_the_toolbar_at_once() {
+    let mut c = scene(1280, 800);
+    c.images.reduce = true;
+    sync(
+        &mut c,
+        &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
+    );
+    let e = c.entry_rect(1);
+    c.event(Event::Move(e.x + 20, e.y + 4), 0);
+    assert!(!c.toolbar_tick(0));
+    assert_eq!(c.toolbar_level(1), 255);
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 20, e.y + 4), 10);
+    assert!(!c.toolbar_tick(10));
+    assert_eq!((c.toolbar_level(0), c.toolbar_level(1)), (255, 0));
+}
+
 #[test]
 fn message_menu_follows_the_same_rules_and_groups() {
     let mut c = scene(1280, 800);

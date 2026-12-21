@@ -775,6 +775,7 @@ impl ChatScene {
             | self.activity_tick(now_ms)
             | self.stage_tick(now_ms)
             | self.clip_tick(now_ms)
+            | self.toolbar_tick(now_ms)
             || busy
     }
 }

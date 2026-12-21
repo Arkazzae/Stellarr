@@ -59,6 +59,8 @@ pub(crate) struct Entries {
     quiet: VecDeque<(usize, Quiet)>,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
+    /// The toolbar coming in over one message and going out over the last.
+    bar: toolbar::ToolbarFade,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
