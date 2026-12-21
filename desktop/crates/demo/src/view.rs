@@ -157,9 +157,7 @@ pub(super) fn label(
     size: u32,
     color: Color,
 ) {
-    s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, size + 8), |s| {
-        draw(s, x, y, value, size, color)
-    });
+    label_face(s, x, y, end, value, Face::regular(size), color)
 }
 /// `label` in another face.
 pub(super) fn label_face(
@@ -171,10 +169,13 @@ pub(super) fn label_face(
     face: Face,
     color: Color,
 ) {
-    s.with_clip(
-        Rect::new(x, y, (end - x).max(0) as u32, face.size() + 8),
-        |s| face.draw(s, x, y, value, color),
-    );
+    let space = (end - x).max(0) as u32;
+    if face.width(value) <= space {
+        face.draw(s, x, y, value, color);
+    } else {
+        let cut = crate::shell::ellipsize_face(value, face, space);
+        face.draw(s, x, y, &cut, color);
+    }
 }
 /// `.msg-head`: the name at 15/600, 550 for `.sys-name`, the `.msg-tag`
 /// pill at 11/600 and the time at 12 px with tabular figures.
@@ -470,10 +471,7 @@ impl ChatScene {
         };
         let limit = end - if self.live.is_some() { 50 } else { 12 };
         // `.account .who b`: 13 px at 550.
-        s.with_clip(
-            Rect::new(x + 50, h - 55, (limit - x - 50).max(0) as u32, 21),
-            |s| stellarr_ui::text::draw_weighted(s, x + 50, h - 55, me, 13, 550, INK),
-        );
+        label_face(s, x + 50, h - 55, limit, me, Face::new(13, 550), INK);
         label(s, x + 50, h - 38, limit, status, 12, DIM);
         let shifted = self.shifted_rail(list);
         let list = shifted
