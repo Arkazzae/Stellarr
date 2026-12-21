@@ -4,6 +4,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{draw_weighted, weighted_width};
 
 /// Draws one line, cut with an ellipsis where it would cross `end`.
 pub(super) fn elide(
@@ -15,23 +16,39 @@ pub(super) fn elide(
     size: u32,
     color: Color,
 ) {
+    elide_cut(s, (x, y, end), text, size, None, color)
+}
+/// One line in one of the web's other weights, cut as `elide` cuts.
+fn elide_cut(
+    s: &mut Surface,
+    (x, y, end): (i32, i32, i32),
+    text: &str,
+    size: u32,
+    weight: Option<u16>,
+    color: Color,
+) {
+    let measure = |t: &str| weight.map_or_else(|| width(t, size), |w| weighted_width(t, size, w));
+    let put = |s: &mut Surface, x: i32, t: &str| match weight {
+        Some(w) => draw_weighted(s, x, y, t, size, w, color),
+        None => draw(s, x, y, t, size, color),
+    };
     let room = (end - x).max(0) as u32;
-    let full = width(text, size);
+    let full = measure(text);
     if full <= room {
-        draw(s, x, y, text, size, color);
+        put(s, x, text);
         return;
     }
-    let dots = width("…", size);
+    let dots = measure("…");
     if room < dots {
         return;
     }
     let mut cut = caret_at(text, size, room - dots);
-    while cut > 0 && width(&text[..cut], size) > room - dots {
+    while cut > 0 && measure(&text[..cut]) > room - dots {
         cut = text[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
     }
     let head = text[..cut].trim_end();
-    draw(s, x, y, head, size, color);
-    draw(s, x + width(head, size) as i32, y, "…", size, color);
+    put(s, x, head);
+    put(s, x + measure(head) as i32, "…");
 }
 
 /// The bell's count, as the web badge writes it.
@@ -132,14 +149,16 @@ impl ChatScene {
                 Notifications => {
                     self.pill(s, c, r, "bell", 17, false);
                     if self.inbox_unread > 0 {
+                        // `.notification-badge`: 10 px at 700.
                         let mut buf = [0; 3];
                         let text = badge(self.inbox_unread, &mut buf);
-                        let w = (width(text, 12) + 8).max(18);
+                        let wide = weighted_width(text, 10, 700);
+                        let w = (wide + 8).max(18);
                         let x = r.x + r.width as i32 + 4 - w as i32;
                         s.rounded(Rect::new(x - 2, r.y - 2, w + 4, 20), 10, ROOM);
                         s.rounded(Rect::new(x, r.y, w, 16), 8, BRAND);
-                        let at = x + (w - width(text, 12)) as i32 / 2;
-                        draw(s, at, r.y - 1, text, 12, ON_BRAND);
+                        let at = x + (w - wide) as i32 / 2;
+                        draw_weighted(s, at, r.y, text, 10, 700, ON_BRAND);
                     }
                 }
                 Older => {
@@ -174,10 +193,11 @@ impl ChatScene {
             18,
             DIM,
         );
+        // `.room-header h2`: 16 px at 550.
         let title = left + 18 + gap;
         let limit = tools - gap;
-        elide(s, title, 15, limit, name, 16, INK);
-        let start = title + width(name, 16) as i32 + 12;
+        elide_cut(s, (title, 15, limit), name, 16, Some(550), INK);
+        let start = title + weighted_width(name, 16, 550) as i32 + 12;
         if !compact
             && limit - start > 36
             && let Some((topic, _)) = self.shell.channels.get(self.active)
@@ -355,6 +375,30 @@ mod tests {
                 .any(|(i, p)| i % 400 >= from && p[3] > 0)
         };
         assert!(lit(&narrow, 60) && !lit(&narrow, 91));
+    }
+
+    #[test]
+    fn the_title_is_drawn_and_cut_in_its_own_weight() {
+        let text = "ogólny-i-bardzo-długa-nazwa-kanału";
+        let mut whole = Surface::new(400, 30);
+        let mut weighted = Surface::new(400, 30);
+        let mut plain = Surface::new(400, 30);
+        elide_cut(&mut whole, (0, 0, 400), text, 16, Some(550), INK);
+        draw_weighted(&mut weighted, 0, 0, text, 16, 550, INK);
+        draw(&mut plain, 0, 0, text, 16, INK);
+        assert_eq!(whole.pixels(), weighted.pixels());
+        assert_ne!(whole.pixels(), plain.pixels());
+        let mut narrow = Surface::new(400, 30);
+        elide_cut(&mut narrow, (0, 0, 120), text, 16, Some(550), INK);
+        let lit = |s: &Surface, from: usize| {
+            s.pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, p)| i % 400 >= from && p[3] > 0)
+        };
+        assert!(lit(&narrow, 90) && !lit(&narrow, 121));
     }
 
     #[test]

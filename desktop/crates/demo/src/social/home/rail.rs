@@ -3,7 +3,7 @@
 //! conversation, the find field, Friends as a channel row, and one row per
 //! conversation with its face, last message, time, and unread count or call.
 use super::*;
-use stellarr_ui::text::{draw_heavy, heavy_width};
+use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width};
 
 /// The rail's left edge and width, the same as the server side's.
 const X: i32 = 68;
@@ -376,16 +376,12 @@ impl ChatScene {
             icon(s, "lock", x, r.y + 6, 13, DIM);
             name_x += 17;
         }
+        // `.dm-name`: 14 px at 500, or 600 while unread.
         let ink = if unread || current || hot { INK } else { BODY };
+        let weight = if unread { 600 } else { 500 };
         s.with_clip(
             Rect::new(name_x, r.y, (name_end - name_x).max(0) as u32, 26),
-            |s| {
-                if unread {
-                    draw_heavy(s, name_x, r.y + 3, &user.display_name, 14, INK)
-                } else {
-                    draw(s, name_x, r.y + 3, &user.display_name, 14, ink)
-                }
-            },
+            |s| draw_weighted(s, name_x, r.y + 3, &user.display_name, 14, weight, ink),
         );
         // The preview line ends in the count, or the call when all is read.
         let mut line_end = right;

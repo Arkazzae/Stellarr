@@ -338,7 +338,11 @@ impl ChatScene {
             language::connection(status)
         };
         let limit = end - if self.live.is_some() { 50 } else { 12 };
-        label(s, x + 50, h - 56, limit, me, 13, INK);
+        // `.account .who b`: 13 px at 550.
+        s.with_clip(
+            Rect::new(x + 50, h - 56, (limit - x - 50).max(0) as u32, 21),
+            |s| stellarr_ui::text::draw_weighted(s, x + 50, h - 56, me, 13, 550, INK),
+        );
         label(s, x + 50, h - 39, limit, status, 12, DIM);
         let shifted = self.shifted_rail(list);
         let list = shifted

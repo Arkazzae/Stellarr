@@ -4,7 +4,7 @@
 use super::*;
 use stellarr_client::voice::Source;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{draw_heavy, heavy_width};
+use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width, weighted_width};
 
 impl ChatScene {
     /// Header buttons from the right: invite, edit, create, 32 px round with
@@ -276,9 +276,18 @@ impl ChatScene {
         } else if let Some(members) = members
             && !hot
         {
+            // `.channel .count`: 11 px at 500.
             let count = members.len().to_string();
-            end -= width(&count, 12) as i32;
-            draw(s, end, r.y + 8, &count, 12, if here { INK } else { DIM });
+            end -= weighted_width(&count, 11, 500) as i32;
+            draw_weighted(
+                s,
+                end,
+                r.y + 9,
+                &count,
+                11,
+                500,
+                if here { INK } else { DIM },
+            );
             end -= 8;
         }
         view::label(s, r.x + 32, r.y + 7, end, &room.name, 13, ink);
