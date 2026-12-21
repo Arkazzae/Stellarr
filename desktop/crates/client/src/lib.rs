@@ -14,6 +14,7 @@ pub mod images;
 pub mod language;
 pub mod live;
 pub mod mascot;
+pub mod media;
 pub mod social;
 mod socket;
 pub mod voice;

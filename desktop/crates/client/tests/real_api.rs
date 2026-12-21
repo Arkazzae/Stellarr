@@ -498,9 +498,31 @@ async fn real_api() {
         assert_eq!(message.attachments.len(), 1);
         let file = &message.attachments[0];
         assert!(file.is_voice_message && file.content_type == "audio/ogg");
+        let (attachment, size) = (file.id.clone(), file.size);
         reader
-            .operation(Op::Listen(id, file.id.clone()), |r| {
+            .operation(Op::Listen(id.clone(), attachment.clone()), |r| {
                 matches!(r, ResultView::Memo(_))
+            })
+            .await;
+        // The inline player: the answer says the file is on its way, and
+        // the file itself follows.
+        reader
+            .operation(Op::Play(id, attachment.clone()), |r| {
+                matches!(r, ResultView::Media(f) if f.attachment == attachment && f.result.is_none())
+            })
+            .await;
+        reader
+            .wait(|event, _| match event {
+                Event::Chat(_, ResultView::Media(f)) if f.result.is_some() => {
+                    assert_eq!(f.attachment, attachment);
+                    let Some(Ok(stellarr_client::media::Source::Sound(bytes))) = &f.result else {
+                        panic!("{:?}", f.result)
+                    };
+                    assert_eq!(bytes.len() as u64, size);
+                    assert!(bytes.starts_with(b"OggS"));
+                    true
+                }
+                _ => false,
             })
             .await;
     }

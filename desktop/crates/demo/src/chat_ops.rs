@@ -850,6 +850,7 @@ impl ChatScene {
             // Only the server settings read these; a late one is dropped.
             ResultView::Waveform(_) => {}
             ResultView::Memo(clip) => self.receive_memo(clip),
+            ResultView::Media(_) => {}
             ResultView::Error(e) => {
                 // A row changed elsewhere: as the web does, the author's
                 // list is read again, so what shows next is what is there.

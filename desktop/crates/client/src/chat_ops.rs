@@ -114,6 +114,9 @@ pub enum Op {
     CancelTransfer,
     RetryUpload(Box<UploadedPost>),
     Download(String, String),
+    /// Fetches a message's sound or video for its player, beside any file
+    /// transfer.
+    Play(String, String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,6 +152,7 @@ pub enum ResultView {
     Posting,
     Cancelled,
     UploadPending(Box<UploadedPost>, &'static str),
+    Media(crate::media::Fetched),
     Done,
     Error(&'static str),
 }
@@ -454,6 +458,32 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
     }
 }
 
+/// The attachment a player asks for, from the message as this server has
+/// it now.
+async fn play_target(
+    api: &Api,
+    cache: &Cache,
+    channel: &str,
+    message: &str,
+    id: &str,
+) -> ResultWire<Attachment> {
+    if !valid_id(message) || !valid_id(id) {
+        return Err(INVALID);
+    }
+    let m = match cache.get(message) {
+        Some(m) => m.clone(),
+        None => thread(api, channel, message)
+            .await?
+            .into_iter()
+            .find(|m| m.id == message)
+            .ok_or(INVALID)?,
+    };
+    m.attachments
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or(INVALID)
+}
+
 pub(crate) async fn run(
     api: &Api,
     cache: &mut Cache,
@@ -709,6 +739,25 @@ pub(crate) async fn run(
         }
         Op::RetryUpload(post) => {
             return post.submit(api, cache).await;
+        }
+        Op::Play(message, id) => {
+            let file = match play_target(api, cache, channel, &message, &id).await {
+                Ok(file) => file,
+                Err(crate::SESSION) => return Err(crate::SESSION),
+                // The player that asked hears why, and its button stays.
+                Err(error) => {
+                    return Ok(ResultView::Media(crate::media::Fetched {
+                        attachment: id,
+                        result: Some(Err(error)),
+                    }));
+                }
+            };
+            return Ok(crate::media::fetch::spawn(
+                api.clone(),
+                channel.clone(),
+                file,
+                activity_updates,
+            ));
         }
     };
     let body = reply_body(body, reply.as_deref());
