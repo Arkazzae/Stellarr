@@ -497,3 +497,20 @@ async fn a_conversation_stays_bound_to_its_first_peer() {
     );
     assert_eq!(vault.review(&api, &me, &id, &peer, None).await, Err(LOCKED));
 }
+
+// Run on Windows and on a Linux desktop session with a Secret Service:
+// cargo test --locked -p stellarr-client --lib system_keystore_round_trip -- --ignored
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test]
+#[ignore = "uses the system keystore of the signed-in user"]
+async fn system_keystore_round_trip() {
+    let dir = Dir::new();
+    let store = system(&dir.path()).unwrap();
+    let item = format!("round-trip-{}", crate::new_message_id());
+    assert_eq!(store.load(&item).await, Ok(None));
+    store.save(&item, &[9; 32]).await.unwrap();
+    let loaded = store.load(&item).await.unwrap().map(|k| k.to_vec());
+    assert_eq!(loaded, Some(vec![9; 32]));
+    store.delete(&item).await.unwrap();
+    assert_eq!(store.load(&item).await, Ok(None));
+}

@@ -50,6 +50,29 @@ impl Step {
     }
 }
 
+/// Drops a shown recovery code from the text layout cache.
+pub(super) fn forget_code(t: &Tools) {
+    if t.choices
+        .iter()
+        .any(|(_, p)| matches!(p, Pick::Encryption(b) if b.code().is_some()))
+    {
+        stellarr_ui::text::clear_cache();
+    }
+}
+
+/// Tasks that show a new code or replace keys, which ends encrypted calls.
+pub(super) fn changes_keys(task: &Task) -> bool {
+    matches!(
+        task,
+        Task::Prepare
+            | Task::Setup(_)
+            | Task::Change(_)
+            | Task::Replace(..)
+            | Task::PrepareReset
+            | Task::Reset(..)
+    )
+}
+
 /// The entry from the security settings.
 pub(super) fn entry() -> Choice {
     run(web!("e2ee.settings.section"), Op::Encryption(Task::Status))
@@ -189,6 +212,7 @@ pub(super) fn show(t: &mut Tools, report: Report, w: u32, names: Vec<String>) {
             reset,
         } => return show_code(t, code, ticket, legacy, reset, w),
     };
+    forget_code(t);
     let mut rows = vec![];
     recovery(&mut rows, &status, w);
     let conversations = if names.is_empty() {

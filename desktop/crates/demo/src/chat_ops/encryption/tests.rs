@@ -228,3 +228,23 @@ fn forgetting_the_code_explains_the_loss_before_new_keys() {
         Some(Action::Chat(0, Op::Encryption(Task::PrepareReset)))
     );
 }
+
+#[test]
+fn codes_and_key_changes_wait_for_the_call_to_end() {
+    let mut s = scene();
+    let mut voice = stellarr_client::voice::fixture();
+    voice.current = Some(0);
+    s.voice = Some(voice);
+    open(&mut s, Report::Status(Box::new(status(true, true))));
+    s.choose(step(&s, |p| matches!(p, Step::Ask(Ask::Change { .. }))));
+    s.choose(step(&s, |p| matches!(p, Step::Submit(_))));
+    assert!(s.take_action().is_none());
+    assert!(!s.tools.error.is_empty() && !s.tools.busy);
+    // Reading the status and removing a device stay available.
+    s.voice.as_mut().unwrap().current = None;
+    s.choose(step(&s, |p| matches!(p, Step::Submit(_))));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Encryption(Task::Change(_))))
+    ));
+}

@@ -830,3 +830,162 @@ async fn migrate_web_pin() {
         View::Replacement(_, _, false)
     ));
 }
+
+async fn settings(
+    client: &Client,
+    notify: &Notify,
+    task: stellarr_client::encryption::Task,
+) -> Result<stellarr_client::encryption::Report, &'static str> {
+    use stellarr_client::chat_ops::{Op, ResultView};
+    assert!(client.command(Command::Chat("settings".into(), Op::Encryption(task))));
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            notify.notified().await;
+            while let Some(event) = client.try_recv() {
+                match event {
+                    Event::Chat(_, ResultView::Encryption(report)) => return Ok(report),
+                    Event::Chat(_, ResultView::Error(error)) => return Err(error),
+                    Event::Ended(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .expect("encryption settings timed out")
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn encryption_settings() {
+    use stellarr_client::encryption::{Report, Status, Task};
+    use stellarr_client::social::Secret;
+    let (server, code) = server();
+    let origin = &server.origin;
+    let password = format!("Qa7!{}", new_message_id());
+    let registration=http(origin,None).post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let mut cookie: header::HeaderValue = registration
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("stellarr-dev-session="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    cookie.set_sensitive(true);
+    let other = http(origin, Some(cookie));
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start(
+        Credentials {
+            origin: origin.clone(),
+            username: "owner".into(),
+            password: password.clone(),
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let run = |task| settings(&client, &wake, task);
+    let status = |report: Report| -> Status {
+        match report {
+            Report::Status(status) => *status,
+            Report::Code { .. } => panic!("expected a status"),
+        }
+    };
+
+    let first = status(run(Task::Status).await.unwrap());
+    assert!(!first.has_key && !first.unlocked);
+    let Report::Code {
+        code: first_code,
+        ticket: None,
+        ..
+    } = run(Task::Prepare).await.unwrap()
+    else {
+        panic!("setup code")
+    };
+    let ready = status(run(Task::Setup(first_code)).await.unwrap());
+    assert!(ready.has_key && ready.unlocked && ready.backup);
+
+    // A replacement with the kept key registers this session's device.
+    let Report::Code {
+        code: second_code,
+        ticket: Some(ticket),
+        reset: false,
+        ..
+    } = run(Task::Change(Secret::new(String::new()))).await.unwrap()
+    else {
+        panic!("replacement code")
+    };
+    let saved = status(
+        run(Task::Replace(ticket, Secret::new(password.clone())))
+            .await
+            .unwrap(),
+    );
+    assert!(saved.unlocked);
+    let devices = saved.devices.unwrap();
+    assert!(
+        devices
+            .iter()
+            .any(|d| d.current && d.label == "Stellarr Desktop")
+    );
+
+    // Removing another session's device signs that session out.
+    let key = data_encoding::BASE64.encode(&[7; 32]);
+    let registered: Value = other
+        .post(format!("{origin}/api/me/encryption/devices"))
+        .json(&json!({"algorithm":"x25519","publicKey":key,"label":"Other browser"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = registered["id"].as_str().unwrap().to_owned();
+    let listed = status(run(Task::Status).await.unwrap()).devices.unwrap();
+    assert!(listed.iter().any(|d| d.id == id && !d.current));
+    let removed = status(run(Task::RemoveDevice(id.clone())).await.unwrap());
+    assert!(!removed.devices.unwrap().iter().any(|d| d.id == id));
+    let me = other.get(format!("{origin}/api/me")).send().await.unwrap();
+    assert_eq!(me.status().as_u16(), 401);
+
+    // Lost keys: a reset makes the new code the only one that opens the backup.
+    let Report::Code {
+        code: reset_code,
+        ticket: Some(ticket),
+        reset: true,
+        ..
+    } = run(Task::PrepareReset).await.unwrap()
+    else {
+        panic!("reset code")
+    };
+    assert!(
+        run(Task::Reset(ticket, Secret::new("wrong".into())))
+            .await
+            .is_err()
+    );
+    let Report::Code {
+        code: reset_code_again,
+        ticket: Some(ticket),
+        ..
+    } = run(Task::PrepareReset).await.unwrap()
+    else {
+        panic!("reset code")
+    };
+    assert_ne!(reset_code, reset_code_again);
+    let reset = status(
+        run(Task::Reset(ticket, Secret::new(password.clone())))
+            .await
+            .unwrap(),
+    );
+    assert!(reset.has_key && reset.unlocked && reset.backup);
+    assert!(run(Task::Unlock(second_code)).await.is_err());
+    let unlocked = status(run(Task::Unlock(reset_code_again)).await.unwrap());
+    assert!(unlocked.unlocked);
+}

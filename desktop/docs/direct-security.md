@@ -40,6 +40,9 @@ cargo test --locked -p stellarr-client --lib e2ee::locker
 cargo test --locked -p stellarr-client --test wire account_echo_timeout_and_reconnect_revalidation
 cargo test --locked -p stellarr-client --test real_api social:: -- --ignored
 cargo test --locked -p stellarr-demo --lib social::
+cargo test --locked -p stellarr-demo --lib chat_ops::encryption
 ```
+
+`social::` in `real_api` includes `encryption_settings`, which drives the settings page against the API: setup, a code change with the kept key, removing another session's device and a reset. The system keystore itself needs a signed-in Windows user or a Linux desktop session with a Secret Service. Run `cargo test --locked -p stellarr-client --lib system_keystore_round_trip -- --ignored` there. It saves, reads and deletes a throwaway item.
 
 The account replacement test uses two independent desktop sessions for the same user and one peer. The second session registers its device before encryption is enabled. Its next backup replacement triggers the account event alone. Tests use loopback sockets and simulated voice controls. They do not measure capture shutdown on physical hardware.

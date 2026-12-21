@@ -793,6 +793,24 @@ impl ChatScene {
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
             ResultView::Encryption(report) => {
+                // A new recovery code is never shown on a shared screen.
+                if matches!(report, stellarr_client::encryption::Report::Code { .. })
+                    && self
+                        .voice
+                        .as_ref()
+                        .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
+                {
+                    self.tools.show(
+                        tr!(
+                            "Zakończ udostępnianie ekranu",
+                            "Stop screen sharing",
+                            "Bildschirmfreigabe beenden"
+                        ),
+                        "",
+                        vec![encryption::entry()],
+                    );
+                    return;
+                }
                 let names = self
                     .social
                     .list
@@ -1096,6 +1114,7 @@ impl ChatScene {
                 return;
             }
             Pick::Close => {
+                encryption::forget_code(&self.tools);
                 self.tools = Tools::default();
                 return;
             }
@@ -1463,6 +1482,21 @@ impl ChatScene {
         } else {
             op
         };
+        if let Op::Encryption(task) = &op
+            && encryption::changes_keys(task)
+            && self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.current.is_some() || v.source().is_some())
+        {
+            self.tools.error = tr!(
+                "Zakończ połączenie przed zmianą kodu.",
+                "End the call before changing the code.",
+                "Vor dem Codewechsel auflegen."
+            )
+            .into();
+            return;
+        }
         self.tools.transferring = op.transferring();
         self.tools.busy = true;
         self.tools.error.clear();
@@ -1590,6 +1624,7 @@ impl ChatScene {
                 return true;
             }
             Event::Key(Key::Escape) => {
+                encryption::forget_code(&self.tools);
                 self.tools = Tools::default();
                 return true;
             }
