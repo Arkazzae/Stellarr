@@ -11,71 +11,157 @@
 //   masks: every phase 0 mask in character order, then phases 1, 2 and 3
 // Phase p is the glyph drawn p/4 px right of a whole pixel, as the browser
 // places text at quarter pixels.
+//
+// Masks are cut from page text, which is what the web shows: canvas text
+// draws 10 to 17% more ink. Page text keeps baselines on whole pixels, here
+// the one nearest to the baseline the masks have always had. Its coverage
+// does not depend on the colours, so white on black reads it exactly, and a
+// check compares a few glyphs drawn in other colours with their masks.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
+import { inflateSync } from "node:zlib";
 import { launch } from "../../web/bench/cdp.mjs";
 
 const source = new URL("../../web/public/fonts/", import.meta.url);
 const target = new URL("../crates/ui/src/text/", import.meta.url);
+const faces = await readFile(new URL("../../web/src/stellarr/styles/themes/font-faces.css", import.meta.url), "utf8");
+const ranges = [...faces.matchAll(/url\(\/fonts\/([^)]+)\)[^;]*;\s*unicode-range: ([^;]+);/g)].map((m) => [m[1], m[2]]);
 const files = ["latin", "latin-ext"].map((subset) => `outfit-100-900-${subset}.woff2`);
 const bytes = await Promise.all(files.map((file) => readFile(new URL(file, source))));
 const fonts = bytes.map((data) => data.toString("base64"));
+const range = (file) => ranges.find(([name]) => name === file)?.[1] ?? (() => { throw Error("No range for " + file); })();
 const ascii = Array.from({length: 95}, (_, i) => String.fromCharCode(i + 32)).join("");
 const chars = ascii + "ĄĆĘŁŃÓŚŹŻąćęłńóśźżäöüÄÖÜß·…–—„”’“‘•";
 const PHASES = 4;
+const SIDE = 52;
+const ORIGIN = 9;
+const COLUMNS = 26;
+// Glyphs whose page text ink the masks must match within 2%, in two colour pairs.
+const CHECKED = "0Da2";
+const PAIRS = [["154,160,173", "34,35,39"], ["30,31,36", "250,250,252"]];
 
-async function rasterize(fonts, chars, size, weight, phases) {
+async function setup(fonts, ranges) {
   for (const [i, data] of fonts.entries()) {
-    const face = new FontFace("Atlas" + i, `url(data:font/woff2;base64,${data})`, {weight: "100 900"});
-    document.fonts.add(await face.load());
+    // Advances come from canvas as they always have, masks from page text set as the web sets it.
+    const url = `url(data:font/woff2;base64,${data})`;
+    document.fonts.add(await new FontFace("Atlas" + i, url, {weight: "100 900"}).load());
+    document.fonts.add(await new FontFace("Outfit", url, {weight: "100 900", unicodeRange: ranges[i]}).load());
   }
-  // A quarter pixel is one canvas pixel at this scale, so every phase is
-  // the same raster moved right, averaged into whole pixels.
-  const scale = 4;
-  const side = 52;
-  const origin = 9;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = side * scale;
-  const ctx = canvas.getContext("2d", {willReadFrequently: true});
-  ctx.scale(scale, scale);
+  await document.fonts.ready;
+  document.body.style.cssText = "margin:0";
+}
+
+// Lays each character out once per phase, one cell apart, and returns the advances.
+async function lay(cells, size, weight, side, origin, columns, colours) {
+  document.body.textContent = "";
+  document.body.style.background = `rgb(${colours[1]})`;
+  const style = `position:absolute;font:${weight} ${size}px/${size + 4}px Outfit;white-space:pre;-webkit-font-smoothing:antialiased;color:rgb(${colours[0]})`;
+  // Page text sits on a whole pixel: the one nearest the old canvas baseline.
+  const probe = document.createElement("div");
+  probe.style.cssText = style;
+  const mark = document.createElement("span");
+  mark.style.cssText = "display:inline-block;vertical-align:baseline";
+  probe.append("x", mark);
+  document.body.append(probe);
+  const natural = mark.getBoundingClientRect().top - probe.getBoundingClientRect().top;
+  probe.remove();
+  const baseline = Math.round(4 + size * 0.77);
+  cells.forEach(([char, phase], k) => {
+    const div = document.createElement("div");
+    div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin + baseline - natural}px;text-indent:${phase / 4}px`;
+    div.textContent = char;
+    document.body.append(div);
+  });
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const ctx = document.createElement("canvas").getContext("2d");
   ctx.font = `${weight} ${size}px Atlas0, Atlas1`;
-  const mask = (char, phase) => {
-    ctx.clearRect(0, 0, side, side);
-    ctx.fillText(char, origin + phase / scale, origin + 4 + size * 0.77);
-    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const sums = new Uint16Array(side * side);
-    for (let y = 0; y < canvas.height; y++) {
-      for (let x = 0; x < canvas.width; x++) {
-        sums[Math.floor(y / scale) * side + Math.floor(x / scale)] += data[4 * (y * canvas.width + x) + 3];
-      }
+  return cells.map(([char]) => Math.round(ctx.measureText(char).width * 64));
+}
+
+// The green channel of a screenshot, which is the coverage for white on black.
+function green(png) {
+  let pos = 8, w, h, type;
+  const idat = [];
+  while (pos < png.length) {
+    const len = png.readUInt32BE(pos), kind = png.toString("ascii", pos + 4, pos + 8), data = png.subarray(pos + 8, pos + 8 + len);
+    if (kind === "IHDR") [w, h, type] = [data.readUInt32BE(0), data.readUInt32BE(4), data[9]];
+    if (kind === "IDAT") idat.push(data);
+    pos += 12 + len;
+  }
+  const bpp = type === 6 ? 4 : 3, stride = w * bpp, raw = inflateSync(Buffer.concat(idat)), out = new Uint8Array(w * h);
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const filter = raw[y * (stride + 1)], line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? line[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      line[i] = (line[i] + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter]) & 255;
     }
-    const alpha = Uint8Array.from(sums, sum => Math.round(sum / (scale * scale)));
-    let left = side, top = side, right = 0, bottom = 0;
+    for (let x = 0; x < w; x++) out[y * w + x] = line[x * bpp + 1];
+    prev = line;
+  }
+  return {w, h, g: out};
+}
+
+async function shoot(page, cells, size, weight, colours) {
+  const advances = await page.call(lay, cells, size, weight, SIDE, ORIGIN, COLUMNS, colours);
+  const width = COLUMNS * SIDE, height = Math.ceil(cells.length / COLUMNS) * SIDE;
+  await page.resize(width, height);
+  const shot = await page.cmd("Page.captureScreenshot", {format: "png", clip: {x: 0, y: 0, width, height, scale: 1}});
+  const {w, g} = green(Buffer.from(shot.data, "base64"));
+  const [fg, bg] = colours.map((c) => Number(c.split(",")[1]));
+  // Coverage of one cell from its pixels, in 0..255.
+  const cell = (k) => {
+    const x0 = (k % COLUMNS) * SIDE, y0 = Math.floor(k / COLUMNS) * SIDE;
+    return Uint8Array.from({length: SIDE * SIDE}, (_, i) =>
+      Math.round(Math.min(1, Math.max(0, (g[(y0 + Math.floor(i / SIDE)) * w + x0 + i % SIDE] - bg) / (fg - bg))) * 255));
+  };
+  return {advances, cell};
+}
+
+async function rasterize(page, size, weight) {
+  const cells = Array.from(chars).flatMap((char) => Array.from({length: PHASES}, (_, phase) => [char, phase]));
+  const {advances, cell} = await shoot(page, cells, size, weight, ["255,255,255", "0,0,0"]);
+  const mask = (char, k) => {
+    const alpha = cell(k);
+    let left = SIDE, top = SIDE, right = 0, bottom = 0;
     alpha.forEach((value, i) => {
       if (!value) return;
-      const x = i % side, y = Math.floor(i / side);
+      const x = i % SIDE, y = Math.floor(i / SIDE);
       left = Math.min(left, x);
       top = Math.min(top, y);
       right = Math.max(right, x + 1);
       bottom = Math.max(bottom, y + 1);
     });
     if (char === " ") return {bounds: [0, 0, 0, 0], mask: []};
-    if (!right || !left || !top || right === side || bottom === side) throw Error("Invalid glyph " + char);
+    if (!right || !left || !top || right === SIDE || bottom === SIDE) throw Error("Invalid glyph " + char);
     // Keep faint antialiasing at the tips of capitals within the line box.
-    top = Math.max(origin, top);
-    bottom = Math.min(origin + size + 4, bottom);
+    top = Math.max(ORIGIN, top);
+    bottom = Math.min(ORIGIN + size + 4, bottom);
     const rows = [];
     for (let y = top; y < bottom; y++) {
-      rows.push(...alpha.slice(y * side + left, y * side + right));
+      rows.push(...alpha.slice(y * SIDE + left, y * SIDE + right));
     }
-    return {bounds: [left - origin, top - origin, right - left, bottom - top], mask: rows};
+    return {bounds: [left - ORIGIN, top - ORIGIN, right - left, bottom - top], mask: rows};
   };
-  return Array.from(chars, (char) => ({
-    advance: Math.round(ctx.measureText(char).width * 64),
-    phases: Array.from({length: phases}, (_, phase) => mask(char, phase)),
+  const glyphs = Array.from(chars, (char, i) => ({
+    advance: advances[i * PHASES],
+    phases: Array.from({length: PHASES}, (_, phase) => mask(char, i * PHASES + phase)),
   }));
+  // The same glyphs in other colours carry the same ink as their masks.
+  let worst = 0;
+  for (const colours of PAIRS) {
+    const {cell} = await shoot(page, Array.from(CHECKED, (char) => [char, 0]), size, weight, colours);
+    Array.from(CHECKED).forEach((char, k) => {
+      const page = cell(k).reduce((sum, a) => sum + a, 0);
+      const baked = glyphs[chars.indexOf(char)].phases[0].mask.reduce((sum, a) => sum + a, 0);
+      worst = Math.max(worst, Math.abs(baked / page - 1));
+      if (Math.abs(baked / page - 1) > 0.02) throw Error(`${char} at ${size} px: mask ink ${baked}, page text ${page} in ${colours}`);
+    });
+  }
+  return {glyphs, worst};
 }
 
 function encode(glyphs) {
@@ -107,6 +193,7 @@ function encode(glyphs) {
 const browser = await launch();
 try {
   const page = await browser.newPage();
+  await page.call(setup, fonts, files.map(range));
   // Transcript authors and messages share a 15px line box in the web client.
   // The heavier small cuts serve rail captions, badges and server marks, and
   // cuts named by their weight serve the rest of the rail and room header.
@@ -115,19 +202,23 @@ try {
     "10-700", "11-500", "13-550", "14-500", "14-600", "16-550"];
   const asked = process.argv.slice(2);
   const names = asked.length ? all.filter((n) => asked.includes(String(n))) : all;
+  let worst = 0;
   for (const name of names) {
     const size = parseInt(name, 10);
     const cut = String(name).split("-")[1];
     const weight = /^\d+$/.test(cut ?? "") ? Number(cut)
       : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : size === 15 ? 400 : 450;
-    const glyphs = await page.call(rasterize, fonts, chars, size, weight, PHASES);
-    await writeFile(new URL(`${name}.bin`, target), encode(glyphs));
+    const baked = await rasterize(page, size, weight);
+    worst = Math.max(worst, baked.worst);
+    await writeFile(new URL(`${name}.bin`, target), encode(baked.glyphs));
   }
   const chrome = execFileSync(browser.executable, ["--version"], {encoding: "utf8"}).trim();
   const sha = (data) => createHash("sha256").update(data).digest("hex");
   await writeFile(new URL("bake.txt", target), [
     `command: node desktop/tools/bake-font.mjs${asked.length ? " " + asked.join(" ") : ""}`,
     `masks: ${names.join(" ")}`,
+    "source: page text, white on black at 1x, -webkit-font-smoothing: antialiased",
+    `check: ${CHECKED} in ${PAIRS.map(([fg, bg]) => `rgb(${fg}) on rgb(${bg})`).join(" and ")} within ${(worst * 100).toFixed(2)}% of the masks' ink`,
     `chrome: ${chrome} (${browser.executable})`,
     `platform: ${platform()} ${release()} ${arch()}`,
     `node: ${process.version}`,

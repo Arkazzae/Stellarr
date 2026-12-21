@@ -854,6 +854,32 @@ mod tests {
     }
 
     #[test]
+    fn masks_carry_the_ink_of_page_text() {
+        // Phase 0 ink against the same glyphs as page text in Chrome 159,
+        // faint text on the dark card. Canvas text, where the masks once
+        // came from, carries 10 to 17% more and reads bolder than the web.
+        let ink = |cut: &Cut, ch| {
+            let mask = cut.glyphs[index(ch)].places[0].mask(cut);
+            mask.iter().map(|&a| f64::from(a)).sum::<f64>() / 255.
+        };
+        for (cut, size, page) in [
+            (atlas(12), 12, [23.8, 28.5, 20.6, 12.2]),
+            (atlas(13), 13, [28.2, 33.4, 23.9, 14.4]),
+            (atlas(15), 15, [35.4, 42.6, 30.3, 18.0]),
+            (atlas(16), 16, [53.1, 63.5, 46.0, 28.4]),
+            (heavy(14).1, 14, [46.4, 55.5, 40.4, 25.4]),
+        ] {
+            for (ch, page) in "0D21".chars().zip(page) {
+                let baked = ink(cut, ch);
+                assert!(
+                    (baked / page - 1.).abs() <= 0.02,
+                    "{ch} at {size}: {baked}, page {page}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
         assert_eq!(CHARACTERS.chars().count(), GLYPHS);
