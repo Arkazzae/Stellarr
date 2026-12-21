@@ -8,8 +8,9 @@
 //! carries the tag colour [`NOTE`] and the message id (empty for the intro),
 //! the rest are blank, and [`ChatScene::draw_note`] paints over them.
 use super::*;
-use stellarr_client::chat_ops::agenda::clock::profile_date;
+use stellarr_client::chat_ops::agenda::clock::{Timestamp, day_heading, profile_date, stamp};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{Face, baseline};
 
 /// The tag of a notice's first transcript row. Never painted.
 pub(super) const NOTE: Color = Color::rgb(1, 2, 3);
@@ -20,9 +21,41 @@ const CARD: i32 = 600;
 
 type Row<'a> = (String, Color, Option<&'a str>);
 
+/// What the id of a day's rows starts with, its local date after it. No
+/// message id does.
+const DAY: &str = "day ";
+/// Messages of one person within this many seconds stand under one name.
+const BLOCK: i64 = 5 * 60;
+
+/// The rows of `.day-sep` when `message` is the first of its local day.
+/// `day` keeps the day of the entry before.
+pub(super) fn new_day<'a>(day: &mut String, message: &Message) -> Option<[Row<'a>; 2]> {
+    let local = stamp(&message.created_at);
+    let date = local.get(..10)?;
+    if date == day {
+        return None;
+    }
+    day.replace_range(.., date);
+    Some([
+        (format!("{DAY}{date}"), NOTE, None),
+        (String::new(), DIM, None),
+    ])
+}
+/// `message` goes on the block `before` stands in, as `buildTranscript` on
+/// web joins them.
+pub(super) fn same_block(before: &Message, message: &Message) -> bool {
+    let at = |m: &Message| m.created_at.parse::<Timestamp>().ok();
+    before.author.id == message.author.id
+        && at(before)
+            .zip(at(message))
+            .is_some_and(|(a, b)| (b.as_second() - a.as_second()).abs() <= BLOCK)
+}
+
 /// One entry of the history that is not a message.
 enum Note {
     Intro,
+    /// The day the messages under it were written.
+    Day(String),
     Line {
         glyph: &'static str,
         tone: Color,
@@ -299,6 +332,10 @@ impl Panel {
         if id.is_empty() {
             return Some(Note::Intro);
         }
+        if let Some(day) = id.strip_prefix(DAY) {
+            // Worded as it is painted, so a night passes with it open.
+            return day_heading(day, language::current()).map(Note::Day);
+        }
         let i = page.messages.iter().position(|m| m.id == id)?;
         self.note(page, i)?
     }
@@ -362,6 +399,18 @@ impl Panel {
                     at += 32;
                 }
                 (at + 20 - y, buttons)
+            }
+            Note::Day(day) => {
+                if let Some((scene, s)) = paint.as_mut() {
+                    let len = width(day, 12) as i32;
+                    let left = x + (w - len) / 2;
+                    let rule = scene.appearance.tones.line_subtle;
+                    let side = (left - 12 - x).max(0) as u32;
+                    s.fill(Rect::new(x, y + 24, side, 1), rule);
+                    s.fill(Rect::new(left + len + 12, y + 24, side, 1), rule);
+                    label(s, left.max(x), y + 15, x + w, day, 12, DIM);
+                }
+                (2 * ROW, buttons)
             }
             Note::Line {
                 glyph,
@@ -502,6 +551,41 @@ impl Panel {
 }
 
 impl ChatScene {
+    /// The first row of a block of messages: the author's face, the name in
+    /// their colour and the time beside it, as `.msg-head`.
+    pub(super) fn draw_block_head(
+        &self,
+        s: &mut Surface,
+        x: i32,
+        y: i32,
+        end: i32,
+        owner: Option<usize>,
+    ) {
+        let Some((_, page)) = &self.social.conversation else {
+            return;
+        };
+        let Some(message) = owner.and_then(|i| page.messages.get(i)) else {
+            return;
+        };
+        let id = message.author.id.as_str();
+        view::avatar(self, s, x, y + 2, 36, id, None);
+        let local = stamp(&message.created_at);
+        let time = crate::live::localized_stamp(&local).unwrap_or(local);
+        let (name, small) = (Face::new(15, 600), Face::new(12, 400).tabular());
+        let x = x + 48;
+        let room = (end - x - 8 - small.width(&time) as i32).max(0) as u32;
+        let shown = crate::shell::ellipsize_face(&message.author.display_name, name, room);
+        // As in a channel, whose light theme keeps one readable colour.
+        let ink = if self.appearance.light() {
+            LILAC
+        } else {
+            view::identity(id).1
+        };
+        name.draw(s, x, y, &shown, ink);
+        let after = x + name.width(&shown) as i32 + 8;
+        let line = y + baseline(15) - baseline(12);
+        view::label_face(s, after, line, end, &time, small, DIM);
+    }
     /// Paints the notice whose first row is at `y`.
     pub(super) fn draw_note(&self, s: &mut Surface, id: &str, x: i32, w: u32, y: i32) {
         let p = &self.social;
@@ -699,8 +783,8 @@ mod tests {
         let rows = p.lines(1000);
         assert_eq!(
             rows.iter().filter(|r| r.1 == NOTE).count(),
-            2,
-            "intro and block"
+            3,
+            "intro, day and block"
         );
         assert!(!rows.iter().any(|r| r.2.is_some()), "no author rows");
         paint(&scene);
@@ -721,7 +805,7 @@ mod tests {
             }
             let scene = room("on", None, messages, false);
             let rows = scene.social.lines(1000);
-            assert_eq!(rows.iter().filter(|r| r.1 == NOTE).count(), 2);
+            assert_eq!(rows.iter().filter(|r| r.1 == NOTE).count(), 3);
             let Some(Note::Sealed { count, .. }) = note(&scene, 0) else {
                 panic!()
             };
@@ -741,9 +825,59 @@ mod tests {
         press(&mut scene, Button::Run(Op::Prepare));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
         let older = room("off", None, vec![text("1", "maja")], true);
-        assert_ne!(older.social.lines(1000)[0].1, NOTE, "older pages first");
+        let first = &older.social.lines(1000)[0].0;
+        assert!(first.starts_with(DAY), "older pages first");
         let on = room("on", None, vec![], false);
         let (words, action) = on.social.intro().unwrap();
         assert!(words.contains("jest szyfrowana end-to-end") && action.is_none());
+    }
+
+    #[test]
+    fn days_and_blocks_part_the_messages_as_on_web() {
+        let at = |id: &str, actor: &str, time: &str| Message {
+            created_at: time.into(),
+            ..text(id, actor)
+        };
+        let history = vec![
+            at("1", "maja", "2026-03-02T11:00:00Z"),
+            at("2", "maja", "2026-03-02T11:05:00Z"),
+            at("3", "maja", "2026-03-02T11:10:01Z"),
+            at("4", "leon", "2026-03-02T11:10:02Z"),
+            at("5", "leon", "2026-03-04T11:10:03Z"),
+            line("6", "encryption_enabled", "leon"),
+            at("7", "leon", "2026-12-19T18:00:10Z"),
+        ];
+        let mut scene = room("off", None, history, true);
+        let rows = scene.social.owned_lines(1000);
+        let days: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r.0.strip_prefix(DAY).filter(|_| r.1 == NOTE))
+            .collect();
+        assert_eq!(days, ["2026-03-02", "2026-03-04", "2026-12-19"]);
+        // Five minutes join a block; a line about the conversation ends it.
+        let heads: Vec<_> = rows
+            .iter()
+            .filter(|r| r.2.is_some())
+            .map(|r| r.3.unwrap())
+            .collect();
+        assert_eq!(heads, [0, 2, 3, 4, 6]);
+        // The second message follows the first with nothing between them.
+        let owned: Vec<_> = rows.iter().map(|r| r.3).collect();
+        let at = owned.iter().position(|o| *o == Some(1)).unwrap();
+        assert!(owned[at - 1] == Some(0) && rows[at - 1].0 == "Cześć");
+        assert!(matches!(
+            scene.social.note_at(&format!("{DAY}2026-03-02")),
+            Some(Note::Day(day)) if day.contains("2 marca")
+        ));
+        paint(&scene);
+        // What arrives in the block moves a reader up in it by its own rows.
+        scene.social.scroll = 44;
+        let before = scene.social.lines(scene.social_area().width).len();
+        scene.incoming(Message {
+            created_at: "2026-12-19T18:00:20Z".into(),
+            ..text("8", "maja")
+        });
+        let more = scene.social.lines(scene.social_area().width).len() - before;
+        assert_eq!(scene.social.scroll, 44 + 22 * more as i32);
     }
 }

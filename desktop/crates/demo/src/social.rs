@@ -422,18 +422,36 @@ impl Panel {
                         .map(unowned),
                 );
             }
+            // The entry before, when it is a message another may join.
+            let mut before: Option<&Message> = None;
+            let mut day = String::new();
             for (i, message) in page.messages.iter().enumerate() {
-                if let Some(note) = self.note_rows(page, Some(i), w) {
+                let note = self.note_rows(page, Some(i), w);
+                if note.as_ref().is_some_and(Vec::is_empty) {
+                    continue;
+                }
+                if let Some(first) = notices::new_day(&mut day, message) {
+                    rows.extend(first.into_iter().map(unowned));
+                    before = None;
+                }
+                if let Some(note) = note {
                     rows.extend(note.into_iter().map(unowned));
+                    before = None;
                     continue;
                 }
                 let mut own = Vec::new();
-                let time = stellarr_client::chat_ops::agenda::clock::stamp(&message.created_at);
-                own.push((
-                    format!("{}  ·  {}", message.author.display_name, time),
-                    LILAC,
-                    Some(message.author.id.as_str()),
-                ));
+                if before.is_some_and(|b| notices::same_block(b, message)) {
+                    // It goes on under the same name: no head, and no room
+                    // after the message before it.
+                    rows.pop();
+                } else {
+                    own.push((
+                        message.author.display_name.clone(),
+                        LILAC,
+                        Some(message.author.id.as_str()),
+                    ));
+                }
+                before = Some(message);
                 let body = if message.encrypted.is_some() && !message.decrypted {
                     sealed_words()
                 } else {
@@ -2005,9 +2023,9 @@ impl ChatScene {
         let clip = Rect::new(x, room::TOP, w, visible as u32);
         s.with_clip(clip, |s| {
             if p.conversation.is_some() {
-                let lines = p.lines(w);
+                let lines = p.owned_lines(w);
                 let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
-                for (i, (text, color, user)) in lines.iter().enumerate() {
+                for (i, (text, color, user, owner)) in lines.iter().enumerate() {
                     let y = top + i as i32 * 22;
                     if *color == notices::NOTE {
                         self.draw_note(s, text, x, w, y);
@@ -2024,12 +2042,12 @@ impl ChatScene {
                         continue;
                     }
                     if y + 38 > room::TOP && y < bottom - 22 {
-                        if let Some(user) = user {
-                            view::avatar(self, s, x, y + 2, 36, user, None)
+                        if user.is_some() {
+                            self.draw_block_head(s, x, y, end, *owner);
+                            continue;
                         }
-                        let size = if user.is_some() { 13 } else { 15 };
-                        let line = y + centred_in(size, 2200, 22);
-                        label(s, x + 48, line, end, text, size, *color)
+let line = y + centred_in(15, 2200, 22);
+                        label(s, x + 48, line, end, text, 15, *color)
                     }
                 }
                 if lines.is_empty() {
