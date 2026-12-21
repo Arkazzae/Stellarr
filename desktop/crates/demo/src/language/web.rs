@@ -154,6 +154,8 @@ macro_rules! web {
     ("activities.youHost") => { tr!("Prowadzisz.", "You host.", "Sie leiten die Aktivität.") };
     ("api.tooLarge") => { tr!("Załącznik przekracza dozwolony rozmiar.", "The attachment is too large.", "Der Anhang ist zu groß.") };
     ("api.unsupportedMedia") => { tr!("Tego formatu nie można wysłać. Wybierz obsługiwany obraz, plik audio lub wideo.", "This format cannot be sent. Choose a supported image, audio or video file.", "Dieses Format kann nicht versendet werden. Wählen Sie eine unterstützte Bild-, Audio- oder Videodatei.") };
+    ("app.accessRevoked") => { tr!("Brak dostępu do serwera", "You no longer have access to this server", "Sie haben keinen Zugriff mehr auf diesen Server") };
+    ("app.loadFailed") => { tr!("Nie udało się wczytać serwera", "The server could not be loaded", "Der Server konnte nicht geladen werden") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.formatUnsupported") => { tr!("Aplikacja nie obsługuje formatu tego wideo. Pobierz plik, aby obejrzeć je w innym programie.", "The app does not support this video's format. Download the file to watch it in another player.", "Die App unterstützt das Format dieses Videos nicht. Laden Sie die Datei herunter, um es in einem anderen Programm anzusehen.") };
     ("attachment.gifUnavailable") => { tr!("GIF nie jest dostępny w podglądzie.", "GIF is not available in the preview.", "GIF ist in der Vorschau nicht verfügbar.") };

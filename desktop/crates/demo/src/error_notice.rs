@@ -1,0 +1,226 @@
+//! The web's ErrorNotice (components/primitives/ErrorNotice.tsx, the
+//! `.error-notice` of styles/components/status.css): what failed and what
+//! can be done about it, in a card beside the thing that failed. It stays
+//! until its cause goes; there is no timer on it.
+use super::*;
+use crate::appearance::Tones;
+use stellarr_client::chat_ops::appearance::color::mixed;
+use stellarr_ui::{
+    icons,
+    motion::{FAST, STANDARD, Timing},
+    text::{Face, centred, centred_in},
+};
+
+const TITLE: Face = Face::new(13, 600);
+const WORDS: Face = Face::new(13, 400);
+const ACTION: Face = Face::new(12, 550);
+/// The border and the padding within it.
+const PAD: i32 = 13;
+const GAP: i32 = 12;
+const GLYPH: i32 = 32;
+const TALL: i32 = 32;
+
+/// What the card says. The first action is the one to take.
+pub(crate) struct ErrorNotice<'a> {
+    pub title: &'a str,
+    pub message: &'a str,
+    pub icon: &'static str,
+    pub actions: &'a [&'a str],
+}
+
+/// The card laid out at a width, at the origin it was given.
+pub(crate) struct Laid {
+    pub card: Rect,
+    pub actions: Vec<Rect>,
+    glyph: Rect,
+    copy: Rect,
+    title: Vec<String>,
+    words: Vec<String>,
+}
+
+/// The pointer and the keyboard on an action, by its place.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Hands {
+    pub hover: Option<usize>,
+    pub press: Option<usize>,
+    pub focus: Option<usize>,
+}
+
+/// Where the `n`th line of a paragraph starts, `line` hundredths of a pixel
+/// each.
+fn line_top(n: usize, line: i32) -> i32 {
+    (n as i32 * line + 50) / 100
+}
+
+impl ErrorNotice<'_> {
+    /// `narrow` is a window of 620 px or less, where the actions go under
+    /// the words.
+    pub fn laid(&self, x: i32, y: i32, w: u32, narrow: bool) -> Laid {
+        let inner = w as i32 - 2 * PAD;
+        let widths: Vec<i32> = self
+            .actions
+            .iter()
+            .map(|label| ACTION.width(label) as i32 + 22)
+            .collect();
+        let row: i32 = widths.iter().sum::<i32>() + 6 * (widths.len() as i32 - 1).max(0);
+        let beside = !narrow && row > 0;
+        let room = inner - GLYPH - GAP - if beside { row + GAP } else { 0 };
+        let room = room.max(1) as u32;
+        let lines = |face: Face, text: &str| {
+            face.wrap(text, room)
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        };
+        let (title, words) = (lines(TITLE, self.title), lines(WORDS, self.message));
+        let copy = line_top(title.len(), 1820) + 2 + line_top(words.len(), 1950);
+        let first = copy.max(GLYPH);
+        let left = x + PAD + GLYPH + GAP;
+        let mut actions = Vec::new();
+        let end = x + w as i32 - PAD;
+        let (mut at, mut top) = if beside {
+            (end - row, y + PAD + (first - TALL) / 2)
+        } else {
+            (left, y + PAD + first + GAP)
+        };
+        for w in widths {
+            if !beside && at > left && at + w > end {
+                (at, top) = (left, top + TALL + 6);
+            }
+            let w = w.min(end - left);
+            actions.push(Rect::new(at, top, w as u32, TALL as u32));
+            at += w + 6;
+        }
+        let bottom = match actions.last() {
+            Some(last) if !beside => last.y + TALL,
+            _ => y + PAD + first,
+        };
+        Laid {
+            card: Rect::new(x, y, w, (bottom + PAD - y) as u32),
+            actions,
+            glyph: Rect::new(
+                x + PAD,
+                y + PAD + (first - GLYPH) / 2,
+                GLYPH as u32,
+                GLYPH as u32,
+            ),
+            copy: Rect::new(left, y + PAD + (first - copy) / 2, room, copy as u32),
+            title,
+            words,
+        }
+    }
+
+    pub fn paint(&self, s: &mut Surface, laid: &Laid, tones: &Tones, hands: Hands) {
+        // `--danger-line` and `--neutral-edge`.
+        let danger = tones.presence_dnd;
+        let deep = tones.surface_active;
+        let deep = mixed(
+            u32::from_be_bytes([0, deep.r, deep.g, deep.b]),
+            55,
+            0x000000,
+        );
+        let [_, r, g, b] = deep.to_be_bytes();
+        let edge = rgb(r, g, b);
+        s.rounded(laid.card, 10, tones.danger_soft);
+        s.border(laid.card, 10, 1, danger);
+        s.rounded(laid.glyph, 6, PANEL);
+        icons::draw(s, self.icon, laid.glyph.x + 7, laid.glyph.y + 7, 19, RED);
+        let Rect { x, y, .. } = laid.copy;
+        for (n, line) in laid.title.iter().enumerate() {
+            let y = y + line_top(n, 1820) + centred_in(13, 1820, 18);
+            TITLE.draw(s, x, y, line, RED);
+        }
+        let y = y + line_top(laid.title.len(), 1820) + 2;
+        for (n, line) in laid.words.iter().enumerate() {
+            let y = y + line_top(n, 1950) + centred_in(13, 1950, 20);
+            WORDS.draw(s, x, y, line, INK);
+        }
+        let press = Timing::new(100, STANDARD);
+        for (n, (label, &r)) in self.actions.iter().zip(&laid.actions).enumerate() {
+            let hot = hands.hover == Some(n);
+            let down = hot && hands.press == Some(n);
+            let face = if hot && !down { OVER } else { PANEL };
+            let line = match (hot, n) {
+                (true, _) => tones.line_strong,
+                (_, 0) => danger,
+                _ => LINE,
+            };
+            let ink = if hot || n == 0 { INK } else { BODY };
+            let face = s.ease("error notice face", n, face, FAST);
+            let line = s.ease("error notice line", n, line, FAST);
+            let ink = s.ease("error notice ink", n, ink, FAST);
+            let sunk = s.ease("error notice press", n, if down { 2. } else { 0. }, press);
+            let b = Rect {
+                y: r.y + sunk.round() as i32,
+                ..r
+            };
+            s.rounded(Rect { y: r.y + 2, ..r }, 6, edge);
+            s.rounded(b, 6, face);
+            s.border(b, 6, 1, line);
+            let tw = ACTION.width(label) as i32;
+            s.with_clip(b, |s| {
+                let x = b.x + ((b.width as i32 - tw) / 2).max(11);
+                ACTION.draw(s, x, b.y + centred(12, b.height), label, ink);
+            });
+            if hands.focus == Some(n) {
+                let ring = Rect::new(b.x - 4, b.y - 4, b.width + 8, b.height + 8);
+                s.border(ring, 10, 2, tones.accent_quiet);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_action_stands_beside_the_words_until_the_window_is_narrow() {
+        let notice = ErrorNotice {
+            title: web!("app.loadFailed"),
+            message: web!("session.network"),
+            icon: "wifi",
+            actions: &[web!("common.tryAgain")],
+        };
+        let wide = notice.laid(100, 200, 420, false);
+        let act = wide.actions[0];
+        assert_eq!(act.x + act.width as i32, 100 + 420 - PAD);
+        assert!(act.x >= wide.copy.x + wide.copy.width as i32 + GAP);
+        // Centred on the words, which are the taller.
+        let middle = wide.card.y + wide.card.height as i32 / 2;
+        assert!((act.y + TALL / 2 - middle).abs() <= 1);
+
+        let narrow = notice.laid(100, 200, 420, true);
+        let act = narrow.actions[0];
+        assert_eq!(act.x, narrow.copy.x);
+        assert_eq!(act.y, narrow.copy.y + narrow.copy.height as i32 + GAP);
+        assert_eq!(
+            narrow.card.y + narrow.card.height as i32,
+            act.y + TALL + PAD
+        );
+        // Room taken from no action is given to the words.
+        assert!(narrow.words.len() < wide.words.len());
+    }
+
+    #[test]
+    fn it_fits_the_smallest_window_in_every_language() {
+        for locale in language::Locale::ALL {
+            language::sign_in(locale);
+            let notice = ErrorNotice {
+                title: web!("app.accessRevoked"),
+                message: web!("session.malformed"),
+                icon: "wifi",
+                actions: &[web!("common.logout"), web!("common.tryAgain")],
+            };
+            let laid = notice.laid(24, 24, 320 - 48, true);
+            let end = 24 + (320 - 48) - PAD;
+            for r in &laid.actions {
+                assert!(r.x + r.width as i32 <= end, "{locale:?}");
+            }
+            let widest = (laid.title.iter().map(|l| TITLE.width(l)))
+                .chain(laid.words.iter().map(|l| WORDS.width(l)))
+                .max();
+            assert!(widest <= Some(laid.copy.width), "{locale:?}");
+        }
+        language::sign_in(language::Locale::Pl);
+    }
+}
