@@ -1,6 +1,7 @@
 //! The frame path's own cost, without a browser: the helper's copy into a
 //! shared slot and the app's copy out of it, per frame. A measurement: run
-//! it with optimisation, as `desktop/docs/engine.md` shows.
+//! it with optimisation, from `desktop/`:
+//! `cargo test --release --locked -p stellarr-engine --test measure -- --ignored --nocapture`.
 
 use std::time::{Duration, Instant};
 use stellarr_engine::frames::{Frames, Publisher};
