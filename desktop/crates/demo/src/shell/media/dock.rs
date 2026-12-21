@@ -29,6 +29,8 @@ pub(crate) enum Call {
     Footer,
     /// An open panel's background, which takes the click so nothing under it does.
     Pop,
+    /// One of the problem notice's buttons.
+    Fix(super::problem::Fix),
 }
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
@@ -70,6 +72,7 @@ impl Call {
             Call::More(id) => super::menus::action_label(id),
             Call::Footer => web!("voiceBar.moreSoundSettings"),
             Call::Pop => "",
+            Call::Fix(f) => v.problem.as_ref().map_or("", |p| f.label(p, false)),
         }
     }
 }
@@ -123,15 +126,28 @@ impl ChatScene {
     pub(super) fn in_call(&self) -> Option<&Controller> {
         self.voice.as_ref().filter(|v| v.current.is_some())
     }
-    /// The dock's height at a window width, while the rail is on screen.
+    /// The dock's height at a window width, while the rail is on screen:
+    /// a waiting problem's notice, then the call.
     pub(crate) fn dock_height_at(&self, w: u32) -> u32 {
-        if self.in_call().is_none() || (w < 768 && !self.shell.drawer) {
+        if w < 768 && !self.shell.drawer {
             0
+        } else if self.in_call().is_none() {
+            self.problem_height()
         } else if self.shell.coarse {
-            DOCK_COARSE
+            DOCK_COARSE + self.problem_height()
         } else {
-            DOCK
+            DOCK + self.problem_height()
         }
+    }
+    /// The problem notice in the dock, laid out at its top in the rail's width.
+    pub(super) fn dock_problem(&self, y: i32) -> Option<super::problem::Notice> {
+        let v = self.voice.as_ref()?;
+        let p = v.problem.as_ref()?;
+        let r = self.geometry.rail;
+        (r.width > 40).then(|| self.problem_layout(v, p, r.x + 8, y + 8, r.width - 16))
+    }
+    fn problem_height(&self) -> u32 {
+        self.dock_problem(0).map_or(0, |n| n.card.height + 8)
     }
     pub(crate) fn dock_height(&self) -> u32 {
         self.dock_height_at(self.geometry.w)
@@ -167,10 +183,13 @@ impl ChatScene {
         let Some(v) = self.in_call() else {
             return (list, pills);
         };
-        let d = self.dock_rect();
+        let mut d = self.dock_rect();
         if d.height == 0 {
             return (list, pills);
         }
+        let notice = self.problem_height();
+        d.y += notice as i32;
+        d.height = d.height.saturating_sub(notice);
         let coarse = self.shell.coarse;
         let side: i32 = if coarse { 44 } else { 32 };
         let (x, end) = (d.x + 12, d.x + d.width as i32 - 12);
@@ -217,6 +236,16 @@ impl ChatScene {
         (list, pills)
     }
     pub(crate) fn dock_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        let d = self.dock_rect();
+        if d.height > 0
+            && let Some(n) = self.dock_problem(d.y)
+        {
+            list.extend(
+                n.buttons
+                    .iter()
+                    .map(|(f, r, _)| (Control::Call(Call::Fix(*f)), *r)),
+            );
+        }
         list.extend(
             self.dock_layout()
                 .0
@@ -258,6 +287,9 @@ impl ChatScene {
     }
     /// Pressing a control of the dock, the strip or the bar.
     pub(crate) fn call_action(&mut self, c: Call) {
+        if let Call::Fix(fix) = c {
+            return self.problem_action(fix);
+        }
         if !matches!(c, Call::Pick(_) | Call::Pop) {
             let open = self.shell.pop.menu.take();
             match c {
@@ -276,7 +308,7 @@ impl ChatScene {
                 v.choose(index, value);
                 v.save_choices()
             }
-            Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop => {}
+            Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop | Call::Fix(_) => {}
             Call::Hang => self.leave_voice(),
             Call::Status => {
                 if !self.shell.media_open {
@@ -451,12 +483,17 @@ impl ChatScene {
         }
     }
     pub(crate) fn paint_dock(&self, s: &mut Surface) {
-        let Some(v) = self.in_call() else { return };
         let d = self.dock_rect();
         if d.height == 0 {
             return;
         }
         s.fill(Rect::new(d.x, d.y, d.width, 1), LINE);
+        if let Some(n) = self.dock_problem(d.y)
+            && let Some(p) = self.voice.as_ref().and_then(|v| v.problem.as_ref())
+        {
+            self.paint_problem(s, p, &n);
+        }
+        let Some(v) = self.in_call() else { return };
         let (list, pills) = self.dock_layout();
         for pill in pills {
             s.rounded(pill, 12, FIELD);
@@ -546,7 +583,7 @@ impl ChatScene {
 pub(super) mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture};
-    fn call(w: u32, h: u32) -> ChatScene {
+    pub(crate) fn call(w: u32, h: u32) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
         scene.voice = Some(fixture());
         scene.activate(Voice(0));
@@ -675,6 +712,29 @@ pub(super) mod tests {
         assert!(!scene.call_tick(63_000));
         assert_eq!(scene.call_frame(), None);
         assert_eq!(clock(scene.shell.clock.seconds), "00:00");
+    }
+    #[test]
+    fn voice_problem_waits_in_the_dock_with_its_way_back() {
+        use super::super::problem::Fix;
+        let lost = "Połączenie głosowe zostało zakończone.";
+        let mut scene = call(1280, 800);
+        scene.voice_update(Update::Failed(1, lost));
+        assert!(scene.in_call().is_none() && scene.dock_height() > 0);
+        assert!(scene.live.as_ref().is_none_or(|l| l.notice.is_empty()));
+        press(&mut scene, Call::Fix(Fix::Reconnect));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.current.is_some() && v.problem.is_none());
+        assert_eq!(scene.dock_height(), DOCK);
+        // Put away, the notice gives its room back to the rail.
+        scene.voice_update(Update::Failed(3, lost));
+        let rail = scene.geometry.rail.height;
+        press(&mut scene, Call::Fix(Fix::Close));
+        assert_eq!(scene.dock_height(), 0);
+        assert!(scene.geometry.rail.height > rail);
+        // Without the rail on screen the toast still says it.
+        let mut scene = call(680, 800);
+        scene.voice_update(Update::Failed(1, lost));
+        assert_eq!(scene.dock_height(), 0);
     }
     #[test]
     fn voice_status_words_follow_connection_quality_and_sharing() {

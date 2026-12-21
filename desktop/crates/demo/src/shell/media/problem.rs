@@ -1,0 +1,361 @@
+//! What went wrong with the call and the way out of it, as the web's
+//! `VoiceProblemNotice` on its `ErrorNotice`: a danger-tinted card with the
+//! cause's glyph, a title, the sentence and its actions, the first one
+//! primary. The dock and the call view place it in a width they choose.
+use super::*;
+use stellarr_client::voice::{
+    Controller,
+    problem::{Kind, Problem},
+};
+use stellarr_ui::icons::draw as icon;
+
+const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 36);
+const DANGER_LINE: Color = rgb(196, 64, 76);
+const EDGE: Color = rgb(18, 18, 21);
+
+/// A way out of a problem: one of the notice's buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fix {
+    /// Starts the camera or share that failed again.
+    Retry,
+    /// Joins the room a broken microphone ended.
+    Rejoin,
+    /// Joins the room a lost link ended.
+    Reconnect,
+    Settings,
+    /// Puts the call's diagnostics on the clipboard for whoever runs the server.
+    Copy,
+    /// Puts the notice away. The web's notice lives in the room and goes
+    /// with it; here it waits in the dock, so it can be put away.
+    Close,
+}
+
+/// The notice laid out in a width: its card, the copy's lines and the buttons.
+pub(crate) struct Notice {
+    pub card: Rect,
+    glyph: Rect,
+    title: Vec<String>,
+    lines: Vec<String>,
+    copy: (i32, i32),
+    pub buttons: Vec<(Fix, Rect, &'static str)>,
+}
+
+/// The actions for a problem, in the web's order.
+pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
+    let mut list = match p.kind {
+        Kind::Camera if v.camera() => vec![Fix::Settings],
+        Kind::Screen if v.sharing() => vec![Fix::Settings],
+        Kind::Camera | Kind::Screen => vec![Fix::Retry, Fix::Settings],
+        Kind::Mic if p.seat.is_some() => vec![Fix::Rejoin, Fix::Settings],
+        Kind::Mic => vec![Fix::Settings],
+        Kind::Signaling | Kind::Transport if p.seat.is_some() => vec![Fix::Reconnect, Fix::Copy],
+        Kind::Signaling | Kind::Transport => vec![Fix::Copy],
+        Kind::Replaced | Kind::Kicked | Kind::Revoked | Kind::Encryption => vec![],
+    };
+    list.push(Fix::Close);
+    list
+}
+
+pub(crate) fn title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Mic => web!("voiceError.titleMic"),
+        Kind::Signaling => web!("voiceError.titleSignaling"),
+        Kind::Transport => web!("voiceError.titleTransport"),
+        Kind::Replaced => web!("voiceError.titleSessionReplaced"),
+        Kind::Kicked => web!("voiceError.titleChannelKicked"),
+        Kind::Revoked => web!("voiceError.titleChannelAccessRevoked"),
+        Kind::Camera => web!("voiceError.titleCamera"),
+        Kind::Screen => web!("voiceError.titleScreenShare"),
+        Kind::Encryption => web!("voiceError.titleEncryption"),
+    }
+}
+
+/// The sentence: the worker's own when it names the cause, else the kind's.
+pub(crate) fn message(p: &Problem) -> &'static str {
+    if p.specific() {
+        return language::worker_message(p.message);
+    }
+    match p.kind {
+        Kind::Mic => web!("voiceError.micUnavailable"),
+        Kind::Transport => web!("voiceError.transport"),
+        Kind::Replaced => web!("voiceError.sessionReplaced"),
+        Kind::Kicked => web!("voiceError.channelKicked"),
+        Kind::Revoked => web!("voiceError.channelAccessRevoked"),
+        Kind::Camera => web!("voiceError.camera"),
+        Kind::Screen => web!("voiceError.screenShare"),
+        Kind::Encryption => web!("voiceError.encryption"),
+        Kind::Signaling => web!("voiceError.signaling"),
+    }
+}
+
+fn glyph(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Camera => "camera",
+        Kind::Mic => "micSlash",
+        Kind::Screen => "screencast",
+        Kind::Replaced => "phoneX",
+        _ => "wifi",
+    }
+}
+
+/// The diagnostics the web copies for the host, from what this side knows.
+pub(crate) fn diagnostics(v: &Controller, p: &Problem) -> String {
+    let kind = match p.kind {
+        Kind::Mic => "mic-unavailable",
+        Kind::Signaling => "signaling",
+        Kind::Transport => "transport",
+        Kind::Replaced => "session-replaced",
+        Kind::Kicked => "channel-kicked",
+        Kind::Revoked => "channel-access-revoked",
+        Kind::Camera => "camera",
+        Kind::Screen => "screen-share",
+        Kind::Encryption => "encryption",
+    };
+    let connection = if v.connected {
+        "connected"
+    } else if v.current.is_some() {
+        "connecting"
+    } else {
+        "failed"
+    };
+    let (rtt, loss) = v
+        .link_reading()
+        .map_or(("null".into(), "null".into()), |(r, l)| {
+            (format!("{}", r.round()), format!("{l:.3}"))
+        });
+    let quoted = |text: &str| format!("{text:?}");
+    format!(
+        "{{\n  \"app\": \"Stellarr Desktop\",\n  \"platform\": {},\n  \"problem\": \"{kind}\",\n  \"message\": {},\n  \"connection\": \"{connection}\",\n  \"rttMs\": {rtt},\n  \"lossFraction\": {loss}\n}}",
+        quoted(std::env::consts::OS),
+        quoted(p.message),
+    )
+}
+
+impl Fix {
+    pub(crate) fn label(self, p: &Problem, copied: bool) -> &'static str {
+        match self {
+            Fix::Retry => web!("room.retry"),
+            Fix::Rejoin => web!("room.joinAgain"),
+            Fix::Reconnect => web!("room.reconnect"),
+            Fix::Settings => match p.kind {
+                Kind::Camera => web!("room.cameraSettings"),
+                Kind::Screen => web!("room.qualitySettings"),
+                _ => web!("room.micSettings"),
+            },
+            Fix::Copy if copied => web!("voiceError.diagnosticsCopied"),
+            Fix::Copy => web!("voiceError.copyDiagnostics"),
+            Fix::Close => web!("common.close"),
+        }
+    }
+}
+
+impl ChatScene {
+    /// The notice for `p` at `x, y` in `w`: 12 px padding, a 32 px glyph
+    /// centred on the copy, then the buttons beside the copy or, when that
+    /// would leave it under 180 px, below it from the copy's edge, wrapping
+    /// as the web's narrow rule does.
+    pub(crate) fn problem_layout(
+        &self,
+        v: &Controller,
+        p: &Problem,
+        x: i32,
+        y: i32,
+        w: u32,
+    ) -> Notice {
+        let pad = 12;
+        let tall: i32 = if self.shell.coarse { 44 } else { 32 };
+        let copied = self.shell.pop.copied;
+        let actions: Vec<(Fix, &'static str, i32)> = fixes(v, p)
+            .into_iter()
+            .filter(|f| *f != Fix::Close)
+            .map(|f| {
+                let text = f.label(p, copied);
+                (f, text, width(text, 12) as i32 + 20)
+            })
+            .collect();
+        let close = 24;
+        let left = x + pad + 32 + 12;
+        let end = x + w as i32 - pad - close - 6;
+        let beside: i32 = actions.iter().map(|a| a.2 + 6).sum();
+        let side = !actions.is_empty() && end - left - beside >= 180;
+        let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
+        let lines_of = |text: &str| wrap(text, 13, span).map(str::to_owned).collect::<Vec<_>>();
+        let (title, lines) = (lines_of(title(p.kind)), lines_of(message(p)));
+        let text_h = title.len() as i32 * 18 + 2 + lines.len() as i32 * 20;
+        let row = text_h.max(32).max(if side { tall } else { 0 });
+        let mut buttons = vec![];
+        if side {
+            let mut at = end;
+            for (f, text, bw) in actions.iter().rev() {
+                at -= bw;
+                let b = Rect::new(at, y + pad + (row - tall) / 2, *bw as u32, tall as u32);
+                buttons.insert(0, (*f, b, *text));
+                at -= 6;
+            }
+        } else {
+            let row_end = x + w as i32 - pad;
+            let (mut at, mut top) = (left, y + pad + row + 12);
+            for (f, text, bw) in actions {
+                let bw = bw.min(row_end - left);
+                if at > left && at + bw > row_end {
+                    at = left;
+                    top += tall + 6;
+                }
+                buttons.push((f, Rect::new(at, top, bw as u32, tall as u32), text));
+                at += bw + 6;
+            }
+        }
+        let bottom = buttons.last().map_or(y + pad + row, |(_, b, _)| {
+            (b.y + b.height as i32).max(y + pad + row)
+        });
+        buttons.push((
+            Fix::Close,
+            Rect::new(
+                x + w as i32 - pad - close + 4,
+                y + 8,
+                close as u32,
+                close as u32,
+            ),
+            Fix::Close.label(p, copied),
+        ));
+        Notice {
+            card: Rect::new(x, y, w, (bottom + pad - y) as u32),
+            glyph: Rect::new(x + pad, y + pad + (row - 32) / 2, 32, 32),
+            title,
+            lines,
+            copy: (left, y + pad + (row - text_h) / 2),
+            buttons,
+        }
+    }
+    pub(crate) fn paint_problem(&self, s: &mut Surface, p: &Problem, n: &Notice) {
+        s.rounded(n.card, 10, DANGER_SOFT);
+        s.border(n.card, 10, 1, DANGER_LINE);
+        s.rounded(n.glyph, 8, OVER);
+        icon(s, glyph(p.kind), n.glyph.x + 7, n.glyph.y + 7, 18, RED);
+        let (x, mut y) = n.copy;
+        let end = n.card.x + n.card.width as i32 - 12;
+        for line in &n.title {
+            label(s, x, y, end, line, 13, RED);
+            y += 18;
+        }
+        y += 2;
+        for line in &n.lines {
+            label(s, x, y + 1, end, line, 13, INK);
+            y += 20;
+        }
+        for (i, (f, b, text)) in n.buttons.iter().enumerate() {
+            let control = Some(Control::Call(Call::Fix(*f)));
+            let hot = self.focus.hovered == control;
+            if *f == Fix::Close {
+                if hot {
+                    s.rounded(*b, 6, OVER);
+                }
+                icon(s, "x", b.x + 5, b.y + 5, 14, if hot { INK } else { DIM });
+            } else {
+                s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 6, EDGE);
+                s.rounded(*b, 6, if hot { ROOM } else { OVER });
+                s.border(*b, 6, 1, if i == 0 { DANGER_LINE } else { LINE });
+                let tw = width(text, 12) as i32;
+                let text = super::dock::ellipsize(text, 12, b.width.saturating_sub(20));
+                label(
+                    s,
+                    b.x + ((b.width as i32 - tw) / 2).max(10),
+                    b.y + (b.height as i32 - 16) / 2,
+                    b.x + b.width as i32 - 8,
+                    &text,
+                    12,
+                    if i == 0 || hot { INK } else { BODY },
+                );
+            }
+            if self.focus.focused == control {
+                s.border(*b, 6, 1, LILAC);
+            }
+        }
+    }
+    /// Pressing one of the notice's buttons.
+    pub(crate) fn problem_action(&mut self, fix: Fix) {
+        let Some(v) = self.voice.as_mut() else { return };
+        let Some(p) = v.problem.clone() else { return };
+        self.shell.pop.copied &= fix == Fix::Copy;
+        match fix {
+            Fix::Close => v.problem = None,
+            Fix::Rejoin | Fix::Reconnect => v.rejoin(),
+            Fix::Retry => self.call_action(if p.kind == Kind::Camera {
+                Call::Camera
+            } else {
+                Call::Screen
+            }),
+            Fix::Settings => self.more_settings(if p.kind == Kind::Mic { 0 } else { 2 }),
+            Fix::Copy => {
+                self.action = Some(Action::Copy(diagnostics(v, &p)));
+                self.shell.pop.copied = true;
+            }
+        }
+        // The dock grows and shrinks with the notice and its words.
+        self.relayout();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::dock::tests::call;
+    use super::*;
+    use stellarr_client::voice::Update;
+
+    #[test]
+    fn voice_problem_offers_the_web_actions_for_each_kind() {
+        let mut scene = call(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.update(Update::Failed(1, "Połączenie głosowe zostało zakończone."));
+        let v = scene.voice.as_ref().unwrap();
+        let p = v.problem.clone().unwrap();
+        assert_eq!(p.kind, Kind::Transport);
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert_eq!(message(&p), web!("voiceError.transport"));
+        let kicked = Problem {
+            kind: Kind::Kicked,
+            ..p.clone()
+        };
+        assert_eq!(fixes(v, &kicked), [Fix::Close]);
+        let camera = Problem {
+            kind: Kind::Camera,
+            seat: None,
+            ..p.clone()
+        };
+        assert_eq!(fixes(v, &camera), [Fix::Retry, Fix::Settings, Fix::Close]);
+        let report = diagnostics(v, &p);
+        assert!(report.contains("\"problem\": \"transport\"") && report.contains("failed"));
+    }
+
+    #[test]
+    fn voice_problem_keeps_its_copy_and_buttons_inside_the_card() {
+        let mut scene = call(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.update(Update::Failed(
+            1,
+            "Nie udało się połączyć z kanałem głosowym.",
+        ));
+        let v = scene.voice.as_ref().unwrap();
+        let p = v.problem.clone().unwrap();
+        for w in [216, 320, 760] {
+            let n = scene.problem_layout(v, &p, 10, 20, w);
+            let inside = |b: Rect| {
+                b.x >= n.card.x
+                    && b.y >= n.card.y
+                    && b.x + b.width as i32 <= n.card.x + n.card.width as i32
+                    && b.y + b.height as i32 <= n.card.y + n.card.height as i32
+            };
+            assert!(n.buttons.iter().all(|(_, b, _)| inside(*b)), "{w}");
+            assert_eq!(n.buttons.len(), 3);
+            // Wide, the actions sit beside the copy; narrow, under it.
+            let reconnect = n.buttons[0].1;
+            assert_eq!(reconnect.y < n.copy.1 + 18, w == 760, "{w}");
+        }
+        // Copying diagnostics says so on its own button.
+        scene.problem_action(Fix::Copy);
+        assert!(matches!(scene.take_action(), Some(Action::Copy(_))));
+        assert!(scene.shell.pop.copied);
+        scene.problem_action(Fix::Close);
+        assert!(scene.voice.as_ref().unwrap().problem.is_none());
+    }
+}

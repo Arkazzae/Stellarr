@@ -501,6 +501,10 @@ impl Controller {
         }
         self.fx.push_back((self.fx_seq, fx));
     }
+    /// The smoothed round trip in milliseconds and loss fraction, if measured.
+    pub fn link_reading(&self) -> Option<(f32, f32)> {
+        self.link
+    }
     /// Classified like the web client's link quality, from readings every two seconds.
     pub fn link_quality(&self) -> Quality {
         match self.link {

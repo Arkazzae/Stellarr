@@ -20,11 +20,14 @@ pub(crate) struct Pop {
     scroll: u32,
     /// The soundboard hangs over the dock rather than filling the window.
     pub(crate) board: bool,
+    /// The problem notice's diagnostics went to the clipboard.
+    pub(crate) copied: bool,
 }
 impl Pop {
     pub(crate) fn open(&mut self, menu: Menu) {
         *self = Self {
             menu: Some(menu),
+            copied: self.copied,
             ..Self::default()
         }
     }
@@ -435,7 +438,7 @@ impl ChatScene {
     }
     /// The full voice settings on a tab. They wait while video runs, so the
     /// call's device list opens then, or its own pages during a share.
-    fn more_settings(&mut self, tab: u8) {
+    pub(super) fn more_settings(&mut self, tab: u8) {
         if let Some(sharing) = self
             .in_call()
             .filter(|v| v.source().is_some())

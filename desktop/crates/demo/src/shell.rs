@@ -1245,7 +1245,10 @@ impl ChatScene {
                 self.shell.media_focus = None;
                 self.voice_press = None;
             }
-            if let Some(msg) = error {
+            // The dock tells why the call stopped; a toast only where it is hidden.
+            if let Some(msg) = error
+                && self.dock_height() == 0
+            {
                 self.notice(language::worker_message(msg));
             }
             self.camera_after_join();
@@ -1461,4 +1464,4 @@ impl ChatScene {
     }
 }
 mod media;
-pub(crate) use media::Call;
+pub(crate) use media::{Call, ellipsize};
