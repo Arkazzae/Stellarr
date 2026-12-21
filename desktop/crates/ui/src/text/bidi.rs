@@ -507,6 +507,46 @@ mod tests {
         starts
     }
 
+    /// Text that repeats itself starts many lines alike, so most answers
+    /// come from lines measured elsewhere: each must still be the one a
+    /// fresh measure gives, after edits too.
+    #[test]
+    fn answers_borrowed_from_alike_lines_hold() {
+        let sentence = "مرحباً بكم في النادي، كيف حالكم اليوم؟ שלום לכולם, מה שלומכם היום? 19:30 ";
+        let text = sentence.repeat(6 * 1024 / sentence.len());
+        let middle = text.floor_char_boundary(text.len() / 2);
+        let edits = [
+            text.clone(),
+            format!("{text}ש"),
+            format!("{}ש{}", &text[..middle], &text[middle..]),
+            format!("{} 12345 {}", &text[..middle], &text[middle..]),
+            text.replacen("שלום", "שלוםשלוםשלום", 3),
+            format!("ש{text}"),
+            text[..text.floor_char_boundary(text.len() - 40)].to_string(),
+        ];
+        for width in [120, 380, 700] {
+            forget_fits();
+            fallback::clear_cache();
+            let warm: Vec<_> = edits
+                .iter()
+                .map(|t| {
+                    let chat = wrap(t, 15, width).map(str::len).collect::<Vec<_>>();
+                    (composer_starts(t, width), chat)
+                })
+                .collect();
+            for (i, t) in edits.iter().enumerate() {
+                forget_fits();
+                fallback::clear_cache();
+                let chat = wrap(t, 15, width).map(str::len).collect::<Vec<_>>();
+                assert_eq!(
+                    (composer_starts(t, width), chat),
+                    warm[i],
+                    "text {i} at {width}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn typing_shapes_no_line_before_the_change() {
         let text = prose(12 * 1024);
