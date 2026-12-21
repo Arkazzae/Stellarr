@@ -4,6 +4,7 @@ mod accessibility;
 mod fatal;
 mod gpu;
 mod input;
+mod instance;
 mod journal;
 mod notices;
 mod quads;
@@ -119,6 +120,8 @@ enum Wake {
     Accessibility(accesskit_winit::Event),
     /// The GPU device was lost; the next turn builds a new one.
     Gpu,
+    /// A second start handed over: the main window comes forward.
+    Raise,
 }
 
 /// Wakes the loop with [Wake::Gpu] from the thread a GPU callback runs on.
@@ -472,13 +475,20 @@ impl State {
         mode: Mode,
         wake: EventLoopProxy<crate::Wake>,
     ) -> Result<Self> {
+        let attributes = Window::default_attributes()
+            .with_active(mode == Mode::Interactive)
+            .with_inner_size(LogicalSize::new(1280, 800))
+            .with_min_inner_size(LogicalSize::new(320, 300));
+        // A second start finds the main window by its class.
+        #[cfg(windows)]
+        let attributes = winit::platform::windows::WindowAttributesExtWindows::with_class_name(
+            attributes,
+            instance::NAME,
+        );
         let main = Win::open(
             events,
             Role::Main,
-            Window::default_attributes()
-                .with_active(mode == Mode::Interactive)
-                .with_inner_size(LogicalSize::new(1280, 800))
-                .with_min_inner_size(LogicalSize::new(320, 300)),
+            attributes,
             "Stellarr".into(),
             wake.clone(),
             None,
@@ -1362,7 +1372,7 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, event: Wake) {
+    fn user_event(&mut self, events: &ActiveEventLoop, event: Wake) {
         let Some(s) = &mut self.state else { return };
         let now = s.start.elapsed().as_millis() as u64;
         match event {
@@ -1379,6 +1389,14 @@ impl ApplicationHandler<Wake> for App {
             Wake::Accessibility(e) => s.access_event(e, self.mode, now),
             // The next turn sees the loss and recovers.
             Wake::Gpu => {}
+            Wake::Raise => {
+                let window = &s.main.window;
+                window.set_minimized(false);
+                window.focus_window();
+                if wayland(events) {
+                    window.request_user_attention(Some(UserAttentionType::Informational));
+                }
+            }
         }
     }
 
@@ -1473,12 +1491,27 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(mode: Mode) -> Result<()> {
+    // One copy per person; tests and benchmarks run beside it.
+    let claim = match (mode == Mode::Interactive).then(instance::claim) {
+        Some(instance::Start::Second) => {
+            journal::write("Stellarr already runs; it was asked to come forward.");
+            return Ok(());
+        }
+        Some(instance::Start::First(claim)) => claim,
+        None => None,
+    };
     // Only an interactive session keeps encryption keys between sign-ins.
     if matches!(mode, Mode::Interactive) {
         stellarr_client::keep_on_device();
     }
     let events = EventLoop::<Wake>::with_user_event().build()?;
     events.set_control_flow(ControlFlow::Wait);
+    if let Some(claim) = claim {
+        let wake = events.create_proxy();
+        claim.serve(move || {
+            let _ = wake.send_event(Wake::Raise);
+        });
+    }
     let mut app = App {
         wake: events.create_proxy(),
         mode,
