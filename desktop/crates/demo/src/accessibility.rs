@@ -536,9 +536,13 @@ impl ChatScene {
             return self.accessible_activity(tree);
         }
         // In full screen the stage is drawn over everything but an incoming
-        // call, the call's activity on it included.
+        // call and your own activity's window.
         if self.stage_fullscreen() && self.banner().is_none() {
-            return self.accessible_call(tree, layer);
+            self.accessible_call(tree, layer);
+            if layer == ActivityLayer::Beside {
+                self.accessible_activity(tree);
+            }
+            return;
         }
         // A message's video over the whole window is all there is.
         if self.clip_viewer_open() && !self.gallery_open() {

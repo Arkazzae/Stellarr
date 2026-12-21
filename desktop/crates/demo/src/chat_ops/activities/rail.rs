@@ -3,8 +3,7 @@
 //! enlarged in the room or in the background. The whole row shows the
 //! window, or minimises it while it shows; the quiet cross beside it closes
 //! the activity. A call's activity has no row: the call's dock leads to it.
-//! The messages rail has the row too; an activity never shows over that
-//! side, so there it is in the background and the row leads back to it.
+//! The messages rail has the row too.
 use super::window::Target;
 use super::*;
 use crate::shell::{ellipsize, fade};
@@ -49,12 +48,8 @@ impl ChatScene {
         }
     }
     /// Where the activity is, in the web's words, and whether it shows in
-    /// its window. Below 768 px a window fills the room, as on the web. The
-    /// messages side covers it wherever it is.
+    /// its window. Below 768 px a window fills the room, as on the web.
     fn rail_activity_place(&self, s: &Session) -> (&'static str, bool) {
-        if self.social.open {
-            return (web!("activities.dock.background"), false);
-        }
         let mode = if s.mode == Mode::Full {
             s.before
         } else {
@@ -62,7 +57,9 @@ impl ChatScene {
         };
         match mode {
             Mode::Hidden => (web!("activities.dock.background"), false),
-            Mode::Window if self.geometry.w >= 768 => (web!("activities.dock.window"), true),
+            Mode::Window if self.geometry.w >= WINDOWS_FIT => {
+                (web!("activities.dock.window"), true)
+            }
             _ => (web!("activities.dock.enlarged"), false),
         }
     }
@@ -84,46 +81,22 @@ impl ChatScene {
     /// The row pressed: the window shows, or goes while it shows. Where the
     /// rail is a drawer the activity fills the room and the drawer gives
     /// way, as the web's `showActivityWindow` does. The keyboard stays on
-    /// the row. On the messages side the row leads back to the server side,
-    /// where the activity shows in its window or the room as it was, and
-    /// from the background as the row would show it there.
+    /// the row.
     pub(crate) fn rail_activity_press(&mut self) {
         let Some(s) = self.own_activity() else {
             return;
         };
-        if self.social.open {
-            let hidden = s.mode == Mode::Hidden;
-            // A draft in the open conversation keeps you there.
-            if !self.dm_activity_press() {
-                return;
-            }
-            self.shell.drawer = false;
-            if hidden {
-                self.session_fire(Target::Show, self.activity.clock);
-            }
-            if self.geometry.w >= 768 {
-                self.focus.focused = Some(Control::RailActivity);
-            }
-            return;
-        }
         let (_, windowed) = self.rail_activity_place(s);
-        let now = self.activity.clock;
-        self.session_fire(
-            if windowed {
-                Target::Minimize
-            } else {
-                Target::Show
-            },
-            now,
-        );
-        if !windowed {
-            self.shell.drawer = false;
-        }
+        self.session_fire(if windowed {
+            Target::Minimize
+        } else {
+            Target::Show
+        });
     }
     /// The cross pressed: the activity closes.
     pub(crate) fn rail_activity_close(&mut self) {
         if self.own_activity().is_some() {
-            self.session_fire(Target::Close, self.activity.clock);
+            self.session_fire(Target::Close);
         }
     }
     /// The rail keeps room for the row while your own activity runs, and

@@ -368,7 +368,7 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
     click(&mut c, full);
     assert_eq!(c.activity_mode(), Some(Mode::Full));
     let dock = |held: bool, visible: bool| {
-        let height = if visible { 64 } else { 0 };
+        let height = if visible { 66 } else { 0 };
         let parts = [
             r#""fullscreen":true"#.to_string(),
             format!(r#""held":{held}"#),
@@ -531,7 +531,7 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
     // is not entered again.
     shared(&c).note(Note::Left(true));
     assert!(c.receive_activity(0));
-    assert_eq!(session(&c).focus, Some(window::Target::Leave));
+    assert_eq!(session(&c).focus, Some(window::Target::Sound));
     assert!(!session(&c).body.focused());
     // Back from the bar, Tab enters the page again.
     c.event(Event::Tab { reverse: true }, 0);
@@ -818,7 +818,7 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     let dir = folder("hidden");
     let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     // Behind another screen from the start, it runs all the same.
-    c.social.open = true;
+    c.gallery(vec![("/a.png".into(), "a".into())], "/a.png");
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
     own(&mut c, handle, page(0));
     assert_eq!(c.activity_mode(), None);
@@ -844,7 +844,7 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     let first = picture_size(FIRST.0, FIRST.1, 1.0);
     assert_eq!(*watch.size.lock().unwrap(), (first.0, first.1));
     // Shown again, it draws the picture it has at once.
-    c.social.open = false;
+    c.images.gallery = None;
     c.sync_body();
     assert!(c.receive_activity(0));
     let area = content(&c);
@@ -852,7 +852,9 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     assert_eq!(pixel(&s, 1280, (area.x + 1, area.y + 1)), band((1, 1)));
     // Hidden in the background, it stops asking to be drawn.
     loaded(&mut c);
-    let hide = target(&c, window::Target::Hide).unwrap();
+    let restore = target(&c, window::Target::Restore).unwrap();
+    click(&mut c, restore);
+    let hide = target(&c, window::Target::Minimize).unwrap();
     click(&mut c, hide);
     assert_eq!(c.activity_mode(), Some(Mode::Hidden));
     std::thread::sleep(Duration::from_millis(50));

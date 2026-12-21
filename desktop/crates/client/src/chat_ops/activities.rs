@@ -11,6 +11,7 @@ mod page;
 mod probe;
 mod quiz;
 mod stream;
+pub mod window;
 #[cfg(any(test, feature = "fixtures"))]
 pub use page::Calls;
 pub use page::{

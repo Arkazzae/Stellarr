@@ -514,9 +514,6 @@ impl Body for PageBody {
         }
     }
     fn presence(&mut self, _presence: &Presence) {}
-    fn backdrop(&self) -> Color {
-        BACKDROP
-    }
     fn resize(&mut self, area: Rect, scale: f32) {
         self.size = placed_size(area, scale);
         if let Some(run) = &self.run {

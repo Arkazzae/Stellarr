@@ -8,6 +8,7 @@ use super::window::{Parts, Target as Bar};
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Press, Live, Node, Role, Toggled};
+use stellarr_client::voice::Controller;
 
 /// A place in an activity that a screen reader names, or moves to.
 #[derive(Clone, Copy, PartialEq)]
@@ -134,7 +135,7 @@ impl ChatScene {
     /// The room column while an activity fills it: the room's rows and
     /// controls there lie under it, covered or not.
     pub(crate) fn activity_room(&self) -> Option<Rect> {
-        (self.activity_mode() == Some(Mode::Room)).then(|| self.room_column())
+        self.activity_enlarged().then(|| self.room_frame())
     }
     pub(crate) fn accessible_activity(&self, tree: &mut Snapshot) {
         if self.consent_open() {
@@ -204,14 +205,14 @@ impl ChatScene {
         let (Some(mode), Some(parts)) = (self.activity_mode(), self.session_parts()) else {
             return false;
         };
+        let docked = mode == Mode::Full && self.dock_box().1.iter().any(|(k, _)| *k == t);
         let s = self.activity.session.as_mut().unwrap();
         let there = if s.confirm {
             matches!(t, Bar::Cancel | Bar::Confirm)
         } else {
             // Full screen's dock comes up for the keyboard, as it does for Tab.
             !matches!(t, Bar::Body | Bar::Size)
-                && (parts.targets.iter().any(|(k, _)| *k == t)
-                    || (mode == Mode::Full && t.docked()))
+                && (docked || parts.targets.iter().any(|(k, _)| *k == t))
         };
         if !there {
             return false;
@@ -221,9 +222,7 @@ impl ChatScene {
         if !s.confirm {
             s.body.blur();
         }
-        if mode == Mode::Full && t.docked() {
-            s.dock = true;
-        }
+        s.dock |= docked;
         // On the stage the stage's keyboard is on the control's stop; the
         // question before ending keeps its own.
         if mode == Mode::Stage && !s.confirm {
@@ -240,7 +239,7 @@ impl ChatScene {
             return false;
         };
         let s = self.activity.session.as_mut().unwrap();
-        if s.confirm || parts.card.is_some() || !s.body.focus_stop(k) {
+        if s.confirm || !parts.open() || !s.body.focus_stop(k) {
             return false;
         }
         s.focused = true;
@@ -268,13 +267,12 @@ impl ChatScene {
         }
         match &parts.card {
             Some((r, words)) => {
-                let failed = matches!(s.state(self.activity.clock), Some(Err(_)));
-                let live = if failed {
-                    Live::Assertive
-                } else {
-                    Live::Polite
-                };
-                status(tree, At::Notice, *r, &words.join(" "), live);
+                status(tree, At::Notice, *r, &words.join(" "), Live::Assertive);
+            }
+            // Its space stands empty meanwhile; a reader is told why.
+            None if parts.loading => {
+                let words = web!("common.loading");
+                status(tree, At::Notice, parts.content, words, Live::Polite);
             }
             None => {
                 let area = parts.page();
@@ -301,7 +299,7 @@ impl ChatScene {
             lines.say(tree, *row, &words);
         }
         let focus = s.focus.filter(|_| s.focused || mode == Mode::Full);
-        let mut targets = parts.targets.clone();
+        let mut targets = parts.all();
         if mode == Mode::Full && parts.dock.is_none() {
             targets.extend(self.dock_box().1);
         }
@@ -323,14 +321,21 @@ impl ChatScene {
                 )
                 .set_description(web!("activities.settingsDetail"));
             }
-            let Some((role, label)) = bar_label(s, t, title) else {
+            let Some((role, label)) = bar_label(s, t, title, self.social.open) else {
                 continue;
             };
             let node = stop(tree, At::Bar(t), r, role, &label, focus == Some(t));
             match t {
                 Bar::More => node.set_expanded(s.menu),
                 Bar::Settings => node.set_expanded(s.settings),
+                Bar::Rail => {
+                    node.set_expanded(self.shell.drawer || self.social.open && self.dm_rail_shown())
+                }
                 Bar::Sound | Bar::Mute => node.set_toggled(Toggled::from(s.muted)),
+                Bar::Mic | Bar::Headphones => {
+                    let off = |v: &Controller| if t == Bar::Mic { v.muted } else { v.deaf };
+                    node.set_toggled(Toggled::from(self.voice.as_ref().is_some_and(off)));
+                }
                 Bar::Volume | Bar::CallVolume => {
                     let level = match t {
                         Bar::Volume => s.volume,
@@ -339,7 +344,7 @@ impl ChatScene {
                     node.set_numeric_value(f64::from(level));
                     node.set_min_numeric_value(0.);
                     node.set_max_numeric_value(100.);
-                    node.set_numeric_value_step(5.);
+                    node.set_numeric_value_step(1.);
                 }
                 Bar::DockAlways => {
                     node.set_toggled(Toggled::from(self.activity.dock_always));
@@ -395,7 +400,7 @@ impl ChatScene {
 
 /// What a control of the frame, the bar, the dock, the menu or the
 /// settings is, with the web client's words for it.
-fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
+fn bar_label(s: &Session, t: Bar, title: &str, messages: bool) -> Option<(Role, String)> {
     let button = |label: &str| Some((Role::Button, label.to_owned()));
     match t {
         Bar::Body | Bar::Size | Bar::Cancel | Bar::Confirm => None,
@@ -412,12 +417,8 @@ fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
         Bar::Maximize => button(web!("activities.window.maximize")),
         Bar::Close => button(&tr_fmt!("Zamknij {}", "Close {}", "{} schließen", title)),
         Bar::Restore => button(web!("activities.window.restore")),
-        Bar::Hide => button(&tr_fmt!(
-            "Zminimalizuj {}",
-            "Minimise {}",
-            "{} minimieren",
-            title
-        )),
+        Bar::Rail if messages => button(web!("common.showConversations")),
+        Bar::Rail => button(web!("room.showChannels")),
         Bar::Full => button(web!("activities.fullscreen")),
         Bar::Exit => button(web!("voiceBar.fullscreenExit")),
         Bar::Leave | Bar::Quit if s.voice() => button(web!("activities.leave")),
@@ -428,6 +429,9 @@ fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
         Bar::Show => button(&tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", title)),
         Bar::Sound => button(web!("activities.gameAudio")),
         Bar::Settings => button(web!("activities.settings")),
+        Bar::Mic => button(web!("voice.microphone")),
+        Bar::Headphones => button(web!("shell.muteSound")),
+        Bar::Raise => button(web!("activities.showDock")),
         Bar::Volume => Some((Role::Slider, web!("activities.gameAudio").to_owned())),
         Bar::Mute => Some((Role::CheckBox, web!("activities.gameMute").to_owned())),
         Bar::CallVolume => Some((Role::Slider, web!("activities.callVolume").to_owned())),

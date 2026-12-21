@@ -518,6 +518,7 @@ impl ChatScene {
             let (x, end) = self.room_span();
             label(s, x + 20, h as i32 - 22, end - 10, p.notice, 13, LILAC)
         }
+        self.paint_dm_activity(s);
         self.draw_overlays(s);
         true
     }
@@ -738,6 +739,13 @@ impl ChatScene {
             return false;
         }
         p.home.find = false;
+        if matches!(
+            b,
+            Button::Friends | Button::Exit | Button::NewChat | Button::Run(Op::Read(_, None))
+        ) {
+            self.activity_gives_way();
+        }
+        let p = &mut self.social;
         match b {
             Button::Drawer => {
                 p.home.drawer = true;

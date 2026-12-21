@@ -545,7 +545,7 @@ fn a_picture_at_the_display_pixels_lands_one_to_one_and_is_cut_to_its_box() {
 fn outside_corners_stay_in_the_atlas_and_draw_as_the_cpu_does() {
     for scale in [1., 1.5] {
         let draw = |s: &mut Surface| {
-            s.outside_top_corners(Rect::new(4, 4, 50, 30), 12, Color::rgb(30, 40, 50))
+            s.outside_corners(Rect::new(4, 4, 50, 30), 12, Color::rgb(30, 40, 50))
         };
         let mut rec = Surface::scaled_recorder(64, 48, scale, 8192);
         let mut cpu = Surface::scaled(64, 48, scale);
@@ -571,7 +571,7 @@ fn outside_corners_stay_in_the_atlas_and_draw_as_the_cpu_does() {
             }
             replay.mask(cmd.rect, &bytes, cmd.color);
         }
-        assert_eq!(rec.commands().len(), 2);
+        assert_eq!(rec.commands().len(), 4);
         assert!(cpu.pixels() == replay.pixels(), "at {scale}");
     }
 }

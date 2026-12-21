@@ -2,6 +2,7 @@
 //! activity in its window, the room or the whole screen, and its bar. Only
 //! declared native kinds run here; every other package says why not.
 use super::*;
+use stellarr_client::chat_ops::activities::window as kept_window;
 use stellarr_client::chat_ops::activities::{
     Content, Entry, Handle, Input, Library, Move, Phase, Presence, Request, State, Support, View,
 };
@@ -12,11 +13,14 @@ mod access;
 mod body;
 mod call;
 mod consent;
+mod foot;
+mod full;
 mod page;
 mod picker;
 mod question;
 mod quiz;
 mod rail;
+mod settings;
 mod stage;
 mod swap;
 #[cfg(test)]
@@ -34,6 +38,9 @@ const NOTICE_MS: u64 = 6000;
 /// How long the app waits for an activity to load before it says so. The
 /// web client has no such limit: its frame shows what the page draws.
 const LOAD_MS: u64 = 20_000;
+/// `ACTIVITY_WINDOW_MEDIA`: narrower, the rail is a drawer and your own
+/// activity has the room instead of a window.
+const WINDOWS_FIT: u32 = 768;
 
 #[derive(Default)]
 pub(crate) struct Activities {
@@ -49,8 +56,11 @@ pub(crate) struct Activities {
     /// What runs on the channel of the call you are in, and what became of
     /// the activity there.
     call: call::Call,
-    /// Where the personal window stood last.
+    /// Where the personal window stood last, and the file that keeps it.
     frame: Option<Rect>,
+    frame_file: Option<std::path::PathBuf>,
+    /// The room as an event last left it, for one that opens another.
+    shown: u64,
     /// The last time a tick or an event saw.
     clock: u64,
     /// The display scale; None until the window says.
@@ -175,6 +185,9 @@ pub(super) struct Session {
     /// The activity's settings are open.
     pub(super) settings: bool,
     pub(super) mode: Mode,
+    /// Your own is in its window wherever the room does not show it, and
+    /// comes back there when the room is given back.
+    windowed: bool,
     /// The mode full screen returns to.
     before: Mode,
     /// The window's own box.
@@ -189,13 +202,20 @@ pub(super) struct Session {
     focus: Option<window::Target>,
     pressed: Option<window::Target>,
     /// What the pointer carries, the window or its corner, and from where.
+    /// When and where its title bar was last pressed, for a second press.
+    grabbed: Option<(u64, (i32, i32))>,
     drag: Option<(window::Target, (i32, i32), Rect)>,
-    /// The full-screen dock is up, and until when it stays without the pointer.
+    /// The full-screen dock is up, and until when it stays while nothing of
+    /// it is in use; 0 while something is.
     dock: bool,
     dock_until: u64,
+    /// How far the settings are scrolled.
+    scroll: u32,
     /// It was last shown in full screen.
     full: bool,
-    /// The pointer is at the bottom edge in full screen.
+    /// The activity keeps full screen's bottom edge for itself.
+    held: bool,
+    /// The pointer is on the dock, or at the edge that brings it up.
     near: bool,
 }
 impl Session {
@@ -553,6 +573,7 @@ impl ChatScene {
             muted: false,
             settings: false,
             mode,
+            windowed: mode == Mode::Window,
             before: mode,
             frame,
             menu: false,
@@ -562,10 +583,13 @@ impl ChatScene {
             focused: true,
             focus: None,
             pressed: None,
+            grabbed: None,
             drag: None,
             dock: false,
             dock_until: 0,
+            scroll: 0,
             full: false,
+            held: false,
             near: false,
         }));
         self.focus.focused = None;
@@ -574,8 +598,8 @@ impl ChatScene {
             // back to the channel once the activity plays.
             self.sync_stage_activity();
             self.open_call_view();
-        } else {
-            self.leave_call_view();
+        } else if !window {
+            self.fill_room();
         }
         self.sync_body();
     }
@@ -658,7 +682,7 @@ impl ChatScene {
             .chain(
                 a.session
                     .as_ref()
-                    .filter(|s| s.dock_until > 0)
+                    .filter(|s| (1..u64::MAX).contains(&s.dock_until))
                     .map(|s| s.dock_until),
             )
             .chain(
@@ -687,16 +711,13 @@ impl ChatScene {
             redraw |= p.failure.is_some() && second;
         }
         redraw |= Notice::tick(&mut a.notice, now) | a.call.tick(now);
-        let always = a.dock_always;
+        let up = a.session.as_ref().is_some_and(|s| s.dock);
+        // Nothing of the dock was in use since its time began.
         if let Some(s) = a.session.as_mut()
-            && s.dock_until > 0
-            // An activity that keeps the edge ends the dock's moment at once.
-            && (s.dock_until <= now || (s.body.holds_edge() && !always))
+            && (1..=now).contains(&s.dock_until)
         {
+            s.dock = false;
             s.dock_until = 0;
-            let dock = s.near || s.focus.is_some_and(window::Target::docked);
-            redraw |= dock != s.dock;
-            s.dock = dock;
         }
         // The loading timeout passed since the last tick: the failure shows.
         redraw |= a
@@ -705,7 +726,7 @@ impl ChatScene {
             .and_then(|s| s.loading)
             .is_some_and(|t| (before..=now).contains(&(t + LOAD_MS)));
         self.sync_body();
-        redraw
+        redraw | (self.activity.session.as_ref().is_some_and(|s| s.dock) != up)
     }
     /// Where the player's answer about the full-screen dock is kept, read
     /// once; none keeps it only while the app runs.
@@ -713,6 +734,12 @@ impl ChatScene {
         self.activity.dock_always = file
             .as_deref()
             .is_some_and(stellarr_client::chat_ops::activities::dock::always);
+        let frame = file.as_deref().map(kept_window::beside);
+        self.activity.frame = frame
+            .as_deref()
+            .and_then(kept_window::kept)
+            .map(|[x, y, w, h]| Rect::new(x, y, w as u32, h as u32));
+        self.activity.frame_file = frame;
         self.activity.dock_file = file;
     }
     /// Whatever changed around a running activity, it hears where it is
@@ -733,6 +760,7 @@ impl ChatScene {
     pub(super) fn sync_body(&mut self) {
         self.sync_stage_activity();
         self.sync_devices();
+        self.follow_room();
         self.follow_call();
         self.follow_stage_keys();
         self.follow_rail_row();
@@ -745,22 +773,17 @@ impl ChatScene {
         let shown = mode.is_some_and(|m| m != Mode::Hidden) && !slot.is_some_and(|k| k.hidden);
         let scale = slot.map_or(self.activity.scale.unwrap_or(1.0), |k| k.scale);
         let now = self.activity.clock;
-        let dock_height = (self.geometry.h as i32 - self.dock_box().0.y).max(0) as u32;
+        let full = mode == Some(Mode::Full);
+        self.follow_dock(full);
+        let dock_height = if full {
+            (self.geometry.h as i32 - self.dock_box().0.y).max(0) as u32
+        } else {
+            0
+        };
         let always = self.activity.dock_always;
         let Some(s) = self.activity.session.as_mut() else {
             return;
         };
-        // The stage's full screen shows the dock a moment on the way in,
-        // as the activity's own does, unless the activity keeps the edge.
-        let full = mode == Some(Mode::Full);
-        if s.voice() && full != s.full {
-            let held = s.body.holds_edge() && !always;
-            s.dock = full && !held;
-            s.dock_until = if full && !held { now + 2500 } else { 0 };
-            s.near = false;
-            s.focus = None;
-        }
-        s.full = full;
         let before = s.placed;
         if shown && before.is_none_or(|(r, k, _)| (r, k) != (area, scale)) {
             s.body.resize(area, scale);
@@ -805,12 +828,22 @@ impl ChatScene {
                 || self.appearance.open
                 || self.sheet.open
                 || self.shell.menu.is_some()
-                || self.stage_shown()
-                || (self.panel.open && !self.panel.docked(self.geometry.w))
+                || self.shell.share_warning
+                || (self.social.open && self.covered_in_messages())
+                || self.window_under_panel()
                 || (mode == Mode::Room
                     && (self.shell.drawer
                         || self.overlay()
-                        || self.drawn_over(self.room_column()))))
+                        || (!self.social.open && self.drawn_over(self.room_frame())))))
+    }
+    /// What the messages side draws over an activity: its rail as a drawer, a
+    /// step's card, a tool of its composer, the dock's soundboard and a
+    /// person's card.
+    fn covered_in_messages(&self) -> bool {
+        self.dm_rail_covered()
+            || self.dock_board_open()
+            || self.shell.card.is_some()
+            || (self.geometry.w < 768 && self.dm_rail_shown())
     }
     /// The composer's surfaces and a person's card count only where they are
     /// drawn over the activity. The emoji and GIF pickers, the suggestions,
@@ -861,7 +894,7 @@ impl ChatScene {
             self.sync_body();
             return true;
         }
-        let used = self.activity.session.is_some() && self.session_event(event, now);
+        let used = self.activity.session.is_some() && self.session_event(event);
         self.sync_body();
         used
     }
@@ -869,9 +902,6 @@ impl ChatScene {
     pub(super) fn leave_activity(&mut self) {
         let a = &mut self.activity;
         if let Some(s) = a.session.take() {
-            if s.mode == Mode::Window {
-                a.frame = Some(s.frame);
-            }
             s.handle.submit(Input::Leave);
         }
     }
@@ -950,10 +980,110 @@ impl ChatScene {
                 .collect(),
         }
     }
-    /// The room column, where the chat would be.
+    /// The room's column, where the window may stand.
     pub(super) fn room_column(&self) -> Rect {
         let g = &self.geometry;
-        Rect::new(g.viewport.x, 0, (g.end() - g.viewport.x).max(0) as u32, g.h)
+        let (from, to) = if self.social.open {
+            self.room_span()
+        } else {
+            (g.viewport.x, g.end())
+        };
+        Rect::new(from, 0, (to - from).max(0) as u32, g.h)
+    }
+    /// What an enlarged activity fills: the room, and what stood beside it on
+    /// the right, which the web leaves out meanwhile.
+    pub(super) fn room_frame(&self) -> Rect {
+        let column = self.room_column();
+        let width = (self.geometry.w as i32 - column.x).max(0) as u32;
+        Rect { width, ..column }
+    }
+    /// The web's `showActivityWindow`: your own activity in its window, or in
+    /// the room where the rail is a drawer.
+    pub(super) fn show_window(&mut self) {
+        let fits = self.geometry.w >= WINDOWS_FIT;
+        if let Some(s) = self.activity.session.as_mut() {
+            s.windowed = fits;
+            s.mode = if fits { Mode::Window } else { Mode::Room };
+        }
+        if !fits {
+            self.fill_room();
+        }
+    }
+    /// The room is the activity's now: the drawers over it close, and the
+    /// call's view gives way.
+    fn fill_room(&mut self) {
+        self.close_drawers();
+        self.dm_drawer(false);
+        self.emoji.close();
+        self.gifs.close();
+        self.leave_call_view();
+        self.activity.shown = self.room_shown();
+    }
+    /// Another place was opened, or the one behind the activity: enlarged, it
+    /// gives the room back, to its window if it had one.
+    pub(crate) fn activity_gives_way(&mut self) {
+        let fits = self.geometry.w >= WINDOWS_FIT;
+        let own = self.activity.session.as_mut().filter(|s| !s.voice());
+        let Some(s) = own else {
+            return;
+        };
+        let behind = if s.windowed && fits {
+            Mode::Window
+        } else {
+            Mode::Hidden
+        };
+        if s.mode == Mode::Full && s.before == Mode::Room {
+            s.before = behind;
+        }
+        if s.mode == Mode::Room {
+            s.mode = behind;
+            s.settings = false;
+            s.focused = false;
+            s.focus = None;
+            s.body.blur();
+        }
+    }
+    /// Which room stands behind the activity, as one number.
+    fn room_shown(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.stage_shown().hash(&mut h);
+        match self.social.open {
+            true => self.dm_open_id().hash(&mut h),
+            false => {
+                self.live.as_ref().map(|l| &l.server).hash(&mut h);
+                self.channel(self.active).hash(&mut h)
+            }
+        }
+        h.finish()
+    }
+    /// Follows what became of the room round your own activity: another one
+    /// opened takes it out of the room, and a window grown too narrow for
+    /// windows takes it in for good.
+    fn follow_room(&mut self) {
+        let own = self.activity.session.as_ref().filter(|s| !s.voice());
+        let Some(mode) = own.map(|s| s.mode) else {
+            return;
+        };
+        if mode == Mode::Window && self.geometry.w < WINDOWS_FIT {
+            return self.show_window();
+        }
+        let shown = self.room_shown();
+        if std::mem::replace(&mut self.activity.shown, shown) != shown {
+            self.activity_gives_way();
+        }
+    }
+    /// The window stands here now, and the next one of it starts here.
+    pub(super) fn keep_window(&mut self) {
+        let a = &mut self.activity;
+        let Some(r) = a.session.as_ref().map(|s| s.frame) else {
+            return;
+        };
+        a.frame = Some(r);
+        if let Some(path) = &a.frame_file {
+            // A refused write keeps it until the app closes.
+            let _ = kept_window::keep(path, [r.x, r.y, r.width as i32, r.height as i32]);
+        }
     }
     fn default_window(&self) -> Rect {
         let r = self.room_column();
@@ -978,28 +1108,46 @@ impl ChatScene {
             let full = self.activity_slot()?.full;
             return Some(if full { Mode::Full } else { Mode::Stage });
         }
-        // The gallery and the social screen replace the whole scene, full
-        // screen included; the call stage keeps a full-screen activity.
-        if self.gallery_open() || self.social.open {
+        // The gallery replaces the whole scene, full screen included; the
+        // stage's own window has only the stage.
+        if self.gallery_open() || self.in_popout() {
             return None;
         }
-        if s.mode == Mode::Full {
-            return Some(Mode::Full);
+        match s.mode {
+            Mode::Window if self.geometry.w >= WINDOWS_FIT => Some(Mode::Window),
+            // The call's view has the room to itself.
+            Mode::Window | Mode::Room => (!self.stage_shown()).then_some(Mode::Room),
+            mode => Some(mode),
         }
-        if self.stage_shown() {
-            return None;
-        }
-        Some(match s.mode {
-            Mode::Window if self.geometry.w < 768 => Mode::Room,
-            mode => mode,
-        })
+    }
+    /// The channel's panel as a drawer slides over the window, as on the
+    /// web, where the window floats lower than the drawers.
+    fn window_under_panel(&self) -> bool {
+        self.activity_mode() == Some(Mode::Window)
+            && self.panel.open
+            && !self.panel.docked(self.geometry.w)
+            && !self.social.open
+            && !self.stage_shown()
     }
     /// The picker and everything over the app: the window, full screen and
     /// the notice.
     pub(crate) fn paint_activity_overlay(&self, s: &mut Surface) {
-        if matches!(self.activity_mode(), Some(Mode::Window | Mode::Full)) {
+        let over = matches!(self.activity_mode(), Some(Mode::Window | Mode::Full));
+        if over && !self.window_under_panel() {
             self.paint_session(s)
         }
+        self.paint_activity_top(s);
+    }
+    /// On the messages side the activity stands under the dialogs of that
+    /// side, in its window or in the room.
+    pub(crate) fn paint_dm_activity(&self, s: &mut Surface) {
+        let drawer = self.geometry.w < 768 && self.dm_rail_shown();
+        if self.activity_mode().is_some_and(|m| m != Mode::Stage) && !drawer {
+            self.paint_session(s)
+        }
+    }
+    /// The notice, the picker and the question before ending, over all.
+    pub(crate) fn paint_activity_top(&self, s: &mut Surface) {
         if let Some(n) = &self.activity.notice {
             self.paint_notice(s, &n.text);
         }
@@ -1007,9 +1155,14 @@ impl ChatScene {
         self.paint_swap(s);
         self.paint_confirm(s);
     }
-    /// The activity in the room column, under the rails and drawers.
+    /// An enlarged activity has the room, and the column beside it.
+    pub(crate) fn activity_enlarged(&self) -> bool {
+        self.activity_mode() == Some(Mode::Room)
+    }
+    /// The activity in the room column, under the rails and drawers, and a
+    /// window that a drawer covers.
     pub(crate) fn paint_activity_room(&self, s: &mut Surface) {
-        if self.activity_mode() == Some(Mode::Room) {
+        if self.activity_enlarged() || self.window_under_panel() {
             self.paint_session(s)
         }
     }

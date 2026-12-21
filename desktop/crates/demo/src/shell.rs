@@ -1090,6 +1090,9 @@ impl ChatScene {
         // The docked channel panel stays beside the conversation, as on the
         // web; the drawer below 1280 px and the thread reader close.
         let docked = self.panel.open && !self.panel.reading() && self.panel.docked(self.geometry.w);
+        if matches!(c, Channel(_) | Voice(_) | Social | Server(_)) {
+            self.activity_gives_way();
+        }
         match c {
             Channel(i) if docked && i != self.active => self.switch_panel_channel(i),
             Reply(_) | Edit(_) | Delete(_) if docked => {}

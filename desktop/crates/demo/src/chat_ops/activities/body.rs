@@ -84,8 +84,6 @@ pub(crate) trait Body: Send {
     fn update(&mut self, content: Content);
     /// Who is inside, who hosts, and whether the room can be reached.
     fn presence(&mut self, presence: &Presence);
-    /// The colour behind it, which the app's frame takes.
-    fn backdrop(&self) -> Color;
     /// The box it fills, in logical pixels, and the display scale.
     fn resize(&mut self, _area: Rect, _scale: f32) {}
     /// False while the app does not show it. It keeps running and keeps its
@@ -95,6 +93,11 @@ pub(crate) trait Body: Send {
     fn volume(&mut self, _level: f32) {}
     /// False until it has loaded; the app shows loading meanwhile.
     fn ready(&self) -> bool {
+        true
+    }
+    /// It tells its players itself that the room is out of reach, as a page
+    /// does from what the host pushes to it; the app's line stays away.
+    fn speaks(&self) -> bool {
         true
     }
     /// Load again from the start.

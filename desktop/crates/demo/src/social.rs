@@ -1566,12 +1566,9 @@ impl ChatScene {
             }
             _ => return,
         };
-        // The call and the activity's cross answer while anything is
-        // pending, as the voice strip always has. The activity's row leaves
-        // this side, so it waits as the back button does.
-        if let Button::Footer(c) = action
-            && c != Control::RailActivity
-        {
+        // The call's dock and the activity's row answer while anything is
+        // pending, as the voice strip always has.
+        if let Button::Footer(c) = action {
             self.dm_footer_press(c);
             return;
         }
@@ -1586,10 +1583,6 @@ impl ChatScene {
                 p.transferring = false;
                 self.action = Some(Action::Social(Op::CancelTransfer));
             }
-            return;
-        }
-        if let Button::Footer(c) = action {
-            self.dm_footer_press(c);
             return;
         }
         if action == Button::ShowScheduled {
@@ -1987,6 +1980,7 @@ impl ChatScene {
         } else {
             self.draw_layer(s, controls);
         }
+        self.paint_dm_activity(s);
         self.draw_chat_drawer(s);
         self.draw_overlays(s);
         self.paint_dm_when(s);

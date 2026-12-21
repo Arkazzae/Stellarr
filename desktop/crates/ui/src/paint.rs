@@ -591,26 +591,41 @@ impl Surface {
     /// corner is made at the display's pixels once and stays in the mask
     /// atlas, so a frame that draws it again packs and uploads nothing.
     pub fn outside_top_corners(&mut self, r: Rect, radius: u32, color: Color) {
-        for right in [false, true] {
-            let x = if right {
-                r.x + r.width as i32 - radius as i32
+        self.outside_corner(r, radius, color, (false, false));
+        self.outside_corner(r, radius, color, (true, false));
+    }
+
+    /// [Surface::outside_top_corners] at all four corners.
+    pub fn outside_corners(&mut self, r: Rect, radius: u32, color: Color) {
+        self.outside_top_corners(r, radius, color);
+        self.outside_corner(r, radius, color, (false, true));
+        self.outside_corner(r, radius, color, (true, true));
+    }
+
+    fn outside_corner(&mut self, r: Rect, radius: u32, color: Color, (right, low): (bool, bool)) {
+        let x = r.x
+            + if right {
+                r.width as i32 - radius as i32
             } else {
-                r.x
+                0
             };
-            let corner = self.device(Rect::new(x, r.y, radius, radius));
-            let side = corner.width.min(corner.height);
-            if side == 0 {
-                continue;
-            }
-            let x = if right {
-                corner.x + (corner.width - side) as i32
+        let y = r.y
+            + if low {
+                r.height as i32 - radius as i32
             } else {
-                corner.x
+                0
             };
-            let key = (CORNER | u64::from(right), u64::from(side));
-            let at = Rect::new(x, corner.y, side, side);
-            self.device_mask(at, key, color, || outside_corner(side, right));
+        let corner = self.device(Rect::new(x, y, radius, radius));
+        let side = corner.width.min(corner.height);
+        if side == 0 {
+            return;
         }
+        let x = corner.x + if right { corner.width - side } else { 0 } as i32;
+        let y = corner.y + if low { corner.height - side } else { 0 } as i32;
+        let which = u64::from(right) | u64::from(low) << 1;
+        let key = (CORNER | which, u64::from(side));
+        let at = Rect::new(x, y, side, side);
+        self.device_mask(at, key, color, || outside_corner(side, right, low));
     }
 
     fn rounded_device(&mut self, rect: Rect, radius: u32, color: Color) {
@@ -777,11 +792,13 @@ impl Surface {
 const CORNER: u64 = 0x436f_726e << 32;
 
 /// The coverage outside a quarter circle filling a `side` square, its
-/// centre at the square's bottom right, or bottom left for a `right` one.
-fn outside_corner(side: u32, right: bool) -> Vec<u8> {
+/// centre at the square's bottom right; on the left for a `right` one and on
+/// top for a `low` one.
+fn outside_corner(side: u32, right: bool, low: bool) -> Vec<u8> {
     let r = side as f32;
     let mut out = Vec::with_capacity((side * side) as usize);
     for y in 0..side {
+        let y = if low { side - 1 - y } else { y };
         for x in 0..side {
             let x = if right { side - 1 - x } else { x };
             let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();

@@ -132,6 +132,7 @@ macro_rules! web {
     ("activities.serverDown") => { tr!("Serwer nie odpowiada", "The server is not responding", "Der Server reagiert nicht") };
     ("activities.settings") => { tr!("Ustawienia aktywności", "Activity settings", "Aktivitätseinstellungen") };
     ("activities.settingsDetail") => { tr!("Tylko u Ciebie, inni mają swoje", "Only for you; everyone keeps their own", "Nur für dich, alle anderen behalten ihre eigenen") };
+    ("activities.showDock") => { tr!("Pokaż dok", "Show the dock", "Dock einblenden") };
     ("activities.solo") => { tr!("Aktywności solo", "Solo activities", "Solo-Aktivitäten") };
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
     ("activities.stopCamera") => { tr!("Zatrzymaj kamerę", "Stop camera", "Kamera ausschalten") };
@@ -419,6 +420,7 @@ macro_rules! web {
     ("common.saved") => { tr!("Zapisano", "Saved", "Gespeichert") };
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
+    ("common.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("common.tryAgain") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
     ("composer.addAttachment") => { tr!("Dodaj załącznik", "Add attachment", "Anhang hinzufügen") };

@@ -90,9 +90,11 @@ pub enum Cursor {
     Default,
     Pointer,
     Text,
-    /// Over something to carry, and carrying it.
+    /// Over what can be carried, and while it is.
     Grab,
     Grabbing,
+    /// Over a corner that sizes a box down and to the right.
+    ResizeCorner,
 }
 
 #[derive(Default, Debug)]

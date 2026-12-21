@@ -786,55 +786,32 @@ fn a_private_call_has_its_dock_here_without_a_soundboard() {
 }
 
 #[test]
-fn your_activity_row_leads_back_to_where_the_activity_shows() {
+fn your_activity_row_shows_and_hides_its_window_here() {
     let mut s = scene(1280, 800);
     let _rx = s.run_own_activity("Orbita");
-    // This side covers the window: the row says it runs out of sight.
-    let row = footer(&s, Control::RailActivity).unwrap();
+    // The window floats over this side too, and the row says so.
+    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
     let words = read_footer(&s, true);
     assert_eq!(
         words[0],
-        ("Orbita, W tle".into(), Some("Wróć do Orbita".into()))
+        ("Orbita, W oknie".into(), Some("Zminimalizuj Orbita".into()))
     );
     assert_eq!(words[1], ("Zamknij Orbita".into(), None));
     shot(&s, "dm-footer-activity-1280");
-    // Its window was open: back on the server side it shows there, with
-    // the keyboard on the server rail's row.
+    // It answers while this side waits on the server.
+    s.social.pending = true;
+    let row = footer(&s, Control::RailActivity).unwrap();
     click(&mut s, row);
-    assert!(!s.social.open);
-    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
-    // From the background it comes back the way that row shows it.
-    s.activate(Control::RailActivity);
-    assert!(matches!(s.activity_layer(), ActivityLayer::Off));
-    s.open_social();
-    s.take_action();
-    s.social_result(View::List(list()));
+    assert!(s.social.open && s.activity_layer() == ActivityLayer::Off);
+    s.social.pending = false;
+    assert_eq!(
+        read_footer(&s, true)[0],
+        ("Orbita, W tle".into(), Some("Wróć do Orbita".into()))
+    );
     s.social.home.focus = Some(Button::Footer(Control::RailActivity));
     s.event(Event::Key(Key::Enter), 0);
-    assert!(!s.social.open);
-    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
-    assert_eq!(s.focus.focused, Some(Control::RailActivity));
-    // A draft in the open conversation is kept for it, and the row leaves
-    // as the back button does; the conversation has it again on return.
-    let page = || stellarr_client::social::Page {
-        messages: vec![],
-        next_cursor: None,
-    };
-    s.open_social();
-    s.take_action();
-    s.social_result(View::Conversation(list(), "dm1".into(), page()));
-    s.social.field.insert("Szkic");
-    // While the conversation waits on the server, the row waits too.
-    s.social.pending = true;
-    press(&mut s, Control::RailActivity);
     assert!(s.social.open);
-    s.social.pending = false;
-    press(&mut s, Control::RailActivity);
-    assert!(!s.social.open);
-    s.open_social();
-    s.take_action();
-    s.social_result(View::Conversation(list(), "dm1".into(), page()));
-    assert_eq!(s.social.field.body, "Szkic");
+    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
 }
 
 #[test]

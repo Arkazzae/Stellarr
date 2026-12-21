@@ -2,29 +2,28 @@
 //! the bar with its tools, settings and the host's menu, and every line
 //! about the connection, loading or a failure. What runs inside is a
 //! `Body`; this module only gives it a box and the input that is its own.
-use super::consent::{device_icon, device_name, device_stop};
+use super::consent::device_icon;
+use super::full::{STAYS, WAKE};
+use super::settings::{keep_call_volume, slide, slide_key, volume_at};
 use super::*;
 use stellarr_client::chat_ops::activities::{Device, dock};
-use stellarr_client::voice::{Controller, Dial};
-use stellarr_ui::text::{Face, centred, line_count};
+use stellarr_ui::motion::FAST;
+use stellarr_ui::text::{Face, centred};
 
 const MIN: (u32, u32) = (360, 260);
 const STEP: i32 = 24;
 const BAR: u32 = 40;
-const FOOT: u32 = 80;
-const DANGER_SOFT: Color = rgb(64, 40, 46);
-const DANGER_LIT: Color = rgb(84, 46, 53);
-/// `--palette-danger`: the dot on the Stop of a device in use.
-const IN_USE: Color = rgb(242, 85, 90);
-/// The places of the full-screen dock: 40 px each, 2 px apart.
-const DOCK: i32 = 42;
-/// `.act-rule` over a group of the settings, and the group's `.qm-caption`.
-const RULE: i32 = 9;
-const CAPTION: i32 = 30;
-/// A line of a device's name in the settings: 13 px at the body's 1.6.
-const NAME: u32 = 21;
+/// `--radius-lg`: the window's own corners.
+const CORNER: u32 = 14;
+/// A second press on the title bar this soon and this near makes a double
+/// click.
+const DOUBLE: (u64, i32) = (500, 4);
+/// The time of a press that was the second.
+const TWICE: u64 = u64::MAX;
+/// `.activity-viewport`: the corners of the space round the activity.
+pub(super) const SPACE_RADIUS: u32 = 10;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Target {
     /// What runs inside, one stop in the app's order.
     Body,
@@ -37,8 +36,8 @@ pub(super) enum Target {
     Close,
     /// From the room back to a window.
     Restore,
-    /// From the room into the background.
-    Hide,
+    /// Where the rail is a drawer, the way to it from the room.
+    Rail,
     Full,
     Exit,
     Leave,
@@ -53,6 +52,11 @@ pub(super) enum Target {
     /// The bar's game sound switch and the activity's settings.
     Sound,
     Settings,
+    /// On the full-screen dock: the call's microphone and headphones.
+    Mic,
+    Headphones,
+    /// The handle at a held edge, which brings the dock up.
+    Raise,
     /// In the settings: the game's volume and its mute, the call's volume,
     /// the dock's rule, a reload and the way to the voice settings.
     Volume,
@@ -69,9 +73,28 @@ pub(super) enum Target {
     Stop(Device),
     StopListed(Device),
 }
+impl Session {
+    /// The wheel over the settings.
+    pub(super) fn scroll_settings(&mut self, parts: &Parts, by: i64) {
+        let at = i64::from(self.scroll.min(parts.scrolls)) + by;
+        self.scroll = at.clamp(0, parts.scrolls.into()) as u32;
+    }
+    /// The keyboard is on this control, which shows its ring.
+    pub(super) fn rings(&self, t: Target) -> bool {
+        (self.focused || self.full) && self.focus == Some(t)
+    }
+}
 impl Target {
     pub(super) fn docked(self) -> bool {
-        matches!(self, Self::Exit | Self::Leave | Self::Stop(_))
+        matches!(
+            self,
+            Self::Mic
+                | Self::Headphones
+                | Self::Stop(_)
+                | Self::Settings
+                | Self::Exit
+                | Self::Leave
+        )
     }
     pub(super) fn slider(self) -> bool {
         matches!(self, Self::Volume | Self::CallVolume)
@@ -90,6 +113,7 @@ impl Target {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Parts {
     pub(super) frame: Rect,
     pub(super) content: Rect,
@@ -97,21 +121,59 @@ pub(super) struct Parts {
     pub(super) foot: Option<Rect>,
     pub(super) dock: Option<Rect>,
     pub(super) identity: Option<Rect>,
+    /// The pill round the tools, the line before the way out and the corner
+    /// of GIPHY's mark.
+    pub(super) tools: Option<Rect>,
+    pub(super) line: Option<Rect>,
+    pub(super) mark: Option<(i32, i32)>,
     /// The host's menu, over the bar.
     pub(super) menu: Option<Rect>,
-    /// The settings, over the bar.
+    /// The settings, over the bar; their rows, those scrolled out of sight
+    /// too, and how far they scroll.
     pub(super) settings: Option<Rect>,
+    pub(super) rows: Vec<(Target, Rect)>,
+    pub(super) scrolls: u32,
     /// In the settings: the devices the activity may ask for, and whether
     /// each is in use.
     pub(super) devices: Vec<(Device, bool, Rect)>,
-    /// The card over content that is loading or failed, with its lines.
+    /// The card over content that failed, with its lines.
     pub(super) card: Option<(Rect, Vec<String>)>,
+    /// What runs inside is not there yet: its space stands empty, as a frame
+    /// of the web's does while its page loads.
+    pub(super) loading: bool,
+    /// What can be pressed, in the order Tab visits it.
     pub(super) targets: Vec<(Target, Rect)>,
 }
 impl Parts {
+    pub(super) fn new(frame: Rect, content: Rect) -> Self {
+        Self {
+            frame,
+            content,
+            ..Self::default()
+        }
+    }
+    /// What runs inside is there, to show and to use.
+    pub(super) fn open(&self) -> bool {
+        self.card.is_none() && !self.loading
+    }
     /// Where what runs inside stands on the ground of `content`.
     pub(super) fn page(&self) -> Rect {
         page_rect(self.content)
+    }
+    /// What can be pressed, with the settings' rows that are scrolled out of
+    /// sight in their places.
+    pub(super) fn all(&self) -> Vec<(Target, Rect)> {
+        let row = |t: Target| self.rows.iter().any(|(k, _)| *k == t);
+        let mut all = vec![];
+        for (t, r) in &self.targets {
+            if !row(*t) {
+                all.push((*t, *r));
+            }
+            if *t == Target::Settings {
+                all.extend(self.rows.iter().copied());
+            }
+        }
+        all
     }
 }
 
@@ -122,16 +184,6 @@ pub(super) fn fit_box(r: Rect, area: Rect) -> Rect {
     let x = r.x.clamp(area.x, area.x + (area.width - w) as i32);
     let y = r.y.clamp(area.y, area.y + (area.height - h) as i32);
     Rect::new(x, y, w, h)
-}
-/// The dock rule's explanation, wrapped to the settings of a width.
-fn dock_detail(w: u32) -> Vec<&'static str> {
-    wrap(
-        web!("activities.dockAlwaysDetail"),
-        12,
-        w.saturating_sub(12 + 30 + 10),
-    )
-    .filter(|l| !l.is_empty())
-    .collect()
 }
 /// ConfirmDialog's `.body h2` is 20 px at 700; the card's 22 px lines keep
 /// it at 16 for now. Its buttons are 14 px at 550.
@@ -157,16 +209,17 @@ pub(super) fn leave_label(s: &Session) -> &'static str {
 }
 
 impl ChatScene {
+    /// The room's column less 8 px: the rails and the people beside it stay
+    /// clear of the window.
     fn window_area(&self) -> Rect {
-        let g = &self.geometry;
-        Rect::new(8, 8, g.w.saturating_sub(16), g.h.saturating_sub(16))
+        let r = self.room_column();
+        let (w, h) = (r.width.saturating_sub(16), r.height.saturating_sub(16));
+        Rect::new(r.x + 8, r.y + 8, w, h)
     }
     pub(super) fn session_parts(&self) -> Option<Parts> {
         let mode = self.activity_mode()?;
         let s = self.activity.session.as_ref()?;
         let g = &self.geometry;
-        let mut targets = vec![];
-        let wide = g.w >= 768;
         let mut parts = match mode {
             // In the background nothing of it is on screen; the rail's row
             // brings it back.
@@ -174,23 +227,31 @@ impl ChatScene {
             Mode::Window => {
                 let frame = fit_box(s.frame, self.window_area());
                 let bar = Rect::new(frame.x, frame.y, frame.width, BAR);
-                let mut x = frame.x + frame.width as i32 - 6;
-                let buttons = [
-                    Target::Close,
-                    Target::Maximize,
-                    Target::Minimize,
-                    Target::Full,
-                ];
-                let tools = tools(s, true);
-                for t in buttons.into_iter().chain(tools.into_iter().rev()) {
-                    x -= 30;
-                    targets.push((t, Rect::new(x, frame.y + 5, 30, 30)));
-                    x -= 2;
-                }
-                targets.push((
+                // `.act-window-bar`: the carried part, the activity's tools
+                // without their pill, and 4 px on the window's own buttons.
+                let end = frame.x + frame.width as i32 - 6;
+                let plain = self.plain_size();
+                let mid = frame.y + BAR as i32 / 2;
+                let full = end - 3 * 30 - 2 * 2 - 6 - plain;
+                // Its mark stays to carry it by, whatever the tools take.
+                let list = self.tools_in(s, full - 2 - frame.x - 36, -1);
+                let from = full - 2 - self.tools_width(&list, -1);
+                let (_, tools) = self.tools_pill(&list, (from, mid), -1);
+                let grab = tools[0].1.x - 2 - frame.x;
+                let mut targets = vec![(
                     Target::Grab,
-                    Rect::new(frame.x, frame.y, (x - frame.x).max(0) as u32, BAR),
-                ));
+                    Rect::new(frame.x, frame.y, grab.max(0) as u32, BAR),
+                )];
+                targets.extend(tools);
+                let tall = plain as u32;
+                targets.push((Target::Full, Rect::new(full, mid - plain / 2, tall, tall)));
+                for (i, t) in [Target::Minimize, Target::Maximize, Target::Close]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let x = end - 30 - (2 - i as i32) * 32;
+                    targets.push((t, Rect::new(x, frame.y + 5, 30, 30)));
+                }
                 targets.push((
                     Target::Size,
                     Rect::new(
@@ -200,185 +261,58 @@ impl ChatScene {
                         18,
                     ),
                 ));
-                Parts {
+                let mut parts = Parts::new(
                     frame,
-                    content: Rect::new(
-                        frame.x,
-                        frame.y + BAR as i32,
-                        frame.width,
-                        frame.height - BAR,
-                    ),
-                    bar: Some(bar),
-                    foot: None,
-                    dock: None,
-                    identity: None,
-                    menu: None,
-                    settings: None,
-                    devices: vec![],
-                    card: None,
-                    targets,
-                }
-            }
-            Mode::Room => {
-                let frame = self.room_column();
-                let foot = Rect::new(
-                    frame.x,
-                    frame.y + frame.height as i32 - FOOT as i32,
-                    frame.width,
-                    FOOT,
-                );
-                let narrow = frame.width < 640;
-                let pad = if narrow { 10 } else { 20 };
-                let mut right = foot.x + foot.width as i32 - pad;
-                let host = s.voice() && s.presence.host;
-                if host {
-                    right -= 28;
-                    targets.push((Target::More, Rect::new(right, foot.y + 12 + 3, 28, 44)));
-                }
-                let lw = if narrow {
-                    40
-                } else {
-                    14 + 16 + 7 + leave_face().width(leave_label(s)) + if host { 10 } else { 14 }
-                };
-                right -= lw as i32;
-                targets.push((Target::Leave, Rect::new(right, foot.y + 15, lw, 44)));
-                right -= 13;
-                let mut buttons = vec![Target::Full];
-                if !s.voice() && wide {
-                    buttons.push(Target::Restore);
-                }
-                buttons.push(Target::Hide);
-                for t in buttons {
-                    right -= 40;
-                    targets.push((t, Rect::new(right, foot.y + 17, 40, 40)));
-                    right -= 4;
-                }
-                // The tools stand right after the name, as on the web; a
-                // narrow bar keeps only the settings, which hold the mute.
-                let tools = tools(s, !narrow);
-                let tools_w = tools.len() as i32 * 44;
-                let left = foot.x + pad;
-                let line = Self::identity_line(s);
-                let text_w =
-                    id_face()
-                        .width(&s.handle.title)
-                        .max(if narrow { 0 } else { width(&line, 12) });
-                let room = (right - 8 - tools_w - left).clamp(0, 360) as u32;
-                let id_w = (7 + 34 + 10 + text_w + 12).min(room);
-                let identity = Rect::new(left, foot.y + 12, id_w, 50);
-                let mut x = left + if id_w >= 50 { id_w as i32 + 8 } else { 0 };
-                for t in tools {
-                    targets.push((t, Rect::new(x, foot.y + 17, 40, 40)));
-                    x += 44;
-                }
-                let menu = (s.menu && host).then(|| {
-                    let more = targets.iter().find(|(t, _)| *t == Target::More).unwrap().1;
-                    let w = 288.min(frame.width.saturating_sub(16));
-                    let note = self.handover();
-                    let h = 4 + 36 + 36 + 6 + line_count(&note, 12, w - 16) * 17 + 8;
-                    let r = Rect::new(
-                        (more.x + more.width as i32 - w as i32).max(frame.x + 8),
-                        more.y - 8 - h as i32,
-                        w,
-                        h,
-                    );
-                    targets.push((Target::Change, Rect::new(r.x + 4, r.y + 4, w - 8, 36)));
-                    targets.push((Target::End, Rect::new(r.x + 4, r.y + 40, w - 8, 36)));
-                    r
-                });
-                Parts {
-                    frame,
-                    content: Rect::new(
+                    Rect::new(
                         frame.x + 16,
-                        frame.y + 12,
+                        frame.y + BAR as i32 + 12,
                         frame.width.saturating_sub(32),
-                        frame.height.saturating_sub(FOOT + 12),
+                        frame.height.saturating_sub(BAR + 12),
                     ),
-                    bar: None,
-                    foot: Some(foot),
-                    dock: None,
-                    identity: Some(identity),
-                    menu,
-                    settings: None,
-                    devices: vec![],
-                    card: None,
-                    targets,
-                }
+                );
+                parts.bar = Some(bar);
+                parts.targets = targets;
+                parts
             }
-            Mode::Stage => self.stage_parts(s, targets),
+            Mode::Room => self.room_parts(s),
+            Mode::Stage => self.stage_parts(s),
             Mode::Full => {
                 let frame = Rect::new(0, 0, g.w, g.h);
-                let dock = s.dock.then(|| {
+                let mut parts = Parts::new(frame, frame);
+                if s.dock {
                     let (r, buttons) = self.dock_box();
-                    targets.extend(buttons);
-                    r
-                });
-                Parts {
-                    frame,
-                    content: frame,
-                    bar: None,
-                    foot: None,
-                    dock,
-                    identity: None,
-                    menu: None,
-                    settings: None,
-                    devices: vec![],
-                    card: None,
-                    targets,
+                    parts.dock = Some(r);
+                    parts.targets = buttons;
+                } else if s.held {
+                    parts.targets.push((Target::Raise, self.grip()));
                 }
+                parts
             }
         };
         self.content_card(s, &mut parts);
         self.settings_box(s, &mut parts);
         Some(parts)
     }
-    /// The dock at the bottom of full screen, where it shows when it shows:
-    /// the Stop of each device in use, then the way back and out.
-    pub(super) fn dock_box(&self) -> (Rect, Vec<(Target, Rect)>) {
-        let g = &self.geometry;
-        let stops = self.activity.session.as_deref().map(stops);
-        let stops = stops.unwrap_or_default();
-        // A line of 9 px with its space parts them.
-        let line = if stops.is_empty() { 0 } else { 9 };
-        let w = 8 + line + (stops.len() as i32 + 2) * DOCK;
-        let r = Rect::new((g.w as i32 - w) / 2, g.h as i32 - 14 - 50, w as u32, 50);
-        let mut x = r.x + 5;
-        let mut buttons = vec![];
-        for t in stops.into_iter().chain([Target::Exit, Target::Leave]) {
-            if t == Target::Exit {
-                x += line;
-            }
-            buttons.push((t, Rect::new(x, r.y + 5, 40, 40)));
-            x += DOCK;
-        }
-        (r, buttons)
-    }
-    /// The card over content that is loading or failed. A failure offers a
+    /// Whether the content is there. One that failed has a card with a
     /// reload and the way out.
     fn content_card(&self, s: &Session, parts: &mut Parts) {
-        let Some(state) = s.state(self.activity.clock) else {
-            return;
+        let reason = match s.state(self.activity.clock) {
+            None => return,
+            Some(Ok(())) => {
+                parts.loading = true;
+                return;
+            }
+            Some(Err(reason)) => reason,
         };
         let c = parts.content;
         let w = 360.min(c.width.saturating_sub(32));
-        let (lines, buttons) = match &state {
-            Ok(()) => (vec![web!("common.loading").to_owned()], vec![]),
-            Err(reason) => (
-                wrap(reason, 14, w.saturating_sub(40))
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-                vec![
-                    (Target::Retry, web!("activities.reload")),
-                    (Target::Quit, leave_label(s)),
-                ],
-            ),
-        };
-        let h = 20
-            + 24
-            + 12
-            + lines.len() as u32 * 20
-            + if buttons.is_empty() { 20 } else { 16 + 36 + 20 };
+        let lines = wrap(&reason, 14, w.saturating_sub(40)).filter(|l| !l.is_empty());
+        let lines: Vec<_> = lines.map(str::to_owned).collect();
+        let buttons = [
+            (Target::Retry, web!("activities.reload")),
+            (Target::Quit, leave_label(s)),
+        ];
+        let h = 20 + 24 + 12 + lines.len() as u32 * 20 + 16 + 36 + 20;
         let r = Rect::new(
             c.x + (c.width.saturating_sub(w) / 2) as i32,
             c.y + (c.height.saturating_sub(h) / 2) as i32,
@@ -395,81 +329,6 @@ impl ChatScene {
             x -= 8;
         }
         parts.card = Some((r, lines));
-    }
-    /// The activity's settings, over its bar, in the web client's order:
-    /// the game's sound, the call's volume, the dock's rule, a reload and
-    /// the voice settings. The call's rows are there only in a call.
-    fn settings_box(&self, s: &Session, parts: &mut Parts) {
-        let Some(button) = parts
-            .targets
-            .iter()
-            .find(|(t, _)| *t == Target::Settings)
-            .map(|(_, r)| *r)
-            .filter(|_| s.settings)
-        else {
-            return;
-        };
-        let f = parts.frame;
-        let w = 288.min(f.width.saturating_sub(16));
-        let row = w.saturating_sub(12);
-        // Each row from the box's top; the game's sound is under its words.
-        let mut rows = vec![
-            (Target::Volume, Rect::new(12, 78, w.saturating_sub(24), 20)),
-            (Target::Mute, Rect::new(6, 106, row, 32)),
-        ];
-        let mut y = 138;
-        if s.voice() && self.voice.is_some() {
-            let track = Rect::new(12, y + 32, w.saturating_sub(24), 20);
-            rows.push((Target::CallVolume, track));
-            y += 56;
-        }
-        // A caption, then a row for each device it may ask for.
-        let mut devices = vec![];
-        let listed = s.body.devices();
-        if !listed.is_empty() {
-            y += RULE + CAPTION;
-            for (device, used) in listed {
-                let (lines, end) = device_words(device, used, row);
-                let h = 36.max(lines.len() as u32 * NAME + 4);
-                if used {
-                    let button =
-                        Rect::new(6 + end, y + (h as i32 - 28) / 2, row - 8 - end as u32, 28);
-                    rows.push((Target::StopListed(device), button));
-                }
-                devices.push((device, used, Rect::new(6, y, row, h)));
-                y += h as i32;
-            }
-        }
-        let dock = 8 + 18 + dock_detail(w).len() as u32 * 16 + 8;
-        rows.push((Target::DockAlways, Rect::new(6, y + 7, row, dock)));
-        y += 7 + dock as i32;
-        rows.push((Target::Reload, Rect::new(6, y + 7, row, 36)));
-        y += 7 + 36;
-        if s.voice() {
-            rows.push((Target::VoiceSettings, Rect::new(6, y, row, 36)));
-            y += 36;
-        }
-        let h = (y + 6) as u32;
-        let x = button
-            .x
-            .clamp(f.x + 8, (f.x + f.width as i32 - 8 - w as i32).max(f.x + 8));
-        // Under the window's title bar, over the room's bar; always on screen.
-        let y = if parts.bar.is_some() {
-            button.y + button.height as i32 + 6
-        } else {
-            button.y - 8 - h as i32
-        };
-        let bottom = self.geometry.h as i32 - 8 - h as i32;
-        let r = Rect::new(x, y.clamp(8, bottom.max(8)), w, h);
-        let placed = |at: Rect| Rect::new(r.x + at.x, r.y + at.y, at.width, at.height);
-        parts
-            .targets
-            .extend(rows.into_iter().map(|(t, at)| (t, placed(at))));
-        parts.devices = devices
-            .into_iter()
-            .map(|(device, used, at)| (device, used, placed(at)))
-            .collect();
-        parts.settings = Some(r);
     }
     /// What happens to the hosting when you leave.
     pub(super) fn handover(&self) -> String {
@@ -527,7 +386,7 @@ impl ChatScene {
     /// The line the app draws over any content while the room is out of
     /// reach or has said something: its icon and words.
     pub(super) fn status_line(s: &Session) -> Option<(&'static str, &'static str)> {
-        if s.presence.offline {
+        if s.presence.offline && !s.body.speaks() {
             Some(("wifi", web!("activities.reconnecting")))
         } else {
             s.presence
@@ -596,8 +455,12 @@ impl ChatScene {
         if !s.confirm && self.activity_covered(self.activity_mode()?) {
             return None;
         }
-        if s.drag.is_some() {
-            return Some(Cursor::Pointer);
+        if let Some((t, ..)) = s.drag {
+            return Some(match t {
+                Target::Grab => Cursor::Grabbing,
+                Target::Size => Cursor::ResizeCorner,
+                _ => Cursor::Pointer,
+            });
         }
         let xy = self.pointer?;
         if s.confirm {
@@ -615,6 +478,8 @@ impl ChatScene {
         let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
         match hit {
             Some(Target::Body) => Some(s.body.cursor(parts.page(), xy)),
+            Some(Target::Grab) => Some(Cursor::Grab),
+            Some(Target::Size) => Some(Cursor::ResizeCorner),
             Some(_) => Some(Cursor::Pointer),
             None if inside || self.activity_mode() == Some(Mode::Full) => Some(Cursor::Default),
             None => None,
@@ -626,19 +491,20 @@ impl ChatScene {
             || parts.settings.is_some_and(|m| m.contains(x, y))
     }
     pub(super) fn session_hit(&self, parts: &Parts, (x, y): (i32, i32)) -> Option<Target> {
-        if let Some(t) = parts
-            .targets
-            .iter()
-            .rev()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(t, _)| *t)
-        {
-            return Some(t);
+        // The settings and the menu lie over the rest of the bar.
+        let popup = Self::activity_popup(parts, (x, y));
+        let raised = |t: Target| {
+            matches!(t, Target::Change | Target::End) || parts.rows.iter().any(|(k, _)| *k == t)
+        };
+        let hit = parts.targets.iter().rev();
+        let mut hit = hit.filter(|(t, r)| r.contains(x, y) && raised(*t) == popup);
+        if let Some((t, _)) = hit.next() {
+            return Some(*t);
         }
-        if Self::activity_popup(parts, (x, y)) || !parts.page().contains(x, y) {
+        if popup || !parts.page().contains(x, y) {
             return None;
         }
-        if parts.dock.is_some_and(|d| d.contains(x, y)) || parts.card.is_some() {
+        if parts.dock.is_some_and(|d| d.contains(x, y)) || !parts.open() {
             return None;
         }
         Some(Target::Body)
@@ -646,19 +512,18 @@ impl ChatScene {
     /// The stops in the order Tab visits them: the body, then the app's.
     pub(super) fn session_order(&self, parts: &Parts) -> Vec<Target> {
         let mut order = vec![];
-        if parts.card.is_none() {
+        if parts.open() {
             order.push(Target::Body);
         }
-        order.extend(
-            parts
-                .targets
-                .iter()
-                .map(|(t, _)| *t)
-                .filter(|t| *t != Target::Size),
-        );
+        let all = parts.all().into_iter().map(|(t, _)| t);
+        order.extend(all.filter(|t| *t != Target::Size));
+        // The dock is there for the keyboard while it is down, and comes up.
+        if self.activity_mode() == Some(Mode::Full) && parts.dock.is_none() {
+            order.extend(self.dock_box().1.into_iter().map(|(t, _)| t));
+        }
         order
     }
-    pub(super) fn session_event(&mut self, event: &Event, now: u64) -> bool {
+    pub(super) fn session_event(&mut self, event: &Event) -> bool {
         let Some(mode) = self.activity_mode() else {
             return false;
         };
@@ -672,7 +537,7 @@ impl ChatScene {
         // On the stage the stage hands the body its input; this view takes
         // only what its own controls there are given.
         if mode == Mode::Stage {
-            return self.stage_controls_event(event, now);
+            return self.stage_controls_event(event);
         }
         let Some(parts) = self.session_parts() else {
             return false;
@@ -686,7 +551,6 @@ impl ChatScene {
         let area = self.window_area();
         let g_h = self.geometry.h as i32;
         let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
-        let always = self.activity.dock_always;
         let s = self.activity.session.as_mut().unwrap();
         let content = parts.page();
         let within = |xy: Option<(i32, i32)>| {
@@ -729,16 +593,8 @@ impl ChatScene {
                 if mode == Mode::Full {
                     // An activity may keep the edge for itself: then only
                     // the dock already under the pointer stays.
-                    let held = s.body.holds_edge() && !always;
-                    if held {
-                        s.dock_until = 0;
-                    }
-                    s.near = if held {
-                        parts.dock.is_some_and(|d| d.contains(*x, *y))
-                    } else {
-                        *y >= g_h - 96
-                    };
-                    s.dock = s.near || s.dock_until > now || s.focus.is_some_and(Target::docked);
+                    s.near = parts.dock.is_some_and(|d| d.contains(*x, *y))
+                        || (!s.held && *y >= g_h - WAKE);
                 }
                 // A press the body holds follows the pointer off it; a
                 // pointer off the body leaves it.
@@ -789,6 +645,15 @@ impl ChatScene {
                 match (hit, pointer) {
                     (Some(t @ (Target::Grab | Target::Size)), Some(xy)) if mode == Mode::Window => {
                         s.drag = Some((t, xy, s.frame));
+                        // A second press soon after enlarges it as it comes up.
+                        let now = self.activity.clock;
+                        let near =
+                            |a: (i32, i32)| (a.0 - xy.0).abs().max((a.1 - xy.1).abs()) <= DOUBLE.1;
+                        let again = s.grabbed.take();
+                        let twice = again.is_some_and(|(at, xy)| at + DOUBLE.0 >= now && near(xy));
+                        if t == Target::Grab {
+                            s.grabbed = Some((if twice { TWICE } else { now }, xy));
+                        }
                     }
                     (Some(t), Some(xy)) if t.slider() => {
                         if let Some(r) = track(t) {
@@ -804,13 +669,17 @@ impl ChatScene {
             }
             Event::Up => {
                 if let Some((t, ..)) = s.drag.take() {
-                    if !t.slider() {
-                        self.activity.frame = Some(s.frame);
-                    }
+                    s.pressed = None;
                     if t == Target::CallVolume {
                         keep_call_volume(&mut self.voice);
                     }
-                    s.pressed = None;
+                    let twice = s.grabbed.is_some_and(|(at, _)| at == TWICE);
+                    if !t.slider() {
+                        self.keep_window();
+                    }
+                    if t == Target::Grab && twice {
+                        self.session_fire(Target::Maximize);
+                    }
                     return true;
                 }
                 let Some(pressed) = s.pressed.take() else {
@@ -822,16 +691,27 @@ impl ChatScene {
                 }
                 fire = (hit == Some(pressed)).then_some(pressed);
             }
-            Event::Scroll(_) => {
+            Event::Scroll(d) => {
+                let over = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
+                if parts.settings.is_some_and(over) {
+                    s.scroll_settings(&parts, *d);
+                    return true;
+                }
                 if hit == Some(Target::Body) {
                     s.body.input(content, event, pointer, &s.handle);
                     return true;
                 }
                 return within(pointer);
             }
+            // The app lost the focus: the menus close, and the dock may drop.
             Event::Blur => {
                 s.drag = None;
                 s.pressed = None;
+                s.menu = false;
+                s.settings = false;
+                if s.dock_until == STAYS {
+                    s.dock_until = 0;
+                }
                 return false;
             }
             _ if !s.focused && mode != Mode::Full => return false,
@@ -852,9 +732,7 @@ impl ChatScene {
             }
             Event::Tab { reverse } if !order.is_empty() => {
                 tab(s, &order, content, *reverse);
-                if mode == Mode::Full {
-                    s.dock = s.near || s.focus.is_some_and(Target::docked) || s.dock_until > now;
-                }
+                self.reveal_setting();
             }
             Event::Key(Key::Enter | Key::Submit) if s.focus.is_some_and(|f| f != Target::Body) => {
                 fire = s.focus
@@ -862,19 +740,10 @@ impl ChatScene {
             Event::Text(t) if t == " " && s.focus.is_some_and(|f| f != Target::Body) => {
                 fire = s.focus
             }
-            Event::Key(k @ (Key::Left | Key::Right)) if s.focus.is_some_and(Target::slider) => {
-                let step = if *k == Key::Left { -5 } else { 5 };
-                let t = s.focus.unwrap();
-                let level = match t {
-                    Target::Volume => s.volume,
-                    _ => self.voice.as_ref().map_or(0, |v| v.volume()),
-                };
-                let level = (i32::from(level) + step).clamp(0, 100) as u8;
-                slide(s, &mut self.voice, t, level);
-                if t == Target::CallVolume {
-                    keep_call_volume(&mut self.voice);
-                }
-            }
+            Event::Key(k)
+                if s.focus
+                    .filter(|t| t.slider())
+                    .is_some_and(|t| slide_key(s, &mut self.voice, t, *k)) => {}
             Event::Key(k @ (Key::Left | Key::Right | Key::Up | Key::Down))
                 if s.focus == Some(Target::Grab) =>
             {
@@ -888,7 +757,7 @@ impl ChatScene {
                     ),
                     area,
                 );
-                self.activity.frame = Some(s.frame);
+                self.keep_window();
             }
             Event::Extend(k @ (Key::Left | Key::Right | Key::Up | Key::Down))
                 if s.focus == Some(Target::Grab) =>
@@ -903,10 +772,10 @@ impl ChatScene {
                     ),
                     area,
                 );
-                self.activity.frame = Some(s.frame);
+                self.keep_window();
             }
             // Every other key the activity has is the body's.
-            _ if parts.card.is_none() => {
+            _ if parts.open() => {
                 let used = s.body.input(content, event, pointer, &s.handle);
                 if used && s.body.focused() {
                     s.focus = Some(Target::Body);
@@ -915,7 +784,7 @@ impl ChatScene {
             _ => {}
         }
         if let Some(t) = fire {
-            self.session_fire(t, now)
+            self.session_fire(t)
         }
         true
     }
@@ -953,10 +822,10 @@ impl ChatScene {
             _ => {}
         }
         if let Some(t) = fire {
-            self.session_fire(t, 0)
+            self.session_fire(t)
         }
     }
-    pub(super) fn session_fire(&mut self, t: Target, now: u64) {
+    pub(super) fn session_fire(&mut self, t: Target) {
         if t == Target::Change {
             self.change_activity();
             return;
@@ -982,7 +851,6 @@ impl ChatScene {
             self.activity_full_screen(t == Target::Full);
             return;
         }
-        let wide = self.geometry.w >= 768;
         let always = self.activity.dock_always;
         let Some(s) = self.activity.session.as_mut() else {
             return;
@@ -994,6 +862,21 @@ impl ChatScene {
             s.settings = false;
         }
         match t {
+            Target::Mic => {
+                if let Some(v) = &mut self.voice {
+                    v.mute()
+                }
+            }
+            Target::Headphones => {
+                if let Some(v) = &mut self.voice {
+                    v.deafen()
+                }
+            }
+            Target::Raise => {
+                s.dock = true;
+                s.dock_until = STAYS;
+                s.focus = None;
+            }
             Target::Body
             | Target::Grab
             | Target::Size
@@ -1006,40 +889,30 @@ impl ChatScene {
                     s.confirm = false
                 }
             }
-            Target::Minimize | Target::Hide => {
-                if s.mode == Mode::Window {
-                    self.activity.frame = Some(s.frame);
-                }
+            Target::Minimize => {
                 s.mode = Mode::Hidden;
+                s.windowed = false;
                 s.focused = false;
                 s.focus = None;
                 s.body.blur();
             }
             Target::Maximize => {
-                self.activity.frame = Some(s.frame);
                 s.mode = Mode::Room;
+                s.grabbed = None;
+                self.fill_room();
             }
-            Target::Restore => s.mode = Mode::Window,
-            Target::Show => {
-                s.mode = if !s.voice() && wide {
-                    Mode::Window
-                } else {
-                    Mode::Room
-                }
-            }
+            Target::Restore | Target::Show => self.show_window(),
             Target::Full => {
                 s.before = s.mode;
                 s.mode = Mode::Full;
-                // The dock shows a moment, unless the activity keeps the edge.
-                let held = s.body.holds_edge() && !always;
-                s.dock = !held;
-                s.dock_until = if held { 0 } else { now + 2500 };
-                s.focus = None;
             }
             Target::Exit => s.mode = s.before,
             Target::Close | Target::Leave | Target::Quit => self.leave_activity(),
             Target::More => s.menu = !s.menu,
-            Target::Settings => s.settings = !s.settings,
+            Target::Settings => {
+                s.settings = !s.settings;
+                s.scroll = 0;
+            }
             Target::Stop(device) | Target::StopListed(device) => {
                 s.body.stop_device(device);
                 // Its button goes with it.
@@ -1047,6 +920,8 @@ impl ChatScene {
                     s.focus = Some(Target::Settings);
                 }
             }
+            Target::Rail if self.social.open => self.dm_drawer(true),
+            Target::Rail => self.shell.drawer = !self.shell.drawer,
             Target::DockAlways => {
                 // A refused write keeps the answer until the app closes.
                 let always = !always;
@@ -1087,122 +962,57 @@ impl ChatScene {
         };
         let session = self.activity.session.as_ref().unwrap();
         let hover = self.pointer.and_then(|xy| self.session_hit(&parts, xy));
-        let lit = |t: Target| hover == Some(t) || (session.focused && session.focus == Some(t));
-        let focus = |s: &mut Surface, t: Target, r: Rect, radius: u32| {
-            if session.focused && session.focus == Some(t) {
-                s.border(r, radius, 2, LILAC)
-            }
-        };
         let f = parts.frame;
-        let backdrop = session.body.backdrop();
         let mode = self.activity_mode();
-        match mode {
-            Some(Mode::Full) => {
-                s.fill(f, backdrop);
-            }
-            _ if parts.bar.is_some() => {
-                s.rounded(
-                    Rect::new(f.x - 2, f.y + 2, f.width + 4, f.height + 8),
-                    16,
-                    Color::rgba(0, 0, 0, 70),
-                );
-                s.rounded(f, 12, PANEL);
-            }
-            _ => s.fill(f, ROOM),
+        if mode == Some(Mode::Full) {
+            s.fill(f, CANVAS);
+            self.paint_content(s, &parts, hover);
+            self.paint_full_dock(s, session, hover);
+            self.paint_settings(s, &parts, session, hover);
+            return;
         }
-        if parts.bar.is_none() && mode != Some(Mode::Full) {
-            s.rounded(parts.content, 10, backdrop);
-        } else if let Some(bar) = parts.bar {
-            s.with_clip(parts.content, |s| {
-                s.rounded(
-                    Rect::new(
-                        f.x,
-                        parts.content.y - 12,
-                        f.width,
-                        parts.content.height + 12,
-                    ),
-                    12,
-                    backdrop,
-                )
-            });
-            s.fill(Rect::new(bar.x, bar.y + BAR as i32 - 1, bar.width, 1), LINE);
-            self.activity_mark(
-                s,
-                &session.handle.install,
-                &session.handle.title,
-                bar.x + 10,
-                bar.y + 9,
-                22,
-            );
-            let grab = parts
-                .targets
-                .iter()
-                .find(|(t, _)| *t == Target::Grab)
-                .unwrap()
-                .1;
-            // GIPHY's mark, owed while GIPHY's pictures show, ends the title.
-            let giphy = session.body.giphy() && grab.width >= 40 + 60 + page::GIPHY.0 + 14;
-            let end = grab.x + grab.width as i32 - 6;
-            let end = if giphy {
-                end - page::GIPHY.0 as i32 - 8
-            } else {
-                end
-            };
-            // `.act-window-title`: 14 px at 600, over the bar's rule.
-            view::label_face(
-                s,
-                bar.x + 40,
-                bar.y + centred(14, BAR - 1),
-                end,
-                &session.handle.title,
-                Face::new(14, 600),
-                INK,
-            );
-            if giphy {
-                page::paint_giphy(s, end + 8, bar.y + 12);
-            }
-            focus(
-                s,
-                Target::Grab,
-                Rect::new(grab.x + 4, grab.y + 4, grab.width.saturating_sub(8), 32),
-                6,
-            );
-            s.border(f, 12, 1, LINE);
+        if let Some(bar) = parts.bar {
+            self.paint_window(s, &parts, session, bar);
+            self.paint_space(s, &parts, hover);
+            self.paint_tools(s, &parts, session, hover);
+        } else {
+            s.fill(f, ROOM);
+            self.paint_space(s, &parts, hover);
+            let second = self.geometry.w > 640;
+            self.paint_foot(s, &parts, session, hover, second);
         }
-        self.paint_content(s, &parts, hover);
-        // The dock goes under its own buttons.
-        if let Some(d) = parts.dock {
+        self.paint_settings(s, &parts, session, hover);
+    }
+    /// `.act-window`: its shadow, its edge and its title bar.
+    fn paint_window(&self, s: &mut Surface, parts: &Parts, session: &Session, bar: Rect) {
+        let f = parts.frame;
+        let tones = &self.appearance.tones;
+        s.shadow(f, CORNER, 34, 90, tones.elev_modal);
+        let edge = Rect::new(f.x - 1, f.y - 1, f.width + 2, f.height + 2);
+        s.border(edge, CORNER + 1, 1, LINE);
+        s.rounded(f, CORNER, ROOM);
+        s.with_clip(bar, |s| {
             s.rounded(
-                Rect::new(d.x - 2, d.y + 2, d.width + 4, d.height + 8),
-                20,
-                Color::rgba(0, 0, 0, 90),
+                Rect::new(bar.x, bar.y, bar.width, bar.height + CORNER),
+                CORNER,
+                PANEL,
             );
-            s.rounded(d, 18, OVER);
-            s.border(d, 18, 1, LINE);
-            let exit = parts.targets.iter().find(|(t, _)| *t == Target::Exit);
-            if let Some((_, r)) = exit.filter(|(_, r)| r.x > d.x + 5) {
-                s.fill(Rect::new(r.x - 6, d.y + 14, 1, 22), LINE);
-            }
-        }
-        self.paint_tools(s, &parts, session, &lit, &focus);
-        if let Some(foot) = parts.foot {
-            self.paint_foot(s, foot, &parts, session, &lit);
-        }
-        if parts.dock.is_some() {
-            let r = parts
-                .targets
-                .iter()
-                .find(|(t, _)| *t == Target::Leave)
-                .unwrap()
-                .1;
-            if lit(Target::Leave) {
-                s.rounded(r, 12, DANGER_SOFT)
-            }
-            icon(s, "signout", r.x + 11, r.y + 11, 18, RED);
-            focus(s, Target::Leave, r, 12);
-        }
-        if let Some(r) = parts.settings {
-            self.paint_settings(s, r, &parts, session, &lit, &focus);
+            let line = Rect::new(bar.x, bar.y + BAR as i32 - 1, bar.width, 1);
+            s.fill(line, tones.line_subtle);
+        });
+        let (install, title) = (&session.handle.install, &session.handle.title);
+        self.activity_mark(s, install, title, bar.x + 10, bar.y + 9, 22);
+        let at = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
+        let Some(grab) = at(Target::Grab) else {
+            return;
+        };
+        // `.act-window-title`: 14 px at 600, over the bar's rule.
+        let end = grab.x + grab.width as i32;
+        let y = bar.y + centred(14, BAR - 1);
+        view::label_face(s, bar.x + 40, y, end, title, Face::new(14, 600), INK);
+        if session.rings(Target::Grab) {
+            let within = Rect::new(bar.x + 10, bar.y + 9, (end - bar.x - 10).max(0) as u32, 22);
+            self.rail_ring(s, within, 6, 2, true);
         }
     }
     /// The icons among the targets: the window's buttons and the tools.
@@ -1211,63 +1021,103 @@ impl ChatScene {
         s: &mut Surface,
         parts: &Parts,
         session: &Session,
-        lit: &dyn Fn(Target) -> bool,
-        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
+        hover: Option<Target>,
     ) {
-        let hover_bg = if parts.dock.is_some() { SOFT } else { OVER };
-        let radius = if parts.bar.is_some() { 6 } else { 12 };
         for (t, r) in &parts.targets {
-            let name = match t {
-                Target::Minimize | Target::Hide => "minimize",
-                Target::Maximize => "maximize",
-                Target::Close => "x",
-                Target::Restore => "restore",
-                Target::Full => "expand",
-                Target::Exit => "collapse",
-                Target::Settings => "sliders",
-                Target::Sound if session.muted => "volumeCross",
-                Target::Sound => "sound",
-                Target::Stop(device) => {
-                    self.paint_stop(s, *device, *r, radius, lit(*t));
-                    focus(s, *t, *r, radius);
-                    continue;
-                }
-                _ => continue,
-            };
-            let on = *t == Target::Settings && session.settings;
-            if lit(*t) || on {
-                s.rounded(*r, radius, hover_bg)
+            if *t != Target::Leave {
+                self.paint_activity_button(
+                    s,
+                    session,
+                    *t,
+                    *r,
+                    hover == Some(*t),
+                    parts.bar.is_some(),
+                );
             }
-            let size = if r.width >= 40 { 18 } else { 16 };
-            let color = if *t == Target::Sound && session.muted {
-                RED
-            } else if lit(*t) || on {
-                INK
-            } else {
-                BODY
-            };
-            icon(
-                s,
-                name,
-                r.x + (r.width as i32 - size as i32) / 2,
-                r.y + (r.height as i32 - size as i32) / 2,
-                size,
-                color,
-            );
-            focus(s, *t, *r, radius);
         }
     }
-    /// The Stop of a device in use, lit with a dot, as `.vc-btn.on.act-rec`.
-    fn paint_stop(&self, s: &mut Surface, device: Device, r: Rect, radius: u32, hover: bool) {
-        s.rounded(r, radius, if hover { OVER } else { BRAND });
-        let size = if r.width >= 40 { 18 } else { 16 };
-        let inset = (r.width as i32 - size as i32) / 2;
-        let ink = if hover { INK } else { ON_BRAND };
-        icon(s, device_icon(device), r.x + inset, r.y + inset, size, ink);
-        let (right, top) = if r.width >= 40 { (8, 7) } else { (4, 4) };
-        let dot = Rect::new(r.x + r.width as i32 - right - 7, r.y + top, 7, 7);
-        s.rounded(Rect::new(dot.x - 2, dot.y - 2, 11, 11), 6, OVER);
-        s.rounded(dot, 4, IN_USE);
+    /// One of the activity's buttons, in the window's title bar or outside
+    /// it, as the web's `.vc-btn`, `.vc-plain` and `.act-window-btn` stand.
+    pub(super) fn paint_activity_button(
+        &self,
+        s: &mut Surface,
+        session: &Session,
+        t: Target,
+        r: Rect,
+        hot: bool,
+        bar: bool,
+    ) {
+        let call = self.voice.as_ref();
+        let muted = call.is_some_and(|v| v.muted);
+        let deaf = call.is_some_and(|v| v.deaf);
+        let (name, size) = match t {
+            Target::Minimize => ("minimize", 16),
+            Target::Rail => ("list", 18),
+            Target::Maximize => ("maximize", 15),
+            Target::Close => ("x", 16),
+            Target::Restore => ("restore", 18),
+            Target::Full => ("expand", if bar { 16 } else { 18 }),
+            Target::Exit => ("collapse", 18),
+            Target::Leave => ("signout", 18),
+            Target::Stop(device) => (device_icon(device), 19),
+            Target::Settings => ("sliders", 19),
+            Target::Sound if session.muted => ("volumeCross", 19),
+            Target::Sound => ("sound", 19),
+            Target::Mic if muted => ("micSlash", 18),
+            Target::Mic => ("mic", 18),
+            Target::Headphones if deaf => ("headphonesSlash", 18),
+            Target::Headphones => ("headphones", 18),
+            _ => return,
+        };
+        let off = match t {
+            Target::Sound => session.muted,
+            Target::Mic => muted,
+            Target::Headphones => deaf,
+            _ => false,
+        };
+        let danger = self.appearance.tones.danger_soft;
+        let clear = Color::default();
+        let (ground, ink) = match t {
+            Target::Settings if session.settings => (BRAND, ON_BRAND),
+            _ if off => (danger, RED),
+            Target::Leave => (if hot { danger } else { clear }, RED),
+            _ if hot => (OVER, INK),
+            Target::Stop(_) => (BRAND, ON_BRAND),
+            Target::Full | Target::Restore => (clear, DIM),
+            _ => (clear, BODY),
+        };
+        let window = matches!(t, Target::Minimize | Target::Maximize | Target::Close);
+        let radius = if window || t == Target::Rail { 6 } else { 12 };
+        let ground = s.ease("activity button", t, ground, FAST);
+        let ink = s.ease("activity button ink", t, ink, FAST);
+        s.rounded(r, radius, ground);
+        let x = r.x + (r.width as i32 - size) / 2;
+        let y = r.y + (r.height as i32 - size) / 2;
+        icon(s, name, x, y, size as u32, ink);
+        if matches!(t, Target::Stop(_)) {
+            // `.act-rec::after`: a device in use has a dot.
+            let right = if r.width == 40 { 7 } else { 8 };
+            let dot = Rect::new(r.x + r.width as i32 - right - 7, r.y + 7, 7, 7);
+            let tones = &self.appearance.tones;
+            s.rounded(
+                Rect::new(dot.x - 2, dot.y - 2, 11, 11),
+                6,
+                tones.surface_pop,
+            );
+            s.rounded(dot, 4, tones.danger_line);
+        }
+        if session.rings(t) {
+            // The window's own buttons keep the ring inside, in the accent.
+            self.rail_ring(s, r, radius, if window { -2 } else { 2 }, window);
+        }
+    }
+    /// `.activity-viewport`: the activity in the middle of its space, whose
+    /// round corners cut it too.
+    pub(super) fn paint_space(&self, s: &mut Surface, parts: &Parts, hover: Option<Target>) {
+        let r = parts.content;
+        s.rounded(r, SPACE_RADIUS, self.appearance.tones.surface_stage);
+        s.with_clip(r, |s| self.paint_content(s, parts, hover));
+        s.outside_corners(r, SPACE_RADIUS, ROOM);
     }
     /// What fills the content: the body, or the card over loading or a
     /// failure, and the line about the room over either. The window, the
@@ -1282,6 +1132,7 @@ impl ChatScene {
             }
         };
         match &parts.card {
+            None if parts.loading => {}
             None => {
                 let over = self.pointer.filter(|_| hover == Some(Target::Body));
                 let keyed = session.focused && session.focus == Some(Target::Body);
@@ -1304,18 +1155,9 @@ impl ChatScene {
         focus: &dyn Fn(&mut Surface, Target, Rect, u32),
     ) {
         let session = self.activity.session.as_ref().unwrap();
-        let failed = parts.targets.iter().any(|(t, _)| *t == Target::Retry);
         s.rounded(r, 14, ROOM);
         s.border(r, 14, 1, LINE);
-        let name = if failed { "warning" } else { "game" };
-        icon(
-            s,
-            name,
-            r.x + 20,
-            r.y + 20,
-            24,
-            if failed { RED } else { LILAC },
-        );
+        icon(s, "warning", r.x + 20, r.y + 20, 24, RED);
         for (i, line) in lines.iter().enumerate() {
             draw(s, r.x + 20, r.y + 57 + i as i32 * 20, line, 14, INK);
         }
@@ -1337,316 +1179,6 @@ impl ChatScene {
             focus(s, *t, *b, 10);
         }
     }
-    pub(super) fn paint_settings(
-        &self,
-        s: &mut Surface,
-        r: Rect,
-        parts: &Parts,
-        session: &Session,
-        lit: &dyn Fn(Target) -> bool,
-        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
-    ) {
-        let at = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
-        s.rounded(
-            Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 4),
-            13,
-            Color::rgba(0, 0, 0, 80),
-        );
-        s.rounded(r, 12, OVER);
-        s.border(r, 12, 1, LINE);
-        let end = r.x + r.width as i32 - 12;
-        // `.qm-head b`: 13 px at 600.
-        let title = web!("activities.settings");
-        view::label_face(s, r.x + 12, r.y + 12, end, title, Face::new(13, 600), INK);
-        let detail = web!("activities.settingsDetail");
-        view::label(s, r.x + 12, r.y + 32, end, detail, 12, DIM);
-        // A slider with its name and value over it: `.act-field > span` is
-        // 12 px at 600, its `output` 500 with tabular figures.
-        let slider =
-            |s: &mut Surface, t: Target, track: Rect, name: &str, value: &str, level: u8| {
-                Face::new(12, 600).draw(s, r.x + 12, track.y - 22, name, BODY);
-                let face = Face::new(12, 500).tabular();
-                face.draw(s, end - face.width(value) as i32, track.y - 22, value, DIM);
-                let fill = track.width * u32::from(level) / 100;
-                let line = Rect::new(track.x, track.y + 8, track.width, 4);
-                s.rounded(line, 2, FIELD);
-                let tint = if t == Target::Volume && session.muted {
-                    DIM
-                } else {
-                    BRAND
-                };
-                s.rounded(Rect::new(line.x, line.y, fill, 4), 2, tint);
-                let knob = Rect::new(track.x + fill as i32 - 7, track.y + 3, 14, 14);
-                s.rounded(knob, 7, if lit(t) { WHITE } else { INK });
-                focus(s, t, knob, 7);
-            };
-        // A box to tick, its name, and what it means under it.
-        let check =
-            |s: &mut Surface, t: Target, row: Rect, on: bool, name: &str, lines: &[&str]| {
-                if lit(t) {
-                    s.rounded(row, 8, SOFT)
-                }
-                let tick = Rect::new(row.x + 6, row.y + 8, 16, 16);
-                if on {
-                    s.rounded(tick, 4, BRAND);
-                    icon(s, "check", tick.x + 2, tick.y + 2, 12, ON_BRAND);
-                } else {
-                    s.border(tick, 4, 1, DIM);
-                }
-                draw(s, row.x + 30, row.y + 8, name, 13, INK);
-                for (i, line) in lines.iter().enumerate() {
-                    draw(s, row.x + 30, row.y + 28 + i as i32 * 16, line, 12, DIM);
-                }
-                focus(s, t, row, 8);
-            };
-        let rule = |s: &mut Surface, y: i32| s.fill(Rect::new(r.x + 1, y, r.width - 2, 1), LINE);
-        let item = |s: &mut Surface, t: Target, row: Rect, name: &str, label: &str| {
-            if lit(t) {
-                s.rounded(row, 8, SOFT)
-            }
-            icon(s, name, row.x + 8, row.y + 10, 15, BODY);
-            draw(s, row.x + 32, row.y + 10, label, 13, INK);
-            focus(s, t, row, 8);
-        };
-        let value = if session.muted {
-            web!("activities.gameMuted").to_owned()
-        } else {
-            format!("{}%", session.volume)
-        };
-        if let Some(track) = at(Target::Volume) {
-            let name = web!("activities.gameAudio");
-            slider(s, Target::Volume, track, name, &value, session.volume);
-        }
-        if let Some(row) = at(Target::Mute) {
-            let name = web!("activities.gameMute");
-            check(s, Target::Mute, row, session.muted, name, &[]);
-        }
-        if let (Some(track), Some(v)) = (at(Target::CallVolume), self.voice.as_ref()) {
-            rule(s, track.y - 29);
-            let level = v.volume();
-            let name = web!("activities.callVolume");
-            slider(
-                s,
-                Target::CallVolume,
-                track,
-                name,
-                &format!("{level}%"),
-                level,
-            );
-        }
-        if let Some((_, _, first)) = parts.devices.first() {
-            let top = first.y - CAPTION;
-            rule(s, top - 5);
-            // `.qm-caption`: 11 px at 600, its line box 8 px from the top.
-            let caption = web!("activities.devicesUsed");
-            let y = top + 8 + centred(11, 18);
-            Face::new(11, 600).draw(s, r.x + 14, y, caption, DIM);
-        }
-        for (device, used, row) in &parts.devices {
-            let middle = row.y + row.height as i32 / 2;
-            icon(s, device_icon(*device), row.x + 8, middle - 8, 16, BODY);
-            let (lines, end) = device_words(*device, *used, row.width);
-            let rest = NAME * (lines.len() as u32).saturating_sub(1);
-            let mut y = row.y + centred(13, row.height - rest);
-            for line in lines {
-                draw(s, row.x + 34, y, &line, 13, BODY);
-                y += NAME as i32;
-            }
-            let t = Target::StopListed(*device);
-            let Some(b) = at(t).filter(|_| *used) else {
-                let idle = web!("activities.deviceIdle");
-                let y = row.y + centred(12, row.height);
-                Face::new(12, 400).draw(s, row.x + end, y, idle, DIM);
-                continue;
-            };
-            s.rounded(b, 8, if lit(t) { OVER } else { SOFT });
-            let label = Face::new(12, 600);
-            let y = b.y + centred(12, b.height);
-            label.draw(s, b.x + 10, y, device_stop(*device), INK);
-            focus(s, t, b, 8);
-        }
-        if let Some(row) = at(Target::DockAlways) {
-            rule(s, row.y - 4);
-            let name = web!("activities.dockAlways");
-            let always = self.activity.dock_always;
-            check(
-                s,
-                Target::DockAlways,
-                row,
-                always,
-                name,
-                &dock_detail(r.width),
-            );
-        }
-        if let Some(row) = at(Target::Reload) {
-            rule(s, row.y - 4);
-            item(s, Target::Reload, row, "refresh", web!("activities.reload"));
-        }
-        if let Some(row) = at(Target::VoiceSettings) {
-            let label = web!("activities.voiceSettings");
-            item(s, Target::VoiceSettings, row, "gear", label);
-        }
-    }
-    pub(super) fn paint_foot(
-        &self,
-        s: &mut Surface,
-        foot: Rect,
-        parts: &Parts,
-        session: &Session,
-        lit: &dyn Fn(Target) -> bool,
-    ) {
-        // On the stage the web drops words by the stage's width; the room's
-        // bar has its own rule and a line before the way out.
-        let stage = self.activity_mode() == Some(Mode::Stage);
-        let (second, word) = if stage {
-            self.stage_words()
-        } else {
-            (foot.width >= 640, foot.width >= 640)
-        };
-        // GIPHY's mark, owed while GIPHY's pictures show, after the tools
-        // when there is room for it.
-        let of = |ts: &[Target]| -> Vec<Rect> {
-            let rs = parts.targets.iter().filter(|(t, _)| ts.contains(t));
-            rs.map(|(_, r)| *r).collect()
-        };
-        // The settings end the tools.
-        let tools = of(&[Target::Settings]);
-        let buttons = of(&[Target::Full, Target::Restore, Target::Hide]);
-        if session.body.giphy()
-            && let Some(from) = tools.iter().map(|r| r.x + r.width as i32).max()
-            && let Some(to) = buttons.iter().map(|r| r.x).min()
-            && to - from >= page::GIPHY.0 as i32 + 16
-        {
-            page::paint_giphy(s, from + 8, foot.y + 17 + (40 - page::GIPHY.1 as i32) / 2);
-        }
-        if let Some(r) = parts.identity.filter(|r| r.width >= 50) {
-            let line = Self::identity_line(session);
-            s.rounded(r, 16, OVER);
-            s.border(r, 16, 1, LINE);
-            self.activity_mark(
-                s,
-                &session.handle.install,
-                &session.handle.title,
-                r.x + 7,
-                r.y + 8,
-                34,
-            );
-            let end = r.x + r.width as i32 - 12;
-            // Narrower than a word, the mark is alone.
-            let words = end - (r.x + 51) >= 12;
-            let title = &session.handle.title;
-            if words && second {
-                view::label_face(s, r.x + 51, r.y + 8, end, title, id_face(), INK);
-                view::label(s, r.x + 51, r.y + 26, end, &line, 12, DIM);
-            } else if words {
-                view::label_face(s, r.x + 51, r.y + 15, end, title, id_face(), INK);
-            }
-        }
-        let leave = parts
-            .targets
-            .iter()
-            .find(|(t, _)| *t == Target::Leave)
-            .unwrap()
-            .1;
-        let more = parts
-            .targets
-            .iter()
-            .find(|(t, _)| *t == Target::More)
-            .map(|(_, r)| *r);
-        if !stage {
-            s.fill(Rect::new(leave.x - 7, foot.y + 25, 1, 24), LINE);
-        }
-        let pill = Rect::new(
-            leave.x,
-            leave.y,
-            leave.width + more.map_or(0, |m| m.width),
-            44,
-        );
-        s.rounded(pill, 14, DANGER_SOFT);
-        if lit(Target::Leave) {
-            s.with_clip(leave, |s| s.rounded(pill, 14, DANGER_LIT));
-        }
-        if let Some(m) = more {
-            if lit(Target::More) || session.menu {
-                s.with_clip(m, |s| s.rounded(pill, 14, DANGER_LIT));
-            }
-            s.fill(
-                Rect::new(m.x, m.y + 8, 1, 28),
-                Color::rgba(255, 131, 136, 70),
-            );
-            icon(s, "caretUp", m.x + 8, m.y + 16, 12, RED);
-        }
-        icon(s, "signout", leave.x + 14, leave.y + 14, 16, RED);
-        if word {
-            let y = leave.y + centred(13, leave.height);
-            leave_face().draw(s, leave.x + 37, y, leave_label(session), RED);
-        }
-        if session.focused && session.focus == Some(Target::Leave) {
-            s.border(leave, 14, 2, LILAC)
-        }
-        if let Some(m) = more
-            && session.focused
-            && session.focus == Some(Target::More)
-        {
-            s.border(m, 14, 2, LILAC)
-        }
-        if let Some(m) = parts.menu {
-            s.rounded(
-                Rect::new(m.x - 1, m.y + 2, m.width + 2, m.height + 4),
-                13,
-                Color::rgba(0, 0, 0, 80),
-            );
-            s.rounded(m, 12, OVER);
-            s.border(m, 12, 1, LINE);
-            let change = parts
-                .targets
-                .iter()
-                .find(|(t, _)| *t == Target::Change)
-                .unwrap()
-                .1;
-            if lit(Target::Change) {
-                s.rounded(change, 8, SOFT)
-            }
-            icon(s, "game", change.x + 10, change.y + 10, 15, INK);
-            draw(
-                s,
-                change.x + 34,
-                change.y + 10,
-                web!("activities.change"),
-                13,
-                INK,
-            );
-            if session.focused && session.focus == Some(Target::Change) {
-                s.border(change, 8, 2, LILAC)
-            }
-            let end = parts
-                .targets
-                .iter()
-                .find(|(t, _)| *t == Target::End)
-                .unwrap()
-                .1;
-            if lit(Target::End) {
-                s.rounded(end, 8, DANGER_SOFT)
-            }
-            icon(s, "stop", end.x + 10, end.y + 10, 15, RED);
-            draw(
-                s,
-                end.x + 34,
-                end.y + 10,
-                web!("activities.endForAll"),
-                13,
-                RED,
-            );
-            if session.focused && session.focus == Some(Target::End) {
-                s.border(end, 8, 2, LILAC)
-            }
-            for (i, line) in wrap(&self.handover(), 12, m.width - 16).enumerate() {
-                draw(s, m.x + 8, end.y + 42 + i as i32 * 17, line, 12, DIM);
-            }
-        }
-    }
-    /// The question before ending. It leaves as it came even when the
-    /// activity itself is gone already.
     pub(super) fn paint_confirm(&self, s: &mut Surface) {
         let session = self.activity.session.as_ref();
         let asked = session.filter(|s| s.confirm);
@@ -1706,35 +1238,6 @@ impl ChatScene {
         }
     }
 }
-/// A device's row in the settings, `row` wide: its name in the lines it
-/// takes, and where its Stop or the word that it is not in use begins.
-fn device_words(device: Device, used: bool, row: u32) -> (Vec<String>, i32) {
-    let right = if used {
-        Face::new(12, 600).width(device_stop(device)) + 20
-    } else {
-        Face::new(12, 400).width(web!("activities.deviceIdle"))
-    };
-    let end = row.saturating_sub(8 + right);
-    let lines = Face::regular(13).wrap(device_name(device), end.saturating_sub(34 + 10));
-    let lines = lines.filter(|l| !l.is_empty()).map(str::to_owned);
-    (lines.collect(), end as i32)
-}
-/// The Stop of each device the activity uses.
-fn stops(s: &Session) -> Vec<Target> {
-    let used = s.body.devices().into_iter().filter(|(_, used)| *used);
-    used.map(|(device, _)| Target::Stop(device)).collect()
-}
-/// The tools of a bar, in the web's order; one short of space leaves out the
-/// sound switch, which the settings hold too, but never a Stop.
-pub(super) fn tools(s: &Session, sound: bool) -> Vec<Target> {
-    let mut tools = vec![];
-    if sound {
-        tools.push(Target::Sound);
-    }
-    tools.extend(stops(s));
-    tools.push(Target::Settings);
-    tools
-}
 /// Tab through the app's stops, into the body and out of it again.
 fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
     let n = order.len();
@@ -1760,35 +1263,6 @@ fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
             return;
         }
     }
-}
-/// The volume a point on the slider stands for.
-pub(super) fn volume_at(track: Rect, x: i32) -> u8 {
-    ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
-}
-/// The call's volume is kept as soon as the slider is let go of.
-pub(super) fn keep_call_volume(voice: &mut Option<Controller>) {
-    if let Some(v) = voice {
-        v.write_settings()
-    }
-}
-/// Sets what a slider stands for: the game's volume, or the call's, which
-/// is the voice settings' own.
-pub(super) fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, level: u8) {
-    match t {
-        Target::Volume => set_volume(s, level),
-        _ => {
-            if let Some(v) = voice {
-                v.set_dial(Dial::Volume, level.into())
-            }
-        }
-    }
-}
-/// A new volume unmutes, as on the web.
-fn set_volume(s: &mut Session, volume: u8) {
-    s.volume = volume;
-    s.muted = false;
-    let level = s.level();
-    s.body.volume(level);
 }
 /// The line over the content while the room is out of reach or has said
 /// something, the same over every kind of activity.

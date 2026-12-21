@@ -80,12 +80,9 @@ impl ChatScene {
     pub(crate) fn dm_drawer(&mut self, open: bool) {
         self.social.home.drawer = open;
     }
-    /// Your own activity's row pressed here: this side never shows an
-    /// activity, so the row leaves for the server side. False while a
-    /// security step holds the panel.
-    pub(crate) fn dm_activity_press(&mut self) -> bool {
-        self.dm_drawer(false);
-        self.leave_direct()
+    /// The conversation open here; none among friends.
+    pub(crate) fn dm_open_id(&self) -> Option<&str> {
+        Some(self.social.conversation.as_ref()?.0.as_str())
     }
     /// Between the header and the footer: the part of the rail that scrolls,
     /// the find field and Friends with the conversations, as on the web. It

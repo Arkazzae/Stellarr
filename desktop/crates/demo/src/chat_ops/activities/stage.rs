@@ -7,12 +7,11 @@
 //! Off the call's view the activity runs on out of sight. Leaving the call
 //! leaves its activity, as the web's `ActivitiesProvider` does.
 use super::consent::device_stop;
-use super::window::{
-    Parts, Target, id_face, keep_call_volume, leave_face, leave_label, slide, tools, volume_at,
-};
+use super::foot::{LINE_SPACE, MARK, WayOut};
+use super::settings::{keep_call_volume, slide, slide_key, volume_at};
+use super::window::{Parts, SPACE_RADIUS, Target, leave_label};
 use super::*;
 use crate::shell::{ActivityBar, SlotInput, SlotKey, StageActivity};
-use stellarr_ui::text::line_count;
 
 /// One of the stage's stops: the control, where it is and its name.
 type Stop = (Control, Rect, &'static str);
@@ -28,6 +27,8 @@ fn title(s: &Session, t: Target) -> &'static str {
     match t {
         Target::Sound | Target::Volume => web!("activities.gameAudio"),
         Target::Settings => web!("activities.settings"),
+        Target::Mic => web!("voice.microphone"),
+        Target::Headphones => web!("shell.muteSound"),
         Target::Mute => web!("activities.gameMute"),
         Target::CallVolume => web!("activities.callVolume"),
         Target::DockAlways => web!("activities.dockAlways"),
@@ -126,100 +127,54 @@ impl ChatScene {
     /// the stage keeps for it; what it is and its tools stand at the left
     /// of the call's bar, the way out and the host's menu at its right end,
     /// as the web's.
-    pub(super) fn stage_parts(&self, s: &Session, mut targets: Vec<(Target, Rect)>) -> Parts {
+    pub(super) fn stage_parts(&self, s: &Session) -> Parts {
         let slot = self.activity_slot().unwrap_or_default();
         let content = Rect::new(slot.x, slot.y, slot.width, slot.height);
-        let mut parts = Parts {
-            frame: content,
-            content,
-            bar: None,
-            foot: None,
-            dock: None,
-            identity: None,
-            menu: None,
-            settings: None,
-            devices: vec![],
-            card: None,
-            targets: vec![],
-        };
+        let mut parts = Parts::new(content, content);
         let Some(bar) = self.activity_bar() else {
-            parts.targets = targets;
             return parts;
         };
-        let (second, word) = words(&bar);
+        let words = Words::of(&bar);
         let row = bar.row;
         let mid = row.y + row.height as i32 / 2;
         let host = s.presence.host;
-        let lw = if word {
-            14 + 16 + 7 + leave_face().width(leave_label(s)) + if host { 10 } else { 14 }
-        } else {
-            40
-        };
-        let end = row.x + row.width as i32;
-        let more = Rect::new(end - 28, mid - 22, 28, 44);
-        let leave_x = end - if host { 28 } else { 0 } - lw as i32;
-        targets.push((Target::Leave, Rect::new(leave_x, mid - 22, lw, 44)));
-        if host {
-            targets.push((Target::More, more));
+        let mut way = WayOut::new(words.out, host);
+        // In a row of its own the way out ends the same for everyone.
+        if bar.width <= 920 && words.out {
+            way.right = 10;
+        }
+        let out = self.way_out(s, (row.x + row.width as i32, mid), way);
+        let leave = out[0].1;
+        let beside = bar.call.is_some();
+        let mut end = leave.x;
+        if beside {
+            parts.line = Some(Rect::new(leave.x - 11, mid - 12, 1, 24));
+            end -= LINE_SPACE;
         }
         // What it is and its tools, up to the call's controls.
-        let left = row.x;
-        let limit = bar.call.map_or(leave_x, |(l, _)| l) - 12;
-        let room = (limit - left).max(0) as u32;
-        let all = tools(s, true);
-        let tools = if room >= 50 + 8 + all.len() as u32 * 44 - 4 {
-            all
-        } else {
-            tools(s, false)
-        };
-        let tools_w = tools.len() as u32 * 44 - 4;
-        let text = if bar.width <= 400 {
-            0
-        } else if second {
-            id_face()
-                .width(&s.handle.title)
-                .max(width(&Self::identity_line(s), 12))
-        } else {
-            id_face().width(&s.handle.title)
-        };
-        let full = if text == 0 {
-            50
-        } else {
-            7 + 34 + 10 + text + 12
-        };
-        let id_w = full.min(360).min(room.saturating_sub(tools_w + 8));
-        let mut x = left;
-        if id_w >= 50 {
-            parts.identity = Some(Rect::new(left, mid - 25, id_w, 50));
-            x += id_w as i32 + 8;
+        let pad = if bar.width <= 400 { 3 } else { 4 };
+        let limit = bar.call.map_or(end - 8, |(left, _)| left - 12);
+        let list = self.tools_in(s, limit - row.x, pad);
+        let tools = self.tools_width(&list, pad);
+        // GIPHY's mark ends the call's side of the bar.
+        let from = bar.call.map_or(row.x + tools + 16, |(_, right)| right + 4);
+        let mark = s.body.giphy() && end - from >= MARK;
+        if mark {
+            let y = mid - page::GIPHY.1 as i32 / 2;
+            parts.mark = Some((end - MARK + 6, y));
         }
-        for t in tools {
-            targets.push((t, Rect::new(x, mid - 20, 40, 40)));
-            x += 44;
-        }
-        parts.menu = (s.menu && host).then(|| {
-            let w = 288.min(row.width);
-            let note = self.handover();
-            let h = 4 + 36 + 36 + 6 + line_count(&note, 12, w - 16) * 17 + 8;
-            let r = Rect::new(
-                (more.x + more.width as i32 - w as i32).max(row.x),
-                more.y - 8 - h as i32,
-                w,
-                h,
-            );
-            targets.push((Target::Change, Rect::new(r.x + 4, r.y + 4, w - 8, 36)));
-            targets.push((Target::End, Rect::new(r.x + 4, r.y + 40, w - 8, 36)));
-            r
-        });
+        let limit = limit - if mark && !beside { MARK + 4 } else { 0 };
+        let space = limit - tools - 8 - row.x;
+        let shown = (words.name, words.second);
+        parts.identity = Self::identity_box(s, (row.x, mid), space, shown);
+        let x = row.x + parts.identity.map_or(0, |r| r.width as i32 + 8);
+        let (pill, buttons) = self.tools_pill(&list, (x, mid), pad);
+        parts.tools = Some(pill);
+        parts.targets.extend(buttons);
+        parts.targets.extend(out);
         parts.foot = Some(row);
-        parts.targets = targets;
+        self.host_menu(s, row.x, &mut parts);
         parts
-    }
-
-    /// Whether the activity's name keeps its second line, and the way out
-    /// its word, on a stage this wide, as the web's narrow rules.
-    pub(super) fn stage_words(&self) -> (bool, bool) {
-        self.activity_bar().map_or((true, true), |b| words(&b))
     }
 
     /// The activity's controls as the stage's stops: those before the
@@ -232,7 +187,7 @@ impl ChatScene {
         let (Some(parts), Some(s)) = (self.session_parts(), self.activity.session.as_ref()) else {
             return (first, after);
         };
-        for (t, r) in parts.targets {
+        for (t, r) in parts.all() {
             let stop = (Control::Act(ActivityPart(t)), r, title(s, t));
             if last(t) {
                 after.push(stop)
@@ -251,7 +206,7 @@ impl ChatScene {
     /// A control of the activity pressed through the stage.
     pub(crate) fn press_activity_part(&mut self, ActivityPart(t): ActivityPart) {
         if self.on_stage() {
-            self.session_fire(t, self.activity.clock);
+            self.session_fire(t);
         }
     }
 
@@ -281,47 +236,30 @@ impl ChatScene {
         else {
             return;
         };
-        let Some(row) = parts.foot else {
+        let Some(bar) = self.activity_bar() else {
             return;
         };
         let hover = self.stage_hover(&parts).filter(|t| *t != Target::Body);
-        let lit = |t: Target| hover == Some(t) || (session.focused && session.focus == Some(t));
-        let focus = |s: &mut Surface, t: Target, r: Rect, radius: u32| {
-            if session.focused && session.focus == Some(t) {
-                s.border(r, radius, 2, LILAC)
-            }
-        };
-        self.paint_tools(s, &parts, session, &lit, &focus);
-        self.paint_foot(s, row, &parts, session, &lit);
-        if let Some(r) = parts.settings {
-            self.paint_settings(s, r, &parts, session, &lit, &focus);
-        }
+        self.paint_foot(s, &parts, session, hover, Words::of(&bar).second);
+        self.paint_settings(s, &parts, session, hover);
     }
 
-    /// The corners of the activity's part: square in cinema, where it
-    /// reaches the stage's edges, as the web's slot loses its margin there.
+    /// The corners of the activity's part, in cinema too.
     pub(crate) fn slot_radius(&self) -> u32 {
-        if self.activity_slot().is_some_and(|k| k.cinema) {
-            0
-        } else {
-            14
-        }
+        SPACE_RADIUS
     }
 
     /// Paints the session into its part of the stage. False while no
     /// session is there.
-    pub(crate) fn paint_slot_body(&self, s: &mut Surface, r: Rect) -> bool {
+    pub(crate) fn paint_slot_body(&self, s: &mut Surface, _: Rect) -> bool {
         if !self.on_stage() {
             return false;
         }
         let Some(parts) = self.session_parts() else {
             return false;
         };
-        let session = self.activity.session.as_ref().unwrap();
-        let radius = self.slot_radius();
-        s.rounded(r, radius, session.body.backdrop());
         let hover = self.stage_hover(&parts);
-        s.with_clip(r, |s| self.paint_content(s, &parts, hover));
+        self.paint_space(s, &parts, hover);
         true
     }
 
@@ -333,8 +271,8 @@ impl ChatScene {
             return None;
         }
         let parts = self.session_parts()?;
-        // Over loading or a failure the card has the place.
-        if parts.card.is_some() {
+        // It is loading, or a failure's card has the place.
+        if !parts.open() {
             return Some(false);
         }
         // The stage counts from its part's corner; the page stands in it.
@@ -364,7 +302,7 @@ impl ChatScene {
     /// pointer over them and their settings and menu, and the keys of the
     /// one the stage's keyboard is on. True when used; the rest goes on to
     /// the stage, which hands the body its share.
-    pub(super) fn stage_controls_event(&mut self, event: &Event, now: u64) -> bool {
+    pub(super) fn stage_controls_event(&mut self, event: &Event) -> bool {
         let Some(parts) = self.session_parts() else {
             return false;
         };
@@ -456,7 +394,13 @@ impl ChatScene {
                 };
                 (hit == Some(pressed)).then_some(pressed)
             }
-            Event::Scroll(_) => return over && !held,
+            Event::Scroll(d) if over && !held => {
+                let inside = |r: Rect| at.is_some_and(|(x, y)| r.contains(x, y));
+                if parts.settings.is_some_and(inside) {
+                    s.scroll_settings(&parts, *d);
+                }
+                return true;
+            }
             Event::Blur => {
                 s.drag = None;
                 s.pressed = None;
@@ -478,24 +422,17 @@ impl ChatScene {
             }
             Event::Key(Key::Enter | Key::Submit) if keyed.is_some() => keyed,
             Event::Text(t) if t == " " && keyed.is_some() => keyed,
-            Event::Key(k @ (Key::Left | Key::Right)) if keyed.is_some_and(Target::slider) => {
-                let t = keyed.unwrap();
-                let step = if *k == Key::Left { -5 } else { 5 };
-                let level = match t {
-                    Target::Volume => s.volume,
-                    _ => self.voice.as_ref().map_or(0, |v| v.volume()),
-                };
-                let level = (i32::from(level) + step).clamp(0, 100) as u8;
-                slide(s, &mut self.voice, t, level);
-                if t == Target::CallVolume {
-                    keep_call_volume(&mut self.voice);
-                }
+            Event::Key(k)
+                if keyed
+                    .filter(|t| t.slider())
+                    .is_some_and(|t| slide_key(s, &mut self.voice, t, *k)) =>
+            {
                 return true;
             }
             _ => return false,
         };
         if let Some(t) = fire {
-            self.session_fire(t, now)
+            self.session_fire(t)
         }
         true
     }
@@ -542,7 +479,9 @@ impl ChatScene {
                 s.body.blur();
             }
             s.focused = true;
-            s.focus = Some(t);
+            if s.focus.replace(t) != Some(t) {
+                self.reveal_setting();
+            }
         } else if !full && s.focus.is_some() {
             if s.focus == Some(Target::Body) {
                 s.body.blur();
@@ -553,14 +492,26 @@ impl ChatScene {
     }
 }
 
-/// Whether the activity's name keeps its second line, and the way out its
-/// word: beside the call's controls above 1100 px, in a row of their own
-/// above 560 px.
-fn words(bar: &ActivityBar) -> (bool, bool) {
-    let wide = if bar.call.is_some() {
-        bar.width > 1100
-    } else {
-        bar.width > 560
-    };
-    (wide, wide)
+/// What the web's bar still says at its width: the activity's name, the line
+/// under it, and the word on the way out. Beside the call's controls the
+/// last two go below 1100 px; in a row of their own they are back, down to
+/// 560 px.
+struct Words {
+    name: bool,
+    second: bool,
+    out: bool,
+}
+impl Words {
+    fn of(bar: &ActivityBar) -> Self {
+        let wide = if bar.call.is_some() {
+            bar.width > 1100
+        } else {
+            bar.width > 560
+        };
+        Self {
+            name: bar.width > 400,
+            second: wide,
+            out: wide,
+        }
+    }
 }

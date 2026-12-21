@@ -36,7 +36,7 @@ impl ChatScene {
                     self.activity.say(&text);
                     true
                 }
-                Ask::Full(full) => self.page_full_screen(full, now),
+                Ask::Full(full) => self.page_full_screen(full),
                 // The app's loop hands it to the system's clipboard. A
                 // request the app has not sent yet keeps its turn.
                 Ask::Copy(text) => {
@@ -48,9 +48,10 @@ impl ChatScene {
                 }
             };
         }
-        redraw |= self.hold_dock();
+        let up = |c: &Self| c.activity.session.as_ref().is_some_and(|s| s.dock);
+        let was = up(self);
         self.sync_body();
-        redraw
+        redraw | (up(self) != was)
     }
     /// A page has the keyboard and takes keys as they are, so the app's
     /// input sends each key going down and coming up. Asked for every key.
@@ -139,17 +140,9 @@ impl ChatScene {
             return false;
         };
         let order = self.session_order(&parts);
-        let full = self.activity_mode() == Some(Mode::Full);
-        let first = self.dock_box().1[0].0;
         let s = self.activity.session.as_mut().unwrap();
         if s.focus != Some(Target::Body) {
             return false;
-        }
-        if full && !s.dock {
-            // Full screen's own stops are on the dock, which comes up.
-            s.dock = true;
-            s.focus = Some(if next { first } else { Target::Leave });
-            return true;
         }
         let n = order.len();
         let at = order.iter().position(|t| *t == Target::Body).unwrap_or(0);
@@ -170,30 +163,12 @@ impl ChatScene {
     }
     /// The page went into its own full screen, or left the one it asked
     /// for. Only an activity in sight goes in.
-    fn page_full_screen(&mut self, full: bool, now: u64) -> bool {
+    fn page_full_screen(&mut self, full: bool) -> bool {
         let mode = self.activity_mode();
         if (mode == Some(Mode::Full)) == full || (full && mode.is_none_or(|m| m == Mode::Hidden)) {
             return false;
         }
-        self.session_fire(if full { Target::Full } else { Target::Exit }, now);
+        self.session_fire(if full { Target::Full } else { Target::Exit });
         true
-    }
-    /// A page that keeps the edge takes the dock down at once, unless the
-    /// player is using it, as on the web.
-    fn hold_dock(&mut self) -> bool {
-        if self.activity.dock_always || self.activity_mode() != Some(Mode::Full) {
-            return false;
-        }
-        let over = self
-            .pointer
-            .is_some_and(|(x, y)| self.dock_box().0.contains(x, y));
-        let s = self.activity.session.as_mut().unwrap();
-        if !s.body.holds_edge() {
-            return false;
-        }
-        s.dock_until = 0;
-        s.near &= over;
-        let dock = s.near || s.focus.is_some_and(Target::docked);
-        std::mem::replace(&mut s.dock, dock) != dock
     }
 }

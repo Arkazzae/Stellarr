@@ -700,6 +700,7 @@ impl ChatScene {
             }
             self.paint_voice_overlay(s);
             self.paint_card(s);
+            self.paint_activity_top(s);
             return;
         }
         let g = &self.geometry;
@@ -716,7 +717,10 @@ impl ChatScene {
         });
         self.paint_activity_room(s);
         // The room's own panel, so the drawers and their dimmer go over it.
-        self.paint_channel_panel(s);
+        let enlarged = self.activity_enlarged();
+        if !enlarged {
+            self.paint_channel_panel(s);
+        }
         if !compact {
             self.paint_rail(s)
         }
@@ -738,7 +742,7 @@ impl ChatScene {
         }
         if g.w < 1024 {
             self.paint_roster_drawer(s)
-        } else if g.roster.width > 0 {
+        } else if g.roster.width > 0 && !enlarged {
             self.paint_roster(s)
         }
         self.paint_suggestions(s);

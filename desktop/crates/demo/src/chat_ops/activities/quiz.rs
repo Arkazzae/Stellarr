@@ -6,7 +6,7 @@ use super::*;
 use stellarr_client::chat_ops::activities::Board;
 
 // The Orbita example's own colours: the activity draws itself, not the app.
-pub(super) const BACKDROP: Color = rgb(21, 19, 39);
+const BACKDROP: Color = rgb(21, 19, 39);
 const TEXT: Color = rgb(248, 246, 255);
 const SOFT_TEXT: Color = rgb(189, 178, 250);
 const BUTTON: Color = rgb(57, 49, 91);
@@ -128,6 +128,9 @@ impl Quiz {
 }
 
 impl Body for Quiz {
+    fn speaks(&self) -> bool {
+        false
+    }
     fn update(&mut self, content: Content) {
         let Content::Quiz(board) = content else {
             return;
@@ -141,9 +144,6 @@ impl Body for Quiz {
     fn presence(&mut self, presence: &Presence) {
         self.players = presence.players.clone();
         self.offline = presence.offline;
-    }
-    fn backdrop(&self) -> Color {
-        BACKDROP
     }
     fn tab(&mut self, _area: Rect, reverse: bool) -> Tab {
         let n = self.labels().len();
@@ -282,6 +282,7 @@ impl Body for Quiz {
     }
     fn paint(&self, s: &mut Surface, area: Rect, pointer: Option<(i32, i32)>, focused: bool) {
         let b = &self.board;
+        s.fill(area, BACKDROP);
         let q = self.layout(area);
         let hover = pointer.and_then(|xy| self.hit(area, xy));
         let status = format!("{}   ·   {} / {}", self.title, b.score, b.total);

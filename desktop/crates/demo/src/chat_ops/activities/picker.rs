@@ -992,15 +992,11 @@ impl ChatScene {
     /// Bring the running activity back and close the picker.
     pub(super) fn show_activity(&mut self) {
         self.activity.picker = None;
-        let wide = self.geometry.w >= 768;
+        let own = self.activity.session.as_ref().filter(|s| !s.voice());
+        if own.is_some_and(|s| s.mode == Mode::Hidden) {
+            self.show_window();
+        }
         if let Some(s) = self.activity.session.as_mut() {
-            if s.mode == Mode::Hidden {
-                s.mode = if !s.voice() && wide {
-                    Mode::Window
-                } else {
-                    Mode::Room
-                };
-            }
             s.focused = true;
         }
         self.focus.focused = None;

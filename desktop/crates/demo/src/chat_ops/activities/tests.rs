@@ -392,14 +392,14 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     let mode = |c: &ChatScene| c.activity.session.as_ref().unwrap().mode;
     assert_eq!(mode(&c), Mode::Window);
     shot(&c, "window-1280");
-    // Carry the window by its bar; it stays inside the app.
+    // Carry the window by its bar; it stays in the room's column.
     let grab = session_target(&c, window::Target::Grab).unwrap();
     c.event(Event::Move(grab.x + 10, grab.y + 10), 0);
     c.event(Event::Down, 0);
     c.event(Event::Move(-5000, -5000), 0);
     c.event(Event::Up, 0);
     let frame = c.activity.session.as_ref().unwrap().frame;
-    assert_eq!((frame.x, frame.y), (8, 8));
+    assert_eq!((frame.x, frame.y), (c.geometry.viewport.x + 8, 8));
     let choice = choice(&c, 2);
     click(&mut c, choice);
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 2)))));
@@ -531,7 +531,7 @@ fn the_end_question_leaves_even_after_the_activity_is_gone() {
     // The room and the column of faces come in first.
     frame(&c, 500);
     assert_eq!(frame(&c, 1000), (0, None));
-    c.session_fire(window::Target::End, 1000);
+    c.session_fire(window::Target::End);
     assert_eq!(frame(&c, 1000), (0, Some(1000)));
     // The scrim with everything on it, and the card.
     assert_eq!(frame(&c, 1050), (2, Some(1050)));
@@ -872,45 +872,204 @@ fn surfaces_over_the_activity_take_the_input_first() {
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
     c.appearance.open = false;
+    c.event(Event::Text("2".into()), 0);
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
     // A call's stage takes the room itself.
     c.voice = Some(stellarr_client::voice::fixture());
     c.shell.media_open = true;
     assert_eq!(c.activity_mode(), None);
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
-    c.shell.media_open = false;
-    c.voice = None;
-    c.event(Event::Text("2".into()), 0);
-    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
-    // The social screen replaces even a full-screen activity, which then
-    // neither shows nor takes keys until it closes.
-    c.activity.session.as_mut().unwrap().mode = Mode::Full;
-    c.social.open = true;
-    assert_eq!(c.activity_mode(), None);
-    assert!(!c.activity_event(&Event::Text("1".into()), 0));
-    assert!(rx.try_recv().is_err());
-    c.social.open = false;
-    assert_eq!(c.activity_mode(), Some(Mode::Full));
 }
 
 #[test]
-fn a_docked_channel_panel_sits_beside_a_room_activity() {
-    for (w, docked) in [(1280, true), (1000, false)] {
+fn an_enlarged_activity_takes_the_column_beside_the_room() {
+    for w in [1280, 1000] {
         let mut c = scene(w);
         let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
         deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+        c.open_channel_panel(1);
+        assert!(c.panel.open);
+        // The window stays over a docked panel, and a panel that is a
+        // drawer slides over the window.
+        assert_eq!(c.activity_covered(Mode::Window), w == 1000);
+        // Enlarged it fills the window up to its right edge: the people and
+        // the panel are out of sight, and it takes their input.
         enlarge(&mut c);
         assert_eq!(c.activity_mode(), Some(Mode::Room));
-        c.open_channel_panel(1);
-        // The dock takes its own column beside the room; the drawer covers
-        // the room and takes the input first.
-        assert!(c.panel.open);
-        assert_eq!(c.activity_covered(Mode::Room), !docked);
+        let frame = c.session_parts().unwrap().frame;
+        assert_eq!(frame.x + frame.width as i32, w as i32);
+        assert!(!c.activity_covered(Mode::Room));
         let pick = choice(&c, 1);
         click(&mut c, pick);
         c.event(Event::Text("2".into()), 0);
-        assert_eq!(rx.try_recv().is_ok(), docked);
+        assert!(rx.try_recv().is_ok());
     }
+}
+
+/// Your own activity, started on this side and in this window.
+fn own(w: u32) -> ChatScene {
+    let mut c = scene(w);
+    let (handle, _) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    c
+}
+
+#[test]
+fn another_place_takes_the_room_back_from_an_enlarged_activity() {
+    let mode = |c: &ChatScene| c.activity.session.as_ref().unwrap().mode;
+    // Channels, the messages side and the call's view take the room back,
+    // even the channel that is open already.
+    let away: [fn(&mut ChatScene); 4] = [
+        |c| c.activate(Control::Channel(0)),
+        |c| c.activate(Control::Channel(1)),
+        |c| c.social.open = true,
+        |c| {
+            c.voice = Some(stellarr_client::voice::fixture());
+            c.activate(Control::Voice(0));
+            c.voice_update(stellarr_client::voice::Update::Connected(1));
+            c.media_action(Control::Media);
+        },
+    ];
+    for go in away {
+        // It had a window, so it goes back into it.
+        let mut c = own(1280);
+        let maximize = session_target(&c, window::Target::Maximize).unwrap();
+        click(&mut c, maximize);
+        assert_eq!(c.activity_mode(), Some(Mode::Room));
+        go(&mut c);
+        c.sync_body();
+        assert_eq!(c.activity_mode(), Some(Mode::Window));
+        // The window floats over whatever is open and stays there.
+        c.sync_body();
+        assert_eq!(c.activity_mode(), Some(Mode::Window));
+        // Where windows do not fit there is none to go back to.
+        let mut c = own(680);
+        assert_eq!(c.activity_mode(), Some(Mode::Room));
+        go(&mut c);
+        c.sync_body();
+        assert_eq!(mode(&c), Mode::Hidden);
+    }
+}
+
+#[test]
+fn the_title_bar_carries_the_window_and_two_presses_enlarge_it() {
+    use window::Target as T;
+    let mut c = own(1280);
+    // The web's bar: the title, the activity's tools, the window's buttons.
+    let parts = c.session_parts().unwrap();
+    let bar: Vec<_> = parts
+        .targets
+        .iter()
+        .filter(|(t, _)| *t != T::Size)
+        .collect();
+    let order: Vec<_> = bar.iter().map(|(t, _)| *t).collect();
+    let row = [
+        T::Grab,
+        T::Sound,
+        T::Settings,
+        T::Full,
+        T::Minimize,
+        T::Maximize,
+        T::Close,
+    ];
+    assert_eq!(order, row);
+    for pair in bar.windows(2) {
+        let (a, b) = (pair[0].1, pair[1].1);
+        assert!(a.x + (a.width as i32) < b.x, "{pair:?}");
+    }
+    // The page stands off the bar and the sides, on the window's foot.
+    let (f, space) = (parts.frame, parts.content);
+    assert_eq!((space.x - f.x, space.y - f.y), (16, 52));
+    assert_eq!(space.y + space.height as i32, f.y + f.height as i32);
+    let grab = session_target(&c, T::Grab).unwrap();
+    let (x, y) = (grab.x + 60, grab.y + 10);
+    let mut press = |c: &mut ChatScene, x: i32, now: u64| {
+        c.event(Event::Move(x, y), now);
+        assert_eq!(c.activity_cursor(), Some(Cursor::Grab));
+        c.event(Event::Down, now);
+        assert_eq!(c.activity_cursor(), Some(Cursor::Grabbing));
+        c.event(Event::Up, now);
+    };
+    // Presses apart in time or in place only pick it up.
+    press(&mut c, x, 1000);
+    press(&mut c, x, 2000);
+    press(&mut c, x + 40, 2100);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    press(&mut c, x + 40, 2300);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+}
+
+#[test]
+fn a_window_that_no_longer_fits_moves_into_the_room_for_good() {
+    let mut c = own(1280);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    c.resize(700, 760);
+    c.sync_body();
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    c.resize(1280, 760);
+    c.sync_body();
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+}
+
+#[test]
+fn your_window_stays_on_the_messages_side() {
+    let mut c = own(1280);
+    c.social.open = true;
+    c.sync_body();
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    // It stands in the room between the rail and the profile.
+    let (from, to) = c.room_span();
+    let frame = c.session_parts().unwrap().frame;
+    assert!(frame.x >= from + 8 && frame.x + frame.width as i32 <= to - 8);
+    shot(&c, "window-messages-1280");
+    let tree = read(&c);
+    assert!(
+        tree.items
+            .iter()
+            .any(|i| i.node.label() == Some("Zamknij Orbita"))
+    );
+    // Its buttons work there, and enlarged it fills the room beside the
+    // rail.
+    let maximize = session_target(&c, window::Target::Maximize).unwrap();
+    click(&mut c, maximize);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    let frame = c.session_parts().unwrap().frame;
+    assert_eq!((frame.x, frame.width), (from, 1280 - from as u32));
+    shot(&c, "room-messages-1280");
+    // Back on the servers' side the window comes with you.
+    c.social.open = false;
+    c.sync_body();
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+}
+
+#[test]
+fn the_window_starts_where_it_was_left_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!(
+        "stellarr-frame-{}",
+        stellarr_client::new_message_id()
+    ));
+    let file = dir.join("activity-dock-v1.json");
+    let start = || {
+        let mut c = scene(1280);
+        c.activity_dock(Some(file.clone()));
+        let (handle, _) = Handle::fixture("room-1", QUIZ, "Orbita");
+        deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+        c
+    };
+    let mut c = start();
+    let first = c.session_parts().unwrap().frame;
+    let grab = session_target(&c, window::Target::Grab).unwrap();
+    let (x, y) = (grab.x + 20, grab.y + 10);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(x + 30, y + 12), 0);
+    c.event(Event::Up, 0);
+    let left = c.session_parts().unwrap().frame;
+    assert_ne!(left, first);
+    drop(c);
+    assert_eq!(start().session_parts().unwrap().frame, left);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -954,7 +1113,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         (Over::Suggestions, Mode::Room, true),
         (Over::Suggestions, Mode::Window, false),
         // The docked thread reader keeps its picker in its own column.
-        (Over::ReaderEmoji, Mode::Room, false),
+        (Over::ReaderEmoji, Mode::Window, false),
         (Over::Card, Mode::Room, true),
         (Over::Card, Mode::Window, false),
         // The account's panel keeps to the rail; its emoji grid does not.
@@ -1090,15 +1249,15 @@ struct Probe {
     ready: bool,
 }
 impl Body for Probe {
+    fn speaks(&self) -> bool {
+        false
+    }
     fn update(&mut self, _: Content) {
         self.log.push("update".into())
     }
     fn presence(&mut self, p: &Presence) {
         self.log
             .push(format!("presence host={} offline={}", p.host, p.offline))
-    }
-    fn backdrop(&self) -> Color {
-        rgb(10, 40, 30)
     }
     fn resize(&mut self, area: Rect, scale: f32) {
         self.log
@@ -1190,7 +1349,10 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     c.rescale(2.0);
     assert!(log.has(&size("2")));
     // Hidden, it keeps running and keeps its sound, as on the web.
-    let hide = session_target(&c, window::Target::Hide).unwrap();
+    let restore = session_target(&c, window::Target::Restore).unwrap();
+    click(&mut c, restore);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    let hide = session_target(&c, window::Target::Minimize).unwrap();
     click(&mut c, hide);
     assert_eq!(log.last("shown"), Some("shown false".into()));
     assert!(log.last("volume").is_none());
@@ -1213,7 +1375,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     );
     assert_eq!(log.last("volume"), Some("volume 0.5".into()));
     c.event(Event::Key(Key::Right), 0);
-    assert_eq!(log.last("volume"), Some("volume 0.55".into()));
+    assert_eq!(log.last("volume"), Some("volume 0.51".into()));
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.activity.session.as_ref().unwrap().settings);
     // A new host is pushed in.
@@ -1305,7 +1467,7 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     );
     assert_eq!(c.voice.as_ref().unwrap().volume(), 50);
     c.event(Event::Key(Key::Right), 0);
-    assert_eq!(c.voice.as_ref().unwrap().volume(), 55);
+    assert_eq!(c.voice.as_ref().unwrap().volume(), 51);
     let s = c.activity.session.as_ref().unwrap();
     assert!(s.settings && s.volume == 100 && !s.muted);
     let tree = read(&c);
@@ -1315,7 +1477,7 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
         .find(|i| i.node.label() == Some("Głośność rozmowy"));
     let call = call.unwrap();
     assert_eq!(call.node.role(), Role::Slider);
-    assert_eq!(call.node.numeric_value(), Some(55.));
+    assert_eq!(call.node.numeric_value(), Some(51.));
     // The dock's rule is a box to tick, and the settings stay open.
     let rule = session_target(&c, T::DockAlways).unwrap();
     click(&mut c, rule);
@@ -1376,7 +1538,7 @@ fn the_call_volume_is_kept_when_its_slider_is_let_go() {
     assert_eq!(kept().volume(), 50);
     // A step with the keyboard is kept as well.
     c.event(Event::Key(Key::Right), 0);
-    assert_eq!(kept().volume(), 55);
+    assert_eq!(kept().volume(), 51);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1394,7 +1556,7 @@ fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     let log = install(&mut c, 1, true);
-    let bottom = c.geometry.h as i32 - 10;
+    let bottom = c.geometry.h as i32 - 3;
     let edge = |c: &mut ChatScene| {
         c.event(Event::Move(640, bottom), 0);
         c.activity.session.as_ref().unwrap().dock
@@ -1443,6 +1605,56 @@ fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
 }
 
 #[test]
+fn the_dock_stays_while_it_is_used_and_a_held_edge_has_a_handle() {
+    let mut c = scene(1280);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let log = install(&mut c, 1, true);
+    let full = session_target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    let dock = |c: &ChatScene| c.activity.session.as_ref().unwrap().dock;
+    let (rect, _) = c.dock_box();
+    let (x, h) = (640, c.geometry.h as i32);
+    // Under the pointer it outlives its moment, and off it drops soon after.
+    c.event(Event::Move(x, rect.y + 2), 100);
+    c.tick(5000);
+    assert!(dock(&c));
+    c.event(Event::Move(x, 300), 5000);
+    assert_eq!(c.activity_deadline(), Some(5400));
+    c.tick(5300);
+    assert!(dock(&c));
+    c.tick(5400);
+    assert!(!dock(&c));
+    // Only the last pixels of the edge bring it back.
+    c.event(Event::Move(x, h - 10), 6000);
+    assert!(!dock(&c));
+    c.event(Event::Move(x, h - 3), 6000);
+    assert!(dock(&c));
+    // Its settings keep it; the app losing the focus closes them.
+    let settings = session_target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    c.event(Event::Move(x, 300), 7000);
+    c.tick(9000);
+    assert!(dock(&c) && c.activity.session.as_ref().unwrap().settings);
+    c.event(Event::Blur, 9000);
+    c.tick(9400);
+    assert!(!dock(&c) && !c.activity.session.as_ref().unwrap().settings);
+    // A held edge leaves a handle, which shows the dock until it was used.
+    log.hold(true);
+    c.tick(9500);
+    let grip = session_target(&c, window::Target::Raise).unwrap();
+    assert_eq!(grip.y + grip.height as i32, h - 6);
+    click(&mut c, grip);
+    assert!(dock(&c) && session_target(&c, window::Target::Raise).is_none());
+    c.tick(30_000);
+    assert!(dock(&c));
+    c.event(Event::Move(x, rect.y + 2), 30_000);
+    c.event(Event::Move(x, 300), 30_000);
+    c.tick(30_400);
+    assert!(!dock(&c));
+}
+
+#[test]
 fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     let mut c = scene(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
@@ -1450,7 +1662,8 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     c.tick(1000);
     let log = install(&mut c, 1, false);
     let parts = c.session_parts().unwrap();
-    assert!(parts.card.is_some());
+    assert!(parts.card.is_none() && !parts.open());
+    assert!(named(&c, "Wczytywanie…"));
     assert!(session_target(&c, window::Target::Retry).is_none());
     // Nothing inside takes the keyboard or the pointer while it loads.
     assert!(!c.session_order(&parts).contains(&window::Target::Body));
@@ -1990,7 +2203,7 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(c.shell.media_focus, Some(part(T::Volume)));
     c.event(Event::Key(Key::Left), 0);
-    assert_eq!(c.activity.session.as_ref().unwrap().volume, 95);
+    assert_eq!(c.activity.session.as_ref().unwrap().volume, 99);
     shot(&c, "stage-settings-1280");
     // Escape closes them first, back on their button.
     c.event(Event::Key(Key::Escape), 0);
@@ -2063,6 +2276,19 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     assert!(log.has(&format!("resize {}x{} @1", page.width, page.height)));
     assert!(c.activity.session.as_ref().unwrap().dock);
     shot(&c, "stage-full-1600");
+    // In a call the dock has its microphone and headphones too.
+    let order: Vec<_> = c.dock_box().1.into_iter().map(|(t, _)| t).collect();
+    {
+        use window::Target::*;
+        assert_eq!(order, [Mic, Headphones, Settings, Exit, Leave]);
+    }
+    let muted = c.voice.as_ref().unwrap().muted;
+    let mic = session_target(&c, window::Target::Mic).unwrap();
+    click(&mut c, mic);
+    assert_ne!(c.voice.as_ref().unwrap().muted, muted);
+    let ears = session_target(&c, window::Target::Headphones).unwrap();
+    click(&mut c, ears);
+    assert!(c.voice.as_ref().unwrap().deaf);
     // Escape and the dock's way back both return to the stage.
     c.event(Event::Key(Key::Escape), 0);
     assert_eq!(c.activity_mode(), Some(Mode::Stage));
@@ -2209,9 +2435,13 @@ fn in_a_drawer_the_row_brings_the_activity_into_the_room() {
     click(&mut c, row);
     assert!(!c.shell.drawer);
     assert_eq!(c.activity_mode(), Some(Mode::Room));
-    // From the background it comes back into the room the same way.
-    let hide = session_target(&c, window::Target::Hide).unwrap();
-    click(&mut c, hide);
+    // Another channel takes the room back, and from the background the
+    // activity comes into it the same way.
+    c.activate(Control::Menu);
+    let channels = c.controls().into_iter();
+    let mut channels = channels.filter(|(k, _)| matches!(k, Control::Channel(_)));
+    let (_, channel) = channels.next().unwrap();
+    click(&mut c, channel);
     assert_eq!(c.activity_mode(), Some(Mode::Hidden));
     c.activate(Control::Menu);
     assert!(named(&c, "Orbita, W tle"));

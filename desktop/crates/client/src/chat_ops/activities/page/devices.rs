@@ -5,7 +5,7 @@
 use super::*;
 
 /// A device a page may ask for, in the order the web lists them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Device {
     CameraTile,
     MicrophoneLevel,
