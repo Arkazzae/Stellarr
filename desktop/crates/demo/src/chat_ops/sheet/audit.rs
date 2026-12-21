@@ -352,7 +352,7 @@ impl Token {
             Self::Text(t, _) => lines(0, t),
             Self::Swatch(_, t, _) => lines(18, t),
             Self::Arrow => (VALUE.width("→"), 21),
-            Self::Role(t, _) => ((39 + LABEL.width(t)).min(200).min(room), 28),
+            Self::Role(t, _) => (rows::pill_width(t, false).min(room), 28),
             Self::Chip(t, _) => ((18 + LABEL.width(t)).min(room), 25),
         }
     }
@@ -681,6 +681,7 @@ impl Drawn for Laid {
             name: format!("{sentence}, {}", line.meta.replace(" · ", ", ")),
             open: Some(line.open),
             detail: detail.join(". "),
+            off: false,
         }
     }
 }
@@ -717,13 +718,7 @@ impl Drawn for Detail {
                     LABEL.draw(s, r.x + 9, r.y + 2 + lead, &text, ink);
                 }
                 Token::Role(name, color) => {
-                    s.rounded(*r, r.height / 2, OVER);
-                    s.border(*r, r.height / 2, 1, tones.line_subtle);
-                    icon(s, "shield", r.x + 9, r.y + 7, 14, color.unwrap_or(DIM));
-                    let room = r.width.saturating_sub(39);
-                    let name = crate::shell::ellipsize_face(name, LABEL, room);
-                    let y = r.y + centred_in(13, 13 * 160, r.height);
-                    LABEL.draw(s, r.x + 29, y, &name, INK);
+                    rows::pill(s, *r, (name, *color), false, (OVER, tones.line_subtle));
                 }
             }
         }

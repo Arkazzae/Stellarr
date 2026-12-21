@@ -9,6 +9,16 @@ pub(super) trait Piece {
     /// Adds itself to `f` from the top left of `at`, as wide as `at`, and
     /// says how high it came out.
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32;
+    /// Whether it counts as a row of its card, with a rule between it and
+    /// the row before it.
+    fn ruled(&self) -> bool {
+        true
+    }
+    /// What it says, for the tests.
+    #[cfg(test)]
+    fn words(&self) -> String {
+        String::new()
+    }
 }
 /// What a piece paints itself, laid out already.
 pub(super) trait Drawn {
@@ -27,4 +37,6 @@ pub(super) struct Said {
     pub name: String,
     pub open: Option<bool>,
     pub detail: String,
+    /// It cannot be used now.
+    pub off: bool,
 }

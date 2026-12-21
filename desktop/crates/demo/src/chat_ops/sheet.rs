@@ -16,11 +16,13 @@ mod invite;
 mod invites_pane;
 mod making;
 mod members;
+mod menu;
 mod panes;
 mod picks;
 mod piece;
 mod preview;
 mod roles;
+mod rows;
 mod scope;
 mod sorting;
 mod sounds;
@@ -349,6 +351,9 @@ pub(crate) struct Sheet {
     audit_more: bool,
     log: audit::Log,
     picks: picks::Picks,
+    menu: Option<menu::Menu>,
+    /// What was copied last from the open pane, which says so.
+    copied: Option<String>,
     emoji: Option<Vec<Emoji>>,
     board: Option<Arc<stellarr_client::voice::board::Board>>,
     /// The roles and their exceptions on the open channel or section.
@@ -366,6 +371,9 @@ pub(crate) struct Sheet {
     nudges: u32,
     saved: bool,
     error: String,
+    /// What the pane says when the write on its way is refused, where the
+    /// web has words for it.
+    refusal: Option<&'static str>,
     confirm: Option<Confirm>,
     focus: Option<Hit>,
     pressed: Option<Hit>,
@@ -376,8 +384,6 @@ pub(crate) struct Sheet {
     /// A pane asked for before the sheet knew whether the viewer owns the
     /// server.
     wanted: Option<Pane>,
-    /// The roles offered by the open role question, as names and IDs.
-    choices: Vec<(String, String)>,
     /// The people the server can be handed to, read when the transfer card
     /// opens.
     heirs: Option<(ServerKey, Vec<ownership::Member>)>,
@@ -436,6 +442,12 @@ impl Sheet {
     }
     fn dirty(&self) -> bool {
         self.form.dirty()
+    }
+    /// Why the last change was refused, among the pane's rows.
+    fn refused(&self, b: &mut Vec<panes::Block>) {
+        if !self.error.is_empty() {
+            b.push(panes::Block::Alert(self.error.clone()));
+        }
     }
     fn role(&self, id: &str) -> Option<&stellarr_client::chat_ops::admin::Role> {
         self.context.as_ref()?.roles.iter().find(|r| r.id == id)
@@ -583,6 +595,7 @@ impl ChatScene {
     fn sheet_send(&mut self, wait: Wait, op: Op) {
         if matches!(wait, Wait::Save | Wait::Write) {
             self.sheet.error.clear();
+            self.sheet.refusal = None;
             self.sheet.saved = false;
         }
         self.sheet.outbox.push_back((wait, op));
@@ -716,6 +729,9 @@ impl ChatScene {
             c.sheet.bots.done = None;
             c.sheet.log = audit::Log::default();
             c.sheet.picks = picks::Picks::default();
+            c.sheet.menu = None;
+            c.sheet.copied = None;
+            c.sheet.query = Draft::default();
             c.sheet.drag = None;
             c.close_sound();
             c.stop_sound();
@@ -939,7 +955,8 @@ impl ChatScene {
             (Wait::Load, ResultView::Error(_)) if s.context.is_none() => {}
             (Wait::List(pane), ResultView::Error(_)) if pane == Pane::Audit || s.missing(pane) => {}
             (_, ResultView::Error(e)) => {
-                s.error = language::worker_message(e).into();
+                let own = s.refusal.filter(|_| wait == Wait::Write);
+                s.error = own.unwrap_or(language::worker_message(e)).into();
                 if matches!(wait, Wait::Save | Wait::Write) {
                     // Undo what was shown early. A role deleted elsewhere
                     // also answers with an error; the reload closes its editor.
@@ -1139,8 +1156,7 @@ impl ChatScene {
         true
     }
     pub(crate) fn sheet_close_requested(&mut self) {
-        if self.sheet.confirm.take().is_some() {
-            self.sheet.choices.clear();
+        if self.sheet.confirm.take().is_some() || self.close_sheet_menu() {
             return;
         }
         if self.sheet.scope.creates() {

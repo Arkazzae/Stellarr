@@ -49,10 +49,10 @@ fn context(perms: &[&str], roles: &[&str]) -> Box<Context> {
                 {"user":{"id":"kuba","displayName":"Kuba"},"roleId":"r-member","roleIds":["r-member"]}]"#,
         ),
         invites: Some(from_json(
-            r#"[{"id":"i1","url":"https://stellarr.test/i/abc","uses":2,"createdByName":"Ola","expiresAt":null}]"#,
+            r#"[{"id":"i1","url":"https://stellarr.test/invite/abc","uses":2,"maxUses":25,"createdByName":"Ola","expiresAt":null}]"#,
         )),
         bans: Some(from_json(
-            r#"[{"userId":"zed","displayName":"Zed","reason":"spam"}]"#,
+            r#"[{"userId":"zed","displayName":"Zed","bannedByName":"Ola","bannedAt":"2026-01-02T10:00:00Z","reason":"spam"}]"#,
         )),
         audit: Some(from_json(
             r#"[{"id":"a1","at":"2026-12-01T10:00:00Z","summary":"Zmieniono nazwę serwera","actor":{"id":"owner","displayName":"Ola"}}]"#,
@@ -186,6 +186,7 @@ pub(super) fn shown(s: &ChatScene) -> String {
                 out += &title;
                 out += &detail
             }
+            Block::Own(piece) | Block::Loose(piece) => out += &piece.words(),
             _ => {}
         }
         out.push('\n');
@@ -228,17 +229,24 @@ pub(super) fn act(s: &ChatScene, f: impl Fn(&Act) -> bool) -> Hit {
         .find_map(|(_, h, _)| matches!(h, Hit::Act(a) if f(a)).then(|| h.clone()))
         .expect("action on screen")
 }
+/// Opens the menu of a control and presses one of its items.
+pub(super) fn from_menu(s: &mut ChatScene, control: &Act, item: &str) {
+    click(s, Hit::Act(control.clone()));
+    let menu = s.sheet_frame().menu.expect("an open menu");
+    let at = menu.items.iter().position(|i| i.label == item);
+    click(s, Hit::Item(at.expect("the item")));
+}
 /// Opens the list of a picked value and takes an option with the keyboard.
 pub(super) fn choose(s: &mut ChatScene, slot: usize, f: impl Fn(&picks::Picked) -> bool) {
     click(s, Hit::Act(Act::Pick(slot)));
-    assert_eq!(s.picking().map(|p| p.0), Some(slot));
+    assert_eq!(s.open_pick().map(|p| p.0), Some(slot));
     let at = s.pick_options(slot).iter().position(f).expect("an option");
     s.event(Event::Key(Key::Home), 0);
     for _ in 0..at {
         s.event(Event::Key(Key::Down), 0);
     }
     s.event(Event::Key(Key::Enter), 0);
-    assert!(s.picking().is_none());
+    assert!(s.open_pick().is_none());
 }
 fn typed(s: &mut ChatScene, field: Hit, text: &str) {
     click(s, field);
@@ -463,40 +471,68 @@ fn role_editor_toggles_permissions_and_colour() {
 
 #[test]
 fn members_pane_offers_what_each_permission_allows() {
-    let s = opened(1280, 800, MODERATOR, "me", Pane::Members);
-    let targets: Vec<_> = s.sheet_frame().targets.into_iter().map(|t| t.1).collect();
-    assert!(targets.contains(&Hit::Act(Act::Kick("kuba".into(), "Kuba".into()))));
-    assert!(targets.contains(&Hit::Act(Act::Ban("kuba".into(), "Kuba".into()))));
-    assert!(
-        !targets
-            .iter()
-            .any(|h| matches!(h, Hit::Act(Act::Assign(..))))
-    );
+    let menus = |s: &ChatScene| -> Vec<Act> {
+        let acts = s
+            .sheet_frame()
+            .targets
+            .into_iter()
+            .filter_map(|t| match t.1 {
+                Hit::Act(a @ (Act::RoleMenu(_) | Act::MemberMenu(_))) => Some(a),
+                _ => None,
+            });
+        acts.collect()
+    };
     // Nobody acts on the owner or on themselves.
-    assert!(
-        !targets
-            .iter()
-            .any(|h| matches!(h, Hit::Act(Act::Kick(id, _)) if id == "owner" || id == "me"))
-    );
-    let s = opened(1280, 800, &["manageMembers"], "me", Pane::Members);
-    let targets: Vec<_> = s.sheet_frame().targets.into_iter().map(|t| t.1).collect();
-    assert!(targets.contains(&Hit::Act(Act::Assign("kuba".into(), "r-member".into()))));
-    assert!(
-        !targets
-            .iter()
-            .any(|h| matches!(h, Hit::Act(Act::Kick(..) | Act::Ban(..))))
-    );
+    let (role, more) = (Act::RoleMenu("kuba".into()), Act::MemberMenu("kuba".into()));
+    let (kick, ban) = (web!("common.kickFromServer"), web!("common.ban"));
+    for (perms, open, offered) in [
+        (MODERATOR, vec![more.clone()], vec![kick, ban]),
+        (&["manageBans"], vec![more.clone()], vec![ban]),
+        (&["manageMembers"], vec![role.clone()], vec![]),
+        (ADMIN, vec![role, more], vec![kick, ban]),
+    ] {
+        let s = opened(1280, 800, perms, "me", Pane::Members);
+        assert_eq!(menus(&s), open);
+        let items = s.member_items("kuba");
+        let items: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(items, offered);
+        let assigns = s.can("manageMembers");
+        assert_eq!(
+            shown(&s).contains(web!("settings.membersUnsupported")),
+            !assigns
+        );
+    }
+}
+
+#[test]
+fn members_are_found_by_name() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Members);
+    let joined = stellarr_client::chat_ops::agenda::clock::short_date("2026-01-02T10:00:00Z");
+    assert!(shown(&s).contains(&joined));
+    typed(&mut s, Hit::Query, " KUB ");
+    let text = shown(&s);
+    assert!(text.contains("Kuba") && !text.contains("Ola"));
+    typed(&mut s, Hit::Query, "nikt");
+    assert!(shown(&s).contains(web!("srv.members.none")));
+    // The next pane starts with nothing searched for.
+    click(&mut s, Hit::Nav(Pane::Bans));
+    click(&mut s, Hit::Nav(Pane::Members));
+    assert!(shown(&s).contains("Ola"));
 }
 
 #[test]
 fn removals_wait_for_confirmation() {
     let mut s = opened(1280, 800, MODERATOR, "me", Pane::Members);
-    click(&mut s, Hit::Act(Act::Kick("kuba".into(), "Kuba".into())));
+    from_menu(
+        &mut s,
+        &Act::MemberMenu("kuba".into()),
+        web!("common.kickFromServer"),
+    );
     assert!(s.sheet.confirm.is_some());
     assert!(s.take_action().is_none());
     click(&mut s, Hit::No);
     assert!(s.sheet.confirm.is_none());
-    click(&mut s, Hit::Act(Act::Ban("kuba".into(), "Kuba".into())));
+    from_menu(&mut s, &Act::MemberMenu("kuba".into()), web!("common.ban"));
     typed(&mut s, Hit::Typed, "spam");
     click(&mut s, Hit::Yes);
     assert!(matches!(
@@ -540,43 +576,8 @@ fn removals_wait_for_confirmation() {
 }
 
 #[test]
-fn role_question_assigns_the_chosen_role() {
-    let mut s = opened(1280, 800, &["manageMembers"], "me", Pane::Members);
-    click(
-        &mut s,
-        Hit::Act(Act::Assign("kuba".into(), "r-member".into())),
-    );
-    let names: Vec<_> = s.sheet.choices.iter().map(|c| c.0.as_str()).collect();
-    assert_eq!(names, ["Moderator"]);
-    click(&mut s, Hit::Choice(0));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Moderate(Task::Assign(user, role)))) if user == "kuba" && role == "r-mod"
-    ));
-}
-
-#[test]
-fn invites_and_emoji_writes() {
-    let mut s = opened(1280, 800, ADMIN, "me", Pane::Invites);
-    press(&mut s, |a| matches!(a, Act::CreateInvite));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Moderate(Task::CreateInvite)))
-    ));
-    press(&mut s, |a| matches!(a, Act::Copy(_)));
-    assert_eq!(
-        s.take_action(),
-        Some(Action::Copy("https://stellarr.test/i/abc".into()))
-    );
-    press(&mut s, |a| matches!(a, Act::Revoke(_)));
-    click(&mut s, Hit::Yes);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Moderate(Task::Revoke(id)))) if id == "i1"
-    ));
-    assert!(s.sheet.invites.as_ref().unwrap().is_empty());
-
-    click(&mut s, Hit::Nav(Pane::Emoji));
+fn emoji_uploads_wait_for_a_name_and_a_yes() {
+    let mut s = opened(1280, 800, ADMIN, "me", Pane::Emoji);
     typed(&mut s, Hit::Field(0), "Bad Code!");
     press(&mut s, |a| matches!(a, Act::UploadEmoji));
     assert!(s.take_action().is_none());
@@ -780,13 +781,13 @@ fn an_open_list_takes_the_keys_and_a_press_outside_goes_through() {
     let field = Hit::Act(Act::Pick(0));
     click(&mut s, field.clone());
     s.event(Event::Key(Key::Escape), 0);
-    assert!(s.sheet.open && s.picking().is_none());
+    assert!(s.sheet.open && s.open_pick().is_none());
     assert_eq!(s.sheet.focus, Some(field.clone()));
     // The keyboard opens it again, and the value stays.
     s.event(Event::Key(Key::Down), 0);
-    assert_eq!(s.picking().map(|p| p.0), Some(0));
+    assert_eq!(s.open_pick().map(|p| p.0), Some(0));
     click(&mut s, Hit::Nav(Pane::Access));
-    assert_eq!((s.sheet.pane, s.picking()), (Pane::Access, None));
+    assert_eq!((s.sheet.pane, s.open_pick()), (Pane::Access, None));
 }
 
 #[test]
@@ -1561,7 +1562,7 @@ fn the_link_is_copied_and_a_local_one_gives_its_code() {
 #[test]
 fn bans_share_the_member_menu_path_and_its_menu_stays_shut() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Members);
-    click(&mut s, Hit::Act(Act::Ban("kuba".into(), "Kuba".into())));
+    from_menu(&mut s, &Act::MemberMenu("kuba".into()), web!("common.ban"));
     click(&mut s, Hit::Typed);
     s.event(Event::Text(format!("  {}", "x".repeat(300))), 0);
     click(&mut s, Hit::Yes);
@@ -3477,15 +3478,6 @@ fn preview_create() {
             out.flush().unwrap()
         }
     }
-}
-
-#[test]
-fn invite_rows_copy_and_revoke_as_on_the_web() {
-    let s = opened(1280, 800, ADMIN, "owner", Pane::Invites);
-    let labels = button_labels(&s);
-    assert!(labels.contains(&web!("srv.invites.copy").to_owned()));
-    assert!(labels.contains(&web!("settings.revoke").to_owned()));
-    assert!(!labels.contains(&web!("common.inviteFriends").to_owned()));
 }
 
 #[test]

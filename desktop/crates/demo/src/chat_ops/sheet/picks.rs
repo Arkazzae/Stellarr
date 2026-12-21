@@ -30,14 +30,14 @@ impl ChatScene {
         picks.list.show(chosen);
     }
     /// The slot whose list is open, and the option the keyboard is on.
-    pub(super) fn picking(&self) -> Option<(usize, usize)> {
+    pub(super) fn open_pick(&self) -> Option<(usize, usize)> {
         let picks = &self.sheet.picks;
         picks.list.is_open().then(|| (picks.slot, picks.list.lit()))
     }
     /// Gives the open list an event, or its closed field a key. The rest of
     /// the sheet sees what they leave.
     pub(super) fn pick_event(&mut self, e: &Event, f: &Frame, now_ms: u64) -> bool {
-        let slot = match (&self.sheet.focus, self.picking()) {
+        let slot = match (&self.sheet.focus, self.open_pick()) {
             (_, Some((slot, _))) => slot,
             (Some(Hit::Act(Act::Pick(slot))), _)
                 if f.card.is_none() && matches!(e, Event::Key(_) | Event::Text(_)) =>
@@ -88,7 +88,7 @@ impl ChatScene {
         })
     }
     pub(super) fn draw_picks(&self, s: &mut Surface, f: &Frame) {
-        let Some((slot, _)) = self.picking() else {
+        let Some((slot, _)) = self.open_pick() else {
             return;
         };
         let options = self.pick_options(slot);

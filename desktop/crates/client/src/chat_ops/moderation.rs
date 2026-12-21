@@ -44,6 +44,8 @@ pub struct Invite {
     pub id: String,
     pub url: String,
     pub uses: u64,
+    /// None without a limit.
+    pub max_uses: Option<u64>,
     pub created_by_name: String,
     pub expires_at: Option<String>,
 }
@@ -52,6 +54,8 @@ pub struct Invite {
 pub struct Ban {
     pub user_id: String,
     pub display_name: String,
+    pub banned_by_name: String,
+    pub banned_at: String,
     pub reason: String,
 }
 

@@ -786,6 +786,7 @@ macro_rules! web {
     ("invite.button") => { tr!("Zaproś", "Invite", "Einladen") };
     ("invite.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
     ("invite.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
+    ("invite.copyCode") => { tr!("Kopiuj kod", "Copy code", "Code kopieren") };
     ("invite.createFailed") => { tr!("Nie udało się utworzyć aktywnego linku zaproszenia.", "An active invitation link could not be created.", "Ein aktiver Einladungslink konnte nicht erstellt werden.") };
     ("invite.expired") => { tr!("Link wygasł.", "The link has expired.", "Der Link ist abgelaufen.") };
     ("invite.expiresNever") => { tr!("Link nie wygasa.", "The link never expires.", "Der Link läuft nie ab.") };
@@ -1140,14 +1141,20 @@ macro_rules! web {
     ("settings.encryption.title") => { tr!("Szyfrowanie", "Encryption", "Verschlüsselung") };
     ("settings.everyoneCanPlay") => { tr!("Każdy może odtwarzać", "Everyone can play sounds", "Jeder kann Sounds spielen") };
     ("settings.everyoneCanPlayDetail") => { tr!("Wyłączone: tylko osoby z uprawnieniami moderacji.", "Off: only people with moderation permissions.", "Aus: nur Personen mit Moderationsberechtigungen.") };
+    ("settings.expired") => { tr!("wygasło", "expired", "abgelaufen") };
+    ("settings.expiresNever") => { tr!("wygasa nigdy", "never expires", "Läuft nie ab") };
     ("settings.group.account") => { tr!("Konto", "Account", "Konto") };
     ("settings.group.app") => { tr!("Aplikacja", "App", "App") };
+    ("settings.inviteActionFailed") => { tr!("Nie udało się zmienić zaproszenia. Spróbuj ponownie.", "The invitation could not be changed. Try again.", "Die Einladung konnte nicht geändert werden. Versuchen Sie es noch einmal.") };
     ("settings.language.detail") => { tr!("Język interfejsu i tłumaczenie wiadomości", "Interface language and message translation", "Sprache der Oberfläche und Übersetzung von Nachrichten") };
     ("settings.language.title") => { tr!("Język", "Language", "Sprache") };
     ("settings.logout") => { tr!("Wyloguj się", "Log out", "Abmelden") };
+    ("settings.memberActionFailed") => { tr!("Nie udało się zmienić roli użytkownika.", "The member's role could not be changed.", "Die Rolle des Mitglieds konnte nicht geändert werden.") };
+    ("settings.membersUnsupported") => { tr!("Nie masz uprawnienia do przypisywania ról. Lista jest tylko do odczytu.", "You do not have permission to assign roles. The list is read-only.", "Sie haben keine Berechtigung, Rollen zuzuweisen. Die Liste ist schreibgeschützt.") };
     ("settings.newInvite") => { tr!("Nowy link", "New invite link", "Neuer Einladungslink") };
     ("settings.newRole") => { tr!("Nowa rola", "New role", "Neue Rolle") };
     ("settings.newSound") => { tr!("Nowy dźwięk", "New sound", "Neuer Sound") };
+    ("settings.noMembers") => { tr!("Osoby pojawią się tutaj po dołączeniu do serwera.", "People will appear here after joining the server.", "Die Leute werden hier erscheinen, nachdem sie dem Server beigetreten sind.") };
     ("settings.notifications.detail") => { tr!("Co ma Cię odrywać od tego, co robisz", "Which events should interrupt you", "Bei welchen Ereignissen Sie benachrichtigt werden") };
     ("settings.notifications.title") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("settings.permission.addReactions") => { tr!("Dodawanie reakcji", "Add reactions", "Reaktionen hinzufügen") };
@@ -1204,6 +1211,7 @@ macro_rules! web {
     ("settings.soundboardUnsupported") => { tr!("Nie masz uprawnienia do zarządzania soundboardem. Lista pozostaje dostępna tylko do odczytu.", "You do not have permission to manage the soundboard. The list is read-only.", "Sie haben keine Berechtigung, das Soundboard zu verwalten. Die Liste ist schreibgeschützt.") };
     ("settings.sounds.detail") => { tr!("Twój dźwięk wejścia i to, co słyszysz w rozmowie poza głosami", "Your arrival sound and what you hear in a call besides the voices", "Ihr Beitrittston und weitere Töne während eines Anrufs") };
     ("settings.sounds.title") => { tr!("Dźwięki", "Sounds", "Töne") };
+    ("settings.unbanFailed") => { tr!("Nie udało się usunąć bana.", "The ban could not be removed.", "Die Sperre konnte nicht aufgehoben werden.") };
     ("settings.unsaved.blocked") => { tr!("Najpierw zapisz albo przywróć", "Save or reset first", "Zuerst speichern oder zurücksetzen") };
     ("settings.unsaved.blockedDetail") => { tr!("Wyjście teraz skasowałoby wprowadzone zmiany.", "Leaving now would lose what you changed.", "Beim Verlassen gehen Ihre Änderungen verloren.") };
     ("settings.unsaved.detail") => { tr!("Zapisz je albo przywróć to, co jest zapisane.", "Save them, or reset to what is saved.", "Speichern Sie die Änderungen oder setzen Sie sie zurück.") };
@@ -1767,6 +1775,9 @@ macro_rules! web {
     ("voiceTest.outputMissing") => { tr!("Wybrane urządzenie odtwarzania jest niedostępne.", "The selected playback device is unavailable.", "Das ausgewählte Wiedergabegerät ist nicht verfügbar.") };
 }
 macro_rules! web_form {
+    ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
+    ("settings.expires") => { tr!("wygasa {time}", "expires {time}", "läuft {time} ab") };
+    ("settings.revokeInvite") => { tr!("Unieważnij zaproszenie {url}", "Revoke invite {url}", "Einladungslink {url} widerrufen") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };
     ("srv.audit.a.bot.install") => { tr!("{actor} zainstalował(a) bota {target}", "{actor} installed the bot {target}", "{actor} hat den Bot {target} installiert") };
@@ -1812,4 +1823,12 @@ macro_rules! web_form {
     ("srv.audit.a.webhook.rotate") => { tr!("{actor} wymienił(a) adres webhooka {target}", "{actor} replaced the URL of the webhook {target}", "{actor} hat die URL des Webhooks {target} erneuert") };
     ("srv.audit.a.webhook.update") => { tr!("{actor} zmienił(a) nazwę webhooka {target}", "{actor} renamed the webhook {target}", "{actor} hat den Webhook {target} umbenannt") };
     ("srv.audit.v.holders") => { tr!("{people}: rola domyślna", "{people} got the default role", "{people} hat die Standardrolle") };
+    ("srv.bans.meta") => { tr!("Zbanował(a) {name}, {date} · {reason}", "Banned by {name} on {date} · {reason}", "Verboten von {name} am {date} · {reason}") };
+    ("srv.bans.unbanNamed") => { tr!("Odbanuj {name}", "Unban {name}", "Sperre für {name} aufheben") };
+    ("srv.invites.meta") => { tr!("Utworzył(a) {name} · {uses} · {expiry}", "Made by {name} · {uses} · {expiry}", "Hergestellt von {name} · {uses} · {expiry}") };
+    ("srv.invites.uses") => { tr!("{used} z {max} użyć", "{used} of {max} uses", "{used} von {max} Verwendungen") };
+    ("srv.invites.usesUnlimited") => { tr!("użyć: {used}", "{used} uses", "{used} Verwendungen") };
+    ("srv.members.joined") => { tr!("Dołączył(a) {date}", "Joined {date}", "Beigetreten am {date}") };
+    ("srv.members.more") => { tr!("Więcej dla {name}", "More for {name}", "Mehr für {name}") };
+    ("srv.members.role") => { tr!("Rola {name}: {role}", "Role of {name}: {role}", "Rolle von {name}: {role}") };
 }

@@ -27,6 +27,8 @@ pub(super) enum Hit {
     No,
     Typed,
     Choice(usize),
+    /// A row of the open menu.
+    Item(usize),
     /// A channel's, section's or sound's handle.
     Grip(Sort),
     /// A part of a sound's waveform: an end of the kept stretch, or all of it.
@@ -44,7 +46,8 @@ pub(super) enum Paint {
     Faced(Rect, String, Face, u32, Color),
     /// A field; a few take their row's type for what is typed and the hint.
     Field(Rect, usize, bool, &'static str, Option<(Face, Face)>),
-    Search(Rect),
+    /// The field that searches, and whether it carries the lens.
+    Search(Rect, bool),
     Switch(Rect, bool, bool),
     Button(Rect, panes::Button),
     Mark(Rect, Mark),
@@ -124,21 +127,25 @@ pub(super) struct Frame {
     pub aside: Option<Rect>,
     /// A short dialog's title and sentence, wrapped.
     pub head: Vec<HeadLine>,
+    pub menu: Option<super::menu::Placed>,
 }
 impl Frame {
+    /// Whether a control can be used now: a question and an open menu each
+    /// take the input from everything else.
+    pub(super) fn reaches(&self, h: &Hit) -> bool {
+        if self.card.is_some() {
+            matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_))
+        } else {
+            self.menu.is_some() == matches!(h, Hit::Item(_))
+        }
+    }
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
-        let card = self.card.is_some();
         // The save bar covers the column under it.
         let open = self.body.contains(x, y) && !self.save.is_some_and(|r| r.contains(x, y));
         self.targets
             .iter()
             .rev()
-            .find(|(r, h, scrolls)| {
-                r.contains(x, y)
-                    && (!scrolls || open)
-                    && (!*scrolls || !card)
-                    && (!card || matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_)))
-            })
+            .find(|(r, h, scrolls)| r.contains(x, y) && (!scrolls || open) && self.reaches(h))
             .map(|(_, h, _)| h.clone())
     }
     pub(super) fn rect(&self, hit: &Hit) -> Option<(Rect, bool)> {
@@ -153,12 +160,14 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
 /// A button's width; `.inv-send` has its own padding.
-fn sized(b: &panes::Button, place: Place) -> u32 {
+pub(super) fn sized(b: &panes::Button, place: Place) -> u32 {
     match b.tone {
         // `.inv-send`: 13 px at 600, 14 px either side.
         Tone::Soft(_) => weighted_width(&b.label, 13, 600) + 28,
         // `.inv-send.sent`: the 14 px tick, a 6 px gap and 8 px either side.
         Tone::Sent => weighted_width(&b.label, 13, 600) + 36,
+        // An icon alone is a square.
+        _ if b.label.is_empty() => place.height(&b.control()),
         _ => place.width(&b.control()),
     }
 }
@@ -383,6 +392,7 @@ impl ChatScene {
             wave: None,
             aside,
             head,
+            menu: None,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -443,6 +453,7 @@ impl ChatScene {
             }
         }
         self.place_card(&mut f);
+        self.place_sheet_menu(&mut f);
         f
     }
     /// The create dialog's footer: back on the left, the ways forward on the
@@ -687,7 +698,9 @@ impl ChatScene {
                         f.paint.push(Paint::Rule(Rect::default()));
                         rows_in_card = 0;
                     }
-                    rule(&mut f.paint, &mut rows_in_card, y);
+                    if piece.ruled() {
+                        rule(&mut f.paint, &mut rows_in_card, y);
+                    }
                     y += piece.place(f, Rect::new(ix, y, iw, 0)) as i32;
                 }
                 Block::Loose(piece) => {
@@ -942,7 +955,7 @@ impl ChatScene {
                 Block::Search => {
                     close(&mut f.paint, &mut card, &mut y);
                     let r = Rect::new(x0, y, w, 40);
-                    f.paint.push(Paint::Search(r));
+                    f.paint.push(Paint::Search(r, false));
                     f.targets.push((r, Hit::Query, true));
                     y += 56;
                 }
@@ -1280,8 +1293,8 @@ impl ChatScene {
         let f = self.sheet_frame();
         let c = &self.appearance.colors;
         let side_bg = mix(c[13], c[0], 45);
-        // Nothing under an open list is pointed at.
-        let covered = self.sheet.picks.over;
+        // Nothing under an open list or menu is pointed at.
+        let covered = self.sheet.picks.over || f.menu.is_some();
         let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
@@ -1500,16 +1513,23 @@ impl ChatScene {
                         kit.field(s, *r, well, state, false);
                         typing(s, *r, (body, caret), on, *area, hint, faces);
                     }
-                    Paint::Search(r) => {
+                    Paint::Search(r, lens) => {
                         let on = focus == Some(&Hit::Query);
                         let state = State {
                             focus: on,
                             ..at(*r)
                         };
-                        kit.field(s, *r, Well::Joined, state, false);
+                        let well = if *lens { Well::Set } else { Well::Joined };
+                        kit.field(s, *r, well, state, false);
+                        // `.ss-search`: the words start 38 px in, after it.
+                        let lead = if *lens { 24 } else { 0 };
+                        if *lens {
+                            let y = r.y + (r.height as i32 - 16) / 2;
+                            icon(s, "search", r.x + 13, y, 16, DIM);
+                        }
                         typing(
                             s,
-                            *r,
+                            Rect::new(r.x + lead, r.y, r.width - lead as u32, r.height),
                             (&sheet.query.body, sheet.query.caret),
                             on,
                             false,
@@ -1592,7 +1612,7 @@ impl ChatScene {
                     }
                     Paint::Choice(r, label) => {
                         let open = self
-                            .picking()
+                            .open_pick()
                             .and_then(|(slot, _)| target(&Hit::Act(Act::Pick(slot))))
                             == Some(*r);
                         kit.select(s, *r, Some(&Choice::new(label)), "", open, at(*r));
@@ -1824,7 +1844,7 @@ impl ChatScene {
         // Keyboard focus outside text fields; the card shows its own.
         if let Some(h) = focus
             && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
-            && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_))
+            && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_) | Hit::Item(_))
             && self.keyed(true)
             && let Some((r, scrolls)) = f.rect(h)
             && !f
@@ -1844,6 +1864,7 @@ impl ChatScene {
         self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
         self.draw_picks(s, &f);
+        self.draw_sheet_menu(s, &f);
     }
     fn draw_card(&self, s: &mut Surface, f: &Frame) {
         let (Some(card), Some(q)) = (f.card, &self.sheet.confirm) else {
@@ -1912,7 +1933,6 @@ impl ChatScene {
                             q.act,
                             Act::Ban(..)
                                 | Act::Kick(..)
-                                | Act::Revoke(_)
                                 | Act::DeleteRole(_)
                                 | Act::DeleteEmoji(_)
                                 | Act::RemoveSound(..)
@@ -2048,7 +2068,7 @@ impl ChatScene {
     }
     fn sheet_input(&mut self, e: &Event, now_ms: u64) {
         let f = self.sheet_frame();
-        if self.pick_event(e, &f, now_ms) {
+        if self.sheet_menu_event(e, &f, now_ms) || self.pick_event(e, &f, now_ms) {
             return;
         }
         if self.trim_event(e, &f) || self.sort_event(e, &f) {
@@ -2091,10 +2111,7 @@ impl ChatScene {
                 let order: Vec<_> = f
                     .targets
                     .iter()
-                    .filter(|(_, h, _)| {
-                        f.card.is_none()
-                            || matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_))
-                    })
+                    .filter(|(_, h, _)| f.reaches(h))
                     .map(|(r, h, s)| (*r, h.clone(), *s))
                     .collect();
                 if order.is_empty() {
@@ -2283,31 +2300,20 @@ impl ChatScene {
             Hit::Back => self.sheet_close_requested(),
             Hit::Field(_) | Hit::Query | Hit::Typed | Hit::Grip(_) | Hit::Trim(_) => {}
             Hit::Act(act) => self.sheet_act(act),
+            Hit::Item(i) => self.choose_sheet_item(i),
             Hit::Yes => self.confirmed(),
             Hit::No => {
                 self.sheet.confirm = None;
-                self.sheet.choices.clear();
                 self.sheet.focus = None;
             }
             Hit::Choice(i) => {
-                let Some((_, role)) = self.card_choices().get(i).cloned() else {
+                let Some((_, heir)) = self.card_choices().get(i).cloned() else {
                     return;
                 };
-                if let Some(q) = &mut self.sheet.confirm
-                    && let Act::HandOver(_) = q.act
-                {
-                    q.act = Act::HandOver(Some(role));
+                if let Some(q) = &mut self.sheet.confirm {
+                    q.act = Act::HandOver(Some(heir));
                     self.sheet.focus = Some(Hit::Yes);
-                    return;
                 }
-                if let Some(q) = &mut self.sheet.confirm
-                    && let Act::Assign(user, _) = &q.act
-                {
-                    q.act = Act::Assign(user.clone(), role);
-                }
-                self.sheet.choices.clear();
-                self.sheet.focus = None;
-                self.confirmed();
             }
         }
     }

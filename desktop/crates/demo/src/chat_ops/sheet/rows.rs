@@ -1,0 +1,310 @@
+//! The rows of the lists of people, bans and links, the web's `.sec-row`:
+//! who or what at the start, its name over a line of detail, and what can
+//! be done with it at the end.
+use super::frame::{Frame, Paint, sized};
+use super::panes::{Block, Button};
+use super::piece::{Drawn, Piece, Said};
+use super::*;
+use crate::controls::{Place, State};
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{FAST, Pose};
+use stellarr_ui::text::{Face, centred_in, mono};
+
+/// What stands at a row's end.
+pub(super) enum End {
+    /// `.ss-tag`.
+    Tag(String),
+    Role(Role),
+    Button(Button),
+    /// Room kept for a control other rows have.
+    Space(u32),
+}
+/// `.ss-role-pill`: a role, which with a menu opens it.
+pub(super) struct Role {
+    pub name: String,
+    pub color: Option<Color>,
+    /// The act that opens its menu and its name for a reader.
+    pub menu: Option<(Act, String)>,
+    /// A change is on its way, and the menu waits for it.
+    pub off: bool,
+}
+#[derive(Default)]
+pub(super) struct Row {
+    /// Whose face it starts with, and whether they are drained of colour as
+    /// someone who is not here.
+    pub face: Option<(String, bool)>,
+    pub title: String,
+    /// The title is a code, in the monospaced face.
+    pub code: bool,
+    pub detail: String,
+    pub ends: Vec<End>,
+    /// On a phone what stands at the end goes under the name, this far in.
+    pub fold: Option<i32>,
+}
+
+const NAME: Face = Face::new(14, 550);
+const DETAIL: Face = Face::regular(12);
+const TAG: Face = Face::new(11, 650);
+/// A pill's name.
+const LABEL: Face = Face::new(13, 550);
+/// `.sec-row`: 16 px between its parts, 14 over and under them.
+const GAP: i32 = 16;
+const PAD: i32 = 14;
+
+impl End {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Tag(text) => (16 + TAG.width(text), 20),
+            Self::Role(role) => (pill_width(&role.name, role.menu.is_some()), 28),
+            Self::Button(b) => (sized(b, Place::Sheet), 32),
+            Self::Space(w) => (*w, 0),
+        }
+    }
+    fn place(self, f: &mut Frame, r: Rect) {
+        match self {
+            Self::Tag(text) => f.paint.push(Paint::Own(r, Box::new(Tag(text)))),
+            Self::Role(role) => {
+                if let Some((act, _)) = &role.menu {
+                    f.targets.push((r, Hit::Act(act.clone()), true));
+                }
+                f.paint.push(Paint::Own(r, Box::new(role)));
+            }
+            Self::Button(b) => {
+                f.targets.push((r, Hit::Act(b.act.clone()), true));
+                f.paint.push(Paint::Button(r, b));
+            }
+            Self::Space(_) => {}
+        }
+    }
+}
+
+/// A row's face, name and detail, laid out.
+struct Body {
+    face: Option<(String, bool)>,
+    title: String,
+    code: bool,
+    detail: String,
+    at: Rect,
+}
+impl Row {
+    /// The name's height in tenths of a pixel: 1.6 of its size a line.
+    fn title_height(&self, w: u32) -> u32 {
+        if self.code {
+            208 * mono::wrap(&self.title, 13, w).count() as u32
+        } else {
+            224 * NAME.line_count(&self.title, w)
+        }
+    }
+}
+impl Piece for Row {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let face = if self.face.is_some() {
+            32 + GAP as u32
+        } else {
+            0
+        };
+        let sizes: Vec<_> = self.ends.iter().map(End::size).collect();
+        let beside: u32 = sizes.iter().map(|s| s.0 + GAP as u32).sum();
+        let fold = self.fold.filter(|_| f.full && !sizes.is_empty());
+        let beside = if fold.is_some() { 0 } else { beside };
+        let copy_w = at.width.saturating_sub(face + beside).max(40);
+        // 2 px, then the detail at 1.45.
+        let detail = match self.detail.as_str() {
+            "" => 0,
+            text => 20 + 174 * DETAIL.line_count(text, copy_w),
+        };
+        let copy = (self.title_height(copy_w) + detail + 5) / 10;
+        let tall = sizes.iter().map(|s| s.1).max().unwrap_or(0);
+        let mut high = copy.max(if face > 0 { 32 } else { 0 });
+        if fold.is_none() {
+            high = high.max(tall);
+        }
+        let middle = |h: u32| at.y + PAD + (high as i32 - h as i32) / 2;
+        let text = Rect::new(at.x + face as i32, middle(copy), copy_w, copy);
+        let row = Rect::new(at.x, at.y, at.width, high + 2 * PAD as u32);
+        let (mut x, under) = match fold {
+            Some(indent) => (at.x + indent, at.y + PAD + high as i32 + GAP),
+            None => (text.x + copy_w as i32 + GAP, 0),
+        };
+        f.paint.push(Paint::Own(
+            row,
+            Box::new(Body {
+                face: self.face,
+                title: self.title,
+                code: self.code,
+                detail: self.detail,
+                at: text,
+            }),
+        ));
+        for (end, (w, h)) in self.ends.into_iter().zip(sizes) {
+            let y = match fold {
+                Some(_) => under + (tall - h) as i32 / 2,
+                None => middle(h),
+            };
+            end.place(f, Rect::new(x, y, w, h));
+            x += w as i32 + GAP;
+        }
+        row.height + fold.map_or(0, |_| GAP as u32 + tall)
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        let ends = self.ends.iter().map(|end| match end {
+            End::Tag(text) => text.clone(),
+            End::Role(role) => role.name.clone(),
+            End::Button(b) => b.label.clone(),
+            End::Space(_) => String::new(),
+        });
+        let ends: Vec<_> = ends.collect();
+        format!("{} | {} | {}", self.title, self.detail, ends.join(" | "))
+    }
+}
+impl Drawn for Body {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, row: Rect, _: State) {
+        let (at, w) = (self.at, self.at.width);
+        if let Some((id, here)) = &self.face {
+            let y = at.y + (at.height as i32 - 32) / 2;
+            face(c, s, Rect::new(row.x, y, 32, 32), id, *here);
+        }
+        // Lines are set in tenths of a pixel, as their pitch is.
+        let mut y = at.y * 10;
+        if self.code {
+            for line in mono::wrap(&self.title, 13, w) {
+                let lead = centred_in(13, 13 * 160, 21);
+                mono::draw(s, at.x, (y + 5) / 10 + lead, line, 13, INK);
+                y += 208;
+            }
+        } else {
+            for line in NAME.wrap(&self.title, w) {
+                let lead = centred_in(14, 14 * 160, 22);
+                NAME.draw(s, at.x, (y + 5) / 10 + lead, line, INK);
+                y += 224;
+            }
+        }
+        y += 20;
+        for line in DETAIL.wrap(&self.detail, w) {
+            let lead = centred_in(12, 12 * 145, 17);
+            DETAIL.draw(s, at.x, (y + 5) / 10 + lead, line, DIM);
+            y += 174;
+        }
+    }
+}
+/// A person's picture or mascot in `r`, drained of colour when they are not
+/// here.
+pub(super) fn face(c: &ChatScene, s: &mut Surface, r: Rect, id: &str, here: bool) {
+    if here {
+        return crate::view::avatar(c, s, r.x, r.y, r.width, id, None);
+    }
+    s.rounded(r, r.width / 2, c.appearance.tones.face_away);
+    if !c.draw_avatar(s, id, r) {
+        let mascot = stellarr_ui::icons::avatar_index(id);
+        stellarr_ui::icons::avatar(s, mascot, r.x, r.y, r.width);
+    }
+}
+struct Tag(String);
+impl Drawn for Tag {
+    fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        s.rounded(r, r.height / 2, OVER);
+        let y = r.y + centred_in(11, 11 * 160, r.height);
+        TAG.draw(s, r.x + 8, y, &self.0, DIM);
+    }
+}
+
+pub(super) fn pill_width(name: &str, caret: bool) -> u32 {
+    (39 + if caret { 18 } else { 0 } + LABEL.width(name)).min(200)
+}
+/// A role in its pill; `ground` is what is under its name and its edge.
+pub(super) fn pill(
+    s: &mut Surface,
+    r: Rect,
+    (name, color): (&str, Option<Color>),
+    caret: bool,
+    (back, edge): (Color, Color),
+) {
+    s.rounded(r, r.height / 2, back);
+    s.border(r, r.height / 2, 1, edge);
+    icon(s, "shield", r.x + 9, r.y + 7, 14, color.unwrap_or(DIM));
+    let room = r.width.saturating_sub(39 + if caret { 18 } else { 0 });
+    let name = crate::shell::ellipsize_face(name, LABEL, room);
+    let y = r.y + centred_in(13, 13 * 160, r.height);
+    LABEL.draw(s, r.x + 29, y, &name, INK);
+    if caret {
+        let x = r.x + r.width as i32 - 22;
+        icon(s, "caret", x, r.y + 8, 12, DIM);
+    }
+}
+impl Drawn for Role {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        let tones = &c.appearance.tones;
+        let rest = (OVER, tones.line_subtle);
+        let named = (self.name.as_str(), self.color);
+        let Some((act, _)) = &self.menu else {
+            return pill(s, r, named, false, rest);
+        };
+        let lit = !self.off && (at.hot || c.sheet_menu_open(act));
+        let (back, edge) = if lit {
+            (tones.surface_hover, LINE)
+        } else {
+            rest
+        };
+        let key = format!("{act:?}");
+        let back = s.ease("sheet.pill", &key, back, FAST);
+        let edge = s.ease("sheet.pill.edge", &key, edge, FAST);
+        let pose = Pose::faded(if self.off { 0.6 } else { 1. });
+        s.group(pose, r, |s| pill(s, r, named, true, (back, edge)));
+        if at.focus {
+            c.kit(Place::Sheet, PANEL).ring(s, r, r.height / 2);
+        }
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.menu.as_ref().map_or_else(String::new, |m| m.1.clone()),
+            off: self.off,
+            ..Said::default()
+        }
+    }
+}
+
+/// A line of words in a card in place of its rows.
+pub(super) struct Words {
+    text: &'static str,
+    pad: u32,
+    ink: Color,
+    ruled: bool,
+}
+impl Words {
+    /// `.acc-security-empty`: the list has nothing in it.
+    pub fn empty(text: &'static str) -> Block {
+        Block::Own(Box::new(Self {
+            text,
+            pad: 16,
+            ink: BODY,
+            ruled: true,
+        }))
+    }
+    /// `.ss-none`: nobody matches what is searched for.
+    pub fn none(text: &'static str) -> Block {
+        Block::Own(Box::new(Self {
+            text,
+            pad: 18,
+            ink: DIM,
+            ruled: false,
+        }))
+    }
+}
+impl Piece for Words {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let face = Face::regular(13);
+        let h = 21 * face.line_count(self.text, at.width.max(1));
+        let r = Rect::new(at.x, at.y + self.pad as i32, at.width, h);
+        f.paint
+            .push(Paint::Faced(r, self.text.into(), face, 21, self.ink));
+        h + 2 * self.pad
+    }
+    fn ruled(&self) -> bool {
+        self.ruled
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        self.text.into()
+    }
+}

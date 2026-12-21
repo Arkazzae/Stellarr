@@ -1,102 +1,147 @@
-//! Everyone on the server with their role.
-use super::panes::{Block, Mark, Tone, button, date};
+//! Everyone on the server with their role, the web's `MembersPane`. The
+//! role is a pill that opens the list of roles; kicking and banning are in
+//! the menu beside it.
+use super::frame::{Frame, Paint};
+use super::menu::Item;
+use super::panes::{Block, Tone, button, hex};
+use super::piece::Piece;
+use super::rows::{End, Role, Row, Words};
 use super::*;
+use stellarr_client::chat_ops::agenda::clock;
+
+/// `.ss-search`: the field over the rows, in their card.
+struct Find;
+impl Piece for Find {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let r = Rect::new(at.x, at.y + 16, at.width, 46);
+        f.paint.push(Paint::Search(r, true));
+        f.targets.push((r, Hit::Query, true));
+        68
+    }
+    fn ruled(&self) -> bool {
+        false
+    }
+}
 
 impl ChatScene {
     pub(super) fn member_rows(&self, c: &Context, b: &mut Vec<Block>) {
-        let query = self.sheet.query.body.trim().to_lowercase();
-        let owner = c.roles.iter().find(|r| r.is_owner).map(|r| r.id.as_str());
-        b.push(Block::Search);
-        let shown: Vec<_> = c
-            .members
-            .iter()
-            .filter(|m| query.is_empty() || m.user.display_name.to_lowercase().contains(&query))
-            .collect();
-        b.push(Block::Section(tr_fmt!(
-            "{} · {}",
-            "{} · {}",
+        let assigns = self.can("manageMembers");
+        let removes = self.can("moderateMembers") || self.can("manageBans");
+        if !assigns {
+            b.push(Block::Note(web!("settings.membersUnsupported").into()));
+        }
+        b.push(Block::Section(format!(
             "{} · {}",
             web!("srv.nav.members"),
             c.members.len()
         )));
-        if shown.is_empty() {
-            b.push(Block::Note(web!("srv.members.none").into()));
+        self.sheet.refused(b);
+        if c.members.is_empty() {
+            return b.push(Words::empty(web!("settings.noMembers")));
         }
-        for m in shown {
-            let me = m.user.id == self.shell.me_id;
-            let held_by_owner = owner.is_some_and(|o| o == m.role_id);
-            let role = c.roles.iter().find(|r| r.id == m.role_id);
-            let mut buttons = vec![];
-            if !me && !held_by_owner {
-                if self.can("manageMembers") {
-                    buttons.push(button(
-                        role.map_or("—", |r| r.name.as_str()),
-                        Act::Assign(m.user.id.clone(), m.role_id.clone()),
-                        Tone::Plain,
-                    ))
-                }
-                if self.can("moderateMembers") {
-                    buttons.push(button(
-                        web!("common.kick"),
-                        Act::Kick(m.user.id.clone(), m.user.display_name.clone()),
-                        Tone::Plain,
-                    ))
-                }
-                if self.can("manageBans") {
-                    buttons.push(button(
-                        web!("common.ban"),
-                        Act::Ban(m.user.id.clone(), m.user.display_name.clone()),
-                        Tone::Danger,
-                    ))
-                }
+        b.push(Block::Own(Box::new(Find)));
+        let query = self.sheet.query.body.trim().to_lowercase();
+        let before = b.len();
+        for m in &c.members {
+            let (id, name) = (&m.user.id, &m.user.display_name);
+            if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                continue;
             }
-            b.push(Block::Item {
-                mark: Mark::Avatar(m.user.id.clone()),
-                title: m.user.display_name.clone(),
-                detail: if buttons.is_empty() || !self.can("manageMembers") {
-                    let role = role.map_or("", |r| r.name.as_str());
-                    if m.joined_at.is_empty() {
-                        role.into()
-                    } else {
-                        format!("{role} · {}", date(&m.joined_at))
-                    }
-                } else if m.joined_at.is_empty() {
-                    String::new()
-                } else {
-                    date(&m.joined_at).into()
-                },
-                tag: me.then(|| web!("srv.members.you").into()),
-                buttons,
+            let me = *id == self.shell.me_id;
+            let role = c.roles.iter().find(|r| r.id == m.role_id);
+            // The owner's role is fixed: handing the server over is a
+            // transfer.
+            let fixed = role.is_some_and(|r| r.is_owner);
+            let mut ends = vec![];
+            if me {
+                ends.push(End::Tag(web!("srv.members.you").into()));
+            }
+            if let Some(role) = role {
+                let opens = assigns && !me && !fixed;
+                let said = || {
+                    language::filled(
+                        web_form!("srv.members.role"),
+                        &[("name", name), ("role", &role.name)],
+                    )
+                };
+                ends.push(End::Role(Role {
+                    name: role.name.clone(),
+                    color: hex(&role.color),
+                    menu: opens.then(|| (Act::RoleMenu(id.clone()), said())),
+                    off: self.sheet.busy(),
+                }));
+            }
+            ends.push(if removes && !me && !fixed {
+                let more = language::filled(web_form!("srv.members.more"), &[("name", name)]);
+                let b = button("", Act::MemberMenu(id.clone()), Tone::Quiet);
+                End::Button(b.icon("dots", 16).said(more))
+            } else {
+                End::Space(32)
             });
+            let joined = clock::short_date(&m.joined_at);
+            b.push(Block::Own(Box::new(Row {
+                face: Some((id.clone(), true)),
+                title: name.clone(),
+                detail: if joined.is_empty() {
+                    joined
+                } else {
+                    language::filled(web_form!("srv.members.joined"), &[("date", &joined)])
+                },
+                ends,
+                fold: Some(48),
+                ..Row::default()
+            })));
+        }
+        if b.len() == before {
+            b.push(Words::none(web!("srv.members.none")));
         }
     }
-    /// The member's role, picked from the server's roles below the owner.
-    pub(super) fn role_menu(&mut self, user: String, current: String) {
-        let Some(c) = &self.sheet.context else { return };
-        let name = c
-            .members
-            .iter()
-            .find(|m| m.user.id == user)
-            .map_or_else(String::new, |m| m.user.display_name.clone());
-        let options: Vec<_> = c
-            .roles
-            .iter()
-            .filter(|r| !r.is_owner && r.id != current)
-            .map(|r| (r.name.clone(), r.id.clone()))
-            .collect();
-        self.sheet.confirm = Some(Confirm {
-            title: tr_fmt!("Rola: {name}", "Role: {name}", "Rolle: {name}"),
-            detail: tr!(
-                "Nowa rola zastąpi obecny wybór ról tej osoby.",
-                "The new role replaces this person's role selection.",
-                "Die neue Rolle ersetzt die Rollenauswahl dieser Person."
-            )
-            .into(),
-            button: String::new(),
-            act: Act::Assign(user, String::new()),
-            typed: None,
-            field: Draft::default(),
+    /// Every role but the owner's, the member's own ticked.
+    pub(super) fn role_items(&self, user: &str) -> Vec<Item> {
+        let Some(c) = &self.sheet.context else {
+            return vec![];
+        };
+        let Some(member) = c.members.iter().find(|m| m.user.id == user) else {
+            return vec![];
+        };
+        let roles = c.roles.iter().filter(|r| !r.is_owner).map(|r| Item {
+            label: r.name.clone(),
+            icon: "shield",
+            color: hex(&r.color),
+            chosen: Some(r.id == member.role_id),
+            danger: false,
+            act: Act::Assign(user.into(), r.id.clone()),
         });
-        self.sheet.choices = options;
+        roles.collect()
+    }
+    pub(super) fn member_items(&self, user: &str) -> Vec<Item> {
+        let c = self.sheet.context.as_ref();
+        let Some(m) = c.and_then(|c| c.members.iter().find(|m| m.user.id == user)) else {
+            return vec![];
+        };
+        let name = &m.user.display_name;
+        let item = |label: &str, icon, act| Item {
+            label: label.into(),
+            icon,
+            color: None,
+            chosen: None,
+            danger: true,
+            act,
+        };
+        let kick = self.can("moderateMembers").then(|| {
+            item(
+                web!("common.kickFromServer"),
+                "signout",
+                Act::Kick(user.into(), name.clone()),
+            )
+        });
+        let ban = self.can("manageBans").then(|| {
+            item(
+                web!("common.ban"),
+                "ban",
+                Act::Ban(user.into(), name.clone()),
+            )
+        });
+        kick.into_iter().chain(ban).collect()
     }
 }

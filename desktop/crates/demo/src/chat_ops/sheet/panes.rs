@@ -39,6 +39,10 @@ pub(super) enum Act {
     Color(&'static str),
     Permission(&'static str),
     DeleteRole(String),
+    /// Opens the roles a member can be given.
+    RoleMenu(String),
+    /// Opens what else can be done to a member.
+    MemberMenu(String),
     Assign(String, String),
     Kick(String, String),
     Ban(String, String),
@@ -97,6 +101,8 @@ pub(super) enum Tone {
     Primary,
     Plain,
     Danger,
+    /// Bare until pointed at.
+    Quiet,
     /// `.inv-send`: the accent's soft pill, faded while it cannot be used.
     Soft(bool),
     /// `.inv-send.sent`: done, a tick and the faint label on no ground.
@@ -111,10 +117,23 @@ pub(super) struct Button {
     pub off: bool,
     /// The web's `size="sm"`, which a pane's buttons are.
     pub small: bool,
+    /// An icon before the label and its size, or alone without one.
+    pub icon: Option<(&'static str, u32)>,
+    /// Its name for a reader when its label is not enough.
+    pub said: String,
 }
 impl Button {
     pub fn off(self, off: bool) -> Self {
         Self { off, ..self }
+    }
+    pub fn icon(self, name: &'static str, size: u32) -> Self {
+        Self {
+            icon: Some((name, size)),
+            ..self
+        }
+    }
+    pub fn said(self, said: String) -> Self {
+        Self { said, ..self }
     }
     /// At its full height, as in a dialog's foot.
     pub fn full(self) -> Self {
@@ -128,10 +147,12 @@ impl Button {
         let look = match self.tone {
             Tone::Primary => Look::Primary,
             Tone::Danger => Look::Danger,
+            Tone::Quiet => Look::Quiet,
             Tone::Plain | Tone::Soft(_) | Tone::Sent => Look::Plain,
         };
         controls::Button {
             small: self.small,
+            icon: self.icon,
             ..controls::Button::new(look, &self.label)
         }
     }
@@ -143,6 +164,8 @@ pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
         tone,
         off: false,
         small: true,
+        icon: None,
+        said: String::new(),
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -257,8 +280,10 @@ impl ChatScene {
             s.unread(if dialog { "" } else { s.pane.label() }, &mut b);
             return b;
         };
-        if !s.error.is_empty() {
-            b.push(Block::Alert(s.error.clone()));
+        // These say it in their list, once they have it.
+        let own = matches!(s.pane, Pane::Members | Pane::Invites | Pane::Bans);
+        if !own || s.missing(s.pane) {
+            s.refused(&mut b);
         }
         match s.pane {
             Pane::Overview => self.overview(c, &mut b),
@@ -447,16 +472,11 @@ impl ChatScene {
                     q.typed = Some(String::new());
                 }
             }
-            Act::Revoke(id) => self.sheet_ask(
-                tr!("Unieważnić link?", "Revoke this link?", "Link widerrufen?"),
-                tr!(
-                    "Nikt już przez niego nie dołączy.",
-                    "Nobody can join through it any more.",
-                    "Niemand kann mehr darüber beitreten."
-                ),
-                web!("settings.revoke"),
-                Act::Revoke(id),
-            ),
+            Act::Revoke(id) if !busy => {
+                self.apply_locally(&Act::Revoke(id.clone()));
+                self.sheet_send(Wait::Write, Op::Moderate(Task::Revoke(id)));
+                self.sheet.refusal = Some(web!("settings.inviteActionFailed"));
+            }
             Act::RemoveSound(id, name) => {
                 let Some(sound) = self
                     .sheet
@@ -482,13 +502,24 @@ impl ChatScene {
             }
             Act::Unban(id, name) if !busy => {
                 self.apply_locally(&Act::Unban(id.clone(), name));
-                self.sheet_send(Wait::Write, Op::Moderate(Task::Unban(id)))
+                self.sheet_send(Wait::Write, Op::Moderate(Task::Unban(id)));
+                self.sheet.refusal = Some(web!("settings.unbanFailed"));
             }
-            Act::Assign(user, current) => self.role_menu(user, current),
+            Act::MemberMenu(_) => self.open_sheet_menu(act),
+            Act::RoleMenu(_) if !busy => self.open_sheet_menu(act),
+            Act::Assign(user, role) if !busy => {
+                self.apply_locally(&Act::Assign(user.clone(), role.clone()));
+                self.sheet_send(Wait::Write, Op::Moderate(Task::Assign(user, role)));
+                self.sheet.refusal = Some(web!("settings.memberActionFailed"));
+            }
             Act::CreateInvite if !busy => {
-                self.sheet_send(Wait::Write, Op::Moderate(Task::CreateInvite))
+                self.sheet_send(Wait::Write, Op::Moderate(Task::CreateInvite));
+                self.sheet.refusal = Some(web!("settings.inviteActionFailed"));
             }
-            Act::Copy(url) => self.action = Some(Action::Copy(url)),
+            Act::Copy(url) => {
+                self.sheet.copied = Some(url.clone());
+                self.action = Some(Action::Copy(url));
+            }
             Act::Older | Act::OpenEntry(_) | Act::ClearFilters => self.audit_acts(act),
             Act::Rules(everyone, limited) if !busy => self.sheet_send(
                 Wait::Write,
@@ -622,7 +653,6 @@ impl ChatScene {
             self.sheet.confirm = Some(q);
             return;
         }
-        self.sheet.choices.clear();
         if q.act == Act::BotUninstall {
             return self.bot_uninstall();
         }
@@ -654,7 +684,6 @@ impl ChatScene {
                 Some(op) => (Wait::Write, op),
                 None => return,
             },
-            Act::Revoke(id) => (Wait::Write, Op::Moderate(Task::Revoke(id))),
             Act::RotateHook(id) => match self.hook(&id) {
                 Some(hook) => (
                     Wait::Write,
@@ -700,7 +729,6 @@ impl ChatScene {
                     ownership_op(Handover::Transfer(key.clone(), heir.clone())),
                 )
             }
-            Act::Assign(user, role) => (Wait::Write, Op::Moderate(Task::Assign(user, role))),
             Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),
             Act::DeleteChannel(id) => (Wait::Write, Op::Moderate(Task::DeleteChannel(id))),
             Act::DeleteSection(id) => {
@@ -793,7 +821,6 @@ impl ChatScene {
             typed: Some(String::new()),
             field: Draft::default(),
         });
-        self.sheet.choices.clear();
         self.sheet.focus = Some(Hit::Typed);
     }
     /// The open card's options. The transfer card lists the people whose
@@ -806,7 +833,7 @@ impl ChatScene {
             ..
         }) = &s.confirm
         else {
-            return s.choices.clone();
+            return vec![];
         };
         let Some((_, people)) = &s.heirs else {
             return vec![];

@@ -5,7 +5,7 @@
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
-use accesskit::{Action as Request, Live, Node, Role, Toggled};
+use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
 
 impl ChatScene {
@@ -26,13 +26,11 @@ impl ChatScene {
     }
 
     /// The controls a reader reaches, in the order Tab walks them: only the
-    /// question's while one is asked.
+    /// question's while one is asked, and only the items of an open menu.
     fn sheet_stops(f: &Frame) -> Vec<(Rect, Hit, bool)> {
         f.targets
             .iter()
-            .filter(|(_, h, _)| {
-                f.card.is_none() || matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_))
-            })
+            .filter(|(_, h, _)| f.reaches(h))
             .cloned()
             .collect()
     }
@@ -48,6 +46,10 @@ impl ChatScene {
             return false;
         };
         self.sheet.pressed = None;
+        if let (Hit::Item(i), Some(menu)) = (&hit, &f.menu) {
+            self.light_sheet_item(menu, *i);
+            return true;
+        }
         self.reach_sheet_stop(&f, r, hit, scrolls);
         true
     }
@@ -182,7 +184,20 @@ impl ChatScene {
                     true,
                 ),
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),
+                (Hit::Act(_), Some(Paint::Button(_, b))) if !b.said.is_empty() => {
+                    (Role::Button, b.said.clone(), true)
+                }
                 (Hit::Act(_), Some(Paint::Button(_, b))) => (Role::Button, b.label.clone(), true),
+                (Hit::Item(i), _) => {
+                    let item = f.menu.as_ref().and_then(|m| m.items.get(*i));
+                    let role = if item.is_some_and(|i| i.chosen.is_some()) {
+                        Role::MenuItemRadio
+                    } else {
+                        Role::MenuItem
+                    };
+                    let name = item.map_or_else(String::new, |i| i.label.clone());
+                    (role, name, true)
+                }
                 (Hit::Act(_), Some(Paint::Switch(..))) => {
                     (Role::Switch, title.clone().unwrap_or_default(), true)
                 }
@@ -254,7 +269,7 @@ impl ChatScene {
                     }
                 }
                 (Hit::Act(Act::Pick(slot)), Some(Paint::Choice(_, value))) => {
-                    let lit = self.picking().filter(|(open, _)| open == slot);
+                    let lit = self.open_pick().filter(|(open, _)| open == slot);
                     node.set_expanded(lit.is_some());
                     let options = lit.map(|(slot, i)| (self.pick_options(slot), i));
                     let on = options.as_ref().and_then(|(o, i)| o.get(*i));
@@ -268,8 +283,20 @@ impl ChatScene {
                     if !own.detail.is_empty() {
                         node.set_description(own.detail);
                     }
+                    if own.off {
+                        node.set_disabled();
+                    }
+                }
+                (Hit::Item(i), _) => {
+                    let item = f.menu.as_ref().and_then(|m| m.items.get(*i));
+                    if let Some(chosen) = item.and_then(|i| i.chosen) {
+                        node.set_toggled(Toggled::from(chosen));
+                    }
                 }
                 _ => {}
+            }
+            if matches!(hit, Hit::Act(Act::RoleMenu(_) | Act::MemberMenu(_))) {
+                node.set_has_popup(HasPopup::Menu);
             }
             // Enter acts on these as a click does; a field's Enter saves,
             // joins or creates, so a field never offers a click.
