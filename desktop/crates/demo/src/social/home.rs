@@ -236,7 +236,6 @@ impl ChatScene {
     }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
         let p = &self.social;
-        let BoxArea { x, end, .. } = self.social_area();
         if self.rail_only() {
             out.clear();
             self.rail_controls(out);
@@ -245,17 +244,11 @@ impl ChatScene {
         if self.side_width() > 0 {
             self.rail_controls(out)
         }
-        if let Some(c) = p.current() {
-            if self.side_width() == 0 {
-                out[0] = (Button::Drawer, Rect::new(x, 14, 35, 34), "sidebar");
-                out.push((Button::Back, Rect::new(x + 38, 14, 34, 34), "arrowLeft"))
-            }
-            out.push((
-                Button::Profile(c.peer.id.clone()),
-                Rect::new(end - 76, 14, 34, 34),
-                "user",
-            ));
-            out[1] = (Button::Refresh, Rect::new(end - 38, 14, 38, 34), "refresh");
+        if p.current().is_some() {
+            // `DmRoom` has no back or refresh button: Escape and the rail's
+            // Friends row lead back.
+            out.drain(0..2);
+            self.room_head_controls(out);
             if self.profile_width() > 0 {
                 self.panel_controls(out)
             }
@@ -280,7 +273,6 @@ impl ChatScene {
             return true;
         }
         let nav = self.rail_only()
-            || self.floating()
             || p.conversation.is_none()
             || r.x < self.side_width()
             || r.x >= self.geometry.w as i32 - self.profile_width()

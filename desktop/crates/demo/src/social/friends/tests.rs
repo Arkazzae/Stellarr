@@ -343,6 +343,128 @@ fn calling_a_friend_opens_the_chat_and_rings_only_when_allowed() {
     assert!(locked.voice.as_ref().unwrap().direct().is_none());
 }
 
+fn dm(w: u32, h: u32, list: State) -> ChatScene {
+    let mut scene = chat();
+    scene.resize(w, h);
+    scene.voice = Some(stellarr_client::voice::fixture());
+    scene.open_social();
+    scene.take_action();
+    scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+    scene
+}
+fn has(scene: &ChatScene, pick: impl Fn(&Button) -> bool) -> bool {
+    at(scene, pick).is_some()
+}
+fn with(state: &str, by: Option<&str>, since: Option<&str>) -> State {
+    let mut list = friends();
+    list.conversations[0].encryption = Some(Encryption {
+        state: state.into(),
+        requested_by_id: by.map(Into::into),
+        enabled_at: since.map(Into::into),
+        current_epoch_id: since.map(|_| "epoch".into()),
+    });
+    list
+}
+
+#[test]
+fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() {
+    let mut scene = dm(1280, 720, friends());
+    let head: Vec<_> = scene
+        .social_buttons()
+        .into_iter()
+        .filter(|(_, r, _)| r.y < room::HEAD && r.x >= scene.side_width())
+        .map(|(b, ..)| b)
+        .collect();
+    assert!(head.contains(&Button::Who) && head.contains(&Button::Profile("maja".into())));
+    assert!(
+        !head
+            .iter()
+            .any(|b| matches!(b, Button::Back | Button::Refresh))
+    );
+    assert!(
+        !head.contains(&Button::Call),
+        "a locked chat offers no call"
+    );
+    assert!(!has(&scene, |b| *b == Button::Disable));
+    // The rail keeps its home tile beside the header.
+    let mut s = Surface::new(1280, 720);
+    scene.draw(&mut s);
+    let px = |x: usize, y: usize| s.pixels()[(y * 1280 + x) * 4..][..3].to_vec();
+    assert_ne!(px(14, 32), px(14, 400), "home tile drawn");
+    press(&mut scene, |b| *b == Button::Who);
+    assert!(scene.profile_width() > 0);
+    for b in [
+        Button::Disable,
+        Button::Rotate,
+        Button::Run(Op::Review("dm".into(), "maja".into(), None)),
+    ] {
+        assert!(has(&scene, |c| *c == b));
+    }
+    paint(&scene);
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    assert!(has(&scene, |b| *b == Button::Call));
+    assert!(has(&scene, |b| *b == Button::Run(Op::Safety("dm".into()))));
+    assert!(!has(&scene, |b| *b == Button::Rotate));
+    // A plain chat: the switch asks for encryption, history stays reachable.
+    let mut plain = dm(1440, 900, with("off", None, None));
+    assert!(plain.profile_width() > 0);
+    assert!(has(&plain, |b| *b == Button::Run(Op::Prepare)));
+    assert!(has(&plain, |b| *b == Button::History));
+    press(&mut plain, |b| *b == Button::Run(Op::Prepare));
+    assert_eq!(plain.take_action(), Some(Action::Social(Op::Prepare)));
+    paint(&plain);
+    // A phone reaches the profile from the face and the rail from the burger.
+    let mut phone = dm(320, 640, friends());
+    assert!(has(&phone, |b| *b == Button::Drawer));
+    press(&mut phone, |b| *b == Button::Who);
+    assert!(phone.floating() && has(&phone, |b| *b == Button::Disable));
+    paint(&phone);
+}
+
+#[test]
+fn composer_note_offers_the_unblocking_action_only_without_the_profile() {
+    let mut asked = dm(960, 640, with("requested", Some("maja"), None));
+    let (text, action) = asked.composer_off().unwrap();
+    assert!(text.contains("Maja"));
+    assert!(matches!(action, Some((Button::Run(Op::Prepare), _))));
+    paint(&asked);
+    press(&mut asked, |b| *b == Button::Run(Op::Prepare));
+    assert_eq!(asked.take_action(), Some(Action::Social(Op::Prepare)));
+    asked.social_result(View::Error("x"));
+    press(&mut asked, |b| *b == Button::Who);
+    assert!(asked.composer_off().unwrap().1.is_none());
+    assert!(
+        has(&asked, |b| *b == Button::Disable),
+        "decline stays in the profile"
+    );
+    let waiting = dm(960, 640, with("requested", Some("leon"), None));
+    assert!(waiting.composer_off().unwrap().1.is_none());
+    let mut protected = dm(960, 640, with("off", None, Some("2026-01-01T00:00:00Z")));
+    press(&mut protected, |b| *b == Button::Disable);
+    assert!(matches!(
+        protected.social.security,
+        Some(Security::Disable(_))
+    ));
+    assert!(
+        dm(960, 640, with("off", None, None))
+            .composer_off()
+            .is_none()
+    );
+}
+
+#[test]
+fn an_incoming_call_adds_decline_beside_the_call_in_the_header() {
+    let mut scene = dm(1280, 720, with("off", None, None));
+    scene
+        .social
+        .ringing
+        .insert("dm".into(), (0, Some("maja".into())));
+    assert!(has(&scene, |b| *b == Button::Run(Op::Decline("dm".into()))));
+    let call = at(&scene, |b| *b == Button::Call).unwrap();
+    assert!(call.y < room::HEAD);
+    paint(&scene);
+}
+
 #[test]
 #[ignore = "write synthetic Friends previews"]
 fn preview_friends() {
@@ -364,6 +486,8 @@ fn preview_friends() {
             "profile",
             "dm",
             "dm-profile",
+            "dm-plain",
+            "dm-asked",
         ] {
             let fixture = || {
                 use stellarr_client::social::Request;
@@ -412,6 +536,21 @@ fn preview_friends() {
                 }
                 "profile" => {
                     scene.navigate(&Button::Profile("maja".into()));
+                }
+                "dm-plain" | "dm-asked" => {
+                    let mut list = fixture();
+                    list.conversations[0].encryption = Some(Encryption {
+                        state: if name == "dm-plain" {
+                            "off"
+                        } else {
+                            "requested"
+                        }
+                        .into(),
+                        requested_by_id: Some("maja".into()),
+                        enabled_at: None,
+                        current_epoch_id: None,
+                    });
+                    scene.social_result(View::Conversation(list, "dm".into(), page(false)));
                 }
                 "dm" | "dm-profile" => {
                     scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));

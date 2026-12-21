@@ -61,35 +61,62 @@ impl ChatScene {
         };
         Rect::new(w - width, 0, width as u32, h)
     }
-    /// The profile's action rows.
-    fn profile_rows(&self, u: &User) -> Vec<(Button, &'static str)> {
+    /// The profile's action rows: in a conversation the encryption rows
+    /// first, as `DmEncryptionRows` sits above the relationship on web.
+    fn profile_rows(&self, u: &User) -> Vec<room::Row> {
         let p = &self.social;
         let friend = p.list.friends.iter().any(|f| f.user.id == u.id);
         let blocked = p.list.blocked.iter().any(|b| b.id == u.id);
-        let mut rows = Vec::new();
+        let in_dm = p.current().is_some_and(|c| c.peer.id == u.id);
+        let mut rows = if in_dm {
+            self.encryption_rows()
+        } else {
+            Vec::new()
+        };
+        let mut row = |button, label| {
+            rows.push(room::Row {
+                button,
+                label,
+                detail: String::new(),
+                tone: DIM,
+                switch: None,
+            })
+        };
         if p.conversation.is_none() && !blocked {
-            rows.push((Button::Run(Op::Open(u.id.clone())), web!("common.message")));
+            row(Button::Run(Op::Open(u.id.clone())), web!("common.message"));
         }
         if friend {
-            rows.push((
+            row(
                 Button::Ask(Op::Remove(u.id.clone())),
                 web!("common.removeFriend"),
-            ));
+            );
         }
         if blocked {
-            rows.push((
+            row(
                 Button::Run(Op::Unblock(u.id.clone())),
                 web!("common.unblock"),
-            ));
+            );
         } else {
-            rows.push((Button::Ask(Op::Block(u.id.clone())), web!("common.block")));
+            row(Button::Ask(Op::Block(u.id.clone())), web!("common.block"));
         }
         rows
+    }
+    /// A short panel shows a smaller face beside the name, so the actions
+    /// stay in reach.
+    fn compact(&self) -> bool {
+        self.side_rect().height < 560
+    }
+    fn row_height(&self, row: &room::Row) -> i32 {
+        if row.detail.is_empty() {
+            return 32;
+        }
+        let w = self.side_rect().width as i32 - 56 - if row.switch.is_some() { 44 } else { 0 };
+        20 + 20 + 17 * wrap(&row.detail, 12, w.max(40) as u32).count() as i32
     }
     /// Below the handle: the status, the facts and the first action row.
     fn person_layout(&self, u: &User) -> (i32, i32) {
         let r = self.side_rect();
-        let mut y = 212;
+        let mut y = if self.compact() { 124 } else { 212 };
         if let Some(status) = custom(u) {
             y += 8 + 20 * wrap(status, 13, r.width.saturating_sub(32)).count() as i32;
         }
@@ -123,19 +150,25 @@ impl ChatScene {
         };
         out.push((Button::HideProfile, Rect::new(right - 40, 10, 32, 32), "x"));
         if let Some(url) = &u.avatar_url {
+            let face = if self.compact() { 48 } else { 80 };
             out.push((
                 Button::Avatar(url.clone(), u.display_name.clone()),
-                Rect::new(r.x + 16, 72, 80, 80),
+                Rect::new(r.x + 16, if self.compact() { 64 } else { 72 }, face, face),
                 "",
             ));
         }
         let (_, mut y) = self.person_layout(u);
         let bottom = r.y + r.height as i32;
-        for (b, text) in self.profile_rows(u) {
-            if y + 32 <= bottom {
-                out.push((b, Rect::new(r.x + 8, y, r.width - 16, 32), text));
+        for row in self.profile_rows(u) {
+            let h = self.row_height(&row);
+            if y + h <= bottom {
+                out.push((
+                    row.button,
+                    Rect::new(r.x + 8, y, r.width - 16, h as u32),
+                    row.label,
+                ));
             }
-            y += 34;
+            y += h + 2;
         }
     }
     fn activity(&self) -> Vec<&User> {
@@ -290,20 +323,22 @@ impl ChatScene {
         };
         label(s, tx, 15, right - 48, title, 15, INK);
         if let Some(u) = person {
-            self.social_avatar(s, r.x + 16, 72, 80, u);
-            label(s, r.x + 16, 164, right - 16, &u.display_name, 20, INK);
-            label(
-                s,
-                r.x + 16,
-                192,
-                right - 16,
-                &format!("@{}", u.username),
-                13,
-                DIM,
-            );
+            let status_top = if self.compact() {
+                self.social_avatar(s, r.x + 16, 64, 48, u);
+                label(s, r.x + 76, 66, right - 16, &u.display_name, 18, INK);
+                let handle = format!("@{}", u.username);
+                label(s, r.x + 76, 92, right - 16, &handle, 13, DIM);
+                132
+            } else {
+                self.social_avatar(s, r.x + 16, 72, 80, u);
+                label(s, r.x + 16, 164, right - 16, &u.display_name, 20, INK);
+                let handle = format!("@{}", u.username);
+                label(s, r.x + 16, 192, right - 16, &handle, 13, DIM);
+                220
+            };
             if let Some(status) = custom(u) {
                 for (i, line) in wrap(status, 13, r.width.saturating_sub(32)).enumerate() {
-                    draw(s, r.x + 16, 220 + 20 * i as i32, line, 13, BODY);
+                    draw(s, r.x + 16, status_top + 20 * i as i32, line, 13, BODY);
                 }
             }
             let (facts, rows) = self.person_layout(u);
@@ -395,6 +430,11 @@ impl ChatScene {
                 );
             }
             _ => {
+                let row = self.shown_person().and_then(|u| {
+                    self.profile_rows(u)
+                        .into_iter()
+                        .find(|row| &row.button == b)
+                });
                 let danger = matches!(b, Button::Ask(Op::Block(_)));
                 if hot {
                     s.rounded(
@@ -413,6 +453,11 @@ impl ChatScene {
                 let glyph = match b {
                     Button::Ask(Op::Remove(_)) => "userMinus",
                     Button::Run(Op::Open(_)) => "thread",
+                    Button::Run(Op::Safety(_) | Op::Review(..)) | Button::Rotate => "key",
+                    Button::History => "history",
+                    Button::Run(Op::Prepare) => "lock",
+                    Button::Disable if row.as_ref().is_some_and(|r| r.switch.is_some()) => "lock",
+                    Button::Disable => "unlock",
                     _ => "ban",
                 };
                 let ink = match (danger, hot) {
@@ -420,8 +465,26 @@ impl ChatScene {
                     (_, true) => INK,
                     _ => BODY,
                 };
-                icon(s, glyph, r.x + 8, r.y + 8, 16, if hot { ink } else { DIM });
-                label(s, r.x + 32, r.y + 7, r.x + r.width as i32 - 8, t, 13, ink);
+                let right = r.x + r.width as i32 - 8;
+                let Some(row) = row.filter(|row| !row.detail.is_empty()) else {
+                    icon(s, glyph, r.x + 8, r.y + 8, 16, if hot { ink } else { DIM });
+                    label(s, r.x + 32, r.y + 7, right, t, 13, ink);
+                    return;
+                };
+                icon(s, glyph, r.x + 8, r.y + 10, 16, if hot { ink } else { DIM });
+                let end = right - if row.switch.is_some() { 44 } else { 0 };
+                label(s, r.x + 32, r.y + 8, end, t, 13, ink);
+                let w = (end - r.x - 32).max(40) as u32;
+                for (i, line) in wrap(&row.detail, 12, w).enumerate() {
+                    draw(s, r.x + 32, r.y + 28 + 17 * i as i32, line, 12, row.tone);
+                }
+                if let Some(on) = row.switch {
+                    // `Switch` from the primitives: a 36 by 20 track.
+                    let track = Rect::new(right - 36, r.y + 10, 36, 20);
+                    s.rounded(track, 10, if on { BRAND } else { LINE });
+                    let knob = if on { track.x + 18 } else { track.x + 2 };
+                    s.rounded(Rect::new(knob, track.y + 2, 16, 16), 8, INK);
+                }
             }
         }
     }
@@ -565,14 +628,13 @@ impl ChatScene {
                 p.scroll = 0;
             }
             Button::HideProfile if in_dm && wide => p.friends.wide = Some(false),
-            Button::Profile(_) if in_dm && w >= 1024 => {
+            Button::Profile(_) | Button::Who if in_dm && w >= 1024 => {
                 p.friends.wide = Some(!p.friends.wide.unwrap_or(w >= 1440));
             }
-            Button::Profile(id) if in_dm => {
-                p.home.profile = if p.home.profile.is_some() {
-                    None
-                } else {
-                    Some(id.clone())
+            Button::Profile(_) | Button::Who if in_dm => {
+                p.home.profile = match (&p.home.profile, p.current()) {
+                    (Some(_), _) => None,
+                    (None, c) => c.map(|c| c.peer.id.clone()),
                 };
             }
             _ => return false,

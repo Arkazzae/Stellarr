@@ -6,6 +6,7 @@ mod home;
 mod incoming;
 mod panel;
 mod profile;
+mod room;
 use super::*;
 use home::{Home, Tab};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
@@ -95,6 +96,7 @@ enum Button {
     ClearSearch,
     Invite,
     CallPerson(String),
+    Who,
 }
 struct BoxArea {
     x: i32,
@@ -105,7 +107,7 @@ struct BoxArea {
 
 impl BoxArea {
     fn file_grid(&self, n: usize) -> (usize, i32, i32) {
-        let available = (self.bottom - 117).max(1);
+        let available = (self.bottom - room::TOP - 22).max(1);
         let rows = (available / 22).max(1) as usize;
         let columns = (self.width as usize / 185)
             .clamp(1, 4)
@@ -671,9 +673,9 @@ impl ChatScene {
                     p.security = None;
                     p.scroll = 0;
                     p.notice = tr!(
-                        "Tylko historia · odśwież, aby wrócić.",
-                        "History only · refresh to return.",
-                        "Nur Verlauf · zum Zurückkehren aktualisieren."
+                        "Tylko historia · otwórz rozmowę ponownie, aby wrócić.",
+                        "History only · reopen the chat to return.",
+                        "Nur Verlauf · Chat erneut öffnen, um zurückzukehren."
                     );
                     p.conversation = Some((id, page));
                 }
@@ -886,79 +888,13 @@ impl ChatScene {
             controls.push((Button::Confirm, Rect::new(x, bottom + 15, 148, 42), text));
             return controls;
         }
-        if let Some(c) = p.current().filter(|_| !p.history) {
-            let mut add = |button, text, offset| {
-                controls.push((button, Rect::new(x + offset, 56, 78, 28), text))
-            };
-            if p.can_call(c) {
-                if c.plain() {
-                    add(Button::Run(Op::Prepare), "E2EE", 0);
-                } else {
-                    add(
-                        Button::Run(Op::Safety(c.id.clone())),
-                        tr!("Kod E2EE", "E2EE code", "E2EE-Code"),
-                        0,
-                    );
-                }
-                if self.voice.as_ref().is_some_and(|v| v.current.is_none()) {
-                    if p.ringing
-                        .get(&c.id)
-                        .is_some_and(|(_, u)| u.as_ref() == Some(&c.peer.id))
-                    {
-                        controls.pop();
-                        controls.push((Button::Call, Rect::new(x, 56, 78, 28), web!("dm.answer")));
-                        controls.push((
-                            Button::Run(Op::Decline(c.id.clone())),
-                            Rect::new(x + 84, 56, 78, 28),
-                            web!("dm.decline"),
-                        ));
-                    } else {
-                        add(Button::Call, "phone", 84);
-                    }
-                }
-            } else if c.encryption.as_ref().is_some_and(|e| {
-                e.state == "requested" && e.requested_by_id.as_ref() == Some(&c.peer.id)
-            }) {
-                add(
-                    Button::Run(Op::Prepare),
-                    tr!("Akceptuj", "Accept", "Annehmen"),
-                    0,
-                );
-            } else if p.code() {
-                add(
-                    Button::Run(Op::Review(c.id.clone(), c.peer.id.clone(), None)),
-                    tr!("Kod E2EE", "E2EE code", "E2EE-Code"),
-                    84,
-                );
-                add(
-                    Button::Rotate,
-                    if p.rotate {
-                        web!("friends.cancel")
-                    } else {
-                        tr!("Zmień klucz", "New key", "Neu")
-                    },
-                    0,
-                );
-            }
-        }
-        if p.current().is_some_and(Conversation::plain) && !p.history {
-            controls.push((
-                Button::History,
-                Rect::new(x + 168, 56, width.saturating_sub(209).clamp(76, 100), 28),
-                tr!("Historia", "History", "Verlauf"),
-            ));
-        }
-        if let Some(c) = p.current().filter(|c| !c.plain() && !p.history) {
-            let text = match &c.encryption {
-                None => tr!("Bez E2EE?", "No E2EE?", "Ohne E2EE?"),
-                Some(e) if e.state == "requested" => tr!("Odmów", "Decline", "Ablehnen"),
-                _ => tr!("Wyłącz E2EE", "E2EE off", "E2EE aus"),
-            };
-            controls.push((
-                Button::Disable,
-                Rect::new(x + 168, 56, width.saturating_sub(209).clamp(76, 100), 28),
-                text,
-            ));
+        // The encryption controls live in the profile's rows; with the
+        // profile off screen, the note in place of the composer keeps the
+        // one action that unblocks writing.
+        if let Some((_, Some(r))) = self.composer_off_layout()
+            && let Some((_, Some((b, t)))) = self.composer_off()
+        {
+            controls.push((b, r, t));
         }
         if p.editable() {
             let plain = p.current().is_some_and(Conversation::plain);
@@ -1023,14 +959,16 @@ impl ChatScene {
                     ));
                 }
                 let lines = p.lines(width);
-                let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
+                let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (path, _, _)) in lines
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, color, _))| *color == SOFT)
                 {
                     let rect = Rect::new(x + 48, top + i as i32 * 22 + 2, 104, 104);
-                    if let Some(r) = rect.intersection(Rect::new(x, 95, width, visible as u32)) {
+                    if let Some(r) =
+                        rect.intersection(Rect::new(x, room::TOP, width, visible as u32))
+                    {
                         controls.push((
                             Button::Preview(path.strip_suffix("/preview").unwrap_or(path).into()),
                             r,
@@ -1050,7 +988,7 @@ impl ChatScene {
                     }))
                 {
                     let y = top + i as i32 * 22;
-                    if y >= 95 && y + 22 <= start {
+                    if y >= room::TOP && y + 22 <= start {
                         controls.push((
                             Button::Run(op),
                             Rect::new(x + 48, y, width.saturating_sub(48), 22),
@@ -1062,7 +1000,7 @@ impl ChatScene {
             if let Some(cursor) = &page.next_cursor {
                 controls.push((
                     Button::Run(Op::Read(id.clone(), Some(cursor.clone()))),
-                    Rect::new(end - 36, 56, 36, 28),
+                    Rect::new(end - 36, room::TOP, 36, 28),
                     "history",
                 ))
             }
@@ -1523,93 +1461,29 @@ impl ChatScene {
             return;
         }
         if p.security.is_none() && !p.code() {
-            self.wallpaper(s, Rect::new(x - 8, 90, w + 16, (bottom - 90).max(0) as u32));
+            let top = room::TOP - 5;
+            self.wallpaper(
+                s,
+                Rect::new(x - 8, top, w + 16, (bottom - top).max(0) as u32),
+            );
         }
         if p.security.is_none() && self.draw_home(s) {
             return;
         }
         if p.security.is_some() {
             s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
-        }
-        let title = p
-            .current()
-            .map_or(web!("friends.title"), |c| &c.peer.display_name);
-        let narrow = p.current().is_some() && p.security.is_none() && w < 470;
-        label(
-            s,
-            x + 78,
-            if narrow { 7 } else { 20 },
-            end - 81,
-            title,
-            if narrow { 15 } else { 17 },
-            INK,
-        );
-        let caption = match p.current() {
-            Some(c) if c.plain() => tr!("Rozmowa bez E2EE", "Chat without E2EE", "Chat ohne E2EE"),
-            Some(c)
-                if c.encryption
-                    .as_ref()
-                    .is_some_and(|e| e.state == "requested") =>
-            {
-                tr!("Prośba o E2EE", "E2EE request", "E2EE-Anfrage")
-            }
-            Some(_) if p.unlocked => tr!("E2EE · aktywne", "E2EE · active", "E2EE · aktiv"),
-            Some(_) if p.code() => tr!("E2EE · zablokowane", "E2EE · locked", "E2EE · gesperrt"),
-            Some(_) => tr!(
-                "E2EE · tylko podgląd",
-                "E2EE · preview only",
-                "E2EE · nur Vorschau"
-            ),
-            None => tr!(
-                "Wiadomości i zaproszenia",
-                "Messages and requests",
-                "Nachrichten und Anfragen"
-            ),
-        };
-        let color = if p.unlocked { MINT } else { LILAC };
-        if narrow {
-            label(
-                s,
-                x + 78,
-                28,
-                end - 79,
-                if p.history {
-                    tr!("Historia E2EE", "E2EE history", "E2EE-Verlauf")
-                } else if p.code() {
-                    tr!("E2EE · blokada", "E2EE · locked", "E2EE · gesperrt")
-                } else if p.current().is_some_and(Conversation::plain) {
-                    tr!("Bez E2EE", "No E2EE", "Ohne E2EE")
-                } else {
-                    caption
-                },
-                12,
-                color,
-            );
-        }
-        let offset = if p.current().is_some_and(|c| p.can_call(c)) {
-            168
-        } else if p.current().is_some() {
-            84
+            let title = p
+                .current()
+                .map_or(web!("friends.title"), |c| &c.peer.display_name);
+            label(s, x + 78, 20, end - 81, title, 17, INK);
         } else {
-            0
-        };
-        let offset = if p.current().is_some() && !p.history {
-            274
-        } else {
-            offset
-        };
-        if p.current().is_some() && p.security.is_none() && w as i32 > offset + 180 {
-            s.rounded(Rect::new(x + offset, 67, 8, 8), 4, color);
-            label(s, x + offset + 16, 61, end - 86, caption, 14, color);
-        }
-        if p.security.is_none() {
-            s.fill(Rect::new(x, 88, w, 1), LINE);
+            self.draw_room_head(s);
         }
         let visible = self.social_area().file_grid(p.files.len()).2;
         let clip = if p.security.is_some() {
             Rect::new(x, 52, w, (bottom - 70).max(1) as u32)
         } else {
-            Rect::new(x, 95, w, visible as u32)
+            Rect::new(x, room::TOP, w, visible as u32)
         };
         s.with_clip(clip, |s| {
             if let Some(security) = &p.security {
@@ -1761,11 +1635,11 @@ impl ChatScene {
                 }
             } else if p.conversation.is_some() {
                 let lines = p.lines(w);
-                let top = 95 + visible - 22 * lines.len() as i32 + p.scroll;
+                let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (text, color, user)) in lines.iter().enumerate() {
                     let y = top + i as i32 * 22;
                     if *color == SOFT {
-                        if y + 108 > 95 && y < bottom - 22 {
+                        if y + 108 > room::TOP && y < bottom - 22 {
                             let rect = Rect::new(x + 48, y + 2, 104, 104);
                             if !self.draw_image(s, text, rect, false) {
                                 s.rounded(rect, 9, FIELD);
@@ -1774,7 +1648,7 @@ impl ChatScene {
                         }
                         continue;
                     }
-                    if y + 38 > 95 && y < bottom - 22 {
+                    if y + 38 > room::TOP && y < bottom - 22 {
                         if let Some(user) = user {
                             view::avatar(self, s, x, y + 2, 36, user, None)
                         }
@@ -1793,7 +1667,7 @@ impl ChatScene {
                     draw(
                         s,
                         x,
-                        105,
+                        room::TOP + 10,
                         tr!("Brak wiadomości", "No messages", "Keine Nachrichten"),
                         15,
                         DIM,
@@ -1801,21 +1675,7 @@ impl ChatScene {
                 }
             }
         });
-        if !p.editable() && !p.history && p.security.is_none() {
-            label(
-                s,
-                x,
-                bottom + 20,
-                end,
-                tr!(
-                    "Oczekiwanie na potwierdzenie E2EE.",
-                    "Waiting for E2EE confirmation.",
-                    "Warte auf E2EE-Bestätigung."
-                ),
-                14,
-                BODY,
-            );
-        }
+        self.draw_composer_off(s);
         let filename = match p.hover.as_ref().or(p.home.focus.as_ref()) {
             Some(Button::RemoveFile(i)) => p.files.get(*i).map(|p| {
                 tr_fmt!(
@@ -1884,8 +1744,14 @@ impl ChatScene {
             13,
             LILAC,
         );
+        let head = p.current().is_some() && p.security.is_none();
+        let off = self.composer_off_layout().and_then(|(_, b)| b);
         for (button, r, text) in self.social_layer() {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
+                continue;
+            }
+            // The header and the note under the transcript draw their own.
+            if head && r.y < room::HEAD && r.x >= self.side_width() || off == Some(r) {
                 continue;
             }
             if self.nav_button(s, &button, r, text) {
@@ -2438,6 +2304,14 @@ mod tests {
             click(s, rect);
         };
         scene.event(Event::Text("draft".into()), 0);
+        // The switch sits in the profile, a drawer on a small window.
+        assert!(
+            !scene
+                .social_buttons()
+                .iter()
+                .any(|b| b.0 == Button::Disable)
+        );
+        press(&mut scene, Button::Who);
         press(&mut scene, Button::Disable);
         assert!(scene.social.security.is_none());
         assert_eq!(scene.social.field.body, "draft");
