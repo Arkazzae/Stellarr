@@ -2,6 +2,7 @@
 //! the same protocol: it paints a test pattern, marks where the pointer went,
 //! asks the app one bridge question after `Open`, repeats every reply and
 //! push it gets as a console line, and plays one second of a 440 Hz tone.
+//! With the switch `fake-silent` it opens the stream and never says hello.
 
 use std::f32::consts::TAU;
 use std::io::{BufReader, BufWriter};
@@ -77,6 +78,18 @@ fn main() -> std::io::Result<()> {
         width: 64,
         height: 48,
     };
+    if args.iter().any(|a| a == "--stellarr-switch=fake-silent") {
+        // Connected but mute: the app has to give up and stop this process.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if let Some(profile) = args
+            .iter()
+            .find_map(|a| a.strip_prefix("--stellarr-profile="))
+        {
+            std::fs::create_dir_all(profile)?;
+            std::fs::write(std::path::Path::new(profile).join("silent-alive"), "")?;
+        }
+        return Ok(());
+    }
     let mut reader = BufReader::new(link.reader);
     let mut out = BufWriter::new(link.writer);
     let mut send = |m: FromHelper| wire::send(&mut out, &m);

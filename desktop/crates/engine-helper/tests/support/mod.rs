@@ -81,6 +81,7 @@ impl<'a> Run<'a> {
             sandbox,
             switches: all,
             log: Some(log.clone()),
+            patience: Duration::from_secs(30),
         };
         let (engine, events) = Engine::spawn(&config, None)?;
         Ok(Run {

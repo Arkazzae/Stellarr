@@ -17,8 +17,8 @@ fn workdir(name: &str) -> PathBuf {
     dir
 }
 
-fn start(dir: &std::path::Path) -> (Engine, Receiver<FromHelper>) {
-    let config = Config {
+fn config(dir: &std::path::Path) -> Config {
+    Config {
         helper: env!("CARGO_BIN_EXE_stellarr-engine-fake").into(),
         engine: dir.join("no-engine"),
         profile: dir.join("profile"),
@@ -28,8 +28,12 @@ fn start(dir: &std::path::Path) -> (Engine, Receiver<FromHelper>) {
         sandbox: false,
         switches: vec!["host-resolver-rules=MAP chat.test 127.0.0.1:1".into()],
         log: None,
-    };
-    Engine::spawn(&config, None).unwrap()
+        patience: Duration::from_secs(10),
+    }
+}
+
+fn start(dir: &std::path::Path) -> (Engine, Receiver<FromHelper>) {
+    Engine::spawn(&config(dir), None).unwrap()
 }
 
 fn next(events: &Receiver<FromHelper>, mut wanted: impl FnMut(&FromHelper) -> bool) -> FromHelper {
@@ -284,4 +288,25 @@ fn the_stage_draws_the_picture_with_rounded_corners_and_native_controls_over_it(
     }
     drop(engine);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_helper_that_never_says_hello_is_stopped() {
+    let dir = workdir("silent");
+    let mut config = config(&dir);
+    // The fake opens the stream, says nothing, and leaves a mark if it is
+    // still running two seconds later.
+    config.switches.push("fake-silent".into());
+    config.patience = Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let error = Engine::spawn(&config, None)
+        .err()
+        .expect("no hello, no engine");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        !dir.join("profile/silent-alive").exists(),
+        "the silent helper kept running"
+    );
 }

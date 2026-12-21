@@ -50,6 +50,9 @@ pub struct Config {
     pub switches: Vec<String>,
     /// Where the helper's own output goes; discarded when unset.
     pub log: Option<PathBuf>,
+    /// How long a started helper may take to say hello before the app stops
+    /// it and gives up.
+    pub patience: Duration,
 }
 
 /// A running helper. Dropping it asks the helper to close, then stops it.
@@ -98,29 +101,29 @@ impl Engine {
             }
         }
         offer.prepare(&mut command);
-        let child = command.spawn()?;
-        let link = offer.accept()?;
-        let (tx, rx) = channel();
-        let mut reader = BufReader::new(link.reader);
-        let first = wire::receive::<FromHelper>(&mut reader)?;
-        match &first {
-            Some(FromHelper::Hello { protocol, .. }) if *protocol == wire::PROTOCOL => {}
-            other => {
-                return Err(io::Error::other(format!(
-                    "the activity helper did not start: {other:?}"
-                )));
-            }
-        }
+        let mut child = command.spawn()?;
+        // A helper that fails or goes quiet before its hello is stopped, not
+        // left running.
+        let (reader, writer, first) =
+            match offer.accept().and_then(|link| hello(link, config.patience)) {
+                Ok(started) => started,
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error);
+                }
+            };
         // The helper has the file mapped now; nobody else needs its name.
         frames.unlink()?;
-        tx.send(first.unwrap()).ok();
+        let (tx, rx) = channel();
+        tx.send(first).ok();
         std::thread::Builder::new()
             .name("engine-reader".into())
             .spawn(move || forward(reader, tx, wake))?;
         Ok((
             Engine {
                 child: Mutex::new(child),
-                writer: Mutex::new(BufWriter::new(link.writer)),
+                writer: Mutex::new(BufWriter::new(writer)),
                 frames,
             },
             rx,
@@ -162,11 +165,41 @@ impl Drop for Engine {
     }
 }
 
-fn forward(
-    mut reader: BufReader<Box<dyn io::Read + Send>>,
-    tx: Sender<FromHelper>,
-    wake: Option<Box<dyn Fn() + Send>>,
-) {
+type Reader = BufReader<Box<dyn io::Read + Send>>;
+
+/// Reads the helper's first message on its own thread, so that a helper
+/// which opens the stream and then says nothing cannot hold the app for
+/// longer than `patience`. The thread ends when the helper is stopped.
+fn hello(
+    link: link::Link,
+    patience: Duration,
+) -> io::Result<(Reader, Box<dyn Write + Send>, FromHelper)> {
+    let mut reader = BufReader::new(link.reader);
+    let (tx, rx) = channel();
+    std::thread::Builder::new()
+        .name("engine-hello".into())
+        .spawn(move || {
+            let first = wire::receive::<FromHelper>(&mut reader);
+            let _ = tx.send((first, reader));
+        })?;
+    let (first, reader) = rx.recv_timeout(patience).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the activity helper did not say hello in time",
+        )
+    })?;
+    let first = first?;
+    let greeted =
+        matches!(&first, Some(FromHelper::Hello { protocol, .. }) if *protocol == wire::PROTOCOL);
+    match first {
+        Some(message) if greeted => Ok((reader, link.writer, message)),
+        other => Err(io::Error::other(format!(
+            "the activity helper did not start: {other:?}"
+        ))),
+    }
+}
+
+fn forward(mut reader: Reader, tx: Sender<FromHelper>, wake: Option<Box<dyn Fn() + Send>>) {
     loop {
         let message = match wire::receive::<FromHelper>(&mut reader) {
             Ok(Some(message)) => message,
