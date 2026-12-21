@@ -29,6 +29,8 @@ pub(super) struct Stage {
     ended: Vec<(String, u64)>,
     pictures: Vec<(Track, Vec<u8>)>,
     pub speakers: Vec<String>,
+    /// The screen kept in a window of its own, over the others.
+    pip: Option<Tile>,
 }
 
 impl Controller {
@@ -41,9 +43,11 @@ impl Controller {
             self.stage.hidden = hidden;
             if hidden {
                 self.preview = None;
-                self.share_picture = None;
+                if !self.pinned_own() {
+                    self.share_picture = None;
+                }
             }
-            self.routes.listen = !hidden && self.watching.is_some();
+            self.routes.listen = self.hearing();
             self.send_stage()
         }
     }
@@ -135,7 +139,7 @@ impl Controller {
             let track = self.track(&tile).cloned();
             if track != self.watching {
                 self.watching = track;
-                self.routes.listen = self.watching.is_some() && !self.stage.hidden;
+                self.routes.listen = self.hearing();
             }
         }
         self.stage.focus = Some(tile);
@@ -152,9 +156,55 @@ impl Controller {
         self.stage.focus = None;
         self.send_stage();
     }
+    /// Keeps a screen in a window of its own: the watched one, or your
+    /// own share while its preview shows. It is received, with its sound,
+    /// while the stage is hidden, and goes when it can no longer show.
+    pub fn pin(&mut self, tile: Option<Tile>) {
+        let tile = tile.filter(|t| self.pinnable(t));
+        if tile != self.stage.pip {
+            self.stage.pip = tile;
+            self.routes.listen = self.hearing();
+            self.send_stage()
+        }
+    }
+    pub fn pinned(&self) -> Option<&Tile> {
+        self.stage.pip.as_ref()
+    }
+    fn pinnable(&self, t: &Tile) -> bool {
+        t.screen
+            && self.routes.monitor
+            && !self.ended(t)
+            && if t.user == self.stage.me {
+                self.sharing() && !self.share_hidden
+            } else {
+                self.watching.is_some() && self.watching.as_ref() == self.track(t)
+            }
+    }
+    /// The watched screen, while it is pinned.
+    pub(super) fn pinned_remote(&self) -> Option<&Track> {
+        let t = self.stage.pip.as_ref()?;
+        if t.user == self.stage.me {
+            None
+        } else {
+            self.watching.as_ref()
+        }
+    }
+    pub(super) fn pinned_own(&self) -> bool {
+        self.stage
+            .pip
+            .as_ref()
+            .is_some_and(|t| t.user == self.stage.me)
+    }
+    /// The watched screen plays while the stage shows, or while it is pinned.
+    fn hearing(&self) -> bool {
+        self.watching.is_some() && (!self.stage.hidden || self.pinned_remote().is_some())
+    }
     pub(super) fn wanted(&self) -> Vec<Track> {
-        if !self.routes.monitor || self.stage.hidden {
+        if !self.routes.monitor {
             return vec![];
+        }
+        if self.stage.hidden {
+            return self.pinned_remote().cloned().into_iter().collect();
         }
         let mut tiles = self.tiles();
         tiles.retain(|t| Some(t) != self.focused());
@@ -229,6 +279,10 @@ impl Controller {
         }
         if self.focused().is_some_and(|t| !self.tiles().contains(t)) {
             self.stage.focus = None;
+        }
+        if self.stage.pip.as_ref().is_some_and(|t| !self.pinnable(t)) {
+            self.stage.pip = None;
+            self.routes.listen = self.hearing();
         }
         let wanted = self.wanted();
         self.stage.pictures.retain(|(t, _)| wanted.contains(t));
@@ -526,6 +580,97 @@ fn own_screen_preview_shows_until_hidden_and_stops_with_the_share() {
     c.hide_share_preview(true);
     c.select(None);
     assert!(!c.share_preview_hidden());
+}
+
+#[test]
+fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
+    let (mut c, rx) = fresh_controller(
+        vec![Channel {
+            id: "room".into(),
+            name: "R".into(),
+        }],
+        HashMap::new(),
+    );
+    c.select(Some(0));
+    c.update(Update::Connected(1));
+    let track = |user: &str, mid: &str, source| Track {
+        user: user.into(),
+        mid: mid.into(),
+        stream: mid.into(),
+        source,
+    };
+    let screen = track("1", "s", Source::Screen);
+    let sources = vec![
+        track("1", "c", Source::Camera),
+        screen.clone(),
+        track("2", "t", Source::Screen),
+    ];
+    c.update(Update::Sources(1, sources));
+    c.open_stage("0");
+    let theirs = Tile {
+        user: "1".into(),
+        screen: true,
+    };
+    let at = |c: &Controller, user: &str| c.tiles().iter().position(|t| t.screen && t.user == user);
+    // Only the watched screen can be pinned.
+    c.pin(Some(theirs.clone()));
+    assert!(c.pinned().is_none());
+    c.focus_tile(at(&c, "1").unwrap());
+    c.pin(Some(theirs.clone()));
+    assert_eq!(c.pinned(), Some(&theirs));
+    // Hidden, the stage asks only for the pinned screen, at full size and
+    // with its sound.
+    c.stage_hidden(true);
+    assert_eq!(c.wanted(), std::slice::from_ref(&screen));
+    assert!(c.listening());
+    let sent = |rx: &Receiver| {
+        rx.borrow()
+            .as_ref()
+            .map(|t| (t.watching.clone(), t.focus.clone()))
+    };
+    assert_eq!(
+        sent(&rx),
+        Some((Some(screen.clone()), Some(screen.clone())))
+    );
+    c.picture(screen.clone(), vec![1; 960 * 540 * 4]);
+    assert!(c.frame(&theirs).is_some());
+    c.pin(None);
+    assert!(c.wanted().is_empty() && !c.listening());
+    assert_eq!(sent(&rx), Some((None, None)));
+    c.stage_hidden(false);
+    c.pin(Some(theirs.clone()));
+    // Watching another screen takes the pin away.
+    c.focus_tile(at(&c, "2").unwrap());
+    assert!(c.pinned().is_none());
+    // Your own share, while its preview shows.
+    c.capture(Some(Source::Screen));
+    let mine = Tile {
+        user: "0".into(),
+        screen: true,
+    };
+    c.pin(Some(mine.clone()));
+    assert_eq!(c.pinned(), Some(&mine));
+    c.stage_hidden(true);
+    let monitor = |rx: &Receiver| rx.borrow().as_ref().is_some_and(|t| t.share_monitor);
+    assert!(monitor(&rx) && c.wanted().is_empty() && !c.listening());
+    c.update(Update::SharePreview(
+        1,
+        c.share_epoch,
+        vec![7; 960 * 540 * 4],
+    ));
+    assert!(c.frame(&mine).is_some());
+    c.hide_share_preview(true);
+    assert!(c.pinned().is_none() && !monitor(&rx));
+    // Stopping the share, or closing the stage, takes it away too.
+    c.hide_share_preview(false);
+    c.stage_hidden(false);
+    c.pin(Some(mine.clone()));
+    c.stop(Source::Screen);
+    assert!(c.pinned().is_none());
+    c.capture(Some(Source::Screen));
+    c.pin(Some(mine.clone()));
+    c.monitor(false);
+    assert!(c.pinned().is_none());
 }
 
 #[cfg(feature = "fixtures")]

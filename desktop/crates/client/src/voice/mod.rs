@@ -324,7 +324,7 @@ impl Controller {
         if hidden {
             self.share_picture = None;
         }
-        self.send();
+        self.send_stage();
     }
     pub fn share_preview_hidden(&self) -> bool {
         self.share_hidden
@@ -607,11 +607,19 @@ impl Controller {
             share_monitor: self.sharing()
                 && !self.share_hidden
                 && self.routes.monitor
-                && !self.stage.hidden,
+                && (!self.stage.hidden || self.pinned_own()),
             wanted: self.wanted(),
             large: self.focused().is_none() && self.tiles().len() <= 2,
-            watching: self.watching.clone().filter(|_| !self.stage.hidden),
-            focus: self.focus_track().filter(|_| !self.stage.hidden),
+            watching: if self.stage.hidden {
+                self.pinned_remote().cloned()
+            } else {
+                self.watching.clone()
+            },
+            focus: if self.stage.hidden {
+                self.pinned_remote().cloned()
+            } else {
+                self.focus_track()
+            },
             video_epoch: self.video_epoch,
             routes: devices::Routes {
                 monitor: self.routes.monitor && !self.stage.hidden,
@@ -663,7 +671,7 @@ impl Controller {
                     && self.sharing()
                     && !self.share_hidden
                     && self.routes.monitor
-                    && !self.stage.hidden
+                    && (!self.stage.hidden || self.pinned_own())
                     && p.len() == 960 * 540 * 4 =>
             {
                 self.share_picture = Some(p)
