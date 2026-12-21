@@ -247,6 +247,10 @@ impl ChatScene {
             let node = tree.control(Access::SheetStop(k), r, role, &name, focused);
             match (&hit, painted) {
                 (Hit::Nav(p), _) => node.set_selected(*p == s.pane),
+                // What is being made holds its dialog until the answer.
+                (Hit::Close | Hit::Reset, _) if s.scope.creates() && s.busy() => {
+                    node.set_disabled()
+                }
                 (_, Some(Paint::Switch(_, on, enabled))) => {
                     node.set_toggled(Toggled::from(*on));
                     if !*enabled {

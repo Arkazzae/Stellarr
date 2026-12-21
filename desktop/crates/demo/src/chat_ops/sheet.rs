@@ -221,6 +221,9 @@ enum Wait {
     Mint,
     /// A new server.
     Create,
+    /// A request an earlier dialog sent. Its answer is not this dialog's:
+    /// it would close a dialog that asked nothing, or report on another.
+    Stale,
 }
 
 /// A typed form: the drafts, what is saved, and the role editor's extras.
@@ -496,6 +499,13 @@ impl ChatScene {
         let mut queue = std::mem::take(&mut self.sheet.queue);
         if self.sheet.chat != self.active {
             queue.clear();
+        }
+        // Reads fill any sheet on this server; what was sent to save, make
+        // or join answers the dialog that sent it, never this one.
+        for wait in &mut queue {
+            if !matches!(wait, Wait::Load | Wait::List(_)) {
+                *wait = Wait::Stale;
+            }
         }
         let parent = self.sheet.open && self.sheet.scope == Scope::Server && scope != Scope::Server;
         // What the open sheet read stays on screen until the new read lands.
@@ -817,6 +827,13 @@ impl ChatScene {
         if !self.sheet.open {
             return None;
         }
+        if wait == Wait::Stale {
+            // What an earlier dialog changed shows in a fresh read.
+            if !matches!(result, ResultView::Error(_)) {
+                self.reload_sheet();
+            }
+            return None;
+        }
         let s = &mut self.sheet;
         match (wait, result) {
             (Wait::Create, result) => self.making_read(result),
@@ -1060,7 +1077,7 @@ impl ChatScene {
             return;
         }
         if self.sheet.scope.creates() {
-            return self.close_server_settings();
+            return self.close_unless_making();
         }
         if self.sheet.scope == Scope::NewServer {
             // A server being made keeps the dialog, as on the web.
@@ -1096,6 +1113,13 @@ impl ChatScene {
             return;
         }
         self.guarded(Self::close_server_settings)
+    }
+    /// Cancels a create dialog, unless what it makes is on its way: the
+    /// dialog then waits for the answer, as the web's does.
+    pub(super) fn close_unless_making(&mut self) {
+        if !self.sheet.busy() {
+            self.close_server_settings();
+        }
     }
     fn save_sheet(&mut self) {
         if self.sheet.busy() {

@@ -1052,6 +1052,101 @@ fn create_section_dialog_adds_it_under_the_others() {
 }
 
 #[test]
+fn a_create_dialog_waits_for_what_it_makes() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_create("text", None));
+    s.event(Event::Text("gry".into()), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Channel(_))))
+    ));
+    // Nothing dismisses it or changes what was sent until the answer.
+    s.event(Event::Key(Key::Escape), 0);
+    click(&mut s, Hit::Reset);
+    click(&mut s, Hit::Close);
+    s.sheet.focus = Some(Hit::Field(0));
+    s.event(Event::Text("x".into()), 0);
+    s.event(Event::Key(Key::Backspace), 0);
+    click(&mut s, Hit::Act(Act::Kind));
+    assert!(s.sheet.open);
+    assert_eq!((s.sheet.form.value(0), s.sheet.kind), ("gry", "text"));
+    // A refusal shows in the dialog, which closes again after it.
+    s.chat_result(0, ResultView::Error("Taki kanał już jest."));
+    assert!(s.sheet.open && !s.sheet.error.is_empty());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.sheet.open);
+
+    // A section is made the same way.
+    let mut s = scoped(ADMIN, |s| s.open_section_create());
+    s.event(Event::Text("Gry".into()), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_some());
+    s.event(Event::Key(Key::Escape), 0);
+    click(&mut s, Hit::Reset);
+    assert!(s.sheet.open);
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Section(
+            stellarr_client::chat_ops::admin::access::Section {
+                id: "g2".into(),
+                name: "Gry".into(),
+            },
+        ))),
+    );
+    assert!(!s.sheet.open);
+    assert!(s.live.as_ref().unwrap().notice.contains("Gry"));
+}
+
+#[test]
+fn an_earlier_dialogs_answer_leaves_a_new_one_alone() {
+    // A channel's settings are saved, put back and closed before the answer.
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    typed(&mut s, Hit::Field(1), "Wieczorne rozmowy");
+    click(&mut s, Hit::Save);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Channel(_))))
+    ));
+    click(&mut s, Hit::Reset);
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.sheet.open);
+    assert!(s.open_channel_create("text", None));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    // The save's answer neither closes the new dialog nor reports a channel
+    // it did not make; the sheet reads again what it changed.
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::UpdatedChannel(from_json(
+            r#"{"id":"c1","name":"ogólny","topic":"Wieczorne rozmowy","kind":"text"}"#,
+        ))),
+    );
+    assert!(s.sheet.open);
+    assert_eq!(s.sheet.scope, Scope::NewChannel);
+    assert!(!s.live.as_ref().unwrap().notice.contains("ogólny"));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    // Its own answer still lands.
+    s.event(Event::Text("gry".into()), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Channel(c))) if c.name == "gry"
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::UpdatedChannel(from_json(
+            r#"{"id":"c3","name":"gry","topic":"","kind":"text"}"#,
+        ))),
+    );
+    assert!(!s.sheet.open);
+    assert!(s.live.as_ref().unwrap().notice.contains("gry"));
+}
+
+#[test]
 fn entry_points_open_on_what_they_name() {
     let mut s = scene(1280, 800, ADMIN, "me");
     assert!(s.open_channel_create("voice", Some("g1".into())));

@@ -1303,14 +1303,15 @@ impl ChatScene {
                     _ => {}
                 }
             }
-            Act::Kind => {
+            // What is being made keeps its kind and place until the answer.
+            Act::Kind if !busy => {
                 self.sheet.kind = if self.sheet.kind == "voice" {
                     "text"
                 } else {
                     "voice"
                 };
             }
-            Act::Move(section, kind) => {
+            Act::Move(section, kind) if !busy => {
                 if section.is_none() {
                     self.sheet.kind = kind;
                 }

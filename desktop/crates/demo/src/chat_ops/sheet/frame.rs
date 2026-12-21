@@ -1975,6 +1975,10 @@ impl ChatScene {
         self.sheet.pane == Pane::Overview && i == 1
     }
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
+        if self.sheet.scope.creates() && self.sheet.busy() {
+            // The name being made stays as it was sent.
+            return None;
+        }
         let s = &mut self.sheet;
         match s.focus {
             Some(Hit::Field(i)) if i >= LOOSE => {
@@ -2053,7 +2057,7 @@ impl ChatScene {
             Hit::Reset if self.sheet.scope == Scope::NewServer => self.making_back(),
             Hit::Now => self.create_server(making::By::Now),
             Hit::Save => self.save_sheet(),
-            Hit::Reset if self.sheet.scope.creates() => self.close_server_settings(),
+            Hit::Reset if self.sheet.scope.creates() => self.close_unless_making(),
             Hit::Reset => {
                 self.sheet.form.reset();
                 self.sheet.blocked = false;
