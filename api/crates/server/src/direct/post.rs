@@ -8,6 +8,7 @@ use stellarr_messages::{MessageKey, Messages};
 
 use super::encryption::{self, Payload};
 use crate::encoding::optional_octets;
+use crate::encryption::is_wire_id;
 use serde::Deserialize;
 use super::{peer_in, peer_takes_messages_from, set_read};
 use crate::auth::Caller;
@@ -72,6 +73,25 @@ impl Submission {
     }
 }
 
+/// The id a client picked for its message, which becomes the message's id,
+/// and whether it came in the spelling the server answers with. An encrypted
+/// message binds its id into the ciphertext: the author seals the id it
+/// spelled, the reader opens with the id the server gives back, so only the
+/// one spelling of it makes a message both can read.
+#[derive(Clone, Copy)]
+struct ClientId {
+    id: Id,
+    wire: bool,
+}
+
+impl<'de> Deserialize<'de> for ClientId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<ClientId, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let id = Id::parse(&text).ok_or_else(|| serde::de::Error::custom("not an id"))?;
+        Ok(ClientId { id, wire: is_wire_id(&text).is_some() })
+    }
+}
+
 /// What the request said, read.
 #[derive(Deserialize)]
 pub struct Request {
@@ -79,7 +99,7 @@ pub struct Request {
     #[serde(rename = "attachmentIds")]
     attachments: Option<Vec<Id>>,
     #[serde(rename = "clientMessageId")]
-    client_id: Option<Id>,
+    client_id: Option<ClientId>,
     encrypted: Option<RequestedEncryption>,
     /// Read only to be refused: polls are only in server channels, and a
     /// body that has one must not go out as a plain message.
@@ -109,7 +129,8 @@ type Stored = (Id, Id, String, Option<Id>, Option<String>);
 /// encrypted message is the same send when the id the client picked, the
 /// author, the conversation and the uploads match: every encrypted message has
 /// empty content, and a browser that retries may encrypt again, with a new
-/// nonce or a newer epoch.
+/// nonce or a newer epoch. The ciphertext stored first is the one kept, so
+/// one id never stands for two ciphertexts.
 fn produced(connection: &Connection, submission: &Submission, id: Id) -> rusqlite::Result<Option<bool>> {
     let existing: Option<Stored> = connection
         .query_row(
@@ -301,7 +322,8 @@ pub async fn create(
             if request.attachments.as_ref().is_some_and(|ids| ids.len() > most) {
                 return Err(field_problem("attachmentIds", &messages, MessageKey::AttachmentLimit, &[("max", &most)]).into());
             }
-            if request.client_id.is_some_and(|id| id == Id::from_bytes([0; 16])) {
+            let client_id = request.client_id.map(|client| client.id);
+            if client_id.is_some_and(|id| id == Id::from_bytes([0; 16])) {
                 return Err(field_problem("clientMessageId", &messages, MessageKey::MessageIdInvalid, &[]).into());
             }
 
@@ -317,14 +339,16 @@ pub async fn create(
                 content: trimmed(request.content.as_deref().unwrap_or("")).to_string(),
                 attachments,
                 encrypted,
-                client_id: request.client_id,
+                client_id,
                 payload: None,
                 scheduled: None,
             };
             if let Some(sent) = &request.encrypted {
                 // The text is in the ciphertext, which the server cannot check
-                // against the limit; it only bounds the size.
-                let valid = request.client_id.is_some()
+                // against the limit; it only bounds the size. The id the
+                // client picked is the message's id, which the ciphertext is
+                // bound to.
+                let valid = request.client_id.is_some_and(|client| client.wire)
                     && request.content.as_deref().is_none_or(str::is_empty)
                     && match (sent.epoch, &sent.iv, &sent.ciphertext) {
                         (Some(epoch), Some(iv), Some(ciphertext))

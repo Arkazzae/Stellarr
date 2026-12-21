@@ -20,6 +20,8 @@ pub mod problems;
 pub mod store;
 mod wire;
 
+pub(crate) use wire::is_wire_id;
+
 use crate::http::{Endpoints, RateLimitPolicy};
 
 const CONVERSATION: &str = "/api/social/conversations/{conversation_id}/encryption";
