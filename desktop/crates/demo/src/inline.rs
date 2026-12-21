@@ -5,6 +5,7 @@ use super::*;
 use std::ops::Range;
 use std::sync::Arc;
 use stellarr_client::images::emoji::{Catalog, Icon};
+use stellarr_ui::text::Face;
 
 #[derive(Default, Clone, Copy)]
 struct Style {
@@ -65,8 +66,8 @@ impl Prose {
     }
     // Two neutral atlas advances approximate the web image cell. Never split
     // the pair on a hard wrap. An authored pair remains ordinary text.
-    fn lines(&self, size: u32, column: u32) -> impl Iterator<Item = &str> {
-        let mut lines = wrap(&self.text, size, column);
+    fn lines(&self, face: Face, column: u32) -> impl Iterator<Item = &str> {
+        let mut lines = face.wrap(&self.text, column);
         let mut done = false;
         std::iter::from_fn(move || {
             if done {
@@ -89,7 +90,7 @@ impl Prose {
                     run.range.start
                 };
                 done = split == self.text.len();
-                lines = wrap(&self.text[split..], size, column);
+                lines = face.wrap(&self.text[split..], column);
                 return Some(&self.text[start..split]);
             }
             Some(line)
@@ -463,7 +464,8 @@ impl Canvas<'_> {
     }
     fn prose(&mut self, p: &Prose, revealed: &[bool]) {
         let Type { size, leading, .. } = self.style;
-        for line in p.lines(size, self.column) {
+        let face = self.style.face();
+        for line in p.lines(face, self.column) {
             if self.visible() {
                 let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
                 let end = offset + line.len();
@@ -472,13 +474,13 @@ impl Canvas<'_> {
                 // change keeps its width.
                 let mut pen = i64::from(self.x) << 6;
                 let mut paint = |run: &Run, value: &str| {
-                    let advance = stellarr_ui::text::run_advance(value, size) as i64;
+                    let advance = face.run_advance(value) as i64;
                     let x = ((pen + 32) >> 6) as i32;
                     let w = (((pen + advance + 32) >> 6) as i32 - x) as u32;
                     let r = Rect::new(x, self.y, w, leading);
                     let (start, y) = (pen, self.y);
                     let draw = |s: &mut Surface, dx: i64, color| {
-                        stellarr_ui::text::draw_run(s, start + 64 * dx, y, value, size, color)
+                        face.draw_run(s, start + 64 * dx, y, value, color)
                     };
                     let st = run.style;
                     let hidden = st.spoiler.is_some_and(|i| !revealed[i]);
@@ -601,11 +603,11 @@ impl Canvas<'_> {
                 }
             }
         } else {
-            for line in wrap(&row.body, self.style.size, self.column) {
+            for line in self.style.face().wrap(&row.body, self.column) {
                 if self.visible()
                     && let Some(s) = self.surface.as_deref_mut()
                 {
-                    draw(s, self.x, self.y, line, self.style.size, INK)
+                    self.style.face().draw(s, self.x, self.y, line, INK)
                 }
                 self.y += self.style.leading as i32;
             }
@@ -665,7 +667,7 @@ impl Row {
 
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
         if self.rich.is_none() {
-            return style.leading * stellarr_ui::text::line_count(&self.body, style.size, column);
+            return style.leading * style.face().line_count(&self.body, column);
         }
         let mut c = Canvas {
             x: 0,
@@ -863,7 +865,7 @@ mod tests {
             let height = row.body_height(column, style);
             assert_eq!(
                 height,
-                wrap(&p.text, style.size, column).count() as u32 * style.leading
+                style.face().wrap(&p.text, column).count() as u32 * style.leading
             );
             assert_eq!(
                 row.paint_body(&mut Surface::new(500, 500), 0, 0, column, style),

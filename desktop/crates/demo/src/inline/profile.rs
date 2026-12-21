@@ -97,7 +97,7 @@ impl Profile {
     pub(crate) fn height(&self) -> u32 {
         self.parts
             .iter()
-            .map(|p| p.lines(14, self.column).count() as u32 * 26)
+            .map(|p| p.lines(Face::regular(14), self.column).count() as u32 * 26)
             .sum()
     }
     pub(crate) fn layout(

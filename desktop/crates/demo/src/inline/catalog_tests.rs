@@ -70,7 +70,7 @@ fn emoji_cells_survive_hard_wrap_and_profile_links_exclude_status() {
     p.push("a:cat::cat:b", Style::default(), None);
     p.replace_emoji(&icons, false);
     for column in 0..60 {
-        let lines = p.lines(14, column).collect::<Vec<_>>();
+        let lines = p.lines(Face::regular(14), column).collect::<Vec<_>>();
         assert_eq!(lines.concat(), p.text);
         assert!(
             lines

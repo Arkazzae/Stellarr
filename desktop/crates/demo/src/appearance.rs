@@ -48,6 +48,18 @@ impl From<Theme> for Type {
         }
     }
 }
+impl Type {
+    /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px. 13.5
+    /// has no cut and draws at 14.
+    pub fn face(self) -> stellarr_ui::text::Face {
+        let face = stellarr_ui::text::Face::new(self.size.min(16), 400);
+        if self.size >= 16 {
+            face.and_a_half()
+        } else {
+            face
+        }
+    }
+}
 fn color(n: u32) -> Color {
     rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
 }
