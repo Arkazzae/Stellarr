@@ -1207,6 +1207,9 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
     };
     let hub = async {
         let (tcp, _) = socket.accept().await.unwrap();
+        // As the server does: an event sent right after another is not
+        // held back until the call acknowledges the first.
+        tcp.set_nodelay(true).unwrap();
         let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
             resp.headers_mut()
                 .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
@@ -1233,8 +1236,11 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
                 ws.send(Message::text(result.to_string())).await.unwrap();
             }
         }
-        // Lost: the next session waits 200 to 300 ms. The conversation is
+        // Lost: the next session waits 2 to 3 s, the app's own first pause,
+        // long enough that what renewing the connection costs on a slow
+        // machine cannot pass for a dropped wait. The conversation is
         // switched on meanwhile.
+        peer::TEST_PAUSE.set(Some(Duration::from_secs(2)));
         let at = Instant::now();
         let closed = json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"dm","sessionId":"sid"}});
         ws.send(Message::text(closed.to_string())).await.unwrap();
@@ -1245,11 +1251,8 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
             (&open["id"], &open["method"]),
             (&json!(5), &json!("OpenMediaSession"))
         );
-        assert!(
-            at.elapsed() < Duration::from_millis(190),
-            "{:?}",
-            at.elapsed()
-        );
+        assert!(at.elapsed() < Duration::from_secs(1), "{:?}", at.elapsed());
+        peer::TEST_PAUSE.set(None);
         let result = json!({"type":"result","id":5,"value":{"sessionId":"sid2"}});
         ws.send(Message::text(result.to_string())).await.unwrap();
         // The new session's first word says the call encrypts, and it is
@@ -1268,7 +1271,8 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
         );
         assert_eq!(offer["args"][0]["sessionId"], "sid2");
         // The wait it dropped would have opened by now.
-        let quiet = timeout(Duration::from_millis(600), ws.next()).await;
+        let by = at + Duration::from_millis(3200);
+        let quiet = tokio::time::timeout_at(by.into(), ws.next()).await;
         assert!(quiet.is_err(), "{quiet:?}");
         loop {
             match updates.recv().await {
@@ -1302,6 +1306,6 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
         _=mail.forward(&output)=>unreachable!(),
         _=answer=>panic!(),
         _=hub=>{},
-        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+        _=tokio::time::sleep(Duration::from_secs(15))=>panic!("hub timeout")
     }
 }

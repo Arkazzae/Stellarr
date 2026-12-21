@@ -13,6 +13,14 @@ const MOST: u32 = 3;
 pub(super) const PAUSE: Duration = Duration::from_secs(2);
 #[cfg(test)]
 pub(super) const PAUSE: Duration = Duration::from_millis(200);
+#[cfg(test)]
+thread_local! {
+    /// The first pause of the losses that follow, in place of the call's
+    /// own, while a test on this thread sets it: one long enough that no
+    /// machine's renewal blurs a dropped wait into a kept one.
+    pub(in crate::voice) static TEST_PAUSE: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
 /// A session asked for that is not up by then is lost too, as a call's
 /// first one is given up after as long.
 const ATTEMPT: Duration = Duration::from_secs(18);
@@ -66,7 +74,11 @@ impl Renewal {
         }
         self.attempts += 1;
         let stretch = f64::from(1u32 << (self.attempts - 1)) * (1. + random.clamp(0., 1.) / 2.);
-        self.due = Some(now + self.pause.mul_f64(stretch));
+        #[cfg(test)]
+        let pause = TEST_PAUSE.get().unwrap_or(self.pause);
+        #[cfg(not(test))]
+        let pause = self.pause;
+        self.due = Some(now + pause.mul_f64(stretch));
         false
     }
     /// The call changed how it is protected: the next session opens now,
