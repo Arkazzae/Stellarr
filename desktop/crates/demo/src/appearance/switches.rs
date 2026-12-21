@@ -621,9 +621,10 @@ impl ChatScene {
             }
             Target::Device(i) => {
                 let Some(v) = &mut self.voice else { return };
-                // Changing a source under live video would cut it, as the
-                // voice panel also refuses.
-                if v.source().is_some() {
+                // Changing a device under live video would cut it, as the
+                // voice panel also refuses; the preset follows at once.
+                let device = DEVICES.get(i as usize);
+                if device.is_some() && v.source().is_some() {
                     self.appearance.error = Some(tr!(
                         "Najpierw zatrzymaj obraz.",
                         "Stop video first.",
@@ -631,7 +632,7 @@ impl ChatScene {
                     ));
                     return;
                 }
-                match DEVICES.get(i as usize) {
+                match device {
                     Some(&kind) => v.cycle_device(kind),
                     None => v.cycle_quality(),
                 }
@@ -965,6 +966,21 @@ mod tests {
         c.activate_setting(Target::Device(3));
         assert_ne!(c.voice.as_ref().unwrap().quality(), before);
         assert_eq!(c.appearance.error, None);
+    }
+    #[test]
+    fn live_video_takes_a_new_preset_but_keeps_its_devices() {
+        let mut c = sheet(Page::Voice, &[]);
+        let mut v = stellarr_client::voice::fixture();
+        v.connected = true;
+        v.preview_camera();
+        assert!(v.source().is_some());
+        c.voice = Some(v);
+        let before = c.voice.as_ref().unwrap().quality();
+        c.activate_setting(Target::Device(3));
+        assert_ne!(c.voice.as_ref().unwrap().quality(), before);
+        assert_eq!(c.appearance.error, None);
+        c.activate_setting(Target::Device(2));
+        assert!(c.appearance.error.is_some());
     }
     #[test]
     fn appearance_carries_the_reduced_motion_switch() {

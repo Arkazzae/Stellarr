@@ -189,7 +189,14 @@ impl Peer {
         }
         Ok(replies)
     }
-    fn video(&mut self, source: Source, ms: u64, now: Instant, data: Vec<u8>) -> ResultWire<()> {
+    /// Sends a picture on its source's track, in its codec, at the time it
+    /// was captured, named by its layer when it is one of several.
+    fn video(
+        &mut self,
+        source: Source,
+        packet: video::Encoded,
+        captured: Instant,
+    ) -> ResultWire<()> {
         let mid = if source == Source::Camera {
             self.camera
         } else {
@@ -198,19 +205,22 @@ impl Peer {
         let data = match &mut self.crypto {
             Some(session) => session.seal(
                 if source == Source::Camera { 1 } else { 2 },
-                Codec::Vp8,
-                data,
+                packet.codec,
+                packet.data,
             )?,
-            None => data,
+            None => packet.data,
         };
-        let writer = self.rtc.writer(mid).ok_or(video::ERROR)?;
+        let mut writer = self.rtc.writer(mid).ok_or(video::ERROR)?;
         let pt = writer
             .payload_params()
-            .find(|p| p.spec().codec == Codec::Vp8)
+            .find(|p| p.spec().codec == packet.codec)
             .ok_or(video::ERROR)?
             .pt();
+        if packet.simulcast {
+            writer = writer.rid(packet.layer.rid().into());
+        }
         writer
-            .write(pt, now, MediaTime::from_millis(ms), data)
+            .write(pt, captured, MediaTime::from_micros(packet.at_us), data)
             .map_err(|_| video::ERROR)
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>, sound: bool) -> ResultWire<()> {
@@ -382,12 +392,13 @@ pub(super) async fn run(
     let mut media_ms = 0;
     let mut current = target.clone();
     let mut captures: [Option<video::Capture>; 2] = [None, None];
+    // The call's video clock: a camera turned off and on goes on in time.
+    let clock = Instant::now();
     let mut published = [false; 2];
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
     let mut streams = Streams::default();
     // One throttle per source, so the camera never starves the screen.
-    let mut last_preview = [Instant::now(); 2];
     let mut active_voices = HashMap::<String, Instant>::new();
     let mut last_voices = vec![];
     let mut voice_tick = Instant::now();
@@ -472,6 +483,20 @@ pub(super) async fn run(
                     }
                     _ => {}
                 },
+                // A receiver lost pictures and asks for a fresh start.
+                RtcOutput::Event(RtcEvent::KeyframeRequest(asked)) => {
+                    let i = if asked.mid == peer.camera {
+                        0
+                    } else if asked.mid == peer.screen {
+                        1
+                    } else {
+                        continue;
+                    };
+                    if let Some(capture) = captures[i].as_mut() {
+                        let layer = asked.rid.and_then(|rid| video::Layer::from_rid(&rid));
+                        capture.request_keyframe(layer);
+                    }
+                }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
                         && !deaf
@@ -729,9 +754,11 @@ pub(super) async fn run(
                     for (i,kind) in [Source::Camera,Source::Screen].into_iter().enumerate(){
                         let (slot,epoch)=if i==0{(&mut current.capture,current.video_epoch)}else{(&mut current.sharing,current.share_epoch)};
                         let Some(permit)=slot.as_ref() else {continue};
-                        if permit.revoked(){
+                        if permit.revoked() || captures[i].as_ref().is_some_and(|capture|capture.ended()){
                             // Ended on the system's side, as by a cancelled
-                            // portal: it stops quietly, and the window learns.
+                            // portal or a closed shared window: it stops
+                            // quietly, and the window learns.
+                            permit.stop();
                             *slot=None;
                             captures[i]=None;
                             if std::mem::take(&mut published[i]){link.state(muted,published,peer.watching.as_ref()).await?;}
@@ -740,16 +767,26 @@ pub(super) async fn run(
                         }
                         let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
                         let mut failed=false;
-                        if captures[i].is_none(){
-                            captures[i]=video::Capture::start(kind,permit.clone(),&current.routes).ok();
+                        // The preset follows the menu while the camera or
+                        // share goes on.
+                        let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),false);
+                        match captures[i].as_mut(){
+                            Some(capture)=>capture.retune(plan),
+                            None=>captures[i]=video::Capture::start(kind,permit.clone(),&current.routes,plan,clock).ok(),
                         }
-                        match captures[i].as_mut().ok_or(video::ERROR).and_then(|c|c.packet(monitor)){
-                            Ok(Some(packet)) if !permit.revoked()=>{
-                                if peer.video(kind,media_ms,Instant::now(),packet).is_err(){failed=true;}
-                                else if !published[i]{published[i]=true;link.state(muted,published,peer.watching.as_ref()).await?;}
+                        let healthy=captures[i].as_mut().is_some_and(|capture|capture.failure().is_none());
+                        match captures[i].as_mut(){
+                            Some(capture) if healthy=>{
+                                let mut sent=false;
+                                for packet in capture.packets(){
+                                    if permit.revoked(){break}
+                                    let captured=clock+Duration::from_micros(packet.at_us);
+                                    if peer.video(kind,packet,captured).is_err(){failed=true;break}
+                                    sent=true;
+                                }
+                                if sent && !failed && !published[i]{published[i]=true;link.state(muted,published,peer.watching.as_ref()).await?;}
                             }
-                            Ok(_)=>{}
-                            Err(_)=>failed=true,
+                            _=>failed=true,
                         }
                         if !failed && i==1 && published[i] && let Some(screen)=captures[i].as_mut(){
                             match screen.sound(){
@@ -758,19 +795,11 @@ pub(super) async fn run(
                                 _=>{}
                             }
                         }
-                        if monitor && let Some(capture)=captures[i].as_mut(){
-                            match capture.preview(){
-                                Ok(Some(picture)) if last_preview[i].elapsed()>=Duration::from_millis(100)=>{
-                                    last_preview[i]=Instant::now();
-                                    let update=if i==0{Update::Preview(target.generation,epoch,picture)}else{Update::SharePreview(target.generation,epoch,picture)};
-                                    out.emit(Event::Voice(update)).await;
-                                }
-                                Err(_) if i==0=>failed=true,
-                                // The share goes on without its own picture;
-                                // the next key frame starts a fresh decoder.
-                                Err(_)=>capture.drop_preview(),
-                                _=>{}
-                            }
+                        // Every picture goes: the outbox keeps only the
+                        // newest preview for the window.
+                        if monitor && !failed && let Some(capture)=captures[i].as_mut() && let Some(picture)=capture.preview(){
+                            let update=if i==0{Update::Preview(target.generation,epoch,picture)}else{Update::SharePreview(target.generation,epoch,picture)};
+                            out.emit(Event::Voice(update)).await;
                         }
                         if failed{
                             permit.stop();
@@ -809,17 +838,19 @@ mod tests {
     #[test]
     #[ignore = "optional system FFmpeg; synthetic frames only"]
     fn synthetic_video_over_sfu() {
+        // Screens go as VP9 unless the call is encrypted, as on the web.
         for kind in [Source::Camera, Source::Screen] {
             for encrypted in [false, true] {
-                exchange(Some((kind, video::keyframe())), encrypted);
+                let codec = video::profile::codec(kind, encrypted);
+                exchange(Some((kind, codec, video::keyframe(codec))), encrypted);
             }
         }
     }
-    fn exchange(video: Option<(Source, Vec<u8>)>, encrypted: bool) {
+    fn exchange(video: Option<(Source, Codec, Vec<u8>)>, encrypted: bool) {
         let end = if encrypted { 4 } else { 5 };
         let mut received = std::collections::HashSet::new();
         let mut sounds = std::collections::HashSet::new();
-        let with_sound = matches!(video, Some((Source::Screen, _)));
+        let with_sound = matches!(video, Some((Source::Screen, ..)));
         let server = "192.0.2.1:49000".parse().unwrap();
         let mut core = Core::new(
             CoreConfig {
@@ -871,7 +902,7 @@ mod tests {
                     .unwrap()
                 {
                     if kind == "subscriptions"
-                        && let Some((source, _)) = &video
+                        && let Some((source, ..)) = &video
                     {
                         peer.watching = peer.sources.iter().find(|t| t.source == *source).cloned();
                         peer.wanted = peer
@@ -926,12 +957,13 @@ mod tests {
                     peer.send(ms, now, packet, false).unwrap();
                     peer.mixer.mix_once(now);
                     *got = peer.mixer.voices_played() > 0;
-                    if let Some((source, frame)) = &video
+                    if let Some((source, codec, frame)) = &video
                         && ms % 100 == 0
                     {
-                        peer.video(*source, ms, now, frame.clone()).unwrap();
+                        let packet = || video::Encoded::main(*codec, frame.clone(), ms);
+                        peer.video(*source, packet(), now).unwrap();
                         if with_sound {
-                            peer.video(Source::Camera, ms, now, frame.clone()).unwrap()
+                            peer.video(Source::Camera, packet(), now).unwrap()
                         }
                     }
                 }
@@ -944,7 +976,7 @@ mod tests {
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
                             let codec = data.params.spec().codec;
-                            let user = if codec == Codec::Vp8 {
+                            let user = if codec != Codec::Opus {
                                 &peer
                                     .wanted
                                     .iter()
@@ -963,9 +995,11 @@ mod tests {
                             } else {
                                 data.data.to_vec()
                             };
-                            if codec == Codec::Vp8 {
+                            if codec != Codec::Opus {
+                                let (_, sent, frame) = video.as_ref().unwrap();
+                                assert_eq!(codec, *sent);
                                 assert!(peer.wanted.iter().any(|t| t.mid == *data.mid));
-                                assert_eq!(&plain[..], &video.as_ref().unwrap().1[..]);
+                                assert_eq!(&plain[..], &frame[..]);
                                 received.insert((*addr, data.mid));
                                 continue;
                             }

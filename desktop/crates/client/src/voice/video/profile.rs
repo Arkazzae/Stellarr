@@ -61,6 +61,17 @@ pub fn presets(source: Source) -> &'static [Profile] {
     }
 }
 
+/// The small encoding sent beside the main one in simulcast: a camera's
+/// 180-line thumbnail at 15 pictures and 200 kb/s (camera.ts,
+/// thumbnailEncoding), a screen's 720-line low layer at 10 pictures and
+/// 500 kb/s (screenShare.ts, SCREEN_LOW_LAYER).
+pub fn thumb(source: Source) -> Profile {
+    match source {
+        Source::Camera => profile(0, 180, 15, 200_000),
+        Source::Screen => profile(0, 720, 10, 500_000),
+    }
+}
+
 impl Profile {
     /// FFmpeg's scale filter for the preset: a camera fits inside its box,
     /// a screen keeps its shape under its height cap. Neither is enlarged,

@@ -1,11 +1,14 @@
-//! Independent opt-in captures and bounded viewers. Only compressed IVF frames cross
-//! the codec boundary. Signalling, RTP, subscriptions and display stay native.
+//! Independent opt-in captures and bounded viewers. Only raw pictures and
+//! compressed IVF frames cross the codec boundary. Signalling, RTP,
+//! subscriptions and display stay native.
 use super::*;
+mod capture;
 pub mod clip;
 #[cfg(target_os = "linux")]
 mod portal;
 pub mod profile;
 mod screen;
+pub(super) use capture::{Capture, Encoded, Layer, Plan};
 pub(super) use screen::Screen;
 use std::{
     env,
@@ -122,6 +125,9 @@ struct Children {
     producer: Option<Child>,
     codec: Option<Child>,
     audio: Option<Child>,
+    /// A capture's encoders, one a layer, by number.
+    encoders: Vec<(u64, Child)>,
+    numbered: u64,
 }
 impl Permit {
     pub fn publish(system: bool) -> Self {
@@ -133,7 +139,7 @@ impl Permit {
     #[cfg(target_os = "linux")]
     pub fn loopback(&self) -> ResultWire<std::process::ChildStdout> {
         let mut guard = self.children.lock().unwrap();
-        if !self.system || self.revoked() || guard.codec.is_none() || guard.audio.is_some() {
+        if !self.system || self.revoked() || guard.producer.is_none() || guard.audio.is_some() {
             return Err(ERROR);
         }
         use std::{
@@ -188,6 +194,7 @@ impl Permit {
     pub fn stop(&self) {
         let mut guard = self.children.lock().unwrap();
         self.stopped.send_replace(true);
+        let encoders = std::mem::take(&mut guard.encoders);
         for mut child in [
             guard.audio.take(),
             guard.producer.take(),
@@ -195,7 +202,48 @@ impl Permit {
         ]
         .into_iter()
         .flatten()
+        .chain(encoders.into_iter().map(|(_, child)| child))
         {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    /// Stops the producer, so another may open the device.
+    fn end_producer(&self) {
+        let child = self.children.lock().unwrap().producer.take();
+        if let Some(mut child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    /// Starts an encoder for a capture that publishes; a preview never
+    /// encodes. Its number retires it.
+    fn launch_encoder(
+        &self,
+        mut cmd: Command,
+    ) -> ResultWire<(u64, std::process::ChildStdout, std::process::ChildStdin)> {
+        let mut guard = self.children.lock().unwrap();
+        if self.revoked() || self.local {
+            return Err(ERROR);
+        }
+        let mut child = cmd.spawn().map_err(|_| ERROR)?;
+        let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ERROR);
+        };
+        guard.numbered += 1;
+        let id = guard.numbered;
+        guard.encoders.push((id, child));
+        Ok((id, stdout, stdin))
+    }
+    fn retire(&self, id: u64) {
+        let child = {
+            let mut guard = self.children.lock().unwrap();
+            let at = guard.encoders.iter().position(|(n, _)| *n == id);
+            at.map(|at| guard.encoders.swap_remove(at).1)
+        };
+        if let Some(mut child) = child {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -229,239 +277,6 @@ impl Drop for Process {
         self.0.stop();
     }
 }
-fn preset(quality: u8) -> (u32, u32, &'static str, &'static str) {
-    match quality {
-        1 => (1280, 720, "15", "1600k"),
-        2 => (640, 360, "8", "450k"),
-        3 => (854, 480, "24", "700k"),
-        4 => (1280, 720, "30", "1500k"),
-        5 => (1920, 1080, "30", "3000k"),
-        6 => (1280, 720, "15", "1000k"),
-        7 => (1920, 1080, "30", "2500k"),
-        8 => (2560, 1440, "30", "5000k"),
-        _ => (960, 540, "12", "900k"),
-    }
-}
-pub(super) struct Capture {
-    process: Process,
-    screen: Option<Screen>,
-    monitor: Option<Decoder>,
-    /// The local decoder would not start; a published picture goes on
-    /// without its local copy instead of retrying every key frame.
-    monitor_failed: bool,
-    sound: Option<audio::Share>,
-    frames: Receiver<Vec<u8>>,
-    deadline: Instant,
-}
-impl Capture {
-    pub fn start(
-        source: Source,
-        permit: Arc<Permit>,
-        routes: &devices::Routes,
-    ) -> ResultWire<Self> {
-        let quality = if source == Source::Camera {
-            routes.quality
-        } else if routes.screen_quality >= 3 {
-            routes.screen_quality + 3
-        } else {
-            routes.screen_quality
-        };
-        if source == Source::Screen && routes.screen.portal() {
-            #[cfg(target_os = "linux")]
-            return portal::choose(permit, quality);
-            #[cfg(not(target_os = "linux"))]
-            return Err(ERROR);
-        }
-        let mut cmd = command()?;
-        let selected = routes.selected[2]
-            .clone()
-            .or_else(|| env::var("STELLARR_CAMERA").ok());
-        match source {
-            Source::Camera if cfg!(windows) => {
-                if let Some(name) = selected {
-                    cmd.args(["-f", "dshow", "-i", &format!("video={name}")]);
-                } else {
-                    cmd.args(["-f", "vfwcap", "-i", "0"]);
-                }
-            }
-            Source::Screen if cfg!(windows) => {
-                let input = routes.screen.gdi_input()?;
-                cmd.args([
-                    "-f",
-                    "gdigrab",
-                    "-framerate",
-                    preset(quality).2,
-                    "-i",
-                    &input,
-                ]);
-            }
-            Source::Camera if cfg!(target_os = "linux") => {
-                let device = selected.unwrap_or_else(|| "/dev/video0".into());
-                if !device
-                    .strip_prefix("/dev/video")
-                    .is_some_and(|n| n.parse::<u32>().is_ok())
-                {
-                    return Err(ERROR);
-                }
-                cmd.args(["-f", "v4l2", "-i", &device]);
-            }
-            Source::Screen if cfg!(target_os = "linux") => {
-                if !routes.screen.desktop() || screen::wayland() {
-                    return Err(ERROR);
-                }
-                cmd.args([
-                    "-f",
-                    "x11grab",
-                    "-framerate",
-                    preset(quality).2,
-                    "-i",
-                    &env::var("DISPLAY").map_err(|_| ERROR)?,
-                ]);
-            }
-            _ => return Err(ERROR),
-        }
-        let mut capture = Self::encode(cmd, permit, quality)?;
-        if source == Source::Screen {
-            capture.screen = Some(routes.screen.clone());
-        }
-        Ok(capture)
-    }
-    fn pipe(permit: Arc<Permit>, seconds: u64) -> (Self, SyncSender<Vec<u8>>) {
-        let (tx, frames) = mpsc::sync_channel(2);
-        (
-            Self {
-                process: Process(permit),
-                frames,
-                deadline: Instant::now() + Duration::from_secs(seconds),
-                screen: None,
-                monitor: None,
-                monitor_failed: false,
-                sound: None,
-            },
-            tx,
-        )
-    }
-    fn encode(cmd: Command, permit: Arc<Permit>, quality: u8) -> ResultWire<Self> {
-        let (capture, tx) = Self::pipe(permit.clone(), 8);
-        Self::encode_to(cmd, &permit, quality, tx)?;
-        Ok(capture)
-    }
-    fn encode_to(
-        mut cmd: Command,
-        permit: &Permit,
-        quality: u8,
-        tx: SyncSender<Vec<u8>>,
-    ) -> ResultWire<()> {
-        let (width, height, fps, bitrate) = preset(quality);
-        let scale = SCALE
-            .replace("960", &width.to_string())
-            .replace("540", &height.to_string());
-        cmd.args([
-            "-an",
-            "-vf",
-            &format!("fps={fps},{scale}"),
-            "-pix_fmt",
-            "yuv420p",
-            "-c:v",
-            "libvpx",
-            "-deadline",
-            "realtime",
-            "-threads",
-            "2",
-            "-cpu-used",
-            "6",
-            "-lag-in-frames",
-            "0",
-            "-b:v",
-            bitrate,
-            "-g",
-            fps,
-            "-flush_packets",
-            "1",
-            "-f",
-            "ivf",
-            "pipe:1",
-        ]);
-        let (mut reader, _) = permit.launch(cmd, false)?;
-        thread::Builder::new()
-            .spawn(move || {
-                let mut header = [0; 32];
-                if reader.read_exact(&mut header).is_err()
-                    || &header[..4] != b"DKIF"
-                    || &header[8..12] != b"VP80"
-                {
-                    return;
-                }
-                let mut record = [0; 12];
-                while reader.read_exact(&mut record).is_ok() {
-                    let size = u32::from_le_bytes(record[..4].try_into().unwrap()) as usize;
-                    if !(1..=LIMIT).contains(&size) {
-                        break;
-                    }
-                    let mut packet = vec![0; size];
-                    if reader.read_exact(&mut packet).is_err() || tx.send(packet).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| ERROR)?;
-        Ok(())
-    }
-    pub fn sound(&mut self) -> ResultWire<Option<Vec<u8>>> {
-        let permit = &self.process.0;
-        if !permit.system {
-            return Ok(None);
-        }
-        if self.sound.is_none() {
-            self.sound = Some(audio::Share::start(permit.clone())?);
-        }
-        self.sound.as_mut().ok_or(ERROR)?.packet(permit)
-    }
-    pub fn preview(&mut self) -> ResultWire<Option<Vec<u8>>> {
-        if let Some(decoder) = &mut self.monitor {
-            return decoder.picture();
-        }
-        Ok(None)
-    }
-    /// Lets the local decoder go; `packet` starts another on a key frame.
-    pub fn drop_preview(&mut self) {
-        self.monitor = None;
-    }
-    // A local preview permit can never release a packet to the network.
-    // Publishing requires a fresh encoder so that buffered frames stay private.
-    pub fn packet(&mut self, monitor: bool) -> ResultWire<Option<Vec<u8>>> {
-        if !monitor {
-            self.monitor = None;
-        }
-        if self.process.0.revoked() || self.screen.as_ref().is_some_and(|s| !s.valid()) {
-            return Err(ERROR);
-        }
-        match self.frames.try_recv() {
-            Ok(data) => {
-                self.deadline = Instant::now() + Duration::from_secs(8);
-                if monitor
-                    && self.monitor.is_none()
-                    && !self.monitor_failed
-                    && data.first().is_some_and(|b| b & 1 == 0)
-                {
-                    match Decoder::start(Codec::Vp8) {
-                        Ok(decoder) => self.monitor = Some(decoder),
-                        // A preview alone has nothing else to show.
-                        Err(error) if self.process.0.local => return Err(error),
-                        Err(_) => self.monitor_failed = true,
-                    }
-                }
-                if let Some(decoder) = &self.monitor {
-                    decoder.push(Codec::Vp8, &data);
-                }
-                Ok((!self.process.0.local).then_some(data))
-            }
-            Err(TryRecvError::Empty) if Instant::now() < self.deadline => Ok(None),
-            _ => Err(ERROR),
-        }
-    }
-}
-
 pub(super) struct Decoder {
     _process: Process,
     codec: Codec,
@@ -564,39 +379,39 @@ impl Decoder {
     }
 }
 
-/// Runs where FFmpeg is missing, as on the test machine, so the local
-/// decoder cannot start: a published picture goes on without its copy, a
-/// preview alone fails.
-#[test]
-fn a_local_decoder_that_will_not_start_spares_a_published_picture() {
-    if command().is_ok() {
-        return;
-    }
-    let key = vec![0x10; 8];
-    let (mut published, tx) = Capture::pipe(Arc::new(Permit::publish(false)), 8);
-    tx.send(key.clone()).unwrap();
-    assert_eq!(published.packet(true), Ok(Some(key.clone())));
-    assert!(published.monitor.is_none() && published.monitor_failed);
-    tx.send(key.clone()).unwrap();
-    assert_eq!(published.packet(true), Ok(Some(key.clone())));
-    let (mut preview, tx) = Capture::pipe(Arc::new(Permit::preview()), 8);
-    tx.send(key).unwrap();
-    assert!(preview.packet(true).is_err());
+/// Pictures of an FFmpeg test source encoded as VP8 or VP9, in order.
+#[cfg(test)]
+pub(super) fn encoded(codec: Codec, source: &str, count: usize) -> Vec<Vec<u8>> {
+    let encoder = if codec == Codec::Vp9 {
+        "libvpx-vp9"
+    } else {
+        "libvpx"
+    };
+    let mut cmd = command().unwrap();
+    cmd.args(["-f", "lavfi", "-i", source, "-frames:v", &count.to_string()])
+        .args(["-c:v", encoder, "-deadline", "realtime", "-cpu-used", "8"])
+        .args(["-b:v", "1M", "-f", "ivf", "pipe:1"]);
+    let mut child = cmd.spawn().unwrap();
+    let out = child.stdout.take().unwrap();
+    let mut frames = Vec::new();
+    let _ = capture::read_ivf(out, |data, _| {
+        frames.push(data);
+        frames.len() < count
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    frames
 }
 
 #[test]
 #[ignore = "optional system FFmpeg; synthetic frames only"]
 fn synthetic_video_round_trip() {
-    let mut cmd = command().unwrap();
-    cmd.args(["-f", "lavfi", "-i", "color=red:s=320x240:r=12"]);
-    let permit = Arc::new(Permit::default());
-    let enc = Capture::encode(cmd, permit.clone(), 0).unwrap();
+    let frames = encoded(Codec::Vp8, "color=red:s=320x240:r=12", 40);
     let start = Instant::now();
     let mut decoded = 0;
     let dec = Decoder::start(Codec::Vp8).unwrap();
-    for _ in 0..50 {
-        let data = enc.frames.recv_timeout(Duration::from_secs(5)).unwrap();
-        dec.push(Codec::Vp8, &data);
+    for data in &frames {
+        dec.push(Codec::Vp8, data);
         if let Ok(frame) = dec.frames.recv_timeout(Duration::from_millis(50)) {
             let center = 4 * (270 * 960 + 480);
             assert!(frame[center] > 240 && frame[center + 1] < 10);
@@ -608,20 +423,15 @@ fn synthetic_video_round_trip() {
                 "synthetic VP8 960x540, {decoded} frames including process startup and pipe transfers in {:?}",
                 start.elapsed()
             );
-            permit.stop();
-            assert!(permit.children.lock().unwrap().codec.is_none());
             return;
         }
     }
-    panic!("no decoded frame")
+    panic!("{decoded} decoded frames")
 }
 
 #[cfg(test)]
-pub(super) fn keyframe() -> Vec<u8> {
-    let mut cmd = command().unwrap();
-    cmd.args(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=12"]);
-    let enc = Capture::encode(cmd, Default::default(), 0).unwrap();
-    enc.frames.recv_timeout(Duration::from_secs(5)).unwrap()
+pub(super) fn keyframe(codec: Codec) -> Vec<u8> {
+    encoded(codec, "testsrc2=s=320x240:r=12", 1).remove(0)
 }
 
 pub(super) fn cameras() -> Vec<String> {
@@ -681,26 +491,4 @@ pub(super) fn cameras() -> Vec<String> {
     let _ = child.kill();
     let _ = child.wait();
     reader.ok().and_then(|r| r.join().ok()).unwrap_or_default()
-}
-
-#[test]
-#[ignore = "optional system FFmpeg, synthetic local-only video"]
-fn synthetic_video_preview_never_publishes() {
-    let mut cmd = command().unwrap();
-    cmd.args(["-f", "lavfi", "-i", "color=red:s=320x240:r=12"]);
-    let permit = Arc::new(Permit::preview());
-    let mut capture = Capture::encode(cmd, permit.clone(), 2).unwrap();
-    let start = Instant::now();
-    loop {
-        assert!(start.elapsed() < Duration::from_secs(8));
-        assert!(capture.packet(true).unwrap().is_none());
-        if let Some(frame) = capture.preview().unwrap() {
-            let center = 4 * (270 * 960 + 480);
-            assert!(frame[center] > 240 && frame[center + 1] < 10);
-            permit.stop();
-            assert!(capture.packet(true).is_err());
-            return;
-        }
-        thread::sleep(Duration::from_millis(12));
-    }
 }

@@ -23,40 +23,36 @@ fn producer() -> ResultWire<Command> {
     Ok(cmd)
 }
 
+/// GStreamer turning the screen into raw I420 pictures of a fixed box,
+/// the picture fitted inside with borders, at most `fps` a second.
 fn stream(
     mut gst: Command,
     permit: &Permit,
-    quality: u8,
-    tx: SyncSender<Vec<u8>>,
-) -> ResultWire<()> {
-    let (width, height, fps, _) = preset(quality);
+    (width, height, fps): (u32, u32, u32),
+) -> ResultWire<std::process::ChildStdout> {
     gst.args(["!", "videoconvert","!", "videoscale", "add-borders=true", "!", "videorate", "!",
         &format!("video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1,framerate={fps}/1"),
         "!","fdsink","fd=1","sync=false"]);
-    let mut ffmpeg = command()?;
-    let (pipe, _) = permit.launch(gst, true)?;
-    ffmpeg.stdin(Stdio::from(pipe)).args([
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "yuv420p",
-        "-video_size",
-        &format!("{width}x{height}"),
-        "-framerate",
-        fps,
-        "-i",
-        "pipe:0",
-    ]);
-    Capture::encode_to(ffmpeg, permit, quality, tx)
+    permit.launch(gst, true).map(|(pipe, _)| pipe)
 }
 
-pub(super) fn choose(permit: Arc<Permit>, quality: u8) -> ResultWire<Capture> {
+/// The box a portal's pictures are sent in: the preset's height at 16:9.
+fn shape(p: profile::Profile) -> (u32, u32, u32) {
+    let height = p.height & !1;
+    ((height * 16 / 9 + 1) & !1, height, p.fps)
+}
+
+/// Asks the portal for a screen or window and gives its pictures, raw,
+/// with their size. Waits for the person's choice, on the capture's
+/// thread; the portal's own thread keeps the session until a stop or the
+/// portal ends it, which revokes the permit.
+pub(super) fn open(
+    permit: Arc<Permit>,
+    p: profile::Profile,
+) -> ResultWire<(std::process::ChildStdout, u32, u32)> {
     let gst = producer()?;
-    // Without FFmpeg the share fails now, before the portal asks. Found
-    // missing after the choice, the portal's end would revoke the share
-    // unreported and its tile would wait for a picture forever.
-    command()?;
-    let (capture, tx) = Capture::pipe(permit.clone(), 110);
+    let shape = shape(p);
+    let (tx, rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("screen-portal".into())
         .spawn(move || {
@@ -67,14 +63,22 @@ pub(super) fn choose(permit: Arc<Permit>, quality: u8) -> ResultWire<Capture> {
                 .enable_all()
                 .build()
             {
-                rt.block_on(session(gst, &guard.0, quality, tx));
+                rt.block_on(session(gst, &guard.0, shape, tx));
             }
         })
         .map_err(|_| ERROR)?;
-    Ok(capture)
+    let pipe = rx
+        .recv_timeout(Duration::from_secs(110))
+        .map_err(|_| ERROR)?;
+    Ok((pipe, shape.0, shape.1))
 }
 
-async fn session(mut gst: Command, permit: &Permit, quality: u8, tx: SyncSender<Vec<u8>>) {
+async fn session(
+    mut gst: Command,
+    permit: &Permit,
+    shape: (u32, u32, u32),
+    tx: SyncSender<std::process::ChildStdout>,
+) {
     let mut stop = permit.stopped.subscribe();
     if permit.revoked() {
         return;
@@ -129,7 +133,7 @@ async fn session(mut gst: Command, permit: &Permit, quality: u8, tx: SyncSender<
             result=timeout(Duration::from_secs(90),select)=>{
                 if let Ok(Ok(Some((fd,node))))=result {
                 gst.stdin(Stdio::from(fd)).args(["pipewiresrc","fd=0",&format!("path={node}"),"do-timestamp=true"]);
-                if stream(gst,permit,quality,tx).is_ok(){
+                if let Ok(pipe)=stream(gst,permit,shape) && tx.send(pipe).is_ok(){
                     tokio::select!{ _=stop.changed()=>{}, _=closed.next()=>{} }
                 }
             }
@@ -146,13 +150,13 @@ fn synthetic_video_pipewire_conversion() {
     let mut gst = producer().unwrap();
     gst.args(["videotestsrc", "pattern=red", "is-live=true"]);
     let permit = Arc::new(Permit::default());
-    let (mut capture, tx) = Capture::pipe(permit.clone(), 8);
-    stream(gst, &permit, 2, tx).unwrap();
-    let frame = capture.frames.recv_timeout(Duration::from_secs(8)).unwrap();
-    assert_eq!(frame[0] & 1, 0);
-    assert_eq!(&frame[6..10], &[128, 2, 104, 1]); // VP8 keyframe, 640x360.
+    let shape = shape(profile::preset(Source::Screen, 1));
+    assert_eq!(shape, (1280, 720, 15));
+    let mut pipe = stream(gst, &permit, shape).unwrap();
+    let mut picture = vec![0; capture::i420_size(1280, 720)];
+    pipe.read_exact(&mut picture).unwrap();
+    // Red in BT.601 studio range: Y 81, V 240.
+    assert!((70..95).contains(&picture[360 * 1280 + 640]));
     permit.stop();
-    assert!(capture.packet(false).is_err());
-    let children = permit.children.lock().unwrap();
-    assert!(children.codec.is_none() && children.producer.is_none());
+    assert!(permit.children.lock().unwrap().producer.is_none());
 }

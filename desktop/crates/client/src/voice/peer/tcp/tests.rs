@@ -227,8 +227,8 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
                     .unwrap();
                 peer.send(ms, Instant::now(), opus, false).unwrap();
                 if let Some(frame) = &frame {
-                    peer.video(Source::Camera, ms, Instant::now(), frame.clone())
-                        .unwrap();
+                    let packet = video::Encoded::main(Codec::Vp8, frame.clone(), ms);
+                    peer.video(Source::Camera, packet, Instant::now()).unwrap();
                 }
             }
             if udp {
@@ -332,7 +332,7 @@ async fn udp_preferred_and_tcp_fallback() {
 #[tokio::test]
 #[ignore = "optional system FFmpeg; generated frames only"]
 async fn synthetic_video_tcp_sframe() {
-    exchange(false, Some(video::keyframe()), None).await;
+    exchange(false, Some(video::keyframe(Codec::Vp8)), None).await;
 }
 
 #[tokio::test]
@@ -346,7 +346,7 @@ async fn turn_udp_without_direct_routes() {
 #[tokio::test]
 #[ignore = "optional system FFmpeg; generated frames only"]
 async fn synthetic_video_turn_sframe() {
-    exchange(false, Some(video::keyframe()), Some(Mode::Tcp)).await;
+    exchange(false, Some(video::keyframe(Codec::Vp8)), Some(Mode::Tcp)).await;
 }
 
 #[tokio::test]
