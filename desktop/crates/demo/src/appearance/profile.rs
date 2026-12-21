@@ -44,10 +44,6 @@ pub(super) struct Profile {
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
 }
-/// The save bar's and reload's `Button`, 13 px at the settings' 550.
-fn button_face() -> Face {
-    Face::new(13, 550)
-}
 fn saved_values(a: &Account) -> [&str; 3] {
     [&a.display_name, &a.pronouns, &a.bio]
 }
@@ -646,19 +642,13 @@ impl ChatScene {
                 Rect::new(bar.x + 20 + half as i32, bar.y + 60, half, 40),
             )
         } else {
-            let face = button_face();
-            let cw = face.width(save).max(face.width(web!("common.saving"))) + 32;
-            let rw = face.width(reset) + 28;
-            let commit = Rect::new(
-                bar.x + bar.width as i32 - 10 - cw as i32,
-                bar.y + 10,
-                cw,
-                40,
-            );
-            (
-                Rect::new(commit.x - 8 - rw as i32, bar.y + 10, rw, 40),
-                commit,
-            )
+            // As wide as either thing it says, so that it does not move.
+            let width = |look, label| Place::Sheet.width(&Button::new(look, label));
+            let cw = width(Look::Primary, save).max(width(Look::Primary, web!("common.saving")));
+            let rw = width(Look::Quiet, reset);
+            let y = bar.y + (bar.height as i32 - 36) / 2;
+            let commit = Rect::new(bar.x + bar.width as i32 - 10 - cw as i32, y, cw, 36);
+            (Rect::new(commit.x - 8 - rw as i32, y, rw, 36), commit)
         };
         [
             (revert, Target::Revert, reset),
@@ -707,11 +697,11 @@ impl ChatScene {
             if failed {
                 let label = tr!("Spróbuj ponownie", "Try again", "Erneut versuchen");
                 p.item(
-                    Rect::new(p.x + 20, p.y, button_face().width(label) + 32, 36),
+                    Rect::new(p.x + 20, p.y, sheet_button(label), 32),
                     Target::Reload,
                     label,
                 );
-                p.y += 56;
+                p.y += 52;
             }
             p.close();
         }
@@ -945,8 +935,7 @@ impl ChatScene {
     pub(super) fn paint_save_bar(&self, s: &mut Surface, l: &Layout) {
         let Some(bar) = l.bar else { return };
         let p = &self.appearance.profile;
-        s.rounded(bar, 12, OVER);
-        s.border(bar, 12, 1, if p.blocked { RED } else { LINE });
+        self.kit(Place::Sheet, PANEL).bar(s, bar, p.blocked);
         if p.saved {
             icon(s, "tick", bar.x + 18, bar.y + 15, 16, MINT);
             let saved = web!("common.saved");
@@ -983,7 +972,7 @@ impl ChatScene {
     }
     /// Paints the pane's own controls; false leaves the item to the shared look.
     pub(super) fn paint_profile_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
-        use Target::{Commit, Field, Format, Reload, Revert, Unpicture};
+        use Target::{Field, Format};
         let a = &self.appearance;
         let p = &a.profile;
         let r = item.rect;
@@ -1092,42 +1081,6 @@ impl ChatScene {
                     s.border(r, radius, 2, INK);
                 }
                 return true;
-            }
-            Unpicture(kind) if kind != Picture::Wallpaper => {
-                s.rounded(r, 8, if hot { OVER } else { FIELD });
-                s.border(r, 8, 1, LINE);
-                let face = Face::new(13, 550);
-                let w = face.width(item.label);
-                face.draw(
-                    s,
-                    r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + centred(13, r.height),
-                    item.label,
-                    INK,
-                );
-            }
-            Revert | Commit | Reload => {
-                let primary = item.target == Commit;
-                let label = if primary && p.saving {
-                    web!("common.saving")
-                } else {
-                    item.label
-                };
-                if primary {
-                    s.rounded(r, 8, BRAND);
-                } else if item.target == Reload {
-                    s.rounded(r, 8, if hot { OVER } else { FIELD });
-                } else if hot {
-                    s.rounded(r, 8, self.tint(13));
-                }
-                let w = button_face().width(label);
-                button_face().draw(
-                    s,
-                    r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + centred(button_face().size(), r.height),
-                    label,
-                    if primary { ON_BRAND } else { INK },
-                );
             }
             _ => return false,
         }

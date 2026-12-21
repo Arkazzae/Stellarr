@@ -9,11 +9,6 @@ use stellarr_client::chat_ops::admin::Request;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face as Font, centred};
 
-/// The pane's `Button`s, 13 px at the settings' 550.
-fn button_face() -> Font {
-    Font::new(13, 550)
-}
-
 /// Whether this system shows Stellarr's notifications, as the app last found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Popups {
@@ -337,7 +332,7 @@ impl ChatScene {
         // Under the table: how to read it, the sound to hear and what failed.
         p.decor.push(Decor::Rule(Rect::new(p.x, p.y, p.width, 1)));
         let play = web!("preference.messageSoundPlayLabel");
-        let button = 15 + 6 + button_face().width(play) + 24;
+        let button = Place::Sheet.width(&Button::new(Look::Quiet, play).small().icon("play", 15));
         let sound = self.voice.is_some();
         let beside = sound && roomy && p.width >= button + 260;
         let hint_w = p
@@ -406,7 +401,7 @@ impl ChatScene {
         let control = match state {
             Popups::Missing => 0,
             Popups::Blocked => 15 + 6 + state_face.width(blocked),
-            Popups::Ready | Popups::Unknown => button_face().width(test) + 28,
+            Popups::Ready | Popups::Unknown => sheet_button(test),
         };
         // Narrow, the control goes under the sentence instead of squeezing it.
         let stacked = control > 0 && p.width < STACK;
@@ -554,34 +549,6 @@ impl ChatScene {
                 if focus {
                     s.border(Rect::new(mark.x - 3, mark.y - 3, 32, 32), 16, 2, LILAC);
                 }
-            }
-            Target::Sound => {
-                if hot {
-                    s.rounded(r, 8, OVER);
-                }
-                icon(s, "play", r.x + 12, r.y + 8, 15, BODY);
-                button_face().draw(
-                    s,
-                    r.x + 33,
-                    r.y + centred(13, r.height),
-                    item.label,
-                    if hot { INK } else { BODY },
-                );
-                if focus {
-                    s.border(r, 8, 2, LILAC);
-                }
-            }
-            Target::TestPopup => {
-                s.rounded(r, 8, if hot { OVER } else { FIELD });
-                s.border(r, 8, 1, if focus { LILAC } else { LINE });
-                let w = button_face().width(item.label);
-                button_face().draw(
-                    s,
-                    r.x + (r.width as i32 - w as i32) / 2,
-                    r.y + centred(13, r.height),
-                    item.label,
-                    INK,
-                );
             }
             _ => return false,
         }

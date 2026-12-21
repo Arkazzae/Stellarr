@@ -1,6 +1,7 @@
 //! What the two panes and the step dialogs hold, in the web client's order.
 use super::layout::{Flow, Piece, Tone, button_width, date, row};
 use super::*;
+use crate::controls::Place;
 use stellarr_client::chat_ops::security::{Method, Session};
 use stellarr_ui::text::Face;
 
@@ -179,7 +180,7 @@ impl ChatScene {
                     let remove = (
                         Target::Remove(i),
                         web!("security.method.remove"),
-                        Tone::Danger,
+                        Tone::Plain,
                     );
                     row(
                         f,
@@ -214,7 +215,8 @@ impl ChatScene {
                 let regenerate = (
                     Target::Regenerate,
                     web!("security.codes.regenerate"),
-                    Tone::Plain,
+                    // Running out makes it the thing to do.
+                    if n <= 3 { Tone::Primary } else { Tone::Plain },
                 );
                 let title = web!("security.codes.title");
                 row(
@@ -241,22 +243,13 @@ impl ChatScene {
                 let mut cx = x + lead;
                 for way in a.ways() {
                     let label = way_name(way);
-                    let bw = button_width(label) + 24;
+                    let tone = Tone::With(way_glyph(way));
+                    let bw = tone.width(label, Place::Sheet, 32);
                     if cx > x && cx + bw as i32 > x + w as i32 {
                         cx = x;
                         f.y += 40;
                     }
-                    let r = Rect::new(cx, f.y, bw, 32);
-                    f.button(r, Target::Way(way), "", Tone::Plain);
-                    f.list
-                        .push(Piece::Icon(way_glyph(way), r.x + 10, r.y + 7, 18, LILAC));
-                    f.list.push(Piece::Text(
-                        r.x + 34,
-                        r.y + 7,
-                        label.into(),
-                        Face::regular(14),
-                        INK,
-                    ));
+                    f.button(Rect::new(cx, f.y, bw, 32), Target::Way(way), label, tone);
                     cx += bw as i32 + 8;
                 }
                 f.y += 32;
@@ -297,7 +290,7 @@ impl ChatScene {
                     let r = Rect::new(cx, cy, cw, (end - cy) as u32);
                     f.list.insert(
                         at,
-                        Piece::Button(r, Target::Way(way), String::new(), Tone::Plain),
+                        Piece::Button(r, Target::Way(way), String::new(), Tone::Card),
                     );
                     // Read out under the web card's name, with its sentence
                     // only where it holds no address: the e-mail card's
@@ -359,19 +352,19 @@ impl ChatScene {
                     f.y += 14;
                     let hint = web!("account.newEmail");
                     f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 40),
+                        Rect::new(x, f.y, w, 46),
                         Target::Input(0),
                         hint.into(),
                     ));
-                    f.y += 48;
+                    f.y += 54;
                     if acc.has_password {
                         let hint = web!("account.currentPassword");
                         f.list.push(Piece::Field(
-                            Rect::new(x, f.y, w, 40),
+                            Rect::new(x, f.y, w, 46),
                             Target::Input(1),
                             hint.into(),
                         ));
-                        f.y += 48;
+                        f.y += 54;
                     } else {
                         f.y = f.para(x, f.y, w, web!("account.emailNoPasswordNote"), 13, DIM) + 6;
                     }
@@ -398,7 +391,7 @@ impl ChatScene {
                         "Bestätigungslink aus der E-Mail einfügen"
                     );
                     f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 40),
+                        Rect::new(x, f.y, w, 46),
                         Target::Input(0),
                         hint.into(),
                     ));
@@ -432,11 +425,11 @@ impl ChatScene {
                 fields.push((1, web!("account.newPassword")));
                 for (i, hint) in fields {
                     f.list.push(Piece::Field(
-                        Rect::new(x, f.y, w, 40),
+                        Rect::new(x, f.y, w, 46),
                         Target::Input(i),
                         hint.into(),
                     ));
-                    f.y += 48;
+                    f.y += 54;
                 }
                 let (score, hint) = rules::strength(&a.fields[1].body, &v.me.username);
                 f.list.push(Piece::Meter(Rect::new(x, f.y, w, 4), score));
@@ -464,18 +457,18 @@ impl ChatScene {
                 f.y = f.para(x, f.y, w, &verdict, 13, DIM) + 10;
                 let hint = web!("account.repeatNewPassword");
                 f.list.push(Piece::Field(
-                    Rect::new(x, f.y, w, 40),
+                    Rect::new(x, f.y, w, 46),
                     Target::Input(2),
                     hint.into(),
                 ));
-                f.y += 48;
+                f.y += 54;
                 let reveal = if a.shown {
                     web!("auth.password.hideShort")
                 } else {
                     web!("auth.password.showShort")
                 };
                 f.button(
-                    Rect::new(x, f.y, button_width(reveal), 30),
+                    Rect::new(x, f.y, button_width(reveal), 32),
                     Target::Reveal,
                     reveal,
                     Tone::Quiet,
@@ -574,8 +567,8 @@ impl ChatScene {
 
     fn editor_buttons(&self, f: &mut Flow, x: i32, w: u32, save: &str) {
         let cancel = web!("common.cancel");
-        let sw = button_width(save);
-        let cw = button_width(cancel);
+        let sw = Tone::Primary.width(save, Place::Sheet, 36);
+        let cw = Tone::Quiet.width(cancel, Place::Sheet, 36);
         let right = x + w as i32;
         f.button(
             Rect::new(right - sw as i32, f.y, sw, 36),
@@ -587,7 +580,7 @@ impl ChatScene {
             Rect::new(right - sw as i32 - 8 - cw as i32, f.y, cw, 36),
             Target::Cancel,
             cancel,
-            Tone::Plain,
+            Tone::Quiet,
         );
         f.y += 40;
     }
@@ -621,7 +614,7 @@ impl ChatScene {
                     let out = (
                         Target::Revoke(*i),
                         web!("security.sessions.signOut"),
-                        Tone::Danger,
+                        Tone::Plain,
                     );
                     (detail, Some(out))
                 };
@@ -642,12 +635,12 @@ impl ChatScene {
                 rule(f, x, w);
                 let label = web!("security.sessions.signOutOthers");
                 f.button(
-                    Rect::new(x, f.y, button_width(label), 34),
+                    Rect::new(x, f.y, button_width(label), 32),
                     Target::RevokeOthers,
                     label,
-                    Tone::Danger,
+                    Tone::Plain,
                 );
-                f.y += 34;
+                f.y += 32;
             }
         });
         if !acc.trusted_devices.is_empty() || acc.methods.iter().any(|m| !m.pending) {
@@ -738,11 +731,11 @@ impl ChatScene {
         };
         let field = |f: &mut Flow, i: usize, hint: &str| {
             f.list.push(Piece::Field(
-                Rect::new(fx, f.y, fw, 40),
+                Rect::new(fx, f.y, fw, 44),
                 Target::Step(i),
                 hint.into(),
             ));
-            f.y += 50;
+            f.y += 54;
         };
         let cells = |f: &mut Flow, count: usize| {
             let h = if count == 0 { 44 } else { 52 };
@@ -754,29 +747,23 @@ impl ChatScene {
             ));
             f.y += h as i32 + 12;
         };
+        let place = self.step_place();
         let actions = |f: &mut Flow, primary: Option<(&str, Tone)>, secondary: Option<&str>| {
-            let right = fx + fw as i32;
-            let mut end = right;
-            if let Some((label, tone)) = primary {
-                let bw = button_width(label);
-                f.button(
-                    Rect::new(end - bw as i32, f.y + 4, bw, 38),
-                    Target::Primary,
-                    label,
-                    tone,
-                );
-                end -= bw as i32 + 8;
+            // A question's answers share the row; a step's stand at its end.
+            let half = (place == Place::Dialog).then(|| fw.saturating_sub(10) / 2);
+            let h = if half.is_some() { 40 } else { 44 };
+            let mut end = fx + fw as i32;
+            let list = [
+                primary.map(|(label, tone)| (Target::Primary, label, tone)),
+                secondary.map(|label| (Target::Secondary, label, Tone::Plain)),
+            ];
+            for (target, label, tone) in list.into_iter().flatten() {
+                let bw = half.unwrap_or_else(|| tone.width(label, place, h));
+                let r = Rect::new(end - bw as i32, f.y + 4, bw, h);
+                f.button(r, target, label, tone);
+                end = r.x - 10;
             }
-            if let Some(label) = secondary {
-                let bw = button_width(label);
-                f.button(
-                    Rect::new(end - bw as i32, f.y + 4, bw, 38),
-                    Target::Secondary,
-                    label,
-                    Tone::Plain,
-                );
-            }
-            f.y += 46;
+            f.y += h as i32 + 8;
         };
         // The web's box that remembers this device with the new method.
         let remember = |f: &mut Flow| {
@@ -816,12 +803,12 @@ impl ChatScene {
                         name
                     );
                     f.button(
-                        Rect::new(fx, f.y, fw, 38),
+                        Rect::new(fx, f.y, fw, 44),
                         Target::Choice(i),
                         &label,
                         Tone::Primary,
                     );
-                    f.y += 46;
+                    f.y += 54;
                 }
                 actions(&mut f, None, cancel);
             }
@@ -856,7 +843,7 @@ impl ChatScene {
             Step::Confirm(confirm) => {
                 title(&mut f, &confirm.title);
                 lead(&mut f, &confirm.detail);
-                actions(&mut f, Some((&confirm.action, Tone::Danger)), cancel);
+                actions(&mut f, Some((&confirm.action, Tone::Destroy)), cancel);
             }
             Step::Password(problem) => {
                 title(&mut f, web!("security.password.title"));
@@ -903,12 +890,12 @@ impl ChatScene {
                 if email && !c.sent {
                     let label = web!("auth.mfa.sendEmail");
                     f.button(
-                        Rect::new(fx, f.y, button_width(label), 36),
+                        Rect::new(fx, f.y, Tone::Primary.width(label, place, 44), 44),
                         Target::Send,
                         label,
                         Tone::Primary,
                     );
-                    f.y += 48;
+                    f.y += 56;
                 } else {
                     cells(&mut f, if recovery { 0 } else { 6 });
                 }
@@ -920,22 +907,22 @@ impl ChatScene {
                             continue;
                         }
                         f.button(
-                            Rect::new(fx, f.y, fw, 34),
+                            Rect::new(fx, f.y, fw, 44),
                             Target::Choice(i),
                             label,
                             Tone::Quiet,
                         );
-                        f.y += 38;
+                        f.y += 48;
                     }
                     if c.key {
                         let label = web!("auth.mfa.usePasskey");
                         f.button(
-                            Rect::new(fx, f.y, fw, 34),
+                            Rect::new(fx, f.y, fw, 44),
                             Target::Passkey,
                             label,
                             Tone::Quiet,
                         );
-                        f.y += 38;
+                        f.y += 48;
                     }
                     f.y += 6;
                 }
@@ -954,7 +941,7 @@ impl ChatScene {
                 }
                 for way in ways {
                     let r = Rect::new(fx, f.y, fw, 44);
-                    f.button(r, Target::Way(way), "", Tone::Plain);
+                    f.button(r, Target::Way(way), "", Tone::Card);
                     f.list
                         .push(Piece::Icon(way_glyph(way), r.x + 12, r.y + 12, 20, LILAC));
                     let name = match way {
@@ -1025,16 +1012,16 @@ impl ChatScene {
                     } else {
                         web!("auth.enroll.copy")
                     };
-                    let cw = button_width(copy);
+                    let cw = Tone::Plain.width(copy, place, 44);
                     let key = rules::grouped(secret.reveal());
-                    let end = f.para(fx, f.y + 6, fw.saturating_sub(cw + 12), &key, 15, INK);
+                    let end = f.para(fx, f.y + 12, fw.saturating_sub(cw + 12), &key, 15, INK);
                     f.button(
-                        Rect::new(fx + fw as i32 - cw as i32, f.y, cw, 32),
+                        Rect::new(fx + fw as i32 - cw as i32, f.y, cw, 44),
                         Target::Copy,
                         copy,
                         Tone::Plain,
                     );
-                    f.y = end.max(f.y + 32) + 14;
+                    f.y = end.max(f.y + 47) + 14;
                 } else {
                     title(&mut f, web!("auth.mfa.emailTitle"));
                     lead(&mut f, web!("auth.mfa.emailSent"));
@@ -1075,12 +1062,12 @@ impl ChatScene {
                     web!("auth.codes.copy")
                 };
                 f.button(
-                    Rect::new(fx, f.y, button_width(copy), 34),
+                    Rect::new(fx, f.y, Tone::Plain.width(copy, place, 44), 44),
                     Target::Copy,
                     copy,
                     Tone::Plain,
                 );
-                f.y += 46;
+                f.y += 60;
                 let label = web!("auth.codes.saved");
                 let lines = wrap(label, 14, fw.saturating_sub(30)).count().max(1) as i32;
                 f.list.push(Piece::Check(

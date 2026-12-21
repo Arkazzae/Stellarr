@@ -629,16 +629,6 @@ fn a_profile_error_on_opening_stays_with_the_profile() {
 }
 
 #[test]
-fn long_labels_end_with_an_ellipsis_inside_their_space() {
-    use stellarr_ui::text::width;
-    assert_eq!(layout::fit("Hasło", 14, 200), "Hasło");
-    let label = "Logowanie i bezpieczeństwo";
-    let cut = layout::fit(label, 14, 120);
-    assert!(cut.ends_with('…') && width(&cut, 14) <= 120, "{cut}");
-    assert!(label.starts_with(cut.trim_end_matches('…')));
-}
-
-#[test]
 fn secrets_stay_out_of_debug_output() {
     let action = Action::Ceremony(Ceremony::Verify(0, Secret::new("654321".into()), None));
     assert!(!format!("{action:?}").contains("654321"));

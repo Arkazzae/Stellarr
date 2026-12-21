@@ -1,5 +1,6 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 mod access;
 mod board;
 use std::sync::Arc;
@@ -73,6 +74,10 @@ impl Type {
             stellarr_ui::text::centred_in(self.size, 100 * self.leading, self.leading)
         }
     }
+}
+/// The width of a pane's secondary button, the web's `size="sm"`.
+fn sheet_button(label: &str) -> u32 {
+    Place::Sheet.width(&Button::new(Look::Plain, label).small())
 }
 fn color(n: u32) -> Color {
     rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)

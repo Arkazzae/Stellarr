@@ -7,6 +7,7 @@
 //! dialogs sit over the sheet: [`ChatScene::paint_security_step`] draws them
 //! and [`ChatScene::security_input`] takes input while one is open.
 use super::*;
+use crate::controls::{Place, State};
 use stellarr_client::chat_ops::security::{Op as Task, View, say};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::social::Secret;
@@ -577,8 +578,7 @@ impl ChatScene {
         s: &mut Surface,
         target: Target,
         at: Rect,
-        focused: bool,
-        hot: bool,
+        state: State,
     ) -> bool {
         let laid = self.account.laid.borrow();
         let Some((r, _)) = laid
@@ -589,6 +589,7 @@ impl ChatScene {
             return false;
         };
         let dy = at.y - r.y;
+        let kit = self.kit(Place::Sheet, ROOM);
         for piece in laid.iter() {
             let own = match piece {
                 Piece::Text(x, y, ..) | Piece::Icon(_, x, y, ..) => r.contains(*x, *y),
@@ -597,7 +598,7 @@ impl ChatScene {
             if own {
                 let mut piece = piece.clone();
                 shift(std::slice::from_mut(&mut piece), dy);
-                self.paint_piece(s, &piece, None, focused, hot);
+                self.paint_piece(s, &kit, &piece, None, state);
             }
         }
         true

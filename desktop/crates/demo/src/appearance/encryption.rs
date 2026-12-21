@@ -16,6 +16,7 @@
 //! dots, and both are zeroized when the step ends.
 use super::pane::{Decor, Item, Pane, Target};
 use super::*;
+use crate::controls::Well;
 use std::borrow::Cow;
 use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
 use stellarr_client::social::{Op as Social, Secret};
@@ -227,20 +228,18 @@ fn recovery(s: &Status) -> (&'static str, Vec<(u16, &'static str)>) {
     (detail, controls)
 }
 
-/// A button's type: the pane's are settings `Button`s at 13/550; a step's
-/// are the web dialog's foot, 14/600, or 14/550 in the confirm dialog, and
-/// forgetting the code is its 13/500 link.
-fn button_face(step: &Step, id: u16) -> Face {
-    match step {
-        Step::Status => Face::new(13, 550),
-        Step::Unlock { .. } if id == FORGOT => Face::new(13, 500),
-        Step::Remove { .. } => Face::new(14, 550),
-        _ => Face::new(14, 600),
-    }
-}
-
-fn button_width(label: &str, face: Face) -> u32 {
-    face.width(label) + 28
+/// The shared control a button of the pane is. The recovery row's and the
+/// devices' are the web's `size="sm"`; a step's are its dialog's answers.
+fn control(id: u16, label: &'static str, step: &Step) -> Button<'static> {
+    let reset = matches!(step, Step::Code { reset: true, .. });
+    let look = match id {
+        FORGOT => Look::Quiet,
+        SUBMIT if !reset => Look::Primary,
+        SUBMIT | RESET | REMOVE => Look::Destroy,
+        id if id >= DEVICE => Look::Danger,
+        _ => Look::Plain,
+    };
+    Button::new(look, label).small()
 }
 
 /// Buttons in one line, at the end of the column or its start, or one under
@@ -249,7 +248,7 @@ fn controls(p: &mut Pane, list: &[(u16, &'static str)], end: bool, step: &Step) 
     let room = p.width.saturating_sub(40);
     let widths: Vec<u32> = list
         .iter()
-        .map(|b| button_width(b.1, button_face(step, b.0)))
+        .map(|b| Place::Sheet.width(&control(b.0, b.1, step)))
         .collect();
     let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
     if total <= room {
@@ -690,7 +689,7 @@ impl ChatScene {
             INPUT => self.paint_field(s, item.rect, focus),
             CODE => self.paint_code(s, item.rect),
             SAVED => self.paint_saved(s, item, hot, focus),
-            _ => self.paint_button(s, item, hot, focus),
+            _ => return false,
         }
         true
     }
@@ -910,55 +909,19 @@ impl ChatScene {
         self.encryption_task(task)
     }
 
-    fn paint_button(&self, s: &mut Surface, item: &Item, hot: bool, focus: bool) {
-        let Target::Slot(_, id) = item.target else {
-            return;
-        };
+    /// The pane's button `id`, and whether it cannot be used yet; none for
+    /// what is not a button.
+    pub(super) fn encryption_button(
+        &self,
+        id: u16,
+        label: &'static str,
+    ) -> Option<(Button<'static>, bool)> {
+        if matches!(id, INPUT | CODE | SAVED) {
+            return None;
+        }
         let e = &self.appearance.encryption;
-        let r = item.rect;
-        let enabled = !e.waiting && (id != SUBMIT || self.encryption_ready());
-        let hot = hot && enabled;
-        let reset = matches!(e.step, Step::Code { reset: true, .. });
-        let danger = id == RESET || id == REMOVE || id >= DEVICE || (id == SUBMIT && reset);
-        let ink = if !enabled {
-            DIM
-        } else if danger {
-            RED
-        } else if id == SUBMIT {
-            ON_BRAND
-        } else if id == FORGOT {
-            BODY
-        } else {
-            INK
-        };
-        if danger {
-            let soft = Color::rgba(250, 60, 67, if hot { 56 } else { 28 });
-            s.rounded(r, 8, soft);
-            s.border(r, 8, 1, if enabled { RED } else { LINE });
-        } else if id == SUBMIT {
-            s.rounded(r, 8, if enabled { BRAND } else { FIELD });
-        } else if id == FORGOT {
-            if hot {
-                s.rounded(r, 8, self.tint(13));
-            }
-        } else {
-            s.rounded(r, 8, if hot { OVER } else { FIELD });
-            s.border(r, 8, 1, LINE);
-        }
-        let face = button_face(&e.step, id);
-        let w = face.width(item.label);
-        s.with_clip(r, |s| {
-            face.draw(
-                s,
-                r.x + (r.width.saturating_sub(w) / 2) as i32,
-                r.y + centred(face.size(), r.height),
-                item.label,
-                ink,
-            )
-        });
-        if focus {
-            s.border(r, 8, 2, INK);
-        }
+        let off = e.waiting || id == SUBMIT && !self.encryption_ready();
+        Some((control(id, label, &e.step), off))
     }
 
     fn paint_saved(&self, s: &mut Surface, item: &Item, hot: bool, focus: bool) {
@@ -967,24 +930,26 @@ impl ChatScene {
             Step::Code { saved: true, .. }
         );
         let r = item.rect;
-        let mark = Rect::new(r.x, r.y + 3, 18, 18);
-        if saved {
-            s.rounded(mark, 5, BRAND);
-            stellarr_ui::icons::draw(s, "tick", mark.x + 2, mark.y + 2, 14, ON_BRAND);
-        } else {
-            s.border(mark, 5, 2, if hot { INK } else { LINE });
-        }
+        let mark = Rect::new(r.x, r.y + (r.height as i32 - 17) / 2, 17, 17);
+        let state = State {
+            hot,
+            focus: self.keyed(focus),
+            ..State::default()
+        };
+        self.kit(Place::Sheet, ROOM).check(s, mark, saved, state);
         let y = r.y + centred(15, r.height);
         s.with_clip(r, |s| draw(s, r.x + 28, y, item.label, 15, INK));
-        if focus {
-            s.border(mark, 5, 2, INK);
-        }
     }
 
     /// The typed code or password as dots, with the caret.
     fn paint_field(&self, s: &mut Surface, r: Rect, focus: bool) {
         let d = &self.appearance.encryption.field;
-        s.rounded(r, 8, FIELD);
+        let at = State {
+            focus,
+            ..State::default()
+        };
+        self.kit(Place::Sheet, ROOM)
+            .field(s, r, Well::Set, at, false);
         let dots = "•".repeat(d.body.chars().count());
         let at = d.body[..d.caret].chars().count() * '•'.len_utf8();
         let caret = caret_x(&dots, 14, at) as i32;
@@ -997,12 +962,6 @@ impl ChatScene {
                 s.fill(Rect::new(x + caret, y, 2, 18), LILAC);
             }
         });
-        s.border(
-            r,
-            8,
-            if focus { 2 } else { 1 },
-            if focus { LILAC } else { LINE },
-        );
     }
 
     /// The code to draw: none outside its step or while the screen is shared.
@@ -1043,7 +1002,7 @@ impl ChatScene {
 fn recovery_row(p: &mut Pane, detail: &'static str, list: &[(u16, &'static str)]) {
     let widths: Vec<u32> = list
         .iter()
-        .map(|b| button_width(b.1, button_face(&Step::Status, b.0)))
+        .map(|b| Place::Sheet.width(&control(b.0, b.1, &Step::Status)))
         .collect();
     let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
     let side = p.width >= total + 340;
@@ -1070,7 +1029,7 @@ fn recovery_row(p: &mut Pane, detail: &'static str, list: &[(u16, &'static str)]
 
 fn device_row(p: &mut Pane, i: usize, d: &Device) {
     let label = web!("e2ee.settings.remove");
-    let w = button_width(label, button_face(&Step::Status, DEVICE));
+    let w = Place::Sheet.width(&control(DEVICE, label, &Step::Status));
     let end = p.end() - 20;
     let side = p.width >= w + 340;
     let text = if side && !d.current {

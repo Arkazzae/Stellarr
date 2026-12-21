@@ -1,6 +1,7 @@
 //! One list of pieces per frame, used both to paint and to find what the
 //! pointer or keyboard is on, so the two can never disagree.
 use super::*;
+use crate::controls::{Button, Kit, Look, Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred, in_input};
 
@@ -8,10 +9,36 @@ use stellarr_ui::text::{Face, centred, in_input};
 pub(crate) enum Tone {
     Primary,
     Plain,
-    Danger,
+    /// The answer that removes something for good.
+    Destroy,
     Quiet,
-    /// Not available yet, like the web's disabled button.
+    /// A main button not available yet, like the web's disabled one.
     Off,
+    /// A plain button with an icon before its words.
+    With(&'static str),
+    /// `.sec-way`: a card that is a button, its words laid on it.
+    Card,
+}
+impl Tone {
+    /// The shared control it is, at the size of its height; none for a card.
+    pub fn button(self, label: &str, height: u32) -> Option<Button<'_>> {
+        let look = match self {
+            Tone::Primary | Tone::Off => Look::Primary,
+            Tone::Plain | Tone::With(_) => Look::Plain,
+            Tone::Destroy => Look::Destroy,
+            Tone::Quiet => Look::Quiet,
+            Tone::Card => return None,
+        };
+        let mut b = Button::new(look, label);
+        if let Tone::With(name) = self {
+            b = b.icon(name, 15);
+        }
+        Some(if height < 36 { b.small() } else { b })
+    }
+    /// How wide it is in `place` at that height.
+    pub fn width(self, label: &str, place: Place, height: u32) -> u32 {
+        self.button(label, height).map_or(0, |b| place.width(&b))
+    }
 }
 #[derive(Clone)]
 pub(crate) enum Piece {
@@ -108,25 +135,9 @@ impl Flow {
     }
 }
 
-/// `text` cut with an ellipsis to fit `space` pixels.
-pub(super) fn fit(text: &str, size: u32, space: u32) -> std::borrow::Cow<'_, str> {
-    if width(text, size) <= space {
-        return text.into();
-    }
-    let room = space.saturating_sub(width("…", size));
-    let mut cut = String::new();
-    for c in text.chars() {
-        cut.push(c);
-        if width(&cut, size) > room {
-            cut.pop();
-            break;
-        }
-    }
-    format!("{}…", cut.trim_end()).into()
-}
-
+/// The width of a pane's button of the web's `size="sm"`, 32 px high.
 pub(super) fn button_width(label: &str) -> u32 {
-    width(label, 14) + 28
+    Tone::Plain.width(label, Place::Sheet, 32)
 }
 
 /// A row of a card: icon, title, detail and an optional action on the right.
@@ -195,40 +206,47 @@ pub(crate) fn meter(r: Rect, score: u8) -> [(Rect, Color); 3] {
     })
 }
 
-fn tone(t: Tone) -> (Color, Color, Option<Color>) {
-    match t {
-        Tone::Primary => (BRAND, ON_BRAND, None),
-        Tone::Plain => (FIELD, INK, Some(LINE)),
-        Tone::Danger => (FIELD, RED, Some(LINE)),
-        Tone::Quiet => (PANEL, LILAC, None),
-        Tone::Off => (FIELD, DIM, Some(LINE)),
-    }
-}
-
 impl ChatScene {
+    /// Whose buttons the open step has: a question's or the account
+    /// screens'.
+    pub(super) fn step_place(&self) -> Place {
+        match self.account.step {
+            Some(Step::Confirm(_)) => Place::Dialog,
+            _ => Place::Auth,
+        }
+    }
     /// The step dialog's pieces, with its own focus and the pointer.
     pub(super) fn paint_pieces(&self, s: &mut Surface, list: &[Piece], qr: Option<&Qr>) {
         let a = &self.account;
+        let kit = self.kit(self.step_place(), ROOM);
         for piece in list {
-            let (focused, hot) = piece.target().map_or((false, false), |(r, t)| {
-                (
-                    a.focus == Some(t),
-                    self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
-                )
+            let state = piece.target().map_or(State::default(), |(r, t)| {
+                let hot = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+                State {
+                    hot,
+                    down: hot && a.pressed == Some(t),
+                    focus: a.focus == Some(t),
+                    off: false,
+                }
             });
-            self.paint_piece(s, piece, qr, focused, hot);
+            self.paint_piece(s, &kit, piece, qr, state);
         }
     }
-    /// One piece; `focused` and `hot` come from whatever holds the keyboard
-    /// and the pointer, the step dialog or the settings sheet.
+    /// One piece; `state` comes from whatever holds the keyboard and the
+    /// pointer, the step dialog or the settings sheet.
     pub(super) fn paint_piece(
         &self,
         s: &mut Surface,
+        kit: &Kit,
         piece: &Piece,
         qr: Option<&Qr>,
-        focused: bool,
-        hot: bool,
+        state: State,
     ) {
+        let focused = state.focus;
+        let keyed = State {
+            focus: self.keyed(focused),
+            ..state
+        };
         let a = &self.account;
         match piece {
             Piece::Card(r) => {
@@ -239,41 +257,35 @@ impl ChatScene {
             Piece::Said(..) => {}
             Piece::Text(x, y, text, face, color) => face.draw(s, *x, *y, text, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
-            Piece::Button(r, _, label, t) => {
-                let (bg, fg, edge) = tone(*t);
-                s.rounded(
-                    *r,
-                    8,
-                    if hot && !matches!(t, Tone::Primary | Tone::Off) {
-                        OVER
+            Piece::Button(r, _, label, t) => match t.button(label, r.height) {
+                Some(b) => {
+                    let off = *t == Tone::Off;
+                    kit.button(s, *r, &b, State { off, ..keyed });
+                }
+                None => {
+                    let (fill, line) = if state.hot {
+                        (SOFT, BRAND)
                     } else {
-                        bg
-                    },
-                );
-                if let Some(edge) = edge {
-                    s.border(*r, 8, 1, edge)
+                        (ROOM, self.appearance.tones.line_subtle)
+                    };
+                    s.rounded(*r, 10, fill);
+                    s.border(*r, 10, 1, line);
+                    if keyed.focus {
+                        kit.ring(s, *r, 10);
+                    }
                 }
-                if focused {
-                    s.border(*r, 8, 2, LILAC)
-                }
-                let label = fit(label, 14, r.width.saturating_sub(16));
-                let w = width(&label, 14);
-                draw(
-                    s,
-                    r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + centred(14, r.height),
-                    &label,
-                    14,
-                    fg,
-                );
-            }
+            },
             Piece::Field(r, target, hint) => {
-                s.rounded(*r, 8, ROOM);
-                s.border(*r, 8, 1, if focused { LILAC } else { LINE });
+                let well = if kit.place() == Place::Auth {
+                    Well::Auth
+                } else {
+                    Well::Set
+                };
+                kit.field(s, *r, well, state, false);
                 let Some((draft, masked)) = a.draft(*target) else {
                     return;
                 };
-                let inner = Rect::new(r.x + 10, r.y, r.width.saturating_sub(20), r.height);
+                let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
                 s.with_clip(inner, |s| {
                     // The web's fields set 14/400.
                     let ty = r.y + in_input(14, r.height);
@@ -345,17 +357,7 @@ impl ChatScene {
                 }
             }
             Piece::Check(r, _, on, label) => {
-                let b = Rect::new(r.x, r.y + 2, 20, 20);
-                s.rounded(b, 5, if *on { BRAND } else { ROOM });
-                s.border(
-                    b,
-                    5,
-                    if focused { 2 } else { 1 },
-                    if focused { LILAC } else { LINE },
-                );
-                if *on {
-                    icon(s, "check", b.x + 2, b.y + 2, 16, ON_BRAND);
-                }
+                kit.check(s, Rect::new(r.x, r.y + 3, 17, 17), *on, keyed);
                 let text_w = r.width.saturating_sub(30);
                 for (i, line) in wrap(label, 14, text_w).enumerate() {
                     draw(s, r.x + 30, r.y + 3 + 20 * i as i32, line, 14, BODY);

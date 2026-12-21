@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
@@ -1028,10 +1029,37 @@ impl ChatScene {
             face.draw(s, b.x, y - l.offset, name, BODY)
         }
     }
-    fn paint_slot_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
+    /// The button an item is, and whether it cannot be used now. What is
+    /// not one of the web's plain buttons is painted on its own.
+    fn setting_button(&self, item: &Item) -> Option<(Button<'static>, bool)> {
+        use Target::*;
+        use stellarr_client::chat_ops::admin::assets::Picture as Kind;
+        let p = &self.appearance.profile;
+        let button = |look| Button::new(look, item.label);
+        let sheet = match item.target {
+            Commit => {
+                let label = if p.saving {
+                    web!("common.saving")
+                } else {
+                    item.label
+                };
+                return Some((Button::new(Look::Primary, label), p.saving));
+            }
+            Revert => return Some((button(Look::Quiet), p.saving)),
+            Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
+            Save | Apply => button(Look::Primary),
+            Reset => button(Look::Quiet),
+            Sound => button(Look::Quiet).icon("play", 15),
+            Unpicture(kind) if kind != Kind::Wallpaper => button(Look::Plain),
+            Reload | Unblock(_) | TestPopup | Import | Export | Edit | Undo => button(Look::Plain),
+            _ => return None,
+        };
+        Some((sheet.small(), false))
+    }
+    fn paint_slot_item(&self, s: &mut Surface, item: &Item, state: State) -> bool {
         match item.target {
-            Target::Slot(Page::Encryption, _) => self.paint_encryption_item(s, item, hot),
-            Target::Slot(..) => self.paint_security_item(s, item, hot),
+            Target::Slot(Page::Encryption, _) => self.paint_encryption_item(s, item, state.hot),
+            Target::Slot(..) => self.paint_security_item(s, item, state),
             _ => false,
         }
     }
@@ -1071,15 +1099,36 @@ impl ChatScene {
         } else {
             FIELD
         };
+        let state = State {
+            hot,
+            down: hot && a.pressed == Some(item.target),
+            focus: self.keyed(focus),
+            off: false,
+        };
+        if let Some((button, off)) = self.setting_button(item) {
+            let ground = match item.target {
+                Commit | Revert => a.tones.surface_pop,
+                _ => ROOM,
+            };
+            let kit = self.kit(Place::Sheet, ground);
+            kit.button(s, rect, &button, State { off, ..state });
+            if let Unblock(i) = item.target {
+                self.paint_blocked_face(s, l, rect, i);
+            }
+            return;
+        }
+        if item.target == Close {
+            return self.kit(Place::Sheet, PANEL).cross(s, rect, state);
+        }
         if self.paint_profile_item(s, item, hot)
-            || self.paint_switch_item(s, l, item, hot)
-            || self.paint_slot_item(s, item, hot)
+            || self.paint_switch_item(s, item, hot)
+            || self.paint_slot_item(s, item, state)
             || self.paint_notification_item(s, item, hot)
         {
             return;
         }
         match item.target {
-            Rail | Nav(_) | Logout | Close => {
+            Rail | Nav(_) | Logout => {
                 if active {
                     s.rounded(rect, 8, self.tint(23));
                 } else if hot {
@@ -1107,8 +1156,6 @@ impl ChatScene {
                             RED
                         } else if active {
                             LILAC
-                        } else if item.target == Close {
-                            BODY
                         } else {
                             DIM
                         },
@@ -1283,38 +1330,24 @@ impl ChatScene {
                 draw(s, x + 37, ty, &format!("#{}", a.hex), 14, INK);
             }
             _ => {
-                let save = item.target == Save;
-                s.rounded(rect, 8, if save { BRAND } else { fill });
+                s.rounded(rect, 8, fill);
                 if active {
                     s.border(rect, 8, 1, LILAC);
                 }
                 // The sizes show themselves and contrast is a switch row on
-                // the web; the mode and spacing are its 12/600 pill items and
-                // the rest 13/550 buttons.
+                // the web; the mode and spacing are its 12/600 pill items.
                 let (size, face) = match item.target {
                     Size(i) => ((15 + i) as u32, Face::regular((15 + i) as u32)),
                     Contrast => (14, Face::regular(14)),
                     Scheme(_) | Density(_) => (12, Face::new(12, 600)),
                     _ => (13, Face::new(13, 550)),
                 };
-                center(
-                    s,
-                    rect,
-                    item.label,
-                    size,
-                    face,
-                    if save {
-                        ON_BRAND
-                    } else if active {
-                        LILAC
-                    } else {
-                        INK
-                    },
-                );
+                let ink = if active { LILAC } else { INK };
+                center(s, rect, item.label, size, face, ink);
             }
         }
-        if focus {
-            s.border(rect, 8, 2, INK);
+        if state.focus {
+            self.kit(Place::Sheet, ROOM).ring(s, rect, 8);
         }
     }
 }

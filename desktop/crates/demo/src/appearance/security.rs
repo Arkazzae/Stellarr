@@ -82,15 +82,16 @@ impl ChatScene {
     }
     /// Draws a `Target::Slot` of the security or sessions pane; false leaves
     /// it to the sheet's own painting.
-    pub(super) fn paint_security_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
+    pub(super) fn paint_security_item(&self, s: &mut Surface, item: &Item, state: State) -> bool {
         let Target::Slot(_, id) = item.target else {
             return false;
         };
         let Some(t) = account::Target::from_id(id) else {
             return false;
         };
-        let focused = self.appearance.focus == Some(item.target);
-        self.paint_security_control(s, t, item.rect, focused, hot)
+        // A text box shows its caret and ring however it was reached.
+        let focus = self.appearance.focus == Some(item.target);
+        self.paint_security_control(s, t, item.rect, State { focus, ..state })
     }
     /// A key or typed text while the sheet is open; true when it was used.
     pub(super) fn security_key(&mut self, e: &Event) -> bool {

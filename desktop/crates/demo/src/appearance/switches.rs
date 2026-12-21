@@ -21,7 +21,7 @@ static ABOUT: std::sync::OnceLock<(&'static str, Option<String>)> = std::sync::O
 pub fn describe_app(version: &'static str, log: Option<String>) {
     let _ = ABOUT.set((version, log));
 }
-const TRACK: (u32, u32) = (44, 26);
+const TRACK: (u32, u32) = crate::controls::SWITCH;
 /// Below this column width a shortcut sits under its sentence.
 pub(super) const STACK: u32 = 480;
 const DEVICES: [DeviceKind; 3] = [
@@ -292,7 +292,7 @@ impl ChatScene {
             }
             let label = web!("common.unblock");
             // A settings `Button`: 13 px at 550.
-            let w = Face::new(13, 550).width(label) + 28;
+            let w = sheet_button(label);
             let end = p.end() - 20;
             let name = if u.display_name.is_empty() {
                 &u.username
@@ -701,39 +701,14 @@ impl ChatScene {
             _ => {}
         }
     }
-    fn paint_track(&self, s: &mut Surface, r: Rect, on: Option<bool>, focus: bool, hot: bool) {
-        let t = Rect::new(r.x, r.y + 9, TRACK.0, TRACK.1);
-        let known = on.is_some();
-        let on = on.unwrap_or(false);
-        let (fill, border, knob) = if on {
-            (BRAND, BRAND, ON_BRAND)
-        } else {
-            (
-                OVER,
-                if hot { DIM } else { LINE },
-                if known { DIM } else { LINE },
-            )
-        };
-        s.rounded(t, TRACK.1 / 2, fill);
-        s.border(t, TRACK.1 / 2, 1, border);
-        let x = if on { t.x + 20 } else { t.x + 3 };
-        s.rounded(Rect::new(x, t.y + 3, 20, 20), 10, knob);
-        if focus {
-            s.border(
-                Rect::new(t.x - 3, t.y - 3, t.width + 6, t.height + 6),
-                (TRACK.1 + 6) / 2,
-                2,
-                LILAC,
-            );
+    /// The face beside a blocked person's name, on the row of `button`.
+    pub(super) fn paint_blocked_face(&self, s: &mut Surface, l: &Layout, button: Rect, i: u16) {
+        if let Some(u) = self.blocked().nth(usize::from(i)) {
+            let x = l.body.x + 20;
+            view::avatar(self, s, x, button.y - 2, 36, &u.id, None);
         }
     }
-    pub(super) fn paint_switch_item(
-        &self,
-        s: &mut Surface,
-        l: &Layout,
-        item: &Item,
-        hot: bool,
-    ) -> bool {
+    pub(super) fn paint_switch_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
         let a = &self.appearance;
         let r = item.rect;
         let focus = a.focus == Some(item.target);
@@ -748,32 +723,14 @@ impl ChatScene {
         };
         match item.target {
             Target::Switch(_) | Target::Giphy | Target::Startup => {
-                self.paint_track(s, r, self.switch_value(item.target), focus, hot)
-            }
-            Target::Unblock(_) => {
-                s.rounded(r, 8, if hot { OVER } else { FIELD });
-                s.border(
-                    r,
-                    8,
-                    if focus { 2 } else { 1 },
-                    if focus { INK } else { LINE },
-                );
-                let face = Face::new(13, 550);
-                let w = face.width(item.label);
-                face.draw(
-                    s,
-                    r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + centred(13, r.height),
-                    item.label,
-                    INK,
-                );
-                if let Some(u) = self.blocked().nth(match item.target {
-                    Target::Unblock(i) => i as usize,
-                    _ => 0,
-                }) {
-                    let x = l.body.x + 20;
-                    view::avatar(self, s, x, r.y - 2, 36, &u.id, None);
-                }
+                let on = self.switch_value(item.target).unwrap_or(false);
+                let at = Rect::new(r.x, r.y + 9, r.width, TRACK.1);
+                let focus = self.keyed(focus);
+                let state = State {
+                    focus,
+                    ..State::default()
+                };
+                self.kit(Place::Sheet, ROOM).switch(s, at, on, state)
             }
             Target::Volume(up) => {
                 let Some(v) = &self.voice else { return true };
