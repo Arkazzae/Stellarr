@@ -97,6 +97,19 @@ impl Shared {
             self.wake()
         }
     }
+    /// The host page loaded, or failed to. The app is woken even while it
+    /// hides the page: what the page was told before it loaded goes to it
+    /// then.
+    fn load(&self, ready: bool) {
+        {
+            let mut status = self.status();
+            if std::mem::replace(&mut status.ready, ready) == ready {
+                return;
+            }
+            status.changed = true;
+        }
+        self.wake()
+    }
     pub(super) fn note(&self, note: Note) {
         self.status().notes.push(note);
         self.wake()
@@ -307,11 +320,7 @@ impl Pump {
             }
             FromHelper::Loaded {
                 main: true, status, ..
-            } => {
-                let ready = (200..300).contains(&status);
-                self.shared
-                    .change(|s| std::mem::replace(&mut s.ready, ready) != ready);
-            }
+            } => self.shared.load((200..300).contains(&status)),
             FromHelper::Cursor(kind) => self
                 .shared
                 .change(|s| std::mem::replace(&mut s.cursor, kind) != kind),

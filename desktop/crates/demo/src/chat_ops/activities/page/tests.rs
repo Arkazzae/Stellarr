@@ -482,7 +482,7 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
 }
 
 #[test]
-fn a_hidden_page_keeps_its_picture_without_waking_the_app() {
+fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     let dir = folder("hidden");
     let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     // Behind another screen from the start, it runs all the same.
@@ -493,19 +493,25 @@ fn a_hidden_page_keeps_its_picture_without_waking_the_app() {
         View::Playing(VOICE.into(), handle, playing(page(0))),
     );
     assert_eq!(c.activity_mode(), None);
+    c.activity.session.as_mut().unwrap().body.volume(0.0);
     let watch = setup(&c).watch.clone();
     let start = Instant::now();
     let ready = |c: &ChatScene| {
         let runs = setup(c).watch.runs.lock().unwrap().len();
         runs > 0 && shared(c).status().ready
     };
-    while watch.frames.load(Ordering::SeqCst) < 2 || !ready(&c) {
+    while watch.frames.load(Ordering::SeqCst) < 2 || !ready(&c) || woken.load(Ordering::SeqCst) == 0
+    {
         assert!(start.elapsed() < WAIT, "waited for the hidden page");
         std::thread::sleep(Duration::from_millis(5));
     }
-    // Every frame was taken, and the app was not woken for any.
-    assert_eq!(woken.load(Ordering::SeqCst), 0);
+    // Every frame was taken; the app was woken only for the load, and the
+    // page then hears the volume it was given meanwhile.
+    assert_eq!(woken.load(Ordering::SeqCst), 1);
     assert!(!c.receive_activity(0));
+    until(&mut c, "the volume", |_| {
+        pushed(&watch, 1, &[r#""volume":0.0"#])
+    });
     let first = picture_size(FIRST.0, FIRST.1);
     assert_eq!(*watch.size.lock().unwrap(), (first.0, first.1));
     // Shown again, it draws the picture it has at once.
