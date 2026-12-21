@@ -4,7 +4,7 @@ use stellarr_client::chat_ops::{
     admin::{Panel, Request},
     servers,
 };
-fn cookie(response: &reqwest::Response) -> header::HeaderValue {
+pub(super) fn cookie(response: &reqwest::Response) -> header::HeaderValue {
     let mut value: header::HeaderValue = response
         .headers()
         .get_all(header::SET_COOKIE)

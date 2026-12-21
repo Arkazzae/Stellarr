@@ -1449,3 +1449,6 @@ mod uploads;
 
 #[path = "support/unread.rs"]
 mod unread;
+
+#[path = "support/availability.rs"]
+mod availability;

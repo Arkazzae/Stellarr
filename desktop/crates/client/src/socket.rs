@@ -42,14 +42,12 @@ pub enum Update {
 pub struct Mailbox {
     pub select: watch::Sender<String>,
     pub typing: mpsc::Sender<(String, std::time::Instant)>,
-    /// The account's own availability: told at once and on every connection.
-    pub presence: watch::Sender<Option<String>>,
     pub updates: mpsc::Receiver<Update>,
 }
-pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
+/// `own` is the account's availability: told at once and on every connection.
+pub fn start(api: Arc<Api>, channel: String, mut own: watch::Receiver<Option<String>>) -> Mailbox {
     let (typing, mut notices) = mpsc::channel(1);
     let (select, mut selected) = watch::channel(channel);
-    let (presence, mut own) = watch::channel(None);
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
         let mut backoff = 1;
@@ -76,7 +74,6 @@ pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
     Mailbox {
         select,
         typing,
-        presence,
         updates: rx,
     }
 }

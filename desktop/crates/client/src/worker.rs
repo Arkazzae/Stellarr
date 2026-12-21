@@ -65,6 +65,8 @@ pub async fn run(
     crate::drafts::open(&api.origin, &data.user.id, keep);
     let mut kept = api.cookie.clone();
     let mut selected = None;
+    // The availability is the account's, whichever server is open.
+    let mut own = presence::Own::default();
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
     loop {
@@ -204,7 +206,7 @@ pub async fn run(
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
-            result=chat.listen(&mut rx,emoji,&mut key_inbox)=>result,
+            result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
@@ -936,6 +938,7 @@ impl Chat<'_> {
         commands: &mut mpsc::Receiver<Command>,
         emoji: tokio::sync::watch::Sender<()>,
         call_keys: &mut mpsc::Receiver<crate::e2ee::CallKeys>,
+        own: &mut presence::Own,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
         use crate::social::{self, View};
@@ -965,10 +968,8 @@ impl Chat<'_> {
         let socket::Mailbox {
             select,
             typing,
-            presence,
             mut updates,
-        } = socket::start(self.api.clone(), self.channel().into());
-        let mut own = presence::Own::new(presence);
+        } = socket::start(self.api.clone(), self.channel().into(), own.connect());
         let mut rehydrate = !self.cache.is_empty();
         let mut disconnected = false;
         let mut joined = false;

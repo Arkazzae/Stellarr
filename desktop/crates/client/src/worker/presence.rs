@@ -1,5 +1,6 @@
-//! The availability this account chose. The server keeps it only while it
-//! runs, so a new connection says it again, as the web does.
+//! The availability this account chose. The API keeps it only while it runs,
+//! so every new connection says it again, a server switch included, as the
+//! web does.
 use tokio::sync::watch;
 
 pub(super) struct Own {
@@ -9,12 +10,19 @@ pub(super) struct Own {
     /// the one before.
     waiting: bool,
 }
-impl Own {
-    pub(super) fn new(chosen: watch::Sender<Option<String>>) -> Self {
+impl Default for Own {
+    fn default() -> Self {
         Self {
-            chosen,
+            chosen: watch::Sender::new(None),
             waiting: false,
         }
+    }
+}
+impl Own {
+    /// What a new socket is to say, on this server or on the next one.
+    pub(super) fn connect(&mut self) -> watch::Receiver<Option<String>> {
+        self.disconnected();
+        self.chosen.subscribe()
     }
     pub(super) fn choose(&mut self, value: &str) {
         if !matches!(value, "online" | "idle" | "dnd" | "offline") {
@@ -51,8 +59,8 @@ mod tests {
 
     #[test]
     fn a_choice_holds_until_the_server_confirms_it_and_outlives_the_connection() {
-        let (tx, mut rx) = watch::channel(None);
-        let mut own = Own::new(tx);
+        let mut own = Own::default();
+        let mut rx = own.connect();
         assert!(own.heard("online"), "the server's greeting");
         assert!(!rx.has_changed().unwrap(), "nothing to tell it back");
         own.choose("dnd");
@@ -70,5 +78,9 @@ mod tests {
         assert!(!own.heard("online"));
         assert_eq!(rx.borrow().as_deref(), Some("offline"));
         assert!(own.heard("offline"));
+        // So does one that restarted before a server switch.
+        let rx = own.connect();
+        assert!(!own.heard("online"));
+        assert_eq!(rx.borrow().as_deref(), Some("offline"));
     }
 }
