@@ -393,6 +393,124 @@ fn rail_preview_benchmark() {
     );
 }
 
+/// What one interaction costs the frame loop: the frames it keeps awake and
+/// the time of each, tick and draw into a recorder as the app does.
+#[test]
+#[ignore = "local CPU timing"]
+fn rail_motion_benchmark() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    s.servers(
+        vec!["Test".into(), "Klub Nocny".into(), "Pracownia".into()],
+        0,
+    );
+    s.unread(vec![0, 3]);
+    fn frame(s: &mut ChatScene, canvas: &mut Surface, now: &mut u64) -> (bool, u128) {
+        *now += 16;
+        let start = std::time::Instant::now();
+        let awake = s.tick(*now);
+        canvas.reset();
+        s.draw(canvas);
+        (awake, start.elapsed().as_micros())
+    }
+    // Frames until the scene stops asking for one, with their times.
+    fn settle(
+        s: &mut ChatScene,
+        canvas: &mut Surface,
+        now: &mut u64,
+        times: &mut Vec<u128>,
+    ) -> u32 {
+        let mut frames = 0;
+        loop {
+            let (awake, us) = frame(s, canvas, now);
+            times.push(us);
+            frames += 1;
+            if !awake || frames == 60 {
+                return frames;
+            }
+        }
+    }
+    let mut canvas = Surface::recorder(1280, 800);
+    let mut now = 10_000;
+    let at = |s: &ChatScene, c: Control| {
+        let r = s
+            .controls()
+            .into_iter()
+            .find(|(row, _)| *row == c)
+            .unwrap()
+            .1;
+        Event::Move(r.x + 20, r.y + 12)
+    };
+    let report = |name: &str, frames: &mut Vec<u32>, times: &mut Vec<u128>| {
+        frames.sort();
+        times.sort();
+        let pick = |p: usize| times[(times.len() - 1) * p / 100];
+        println!(
+            "{name}: frames awake p50={} max={}, us per frame p50={} p95={} max={}",
+            frames[frames.len() / 2],
+            frames[frames.len() - 1],
+            pick(50),
+            pick(95),
+            pick(100)
+        );
+    };
+    s.event(Event::Leave, now);
+    settle(&mut s, &mut canvas, &mut now, &mut vec![]);
+    let mut rest = vec![];
+    for _ in 0..200 {
+        rest.push(frame(&mut s, &mut canvas, &mut now).1);
+    }
+    report("rest", &mut vec![0], &mut rest);
+    let rows = [
+        Channel(0),
+        Channel(1),
+        Voice(0),
+        Group(0),
+        Server(1),
+        Social,
+        Notifications,
+    ];
+    let (mut frames, mut times) = (vec![], vec![]);
+    for _ in 0..20 {
+        for c in rows {
+            let e = at(&s, c);
+            s.event(e, now);
+            frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+        }
+    }
+    report("hover", &mut frames, &mut times);
+    let (mut frames, mut times) = (vec![], vec![]);
+    for _ in 0..20 {
+        let e = at(&s, Directory);
+        s.event(e, now);
+        frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+        s.event(Event::Leave, now);
+        frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+    }
+    report("launcher open and close", &mut frames, &mut times);
+    let (mut frames, mut times) = (vec![], vec![]);
+    for _ in 0..20 {
+        let e = at(&s, Channel(1));
+        s.event(e, now);
+        settle(&mut s, &mut canvas, &mut now, &mut vec![]);
+        s.event(Event::Secondary, now);
+        frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+        s.event(Event::Key(Key::Escape), now);
+        frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+    }
+    report("channel menu open and close", &mut frames, &mut times);
+    let (mut frames, mut times) = (vec![], vec![]);
+    for _ in 0..20 {
+        let e = at(&s, Group(0));
+        s.event(e, now);
+        settle(&mut s, &mut canvas, &mut now, &mut vec![]);
+        s.event(Event::Down, now);
+        s.event(Event::Up, now);
+        frames.push(settle(&mut s, &mut canvas, &mut now, &mut times));
+    }
+    report("section fold and unfold", &mut frames, &mut times);
+}
+
 fn shot(s: &ChatScene, dir: &std::path::Path, name: &str) {
     use std::io::Write;
     let (w, h) = (s.geometry.w, s.geometry.h);
