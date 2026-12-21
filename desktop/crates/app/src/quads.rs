@@ -1065,5 +1065,25 @@ mod tests {
             "the sprite texture grows by the kept rows added"
         );
         assert_eq!(frame(&mut fresh, &mut list, &shown, "grown again"), 0);
+        // Frames that draw little of the grown space give its rows back: the
+        // texture is made again, smaller, and takes what they draw.
+        shown.huge = None;
+        let (grown, held) = (list.kept().1, fresh.bytes());
+        let mut quiet = 0;
+        while list.kept().1 == grown {
+            assert!(quiet < 1000, "the kept space keeps its grown rows");
+            list.reset();
+            kept_scene(&mut list, &shown);
+            render((&device, &queue), &mut fresh, &target, &list);
+            quiet += 1;
+        }
+        println!("shrank after {quiet} quiet frames");
+        assert!(list.kept().1 < grown);
+        assert_eq!(frame(&mut fresh, &mut list, &shown, "shrunk"), 0);
+        assert_eq!(
+            held - fresh.bytes(),
+            u64::from(grown - list.kept().1) * ROW,
+            "the sprite texture gives back the kept rows taken away"
+        );
     }
 }

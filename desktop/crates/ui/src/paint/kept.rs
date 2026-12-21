@@ -16,6 +16,9 @@ pub const SPRITE_ROWS: u32 = 2048;
 const FIRST_ROWS: u32 = 256;
 /// The most rows the kept space grows to, under the GPU's own bound.
 const MOST_ROWS: u32 = 4 * SPRITE_SIDE;
+/// Frames in a row that draw under an eighth of a grown space before it
+/// gives back the rows those frames do not need.
+const SHRINK_AFTER: u32 = 600;
 
 /// A picture that keeps its place on the GPU: drawn again with the same
 /// `id` and `version`, it is neither copied nor uploaded again. A caller
@@ -94,6 +97,8 @@ pub(super) struct Kept {
     /// The revision the frame began from, and the rows written since.
     clean: u64,
     dirty: Range<u32>,
+    /// Frames in a row that drew under an eighth of the space.
+    quiet: u32,
 }
 
 impl Kept {
@@ -110,6 +115,7 @@ impl Kept {
             revision: 0,
             clean: 0,
             dirty: 0..0,
+            quiet: 0,
         }
     }
 
@@ -119,9 +125,31 @@ impl Kept {
 
     /// Starts a frame. A space mostly taken is emptied, grown first if the
     /// last frame alone drew more than half of it, so it keeps what the
-    /// frames draw now, not what they once drew.
+    /// frames draw now, not what they once drew. A space grown for pictures
+    /// no longer drawn shrinks again, emptied, once frames have drawn under
+    /// an eighth of it for a while.
     pub(super) fn begin(&mut self) {
-        if self.next > self.capacity() / 4 * 3 {
+        let side = SPRITE_SIDE as usize;
+        let first = FIRST_ROWS.min(self.most);
+        if self.rows > first && self.drawn * 8 < self.capacity() {
+            self.quiet += 1;
+        } else {
+            self.quiet = 0;
+        }
+        if self.quiet >= SHRINK_AFTER {
+            let mut rows = first;
+            while (rows as usize) * side < self.drawn * 2 {
+                rows *= 2;
+            }
+            self.rows = rows.min(self.rows);
+            self.pixels.truncate(4 * self.capacity());
+            self.pixels.shrink_to_fit();
+            self.entries.clear();
+            self.next = 0;
+            // A smaller texture takes what the next frames draw.
+            self.revision += 1;
+            self.quiet = 0;
+        } else if self.next > self.capacity() / 4 * 3 {
             if self.drawn * 2 > self.capacity() {
                 self.grow(self.drawn * 2);
             }
@@ -377,6 +405,39 @@ mod tests {
         assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), at(2), false));
         assert!(s.sprites().is_empty());
         assert!(s.commands()[0].picture.unwrap().y >= SPRITE_ROWS as i32);
+    }
+
+    #[test]
+    fn a_grown_space_shrinks_once_frames_draw_little_of_it() {
+        let mut s = Surface::scaled_recorder(64, 64, 1., SPRITE_ROWS + 4096);
+        let big = vec![7; 4 * 1024 * 1024];
+        let huge = Picture {
+            id: 1,
+            version: 0,
+            width: 1024,
+            height: 1024,
+            rgba: &big,
+        };
+        s.reset();
+        assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), huge, false));
+        let grown = s.kept().1;
+        let small = pixels(4);
+        let mut shrank = None;
+        for frame in 1..=SHRINK_AFTER + 1 {
+            s.reset();
+            assert!(s.kept_bitmap(Rect::new(0, 0, 8, 4), picture(&small, 2, 1), false));
+            if shrank.is_none() && s.kept().1 < grown {
+                shrank = Some(frame);
+            }
+        }
+        // A frame after the big one, its last, grew the space once more;
+        // then SHRINK_AFTER frames of one small picture gave it all back.
+        assert_eq!(shrank, Some(SHRINK_AFTER + 1));
+        let (data, rows, ..) = s.kept();
+        assert_eq!(rows, FIRST_ROWS);
+        assert_eq!(data.len(), 4 * (FIRST_ROWS * SPRITE_SIDE) as usize);
+        let source = s.commands()[0].picture.unwrap();
+        assert_eq!(sampled(&s, source), small);
     }
 
     #[test]
