@@ -260,8 +260,7 @@ pub(crate) struct Epoch {
     // What call frames name it by; none for an epoch listed without one.
     sequence: Option<u64>,
     // The safety codes of the account keys it was made for: one, or two
-    // when it was made for an earlier key of this account. None for a
-    // first-version epoch, which predates account keys.
+    // when it was made for an earlier key of this account.
     codes: Vec<String>,
     key: Bytes,
     // Snapshot of the public directory and sealed envelopes at unlock.
@@ -1302,11 +1301,9 @@ impl Vault {
     // An epoch kept for reading opens while a code it was made under may
     // still be read here, as after a reopen (`setup::historical`) and on the
     // web (client.ts 483–496), so a code confirmed or said to differ since
-    // seals what never was. A first-version epoch has no code, and the web
-    // opens it unchecked (client.ts 542–570).
+    // seals what never was.
     fn retired_readable(&self, epoch: &Epoch) -> bool {
-        epoch.codes.is_empty()
-            || (epoch.codes.iter()).any(|code| self.locker.trust.may_read(&epoch.peer, code))
+        (epoch.codes.iter()).any(|code| self.locker.trust.may_read(&epoch.peer, code))
     }
     fn reader(&self, conversation: &str, data: &Value) -> ResultWire<&Epoch> {
         let id = field(data, "epochId")?;

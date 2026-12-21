@@ -287,29 +287,6 @@ pub(super) fn historical(
     } else {
         return Err(LOCKED);
     };
-    if item["version"] == 1 {
-        if !recipients.iter().any(|r| r["userId"] == peer)
-            || recipients
-                .iter()
-                .any(|r| r["userId"] != me && r["userId"] != peer)
-        {
-            return Err(LOCKED);
-        }
-        let key = Epoch::unwrap_material(private, item, id, field(own, "keyId")?)?;
-        if key.len() != 32 {
-            return Err(LOCKED);
-        }
-        return Ok(Epoch {
-            conversation: id.into(),
-            me: me.into(),
-            peer: peer.into(),
-            id: field(item, "id")?.into(),
-            sequence: item["sequence"].as_u64(),
-            codes: vec![],
-            key,
-            directory: Value::Null,
-        });
-    }
     // The person's key of its time: one seen here before, or, as the web
     // (client.ts 497–538), the one its envelope carries. Either way the code
     // computed with it below is checked, and the envelope must authenticate
@@ -689,14 +666,12 @@ mod tests {
             seal(&wrap, &[5; 32], format!("{id}|legacy|{old_id}").as_bytes()).unwrap();
         envelope["recipientKeyId"] = json!(old_id);
         envelope["ephemeralPublicKey"] = json!(public);
-        let legacy = json!({"id":"legacy","version":1,"recipients":keys["recipients"],"envelopes":[envelope]});
-        assert_eq!(
-            historical(&account, &active.directory, &legacy, &[], None)
-                .unwrap()
-                .key
-                .as_slice(),
-            &[5; 32]
-        );
+        // An epoch sealing the key itself to each recipient opens for
+        // nobody, whatever it calls itself.
+        for version in [json!(1), json!(2), Value::Null] {
+            let legacy = json!({"id":"legacy","version":version,"recipients":keys["recipients"],"envelopes":[envelope]});
+            assert!(historical(&account, &active.directory, &legacy, &[], None).is_err());
+        }
         payload["archived"]["publicKey"] = next_wire["publicKey"].clone();
         assert!(restore(&payload).is_err());
     }

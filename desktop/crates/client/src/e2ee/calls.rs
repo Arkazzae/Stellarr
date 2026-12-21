@@ -86,8 +86,8 @@ impl Vault {
         Ok((keys, private))
     }
 
-    // Opens `item`, a second-version epoch of the conversation `keys` are
-    // of, when it was made under a code that may be read here.
+    // Opens `item`, an epoch of the conversation `keys` are of, when it was
+    // made under a code that may be read here.
     fn for_reading(
         &self,
         private: &Account,
@@ -95,9 +95,6 @@ impl Vault {
         peer: &str,
         item: &Value,
     ) -> ResultWire<Epoch> {
-        if item["version"] != 2 {
-            return Err(LOCKED);
-        }
         let previous = self.locker.trust.known(peer);
         let codes = self.locker.trust.readable(peer);
         setup::historical(private, keys, item, previous, codes.as_deref())
@@ -141,8 +138,7 @@ impl Vault {
     /// sequence, as the web's callEpoch (client.ts 1250–1275): while the
     /// person and a code compared here still hold, one kept here for
     /// reading, or else the newest the server lists under them, opened only
-    /// when it is a second-version epoch made under a code that may be read
-    /// here.
+    /// when it was made under a code that may be read here.
     pub(crate) async fn call_epoch(
         &mut self,
         api: &Api,
@@ -155,7 +151,7 @@ impl Vault {
             let (keys, private) = self.for_call(api, id, peer).await?;
             let held = (self.older.values())
                 .filter(|e| e.conversation == id && e.peer == peer && under(e.sequence))
-                .filter(|e| !e.codes.is_empty() && self.retired_readable(e))
+                .filter(|e| self.retired_readable(e))
                 .max_by_key(|e| e.sequence);
             if let Some(epoch) = held {
                 return Ok(Arc::new(epoch.reading()));
