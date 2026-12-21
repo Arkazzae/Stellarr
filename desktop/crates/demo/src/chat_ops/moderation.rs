@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::chat_ops::{
-    admin::{Request, Role},
+    admin::Role,
     moderation::{Member, Task, View},
 };
 #[derive(Clone)]
@@ -144,18 +144,8 @@ impl Tools {
                     choices,
                 )
             }
-            View::Done => self.show(
-                tr!("Zapisano zmiany", "Changes saved", "Änderungen gespeichert"),
-                "",
-                vec![run(
-                    tr!(
-                        "Wróć do ustawień",
-                        "Back to settings",
-                        "Zurück zu Einstellungen"
-                    ),
-                    Op::Admin(Request::Menu),
-                )],
-            ),
+            // A confirmed kick, ban or invite closes its card, as on the web.
+            View::Done => *self = Self::default(),
             View::ChannelDeleted => self.show(
                 tr!("Usunięto kanał", "Channel deleted", "Kanal gelöscht"),
                 "",

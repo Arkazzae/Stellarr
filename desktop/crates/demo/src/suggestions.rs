@@ -584,6 +584,32 @@ mod tests {
         assert!(c.take_action().is_none());
     }
     #[test]
+    fn slash_kick_and_ban_close_once_done() {
+        use stellarr_client::chat_ops::{ResultView, moderation::View};
+        for (permission, typed, task) in [
+            ("moderateMembers", "/kick @ż", Task::Kick("żaba".into())),
+            (
+                "manageBans",
+                "/ban @ż",
+                Task::Ban("żaba".into(), String::new()),
+            ),
+        ] {
+            let mut c = scene(1280);
+            c.composer_permissions(vec![permission.into()]);
+            c.event(Event::Text(typed.into()), 0);
+            c.take_action();
+            c.event(Event::Key(Key::Enter), 0);
+            assert!(c.tools.is_open(), "{typed}: asks first");
+            c.event(Event::Key(Key::Down), 0);
+            c.event(Event::Key(Key::Enter), 0);
+            assert_eq!(c.take_action(), Some(Action::Chat(0, Op::Moderate(task))));
+            // As on the web, the card closes and nothing opens after it.
+            c.chat_result(0, ResultView::Moderated(View::Done));
+            assert!(!c.tools.is_open(), "{typed}: closed");
+            assert!(c.take_action().is_none(), "{typed}: nothing sent");
+        }
+    }
+    #[test]
     fn slash_bot_lookup_is_scoped_and_never_automatically_invokes() {
         use stellarr_client::chat_ops::admin::{Bot, Field};
         let mut c = scene(1280);
