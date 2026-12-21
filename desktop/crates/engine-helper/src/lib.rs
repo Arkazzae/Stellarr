@@ -19,6 +19,7 @@ mod browser;
 mod downloads;
 #[allow(clippy::too_many_arguments)]
 mod host;
+mod watchdog;
 
 use cef::{Ref, Text, call, lib, zeroed};
 #[cfg(not(windows))]

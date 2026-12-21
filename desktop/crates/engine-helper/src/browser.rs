@@ -7,7 +7,7 @@
 
 use crate::cef::{self, Object, Ref, Text, call, lib, zeroed};
 use crate::note;
-use crate::{downloads, host, state, tell};
+use crate::{downloads, host, state, tell, watchdog};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -201,7 +201,7 @@ unsafe extern "C" fn view_rect(
             x: 0,
             y: 0,
             width,
-            height,
+            height: watchdog::height(height),
         };
     }
 }
@@ -245,20 +245,27 @@ unsafe extern "C" fn paint(
     // for the duration of the call.
     unsafe {
         let _browser = Ref::adopt(browser);
-        let (width, height) = (width.max(0) as u32, height.max(0) as u32);
-        let dirty = std::slice::from_raw_parts(rects, count)
-            .iter()
-            .map(|r| {
-                Rect::new(
-                    r.x.max(0) as u32,
-                    r.y.max(0) as u32,
-                    r.width.max(0) as u32,
-                    r.height.max(0) as u32,
-                )
-            })
-            .fold(Rect::default(), Rect::union);
         // A `<select>` list or the like goes over the view's picture.
         let list = kind == cef::PET_POPUP;
+        if !list && !watchdog::painted() {
+            return;
+        }
+        let (width, height) = (width.max(0) as u32, height.max(0) as u32);
+        let dirty = if !list && watchdog::whole() {
+            Rect::new(0, 0, width, height)
+        } else {
+            std::slice::from_raw_parts(rects, count)
+                .iter()
+                .map(|r| {
+                    Rect::new(
+                        r.x.max(0) as u32,
+                        r.y.max(0) as u32,
+                        r.width.max(0) as u32,
+                        r.height.max(0) as u32,
+                    )
+                })
+                .fold(Rect::default(), Rect::union)
+        };
         let scale = state().view.lock().unwrap().scale;
         let composed = popup::paint(
             list,
@@ -389,6 +396,7 @@ unsafe extern "C" fn after_created(
     // SAFETY: the reference is ours and is kept until the browser closes.
     *state().browser.lock().unwrap() = unsafe { Ref::adopt(browser) };
     inject::attach();
+    watchdog::watch();
 }
 
 unsafe extern "C" fn before_close(
@@ -429,6 +437,7 @@ unsafe extern "C" fn load_end(
     frame: *mut cef::cef_frame_t,
     status: c_int,
 ) {
+    watchdog::watch();
     // SAFETY: references ours.
     unsafe {
         let _browser = Ref::adopt(browser);
@@ -988,6 +997,15 @@ fn browser_host() -> Option<Ref<cef::cef_browser_host_t>> {
     unsafe { Ref::adopt(call!(browser.get_host())) }
 }
 
+/// Has the engine ask for the view's size again.
+pub(crate) fn resized() {
+    if let Some(host) = browser_host() {
+        let host = host.ptr();
+        // SAFETY: a live host on the UI thread.
+        unsafe { call!(host.was_resized()) };
+    }
+}
+
 /// Repaints the whole view, after the app gave back a slot it held.
 pub(crate) fn invalidate() {
     if let Some(host) = browser_host() {
@@ -1096,6 +1114,7 @@ pub(crate) fn handle(message: ToHelper) {
             };
             changed
         };
+        watchdog::watch();
         if let Some(host) = browser_host() {
             let host = host.ptr();
             // SAFETY: a live host on the UI thread.

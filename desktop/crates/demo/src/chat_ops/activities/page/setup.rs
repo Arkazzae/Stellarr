@@ -36,10 +36,10 @@ pub(super) fn sandbox() -> bool {
 /// The engine switches every helper starts with. The helper paints off
 /// screen and the app copies each picture out of memory, so on Linux it
 /// needs no display (`ozone-platform=headless`), and a page composites on
-/// the processor (`disable-gpu-compositing`): composited on the GPU, a page
-/// that repaints every frame stopped painting after some starts. WebGL keeps
-/// the software renderer for a machine whose GPU does not start
-/// (`enable-unsafe-swiftshader`).
+/// the processor (`disable-gpu-compositing`). WebGL keeps the software
+/// renderer for a machine whose GPU does not start
+/// (`enable-unsafe-swiftshader`). No switch keeps a page from stopping
+/// its pictures right after it opens; the helper's watchdog catches that.
 pub(super) fn engine_switches() -> Vec<String> {
     let mut switches = vec![];
     if cfg!(target_os = "linux") {

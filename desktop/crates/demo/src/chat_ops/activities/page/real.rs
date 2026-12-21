@@ -421,6 +421,12 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
         paints.len(),
         changes as f64 / seconds
     );
+    let nudges = watch
+        .lines(1)
+        .iter()
+        .filter(|l| l.ends_with("view resized there and back"))
+        .count();
+    eprintln!("REPORT motion view nudged {nudges} times after its pictures stopped");
     eprintln!("REPORT motion app CPU {cpu:.1}% of one core (this process, helper excluded)");
     eprintln!(
         "REPORT motion per frame: take avg {take:.2} ms p95 {take_95:.2} ms (pump thread); scene record avg {paint:.2} ms p95 {paint_95:.2} ms (UI thread); together avg {:.2} ms",
