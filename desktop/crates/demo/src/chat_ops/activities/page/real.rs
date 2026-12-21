@@ -396,6 +396,12 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
     );
     assert!(received > 0 && helper > 0);
     drop(c);
+    // The helper closes on its own thread; its profile goes last.
+    let end = Instant::now() + Duration::from_secs(10);
+    while profiles(&dir) > 0 {
+        assert!(Instant::now() < end, "profiles left behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
