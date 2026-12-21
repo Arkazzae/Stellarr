@@ -32,6 +32,16 @@ Confirming a safety code with **Liczby są takie same** stores the 60 digits, up
 
 The **Szyfrowanie** settings page shows whether the account key is open on this device and where it is kept. A reset there (**Nie mam dostępu**) generates the new key and recovery code on this device, seals the backup locally and sends only the public key and the sealed backup with the account password. The server revokes every other encryption device. The new key is kept like any other.
 
+## Sessions kept on this device
+
+With **Nie wylogowuj mnie na tym urządzeniu** checked at sign-in, desktop keeps the session of that sign-in, as the browser keeps its cookie, and the next start signs in with it.
+
+- Each kept session gets a new random 256-bit wrapping key in the same system keystore as the encryption keys, under an item of its own named by a hash of the instance address. On Windows it is a DPAPI blob in `%LOCALAPPDATA%\stellarr\session`. On Linux it is a Secret Service item with the same label as the encryption keys' items.
+- The session cookie and the instance address are sealed with AES-256-GCM under that key, bound to the item's name, in a `.session` file beside it: `%LOCALAPPDATA%\stellarr\session` on Windows, `$XDG_DATA_HOME/stellarr/session` or `~/.local/share/stellarr/session` on Linux, with the directory at mode 0700 and the file at 0600. Nothing is written in the clear and nothing is logged.
+- Without a keystore nothing is kept, and the next start asks again. That is the case on macOS, on Linux without a Secret Service, and with a keyring that is locked or does not answer within three seconds when the session would be kept. A keystore that does not answer at start leaves the file for the next start.
+- Signing out, the server ending the session, a kept session the server no longer takes at start, and a sign-in with the box unchecked delete the file and its key. A file that does not open, or opens to another instance's session, is deleted too.
+- The instance last signed in to is no secret. It is written to `instance.json` in `%APPDATA%\stellarr` on Windows and in `$XDG_CONFIG_HOME/stellarr` or `~/.config/stellarr` elsewhere.
+
 ## Attachments and retries
 
 Desktop sends up to ten files in a direct message. It rejects duplicate selections of the same path. A file with the same name in a different folder is a separate selection. Each encrypted upload uses a fresh random key and nonce. The client checks the key directory before the first upload and after each encrypted file. The recipient validates each selected image against its authenticated message and decrypts it in memory. Preview data skips the shared image cache. The gallery has no asset URL or Save action for these images. Only **Pobierz** writes to Downloads.
