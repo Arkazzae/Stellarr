@@ -10,6 +10,7 @@ mod ring;
 mod share;
 mod side;
 mod sink;
+pub(super) mod sound;
 mod source;
 mod strip;
 pub mod tap;

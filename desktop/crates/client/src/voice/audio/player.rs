@@ -4,6 +4,7 @@
 //! and echo cancellation hears it, and on the chosen speaker otherwise. A
 //! clip that plays across a join or a leave moves with the mixer.
 use super::{
+    sound,
     tap::{Kind, Tap},
     *,
 };
@@ -43,12 +44,20 @@ pub fn decode(
     from: f64,
     mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
 ) -> ResultWire<()> {
-    let mut skip = (from.max(0.) * HZ) as usize;
-    crate::voice::board::sound_stream(bytes, |block| {
-        let start = skip.min(block.len());
-        skip -= start;
-        // An empty block while skipping still lets a stop end the decoding.
-        feed(&block[start..])
+    sound::read(bytes, from, |block| {
+        feed(&block.iter().map(|[l, r]| (l + r) * 0.5).collect::<Vec<_>>())
+    })
+}
+
+/// The first channel of a sound file, a block at a time at the file's own
+/// rate, which `each` is told, for its waveform.
+pub fn survey(bytes: &[u8], mut each: impl FnMut(&[f32], u32)) -> ResultWire<()> {
+    let mut left = Vec::new();
+    sound::decode(bytes, 0., &mut |block, hz| {
+        left.clear();
+        left.extend(block.iter().map(|[l, _]| *l));
+        each(&left, hz);
+        Ok(())
     })
 }
 

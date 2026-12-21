@@ -6,7 +6,6 @@ use reqwest::multipart::{Form, Part};
 use std::path::PathBuf;
 mod decode;
 pub use decode::Pcm;
-pub(in crate::voice) use decode::stream as sound_stream;
 mod live;
 pub(super) use live::{Controls, Stage, now_ms};
 

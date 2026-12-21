@@ -1,9 +1,10 @@
 //! Videos, voice notes and sound files that play where they sit in a
 //! message, as on the web. A press of play fetches the file; nothing is
-//! downloaded before. Sound decodes here, without FFmpeg, for Opus in Ogg
-//! or WebM, WAV, MP3, AAC and Vorbis; a video plays through the FFmpeg
-//! shipped with the app, as the call's pictures do, or the system's for a
-//! codec only that one reads. Several may play at once, as on the web.
+//! downloaded before. Sound decodes here, without FFmpeg, for Opus and
+//! Vorbis in Ogg or WebM, WAV, MP3, AAC and ALAC; a video plays through the
+//! FFmpeg shipped with the app, as the call's pictures do, or the system's
+//! for a codec only that one reads, and so does a sound nothing here reads.
+//! Several may play at once, as on the web.
 pub mod fetch;
 pub mod peaks;
 pub mod playback;
@@ -309,15 +310,16 @@ fn same_route(a: &Option<Route>, b: &Option<Route>) -> bool {
 fn measure(bytes: Arc<[u8]>) -> Measure {
     std::thread::spawn(move || {
         let mut meter = peaks::Meter::default();
-        player::decode(&bytes, 0., |block| {
+        let mut rate = 0;
+        player::survey(&bytes, |block, hz| {
             meter.push(block);
-            Ok(())
+            rate = hz;
         })
         .ok()?;
         (!meter.is_empty()).then(|| {
             (
                 meter.peaks(peaks::BAR_COUNT),
-                meter.len() as f64 / player::HZ,
+                meter.len() as f64 / f64::from(rate),
             )
         })
     })

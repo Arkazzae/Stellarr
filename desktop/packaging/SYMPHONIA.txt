@@ -7,11 +7,13 @@ Source for each component is available at the following addresses.
 https://crates.io/api/v1/crates/symphonia/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-bundle-mp3/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-codec-aac/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-codec-alac/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-codec-pcm/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-codec-vorbis/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-common/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-core/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-format-isomp4/0.6.1/download
+https://crates.io/api/v1/crates/symphonia-format-mkv/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-format-ogg/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-format-riff/0.6.1/download
 https://crates.io/api/v1/crates/symphonia-metadata/0.6.1/download

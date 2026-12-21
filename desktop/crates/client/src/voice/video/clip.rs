@@ -7,9 +7,12 @@
 //! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
 //! when there is one, and is otherwise offered as a file to download.
 use super::{command, command_at, programs};
-use crate::voice::audio::player::{Feed, Route, UNREADABLE};
+use crate::voice::audio::{
+    player::{Feed, Route, UNREADABLE},
+    sound::{Each, Pair},
+};
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -250,7 +253,10 @@ impl Player {
             Some(route) => {
                 let programs = programs.clone();
                 Some(Feed::start(route, from, level, move |feed| {
-                    sound(&programs, &path, &start, feed)
+                    sound(&programs, &path, from, &mut |pairs| {
+                        feed(&pairs.iter().map(|[l, r]| (l + r) * 0.5).collect::<Vec<_>>())
+                    })
+                    .map(drop)
                 })?)
             }
             None => None,
@@ -373,24 +379,47 @@ impl Player {
     }
 }
 
-/// The sound of the file from `start`, mono at 48 kHz, from the first of
-/// `programs` that has a decoder for it. A file without sound, or with
-/// sound none of them decodes, gives none, which is not an error.
-fn sound(
-    programs: &[PathBuf],
-    path: &Path,
-    start: &str,
-    feed: &mut dyn FnMut(&[f32]) -> ResultWire<()>,
-) -> ResultWire<()> {
+/// The sound of a file in memory, or an error when it holds none that an
+/// FFmpeg here decodes. It always starts at the beginning: some of what
+/// makes HE-AAC whole may come once, there, and FFmpeg misses it when it is
+/// told to start anywhere, the beginning included.
+pub(in crate::voice) fn read_sound(bytes: &[u8], each: Each) -> ResultWire<()> {
+    let programs = programs();
+    if programs.is_empty() {
+        return Err(UNREADABLE);
+    }
+    let (file, mut writer) = Spool::create().map_err(|_| super::ERROR)?;
+    writer.write_all(bytes).map_err(|_| super::ERROR)?;
+    drop(writer);
+    let heard = sound(&programs, file.path(), 0., &mut |pairs| each(pairs, 48_000))?;
+    if heard { Ok(()) } else { Err(UNREADABLE) }
+}
+
+/// Takes left and right at 48 kHz, a block at a time.
+type Take<'a> = &'a mut dyn FnMut(&[Pair]) -> ResultWire<()>;
+
+/// Any sound as left, right and centre. FFmpeg first mixes more channels
+/// down to two at Chrome's levels, each at half power, which for the low
+/// frequency one takes asking. Mono goes on the centre alone, since put on
+/// both sides FFmpeg would lower it to half power as well.
+const SIDES: &str = "aresample=48000:lfe_mix_level=1,\
+    aformat=sample_fmts=flt:channel_layouts=mono|stereo,\
+    aresample,aformat=channel_layouts=3.0";
+
+/// The sound of the file from `from` seconds on, left and right at 48 kHz,
+/// from the first of `programs` that has a decoder for it. True when there
+/// was any: a file without sound, or with sound none of them decodes, gives
+/// none, which is not an error.
+fn sound(programs: &[PathBuf], path: &Path, from: f64, feed: Take) -> ResultWire<bool> {
     for program in programs {
         let mut cmd = command_at(program);
-        cmd.stderr(Stdio::piped())
-            .args(["-threads", "1", "-ss", start, "-i"])
-            .arg(path)
-            .args([
-                "-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "48000", "-f", "f32le",
-                "pipe:1",
-            ]);
+        cmd.stderr(Stdio::piped()).args(["-threads", "1"]);
+        if from > 0. {
+            cmd.args(["-ss", &format!("{from:.3}")]);
+        }
+        cmd.arg("-i").arg(path).args([
+            "-map", "0:a:0?", "-vn", "-sn", "-dn", "-af", SIDES, "-f", "f32le", "pipe:1",
+        ]);
         let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
         let mut out = child.stdout.take().ok_or(super::ERROR)?;
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
@@ -411,20 +440,18 @@ fn sound(
         drop((out, process));
         let _ = log.join();
         if heard || !refused.load(Ordering::Acquire) {
-            break;
+            return Ok(heard);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
-/// Feeds what `out` gives as 32-bit samples until it ends; true when there
-/// was any.
-fn samples_of(
-    out: &mut impl Read,
-    feed: &mut dyn FnMut(&[f32]) -> ResultWire<()>,
-) -> ResultWire<bool> {
-    let mut bytes = vec![0u8; 4 * crate::voice::audio::N];
-    let mut samples = Vec::with_capacity(crate::voice::audio::N);
+/// Feeds what `out` gives as 32-bit samples of left, right and centre until
+/// it ends; true when there was any.
+fn samples_of(out: &mut impl Read, feed: Take) -> ResultWire<bool> {
+    const FRAME: usize = 3 * 4;
+    let mut bytes = vec![0u8; FRAME * crate::voice::audio::N];
+    let mut pairs = Vec::with_capacity(crate::voice::audio::N);
     let mut heard = false;
     loop {
         let mut filled = 0;
@@ -436,18 +463,18 @@ fn samples_of(
                 Err(_) => return Err(UNREADABLE),
             }
         }
-        samples.clear();
-        samples.extend(
-            bytes[..filled - filled % 4]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .map(|x| if x.is_finite() { x } else { 0. }),
-        );
-        if !samples.is_empty() {
+        pairs.clear();
+        pairs.extend(bytes[..filled].as_chunks::<FRAME>().0.iter().map(|frame| {
+            let [left, right, centre] = [0, 4, 8].map(|at| {
+                let x =
+                    f32::from_le_bytes([frame[at], frame[at + 1], frame[at + 2], frame[at + 3]]);
+                if x.is_finite() { x } else { 0. }
+            });
+            [left + centre, right + centre]
+        }));
+        if !pairs.is_empty() {
             heard = true;
-            feed(&samples)?;
+            feed(&pairs)?;
         }
         if filled < bytes.len() {
             return Ok(heard);
@@ -745,5 +772,58 @@ mod tests {
         let file = path.path().to_path_buf();
         drop((player, late, path));
         assert!(!file.exists(), "the spool goes with its last player");
+    }
+    /// Needs FFmpeg, which the test machine lacks; CI has it.
+    #[test]
+    #[ignore = "optional system FFmpeg; sound files of tones only"]
+    fn ffmpeg_gives_sound_its_sides_and_levels_as_chrome_does() {
+        use crate::voice::audio::sound::{
+            self,
+            tests::{SURROUND, mixed_down, near, tone, tones, wave},
+        };
+        let through = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            let read = read_sound(bytes, &mut |pairs, hz| {
+                assert_eq!(hz, 48_000);
+                out.extend_from_slice(pairs);
+                Ok(())
+            });
+            assert_eq!(read, Ok(()));
+            out
+        };
+        let mono = through(&wave(48_000, None, &tones(48_000, 0.4, &[440.])));
+        near("mono", tone(&mono, 0, 440.), 0.2);
+        near("mono", tone(&mono, 1, 440.), 0.2);
+        let stereo = through(&wave(44_100, None, &tones(44_100, 0.4, &[440., 1000.])));
+        near("stereo", tone(&stereo, 0, 440.), 0.2);
+        near("stereo", tone(&stereo, 0, 1000.), 0.);
+        near("stereo", tone(&stereo, 1, 1000.), 0.2);
+        let frames = tones(48_000, 0.4, &SURROUND);
+        for mask in [0x3f, 0x60f] {
+            mixed_down("WAV", &through(&wave(48_000, Some(mask), &frames)));
+        }
+        // What no decoder here reads whole: AAC with more than two channels
+        // and version 2 of HE-AAC, which makes both sides out of one channel.
+        let read = |bytes: &[u8], from: f64| {
+            let mut out = Vec::new();
+            sound::read(bytes, from, |pairs| {
+                out.extend_from_slice(pairs);
+                Ok(())
+            })
+            .unwrap();
+            out
+        };
+        for (from, frames) in [(0., 28_000..32_000), (0.2, 18_400..22_400)] {
+            let he = read(include_bytes!("../audio/sound/stereo-he-aac.m4a"), from);
+            assert!(frames.contains(&he.len()), "{}", he.len());
+            assert!(tone(&he, 0, 440.) > 0.4 && tone(&he, 1, 440.) < 0.05);
+            assert!(tone(&he, 1, 1000.) > 0.2 && tone(&he, 0, 1000.) < 0.05);
+        }
+        let from = |seconds| read(include_bytes!("../audio/sound/surround-aac.m4a"), seconds);
+        let whole = from(0.);
+        assert!((18_700..22_600).contains(&whole.len()), "{}", whole.len());
+        mixed_down("AAC", &whole);
+        let rest = whole.len() - from(0.25).len();
+        assert!((11_000..13_000).contains(&rest), "{rest} skipped");
     }
 }

@@ -8,18 +8,33 @@ pub const BAR_COUNT: usize = 56;
 /// The placeholder's height, flat and quiet on purpose.
 pub const PLACEHOLDER: f32 = 0.22;
 
-/// Samples a bucket holds, a millisecond. A bar spans whole buckets and
-/// parts of two, so a long file is measured without keeping its samples:
-/// 25 MiB of compressed sound is at most a few megabytes of buckets.
+/// Samples a bucket holds at first, about a millisecond. A bar spans whole
+/// buckets and parts of two, so a long file is measured without keeping its
+/// samples.
 const BUCKET: usize = 48;
+/// As many buckets as are kept: then each two become one, twice as long, so
+/// that any length fits in half a megabyte.
+const BUCKETS: usize = 1 << 16;
 
-/// Energy of a sound in fixed slices, gathered as it decodes.
-#[derive(Default)]
+/// Energy of a sound in equal slices, gathered as it decodes.
 pub struct Meter {
     squares: Vec<f64>,
+    /// Samples each of `squares` covers.
+    bucket: usize,
     current: f64,
     filled: usize,
     total: usize,
+}
+impl Default for Meter {
+    fn default() -> Self {
+        Self {
+            squares: Vec::new(),
+            bucket: BUCKET,
+            current: 0.,
+            filled: 0,
+            total: 0,
+        }
+    }
 }
 
 impl Meter {
@@ -27,9 +42,14 @@ impl Meter {
         for s in samples {
             self.current += f64::from(*s) * f64::from(*s);
             self.filled += 1;
-            if self.filled == BUCKET {
+            if self.filled == self.bucket {
                 self.squares.push(self.current);
                 (self.current, self.filled) = (0., 0);
+                if self.squares.len() == BUCKETS {
+                    let pairs = self.squares.as_chunks::<2>().0;
+                    self.squares = pairs.iter().map(|[a, b]| a + b).collect();
+                    self.bucket *= 2;
+                }
             }
         }
         self.total += samples.len();
@@ -57,9 +77,9 @@ impl Meter {
         // Sum of squares before sample `i`, a part of a bucket counted in
         // proportion.
         let before = |i: usize| -> f64 {
-            let (whole, part) = (i / BUCKET, i % BUCKET);
+            let (whole, part) = (i / self.bucket, i % self.bucket);
             if whole < self.squares.len() {
-                sums[whole] + self.squares[whole] * part as f64 / BUCKET as f64
+                sums[whole] + self.squares[whole] * part as f64 / self.bucket as f64
             } else {
                 sums[self.squares.len()] + self.current * part as f64 / self.filled.max(1) as f64
             }
@@ -124,6 +144,25 @@ mod tests {
             .zip(exact(&wave, BAR_COUNT))
         {
             assert!((a - b).abs() < 0.02, "{a} against {b}");
+        }
+    }
+
+    #[test]
+    fn a_long_sound_is_measured_in_as_little_and_as_well() {
+        // Over twice what the first buckets hold, in steps of loudness.
+        let wave: Vec<f32> = (0..BUCKET * BUCKETS + 12_345)
+            .map(|i| (i as f32 * 0.01).sin() * (i / 100_000 % 9 + 1) as f32 / 10.)
+            .collect();
+        let mut meter = Meter::default();
+        for _ in 0..2 {
+            wave.chunks(1_152).for_each(|block| meter.push(block));
+        }
+        assert_eq!(meter.len(), wave.len() * 2);
+        assert!(meter.squares.len() < BUCKETS, "{}", meter.squares.len());
+        let twice = [&wave[..], &wave[..]].concat();
+        let bars = meter.peaks(BAR_COUNT);
+        for (a, b) in bars.iter().zip(exact(&twice, BAR_COUNT)) {
+            assert!((a - b).abs() < 0.005, "{a} against {b}");
         }
     }
 

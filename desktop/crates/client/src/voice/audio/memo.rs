@@ -1,7 +1,8 @@
 //! Voice messages have independent local queues and no connection to the SFU.
 //! Only a completed clip can be passed to the upload operation.
+mod stream;
 mod webm;
-use super::*;
+use super::{sound::Each, *};
 use crate::voice::Controller;
 use ogg::{
     PacketReader,
@@ -14,6 +15,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use stream::Stream;
 
 const INVALID: &str = "Nie można odtworzyć nagrania.";
 const SHORT: &str = "Nagranie jest za krótkie.";
@@ -230,12 +232,11 @@ impl Controller {
         })
     }
 }
-pub(in crate::voice) fn decode(
-    bytes: &[u8],
-    mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
-) -> ResultWire<()> {
+/// Opus in Ogg or WebM, at 48 kHz. Anything else is an error before the
+/// first block.
+pub(super) fn decode(bytes: &[u8], each: Each) -> ResultWire<()> {
     if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        return webm::decode(bytes, feed);
+        return webm::decode(bytes, each);
     }
     if !bytes.starts_with(b"OggS") {
         return Err(INVALID);
@@ -243,39 +244,30 @@ pub(in crate::voice) fn decode(
     let mut reader = PacketReader::new(Cursor::new(bytes));
     let mut next = || reader.read_packet().map_err(|_| INVALID)?.ok_or(INVALID);
     let head = next()?;
-    if head.data.len() != 19
-        || !head.data.starts_with(b"OpusHead\x01")
-        || !matches!(head.data[9], 1 | 2)
-        || head.data[18] != 0
-    {
-        return Err(INVALID);
-    }
-    let start = u16::from_le_bytes([head.data[10], head.data[11]]) as usize;
+    let mut stream = Stream::open(&head.data)?;
+    let start = stream.skip;
     let tags = next()?;
     if !tags.data.starts_with(b"OpusTags") || tags.stream_serial() != head.stream_serial() {
         return Err(INVALID);
     }
-    let mut codec = opus::Decoder::new(48000, opus::Channels::Mono).map_err(|_| DEVICE)?;
     let mut sample = 0;
-    let mut frame = [0.; 5760];
     loop {
         let p = next()?;
         if p.stream_serial() != head.stream_serial() || p.data.is_empty() || p.data.len() > 8192 {
             return Err(INVALID);
         }
-        let n = codec
-            .decode_float(&p.data, &mut frame, false)
-            .map_err(|_| INVALID)?;
+        let frames = stream.decode(&p.data)?;
+        let n = frames.len();
         let end = if p.last_in_stream() {
             usize::try_from(p.absgp_page()).map_err(|_| INVALID)?
         } else {
             sample + n
         };
-        if end < sample || end > sample + n || end > start + LIMIT as usize * N {
+        if end < sample || end > sample + n {
             return Err(INVALID);
         }
         if end > start {
-            feed(&frame[start.saturating_sub(sample)..end - sample])?
+            each(&frames[start.saturating_sub(sample)..end - sample], 48_000)?
         }
         sample = end;
         if p.last_in_stream() {
@@ -346,7 +338,12 @@ impl Controller {
         }
     }
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
-        self.local_audio(100, move |feed| decode(&clip.bytes, feed))
+        self.local_audio(100, move |feed| {
+            decode(&clip.bytes, &mut |frames, _| {
+                let mono: Vec<f32> = frames.iter().map(|[l, r]| (l + r) * 0.5).collect();
+                feed(&mono)
+            })
+        })
     }
     pub(in crate::voice) fn play_sound(
         &self,
@@ -456,8 +453,8 @@ fn silent_memo_trims_encoder_delay_and_matches_duration() {
     let clip = r.finish().unwrap();
     assert_eq!(clip.seconds(), 1.1);
     let mut count = 0;
-    decode(&clip.upload().unwrap(), |pcm| {
-        assert!(pcm.iter().all(|x| x.abs() < 0.01));
+    decode(&clip.upload().unwrap(), &mut |pcm, _| {
+        assert!(pcm.as_flattened().iter().all(|x| x.abs() < 0.01));
         count += pcm.len();
         Ok(())
     })
@@ -469,7 +466,7 @@ fn silent_memo_trims_encoder_delay_and_matches_duration() {
             .upload()
             .is_err()
     );
-    assert!(decode(&clip.bytes[..80], |_| Ok(())).is_err());
+    assert!(decode(&clip.bytes[..80], &mut |_, _| Ok(())).is_err());
 }
 
 #[cfg(feature = "fixtures")]

@@ -45,10 +45,7 @@ fn field(mut bytes: &[u8], id: u64) -> ResultWire<&[u8]> {
     }
     found.ok_or(INVALID)
 }
-pub(super) fn decode(
-    mut bytes: &[u8],
-    mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
-) -> ResultWire<()> {
+pub(super) fn decode(mut bytes: &[u8], each: Each) -> ResultWire<()> {
     let (id, header) = element(&mut bytes)?;
     if id != 0x1a45dfa3 || field(header, 0x4282)? != b"webm" {
         return Err(INVALID);
@@ -59,20 +56,12 @@ pub(super) fn decode(
         return Err(INVALID);
     };
     let head = field(track, 0x63a2)?;
-    if *index == 0
-        || field(track, 0x83)? != [2]
-        || field(track, 0x86)? != b"A_OPUS"
-        || head.len() != 19
-        || !head.starts_with(b"OpusHead\x01")
-        || !matches!(head[9], 1 | 2)
-        || head[18] != 0
-    {
+    if *index == 0 || field(track, 0x83)? != [2] || field(track, 0x86)? != b"A_OPUS" {
         return Err(INVALID);
     }
-    let mut skip = u16::from_le_bytes([head[10], head[11]]) as usize;
-    let mut codec = opus::Decoder::new(48000, opus::Channels::Mono).map_err(|_| DEVICE)?;
-    let mut frame = [0.; 5760];
-    let mut total = 0usize;
+    let mut stream = Stream::open(head)?;
+    let mut skip = stream.skip;
+    let mut heard = false;
     while !segment.is_empty() {
         let (key, mut cluster) = element(&mut segment)?;
         if key != CLUSTER {
@@ -96,24 +85,16 @@ pub(super) fn decode(
             {
                 return Err(INVALID);
             }
-            let n = codec
-                .decode_float(&packet[3..], &mut frame, false)
-                .map_err(|_| INVALID)?;
-            let trim = n.min(skip);
+            let frames = stream.decode(&packet[3..])?;
+            let trim = frames.len().min(skip);
             skip -= trim;
-            total += n - trim;
-            if total > LIMIT as usize * N {
-                return Err(INVALID);
-            }
-            if n > trim {
-                feed(&frame[trim..n])?
+            if frames.len() > trim {
+                heard = true;
+                each(&frames[trim..], 48_000)?
             }
         }
     }
-    if total == 0 {
-        return Err(INVALID);
-    }
-    Ok(())
+    if heard { Ok(()) } else { Err(INVALID) }
 }
 
 #[test]
@@ -122,18 +103,18 @@ fn chromium_media_recorder() {
     // ConstantSourceNode with offset zero, no physical input or output.
     let bytes = include_bytes!("chromium-silence.webm");
     let mut count = 0;
-    super::decode(bytes, |pcm| {
-        assert!(pcm.iter().all(|v| v.abs() < 0.01));
+    super::decode(bytes, &mut |pcm, _| {
+        assert!(pcm.as_flattened().iter().all(|v| v.abs() < 0.01));
         count += pcm.len();
         Ok(())
     })
     .unwrap();
     assert_eq!(count, 7 * 2880);
     for end in 0..bytes.len() {
-        assert!(super::decode(&bytes[..end], |_| Ok(())).is_err());
+        assert!(super::decode(&bytes[..end], &mut |_, _| Ok(())).is_err());
     }
     let mut altered = *bytes;
     let id = bytes.windows(6).position(|w| w == b"A_OPUS").unwrap();
     altered[id] = b'V';
-    assert!(decode(&altered, |_| Ok(())).is_err());
+    assert!(decode(&altered, &mut |_, _| Ok(())).is_err());
 }
