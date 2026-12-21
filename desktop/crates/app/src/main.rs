@@ -124,6 +124,35 @@ fn wayland(_: &ActiveEventLoop) -> bool {
     false
 }
 
+/// The stage benchmark: a detached call whose stage `STELLARR_BENCH_STAGE`
+/// puts in the main window (`main`), in its own (`popout`) or pinned
+/// (`pip`), with its pictures moving every frame.
+#[cfg(feature = "stage-bench")]
+mod stage_bench {
+    use crate::session::Session;
+    pub fn setup(scene: &mut Session) -> bool {
+        let (out, pin) = match std::env::var("STELLARR_BENCH_STAGE").as_deref() {
+            Ok("main") => (false, false),
+            Ok("popout") => (true, false),
+            Ok("pip") => (false, true),
+            _ => return false,
+        };
+        scene.stage_bench(out, pin);
+        true
+    }
+    pub fn feed(scene: &mut Session, frame: usize) {
+        scene.stage_pictures(frame as u64)
+    }
+}
+#[cfg(not(feature = "stage-bench"))]
+mod stage_bench {
+    use crate::session::Session;
+    pub fn setup(_: &mut Session) -> bool {
+        false
+    }
+    pub fn feed(_: &mut Session, _: usize) {}
+}
+
 struct App {
     wake: EventLoopProxy<crate::Wake>,
     mode: Mode,
@@ -310,6 +339,7 @@ struct State {
     scene: Session,
     start: Instant,
     ticked: Option<(u64, bool)>,
+    stage_bench: bool,
 }
 
 impl State {
@@ -329,13 +359,16 @@ impl State {
             wake.clone(),
             None,
         )?;
+        let mut scene = Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke);
+        let stage_bench = mode == Mode::Benchmark && stage_bench::setup(&mut scene);
         let mut state = Self {
             main,
             popout: None,
             pip: None,
-            scene: Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke),
+            scene,
             start: Instant::now(),
             ticked: None,
+            stage_bench,
         };
         state
             .scene
@@ -744,6 +777,10 @@ impl State {
         } else {
             self.main.frames as u64 * 16
         };
+        let stage_bench = self.stage_bench;
+        if role == Role::Main && stage_bench {
+            stage_bench::feed(&mut self.scene, self.main.frames);
+        }
         let Self {
             main,
             popout,
@@ -777,7 +814,7 @@ impl State {
                     win.canvas.height(),
                     now,
                 )?;
-            } else if mode == Mode::Benchmark {
+            } else if mode == Mode::Benchmark && !stage_bench {
                 scene.event(Event::Scroll(-17), now);
             }
             scene.rescale(win.window.scale_factor());
@@ -800,6 +837,14 @@ impl State {
             let mut reference = Surface::new(win.canvas.width(), win.canvas.height());
             paint(role, scene, &mut reference);
             win.gpu.verify(&reference)?;
+        } else if stage_bench && win.frames == 1 {
+            // Each window's first picture read back against the CPU's.
+            let mut reference = Surface::new(win.canvas.width(), win.canvas.height());
+            paint(role, scene, &mut reference);
+            print!("{role:?} window: ");
+            if let Err(err) = win.gpu.verify(&reference) {
+                println!("{err}");
+            }
         }
         let mut done = false;
         match mode {
@@ -847,29 +892,67 @@ impl State {
     }
 
     fn report(&mut self) {
-        let main = &mut self.main;
+        let main = &self.main;
         println!(
             "120 samples after 10 warmups, {}x{} logical, {:?} physical. Wall times exclude acquire and present.",
             main.canvas.width(),
             main.canvas.height(),
             main.window.inner_size()
         );
-        for (i, name) in [
-            "CPU scene record",
-            "upload + instanced UI + blit submit",
-            "through submit",
-            "queue wait",
+        let mut held = Vec::new();
+        for win in [
+            Some(&mut self.main),
+            self.popout.as_mut(),
+            self.pip.as_mut(),
         ]
-        .iter()
-        .enumerate()
+        .into_iter()
+        .flatten()
         {
-            main.times.sort_unstable_by_key(|sample| sample[i]);
-            println!(
-                "{name}: p50={} p95={} p99={} us",
-                main.times[59][i].as_micros(),
-                main.times[113][i].as_micros(),
-                main.times[118][i].as_micros()
-            );
+            let prefix = match win.role {
+                Role::Main => "",
+                Role::Popout => "popout ",
+                Role::Pip => "pip ",
+            };
+            if win.role != Role::Main {
+                println!(
+                    "{:?} window: {} samples, {}x{} logical",
+                    win.role,
+                    win.times.len(),
+                    win.canvas.width(),
+                    win.canvas.height()
+                );
+            }
+            let n = win.times.len();
+            if n > 0 {
+                let at = |q: usize| (n * q).div_ceil(100) - 1;
+                for (i, name) in [
+                    "CPU scene record",
+                    "upload + instanced UI + blit submit",
+                    "through submit",
+                    "queue wait",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    win.times.sort_unstable_by_key(|sample| sample[i]);
+                    println!(
+                        "{prefix}{name}: p50={} p95={} p99={} us",
+                        win.times[at(50)][i].as_micros(),
+                        win.times[at(95)][i].as_micros(),
+                        win.times[at(99)][i].as_micros()
+                    );
+                }
+            }
+            held.push(format!("{:?} {} KiB", win.role, win.gpu.bytes() / 1024));
+        }
+        println!("GPU memory by window: {}", held.join(", "));
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status
+                .lines()
+                .filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM"))
+            {
+                println!("{}", line.split_whitespace().collect::<Vec<_>>().join(" "));
+            }
         }
     }
 

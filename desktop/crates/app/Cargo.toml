@@ -20,6 +20,8 @@ rfd = "0.15"
 
 [features]
 windows-gui = []
+# A detached call for `--benchmark`, placed by `STELLARR_BENCH_STAGE`.
+stage-bench = ["stellarr-demo/fixtures"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }

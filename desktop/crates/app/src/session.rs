@@ -211,6 +211,20 @@ impl Session {
     pub fn take_stage_only(&mut self) -> bool {
         std::mem::take(&mut self.stage_only)
     }
+    /// A detached channel call for the stage benchmark: the stage in the
+    /// main window, in its own (`out`), or with its screen pinned (`pin`).
+    #[cfg(feature = "stage-bench")]
+    pub fn stage_bench(&mut self, out: bool, pin: bool) {
+        self.login = None;
+        self.chat = Some(ChatScene::call_fixture(self.w, self.h, 8, out, pin));
+    }
+    /// New frames for every picture of the benchmark's call.
+    #[cfg(feature = "stage-bench")]
+    pub fn stage_pictures(&mut self, n: u64) {
+        if let Some(chat) = &mut self.chat {
+            chat.fixture_pictures(n)
+        }
+    }
 
     pub fn new(wake: EventLoopProxy<crate::Wake>, demo: bool, smoke: bool) -> Self {
         let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]

@@ -212,6 +212,7 @@ cargo bench --locked --bench engine
 STELLARR_JSON=1 cargo bench --locked --bench engine > target/bench.jsonl
 cargo bench --locked --bench cache
 cargo run --release --locked -p stellarr-desktop -- --benchmark
+STELLARR_BENCH_STAGE=popout cargo run --release --locked -p stellarr-desktop --features stage-bench -- --benchmark
 ```
 
 The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same machine and toolchain with other workloads idle. These harnesses exclude displayed FPS.
@@ -227,6 +228,8 @@ The second command uses POSIX shell syntax. Compare p50, p95 and p99 on the same
 **Cache** reports nanoseconds per operation for 101 batches after five warmups. It covers JSON decoding, page and journal merges, lookup, duplicates, edits, snapshot creation and disk persistence. A cold miss uses an empty cache directory. Warm restoration reads previously saved data and may benefit from the OS page cache.
 
 **Native GPU** reports wall times in microseconds for 120 frames after 10 warmups. Each frame scrolls 17 px. Scene recording includes input and animation. Submission includes uploads, instanced UI drawing and the final blit command. Through-submit time combines those stages. Queue wait measures the host blocking until completion and includes driver overhead. Acquisition and presentation are excluded. The benchmark synchronizes every frame, while interactive rendering requests redraws on demand.
+
+**Call windows** uses the `stage-bench` feature, which builds a detached call into the app; never ship that build. The call has eight people with cameras and a focused shared screen whose pictures change before every main-window frame, outside the timed part. `STELLARR_BENCH_STAGE` puts the stage in the main window (`main`), in its own window (`popout`) or pins the screen (`pip`). The other windows draw continuously alongside the main one. The run reports the same times for each window, reads each window's first frame back against the CPU picture, and prints the GPU memory each window holds with the process's resident memory on Linux.
 
 ## Source map
 

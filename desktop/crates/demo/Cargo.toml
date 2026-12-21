@@ -16,3 +16,7 @@ unicode-segmentation = "1"
 
 [dev-dependencies]
 stellarr-client = { path = "../client", features = ["fixtures"] }
+
+[features]
+# A detached call for the app's stage benchmark.
+fixtures = ["stellarr-client/fixtures"]

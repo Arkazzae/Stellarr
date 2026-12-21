@@ -161,6 +161,15 @@ impl Gpu {
         self.shared.queue.submit([encoder.finish()]);
     }
 
+    /// What this window holds on the GPU, in bytes: its canvas, atlases
+    /// and the swap chain's images.
+    pub fn bytes(&self) -> u64 {
+        let canvas = u64::from(self.image.width()) * u64::from(self.image.height()) * 4;
+        let frames = u64::from(self.config.desired_maximum_frame_latency) + 1;
+        let chain = u64::from(self.config.width) * u64::from(self.config.height) * 4 * frames;
+        canvas + chain + self.quads.bytes()
+    }
+
     pub fn wait(&self) -> Result<()> {
         self.shared.device.poll(w::PollType::Wait)?;
         Ok(())

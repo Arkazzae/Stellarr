@@ -65,6 +65,20 @@ impl Quads {
         self.atlas = None;
     }
 
+    /// What its textures and buffer hold on the GPU, in bytes.
+    pub fn bytes(&self) -> u64 {
+        let texture = |t: &w::Texture| {
+            u64::from(t.width())
+                * u64::from(t.height())
+                * u64::from(t.format().block_copy_size(None).unwrap_or(4))
+        };
+        let art = u64::from(ART_WIDTH) * u64::from(ART_HEIGHT) * 4;
+        self.buffer.size()
+            + self.atlas.as_ref().map_or(0, |(atlas, sprites, ..)| {
+                texture(atlas) + texture(sprites) + art
+            })
+    }
+
     pub fn draw(
         &mut self,
         device: &w::Device,

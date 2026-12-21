@@ -440,8 +440,44 @@ impl ChatScene {
     }
 }
 
-#[cfg(test)]
+/// A call for the app's stage benchmark and for tests.
+#[cfg(any(test, feature = "fixtures"))]
 impl ChatScene {
+    /// A channel call of `people` with their cameras on, the stage open and
+    /// the first person's screen focused, fed with synthetic pictures.
+    /// `out` pops the stage out and `pin` pins the screen.
+    pub fn call_fixture(w: u32, h: u32, people: usize, out: bool, pin: bool) -> Self {
+        use stellarr_client::voice::{Update, fixture};
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        if let Some(v) = scene.voice.as_mut() {
+            v.fixture_crowd(people, people.min(8));
+        }
+        scene.media_action(Media);
+        scene.fixture_pictures(0);
+        let screen = scene
+            .voice
+            .as_ref()
+            .and_then(|v| v.tiles().iter().position(|t| t.screen));
+        if let Some(i) = screen {
+            scene.media_action(Tile(i));
+            scene.fixture_pictures(0);
+        }
+        if out {
+            scene.media_action(PopOut);
+            scene.popout_resize(POPOUT_SIZE.0, POPOUT_SIZE.1);
+        }
+        if pin {
+            if out {
+                scene.with_popout(|c| c.media_action(Pip));
+            } else {
+                scene.media_action(Pip);
+            }
+        }
+        scene
+    }
     /// Gives every picture of the call a new frame; `n` moves its shape.
     pub fn fixture_pictures(&mut self, n: u64) {
         let mut frame = Surface::new(960, 540);
