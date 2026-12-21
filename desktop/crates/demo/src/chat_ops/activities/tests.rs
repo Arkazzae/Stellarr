@@ -570,8 +570,22 @@ fn surfaces_over_the_activity_take_the_input_first() {
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
     c.appearance.open = false;
+    // So is the A/V panel.
+    c.shell.media_open = true;
+    c.event(Event::Text("2".into()), 0);
+    assert!(rx.try_recv().is_err());
+    c.shell.media_open = false;
     c.event(Event::Text("2".into()), 0);
     assert!(matches!(rx.try_recv(), Ok(Input::Answer(3, 1))));
+    // The social screen replaces even a full-screen activity, which then
+    // neither shows nor takes keys until it closes.
+    c.activity.session.as_mut().unwrap().mode = Mode::Full;
+    c.social.open = true;
+    assert_eq!(c.activity_mode(), None);
+    assert!(!c.activity_event(&Event::Text("1".into()), 0));
+    assert!(rx.try_recv().is_err());
+    c.social.open = false;
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
 }
 
 #[test]

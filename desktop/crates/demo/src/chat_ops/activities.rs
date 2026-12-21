@@ -261,6 +261,8 @@ impl ChatScene {
             return;
         }
         self.focus.focused = None;
+        // The A/V panel is drawn over everything; the picker takes its place.
+        self.shell.media_open = false;
         self.action = Some(Action::Chat(
             self.active,
             Op::Activity(Request::List(place.clone())),
@@ -498,6 +500,10 @@ impl ChatScene {
                 || self.voice_overlay().is_some_and(|r| r.contains(x, y))
         })
     }
+    /// The gallery and the social screen replace the scene the picker sits on.
+    fn picker_shown(&self) -> bool {
+        self.activity.picker.is_some() && !self.social.open && !self.gallery_open()
+    }
     /// A surface the app draws over the activity takes the input first.
     pub(super) fn activity_covered(&self, mode: Mode) -> bool {
         mode != Mode::Full
@@ -508,15 +514,16 @@ impl ChatScene {
                 || self.shell.card.is_some()
                 || self.shell.menu.is_some()
                 || self.suggesting()
+                || self.shell.media_open
                 || (self.panel.open && self.geometry.w < 1280)
-                || (mode == Mode::Room && self.shell.drawer))
+                || (mode == Mode::Room && (self.shell.drawer || self.overlay())))
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
         // The member menu is drawn over everything and takes input first.
         if self.shell.menu.is_some() || self.under_banner(self.pointer) {
             return None;
         }
-        if self.activity.picker.is_some() {
+        if self.picker_shown() {
             return Some(self.picker_cursor());
         }
         self.session_cursor()
@@ -536,7 +543,7 @@ impl ChatScene {
         if !dragging && self.under_banner(at) {
             return false;
         }
-        if self.activity.picker.is_some() {
+        if self.picker_shown() {
             self.picker_event(event);
             return true;
         }
@@ -586,10 +593,15 @@ impl ChatScene {
     /// How the running activity shows now, if it shows at all.
     pub(super) fn activity_mode(&self) -> Option<Mode> {
         let s = self.activity.session.as_ref()?;
+        // The gallery and the social screen replace the whole scene, full
+        // screen included; the call stage keeps a full-screen activity.
+        if self.gallery_open() || self.social.open {
+            return None;
+        }
         if s.mode == Mode::Full {
             return Some(Mode::Full);
         }
-        if self.stage_panel() || self.gallery_open() || self.social.open {
+        if self.stage_panel() {
             return None;
         }
         Some(match s.mode {

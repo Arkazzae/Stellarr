@@ -22,7 +22,8 @@ pub const STOPPED: &str = "Aktywność została zakończona.";
 pub const LOST: &str = "Połączenie zerwane. Miejsce w aktywności wygasło.";
 const UNCONFIRMED: &str = "Nie potwierdzono wyjścia. Sesja wygaśnie.";
 /// A lost connection keeps the seat this long, under the server's 60 s lease.
-const GRACE: Duration = Duration::from_secs(45);
+/// Tests wait a few seconds instead.
+const GRACE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 45 });
 /// Kinds this client renders without a browser. See desktop/docs/activities.md.
 const KINDS: [&str; 1] = ["quiz-v1"];
 

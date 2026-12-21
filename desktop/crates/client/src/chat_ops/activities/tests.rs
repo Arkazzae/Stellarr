@@ -236,6 +236,8 @@ mod scripted {
         pub(super) revision: u64,
         pub(super) down: bool,
         pub(super) declared: bool,
+        /// The room no longer takes this seat's lease.
+        pub(super) gone: bool,
     }
     pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
     pub(super) fn entry(description: &str) -> Value {
@@ -290,6 +292,9 @@ mod scripted {
         if path.ends_with("/leave") {
             script.inside.retain(|id| id != "me");
             return (200, json!({"ok":true}).to_string());
+        }
+        if script.gone {
+            return (410, "{}".into());
         }
         let action = &body["action"];
         let value = match action["op"].as_str().unwrap_or_default() {
@@ -506,4 +511,76 @@ async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
         View::Closed(_, LEFT)
     ));
     assert!(!script.lock().unwrap().inside.contains(&"me".to_string()));
+}
+
+#[tokio::test]
+async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
+    use std::sync::{Arc, Mutex};
+    let script = Arc::new(Mutex::new(scripted::Script {
+        host: "host".into(),
+        inside: vec!["host".into()],
+        declared: true,
+        ..Default::default()
+    }));
+    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
+    let place = "7d0e8c6a-2b1f-4e3d-9c5b-6a7f8e9d0c1b".to_string();
+    let entry: Entry = serde_json::from_value(scripted::entry("[native:quiz-v1] Quiz.")).unwrap();
+    let launch = || Request::Launch(place.clone(), Box::new(entry.clone()));
+    let closed = |v: &View| matches!(v, View::Closed(..));
+    // The room refuses the lease while the channel still lists you inside:
+    // another device holds the seat, and this one must not leave it.
+    let (tx, mut rx) = mpsc::channel(4);
+    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
+        panic!("not playing")
+    };
+    script.lock().unwrap().gone = true;
+    assert!(handle.submit(Input::Check));
+    assert!(matches!(
+        until(&mut rx, closed).await,
+        View::Closed(_, TAKEN)
+    ));
+    assert!(
+        !script
+            .lock()
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p.ends_with("/leave"))
+    );
+    drop(handle);
+    // Nobody inside any more: the activity was ended.
+    script.lock().unwrap().gone = false;
+    let (tx, mut rx) = mpsc::channel(4);
+    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
+        panic!("not playing")
+    };
+    {
+        let mut s = script.lock().unwrap();
+        s.gone = true;
+        s.inside.clear();
+    }
+    assert!(handle.submit(Input::Check));
+    assert!(matches!(
+        until(&mut rx, closed).await,
+        View::Closed(_, STOPPED)
+    ));
+    drop(handle);
+    // A connection that stays down past the grace period gives up the seat.
+    {
+        let mut s = script.lock().unwrap();
+        s.gone = false;
+        s.inside = vec!["host".into()];
+    }
+    let (tx, mut rx) = mpsc::channel(4);
+    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
+        panic!("not playing")
+    };
+    script.lock().unwrap().down = true;
+    let started = Instant::now();
+    assert!(matches!(
+        until(&mut rx, closed).await,
+        View::Closed(_, LOST)
+    ));
+    assert!(started.elapsed() >= GRACE);
+    drop(handle);
 }
