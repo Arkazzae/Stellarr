@@ -9,6 +9,21 @@ const PATHS: &str = include_str!("art/paths.txt");
 /// Keeps these masks apart from other makers' in the atlas.
 const TAG: u64 = 0x4963_6f6e << 32;
 
+/// How many icons names.txt lists, one a line.
+pub(crate) const COUNT: usize = {
+    let bytes = include_str!("art/names.txt").as_bytes();
+    let (mut n, mut i) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            n += 1;
+        }
+        i += 1;
+    }
+    if !bytes.is_empty() && bytes[bytes.len() - 1] != b'\n' {
+        n += 1;
+    }
+    n
+};
 /// @stellarr/icons names in the web client's default broken style. The brand
 /// mark from website/src/images/logo/small.svg keeps its original two colours.
 pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
@@ -140,7 +155,8 @@ mod tests {
     #[test]
     fn every_mask_fits_the_atlas_and_keeps_its_cache_slot() {
         let names = include_str!("art/names.txt").lines();
-        assert!(names.clone().count() as u32 <= PER_SOURCE);
+        assert_eq!(names.clone().count(), COUNT);
+        assert!(COUNT as u32 <= PER_SOURCE);
         let mut list = Surface::recorder(32, 32);
         let mut pass = || {
             for size in SIZES {
