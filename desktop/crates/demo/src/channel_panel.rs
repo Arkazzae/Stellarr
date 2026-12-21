@@ -12,8 +12,8 @@ use stellarr_client::{
     chat_ops::{Op, ResultView},
 };
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox, centred, in_input};
-pub(super) use threads::{RowTarget, Threads};
+use stellarr_ui::text::{Face, LineBox, centred, centred_in, in_input};
+pub(super) use threads::{RowTarget, Threads, replies};
 use view::label;
 
 /// The web tabs in their order, then the native thread catalogue.
@@ -348,7 +348,6 @@ impl ChatScene {
     }
     pub(super) fn close_channel_panel(&mut self) {
         if self.panel.reader.is_some() {
-            self.threads.keep_drafts();
             self.close_thread_tools();
             if self
                 .images
@@ -414,10 +413,6 @@ impl ChatScene {
     pub fn lookup_result(&mut self, i: usize, token: u64, result: ResultView) {
         if self.older_token(i, token) {
             self.older_result(result);
-            return;
-        }
-        if self.threads.rail_token(i, token) {
-            self.rail_result(result);
             return;
         }
         let p = &mut self.panel;

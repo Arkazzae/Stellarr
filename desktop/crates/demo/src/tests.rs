@@ -604,10 +604,6 @@ fn voice_pointer_controls_and_compact_drawer() {
     press(&mut scene, Call(shell::Call::Mic));
     assert!(scene.voice.as_ref().unwrap().muted);
     scene.voice_update(Update::Connected(1));
-    for level in [75, 50, 25, 0, 100] {
-        press(&mut scene, Level(0));
-        assert_eq!(scene.voice.as_ref().unwrap().level("Mira Lis"), level);
-    }
     press(&mut scene, Call(shell::Call::Mic));
     assert!(!scene.voice.as_ref().unwrap().muted);
     press(&mut scene, Call(shell::Call::Sound));

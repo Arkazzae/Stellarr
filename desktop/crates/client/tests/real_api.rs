@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+use stellarr_client::chat_ops::ThreadChange;
 use stellarr_client::{Client, Command, Credentials, Event, Message, new_message_id};
 use tokio::sync::Notify;
 
@@ -306,7 +307,7 @@ async fn real_api() {
         .unwrap()
         .error_for_status()
         .unwrap();
-    reader.wait(|e,_|matches!(e,Event::ThreadChanged(id,Some(removed)) if id==channel&&removed==reply_id)).await;
+    reader.wait(|e,_|matches!(e,Event::ThreadChanged(id,ThreadChange::Removed(removed)) if id==channel&&removed==reply_id)).await;
     assert!(reader.client.command(Command::Older(channel.into())));
     reader.wait(|_, r| r.count("seed 0") == 1).await;
 
@@ -561,7 +562,7 @@ async fn real_api() {
         .unwrap()
         .error_for_status()
         .unwrap();
-    reader.wait(|event,_|matches!(event,Event::ThreadChanged(id,Some(removed)) if id==channel && removed==deleted_id)).await;
+    reader.wait(|event,_|matches!(event,Event::ThreadChanged(id,ThreadChange::Removed(removed)) if id==channel && removed==deleted_id)).await;
     assert!(
         reader
             .client

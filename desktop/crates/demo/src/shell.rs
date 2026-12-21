@@ -4,6 +4,7 @@ mod rows;
 mod servers;
 use super::*;
 use Control::*;
+use rows::threads_height;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {
@@ -647,27 +648,10 @@ impl ChatScene {
                     Rect::new(
                         r.x + 36,
                         r.y + y + 34 + 30 * n as i32 - self.shell.rail_y,
-                        r.width.saturating_sub(44),
+                        r.width.saturating_sub(48),
                         30,
                     ),
                 );
-            }
-        }
-        if voice.current == Some(i)
-            && let Some(members) = voice.members.get(&c.id)
-        {
-            for (n, m) in members.iter().enumerate() {
-                if m.user_id != self.shell.me_id {
-                    visit(
-                        Level(n),
-                        Rect::new(
-                            r.x + r.width as i32 - 60,
-                            r.y + y + 39 + 30 * n as i32 - self.shell.rail_y,
-                            48,
-                            20,
-                        ),
-                    );
-                }
             }
         }
         height as i32
@@ -870,7 +854,6 @@ impl ChatScene {
                 | Group(_)
                 | VoiceGroup
                 | Occupant(..)
-                | Level(_)
                 | ChannelCog(_)
                 | VoiceCog(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
@@ -1224,6 +1207,10 @@ impl ChatScene {
             ThreadList(i) => self.toggle_threads(i),
             ThreadRow(i, n) => self.choose_thread(i, n),
             Channel(i) => {
+                // The row leads out of a thread too, to the channel itself.
+                if self.panel.reading() {
+                    self.close_channel_panel();
+                }
                 if self.live.is_some() {
                     self.activate_live()
                 } else {

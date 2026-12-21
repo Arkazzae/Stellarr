@@ -7,6 +7,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use stellarr_client::chat_ops::ThreadChange;
 use stellarr_client::{Client, Command, Credentials, Event, new_message_id};
 use tokio_tungstenite::tungstenite::{
     Message, WebSocket, accept_hdr,
@@ -389,9 +390,9 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
                 assert_eq!(layout.rooms[1].section_id.as_deref(), Some("s"));
                 refreshed = true;
             }
-            Event::ThreadChanged(channel, removed) => {
+            Event::ThreadChanged(channel, change) => {
                 assert_eq!(channel, "general");
-                thread_changes.push(removed);
+                thread_changes.push(change);
             }
             Event::Status("Reconnecting") => lost = true,
             Event::Changed(c) => assert!(
@@ -418,7 +419,13 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
         }
     }
     assert!(renamed);
-    assert_eq!(thread_changes, [None, Some("1".into())]);
+    assert_eq!(
+        thread_changes,
+        [
+            ThreadChange::Edited("3".into()),
+            ThreadChange::Removed("1".into())
+        ]
+    );
     assert_eq!(permutations, 2);
     assert_eq!(lives, 2);
     handle.join().unwrap();

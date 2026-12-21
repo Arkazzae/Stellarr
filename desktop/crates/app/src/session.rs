@@ -1730,13 +1730,6 @@ impl Session {
                     }
                 }
             }
-            Update::ThreadMetadata(channel, message) => {
-                if let Some(i) = self.ids.iter().position(|id| id == &channel)
-                    && let Some(chat) = &mut self.chat
-                {
-                    chat.thread_metadata(i, &message)
-                }
-            }
             Update::Threads(channel, threads) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat
@@ -1744,11 +1737,18 @@ impl Session {
                     chat.channel_threads(i, threads)
                 }
             }
-            Update::ThreadChanged(channel, removed) => {
+            Update::ThreadMetadata(channel, message) => {
                 if let Some(i) = self.ids.iter().position(|id| id == &channel)
                     && let Some(chat) = &mut self.chat
                 {
-                    chat.invalidate_threads(Some(i), removed.as_deref())
+                    chat.thread_metadata(i, &message)
+                }
+            }
+            Update::ThreadChanged(channel, change) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.thread_changed(i, change)
                 }
             }
             Update::Lookup(channel, token, result) => {
@@ -1973,7 +1973,7 @@ impl Session {
                 self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
                     if self.live {
-                        chat.invalidate_threads(None, None)
+                        chat.invalidate_threads()
                     }
                     if !self.live {
                         chat.clear_profile_input();

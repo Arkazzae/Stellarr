@@ -524,39 +524,6 @@ impl ChatScene {
                 ChannelCog(_) | VoiceCog(_) => s.with_clip(rail, |s| self.paint_cog(s, c, r)),
                 RailMenu(_) => {}
                 Occupant(..) => {}
-                Level(n) => s.with_clip(rail, |s| {
-                    let Some(v) = &self.voice else { return };
-                    let Some(member) = v
-                        .current
-                        .and_then(|i| v.members.get(&v.rooms[i].id))
-                        .and_then(|members| members.get(n))
-                    else {
-                        return;
-                    };
-                    let level = v.level(&member.user_id);
-                    let color = if level == 0 {
-                        RED
-                    } else if level == 100 {
-                        BODY
-                    } else {
-                        LILAC
-                    };
-                    self.rail_wash(s, r, 6, OVER, self.rail_hover(c));
-                    icon(
-                        s,
-                        if level == 0 {
-                            "volumeCross"
-                        } else {
-                            "volumeLow"
-                        },
-                        r.x + 1,
-                        r.y + 4,
-                        12,
-                        color,
-                    );
-                    let y = r.y + centred(12, r.height);
-                    draw(s, r.x + 16, y, &format!("{level}%"), 12, color)
-                }),
                 Admin => {
                     let hover = self.rail_hover(c);
                     self.rail_wash(s, r, 6, OVER, hover);

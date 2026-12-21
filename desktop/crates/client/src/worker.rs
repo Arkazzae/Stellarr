@@ -708,21 +708,18 @@ impl Chat<'_> {
                 .await;
         }
         if self.authorized
-            && matches!(name, "MessageCreated" | "MessageUpdated" | "MessageDeleted")
-            && (name != "MessageCreated" || data["replyTo"].is_object())
             && let Some(channel) = data["channelId"].as_str()
             && self.ids.iter().any(|id| id == channel)
+            && let Some(change) = crate::chat_ops::ThreadChange::of(name, &data)
         {
-            let removed = if name == "MessageDeleted" {
-                data["messageId"].as_str().map(str::to_owned)
-            } else {
-                None
-            };
-            if self.catchup.reading_threads(channel) {
+            // A list on its way may not know of this yet, and what is left of
+            // a thread after a deletion only a new list says.
+            let gone = matches!(change, crate::chat_ops::ThreadChange::Removed(_));
+            if gone || self.catchup.reading_threads(channel) {
                 self.catchup.add(catchup::Ask::Threads(channel.into()));
             }
             self.out
-                .emit(Event::ThreadChanged(channel.into(), removed))
+                .emit(Event::ThreadChanged(channel.into(), change))
                 .await;
         }
         match name {
@@ -1704,6 +1701,11 @@ impl Chat<'_> {
                         self.out.emit(Event::Unread(id.clone(), n)).await;
                     }
                     receipts.push_back(id);
+                }
+                // The scene lost track of a thread there: it comes with the
+                // other background reads.
+                Some(Command::Threads(id)) if self.ids.contains(&id) => {
+                    self.catchup.add(catchup::Ask::Threads(id));
                 }
                 // The rail's mark read for a listed text channel that is not
                 // open: the same mark and receipt, with nothing loaded to see.

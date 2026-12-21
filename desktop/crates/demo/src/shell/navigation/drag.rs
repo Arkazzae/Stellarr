@@ -68,7 +68,7 @@ impl ChatScene {
         }
         let mut row = None;
         self.nav(|c, r| {
-            if r.contains(x, y) && !matches!(c, Level(_) | Occupant(..)) {
+            if r.contains(x, y) && !matches!(c, Occupant(..)) {
                 row = Some((c, r))
             }
         });
@@ -556,7 +556,7 @@ impl ChatScene {
     fn span(&self, c: Control) -> Option<Rect> {
         let mut r = self.rail_rect(c)?;
         match c {
-            Channel(i) => r.height += self.threads.count(i) as u32 * 44,
+            Channel(i) => r.height += threads_height(self.listed_threads(i)),
             Group(i) => {
                 let bottom = self.rail_rect(Group(i + 1)).map_or_else(
                     || self.geometry.rail.y - self.shell.rail_y + self.nav(|_, _| {}) - 12,
@@ -617,7 +617,6 @@ impl ChatScene {
                     | Voice(_)
                     | ThreadList(_)
                     | ThreadRow(..)
-                    | Level(_)
                     | Occupant(..)
                     | RailSettings(Some(_))
             ) {

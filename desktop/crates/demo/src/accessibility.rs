@@ -547,7 +547,7 @@ impl ChatScene {
         for &(c, mut r) in list {
             let clip = match c {
                 Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_)
-                | ChannelCog(_) | VoiceCog(_) => g.rail,
+                | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => g.rail,
                 Server(_) => self.server_clip(),
                 Person(_) | PersonMore(_) => Rect::new(
                     g.roster.x,
@@ -606,7 +606,38 @@ impl ChatScene {
                     );
                     &more
                 }
-                ThreadList(_) => tr!("Wątki", "Threads", "Threads"),
+                ThreadList(i) => {
+                    let name = self.channel(i);
+                    item = if self.listed_threads(i) > 0 {
+                        tr_fmt!(
+                            "Ukryj wątki kanału {name}",
+                            "Hide threads in {name}",
+                            "Threads in {name} ausblenden"
+                        )
+                    } else {
+                        tr_fmt!(
+                            "Pokaż wątki kanału {name}",
+                            "Show threads in {name}",
+                            "Threads in {name} anzeigen"
+                        )
+                    };
+                    &item
+                }
+                ThreadRow(i, n) => {
+                    let Some(thread) = self.threads.of(i).get(n) else {
+                        continue;
+                    };
+                    identity = Some(thread.root.id.clone());
+                    let preview = crate::channel_panel::snippet(&thread.root.preview);
+                    let author = &thread.root.author_name;
+                    let replies = crate::channel_panel::replies(thread.reply_count);
+                    item = tr_fmt!(
+                        "Otwórz wątek „{preview}”, {author}, {replies}",
+                        "Open thread “{preview}”, {author}, {replies}",
+                        "Thread „{preview}“ öffnen, {author}, {replies}"
+                    );
+                    &item
+                }
                 Menu => web!("room.showChannels"),
                 Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
                 Manage => web!("shell.editServer"),
@@ -724,7 +755,14 @@ impl ChatScene {
                 Group(i) => node.set_expanded(!self.shell.collapsed.contains(&i)),
                 VoiceGroup => node.set_expanded(!self.shell.voice_folded),
                 Server(i) => node.set_selected(self.shell.server == i),
-                Channel(i) => node.set_selected(self.active == i),
+                Channel(i) => node.set_selected(self.channel_shown(i)),
+                ThreadList(i) => node.set_expanded(self.listed_threads(i) > 0),
+                ThreadRow(i, n) => node.set_selected(
+                    self.threads
+                        .of(i)
+                        .get(n)
+                        .is_some_and(|t| self.shows_thread(i, &t.root.id) == Some(true)),
+                ),
                 Menu => node.set_expanded(self.shell.drawer),
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster if g.roster.width == 0 => node.set_toggled(Toggled::from(self.overlay())),

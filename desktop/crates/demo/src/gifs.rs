@@ -703,7 +703,10 @@ fn expanded_thread_resolves_only_visible_unconcealed_gifs() {
     c.apply_gif_cards(0);
     c.tick_gifs(0);
     assert_eq!(c.gifs.pending.as_deref(), Some("star-2"));
-    c.invalidate_threads(Some(0), Some("reply"));
+    c.thread_changed(
+        0,
+        stellarr_client::chat_ops::ThreadChange::Removed("reply".into()),
+    );
     c.tick_gifs(16);
     assert!(c.gifs.pending.is_none());
 }

@@ -370,9 +370,6 @@ impl ChatScene {
                                 room: key.0,
                                 thread: Some(key.1.clone()),
                             });
-                            if self.threads.rail == Some(key.0) {
-                                self.threads.rows.retain(|row| row.id != key.1);
-                            }
                             self.close_channel_panel();
                         }
                         Some(Hit::Discard) => current.confirming = true,
@@ -788,44 +785,5 @@ impl ChatScene {
                 (look(r).hover, false)
             });
         }
-    }
-    pub(crate) fn paint_thread_row(&self, s: &mut Surface, r: Rect, i: usize, n: usize) {
-        let end = r.x + r.width as i32 - 8;
-        let Some(card) = self.threads.rows.get(n) else {
-            label(
-                s,
-                r.x + 32,
-                r.y + centred(13, r.height),
-                end,
-                if self.threads.busy {
-                    web!("common.loading")
-                } else if self.threads.failed {
-                    tr!("Ponów", "Retry", "Erneut versuchen")
-                } else {
-                    tr!("Brak wątków", "No threads", "Keine Threads")
-                },
-                13,
-                DIM,
-            );
-            return;
-        };
-        let active = self
-            .panel
-            .reader
-            .as_ref()
-            .is_some_and(|t| t.target.0 == i && t.target.1 == card.id);
-        if active || self.focus.hovered == Some(ThreadRow(i, n)) {
-            s.rounded(r, 7, if active { SOFT } else { OVER })
-        }
-        icon(
-            s,
-            "thread",
-            r.x + 22,
-            r.y + 17,
-            14,
-            if active { LILAC } else { DIM },
-        );
-        label(s, r.x + 44, r.y + 5, end, &card.preview, 13, INK);
-        label(s, r.x + 44, r.y + 24, end, &card.author, 12, DIM)
     }
 }

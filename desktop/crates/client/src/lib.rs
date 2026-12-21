@@ -122,6 +122,9 @@ pub enum Command {
     Lookup(String, u64, Option<chat_ops::Op>),
     Server(String),
     Read(String),
+    /// Reads a channel's threads again, after a change only the server knows
+    /// the outcome of. Answered with `Event::Threads`.
+    Threads(String),
     /// Marks any text channel of this server read, as the rail's menu does.
     MarkRead(String),
     Typing(String, std::time::Instant),
@@ -203,10 +206,10 @@ pub enum Event {
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),
-    /// The threads of a channel, whole and in the rail's order. Every channel
-    /// sends its own once a session starts, and again when some were missed.
+    /// Every thread of a channel, the one last answered first.
     Threads(String, Vec<chat_ops::Thread>),
-    ThreadChanged(String, Option<String>),
+    /// What happened to a channel's threads, in any channel of the server.
+    ThreadChanged(String, chat_ops::ThreadChange),
     ThreadMetadata(String, String),
     Voice(voice::Update),
     Bootstrap {

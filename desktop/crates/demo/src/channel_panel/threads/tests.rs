@@ -160,21 +160,15 @@ fn replies_stay_on_root_and_leave_channel_draft_alone() {
     load(&mut c, false, 3);
     assert_eq!(c.threads.drafts[&(0, "0".into())].body, "retry");
     assert_eq!(c.panel_rect().width, THREAD_WIDTH);
-    c.invalidate_threads(Some(0), Some("0"));
+    c.thread_changed(0, ThreadChange::Removed("0".into()));
     assert!(!c.panel.open && c.has_drafts());
 }
 #[test]
-fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
+fn a_thread_of_another_channel_opens_there_and_revocation_discards_results() {
     let mut c = scene(1440, 900);
+    c.channel_threads(1, threads(&[("0", 2)]));
     c.toggle_threads(1);
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Lookup(1, _, Some(Op::Threads)))
-    ));
-    assert_eq!(c.active, 0);
-    c.threads
-        .rows
-        .push(Card::message(rows(1).remove(0), "", ""));
+    assert_eq!((c.active, c.listed_threads(1)), (0, 1));
     c.choose_thread(1, 0);
     assert!(matches!(c.take_action(), Some(Action::Select(1))));
     assert_eq!(c.active, 1);
@@ -182,10 +176,82 @@ fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
     c.event(Event::Text("private".into()), 0);
     c.shell.order = vec![0];
     c.retain_threads();
-    c.lookup_result(1, c.threads.revision, ResultView::Threads(vec![]));
-    assert!(c.threads.rail.is_none() && !c.panel.open);
+    c.channel_threads(1, threads(&[("0", 2)]));
+    assert!(c.threads.of(1).is_empty() && c.listed_threads(1) == 0);
+    assert!(!c.panel.open);
     // What was written there waits for the channel to come back.
     assert_eq!(c.threads.drafts[&(1, "0".into())].body, "private");
+}
+/// Threads as the server lists them, by id and replies, the last one
+/// answered first.
+fn threads(list: &[(&str, u32)]) -> Vec<Thread> {
+    let mut out = vec![];
+    for (id, replies) in list.iter().rev() {
+        for n in 0..*replies {
+            let root = stellarr_client::Quote {
+                id: id.to_string(),
+                author_name: "Ada Nowak".into(),
+                preview: format!("Wątek {id}"),
+            };
+            let at = format!("2026-12-19T17:{:02}:{n:02}Z", out.len());
+            Thread::count_reply(&mut out, root, at);
+        }
+    }
+    out
+}
+fn listed(c: &ChatScene, i: usize) -> Vec<(&str, u32)> {
+    let of = c.threads.of(i).iter();
+    of.map(|t| (t.root.id.as_str(), t.reply_count)).collect()
+}
+#[test]
+fn a_channels_threads_follow_what_happens_in_it() {
+    let mut c = scene(1440, 900);
+    let reply = |id: &str, at: &str| {
+        let root = threads(&[(id, 1)]).remove(0).root;
+        ThreadChange::Reply(root, format!("2026-12-20T{at}:00Z"))
+    };
+    // The answer still to come counts this one.
+    c.thread_changed(0, reply("b", "09:00"));
+    assert!(listed(&c, 0).is_empty());
+    c.channel_threads(0, threads(&[("a", 2), ("b", 1)]));
+    c.channel_threads(1, vec![]);
+    c.thread_changed(0, reply("b", "10:00"));
+    c.thread_changed(1, reply("new", "10:00"));
+    assert_eq!(listed(&c, 0), [("b", 2), ("a", 2)]);
+    assert_eq!(listed(&c, 1), [("new", 1)]);
+    // Other words matter only where the rail quotes them.
+    c.thread_changed(0, ThreadChange::Edited("elsewhere".into()));
+    assert!(c.threads.stale.is_empty());
+    c.thread_changed(0, ThreadChange::Edited("a".into()));
+    assert!(c.threads.stale.contains(&0));
+    c.thread_changed(0, ThreadChange::Removed("a".into()));
+    assert_eq!(listed(&c, 0), [("b", 2)]);
+}
+#[test]
+fn the_rail_lists_open_channels_and_the_thread_the_room_shows() {
+    let mut c = scene(1440, 900);
+    c.channel_threads(0, threads(&[("0", 2), ("other", 1)]));
+    let has = |c: &ChatScene, want: Control| c.controls().iter().any(|(at, _)| *at == want);
+    // The toggle is there for channels with threads only.
+    assert!(has(&c, ThreadList(0)) && !has(&c, ThreadList(1)));
+    assert_eq!(c.listed_threads(0), 0);
+    // A thread opened from its message opens its list once it was read.
+    c.open_thread(0, "0".into(), false);
+    assert!(c.listed_threads(0) == 0 && !c.in_thread());
+    let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
+        panic!()
+    };
+    c.lookup_result(0, token, ResultView::Thread(id, rows(3)));
+    assert!(c.listed_threads(0) == 2 && c.in_thread());
+    // The keyboard stays on a thread that a reply to another one moves.
+    c.focus.focused = Some(ThreadRow(0, 0));
+    let root = c.threads.of(0)[1].root.clone();
+    c.thread_changed(0, ThreadChange::Reply(root, "2026-12-20T10:00:00Z".into()));
+    assert_eq!(c.focus.focused, Some(ThreadRow(0, 1)));
+    // The channel's own row leads back out of the thread.
+    c.focus.focused = Some(Channel(0));
+    c.activate(Channel(0));
+    assert!(!c.in_thread() && c.listed_threads(0) == 0);
 }
 #[test]
 fn stale_refresh_does_not_restore_deleted_rows_and_anchor_survives_append() {
@@ -197,7 +263,7 @@ fn stale_refresh_does_not_restore_deleted_rows_and_anchor_survives_append() {
     c.thread_result(ResultView::Thread("0".into(), rows(71)));
     assert_eq!(offset(&c), before);
     c.panel.request(0, Some(Op::Thread("0".into())));
-    c.invalidate_threads(Some(0), Some("60"));
+    c.thread_changed(0, ThreadChange::Removed("60".into()));
     c.lookup_result(0, c.panel.token, ResultView::Thread("0".into(), rows(71)));
     assert_eq!(c.panel.reader.as_ref().unwrap().rows.len(), 70)
 }
@@ -233,9 +299,7 @@ fn preview_threads() {
         );
         load(&mut c, expanded, 3);
         c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
-        c.threads
-            .rows
-            .push(Card::summary(posts[1].reply_to.clone().unwrap(), 2));
+        c.channel_threads(0, threads(&[("0", 2)]));
         let mut surface = Surface::new(w, h);
         c.draw(&mut surface);
         let name = if expanded {
@@ -331,11 +395,13 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     let stale = c.panel.token;
     c.event(Event::Text("draft".into()), 0);
     c.close_channel_panel();
-    c.invalidate_threads(Some(0), Some("0"));
-    c.rail_result(ResultView::Threads(vec![]));
-    assert_eq!(c.threads.rows.len(), 1);
-    assert!(!c.threads.rows[0].preview.contains("draft"));
-    c.choose_thread(0, 0);
+    c.thread_changed(0, ThreadChange::Removed("0".into()));
+    // The rail lists what the server has; the panel's list keeps the draft.
+    assert!(c.threads.of(0).is_empty());
+    let cards = c.threads.cards(0, vec![]);
+    assert_eq!(cards.len(), 1);
+    assert!(!cards[0].preview.contains("draft"));
+    c.open_thread(0, cards[0].id.clone(), true);
     c.lookup_result(0, stale, ResultView::Thread("0".into(), rows(3)));
     assert!(c.panel.busy && c.panel.reader.as_ref().unwrap().rows.is_empty());
     c.lookup_result(
@@ -354,15 +420,15 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     assert!(!c.chips.anywhere());
 }
 #[test]
-fn invalidated_threads_mark_reader_and_rail_dirty() {
+fn a_connection_that_comes_back_reads_the_open_thread_again() {
     let mut c = scene(1440, 900);
     c.rooms[0].messages = fixture::messages(42, 1);
     c.rooms[0].messages.truncate(1);
     c.rooms[0].timeline = Timeline::new(&[70], 600);
     for expanded in [false, true] {
         load(&mut c, expanded, 3);
-        c.invalidate_threads(None, None);
-        assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.dirty);
+        c.invalidate_threads();
+        assert!(c.panel.reader.as_ref().unwrap().dirty);
         c.close_channel_panel();
     }
 }
@@ -454,7 +520,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     select(&mut c, 1);
     assert_eq!(c.thread_caption(), code::fenced("rust", "sample"));
     c.event(Event::Drop("file.png".into()), 0);
-    c.invalidate_threads(Some(0), Some("0"));
+    c.thread_changed(0, ThreadChange::Removed("0".into()));
     assert!(!c.tools.is_open() && !c.panel.open);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.take_action().is_none());
@@ -515,16 +581,13 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
             .unwrap();
         (rect.x + 10, rect.y + 10)
     };
+    scene.channel_threads(0, threads(&[("0", 1)]));
+    // On the row the cog shows and the toggle stands beside it.
+    let (x, y) = point(&scene, Channel(0));
+    scene.event(Event::Move(x, y), 0);
     let (x, y) = point(&scene, ThreadList(0));
     click(&mut scene, x, y);
-    assert!(matches!(
-        scene.take_action(),
-        Some(Action::Lookup(0, _, Some(Op::Threads)))
-    ));
-    scene
-        .threads
-        .rows
-        .push(Card::summary(rows(2)[1].reply_to.clone().unwrap(), 1));
+    assert!(scene.take_action().is_none());
     let (x, y) = point(&scene, ThreadRow(0, 0));
     click(&mut scene, x, y);
     let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = scene.take_action() else {
@@ -826,10 +889,10 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     assert!(c.take_action().is_none());
     click(&mut c, a.x + 2, a.y + 5);
     assert!(c.tools.is_open());
-    c.invalidate_threads(Some(0), Some("1"));
+    c.thread_changed(0, ThreadChange::Removed("1".into()));
     select(&mut c, 0);
     assert!(c.take_action().is_none() && !c.tools.is_open());
-    c.invalidate_threads(Some(0), Some("0"));
+    c.thread_changed(0, ThreadChange::Removed("0".into()));
     assert!(!c.panel.reading());
 }
 
@@ -882,23 +945,21 @@ fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
     let mut data = rich_rows(2);
     data[1].attachments[0].content_type = "image/png".into();
     c.thread_result(ResultView::Thread("0".into(), data));
-    c.threads.dirty = false;
     c.thread_metadata(1, "1");
     c.thread_metadata(0, "other");
     assert!(!c.panel.reader.as_ref().unwrap().dirty);
     for _ in 0..10 {
         c.thread_metadata(0, "1")
     }
-    assert!(c.panel.reader.as_ref().unwrap().dirty && !c.threads.dirty);
+    assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.stale.is_empty());
     let a = c.panel.reader.as_ref().unwrap().extra(c.thread_body(), 1);
     click(&mut c, a.x + 5, a.y + 20);
     assert!(c.gallery_open() && matches!(c.take_action(), Some(Action::Photo(_))));
-    c.invalidate_threads(Some(0), Some("1"));
+    c.thread_changed(0, ThreadChange::Removed("1".into()));
     assert!(!c.gallery_open());
     c.close_channel_panel();
-    c.threads.dirty = false;
     c.thread_metadata(0, "1");
-    assert!(!c.threads.dirty)
+    assert!(c.threads.stale.is_empty())
 }
 
 #[test]
@@ -1548,7 +1609,7 @@ fn the_popover_and_the_menu_go_with_the_thread_they_opened_for() {
         }
         // The thread's first message is deleted under them: the reader
         // closes and neither turns to the channel's field.
-        c.invalidate_threads(Some(0), Some("0"));
+        c.thread_changed(0, ThreadChange::Removed("0".into()));
         assert!(!c.panel.reading());
         assert!(c.later_when().is_none() && c.later_when_card().is_none());
         assert!(c.later_menu_layout().is_none());

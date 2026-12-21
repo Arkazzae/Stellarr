@@ -678,6 +678,11 @@ impl ChatScene {
                     return false;
                 }
                 self.focus.hovered = hit;
+                // A rail row shows its cog under the pointer and moves its
+                // toggle aside, so the pointer may be on another of them now.
+                if matches!(hit, Some(Channel(_) | Voice(_) | ThreadList(_))) {
+                    self.focus.hovered = self.hit();
+                }
                 self.fade = Fade::settled(hit.is_none());
                 self.fade.set(hit.is_some(), now_ms);
             }

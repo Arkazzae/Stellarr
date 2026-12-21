@@ -32,9 +32,6 @@ impl Navigation {
     }
 }
 impl ChatScene {
-    pub(crate) fn thread_controls(&self) -> bool {
-        self.shell.navigation.is_some()
-    }
     pub fn active_server(&self) -> usize {
         self.shell.server
     }
@@ -321,13 +318,13 @@ impl ChatScene {
                 y += 16;
             }
             let empty = self.empty_section(i);
-            visit(Group(i), row(y, if empty { 52 } else { 26 }));
+            visit(Group(i), row(y, if empty { 55 } else { 26 }));
             y += 26;
             if self.shell.collapsed.contains(&i) {
                 continue;
             }
             if empty {
-                y += 26;
+                y += 29;
             }
             for &(c, _) in &g.rows {
                 if let Voice(n) = c {
@@ -335,16 +332,17 @@ impl ChatScene {
                 } else {
                     visit(c, row(y, 32));
                     if let Channel(i) = c {
-                        let r = row(y, 32);
-                        visit(
-                            ThreadList(i),
-                            Rect::new(r.x + r.width as i32 - 30, r.y, 30, 32),
-                        );
-                        y += 32;
-                        for n in 0..self.threads.count(i) {
-                            visit(ThreadRow(i, n), row(y, 44));
-                            y += 44;
+                        if let Some(r) = self.thread_toggle(i, row(y, 32)) {
+                            visit(ThreadList(i), r);
                         }
+                        y += 32;
+                        let shown = self.listed_threads(i);
+                        for n in 0..shown {
+                            let at = threads_height(n);
+                            let r = row(y + at as i32, threads_height(n + 1) - at);
+                            visit(ThreadRow(i, n), r);
+                        }
+                        y += threads_height(shown) as i32;
                     } else {
                         y += 32
                     }

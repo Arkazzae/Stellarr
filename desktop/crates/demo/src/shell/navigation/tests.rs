@@ -63,6 +63,18 @@ fn drag(s: &mut ChatScene, from: Control, dy: i32, to: Control) {
         s.event(e, 0);
     }
 }
+/// One thread with one answer.
+fn thread() -> Vec<stellarr_client::chat_ops::Thread> {
+    let mut list = vec![];
+    let root = stellarr_client::Quote {
+        id: "root".into(),
+        author_name: "Ada Nowak".into(),
+        preview: "Kto idzie?".into(),
+    };
+    let at = "2026-12-19T17:40:00Z".into();
+    stellarr_client::chat_ops::Thread::count_reply(&mut list, root, at);
+    list
+}
 #[test]
 fn merged_sections_collapse_and_reorder_by_id() {
     let mut s = scene();
@@ -73,14 +85,12 @@ fn merged_sections_collapse_and_reorder_by_id() {
         [
             Group(0),
             Channel(0),
-            ThreadList(0),
             Voice(0),
             Occupant(0, 0),
             Occupant(0, 1),
             Occupant(0, 2),
             Group(1),
             Channel(1),
-            ThreadList(1),
             Voice(1),
             Group(2)
         ]
@@ -92,17 +102,7 @@ fn merged_sections_collapse_and_reorder_by_id() {
     s.navigation(Arc::new(next), &["one".into(), "two".into()]);
     rows.clear();
     s.nav(|c, _| rows.push(c));
-    assert_eq!(
-        rows,
-        [
-            Group(0),
-            Channel(1),
-            ThreadList(1),
-            Voice(0),
-            Group(1),
-            Group(2)
-        ]
-    );
+    assert_eq!(rows, [Group(0), Channel(1), Voice(0), Group(1), Group(2)]);
     assert_eq!(s.active, 0);
     assert_eq!(s.voice.as_ref().unwrap().rooms[0].name, "Planowanie");
 }
@@ -314,6 +314,7 @@ fn keyboard_drop_cancel_revoke_and_resize() {
     s.event(Event::Key(Key::Enter), 3);
     assert_eq!(s.voice.as_ref().unwrap().current, None);
     assert!(s.take_action().is_none());
+    s.channel_threads(0, thread());
     s.focus.focused = Some(ThreadList(0));
     s.event(Event::Text(" ".into()), 0);
     assert!(s.rail_drag_status().is_none());
@@ -928,6 +929,16 @@ fn channel_menu_closes_on_a_press_outside_and_leaves_occupants_alone() {
 }
 
 #[test]
+fn a_row_is_lit_for_what_the_room_shows() {
+    let mut s = scene();
+    s.activate(Voice(0));
+    // Sitting in the call leaves the channel on screen the current one.
+    assert!(s.channel_shown(0) && !s.call_shown(0));
+    s.shell.media_open = true;
+    assert!(!s.channel_shown(0) && s.call_shown(0) && !s.call_shown(1));
+}
+
+#[test]
 fn row_cog_and_header_invite_follow_permissions() {
     use crate::chat_ops::sheet::{Pane, Scope};
     let mut s = scene();
@@ -937,29 +948,24 @@ fn row_cog_and_header_invite_follow_permissions() {
             .iter()
             .all(|(c, _)| !matches!(c, ChannelCog(_) | Invite))
     );
-    let toggle_at = |s: &ChatScene| {
-        s.controls()
-            .into_iter()
-            .find(|(c, _)| *c == ThreadList(0))
-            .unwrap()
-            .1
+    let at = |s: &ChatScene, want| {
+        let list = s.controls();
+        list.into_iter().find(|(c, _)| *c == want).map(|(_, r)| r)
     };
-    let before = toggle_at(&s);
+    assert!(at(&s, ThreadList(0)).is_none());
+    s.channel_threads(0, thread());
+    let edge = at(&s, ThreadList(0)).unwrap();
     s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
     s.event(Event::Move(0, 0), 0);
-    s.event(point(&s, Channel(0), 10), 0);
-    let cog = s
-        .controls()
-        .into_iter()
-        .find(|(c, _)| *c == ChannelCog(0))
-        .unwrap()
-        .1;
-    let toggle = toggle_at(&s);
-    assert_eq!(toggle, before, "the thread toggle keeps its place");
-    assert!(
-        cog.x + cog.width as i32 <= toggle.x,
-        "the cog sits before the toggle"
-    );
+    assert_eq!(at(&s, ThreadList(0)), Some(edge));
+    // The cog takes the row's edge while the pointer is on the row and the
+    // toggle makes room, so a pointer that came straight for the toggle is
+    // on the cog.
+    s.event(Event::Move(edge.x + 10, edge.y + 10), 0);
+    assert_eq!(at(&s, ChannelCog(0)), Some(edge));
+    let aside = at(&s, ThreadList(0)).unwrap();
+    assert_eq!((aside.x, aside.y), (edge.x - 20, edge.y));
+    assert_eq!(s.focus.hovered, Some(ChannelCog(0)));
     s.activate(ChannelCog(0));
     assert_eq!(
         s.sheet_target().map(|t| (t.0, t.1)),

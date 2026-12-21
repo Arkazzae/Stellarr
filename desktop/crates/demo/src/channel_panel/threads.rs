@@ -1,5 +1,6 @@
-//! Detached transcript and lazy rail catalogue. The panel and rail use
-//! separate lookup tokens so a background refresh cannot complete a jump.
+//! Detached transcript and the threads the rail lists under every channel.
+//! The panel and rail use separate lookup tokens so a background refresh
+//! cannot complete a jump.
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
 mod edit;
@@ -12,8 +13,11 @@ use super::*;
 use Control::*;
 use entries::Part;
 use reader::column;
-use std::collections::HashMap;
-use stellarr_client::{Client, Command};
+use std::collections::{HashMap, HashSet};
+use stellarr_client::{
+    Client, Command,
+    chat_ops::{Thread, ThreadChange},
+};
 pub(crate) use transcript::Target as RowTarget;
 
 type Target = (usize, String);
@@ -22,12 +26,12 @@ type Target = (usize, String);
 pub(crate) struct Threads {
     drafts: HashMap<Target, Draft>,
     pending: HashMap<usize, String>,
-    rail: Option<usize>,
-    rows: Vec<Card>,
-    revision: u64,
-    busy: bool,
-    dirty: bool,
-    failed: bool,
+    /// Every channel's threads once read, the one last answered first.
+    lists: HashMap<usize, Vec<Thread>>,
+    /// Channels that changed in a way only the server can tell.
+    stale: HashSet<usize>,
+    /// Channels whose toggle is open.
+    open: HashSet<usize>,
 }
 
 pub(super) struct Reader {
@@ -68,39 +72,34 @@ impl ChannelPanel {
         self.reader.as_ref().is_some_and(|t| t.expanded)
     }
 }
+/// How many answers a thread has, in words.
+pub(crate) fn replies(count: u32) -> String {
+    language::counted(
+        count,
+        ["odpowiedź", "odpowiedzi", "odpowiedzi"],
+        ["reply", "replies"],
+        ["Antwort", "Antworten"],
+    )
+}
 impl Card {
     fn summary(root: stellarr_client::Quote, count: u32) -> Self {
-        let replies = language::counted(
-            count,
-            ["odpowiedź", "odpowiedzi", "odpowiedzi"],
-            ["reply", "replies"],
-            ["Antwort", "Antworten"],
-        );
         Self {
             id: root.id,
-            author: format!("{} · {replies}", root.author_name),
+            author: format!("{} · {}", root.author_name, replies(count)),
             preview: snippet(&root.preview),
             ..Card::default()
         }
     }
 }
 impl Threads {
-    // A draft may precede the first reply or outlive the root. Keep it
-    // reachable without quoting its private contents in the channel rail.
-    pub(super) fn cards(
-        &self,
-        i: usize,
-        threads: Vec<stellarr_client::chat_ops::Thread>,
-    ) -> Vec<Card> {
+    // A draft may precede the first reply or outlive the root. The panel's
+    // list keeps it reachable without quoting its private contents.
+    pub(super) fn cards(&self, i: usize, threads: Vec<Thread>) -> Vec<Card> {
         let mut rows: Vec<_> = threads
             .into_iter()
             .map(|t| Card::summary(t.root, t.reply_count))
             .collect();
-        Self::append_drafts(&self.drafts, i, &mut rows);
-        rows
-    }
-    fn append_drafts(drafts: &HashMap<Target, Draft>, i: usize, rows: &mut Vec<Card>) {
-        for ((channel, id), d) in drafts {
+        for ((channel, id), d) in &self.drafts {
             if *channel == i && !d.body.is_empty() && !rows.iter().any(|r| r.id == *id) {
                 rows.push(Card {
                     id: id.clone(),
@@ -115,11 +114,7 @@ impl Threads {
                 })
             }
         }
-    }
-    pub(super) fn keep_drafts(&mut self) {
-        if let Some(i) = self.rail {
-            Self::append_drafts(&self.drafts, i, &mut self.rows)
-        }
+        rows
     }
 
     pub(crate) fn sending_gif(&mut self, i: usize, id: String) {
@@ -142,91 +137,101 @@ impl Threads {
         empty
     }
     pub(crate) fn restore(&mut self, old: Self, old_ids: &[String], ids: &[String]) {
+        let place = |i: usize| ids.iter().position(|v| Some(v) == old_ids.get(i));
         for ((i, root), draft) in old.drafts {
             if !draft.body.is_empty()
-                && let Some(id) = old_ids.get(i)
-                && let Some(j) = ids.iter().position(|v| v == id)
+                && let Some(j) = place(i)
             {
                 self.drafts.insert((j, root), draft);
             }
         }
-    }
-    pub(super) fn rail_token(&self, i: usize, token: u64) -> bool {
-        self.rail == Some(i) && self.busy && self.revision == token
-    }
-    fn request(&mut self, i: usize) -> Action {
-        self.busy = true;
-        self.dirty = false;
-        self.revision = self.revision.wrapping_add(1) | (1 << 63);
-        Action::Lookup(i, self.revision, Some(Op::Threads))
-    }
-    fn select(&mut self, i: Option<usize>) {
-        self.rail = i;
-        self.rows.clear();
-        self.dirty = i.is_some();
-        self.busy = false;
-        self.failed = false;
-    }
-    pub(crate) fn count(&self, i: usize) -> usize {
-        if self.rail == Some(i) {
-            self.rows.len().max(1)
-        } else {
-            0
+        self.open.extend(old.open.into_iter().filter_map(place));
+        for (i, list) in old.lists {
+            if let Some(j) = place(i) {
+                self.lists.insert(j, list);
+            }
         }
+    }
+    /// The channel's threads, for whoever draws the rail.
+    pub(crate) fn of(&self, i: usize) -> &[Thread] {
+        self.lists.get(&i).map_or(&[], Vec::as_slice)
     }
 }
 impl ChatScene {
     pub(crate) fn retain_threads(&mut self) {
         let allowed = &self.shell.order;
-        if self.threads.rail.is_some_and(|i| !allowed.contains(&i)) {
-            self.threads.select(None)
-        }
+        // Words written there wait for the channel to come back.
+        let t = &mut self.threads;
+        t.lists.retain(|i, _| allowed.contains(i));
+        t.open.retain(|i| allowed.contains(i));
+        t.stale.retain(|i| allowed.contains(i));
         if self.panel.open && !allowed.contains(&self.active) {
             self.close_channel_panel()
         }
     }
-    pub(crate) fn toggle_threads(&mut self, i: usize) {
-        if self.threads.rail == Some(i) {
-            self.threads.select(None);
+    /// The room shows a thread, so its row in the rail is the current one and
+    /// its channel's is not. One still being read is not shown yet.
+    pub(crate) fn in_thread(&self) -> bool {
+        let reader = self.panel.reader.as_ref();
+        reader.is_some_and(|r| !r.rows.is_empty())
+    }
+    /// Whether the room shows this thread, or only started to open it.
+    pub(crate) fn shows_thread(&self, i: usize, id: &str) -> Option<bool> {
+        let r = self.panel.reader.as_ref()?;
+        (r.target.0 == i && r.target.1 == id).then_some(!r.rows.is_empty())
+    }
+    /// How many threads the rail lists under a channel: all of them while its
+    /// toggle is open, or while the room shows one, which may have been
+    /// opened from its message.
+    pub(crate) fn listed_threads(&self, i: usize) -> usize {
+        let list = self.threads.of(i);
+        let shown = |t: &Thread| self.shows_thread(i, &t.root.id) == Some(true);
+        if self.threads.open.contains(&i) || list.iter().any(shown) {
+            list.len()
         } else {
-            self.threads.select(Some(i));
-            self.action = Some(self.threads.request(i));
+            0
         }
+    }
+    pub(crate) fn toggle_threads(&mut self, i: usize) {
+        if !self.threads.open.remove(&i) {
+            self.threads.open.insert(i);
+        }
+        self.clamp_rail_scroll();
         self.refresh();
     }
-    /// The threads of a channel as the worker read them on its own. The rail's
-    /// own request, if one is on its way, was sent later and answers for more.
-    pub fn channel_threads(&mut self, i: usize, threads: Vec<stellarr_client::chat_ops::Thread>) {
-        if self.threads.rail == Some(i) && !self.threads.busy {
-            self.rail_result(ResultView::Threads(threads))
+    /// The threads of a channel, as the server lists them.
+    pub fn channel_threads(&mut self, i: usize, threads: Vec<Thread>) {
+        if self.shell.order.contains(&i) {
+            self.change_threads(i, |list| *list = threads);
         }
     }
-    pub(super) fn rail_result(&mut self, result: ResultView) {
-        let t = &mut self.threads;
-        t.busy = false;
-        t.failed = !matches!(result, ResultView::Threads(_));
-        let list = if let ResultView::Threads(rows) = result {
-            rows
-        } else {
-            vec![]
-        };
-        t.rows = t.cards(t.rail.unwrap(), list);
-        if matches!(self.focus.pressed, Some(ThreadRow(..))) {
-            self.focus.pressed = None
+    /// Changes one channel's threads and keeps the pointer's and keyboard's
+    /// place on the thread they were on.
+    fn change_threads(&mut self, i: usize, change: impl FnOnce(&mut Vec<Thread>)) {
+        let list = self.threads.lists.entry(i).or_default();
+        let held = [self.focus.pressed, self.focus.focused].map(|c| match c {
+            Some(ThreadRow(j, n)) if j == i => list.get(n).map(|t| t.root.id.clone()),
+            _ => None,
+        });
+        change(list);
+        let [pressed, focused] = held.map(|id| {
+            id.map(|id| {
+                let at = list.iter().position(|t| t.root.id == id);
+                at.map(|n| ThreadRow(i, n))
+            })
+        });
+        if let Some(row) = pressed {
+            self.focus.pressed = row
         }
-        if matches!(self.focus.focused, Some(ThreadRow(..))) {
-            self.focus.focused = t.rail.map(ThreadList)
+        if let Some(row) = focused {
+            self.focus.focused = row.or(Some(Channel(i)))
         }
+        self.clamp_rail_scroll();
         self.refresh();
     }
     pub(crate) fn choose_thread(&mut self, i: usize, n: usize) {
-        if self.threads.rail != Some(i) {
-            return;
-        }
-        if let Some(card) = self.threads.rows.get(n) {
-            self.open_thread(i, card.id.clone(), true)
-        } else if !self.threads.busy {
-            self.action = Some(self.threads.request(i))
+        if let Some(t) = self.threads.of(i).get(n) {
+            self.open_thread(i, t.root.id.clone(), true)
         }
     }
     pub(crate) fn open_thread(&mut self, i: usize, id: String, expanded: bool) {
@@ -243,9 +248,6 @@ impl ChatScene {
         self.shell.found = None;
         self.focus = Focus::default();
         self.preedit.clear();
-        if self.threads.rail != Some(i) {
-            self.threads.select(Some(i))
-        }
         self.panel.clear();
         self.panel.open = true;
         self.panel.focused = true;
@@ -280,17 +282,42 @@ impl ChatScene {
             t.dirty = true
         }
     }
-    pub fn invalidate_threads(&mut self, channel: Option<usize>, removed: Option<&str>) {
-        let t = &mut self.threads;
-        if t.rail.is_some() && (channel.is_none() || channel == t.rail) {
-            t.dirty = true;
-            if let Some(id) = removed {
-                t.rows.retain(|r| r.id != id);
-                t.busy = false;
-                t.keep_drafts();
-                self.focus.pressed = None
+    /// Follows one message's effect on its channel's threads. A reply is
+    /// counted here, as the web does, so a busy channel asks the server for
+    /// nothing.
+    pub fn thread_changed(&mut self, channel: usize, change: ThreadChange) {
+        let removed = match change {
+            ThreadChange::Reply(root, at) => {
+                // A channel still to be read answers with this reply in it.
+                if self.threads.lists.contains_key(&channel) {
+                    self.change_threads(channel, |list| Thread::count_reply(list, root, at));
+                }
+                None
             }
-        }
+            ThreadChange::Edited(id) => {
+                if self.threads.of(channel).iter().any(|t| t.root.id == id) {
+                    self.threads.stale.insert(channel);
+                }
+                None
+            }
+            ThreadChange::Removed(id) => {
+                self.change_threads(channel, |list| list.retain(|t| t.root.id != id));
+                Some(id)
+            }
+        };
+        self.invalidate_reader(Some(channel), removed.as_deref());
+    }
+    /// The connection came back: whatever the panel shows is read again.
+    pub fn invalidate_threads(&mut self) {
+        self.invalidate_reader(None, None);
+    }
+    /// This client's own reply went out. Its echo may have come already or
+    /// not, so the server says what the thread holds now.
+    fn replied(&mut self, channel: usize) {
+        self.threads.stale.insert(channel);
+        self.invalidate_reader(Some(channel), None);
+    }
+    fn invalidate_reader(&mut self, channel: Option<usize>, removed: Option<&str>) {
         if channel.is_some_and(|i| i != self.active) {
             return;
         }
@@ -361,13 +388,9 @@ impl ChatScene {
             self.panel.pressed = pressed;
             send(self, client, ids, action);
         }
-        if self.threads.dirty
-            && !self.threads.busy
-            && let Some(i) = self.threads.rail
-        {
-            let action = self.threads.request(i);
-            send(self, client, ids, action)
-        }
+        self.threads
+            .stale
+            .retain(|&i| !client.command(Command::Threads(ids[i].clone())));
     }
     pub(super) fn thread_result(&mut self, result: ResultView) {
         let body = self.thread_body();
@@ -551,7 +574,7 @@ impl ChatScene {
             self.threads.drafts.remove(&key);
             self.fit_thread();
         }
-        self.invalidate_threads(Some(key.0), None)
+        self.replied(key.0)
     }
     pub(crate) fn finish_thread(&mut self, i: usize, content: &str, error: Option<&str>) -> bool {
         let Some(id) = self.threads.pending.remove(&i) else {
@@ -563,7 +586,7 @@ impl ChatScene {
             if !gif {
                 self.thread_sent(key.clone(), content);
             }
-            self.invalidate_threads(Some(i), None);
+            self.replied(i);
         }
         if let Some(r) = &mut self.panel.reader
             && r.target == key

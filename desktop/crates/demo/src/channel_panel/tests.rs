@@ -346,7 +346,10 @@ fn pinned_message_deleted_while_open_leaves_at_once_and_reloads() {
         ),
     );
     assert_eq!(ids(&c), ["b", "a"]);
-    c.invalidate_threads(Some(0), Some("b"));
+    c.thread_changed(
+        0,
+        stellarr_client::chat_ops::ThreadChange::Removed("b".into()),
+    );
     assert_eq!(ids(&c), ["a"]);
     assert!(c.panel.catalogue_dirty && !c.panel.busy);
     let Some(Action::Lookup(0, t, Some(Op::Pins))) = c.panel.reload(0) else {
@@ -431,7 +434,10 @@ fn media_and_links_include_the_loaded_transcript() {
     assert!(!c.gallery_open() && c.panel.open);
     click(&mut c, Target::Item(0));
     assert!(c.gallery_open());
-    c.invalidate_threads(Some(0), Some("loaded"));
+    c.thread_changed(
+        0,
+        stellarr_client::chat_ops::ThreadChange::Removed("loaded".into()),
+    );
     c.snapshot(0, [], false);
     assert!(!c.gallery_open());
     assert_eq!(c.panel.items.len(), 1);

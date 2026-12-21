@@ -141,6 +141,50 @@ pub struct Thread {
     last_reply_at: String,
 }
 
+/// What one message did to the threads of its channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThreadChange {
+    /// A reply to the quoted message, sent at this time.
+    Reply(Quote, String),
+    /// New words in a message, which may be the first of a thread.
+    Edited(String),
+    Removed(String),
+}
+impl ThreadChange {
+    /// Nothing for a message that starts no thread and answers none.
+    pub(crate) fn of(event: &str, data: &serde_json::Value) -> Option<Self> {
+        let text = |v: &serde_json::Value| v.as_str().map(str::to_owned);
+        match event {
+            "MessageCreated" => Some(Self::Reply(
+                Quote::deserialize(&data["replyTo"]).ok()?,
+                text(&data["createdAt"])?,
+            )),
+            "MessageUpdated" => text(&data["id"]).map(Self::Edited),
+            "MessageDeleted" => text(&data["messageId"]).map(Self::Removed),
+            _ => None,
+        }
+    }
+}
+impl Thread {
+    /// Counts one more reply on its thread, which goes to the top as the one
+    /// that last heard something back. The first reply starts the thread.
+    pub fn count_reply(threads: &mut Vec<Self>, root: Quote, at: String) {
+        if let Some(t) = threads.iter_mut().find(|t| t.root.id == root.id) {
+            t.root = root;
+            t.reply_count += 1;
+            t.last_reply_at = at;
+        } else {
+            threads.push(Self {
+                channel_id: String::new(),
+                root,
+                reply_count: 1,
+                last_reply_at: at,
+            });
+        }
+        sort_threads(threads);
+    }
+}
+
 #[derive(Debug)]
 pub enum ResultView {
     /// The answer to a tagged operation, under its number.
@@ -224,7 +268,13 @@ fn order_threads(channel: &str, threads: &mut [Thread]) -> ResultWire<()> {
     {
         return Err(INVALID);
     }
-    // The server breaks ties by descending UUID. Match the web rail.
+    sort_threads(threads);
+    Ok(())
+}
+
+/// The thread that last had a reply comes first. The server breaks ties by
+/// descending UUID; the web's rail does not.
+fn sort_threads(threads: &mut [Thread]) {
     threads.sort_by_cached_key(|t| {
         (
             std::cmp::Reverse(
@@ -237,7 +287,6 @@ fn order_threads(channel: &str, threads: &mut [Thread]) -> ResultWire<()> {
             t.root.id.clone(),
         )
     });
-    Ok(())
 }
 
 #[test]
@@ -261,6 +310,56 @@ fn thread_catalogue_matches_web_order_and_scope() {
     order_threads(channel, &mut list).unwrap();
     assert!(list[0].root.id.ends_with('1') && list[1].root.id.ends_with('2'));
     assert!(order_threads("other", &mut list).is_err());
+
+    // A reply lifts its thread and counts on it; one to a message without a
+    // thread starts a thread.
+    let mut list = Vec::from(list);
+    let root = |id: u8, preview: &str| Quote {
+        id: format!("00000000-0000-4000-8000-{id:012}"),
+        author_name: "Ada".into(),
+        preview: preview.into(),
+    };
+    let ends = |list: &[Thread]| -> Vec<(char, u32)> {
+        list.iter()
+            .map(|t| (t.root.id.chars().last().unwrap(), t.reply_count))
+            .collect()
+    };
+    Thread::count_reply(&mut list, root(3, "słowa"), "2026-01-03T11:02:00Z".into());
+    assert_eq!(ends(&list), [('3', 2), ('1', 1), ('2', 1)]);
+    assert_eq!(list[0].root.preview, "słowa");
+    Thread::count_reply(&mut list, root(4, ""), "2026-01-03T11:03:00Z".into());
+    assert_eq!(ends(&list), [('4', 1), ('3', 2), ('1', 1), ('2', 1)]);
+}
+
+#[test]
+fn only_replies_edits_and_deletions_change_threads() {
+    use serde_json::json;
+    let quote = json!({"id":"r","authorId":"u","authorName":"Ada","preview":"Kto idzie?"});
+    let of = |name: &str, data| ThreadChange::of(name, &data);
+    assert_eq!(
+        of(
+            "MessageCreated",
+            json!({"id":"m","createdAt":"2026-01-03T11:00:00Z","replyTo":quote})
+        ),
+        Some(ThreadChange::Reply(
+            Quote {
+                id: "r".into(),
+                author_name: "Ada".into(),
+                preview: "Kto idzie?".into()
+            },
+            "2026-01-03T11:00:00Z".into()
+        ))
+    );
+    let plain = json!({"id":"m","createdAt":"2026-01-03T11:00:00Z","replyTo":null});
+    assert_eq!(of("MessageCreated", plain.clone()), None);
+    assert_eq!(
+        of("MessageUpdated", plain),
+        Some(ThreadChange::Edited("m".into()))
+    );
+    assert_eq!(
+        of("MessageDeleted", json!({"messageId":"m"})),
+        Some(ThreadChange::Removed("m".into()))
+    );
 }
 
 async fn thread(api: &Api, channel: &str, id: &str) -> ResultWire<Vec<Message>> {

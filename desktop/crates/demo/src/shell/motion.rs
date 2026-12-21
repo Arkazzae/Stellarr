@@ -245,22 +245,17 @@ impl ChatScene {
         let rail = self.geometry.rail;
         match c {
             Channel(_) | Voice(_) => {
-                let mut main = Rect::new(r.x, r.y, r.width, r.height.min(32));
-                if matches!(c, Channel(_)) && self.thread_controls() {
-                    main.width = main.width.saturating_sub(30);
-                }
+                let main = self.row_main(c, r);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, main, 6, -2, true));
             }
-            ThreadList(_) => {
-                let b = Rect::new(r.x + 5, r.y + 6, 20, 20);
-                s.with_clip(rail, |s| self.rail_focus_ring(s, b, 6, 1, true));
+            ThreadList(_) | Occupant(..) => {
+                s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 1, true))
             }
-            Occupant(..) => s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 1, true)),
             Group(_) | VoiceGroup => {
                 let caption = Rect::new(r.x, r.y + 2, r.width, 22);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, caption, 6, 2, false));
             }
-            RailSettings(Some(_)) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) | Level(_) => {
+            RailSettings(Some(_)) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => {
                 s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 2, false))
             }
             Server(_) => s.with_clip(self.server_clip(), |s| {
