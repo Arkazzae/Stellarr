@@ -178,6 +178,8 @@ pub struct Session {
     signing_out: bool,
     switching: bool,
     live: bool,
+    /// The server the last worker was started for.
+    origin: String,
     me: String,
     members: Vec<Member>,
     servers: Vec<String>,
@@ -289,6 +291,7 @@ impl Session {
             signing_out: false,
             switching: false,
             live: false,
+            origin: String::new(),
             me: String::new(),
             members: vec![],
             servers: vec![],
@@ -499,6 +502,7 @@ impl Session {
                     username,
                     password,
                 }) => {
+                    self.origin.clone_from(&origin);
                     let credentials = Credentials {
                         origin,
                         username,
@@ -995,6 +999,15 @@ impl Session {
 
     fn end(&mut self, reason: &'static str) {
         self.drop_session();
+        if reason == stellarr_client::FAILED {
+            // The panic itself is in the log already, from the hook.
+            crate::journal::write("The chat worker stopped on a panic; the session ended.");
+            let (w, h, origin) = (self.w, self.h, self.origin.clone());
+            self.login
+                .get_or_insert_with(|| Login::new(w, h, origin))
+                .failed();
+            return;
+        }
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
         // A new form asks its instance again, so it offers every way in.
         let action = login.restart(worker_message(reason));

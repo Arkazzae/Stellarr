@@ -112,6 +112,8 @@ pub(super) enum Page {
     /// A certificate the person has not trusted, or one that differs from
     /// the certificate trusted for this address.
     Certificate,
+    /// The session ended on an error in the app; offers to connect again.
+    Failed,
     Invite,
     Server,
     Founded,
@@ -598,6 +600,13 @@ impl Login {
         })
     }
 
+    /// The session ended on an error in the app itself. Connecting again
+    /// goes to the same server as the first page does: with the session
+    /// kept on this device, or by asking what it offers.
+    pub fn failed(&mut self) {
+        self.go(Page::Failed);
+    }
+
     pub fn error(&mut self, msg: &str) {
         stellarr_ui::text::clear_cache();
         self.pending = None;
@@ -989,7 +998,7 @@ impl Login {
                 self.preview = None;
                 self.go(Page::SignIn)
             }
-            Page::Offline | Page::Certificate => self.go(Page::Instance),
+            Page::Offline | Page::Failed | Page::Certificate => self.go(Page::Instance),
             _ => self.go(self.home()),
         }
         None
@@ -1242,7 +1251,7 @@ impl Login {
                 self.origin = origin;
                 self.probe()
             }
-            Page::Offline => self.probe(),
+            Page::Offline | Page::Failed => self.probe(),
             // Trust is given only by its own button, never by a stray Enter.
             Page::Certificate => None,
             Page::SignIn => {

@@ -24,7 +24,16 @@ pub mod voice;
 mod worker;
 
 use serde::Deserialize;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    future::Future,
+    panic::AssertUnwindSafe,
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 pub use stellarr_cache::{Message, Quote, Reaction};
 use tokio::sync::mpsc;
 
@@ -227,7 +236,12 @@ pub fn new_message_id() -> String {
 pub struct Client {
     commands: mpsc::Sender<Command>,
     events: std::sync::Mutex<mpsc::Receiver<Event>>,
+    /// Set when the worker stopped on a panic, until the UI has been told.
+    failed: Arc<AtomicBool>,
 }
+
+/// What the worker's thread runs to the end: one session.
+type Work<'a> = Pin<Box<dyn Future<Output = ResultWire<()>> + 'a>>;
 
 struct Output {
     events: mpsc::Sender<Event>,
@@ -268,10 +282,29 @@ impl Client {
         keep: bool,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
-        let (commands, rx) = mpsc::channel(16);
-        let (tx, events) = mpsc::channel(16);
         let origin = http::origin(&credentials.origin).unwrap_or_default();
         trust::forget(&origin);
+        Self::launch(origin, wake, move |rx, out| {
+            Box::pin(worker::run(credentials, access, keep, rx, out))
+        })
+    }
+
+    /// Runs `job` on the worker's own thread. A panic there ends the job
+    /// but not the app: the queue closes, the UI is woken, and `try_recv`
+    /// reports `FAILED` once the events before it are read. A job that
+    /// fails on a refused certificate of `origin` names the certificate.
+    fn launch<J>(
+        origin: String,
+        wake: impl Fn() + Send + 'static,
+        job: J,
+    ) -> Result<Self, &'static str>
+    where
+        J: for<'a> FnOnce(mpsc::Receiver<Command>, &'a Output) -> Work<'a> + Send + 'static,
+    {
+        let (commands, rx) = mpsc::channel(16);
+        let (tx, events) = mpsc::channel(16);
+        let failed = Arc::new(AtomicBool::new(false));
+        let crashed = failed.clone();
         std::thread::Builder::new()
             .name("stellarr-chat".into())
             .spawn(move || {
@@ -279,34 +312,56 @@ impl Client {
                     events: tx,
                     wake: Box::new(wake),
                 };
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    let _ = out
-                        .events
-                        .try_send(Event::Ended("Nie udało się uruchomić sieci."));
-                    (out.wake)();
-                    return;
-                };
-                runtime.block_on(async {
-                    tokio::select! {
-                        _ = out.events.closed() => {},
-                        result = worker::run(credentials, access, keep, rx, &out) => if let Err(error) = result {
-                            out.emit(trust::ending(&origin, error)).await;
+                let finished = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        let _ = out
+                            .events
+                            .try_send(Event::Ended("Nie udało się uruchomić sieci."));
+                        (out.wake)();
+                        return;
+                    };
+                    runtime.block_on(async {
+                        tokio::select! {
+                            _ = out.events.closed() => {},
+                            result = job(rx, &out) => if let Err(error) = result {
+                                out.emit(trust::ending(&origin, error)).await;
+                            }
                         }
-                    }
-                });
-                runtime.shutdown_background();
+                    });
+                    runtime.shutdown_background();
+                }));
+                if finished.is_err() {
+                    // The queue closes before the wake, so the UI finds it
+                    // closed; the queue may be full, so no event is sent.
+                    let Output { events, wake } = out;
+                    crashed.store(true, Ordering::Release);
+                    drop(events);
+                    wake();
+                }
             })
             .map_err(|_| "Nie udało się uruchomić czatu.")?;
         Ok(Self {
             commands,
             events: std::sync::Mutex::new(events),
+            failed,
         })
     }
     pub fn try_recv(&self) -> Option<Event> {
-        self.events.try_lock().ok()?.try_recv().ok()
+        let mut events = self.events.try_lock().ok()?;
+        match events.try_recv() {
+            Ok(event) => Some(event),
+            // A worker that ended on its own closes the queue too; only a
+            // panic is news, and only once.
+            Err(mpsc::error::TryRecvError::Disconnected)
+                if self.failed.swap(false, Ordering::AcqRel) =>
+            {
+                Some(Event::Ended(FAILED))
+            }
+            Err(_) => None,
+        }
     }
     pub fn command(&self, command: Command) -> bool {
         self.commands.try_send(command).is_ok()
@@ -318,6 +373,9 @@ const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie.";
 const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
 /// No answer from the server: the account screens offer to try again.
 pub const NETWORK: &str = "Brak połączenia z serwerem.";
+/// The worker stopped on an error in the app itself, and the session with
+/// it: the account screens offer to connect again.
+pub const FAILED: &str = "Połączenie przerwał błąd aplikacji.";
 const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
 
 /// A transient channel notice. Expiry is monotonic once received.
@@ -327,4 +385,59 @@ pub struct Typing {
     pub user_id: String,
     pub display_name: String,
     pub until: std::time::Instant,
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::{sync::mpsc as std_mpsc, time::Duration};
+
+    fn woken() -> (impl Fn() + Send + 'static, std_mpsc::Receiver<()>) {
+        let (tx, rx) = std_mpsc::channel();
+        (
+            move || {
+                let _ = tx.send(());
+            },
+            rx,
+        )
+    }
+
+    #[test]
+    fn a_worker_that_panics_tells_the_ui_once_after_its_events() {
+        let (wake, woke) = woken();
+        let client = Client::launch(String::new(), wake, |_, out| {
+            Box::pin(async move {
+                out.emit(Event::Status("Connecting")).await;
+                if std::hint::black_box(true) {
+                    panic!("a worker test panic");
+                }
+                Ok(())
+            })
+        })
+        .unwrap();
+        // One wake for the status, one for the panic.
+        for _ in 0..2 {
+            woke.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        assert!(matches!(
+            client.try_recv(),
+            Some(Event::Status("Connecting"))
+        ));
+        assert!(matches!(client.try_recv(), Some(Event::Ended(FAILED))));
+        assert!(client.try_recv().is_none());
+        assert!(!client.command(Command::Logout));
+    }
+
+    #[test]
+    fn a_worker_that_ends_on_its_own_is_no_failure() {
+        let (wake, _woke) = woken();
+        let client =
+            Client::launch(String::new(), wake, |_, _| Box::pin(async { Ok(()) })).unwrap();
+        let start = std::time::Instant::now();
+        while !client.commands.is_closed() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(client.try_recv().is_none());
+    }
 }

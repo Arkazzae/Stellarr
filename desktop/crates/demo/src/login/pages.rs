@@ -129,7 +129,7 @@ impl Login {
 
     fn scene(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline | Page::Certificate => {
+            Page::Instance | Page::SignIn | Page::Offline | Page::Failed | Page::Certificate => {
                 "69-late-night-chat"
             }
             Page::Register => "70-launch-party",
@@ -143,7 +143,9 @@ impl Login {
     }
     fn sticker(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline | Page::Certificate => "01-welcome",
+            Page::Instance | Page::SignIn | Page::Offline | Page::Failed | Page::Certificate => {
+                "01-welcome"
+            }
             Page::Register => "38-high-five",
             Page::Setup => "25-self-hosting",
             Page::Server => "04-creating-channel",
@@ -160,6 +162,7 @@ impl Login {
             Page::Changed => Some("30-release"),
             Page::Offline => Some("28-offline"),
             Page::Certificate => Some("25-self-hosting"),
+            Page::Failed => Some("27-connecting"),
             Page::Invite if matches!(self.preview, Some(None)) => Some("27-connecting"),
             _ => None,
         }
@@ -427,13 +430,32 @@ impl Login {
             Page::Certificate => self.certificate_page(p),
             Page::Founded => self.founded_page(p),
             Page::Invite => self.invite_page(p),
-            Page::Offline => {
-                self.header(
-                    p,
-                    web!("auth.offline.title"),
-                    web!("auth.offline.description"),
-                );
-                self.primary(p, web!("auth.offline.retry"), web!("auth.offline.retry"));
+            Page::Offline | Page::Failed => {
+                if self.page == Page::Offline {
+                    self.header(
+                        p,
+                        web!("auth.offline.title"),
+                        web!("auth.offline.description"),
+                    );
+                    self.primary(p, web!("auth.offline.retry"), web!("auth.offline.retry"));
+                } else {
+                    // The heading says what happened, the sentence what to
+                    // do next, as on the web's state screens.
+                    self.header(
+                        p,
+                        tr!(
+                            "Połączenie przerwał błąd aplikacji",
+                            "An app error broke the connection",
+                            "Ein App-Fehler hat die Verbindung getrennt"
+                        ),
+                        tr!(
+                            "Szczegóły zapisano w dzienniku. Połącz się ponownie, aby wrócić do rozmów.",
+                            "The details are in the log. Reconnect to get back to your conversations.",
+                            "Die Details stehen im Protokoll. Verbinden Sie sich erneut, um zu Ihren Unterhaltungen zurückzukehren."
+                        ),
+                    );
+                    self.primary(p, web!("room.reconnect"), web!("room.reconnect"));
+                }
                 p.space(21);
                 p.foot();
                 p.line_link(

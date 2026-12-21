@@ -634,6 +634,33 @@ fn pasted_code_fills_the_cells_and_is_checked_once() {
 }
 
 #[test]
+fn a_broken_session_offers_to_connect_to_the_same_server_again() {
+    let origin = || "https://chat.example.test".to_string();
+    let mut login = Login::new(680, 900, origin());
+    login.failed();
+    assert_eq!(login.page, Page::Failed);
+    assert_eq!(login.outcome(), Some("27-connecting"));
+    assert!(login.geometry().scene.is_none());
+    assert_eq!(ids(&login), [Id::Submit, Id::Change]);
+    assert_eq!(login.focus.focused, Some(Id::Submit));
+    let Some(LoginAction::Connect {
+        access: Access::Restore,
+        origin: asked,
+        ..
+    }) = login.event(Event::Key(Key::Enter))
+    else {
+        panic!("reconnecting signs in with the kept session, or asks the server")
+    };
+    assert_eq!(asked, origin());
+    // No answer either: the server is the problem now.
+    login.error(&offline());
+    assert_eq!(login.page, Page::Offline);
+    login.failed();
+    login.event(Event::Key(Key::Escape));
+    assert_eq!(login.page, Page::Instance);
+}
+
+#[test]
 fn instance_answers_lead_to_setup_sign_in_or_offline() {
     let mut login = Login::new(680, 900, String::new());
     login.event(Event::Text("chat.example.test".into()));
@@ -1002,6 +1029,7 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
         ("reset", Page::Reset),
         ("changed", Page::Changed),
         ("offline", Page::Offline),
+        ("failed", Page::Failed),
         ("redeem", Page::Redeem),
     ] {
         let mut login = Login::new(w, h, origin());

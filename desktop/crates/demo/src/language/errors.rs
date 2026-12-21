@@ -18,6 +18,7 @@ messages! {
     ("Brak połączenia z serwerem.", "Cannot connect to server.", "Keine Verbindung zum Server."),
     ("Nieprawidłowa odpowiedź serwera.", "Invalid server response.", "Ungültige Serverantwort."),
     ("Nie udało się uruchomić sieci.", "Could not start networking.", "Netzwerkstart fehlgeschlagen."),
+    ("Połączenie przerwał błąd aplikacji.", "An app error broke the connection.", "Ein App-Fehler hat die Verbindung getrennt."),
     ("Podaj adres HTTPS serwera bez ścieżki.", "Enter the HTTPS server URL without a path.", "HTTPS-Serveradresse ohne Pfad eingeben."),
     ("Wymagana aktualizacja aplikacji.", "App update required.", "App-Update erforderlich."),
     ("Zbyt wiele żądań. Spróbuj ponownie później.", "Too many requests. Try again later.", "Zu viele Anfragen. Später erneut versuchen."),
