@@ -301,26 +301,49 @@ impl Playback {
         Some(self.job.take()?.join().unwrap_or(Err(DEVICE)))
     }
 }
+/// Where an alert plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::voice) enum AlertRoute {
+    /// The call's mixer, with the call's own sounds.
+    Call,
+    /// A local stream on the chosen speaker.
+    Speaker,
+}
 impl Controller {
-    /// Short, non-musical tick through the selected output only, or with
-    /// `ring` the web's incoming-call ring over and over. Dropping Playback
-    /// cancels either, including during a silent gap.
-    pub fn alert(&self, ring: bool) -> ResultWire<Playback> {
-        if ring {
-            return self.local_stream(1., |feed| {
+    /// The web's message sound, or with `ring` its incoming-call ring over
+    /// and over. As the web's `systemFx` they play at the clip's own level,
+    /// whatever the voice volume, deafening or a call. Dropping the Playback
+    /// stops a local stream, also during a silent gap.
+    pub fn alert(&mut self, ring: bool) -> ResultWire<Playback> {
+        match self.alert_route(ring) {
+            AlertRoute::Call => {
+                self.sound(crate::voice::Fx::Notification);
+                self.send();
+                Ok(Playback {
+                    stop: Flag::default(),
+                    job: None,
+                })
+            }
+            AlertRoute::Speaker if ring => self.speaker_stream(1., |feed| {
                 loop {
                     feed(crate::voice::fx::ring())?
                 }
-            });
-        }
-        self.local_audio(35, move |feed| {
-            let mut tick = [0.; N * 6];
-            for (i, s) in tick.iter_mut().enumerate() {
-                let t = i as f32 / 48000.;
-                *s = (t * 5100.).sin() * (t * 700.).min(1.) * (-44. * t).exp();
+            }),
+            AlertRoute::Speaker => {
+                self.speaker_stream(1., |feed| feed(crate::voice::Fx::Notification.samples()))
             }
-            feed(&tick)
-        })
+        }
+    }
+    /// In a connected call the message sound joins the call's own sounds,
+    /// so the chosen speaker plays it and echo cancellation hears it. The
+    /// ring loops on a stream of its own, as does anything outside a call
+    /// or while one is still joining, when a queued sound would come late.
+    pub(in crate::voice) fn alert_route(&self, ring: bool) -> AlertRoute {
+        if !ring && self.connected {
+            AlertRoute::Call
+        } else {
+            AlertRoute::Speaker
+        }
     }
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
         self.local_audio(100, move |feed| decode(&clip.bytes, feed))
@@ -353,7 +376,21 @@ impl Controller {
         + Send
         + 'static,
     ) -> ResultWire<Playback> {
-        if self.current.is_some() || self.tx.is_closed() {
+        if self.current.is_some() {
+            return Err(DEVICE);
+        }
+        self.speaker_stream(gain, produce)
+    }
+    /// Plays on the chosen speaker beside a call too; a detached controller
+    /// opens no device.
+    fn speaker_stream(
+        &self,
+        gain: f32,
+        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Playback> {
+        if self.tx.is_closed() {
             return Err(DEVICE);
         }
         let routes = self.routes.clone();

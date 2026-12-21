@@ -170,6 +170,41 @@ fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
 }
 
 #[test]
+fn message_sounds_and_the_ring_play_during_a_call() {
+    use audio::memo::AlertRoute::{Call, Speaker};
+    let (mut ui, rx) = controls();
+    let last = |rx: &Receiver| rx.borrow().as_ref().unwrap().fx.last().map(|f| f.1);
+    assert_eq!(
+        (ui.alert_route(false), ui.alert_route(true)),
+        (Speaker, Speaker)
+    );
+    // While the call joins, a queued sound would come late.
+    ui.select(Some(0));
+    assert_eq!(ui.alert_route(false), Speaker);
+    ui.update(Update::Connected(1));
+    // Up, a message joins the call's own sounds; the ring loops on its own.
+    assert_eq!(
+        (ui.alert_route(false), ui.alert_route(true)),
+        (Call, Speaker)
+    );
+    assert!(ui.alert(false).is_ok());
+    assert_eq!(last(&rx), Some(Fx::Notification));
+    // Deafened, it still sounds, as the web's clips ignore deafening, and
+    // a second message starts it over.
+    ui.deafen();
+    ui.alert(false).unwrap();
+    let fx = rx.borrow().as_ref().unwrap().fx.clone();
+    assert_eq!(&fx[fx.len() - 2..], [(2, Fx::Mute), (3, Fx::Notification)]);
+    ui.alert(false).unwrap();
+    assert_eq!(
+        rx.borrow().as_ref().unwrap().fx.last(),
+        Some(&(4, Fx::Notification))
+    );
+    ui.select(None);
+    assert_eq!(ui.alert_route(false), Speaker);
+}
+
+#[test]
 fn a_failed_seat_keeps_its_problem_until_tried_again() {
     use problem::{Kind, Seat};
     let (mut ui, rx) = controls();

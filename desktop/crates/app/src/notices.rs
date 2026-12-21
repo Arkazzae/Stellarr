@@ -147,8 +147,9 @@ impl Notices {
         }
         let decision = decide(&self.settings, &p, me, self.away, open);
         self.recent.push_back(p.id);
-        if decision.sound && self.tick.as_mut().is_none_or(|a| a.poll().is_some()) {
-            self.tick = chat.voice.as_ref().and_then(|v| v.alert(false).ok());
+        // A sound played again starts over, as the web's clip does.
+        if decision.sound {
+            self.tick = chat.voice.as_mut().and_then(|v| v.alert(false).ok());
         }
         if decision.popup
             && self
@@ -192,7 +193,7 @@ impl Notices {
         let Some(channel) = &self.ringing else { return };
         if self.settings.call_ringtone && !self.audio_attempted {
             self.audio_attempted = true;
-            self.ringtone = chat.voice.as_ref().and_then(|v| v.alert(true).ok());
+            self.ringtone = chat.voice.as_mut().and_then(|v| v.alert(true).ok());
         }
         if self.hidden && self.settings.desktop_notifications && !self.attempted {
             self.attempted = true;

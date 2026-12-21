@@ -468,7 +468,7 @@ impl ChatScene {
                 }
             }
             Target::Sound => {
-                let played = self.voice.as_ref().and_then(|v| v.alert(false).ok());
+                let played = self.voice.as_mut().and_then(|v| v.alert(false).ok());
                 if played.is_none() {
                     self.appearance.error = Some(tr!(
                         "Nie udało się odtworzyć dźwięku.",

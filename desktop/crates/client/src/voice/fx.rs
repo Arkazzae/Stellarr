@@ -1,6 +1,7 @@
 //! The call's own sounds, as the web's `systemFx.ts` and `useVoiceFx.ts`:
 //! your joining and leaving, someone coming or going, a screen share starting
-//! or ending, and the microphone and sound toggles. In a call they go through
+//! or ending, the microphone and sound toggles, and a message arriving while
+//! the call is up. In a call they go through
 //! the call's mixer, after its output level as the web's clips ignore the
 //! voice volume, so the chosen speaker plays them and echo cancellation hears
 //! them. Your own leave comes after the call, on a short local stream.
@@ -14,8 +15,17 @@ pub enum Fx {
     Mute,
     Unmute,
     Stream,
+    /// A message's sound, as the web's `notification`.
+    Notification,
 }
-const ALL: [Fx; 5] = [Fx::Join, Fx::Leave, Fx::Mute, Fx::Unmute, Fx::Stream];
+const ALL: [Fx; 6] = [
+    Fx::Join,
+    Fx::Leave,
+    Fx::Mute,
+    Fx::Unmute,
+    Fx::Stream,
+    Fx::Notification,
+];
 /// How long an arrival's own clip keeps the shared chime quiet, as the web's
 /// `ANNOUNCEMENT_WINDOW_MS`.
 pub(super) const ANNOUNCEMENT: Duration = Duration::from_secs(20);
@@ -48,11 +58,15 @@ impl Fx {
                 include_bytes!("../../../../../web/public/sounds/stream.wav"),
                 0.8,
             ),
+            Fx::Notification => (
+                include_bytes!("../../../../../web/public/sounds/notification.wav"),
+                0.8,
+            ),
         }
     }
     /// The clip as mono 48 kHz samples at its level, decoded on first use.
     pub(super) fn samples(self) -> &'static [f32] {
-        static CLIPS: [OnceLock<Vec<f32>>; 5] = [const { OnceLock::new() }; 5];
+        static CLIPS: [OnceLock<Vec<f32>>; ALL.len()] = [const { OnceLock::new() }; ALL.len()];
         CLIPS[self as usize].get_or_init(|| {
             let (bytes, level) = self.file();
             wav(bytes).into_iter().map(|s| s * level).collect()
@@ -111,7 +125,7 @@ fn wav(bytes: &[u8]) -> Vec<f32> {
 /// starts over, which keeps quick toggles crisp.
 #[derive(Default)]
 pub(super) struct Player {
-    at: [Option<usize>; 5],
+    at: [Option<usize>; ALL.len()],
 }
 impl Player {
     pub fn play(&mut self, fx: Fx) {
