@@ -10,7 +10,24 @@ use std::{io::Cursor, sync::Arc};
 use tokio::sync::watch;
 
 pub struct Wallpaper {
-    pub layers: Vec<Frame>,
+    layers: Vec<Frame>,
+    serial: u64,
+}
+impl Wallpaper {
+    /// A wallpaper of these layers, told apart from every other one made
+    /// while the program runs, so a copy kept of its pixels stays its own.
+    pub fn new(layers: Vec<Frame>) -> Self {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { layers, serial }
+    }
+    /// The clear picture, then ever more blurred small ones.
+    pub fn layers(&self) -> &[Frame] {
+        &self.layers
+    }
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
 }
 impl std::fmt::Debug for Wallpaper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -73,7 +90,7 @@ pub(crate) fn decode(data: Vec<u8>) -> Option<Wallpaper> {
             step as f32 * 1.25,
         )));
     }
-    Some(Wallpaper { layers })
+    Some(Wallpaper::new(layers))
 }
 async fn load(api: &Api, path: &str) -> Option<Wallpaper> {
     if !super::valid(path) || path.ends_with("/preview") {

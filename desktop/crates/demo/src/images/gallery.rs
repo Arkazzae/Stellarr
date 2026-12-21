@@ -591,9 +591,9 @@ mod tests {
     fn wallpaper_stays_fixed_while_scrolling_and_can_be_removed() {
         let mut scene = ChatScene::new(440, 360, 100);
         let mut out = Surface::new(440, 360);
-        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
-            layers: vec![frame(0)],
-        }));
+        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![frame(
+            0,
+        )])));
         scene.draw(&mut out);
         scene.scroll_and_draw(&mut out, -50);
         let mut reference = Surface::new(440, 360);
@@ -669,9 +669,9 @@ mod tests {
             for name in ["gallery", "wallpaper", "shade"] {
                 if name == "wallpaper" {
                     scene.event(Event::Key(Key::Escape), 0);
-                    scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
-                        layers: vec![frame(0)],
-                    }));
+                    scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![
+                        frame(0),
+                    ])));
                 }
                 if name == "shade" {
                     scene.open_appearance();

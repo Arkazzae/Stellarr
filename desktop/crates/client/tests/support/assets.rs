@@ -25,7 +25,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             )
             .await;
         if kind == Picture::Wallpaper {
-            reader.wait(|event,_|matches!(event,Event::Wallpaper(Some(w)) if w.layers.len()==7 && w.layers[0].width==32)).await;
+            reader.wait(|event,_|matches!(event,Event::Wallpaper(Some(w)) if w.layers().len()==7 && w.layers()[0].width==32)).await;
             use stellarr_client::chat_ops::appearance::{Backdrop, Change, Theme};
             let before = Theme::default();
             let after = Theme {

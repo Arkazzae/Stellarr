@@ -727,7 +727,8 @@ impl ChatScene {
         {
             return;
         }
-        let Some(f) = wall.layers.get(theme.wallpaper.blur.div_ceil(4) as usize) else {
+        let layer = theme.wallpaper.blur.div_ceil(4) as usize;
+        let Some(f) = wall.layers().get(layer) else {
             return;
         };
         if f.width == 0 || f.height == 0 {
@@ -746,7 +747,14 @@ impl ChatScene {
         // Layer the shade over a translucent reading surface, like the web view.
         let alpha = 168 + (87 * u32::from(theme.wallpaper.shade) / 100) as u8;
         s.with_clip(area, |s| {
-            if s.bitmap(r, f.width, f.height, &f.rgba, false) {
+            let picture = stellarr_ui::paint::Picture {
+                id: crate::images::picture_id("wallpaper", (wall.serial(), layer)),
+                version: wall.serial(),
+                width: f.width,
+                height: f.height,
+                rgba: &f.rgba,
+            };
+            if s.kept_bitmap(r, picture, false) {
                 s.fill(area, Color::rgba(base.r, base.g, base.b, alpha))
             }
         })

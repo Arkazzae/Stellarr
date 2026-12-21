@@ -1326,9 +1326,7 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
     ] {
         let mut scene =
             ChatScene::connected(w, h, "test".into(), "me".into(), vec!["general".into()]);
-        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper {
-            layers: Vec::new(),
-        }));
+        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(Vec::new())));
         scene.open_settings(Some(Page::Appearance));
         scene.take_action();
         let me = stellarr_client::chat_ops::admin::Account::fixture("me", "Me", "me", "", "")

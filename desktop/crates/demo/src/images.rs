@@ -15,8 +15,8 @@ pub(super) struct Images {
     serial: u64,
 }
 
-/// A picture's id on the GPU: what it is, and the path or URL it came from.
-pub(super) fn picture_id(kind: &str, key: &str) -> u64 {
+/// A picture's id on the GPU: what it is, and which one of its kind.
+pub(super) fn picture_id(kind: &str, key: impl std::hash::Hash) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (kind, key).hash(&mut hash);

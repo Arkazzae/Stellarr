@@ -93,7 +93,7 @@ fn file_is_palette_only_and_never_clobbers() {
     std::fs::write(&path, v.to_string()).unwrap();
     let (wall, settings) = Imported::load(&path).unwrap().wallpaper.unwrap();
     assert_eq!(settings, Backdrop { shade: 37, blur: 8 });
-    assert_eq!(wall.layers[0].width, 4);
+    assert_eq!(wall.layers()[0].width, 4);
     v["wallpaper"]["image"] = json!("https://example.test/never-fetch");
     std::fs::write(&path, v.to_string()).unwrap();
     assert!(Imported::load(&path).unwrap().wallpaper.is_none());
