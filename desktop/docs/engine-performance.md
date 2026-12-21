@@ -6,7 +6,7 @@ From the desktop workspace on a machine with the native build dependencies insta
 STELLARR_JSON=1 cargo bench --locked -p stellarr-demo --bench engine > engine.jsonl
 ```
 
-Each JSON line gives times in ns per operation. The harness warms up for 20 batches and reports the 50th, 95th and 99th percentiles of 201 batch means. A batch of 120 recorded frames yields a mean CPU cost per frame. Its p99 describes batches, so it cannot identify individual dropped frames. Use `cargo run --release --locked -p stellarr-desktop -- --smoke-test` to compare GPU readback with CPU pixels on supported hardware. With `STELLARR_SMOKE_PANIC=n` it panics while frame n is acquired, and the run must report the panic and exit with code 1, not abort.
+Each JSON line gives times in ns per operation. The harness warms up for 20 batches and reports the 50th, 95th and 99th percentiles of 201 batch means. A batch of 120 recorded frames yields a mean CPU cost per frame. Its p99 describes batches, so it cannot identify individual dropped frames. Use `cargo run --release --locked -p stellarr-desktop -- --smoke-test` to compare GPU readback with CPU pixels on supported hardware.
 
 ## Workloads
 
@@ -106,7 +106,7 @@ The application measures its own window. From the desktop workspace run `cargo r
 
 - `--benchmark` scrolls the long fixture channel for 120 frames after 10 warmups. It reports percentiles for CPU recording, GPU submission and the queue wait, the bytes written to the GPU per frame and the pictures left out because the sprite space was full. `STELLARR_BENCH_STAGE=main`, `popout` or `pip` shows a call stage with eight cameras and a screen at 960 × 540 instead, and first compares each window's picture with the CPU's. `STELLARR_BENCH_RESIZE=1` moves the right edge by 40 px on every frame and adds the time each resize took.
 - `--idle` lets the window settle for 3 s and then counts wakeups, frames and process CPU time over three phases of `STELLARR_IDLE_SECONDS` (20 by default): without the focus, with it, and covered. With `STELLARR_BENCH_STAGE=main` it idles on the call stage.
-- `--smoke-test` compares the GPU's readback with the CPU's picture on eight frames and fails on a difference above 2 in any channel. `STELLARR_SMOKE_LOSE_GPU=n` destroys the device after frame n, as a driver reset does, and every later frame must match on the new device.
+- `--smoke-test` compares the GPU's readback with the CPU's picture on eight frames and fails on a difference above 2 in any channel. `STELLARR_SMOKE_LOSE_GPU=n` destroys the device after frame n, as a driver reset does, and every later frame must match on the new device. `STELLARR_SMOKE_PANIC=n` panics while frame n is acquired; the run must report the panic and exit with code 1, not abort.
 
 On X11, `WINIT_X11_SCALE_FACTOR=1.5` draws at 150 %. The runs below used Xvfb with a 3840 × 2160 screen and Mesa's lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan`), so the queue wait measures a CPU rasterizer rather than a GPU.
 
@@ -118,18 +118,24 @@ The chat scene idles the same before and after stage 1 at 1×: 6 wakeups a minut
 
 The device-loss smoke test at 150 % lost the device after frame 3, took a new one and matched the CPU on all eight frames.
 
-At 150 % stage 1 still drew 1280 × 800 and stretched it, and stage 2 draws 1920 × 1200 device pixels. Stage 2 was measured on top of `5c00993b6`. At 1× nothing changes:
+At 150 % stage 1 still drew 1280 × 800 and stretched it, and stage 2 draws 1920 × 1200 device pixels. The first four columns compare the two before stage 2 moved onto the kerned text, and at 1× nothing changes there. The last two are stage 2 as it lands, on top of the kerned text:
 
-| Scroll benchmark, 1280 × 800 | Stage 1, 1× | Stage 2, 1× | Stage 1, 150 % | Stage 2, 150 % |
-| --- | ---: | ---: | ---: | ---: |
-| CPU recording p50 / p95 | 22 / 46 µs | 22 / 42 µs | 62 / 98 µs | 116 / 171 µs |
-| Through submission p50 / p95 | 50 / 98 µs | 51 / 98 µs | 149 / 245 µs | 205 / 308 µs |
-| Queue wait p50 | 1.57 ms | 1.48 ms | 2.41 ms | 2.78 ms |
-| Written to the GPU per frame p50 / p95 | 68 / 94 KiB | 68 / 94 KiB | 68 / 94 KiB | 68 / 101 KiB |
-| GPU memory | 36.9 MiB | 36.9 MiB | 51.6 MiB | 60.4 MiB |
+| Scroll benchmark, 1280 × 800 | Stage 1, 1× | Stage 2, 1× | Stage 1, 150 % | Stage 2, 150 % | Landed, 1× | Landed, 150 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU recording p50 / p95 | 22 / 46 µs | 22 / 42 µs | 62 / 98 µs | 116 / 171 µs | 28 / 62 µs | 132 / 210 µs |
+| Through submission p50 / p95 | 50 / 98 µs | 51 / 98 µs | 149 / 245 µs | 205 / 308 µs | 59 / 111 µs | 229 / 368 µs |
+| Queue wait p50 | 1.57 ms | 1.48 ms | 2.41 ms | 2.78 ms | 1.45 ms | 2.77 ms |
+| Written to the GPU per frame p50 / p95 | 68 / 94 KiB | 68 / 94 KiB | 68 / 94 KiB | 68 / 101 KiB | 68 / 93 KiB | 68 / 102 KiB |
+| GPU memory | 36.9 MiB | 36.9 MiB | 51.6 MiB | 60.4 MiB | 40.9 MiB | 68.4 MiB |
 
-Most of the extra recording time is text and icons made at the device size, and the extra memory is the canvas at the window's own size and a mask atlas twice as tall. With every resize at 150 %, stage 1 took 674 µs at p50 and 1,636 µs at p95, and the frame after it wrote up to 5.2 MiB. Device pixels first made that 1,581 and 3,121 µs and 9.2 MiB, because each resize started a new atlas. Keeping the atlas across a resize brought it to 497 and 609 µs and 101 KiB. At 1× a resize now takes 272 µs at p50.
+Most of the extra recording time is text and icons made at the device size, and the extra memory is the canvas at the window's own size and a mask atlas twice as tall. As landed the atlas has twice the rows again, for the kerned text's larger bake, which is 4 MiB more at 1× and 8 MiB at 150 %. The landed timings differ from the first columns by less than two runs of one build differ on this host. With every resize at 150 %, stage 1 took 674 µs at p50 and 1,636 µs at p95, and the frame after it wrote up to 5.2 MiB. Device pixels first made that 1,581 and 3,121 µs and 9.2 MiB, because each resize started a new atlas. Keeping the atlas across a resize brought it to 497 and 609 µs and 101 KiB. At 1× a resize now takes 272 µs at p50. As landed it takes 453 µs at p50 and 539 µs at p95 at 150 %, and 278 µs at p50 at 1×.
 
-The call stage at 150 % recorded in 751 µs at p50 and wrote 11.9 MiB to the GPU on every frame, as at every scale, because each picture is copied again. At 200 % (2560 × 1600) recording took 1,040 µs and the lavapipe queue wait 8.7 ms. Idling on the call stage at 150 % the window drew 120 frames a minute and used 209.5 ms of CPU a second, most of it lavapipe filling 2.25 times the pixels, and covered it drew nothing.
+The call stage at 150 % recorded in 751 µs at p50 and wrote 11.9 MiB to the GPU on every frame, as at every scale, because each picture is copied again. At 200 % (2560 × 1600) recording took 1,040 µs and the lavapipe queue wait 8.7 ms. Idling on the call stage at 150 % the window drew 120 frames a minute and used 209.5 ms of CPU a second, most of it lavapipe filling 2.25 times the pixels, and covered it drew nothing. As landed the call stage records in 818 µs at 150 % and 1,068 µs at 200 %, where the queue wait is 9.6 ms. Idling on it at 150 % the window draws 120 frames a minute without the focus and 123 with it and uses 205 ms of CPU a second, and covered it wakes 6 times a minute and draws nothing.
 
-The smoke test matched the CPU at 1×, 125 %, 150 % and 200 %, and at 150 % after losing the device. The stage benchmark's first pictures matched within 2 at 125 % and 200 %. At 150 % one dark pixel of the main window and of the popout differed by 3 (GPU 26, 26, 30 against CPU 24, 24, 27), in the rounded corner of a camera tile, where its fill, picture and border overlap the panel. Why the GPU and the CPU disagree there is not known yet. The picture-in-picture window matched exactly.
+The smoke test matched the CPU at 1×, 125 %, 150 % and 200 %, and at 150 % after losing the device, before and as landed. As landed, `STELLARR_SMOKE_PANIC=3` at 150 % reported the panic and did not abort. The stage benchmark's first pictures matched within 2 at 1×, 125 % and 200 %. At 150 % one dark pixel of the main window and of the popout differed by 3 (GPU 26, 26, 30 against CPU 24, 24, 27), in the rounded corner of a camera tile, where its fill, picture and border overlap the panel. Why the GPU and the CPU disagree there is not known yet. The picture-in-picture window matched exactly. The landed run gave the same pixels.
+
+Timed interface states no longer keep the window drawing. Copying an invite link, previewing a sound, recording or playing back a voice message, and testing a device each used to ask for a frame on every tick while they lasted. At 60 Hz that is about 84 frames for the 1.4 s "Copied" label, 300 for a five-second microphone test and 36,000 for a ten-minute recording. Each now tells the frame loop when its next visible change is due: the label's end, a preview's end, the recording clock's next second (then every 20 ms until it turns), and a device test every 50 ms. That makes 2 frames for the label, about one a second while recording, and twenty a second during a device test. Local players are also checked once a second, so an early device error still shows. These counts follow from the code, since no benchmark holds the window in those states. The idle chat scene is unchanged at 6, 3 and 3 wakeups a minute and no frames.
+
+Eased scrolling adds no work to a frame that is not scrolling. While a wheel or key scroll runs, the scene samples one cubic-bezier curve per frame and replays the step as an ordinary pixel scroll, so the drawing cost is that of a direct scroll of the same distance. Frames come through the existing redraw-after-present path only while the curve runs, and they stop when it lands. The scroll benchmark drives pixel scrolls with easing off, so it does not measure the eased path itself. Runs before and after it at 1× and 150 % differed by less than run-to-run noise, and GPU memory stayed at 40.9 and 68.4 MiB.
+
+With a screen reader on, `cargo test --release --locked -p stellarr-desktop accessibility_cost -- --ignored --nocapture` times an update of the accessibility tree. Moving the focus on every update, it took 16.8 µs at p50 with the 28 items of a 1280 × 800 window and 27.9 µs with the 39 of a 2560 × 1600 one, and an unchanged snapshot took a few nanoseconds. Each item finds its earlier node by scanning the earlier items, which grows with the square of their number. Grouping them in a hash map first was no faster at these counts: in one run each way it was 6 to 20 % slower, within what this host varies by. The scan stays.
