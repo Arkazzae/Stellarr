@@ -182,6 +182,20 @@ impl Recorder {
 }
 
 impl Surface {
+    /// Gives a recorder a new size at the same scale. Its atlas stays, so
+    /// the GPU's copy of it does too and a resize uploads no masks again.
+    pub fn resize_recorder(&mut self, width: u32, height: u32) {
+        assert!(self.recording.is_some(), "requires recorder");
+        let (dw, dh) = (
+            super::device_length(width, self.scale),
+            super::device_length(height, self.scale),
+        );
+        self.width = dw;
+        self.height = dh;
+        self.logical = (width, height);
+        self.clip = Rect::new(0, 0, dw, dh);
+    }
+
     /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
     /// Every baked glyph and icon fits the atlas at once. Additional custom
     /// masks use frame-local space; a frame whose masks exceed the atlas

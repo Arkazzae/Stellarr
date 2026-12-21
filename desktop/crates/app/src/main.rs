@@ -390,10 +390,15 @@ impl Win {
             ) != (w, h, scale)
             {
                 let laid_out = (self.canvas.width(), self.canvas.height()) == (w, h);
-                let largest = self.gpu.as_ref().map_or(8192, gpu::Gpu::largest_texture);
-                self.canvas = Surface::scaled_recorder(w, h, scale, largest);
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.forget_atlas();
+                if self.canvas.scale() == scale {
+                    // The masks stay valid, here and on the GPU.
+                    self.canvas.resize_recorder(w, h);
+                } else {
+                    let largest = self.gpu.as_ref().map_or(8192, gpu::Gpu::largest_texture);
+                    self.canvas = Surface::scaled_recorder(w, h, scale, largest);
+                    if let Some(gpu) = &mut self.gpu {
+                        gpu.forget_atlas();
+                    }
                 }
                 if !laid_out {
                     match (self.role, scene.shortcut_scene()) {
