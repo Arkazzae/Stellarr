@@ -834,11 +834,12 @@ fn the_drawer_over_a_room_activity_is_read() {
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     assert_eq!(c.activity_mode(), Some(Mode::Room));
-    assert!(!named(&c, "Konto"));
+    let gear = web!("common.openSettings");
+    assert!(!named(&c, gear));
     // The drawer lies over the activity, so its rows and the account row
     // are read, though they stand in the room's column.
     c.activate(Control::Menu);
-    assert!(c.shell.drawer && named(&c, "Konto"));
+    assert!(c.shell.drawer && named(&c, gear));
 }
 
 #[test]
@@ -855,6 +856,8 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         Suggestions,
         ReaderEmoji,
         Card,
+        Status,
+        StatusEmoji,
     }
     let cases = [
         (Over::Format, Mode::Room, false),
@@ -869,6 +872,10 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         (Over::ReaderEmoji, Mode::Room, false),
         (Over::Card, Mode::Room, true),
         (Over::Card, Mode::Window, false),
+        // The account's panel keeps to the rail; its emoji grid does not.
+        (Over::Status, Mode::Room, false),
+        (Over::StatusEmoji, Mode::Room, true),
+        (Over::StatusEmoji, Mode::Window, false),
     ];
     for (over, mode, covers) in cases {
         let mut c = scene(1280);
@@ -883,6 +890,11 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         match over {
             Over::Format => c.shell.format = true,
             Over::Emoji => c.emoji.open(),
+            Over::Status => c.toggle_account(),
+            Over::StatusEmoji => {
+                c.toggle_account();
+                c.open_account_grid();
+            }
             Over::Gifs => c.fixture_gifs(vec![0; 280 * 168 * 4]),
             Over::Suggestions => {
                 c.activity.session.as_mut().unwrap().focused = false;

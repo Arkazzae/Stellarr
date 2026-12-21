@@ -23,6 +23,7 @@ impl ChatScene {
     fn social_readable(&self) -> bool {
         let p = &self.social;
         p.open
+            && !self.appearance.open
             && !p.extra.open()
             && self.shell.card.is_none()
             && !self.gallery_open()
@@ -147,6 +148,10 @@ impl ChatScene {
                     if let Some((_, Some(about))) = self.footer_words(*c) {
                         node.set_description(about)
                     }
+                    if *c == Control::AccountMenu {
+                        node.set_has_popup(HasPopup::Dialog);
+                        node.set_expanded(self.account_open());
+                    }
                 }
                 _ => {}
             }
@@ -218,13 +223,7 @@ impl ChatScene {
                 }
             }
             Button::Back | Button::HideProfile => web!("common.close").into(),
-            Button::Exit => {
-                tr!("Wróć do serwera", "Back to the server", "Zurück zum Server").into()
-            }
-            Button::ExitRail if p.home.drawer => web!("common.close").into(),
-            Button::ExitRail => {
-                tr!("Wróć do serwera", "Back to the server", "Zurück zum Server").into()
-            }
+            Button::Exit => web!("shell.friendsAndMessages").into(),
             Button::Server(i) => {
                 let name = self.shell.servers.get(*i)?;
                 if public_text(name) {

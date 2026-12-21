@@ -97,6 +97,14 @@ impl Button {
     }
 }
 
+/// The area in which the shared emoji grid takes the place `r`.
+pub(crate) fn picker_area_of(r: Rect) -> Rect {
+    if r.width >= 392 {
+        Rect::new(r.x - 148, r.y - 14, 560, r.height + 80)
+    } else {
+        Rect::new(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
+    }
+}
 /// The pill over `entry`'s top-right corner for these slots, and each
 /// button in it; `None` slots are the rule.
 pub(crate) fn bar_layout(entry: Rect, slots: &[Option<Button>]) -> (Rect, Vec<(Button, Rect)>) {
@@ -155,6 +163,10 @@ impl ChatScene {
             self.images.emoji.contains_key(code)
         });
         keep_places(next, &self.entries.quick)
+    }
+    /// What this device picked last, newest first.
+    pub(crate) fn recent_emoji(&self) -> &[String] {
+        &self.entries.recent
     }
     /// Counts `emoji` as just used, from a reaction or from any picker, as
     /// the web's `pushRecentEmoji` does.
@@ -441,12 +453,7 @@ impl ChatScene {
     /// The area the shared emoji grid lays itself out in, chosen so the
     /// grid lands on `reaction_picker_rect`.
     fn reaction_picker_area(&self) -> Option<Rect> {
-        let r = self.reaction_picker_rect()?;
-        Some(if r.width >= 392 {
-            Rect::new(r.x - 148, r.y - 14, 560, r.height + 80)
-        } else {
-            Rect::new(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
-        })
+        self.reaction_picker_rect().map(picker_area_of)
     }
     pub(crate) fn open_reaction_picker(&mut self, i: usize, from: Option<Control>) {
         let Some(row) = self.room().messages.get(i) else {

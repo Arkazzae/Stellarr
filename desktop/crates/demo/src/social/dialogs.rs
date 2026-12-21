@@ -54,10 +54,8 @@ impl Panel {
     /// Whether the open step's field takes the old six-digit PIN: the
     /// backup is still the PIN kind (web's `migrationRequired`).
     pub(super) fn pin(&self) -> bool {
-        matches!(
-            self.security,
-            Some(Security::Renew | Security::Unlock | Security::History)
-        ) && self.backup.is_some_and(|b| b.legacy)
+        matches!(self.security, Some(Security::Unlock | Security::History))
+            && self.backup.is_some_and(|b| b.legacy)
     }
     fn card(&self) -> Option<Card> {
         let security = self.security.as_ref()?;
@@ -117,27 +115,6 @@ impl Panel {
                 card.body = field;
                 card.foot
                     .push(primary(tr!("Otwórz", "Open", "Öffnen"), filled));
-            }
-            Security::Renew => {
-                card.title = tr!(
-                    "Zmień kod odzyskiwania",
-                    "Change the recovery code",
-                    "Wiederherstellungscode ändern"
-                )
-                .into();
-                card.detail = if pin {
-                    web!("e2ee.migrate.unlock").into()
-                } else {
-                    tr!(
-                        "Wpisz obecny kod odzyskiwania. Liczba prób jest ograniczona.",
-                        "Enter the current recovery code. Attempts are limited.",
-                        "Aktuellen Wiederherstellungscode eingeben. Die Versuche sind begrenzt."
-                    )
-                    .into()
-                };
-                card.body = field;
-                card.foot
-                    .push(primary(web!("shell.createServerNext"), filled));
             }
             Security::Password(_) => {
                 card.title = tr!(
@@ -1134,11 +1111,8 @@ mod tests {
 
     #[test]
     fn an_old_pin_backup_takes_six_digits_in_boxes() {
-        let mut scene = chat();
-        scene.open_social();
-        scene.take_action();
-        scene.social_result(View::List(state()));
-        press(&mut scene, Button::Renew);
+        let mut scene = locked(960, 640);
+        press(&mut scene, Button::Unlock);
         assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
         scene.event(Event::Text("typed".into()), 0);
         // The backup says it is the old kind: the field turns into boxes and
@@ -1158,6 +1132,8 @@ mod tests {
         assert_eq!(scene.social.field.body, "123456");
         paint(&scene);
         press(&mut scene, Button::Submit);
+        // The core opens an old PIN backup only to move it to a recovery
+        // code, so the PIN goes there, as web asks right after the unlock.
         assert!(matches!(
             scene.take_action(),
             Some(Action::Social(Op::RenewBackup(pin))) if pin.reveal() == "123456"
@@ -1165,27 +1141,9 @@ mod tests {
         // A refusal keeps the card in boxes.
         scene.social_result(View::Error("x"));
         assert!(scene.social.pin());
-        // The card that unlocks a conversation asks for it the same way.
-        let mut locked = locked(960, 640);
-        locked.social_result(backup(true, 10));
-        press(&mut locked, Button::Unlock);
-        assert!(locked.social.pin());
-        assert_eq!(
-            locked.social.card().unwrap().detail,
-            web!("e2ee.migrate.unlock")
-        );
-        locked.event(Event::Text("654321".into()), 0);
-        paint(&locked);
-        locked.event(Event::Key(Key::Enter), 0);
-        // The core opens an old PIN backup only to move it to a recovery
-        // code, so the PIN goes there, as web asks right after the unlock.
-        assert!(matches!(
-            locked.take_action(),
-            Some(Action::Social(Op::RenewBackup(pin))) if pin.reveal() == "654321"
-        ));
         // A recovery code backup keeps the one field.
-        locked.social_result(backup(false, 10));
-        assert!(!locked.social.pin());
+        scene.social_result(backup(false, 10));
+        assert!(!scene.social.pin());
     }
 
     #[test]
@@ -1235,7 +1193,6 @@ mod tests {
             let steps: Vec<Box<dyn Fn() -> Security>> = vec![
                 Box::new(|| Security::Unlock),
                 Box::new(|| Security::History),
-                Box::new(|| Security::Renew),
                 Box::new(|| Security::Password("t".into())),
                 Box::new(|| Security::Backup(Secret::new("ABCDEF12-".repeat(7) + "ABCDEF12"))),
                 Box::new(|| {

@@ -268,11 +268,6 @@ fn live_more_than_four_channels_after_resize() {
             scene.draw(&mut Surface::new(w, h));
         }
     }
-    press(&mut scene, Control::AccountMenu);
-    assert_eq!(scene.take_action(), None);
-    scene.event(Event::Key(Key::Down), 0);
-    scene.event(Event::Key(Key::Enter), 0);
-    assert_eq!(scene.take_action(), Some(Action::Logout));
 }
 
 #[test]

@@ -11,6 +11,8 @@ use stellarr_ui::text::{LineBox, draw_weighted};
 /// The rail's left edge and width, the same as the server side's.
 const X: i32 = 68;
 const W: i32 = 248;
+/// Where the rail ends, and the drawer with it.
+pub(super) const END: i32 = X + W;
 const FIND_Y: i32 = 60;
 const FRIENDS_Y: i32 = 100;
 const CAPTION_Y: i32 = 148;
@@ -44,16 +46,18 @@ impl ChatScene {
     }
     /// Where the shared footer ends: on this rail's own footer row.
     pub(crate) fn dm_footer_bottom(&self) -> i32 {
-        self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 54
+        self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 78
     }
     /// Whether something covers the rail and the call in its footer: a
-    /// step's card, a composer tool, the scheduled list or an open picture.
+    /// step's card, a composer tool, the scheduled list, an open picture or
+    /// the settings.
     pub(crate) fn dm_rail_covered(&self) -> bool {
         let p = &self.social;
         p.security.is_some()
             || p.extra.open()
             || self.conversation_list_open()
             || self.gallery_open()
+            || self.appearance.open
     }
     /// The footer's control under the pointer and the one the keyboard is
     /// on, which this side keeps as its own buttons.
@@ -64,6 +68,12 @@ impl ChatScene {
             _ => None,
         };
         (footer(p.hover.as_ref()), footer(p.home.focus.as_ref()))
+    }
+    /// The keyboard on one of the footer's controls, or on nothing.
+    pub(crate) fn dm_footer_focus(&mut self, c: Option<Control>) {
+        let home = &mut self.social.home;
+        home.focus = c.map(Button::Footer);
+        home.find = false;
     }
     /// The dock's open panel: its rows, then its background, which takes any
     /// other press inside it.
@@ -80,14 +90,16 @@ impl ChatScene {
     pub(in crate::social) fn dm_footer_press(&mut self, c: Control) {
         self.activate(c);
     }
+    /// The rail as a drawer, brought in or put away.
+    pub(crate) fn dm_drawer(&mut self, open: bool) {
+        self.social.home.drawer = open;
+    }
     /// Your own activity's row pressed here: this side never shows an
-    /// activity, so the row leaves for the server side as the rail's back
-    /// button does, the open conversation's draft kept for it. False while
-    /// a security step holds the panel.
+    /// activity, so the row leaves for the server side. False while a
+    /// security step holds the panel.
     pub(crate) fn dm_activity_press(&mut self) -> bool {
-        self.social.home.drawer = false;
-        self.navigate(&Button::ExitRail);
-        !self.social.open
+        self.dm_drawer(false);
+        self.leave_direct()
     }
     /// Between the header and the footer: the part of the rail that scrolls,
     /// the find field and Friends with the conversations, as on the web. It
@@ -205,19 +217,8 @@ impl ChatScene {
         let mut footer = vec![];
         self.rail_activity_controls(&mut footer);
         self.dock_controls(&mut footer);
+        self.account_controls(&mut footer);
         out.extend(footer.into_iter().map(|(c, r)| (Button::Footer(c), r, "")));
-        if p.conversation.is_none() {
-            out.push((
-                Button::Renew,
-                Rect::new(X + 10, h - 45, 135, 34),
-                tr!("Kopia E2EE", "E2EE backup", "E2EE-Sicherung"),
-            ))
-        }
-        out.push((
-            Button::ExitRail,
-            Rect::new(X + W - 48, h - 45, 38, 34),
-            "arrowLeft",
-        ));
     }
     /// The column and the rail's ground, header, caption and empty line.
     pub(super) fn paint_dm_rail(&self, s: &mut Surface) {
@@ -263,6 +264,7 @@ impl ChatScene {
         });
         self.paint_rail_activity(s);
         self.paint_dock(s);
+        self.paint_account(s);
     }
     /// Paints a rail button the web's way. None leaves it to the shared
     /// painter: the footer buttons are the native rail's own.

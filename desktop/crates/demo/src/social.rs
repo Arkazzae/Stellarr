@@ -93,8 +93,6 @@ enum Security {
     Unlock,
     Review(String),
     Disable(Op),
-    /// The current recovery code, or the old six-digit PIN.
-    Renew,
     Replacement(Secret, String, bool),
     Migration(String),
     Password(String),
@@ -115,12 +113,10 @@ enum Button {
     /// "Pełny profil" in a conversation's profile: the person's card.
     FullProfile,
     Exit,
-    ExitRail,
     NewChat,
     Friends,
     History,
     Disable,
-    Renew,
     Back,
     Call,
     Browse,
@@ -215,7 +211,7 @@ impl Panel {
     fn backup_input(&self) -> bool {
         matches!(
             self.security,
-            Some(Security::Renew | Security::Password(_) | Security::History | Security::Unlock)
+            Some(Security::Password(_) | Security::History | Security::Unlock)
         )
     }
     fn editable(&self) -> bool {
@@ -1564,33 +1560,6 @@ impl ChatScene {
                 }
                 return;
             }
-            Button::Renew => {
-                if self
-                    .voice
-                    .as_ref()
-                    .is_some_and(|v| v.current.is_some() || v.source().is_some())
-                {
-                    p.notice = tr!(
-                        "Zakończ połączenie przed zmianą kodu.",
-                        "End the call before changing the code.",
-                        "Vor dem Codewechsel auflegen."
-                    );
-                    return;
-                }
-                if !p.field.body.is_empty() {
-                    p.notice = tr!(
-                        "Najpierw wyczyść pole.",
-                        "Clear the field first.",
-                        "Erst das Feld leeren."
-                    );
-                    return;
-                }
-                p.security = Some(Security::Renew);
-                p.notice = "";
-                p.hover = None;
-                self.quietly(Op::BackupState);
-                return;
-            }
             Button::Back if p.security.is_some() => {
                 stellarr_ui::text::clear_cache();
                 if p.backup_input() {
@@ -1638,9 +1607,7 @@ impl ChatScene {
                     p.hover = None;
                     return;
                 }
-                Some(
-                    Security::Renew | Security::Password(_) | Security::History | Security::Unlock,
-                ) => return,
+                Some(Security::Password(_) | Security::History | Security::Unlock) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 Some(Security::Enable) => {
                     let Some(c) = p.current() else { return };
@@ -1761,7 +1728,6 @@ impl ChatScene {
                         let Some(c) = p.current() else { return };
                         Op::Unlock(c.id.clone(), c.peer.id.clone(), value)
                     }
-                    Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
                     Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
                     _ => return,
                 }
@@ -2628,6 +2594,7 @@ mod tests {
     fn backup_replacement_requires_acknowledgement_and_separate_password() {
         let mut scene = chat();
         scene.open_social();
+        scene.take_action();
         scene.social_result(View::List(state()));
         let action = |s: &mut ChatScene, b: Button| {
             let rect = s
@@ -2638,13 +2605,6 @@ mod tests {
                 .1;
             click(s, rect);
         };
-        action(&mut scene, Button::Renew);
-        assert!(scene.social.private_fields());
-        scene.event(Event::Text("old".into()), 0);
-        action(&mut scene, Button::Submit);
-        assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::RenewBackup(code))) if code.reveal()=="old")
-        );
         scene.social_result(View::Replacement(
             Secret::new("new".into()),
             "ticket".into(),

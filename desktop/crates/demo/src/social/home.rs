@@ -498,6 +498,13 @@ impl ChatScene {
                 p.home.mouse = x;
                 p.home.focus = None;
             }
+            // A press beside the drawer only closes it, as on the web.
+            Event::Down if drawer && p.hover.is_none() && p.home.mouse >= rail::END => {
+                p.home.drawer = false;
+                p.home.find = false;
+                p.home.focus = None;
+                return None;
+            }
             Event::Tab { reverse } if !controls.is_empty() => {
                 // The dock's open panel takes presses on its background,
                 // which is no stop for the keyboard.
@@ -670,6 +677,23 @@ impl ChatScene {
         }
         Some(event)
     }
+    /// Leaves for the server side, the open conversation's draft kept for
+    /// it. False while a security step holds the panel.
+    pub(super) fn leave_direct(&mut self) -> bool {
+        let p = &mut self.social;
+        if p.security.is_some() {
+            return false;
+        }
+        p.park_dm_draft();
+        *p = Panel {
+            list: std::mem::take(&mut p.list),
+            ringing: std::mem::take(&mut p.ringing),
+            parked: std::mem::take(&mut p.parked),
+            ..Default::default()
+        };
+        self.focus.focused = Some(Control::Input);
+        true
+    }
     pub(super) fn navigate(&mut self, b: &Button) -> bool {
         let p = &mut self.social;
         p.home.focus = None;
@@ -684,7 +708,6 @@ impl ChatScene {
                 p.home.tab = Tab::Online;
                 p.scroll = 0;
             }
-            Button::ExitRail if p.home.drawer => p.home.drawer = false,
             // The lit conversations tile and the header's new conversation
             // both lead to Friends; the second opens everyone with the
             // search ready for a name, as on the web.
@@ -702,19 +725,10 @@ impl ChatScene {
                     return false;
                 }
             }
-            Button::ExitRail | Button::Server(_) => {
-                p.park_dm_draft();
-                *p = Panel {
-                    list: std::mem::take(&mut p.list),
-                    ringing: std::mem::take(&mut p.ringing),
-                    parked: std::mem::take(&mut p.parked),
-                    ..Default::default()
-                };
-                self.focus.focused = Some(Control::Input);
-                if let Button::Server(i) = b {
-                    self.activate(Control::Server(*i));
-                    return true;
-                }
+            Button::Server(i) => {
+                self.leave_direct();
+                self.activate(Control::Server(*i));
+                return true;
             }
             Button::HideProfile => p.home.profile = None,
             Button::Profile(id) => p.home.profile = Some(id.clone()),

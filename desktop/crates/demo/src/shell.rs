@@ -1,3 +1,4 @@
+mod account;
 mod events_row;
 mod motion;
 mod navigation;
@@ -231,6 +232,8 @@ pub(super) struct Shell {
     pub me_id: String,
     pub members: Vec<stellarr_client::Member>,
     pub card: Option<roster::Card>,
+    /// The panel over the account row, and the status written in it.
+    pub account: account::AccountPanel,
     pub menu: Option<roster::Menu>,
     pub relation: Option<stellarr_client::social::Op>,
     pub developer: bool,
@@ -706,7 +709,6 @@ impl ChatScene {
                 }
             }
             if self.live.is_some() {
-                let end = g.rail.x + g.rail.width as i32;
                 let bottom = g.rail.y + g.rail.height as i32 + 78 + self.footer_height() as i32;
                 let launcher = Rect::new(tile, bottom - 62, 46, 46);
                 list.push((Directory, launcher));
@@ -722,14 +724,12 @@ impl ChatScene {
                 if self.suggestions.allowed("manageServer") {
                     list.push((Invite, self.header_button(0)));
                 }
-                list.push((Admin, Rect::new(end - 46, bottom - 55, 32, 32)));
-                list.push((
-                    AccountMenu,
-                    Rect::new(g.rail.x + 6, bottom - 63, g.rail.width - 56, 48),
-                ));
             }
             self.rail_activity_controls(&mut list);
             self.dock_controls(&mut list);
+            if self.live.is_some() {
+                self.account_controls(&mut list);
+            }
             let dragging = self.dragging_rail();
             // Only a hovered or focused row can show a cog, so most frames
             // skip the per-row check entirely.
@@ -938,6 +938,7 @@ impl ChatScene {
     pub fn dismissible(&self) -> bool {
         self.shell.card.is_some()
             || self.shell.menu.is_some()
+            || self.account_open()
             || self.suggesting()
             || self.panel.open
             || self.emoji.is_open()
@@ -1158,6 +1159,7 @@ impl ChatScene {
             RailMenu(k) => self.run_channel_item(k),
             Admin => {
                 self.close_drawers();
+                self.dm_drawer(false);
                 self.open_user_settings();
             }
             Attach => self.open_attach(),
@@ -1229,10 +1231,7 @@ impl ChatScene {
                     self.focus.focused = Some(Input)
                 }
             }
-            AccountMenu => {
-                self.shell.drawer = false;
-                self.open_account_menu();
-            }
+            AccountMenu => self.toggle_account(),
             RailActivity => self.rail_activity_press(),
             RailActivityClose => self.rail_activity_close(),
             Latest => self.catch_up(),
@@ -1382,7 +1381,7 @@ impl ChatScene {
             return None;
         }
         let g = &self.geometry;
-        let y = if self.social.open {
+        let y = if self.direct_in_front() {
             g.h.saturating_sub(h)
         } else if self.appearance.open || self.tools.is_open() {
             0
@@ -1586,6 +1585,7 @@ impl ChatScene {
 mod media;
 #[cfg(test)]
 mod tests;
+pub(crate) use account::Part as AccountPart;
 pub(crate) use media::{
     ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face,
 };

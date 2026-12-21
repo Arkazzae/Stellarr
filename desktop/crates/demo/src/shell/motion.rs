@@ -107,10 +107,13 @@ impl ChatScene {
     /// `:focus-visible` does.
     pub(crate) fn note_input(&mut self, e: &Event) {
         match e {
-            Event::Down | Event::Secondary => self.shell.motion.keyboard = false,
-            Event::Tab { .. } | Event::Key(_) => self.shell.motion.keyboard = true,
+            Event::Down | Event::Secondary => self.rail_keyboard(false),
+            Event::Tab { .. } | Event::Key(_) => self.rail_keyboard(true),
             _ => {}
         }
+    }
+    pub(in crate::shell) fn rail_keyboard(&mut self, keys: bool) {
+        self.shell.motion.keyboard = keys;
     }
     /// Whether the keyboard was used last: `:focus-visible` for whatever
     /// has the focus.
@@ -267,7 +270,7 @@ impl ChatScene {
                 self.rail_focus_ring(s, Rect::new(r.x, r.y, 46, 46), 16, 2, false)
             }
             Invite | Manage | RailSettings(None) => self.rail_focus_ring(s, r, 16, 2, false),
-            AccountMenu => self.rail_focus_ring(s, r, 8, 2, false),
+            AccountMenu => self.rail_focus_ring(s, r, 10, 2, false),
             // Your own activity's row and its cross, inside their edge.
             RailActivity => self.rail_focus_ring(s, r, 10, -2, true),
             RailActivityClose => self.rail_focus_ring(s, r, 6, -2, true),

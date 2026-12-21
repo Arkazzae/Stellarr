@@ -14,6 +14,8 @@ macro_rules! web {
     ("account.changeBackground") => { tr!("Zmień tło", "Change background", "Hintergrund ändern") };
     ("account.changeEmail") => { tr!("Zmień e-mail", "Change email", "E-Mail ändern") };
     ("account.changePassword") => { tr!("Zmień hasło", "Change password", "Passwort ändern") };
+    ("account.chooseEmoji") => { tr!("Wybierz emoji", "Choose emoji", "Emoji auswählen") };
+    ("account.clearStatus") => { tr!("Wyczyść status", "Clear status", "Status löschen") };
     ("account.currentPassword") => { tr!("Obecne hasło", "Current password", "Aktuelles Passwort") };
     ("account.displayName") => { tr!("Nazwa wyświetlana", "Display name", "Anzeigename") };
     ("account.displayNameDetail") => { tr!("Widoczna na każdej liście i przy każdej wiadomości.", "Shown in every list and next to every message.", "Gezeigt in jeder Liste und neben jeder Nachricht.") };
@@ -47,6 +49,8 @@ macro_rules! web {
     ("account.repeatNewPassword") => { tr!("Powtórz nowe hasło", "Repeat new password", "Neues Passwort wiederholen") };
     ("account.setPassword") => { tr!("Ustaw hasło", "Set a password", "Passwort festlegen") };
     ("account.showPreview") => { tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen") };
+    ("account.statusPlaceholder") => { tr!("Jak się czujesz?", "How are you feeling?", "Wie geht es Ihnen?") };
+    ("account.yourStatus") => { tr!("Twój status", "Your status", "Ihr Status") };
     ("activities.back") => { tr!("Wróć", "Back", "Zurück") };
     ("activities.callVolume") => { tr!("Głośność rozmowy", "Call volume", "Lautstärke des Anrufs") };
     ("activities.categories") => { tr!("Kategorie", "Categories", "Kategorien") };
@@ -386,6 +390,7 @@ macro_rules! web {
     ("common.loading") => { tr!("Wczytywanie…", "Loading…", "Wird geladen…") };
     ("common.logout") => { tr!("Wyloguj się", "Log out", "Abmelden") };
     ("common.message") => { tr!("Wyślij wiadomość", "Send message", "Nachricht senden") };
+    ("common.openSettings") => { tr!("Ustawienia użytkownika", "User settings", "Benutzereinstellungen") };
     ("common.profile") => { tr!("Profil", "Profile", "Profil") };
     ("common.remove") => { tr!("Usuń", "Delete", "Löschen") };
     ("common.removeFriend") => { tr!("Usuń ze znajomych", "Remove friend", "Freund entfernen") };

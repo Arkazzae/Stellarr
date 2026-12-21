@@ -682,7 +682,7 @@ fn preview_friends() {
                             )));
                         }
                         _ => {
-                            scene.social.security = Some(Security::Renew);
+                            scene.social.security = Some(Security::Unlock);
                             scene.social.backup = Some(Backup {
                                 legacy: true,
                                 remaining: Some(10),

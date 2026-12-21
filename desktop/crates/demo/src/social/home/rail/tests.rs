@@ -227,7 +227,7 @@ fn lit_tile_goes_to_friends_and_a_server_tile_leaves() {
 
 #[test]
 fn everything_below_the_header_scrolls_until_the_last_row_shows() {
-    let mut s = scene(1280, 330);
+    let mut s = scene(1280, 354);
     // Find, Friends and the caption scroll with the rows, as on the web.
     assert_eq!(s.rail_max_scroll(), 44);
     s.event(Event::Move(150, 200), 0);
@@ -241,7 +241,7 @@ fn everything_below_the_header_scrolls_until_the_last_row_shows() {
     let last = rect(&s, &Button::Run(Op::Read("dm3".into(), None)));
     assert_eq!(last, Rect::new(76, ROWS_Y + 2 * ROW_STEP - 44, 232, 44));
     // A row half under the footer can still be reached by its visible part.
-    let mut s = scene(1280, 250);
+    let mut s = scene(1280, 274);
     let first = rect(&s, &Button::Run(Op::Read("dm1".into(), None)));
     assert_eq!((first.y, first.height), (ROWS_Y, 20));
     click(&mut s, first);
@@ -400,6 +400,13 @@ fn shot(s: &ChatScene, name: &str) {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), out).unwrap();
     }
 }
+/// What stands over the account row while something runs.
+fn running(c: Control) -> bool {
+    matches!(
+        c,
+        Control::RailActivity | Control::RailActivityClose | Control::Call(_)
+    )
+}
 /// The footer as a screen reader has it, name and description, in order.
 fn read_footer(s: &ChatScene, dm: bool) -> Vec<(String, Option<String>)> {
     use crate::accessibility::{Snapshot, Target};
@@ -408,11 +415,8 @@ fn read_footer(s: &ChatScene, dm: bool) -> Vec<(String, Option<String>)> {
         .items
         .into_iter()
         .filter(|i| match i.target() {
-            Target::Social(k) if dm => matches!(buttons[*k].0, Button::Footer(_)),
-            Target::Shell(c) if !dm => matches!(
-                c,
-                Control::RailActivity | Control::RailActivityClose | Control::Call(_)
-            ),
+            Target::Social(k) if dm => matches!(&buttons[*k].0, Button::Footer(c) if running(*c)),
+            Target::Shell(c) if !dm => running(*c),
             _ => false,
         })
         .map(|i| {
@@ -429,11 +433,11 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     let mut s = scene(1280, 800);
     let view = s.rail_view();
     // Nothing runs: the list reaches the rail's own footer row.
-    assert_eq!(view.y + view.height as i32, 800 - 54);
+    assert_eq!(view.y + view.height as i32, 800 - 78);
     assert!(
         !s.social_buttons()
             .iter()
-            .any(|(b, ..)| matches!(b, Button::Footer(_)))
+            .any(|(b, ..)| matches!(b, Button::Footer(c) if running(*c)))
     );
     // Your own activity: its row and its cross over the footer row, and
     // the list gives up the row's height.
@@ -443,9 +447,9 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     let row = footer(&s, Control::RailActivity).unwrap();
     let cross = footer(&s, Control::RailActivityClose).unwrap();
     let end = |r: Rect| r.y + r.height as i32;
-    assert!(row.y > end(s.rail_view()) && end(row) <= 800 - 54);
+    assert!(row.y > end(s.rail_view()) && end(row) <= 800 - 78);
     assert!(cross.x >= row.x + row.width as i32 && row.intersection(cross).is_none());
-    // The call's dock under it, over the rail's back button.
+    // The call's dock under it, over the account row.
     s.voice = Some(stellarr_client::voice::fixture());
     s.activate(Control::Voice(0));
     s.voice_update(stellarr_client::voice::Update::Connected(1));
@@ -455,7 +459,7 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     let status = footer(&s, Control::Call(Call::Status)).unwrap();
     let hang = footer(&s, Control::Call(Call::Hang)).unwrap();
     assert!(row.y > end(s.rail_view()) && end(row) <= status.y);
-    assert!(end(hang) <= rect(&s, &Button::ExitRail).y);
+    assert!(end(hang) <= footer(&s, Control::AccountMenu).unwrap().y);
     // No strip over the side: the call is in the rail, as on the web.
     assert!(s.voice_overlay().is_none());
     // Each ends, and the list has its height back.
@@ -466,7 +470,7 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     assert!(
         !s.social_buttons()
             .iter()
-            .any(|(b, ..)| matches!(b, Button::Footer(_)))
+            .any(|(b, ..)| matches!(b, Button::Footer(c) if running(*c)))
     );
 }
 
@@ -721,7 +725,7 @@ fn the_footer_reads_and_tabs_as_on_the_server_rail() {
     let mut tabbed = vec![Control::RailActivity];
     while let Some(c) = s
         .next(tabbed.last().copied(), false)
-        .filter(|c| matches!(c, Control::RailActivityClose | Control::Call(_)))
+        .filter(|&c| running(c) || matches!(c, Control::AccountMenu | Control::Admin))
     {
         tabbed.push(c);
     }

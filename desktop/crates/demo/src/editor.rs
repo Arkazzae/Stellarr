@@ -225,7 +225,7 @@ impl ChatScene {
         )
     }
     pub fn channel_emoji(&mut self, values: &[String]) -> bool {
-        if self.reaction_picker_emoji(values) {
+        if self.account_emoji(values) || self.reaction_picker_emoji(values) {
             return true;
         }
         if self.emoji.is_open() {
@@ -260,6 +260,9 @@ impl ChatScene {
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         if self.shell.card.is_some() {
             return self.profile_ime();
+        }
+        if let Some(at) = self.account_ime() {
+            return Some(at);
         }
         if self.gifs.open() {
             return Some(self.gif_ime());

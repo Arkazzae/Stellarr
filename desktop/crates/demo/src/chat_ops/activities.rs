@@ -785,8 +785,9 @@ impl ChatScene {
                     && (self.shell.drawer || self.overlay() || self.drawn_over_room())))
     }
     /// The composer's surfaces and a person's card count only where they are
-    /// drawn over the activity. The emoji and GIF pickers, the suggestions
-    /// and the card are painted after a room activity and before the window,
+    /// drawn over the activity. The emoji and GIF pickers, the suggestions,
+    /// the card and the account's panel with its own emoji grid are painted
+    /// after a room activity and before the window,
     /// so they cover a room activity where they reach into its column, and
     /// never a window. The formatting bar sits inside the composer, which a
     /// room activity is painted over, so it covers neither.
@@ -796,6 +797,7 @@ impl ChatScene {
             || self.gif_panel().is_some_and(over)
             || (self.suggesting() && over(self.suggestion_rect().0))
             || self.card_rect().is_some_and(over)
+            || self.account_over().is_some_and(over)
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
         // The question about a device lies over everything but a call coming in.

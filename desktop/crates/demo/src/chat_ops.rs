@@ -92,7 +92,6 @@ enum Pick {
     /// An action of the phone's sheet for a message of the open thread.
     ThreadAction(String, crate::transcript::Button),
     IntegrationLink(String),
-    SignOut,
     OpenWeb(String),
     Memo(memo::Step),
     Board(Box<board::Step>),
@@ -461,23 +460,6 @@ impl ChatScene {
         }
         self.tools.show(web!("message.actions"), "", items);
     }
-    pub(super) fn open_account_menu(&mut self) {
-        self.tools.show(
-            web!("settings.group.account"),
-            "",
-            vec![
-                admin::request(
-                    tr!(
-                        "Mój profil i preferencje",
-                        "My profile and preferences",
-                        "Profil und Einstellungen"
-                    ),
-                    stellarr_client::chat_ops::admin::Request::Account,
-                ),
-                (web!("common.logout").into(), Pick::SignOut),
-            ],
-        );
-    }
     /// The one way into the inbox: the card opens at once and fills when
     /// the first page arrives.
     pub(super) fn open_notifications(&mut self) {
@@ -676,9 +658,8 @@ impl ChatScene {
         );
     }
     pub(super) fn slash_form(&mut self, command: suggestions::Command) {
-        use stellarr_client::chat_ops::{
-            admin::Request,
-            agenda::{Request as ScheduleRequest, events::Action as Calendar},
+        use stellarr_client::chat_ops::agenda::{
+            Request as ScheduleRequest, events::Action as Calendar,
         };
         use suggestions::Command::*;
         let op = match command {
@@ -706,7 +687,10 @@ impl ChatScene {
                 self.open_channel_panel(1);
                 return;
             }
-            Status => Op::Admin(Request::Account),
+            Status => {
+                self.reveal_account();
+                return;
+            }
             Moderate(task, name) => {
                 self.tools.confirmation(name, task);
                 return;
@@ -1151,11 +1135,6 @@ impl ChatScene {
                 Some(op) => op,
                 None => return,
             },
-            Pick::SignOut => {
-                self.tools = Tools::default();
-                self.action = Some(Action::Logout);
-                return;
-            }
             Pick::Close => {
                 self.tools = Tools::default();
                 return;

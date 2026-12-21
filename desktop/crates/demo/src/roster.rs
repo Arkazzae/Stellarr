@@ -53,6 +53,7 @@ impl ChatScene {
             self.clear_profile_input();
         }
         self.drop_stale_menu();
+        self.account_heard();
         self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
     }
     pub(super) fn roster_toggle(&self) -> Rect {
@@ -266,7 +267,7 @@ impl ChatScene {
             icon(s, "dots", c.0, c.1, 16, ink);
         }
     }
-    fn speaking(&self, id: &str) -> bool {
+    pub(super) fn speaking(&self, id: &str) -> bool {
         self.voice.as_ref().is_some_and(|v| {
             v.participants().iter().any(|p| p.user_id == id && !p.muted) && v.speaking(id)
         })

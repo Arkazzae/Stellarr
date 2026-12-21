@@ -31,6 +31,8 @@ pub(super) enum Target {
     Activity(chat_ops::ActivityStop),
     /// A control of Friends and messages, by its place in the hit order.
     Social(usize),
+    /// A control of the panel over the account row.
+    Account(shell::AccountPart),
     /// Words read beside the controls, never pressed.
     Read,
     /// A step of a security change over the sheet, and its control by position.
@@ -176,6 +178,7 @@ impl Item {
                 return chat.security_step_focus(*k);
             }
             (Target::DeleteStop(k), None, Some(chat)) => return chat.delete_question_focus(*k),
+            (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
             {
@@ -274,7 +277,39 @@ impl ChatScene {
             // The open panel's background takes presses, not a name.
             Control::Call(shell::Call::Pop) => None,
             Control::Call(call) => Some((call.label(self.voice.as_ref()?).to_owned(), None)),
+            Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
+            Control::AccountMenu => {
+                let (name, state) = self.account_words();
+                let state = public_text(state).then(|| state.to_owned());
+                Some((name.to_owned(), state))
+            }
             _ => None,
+        }
+    }
+    /// The panel over the account row. What it stands over stays in reach,
+    /// as on the web.
+    fn accessible_account(&self, tree: &mut Snapshot) {
+        let Some((panel, parts)) = self.account_spoken() else {
+            return;
+        };
+        let mut node = Node::new(Role::Dialog);
+        node.set_label(web!("settings.group.account"));
+        tree.push(Target::Read, panel, node, false);
+        for spoken in parts {
+            let role = match spoken.part {
+                shell::AccountPart::Field => Role::TextInput,
+                _ => Role::Button,
+            };
+            let target = Target::Account(spoken.part);
+            let node = tree.control(target, spoken.rect, role, spoken.name, spoken.focused);
+            match (spoken.part, spoken.on) {
+                (shell::AccountPart::Emoji, Some(open)) => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(open);
+                }
+                (_, Some(on)) => node.set_toggled(Toggled::from(on)),
+                _ => {}
+            }
         }
     }
     fn accessible_drag(&self, tree: &mut Snapshot) {
@@ -482,7 +517,6 @@ impl ChatScene {
         if self.appearance.open
             && !self.shell.media_open
             && !self.tools.is_open()
-            && !self.social.open
             && !self.gallery_open()
             && !self.gifs.open()
             && !self.emoji.is_open()
@@ -498,9 +532,10 @@ impl ChatScene {
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);
         }
+        self.accessible_account(tree);
         // The scheduled list over a conversation covers it, as the
         // soundboard over the dock does.
-        if self.social.open && !self.conversation_list_open() && !self.dock_board_open() {
+        if self.direct_in_front() && !self.conversation_list_open() && !self.dock_board_open() {
             return self.accessible_social(tree);
         }
         if self.stage_panel()
@@ -643,7 +678,6 @@ impl ChatScene {
                     &item
                 }
                 Menu => web!("room.showChannels"),
-                Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
                 Manage => web!("shell.editServer"),
                 Invite => web!("shell.inviteToServer"),
                 RailSettings(None) => web!("channel.create"),
@@ -669,8 +703,7 @@ impl ChatScene {
                     item = self.channel_item_label(entry);
                     &item
                 }
-                AccountMenu => tr!("Konto", "Account", "Konto"),
-                RailActivity | RailActivityClose | Call(_) => {
+                RailActivity | RailActivityClose | Call(_) | AccountMenu | Admin => {
                     let Some((name, action)) = self.footer_words(c) else {
                         continue;
                     };
@@ -772,6 +805,10 @@ impl ChatScene {
                         .is_some_and(|t| self.shows_thread(i, &t.root.id) == Some(true)),
                 ),
                 Menu => node.set_expanded(self.shell.drawer),
+                AccountMenu => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(self.account_open());
+                }
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster if g.roster.width == 0 => node.set_toggled(Toggled::from(self.overlay())),
                 Directory => node.set_expanded(self.launcher_open()),

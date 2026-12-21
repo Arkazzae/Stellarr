@@ -163,6 +163,7 @@ impl ChatScene {
             .chain(self.invite_deadline())
             .chain(self.sound_deadline())
             .chain(self.memo_deadline())
+            .chain(self.account_deadline())
             .chain(self.shell.probe_due)
             .chain(self.shell.events.due())
             .min()

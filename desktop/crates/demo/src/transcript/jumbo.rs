@@ -121,6 +121,10 @@ fn within(table: &[(u32, u32)], c: char) -> bool {
         .is_ok()
 }
 
+/// A character an emoji may start with, a flag's letters included.
+pub(crate) fn pictographic(c: char) -> bool {
+    within(PICTOGRAPHIC, c) || ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
+}
 /// `EMOJI_ONLY`: space, pictographs and their components, nothing else.
 fn emoji_only(text: &str) -> bool {
     text.chars()

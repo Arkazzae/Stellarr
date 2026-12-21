@@ -20,11 +20,12 @@ mod toolbar;
 
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
+pub(crate) use jumbo::pictographic;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::OLDER_BAND;
-pub(crate) use toolbar::{BarKey, Button, bar_layout};
+pub(crate) use toolbar::{BarKey, Button, bar_layout, picker_area_of};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).

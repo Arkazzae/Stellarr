@@ -101,12 +101,22 @@ pub(super) fn presence_dot(
         33..=40 => (12, 2),
         _ => (16, 3),
     };
-    let past = dot as i32 * 3 / 10;
-    let (ox, oy) = (
-        x + size as i32 + past - dot as i32,
-        y + size as i32 + past - dot as i32,
-    );
-    s.rounded(Rect::new(ox, oy, dot, dot), dot / 2, line);
+    let by = size as i32 + dot as i32 * 3 / 10 - dot as i32;
+    presence_mark(s, (x + by, y + by), (dot, keyline), presence, line, tones);
+}
+/// The mark itself, `dot` px across with a `keyline` of `line` in it, which
+/// is also what shows through its cuts.
+pub(super) fn presence_mark(
+    s: &mut Surface,
+    (ox, oy): (i32, i32),
+    (dot, keyline): (u32, u32),
+    presence: &str,
+    line: Color,
+    tones: &appearance::Tones,
+) {
+    if keyline > 0 {
+        s.rounded(Rect::new(ox, oy, dot, dot), dot / 2, line);
+    }
     let inner = dot - 2 * keyline;
     let (ix, iy) = (ox + keyline as i32, oy + keyline as i32);
     let part = |p: u32| (inner * p + 50) / 100;
@@ -412,7 +422,6 @@ impl ChatScene {
         let rail = g.rail;
         let x = rail.x;
         let end = x + rail.width as i32;
-        let h = g.h as i32;
         // Both columns are one drawer under 768 px: a shadow in place of the
         // line at its edge.
         let drawer = g.w < 768;
@@ -429,50 +438,15 @@ impl ChatScene {
             icon(s, "brand", (x - 32) / 2, 19, 32, INK);
         }
         s.fill(Rect::new((x - 28) / 2, 68, 28, 1), LINE);
-        let (server, me, status) = self.live.as_ref().map_or(
-            (
-                "Klub Nocny",
-                PEOPLE[4].0,
-                tr!(
-                    "Demo · Esc: wróć",
-                    "Demo · Esc to return",
-                    "Demo · Esc zurück"
-                ),
-            ),
-            |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
-        );
+        let server = self
+            .live
+            .as_ref()
+            .map_or("Klub Nocny", |l| l.server.as_str());
         label(s, x + 10, 14, self.header_name_end(), server, 20, INK);
         let inside = rail.width - u32::from(!drawer);
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(x, 51, inside, 1), rule);
-        s.fill(Rect::new(x, h - 78, inside, 1), rule);
-        let member = self.shell.members.iter().find(|m| m.id == self.shell.me_id);
-        let status = if let Some(m) = member.filter(|_| status == "Połączono") {
-            self.member_avatar(s, x + 12, h - 55, 32, m);
-            m.custom_status
-                .as_deref()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| roster::own_state(m))
-        } else {
-            avatar(
-                self,
-                s,
-                x + 12,
-                h - 55,
-                32,
-                if self.shell.me_id.is_empty() {
-                    me
-                } else {
-                    &self.shell.me_id
-                },
-                Some(self.live.is_none() || status.contains("Połączono")),
-            );
-            language::connection(status)
-        };
-        let limit = end - if self.live.is_some() { 50 } else { 12 };
-        // `.account .who b`: 13 px at 550.
-        label_face(s, x + 50, h - 55, limit, me, Face::new(13, 550), INK);
-        label(s, x + 50, h - 38, limit, status, 12, DIM);
+        self.paint_account(s);
         let shifted = self.shifted_rail(list);
         let list = shifted
             .as_ref()
@@ -525,25 +499,7 @@ impl ChatScene {
                 ChannelCog(_) | VoiceCog(_) => s.with_clip(rail, |s| self.paint_cog(s, c, r)),
                 RailMenu(_) => {}
                 Occupant(..) => {}
-                Admin => {
-                    let hover = self.rail_hover(c);
-                    self.rail_wash(s, r, 6, OVER, hover);
-                    let at = (r.width as i32 - 18) / 2;
-                    icon(
-                        s,
-                        "gear",
-                        r.x + at,
-                        r.y + at,
-                        18,
-                        self.rail_lit(BODY, INK, hover),
-                    );
-                }
                 Social | Directory | Launch(_) => self.paint_column_tile(s, c, r),
-                AccountMenu => {
-                    if self.focus.hovered == Some(c) {
-                        s.border(r, 8, 1, LINE);
-                    }
-                }
                 _ => continue,
             }
             if let Some(preview) = &shifted
@@ -598,10 +554,16 @@ impl ChatScene {
             if !self.shell.media_open {
                 self.paint_pop(s);
             }
+            self.paint_account_panel(s);
             if self.conversation_list_open() || self.dock_board_open() {
                 self.draw_tools(s);
             }
             self.paint_dm_menu(s);
+            if self.appearance.open {
+                self.draw_appearance(s);
+                self.paint_security_step(s);
+                self.draw_tools(s);
+            }
             self.paint_voice_overlay(s);
             self.paint_card(s);
             return;
@@ -747,6 +709,7 @@ impl ChatScene {
         self.paint_entry_layers(s);
         self.draw_gifs(s);
         self.paint_channel_timing(s);
+        self.paint_account_panel(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);
         if !self.shell.media_open {

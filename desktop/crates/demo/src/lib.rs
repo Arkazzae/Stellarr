@@ -424,6 +424,10 @@ impl ChatScene {
             0
         }
     }
+    /// The messages side is on screen, with no settings over it.
+    fn direct_in_front(&self) -> bool {
+        self.social.open && !self.appearance.open
+    }
     pub fn cursor(&self) -> Cursor {
         if let Some(cursor) = self.activity_cursor() {
             return cursor;
@@ -434,10 +438,13 @@ impl ChatScene {
         if self.gifs.open() {
             return Cursor::Pointer;
         }
-        if self.appearance.open && !self.tools.is_open() && !self.social.open {
+        if let Some(cursor) = self.account_cursor() {
+            return cursor;
+        }
+        if self.appearance.open && !self.tools.is_open() {
             return self.security_cursor().unwrap_or(self.appearance.cursor());
         }
-        if self.social.open {
+        if self.direct_in_front() {
             if self.shell.card.is_some() {
                 return Cursor::Default;
             }
@@ -500,11 +507,14 @@ impl ChatScene {
         if self.gif_event(&event, now_ms) {
             return true;
         }
-        if self.appearance.open && !self.tools.is_open() && !self.social.open {
+        let Some(event) = self.account_event(event, now_ms) else {
+            return true;
+        };
+        if self.appearance.open && !self.tools.is_open() {
             self.appearance_event(event);
             return true;
         }
-        if self.social.open {
+        if self.direct_in_front() {
             // The scheduled list the bar over a conversation's field opens
             // lies over the conversation.
             if self.conversation_list_open() {
@@ -819,6 +829,7 @@ impl ChatScene {
             | self.call_tick(now_ms)
             | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
+            | self.account_tick(now_ms)
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
             | self.stage_tick(now_ms)

@@ -271,7 +271,7 @@ mod tests {
         open(&mut scene, "b");
         assert_eq!(scene.social.field.body, "do Oli");
         // So do the server side and the panel opened again.
-        assert!(scene.navigate(&Button::ExitRail));
+        assert!(scene.leave_direct());
         assert!(!scene.social.open);
         social(&mut scene);
         open(&mut scene, "b");
@@ -372,7 +372,6 @@ mod tests {
     fn codes_and_passwords_are_never_held_as_drafts() {
         for (security, typed) in [
             (Security::Unlock, "KOD"),
-            (Security::Renew, "KOD"),
             (Security::History, "KOD"),
             (Security::Password("t".into()), "haslo"),
         ] {
@@ -383,7 +382,6 @@ mod tests {
                 scene.put_draft(Spot::Direct("dm"), &words("tajne"));
                 scene.social.security = Some(match &security {
                     Security::Unlock => Security::Unlock,
-                    Security::Renew => Security::Renew,
                     Security::History => Security::History,
                     _ => Security::Password("t".into()),
                 });
@@ -434,7 +432,7 @@ mod tests {
             if away == 0 {
                 open(&mut scene, "b");
             } else {
-                scene.navigate(&Button::ExitRail);
+                scene.leave_direct();
                 assert!(!scene.social.open);
             }
             scene.social_result(if planned {
@@ -632,7 +630,7 @@ mod tests {
         social(&mut scene);
         open(&mut scene, "a");
         scene.event(Event::Text("do Leona".into()), 0);
-        assert!(scene.navigate(&Button::ExitRail));
+        assert!(scene.leave_direct());
         // A draft in each room, a call and the server's settings.
         scene.rooms[0].draft.body = "w ogólnym".into();
         scene.rooms[1].draft.body = "w podróżach".into();
