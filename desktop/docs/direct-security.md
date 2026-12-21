@@ -4,9 +4,23 @@ The hub sends `EncryptionAccountChanged` to the account's own sessions without a
 
 If that comparison fails or takes over 500 ms after the worker starts the check, the client locks the conversation. The independent voice socket stops encrypted media on the account event immediately, even if a later read would confirm the same keys. Rejoin explicitly after checking the conversation. Plain voice rooms are unaffected.
 
-A lost hub connection clears current and historical message keys, interrupts direct transfers, closes the encrypted call and removes decrypted text, attachment names and pending private drafts from the open conversation. The client also discards pending recovery-code changes. Previously saved files in Downloads remain. The safety-code pin remains in memory for the session so an identity change still requires review.
+A lost hub connection clears current and historical message keys, interrupts direct transfers, closes the encrypted call and removes decrypted text, attachment names and pending private drafts from the open conversation. The client also discards pending recovery-code changes. Previously saved files in Downloads remain. The safety-code pin remains in memory for the session so an identity change still requires review. A confirmed code also stays on this device.
 
 On reconnect, desktop reads the account again if it was in use and refreshes the open conversation's protection state. The hub does not replay missed epochs. Unlock again with the current recovery code. A conversation that was protected before disconnect stays blocked for plaintext sending until explicit confirmation.
+
+## Keys kept on this device
+
+After the recovery code opens the account backup, or after setup or a backup change, desktop keeps the validated backup payload on this device. An encryption device key registered by a backup change is kept the same way. Entering the recovery code again always opens the server backup and replaces the kept copy.
+
+- A random 256-bit wrapping key per instance and account goes to the system keystore. On Windows it is a DPAPI blob for the current user in `%LOCALAPPDATA%\stellarr\e2ee`, with no prompt. On Linux it is an item labelled "Stellarr Desktop E2EE" in the default Secret Service collection, such as GNOME Keyring or KWallet.
+- The backup payload and device key are sealed with AES-256-GCM under that wrapping key in a `.keys` file. The file sits in `%LOCALAPPDATA%\stellarr\e2ee` on Windows and in `$XDG_DATA_HOME/stellarr/e2ee` or `~/.local/share/stellarr/e2ee` on Linux. Linux creates the directory with mode 0700 and the file with 0600. File and item names are a hash of the instance address and account ID.
+- The keystore never receives account or device keys. The file never holds them in the clear. A file copied to another account or instance does not open.
+
+Desktop never unlocks the keystore or shows a keystore prompt. If there is no secret service, the keyring is locked or it does not answer within three seconds, keys stay in memory until sign-out or exit and nothing is written. A kept key that no longer matches the server's account key, for example after a reset elsewhere, is deleted.
+
+Signing out, or the server ending the session, deletes the wrapping key and the sealed file. If the keystore cannot be reached at that moment, the file is still deleted, which leaves the wrapping key useless. Closing the window or switching servers keeps both.
+
+Confirming a safety code with **Kody zgodne** in a locked conversation stores the 60 digits, up to 16 earlier confirmed codes and the time in a `.trust` file beside the keys. The file also records which contact each conversation belongs to and up to 16 public account keys per contact for history. It holds no secret and stays after sign-out, as on the web. When the contact's code differs from the confirmed one, unlocking stops with **Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.** until you compare and confirm the new code. A conversation that reports another contact stays locked.
 
 ## Attachments and retries
 
@@ -20,6 +34,7 @@ Run from the desktop directory with the local disposable API test setup describe
 
 ```sh
 cargo test --locked -p stellarr-client --lib
+cargo test --locked -p stellarr-client --lib e2ee::locker
 cargo test --locked -p stellarr-client --test wire account_echo_timeout_and_reconnect_revalidation
 cargo test --locked -p stellarr-client --test real_api social:: -- --ignored
 cargo test --locked -p stellarr-demo --lib social::

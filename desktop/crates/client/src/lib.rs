@@ -5,6 +5,7 @@ mod auth;
 pub use auth::{Access, Enroll, Enrollment, Recovery};
 pub mod chat_ops;
 mod e2ee;
+pub use e2ee::keep_on_device;
 pub mod gifs;
 mod http;
 pub mod images;

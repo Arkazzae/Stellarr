@@ -1,6 +1,8 @@
 //! Native v2 account backups and conversation epochs. Private account keys
-//! are discarded after opening the conversation.
+//! are discarded after opening the conversation. The validated backup payload
+//! can stay sealed on this device between sign-ins (see `locker`).
 mod files;
+mod locker;
 mod setup;
 use crate::{
     INVALID, NETWORK, ResultWire,
@@ -9,6 +11,8 @@ use crate::{
 };
 use aws_lc_rs::agreement::{self, PrivateKey, UnparsedPublicKey, X25519};
 use data_encoding::BASE64;
+pub(crate) use locker::Locker;
+pub use locker::keep_on_device;
 use ring::{
     aead, hkdf, pbkdf2,
     rand::{SecureRandom, SystemRandom},
@@ -22,6 +26,8 @@ use zeroize::Zeroizing;
 const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
 const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
+const CHANGED: &str = "Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.";
+const CODE: &str = "Wpisz kod odzyskiwania.";
 type Bytes = Zeroizing<Vec<u8>>;
 
 fn decode(s: &str) -> ResultWire<Bytes> {
@@ -165,6 +171,14 @@ fn checked_private(encoded: &str, public: &str) -> ResultWire<PrivateKey> {
 }
 
 fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<Account> {
+    if field(answer, "accountKeyId")? != field(own, "keyId")? {
+        return Err(LOCKED);
+    }
+    account_payload(open(enc, answer, b"")?, own)
+}
+
+// Binds a decrypted v2 backup to the server's current account key.
+fn account_payload(payload: Bytes, own: &Value) -> ResultWire<Account> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Archive<'a> {
@@ -180,10 +194,9 @@ fn account_key(enc: &[u8], answer: &Value, own: &Value) -> ResultWire<Account> {
         #[serde(borrow)]
         archived: Option<Archive<'a>>,
     }
-    if field(answer, "accountKeyId")? != field(own, "keyId")? || own["algorithm"] != "x25519" {
+    if own["algorithm"] != "x25519" {
         return Err(LOCKED);
     }
-    let payload = open(enc, answer, b"")?;
     let backup: Backup = serde_json::from_slice(&payload).map_err(|_| BACKUP)?;
     if backup.version != 2 {
         return Err(BACKUP);
@@ -436,12 +449,38 @@ pub(crate) struct Vault {
     pub(crate) calls: tokio::sync::watch::Sender<Option<std::sync::Weak<Epoch>>>,
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
-    known_peers: HashMap<String, Vec<Value>>,
+    locker: Locker,
     reading: Option<String>,
     protected: HashSet<String>,
     confirmed_plain: HashSet<String>,
 }
 impl Vault {
+    pub(crate) fn new(locker: Locker) -> Self {
+        Self {
+            locker,
+            ..Default::default()
+        }
+    }
+
+    /// Sign-out or an ended session: this device's keys go, confirmations stay.
+    pub(crate) async fn forget(&mut self) {
+        self.lock();
+        self.device = None;
+        self.account = None;
+        self.locker.forget().await;
+    }
+
+    // An empty code asks for the key kept on this device. A code always goes
+    // through the backup, whose result is then kept.
+    async fn account_key(&mut self, api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
+        if code.is_empty() {
+            return self.locker.account(own).await?.ok_or(CODE);
+        }
+        let account = restore(api, code, own).await?;
+        self.locker.keep(own, &account.payload).await;
+        Ok(account)
+    }
+
     async fn account(api: &Api) -> ResultWire<Value> {
         let account: Value =
             http::read(api.session(api.client.get(format!("{}/api/me/encryption", api.origin))))
@@ -568,14 +607,7 @@ impl Vault {
     }
     fn remember(&mut self, peer: &str, pin: String, keys: &Value) {
         self.pins.insert(peer.into(), pin);
-        let seen = self.known_peers.entry(peer.into()).or_default();
-        let other = &keys["peer"]["accountKey"];
-        if !seen.contains(other) {
-            if seen.len() >= 16 {
-                seen.remove(0);
-            }
-            seen.push(other.clone());
-        }
+        self.locker.trust.know(peer, &keys["peer"]["accountKey"]);
     }
     pub async fn review(
         &mut self,
@@ -590,15 +622,22 @@ impl Vault {
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || me == peer
+            || !self.locker.trust.bind(id, peer)
         {
             return Err(LOCKED);
         }
         let pin = setup::safety(&keys)?;
         if let Some(expected) = confirmed {
-            if pin != expected || self.active.is_some() {
+            // An open conversation may confirm only the code it was opened with.
+            if pin != expected
+                || self.active.as_ref().is_some_and(|e| {
+                    e.conversation != id || setup::safety(&e.directory).ok().as_ref() != Some(&pin)
+                })
+            {
                 return Err(LOCKED);
             }
             self.remember(peer, pin.clone(), &keys);
+            self.locker.trust.verify(peer, &pin);
         }
         Ok(pin)
     }
@@ -626,12 +665,17 @@ impl Vault {
                     Some("off" | "requested")
                 ))
             || me == peer
+            || !self.locker.trust.bind(id, peer)
         {
             return Err(LOCKED);
         }
         let pin = setup::safety(&keys)?;
-        if self.pins.get(peer).is_some_and(|known| known != &pin) {
-            return Err("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.");
+        // Session pins and persisted confirmations both refuse a new code
+        // until it is compared again.
+        if self.pins.get(peer).is_some_and(|known| known != &pin)
+            || self.locker.trust.changed(peer, &pin)
+        {
+            return Err(CHANGED);
         }
         let account = Self::account(api).await?;
         if account["accountKey"] != keys["self"]["accountKey"]
@@ -640,10 +684,12 @@ impl Vault {
             return Err(LOCKED);
         }
         self.account = Some(account);
-        let private = restore(api, code, &keys["self"]["accountKey"]).await?;
-        let previous = self.known_peers.get(peer).map_or(&[][..], Vec::as_slice);
+        let private = self
+            .account_key(api, code, &keys["self"]["accountKey"])
+            .await?;
+        let previous = self.locker.trust.known(peer).to_vec();
         if purpose == Purpose::Read {
-            let history = setup::history(api, &private, &keys, previous).await?;
+            let history = setup::history(api, &private, &keys, &previous).await?;
             if history.is_empty() || directory(api, id).await? != keys {
                 return Err("Brak dostępnych kluczy historii.");
             }
@@ -658,7 +704,7 @@ impl Vault {
             keys
         };
         let active = Epoch::load(&private.active, keys, me, peer, id)?;
-        self.older = setup::history(api, &private, &active.directory, previous).await?;
+        self.older = setup::history(api, &private, &active.directory, &previous).await?;
         if directory(api, id).await? != active.directory {
             return Err(LOCKED);
         }

@@ -64,6 +64,7 @@ messages! {
     ("Potrzebna kopia klucza E2EE w wersji 2.", "E2EE key backup version 2 required.", "E2EE-Schlüsselsicherung Version 2 erforderlich."),
     ("Nie można otworzyć kopii. Sprawdź kod odzyskiwania.", "Cannot open backup. Check recovery code.", "Sicherung nicht lesbar. Wiederherstellungscode prüfen."),
     ("Ostatnia próba. Sprawdź kopię w aplikacji webowej.", "Last attempt. Check your backup in the web app.", "Letzter Versuch. Sicherung in Web-App prüfen."),
+    ("Wpisz kod odzyskiwania.", "Enter your recovery code.", "Wiederherstellungscode eingeben."),
     ("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.", "Safety code changed. Verify the other person.", "Sicherheitscode geändert. Identität prüfen."),
     ("Brak dostępnych kluczy historii.", "No history keys available.", "Keine Verlaufsschlüssel verfügbar."),
     ("Stan E2EE uległ zmianie. Odśwież rozmowę.", "E2EE changed. Refresh chat.", "E2EE geändert. Chat aktualisieren."),

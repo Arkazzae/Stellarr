@@ -2,7 +2,7 @@ use super::*;
 use crate::social::Secret;
 use data_encoding::HEXUPPER;
 
-fn random<const N: usize>() -> ResultWire<Zeroizing<[u8; N]>> {
+pub(super) fn random<const N: usize>() -> ResultWire<Zeroizing<[u8; N]>> {
     let mut out = Zeroizing::new([0; N]);
     SystemRandom::new()
         .fill(out.as_mut())
@@ -37,7 +37,9 @@ fn new_key() -> ResultWire<(PrivateKey, String)> {
     Ok((private, public))
 }
 
-fn fresh_identity(archive: Option<(&Value, &[u8])>) -> ResultWire<(String, Zeroizing<String>)> {
+pub(super) fn fresh_identity(
+    archive: Option<(&Value, &[u8])>,
+) -> ResultWire<(String, Zeroizing<String>)> {
     let raw = random::<32>()?;
     let key = PrivateKey::from_private_key(&X25519, raw.as_ref()).map_err(|_| INVALID)?;
     let public = BASE64.encode(key.compute_public_key().map_err(|_| INVALID)?.as_ref());
@@ -87,7 +89,12 @@ pub(crate) async fn setup(vault: &mut Vault, api: &Api, code: &str) -> ResultWir
     if answer["accountKey"]["publicKey"] != public {
         return Err(LOCKED);
     }
-    vault.account = Some(Vault::stamp(answer)?);
+    let account = Vault::stamp(answer)?;
+    vault
+        .locker
+        .keep(&account["accountKey"], body.as_bytes())
+        .await;
+    vault.account = Some(account);
     Ok(())
 }
 
@@ -317,9 +324,20 @@ pub(super) struct Pending {
     account_id: String,
     backup: Value,
     migration: Option<String>,
+    // The backup payload, kept on this device once the server confirms.
+    payload: Bytes,
     created: std::time::Instant,
 }
+
+// A device key from raw bytes, so this device can keep it between sign-ins.
+pub(super) fn device_key() -> ResultWire<(PrivateKey, String, Zeroizing<[u8; 32]>)> {
+    let raw = random::<32>()?;
+    let key = PrivateKey::from_private_key(&X25519, raw.as_ref()).map_err(|_| INVALID)?;
+    let public = BASE64.encode(key.compute_public_key().map_err(|_| INVALID)?.as_ref());
+    Ok((key, public, raw))
+}
 impl Vault {
+    /// An empty `current` code uses the account key kept on this device.
     pub async fn prepare_replacement(
         &mut self,
         api: &Api,
@@ -332,7 +350,7 @@ impl Vault {
         let own = &account["accountKey"];
         let account_id = field(own, "keyId")?.to_owned();
         let code = recovery_code()?;
-        let (backup, migration) = if account["recoveryVersion"] == 1 {
+        let (backup, migration, payload) = if account["recoveryVersion"] == 1 {
             let (enc, answer) = unlock_backup(api, current, 1).await?;
             if answer["accountKeyId"] != account_id {
                 return Err(LOCKED);
@@ -342,10 +360,15 @@ impl Vault {
             (
                 seal_backup(code.reveal(), payload.as_bytes()).await?,
                 Some(public),
+                Zeroizing::new(payload.as_bytes().to_vec()),
             )
         } else if account["recoveryVersion"] == 2 {
-            let restored = restore(api, current, own).await?;
-            (seal_backup(code.reveal(), &restored.payload).await?, None)
+            let restored = self.account_key(api, current, own).await?;
+            (
+                seal_backup(code.reveal(), &restored.payload).await?,
+                None,
+                restored.payload,
+            )
         } else {
             return Err(BACKUP);
         };
@@ -356,6 +379,7 @@ impl Vault {
             account_id,
             backup,
             migration,
+            payload,
             created: std::time::Instant::now(),
         });
         Ok((code, ticket, legacy))
@@ -420,6 +444,7 @@ impl Vault {
             {
                 return Err(INVALID);
             }
+            self.locker.keep(key, &pending.payload).await;
             return Ok(());
         }
         let put = || {
@@ -439,7 +464,15 @@ impl Vault {
             }
             // Only register for this session after password verification. The
             // server invalidates stale epochs when the device list changes.
-            let (key, public) = new_key()?;
+            // A key kept from an earlier sign-in is registered again.
+            let (key, public) = match self.locker.device() {
+                Some(kept) => kept,
+                None => {
+                    let (key, public, raw) = device_key()?;
+                    self.locker.keep_device(&public, raw.as_ref()).await;
+                    (key, public)
+                }
+            };
             let device:Value=http::read(api.session(api.client.post(format!("{base}/devices"))).json(&json!({"algorithm":"x25519","publicKey":public,"label":"Stellarr Desktop"}))).await?;
             if device["current"] != true
                 || device["publicKey"] != public
@@ -457,6 +490,9 @@ impl Vault {
         let status: Value = http::decode(reply).await?;
         if status["failedAttempts"] != 0 || status["iterations"] != pending.backup["iterations"] {
             return Err(INVALID);
+        }
+        if let Some(own) = self.account.as_ref().map(|a| a["accountKey"].clone()) {
+            self.locker.keep(&own, &pending.payload).await;
         }
         Ok(())
     }

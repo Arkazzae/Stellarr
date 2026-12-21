@@ -1,0 +1,582 @@
+//! Keys this device keeps between sign-ins, as the web client keeps them in
+//! IndexedDB. The system keystore guards one random wrapping key per instance
+//! and account. The validated account backup payload and this device's key
+//! are sealed with it in a local file, so the keystore never holds them.
+//! Confirmed safety codes hold no secret and stay in a plain file beside it.
+//! Signing out deletes the wrapping key and the sealed file. Confirmations
+//! remain, as on the web.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+mod windows;
+
+use super::*;
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, Fault>> + Send + 'a>>;
+
+/// Why keys stay in memory until sign-out or exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The app did not ask to keep keys, as in tests.
+    Off,
+    /// The system has no keystore service.
+    Missing,
+    /// The keystore is locked.
+    Locked,
+    /// Reading or writing failed.
+    Failed,
+}
+
+/// Where this device keeps its encryption keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    /// Sealed on disk under a wrapping key held by the system keystore.
+    System,
+    /// In memory for this session only.
+    Session(Fault),
+}
+
+/// One secret per item. Implementations never see account or device keys.
+pub trait Keystore: Send + Sync {
+    fn load<'a>(&'a self, item: &'a str) -> Pending<'a, Option<Bytes>>;
+    fn save<'a>(&'a self, item: &'a str, secret: &'a [u8]) -> Pending<'a, ()>;
+    fn delete<'a>(&'a self, item: &'a str) -> Pending<'a, ()>;
+}
+
+/// The keystore of a session without one, and the fake one in tests.
+#[derive(Default)]
+pub struct Memory {
+    items: Mutex<HashMap<String, Bytes>>,
+    fault: Mutex<Option<Fault>>,
+}
+impl Memory {
+    #[cfg(test)]
+    pub(crate) fn fail(&self, fault: Option<Fault>) {
+        *self.fault.lock().unwrap() = fault;
+    }
+    #[cfg(test)]
+    pub(crate) fn holds(&self, item: &str) -> bool {
+        self.items.lock().unwrap().contains_key(item)
+    }
+    fn with<T>(&self, job: impl FnOnce(&mut HashMap<String, Bytes>) -> T) -> Result<T, Fault> {
+        if let Some(fault) = *self.fault.lock().map_err(|_| Fault::Failed)? {
+            return Err(fault);
+        }
+        Ok(job(&mut *self.items.lock().map_err(|_| Fault::Failed)?))
+    }
+}
+impl Keystore for Memory {
+    fn load<'a>(&'a self, item: &'a str) -> Pending<'a, Option<Bytes>> {
+        Box::pin(std::future::ready(self.with(|m| m.get(item).cloned())))
+    }
+    fn save<'a>(&'a self, item: &'a str, secret: &'a [u8]) -> Pending<'a, ()> {
+        let secret = Zeroizing::new(secret.to_vec());
+        Box::pin(std::future::ready(self.with(|m| {
+            m.insert(item.to_owned(), secret);
+        })))
+    }
+    fn delete<'a>(&'a self, item: &'a str) -> Pending<'a, ()> {
+        Box::pin(std::future::ready(self.with(|m| {
+            m.remove(item);
+        })))
+    }
+}
+
+static KEEP: AtomicBool = AtomicBool::new(false);
+
+/// Keeps this device's encryption keys between sign-ins. Without this call,
+/// as in tests, keys stay in memory until sign-out or exit.
+pub fn keep_on_device() {
+    KEEP.store(true, Ordering::Relaxed)
+}
+
+// A keystore that does not answer must not hold up sign-in or unlocking.
+async fn timed<T>(job: Pending<'_, T>) -> Result<T, Fault> {
+    tokio::time::timeout(std::time::Duration::from_secs(3), job)
+        .await
+        .unwrap_or(Err(Fault::Failed))
+}
+
+fn directory() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    }?;
+    base.is_absolute()
+        .then(|| base.join("stellarr").join("e2ee"))
+}
+
+#[cfg(target_os = "linux")]
+fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
+    Some(Arc::new(linux::SecretService))
+}
+#[cfg(windows)]
+fn system(dir: &Path) -> Option<Arc<dyn Keystore>> {
+    Some(Arc::new(windows::Dpapi(dir.to_owned())))
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
+    None
+}
+
+// Names files and keystore items without revealing the instance or account.
+fn item(origin: &str, user: &str) -> String {
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    for part in ["stellarr/e2ee/local/v1", origin, user] {
+        hash.update(&(part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    data_encoding::HEXLOWER.encode(&hash.finish().as_ref()[..16])
+}
+
+pub(super) fn read_limited(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+pub(super) fn store_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.create_new(true).write(true).open(&tmp)?;
+    let result = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    let result = result.and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+// An unremovable file still needs the deleted wrapping key.
+fn remove(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Local<'a> {
+    version: u8,
+    #[serde(borrow)]
+    account: Option<Kept<'a>>,
+    #[serde(borrow)]
+    device: Option<Kept<'a>>,
+}
+// The account entry carries the exact backup payload, the device entry the
+// raw private scalar. Both are bound to a public key the server reports.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Kept<'a> {
+    #[serde(default)]
+    key_id: &'a str,
+    public_key: &'a str,
+    secret: &'a str,
+}
+struct Entry {
+    key_id: String,
+    public_key: String,
+    secret: Bytes,
+}
+
+pub(crate) struct Locker {
+    store: Arc<dyn Keystore>,
+    dir: Option<PathBuf>,
+    item: String,
+    storage: Storage,
+    wrap: Option<Bytes>,
+    // The sealed entries when nothing is written to disk.
+    sealed: Option<Value>,
+    pub(super) trust: Trust,
+}
+impl Default for Locker {
+    fn default() -> Self {
+        Self::session(Fault::Off)
+    }
+}
+impl Locker {
+    fn session(fault: Fault) -> Self {
+        Self {
+            store: Arc::new(Memory::default()),
+            dir: None,
+            item: String::new(),
+            storage: Storage::Session(fault),
+            wrap: None,
+            sealed: None,
+            trust: Trust::default(),
+        }
+    }
+
+    /// Reads the wrapping key once per sign-in. A missing, locked or failing
+    /// keystore leaves keys in memory for this session.
+    pub(crate) async fn open(origin: &str, user: &str) -> Self {
+        if !KEEP.load(Ordering::Relaxed) {
+            return Self::default();
+        }
+        let Some(dir) = directory() else {
+            return Self::session(Fault::Missing);
+        };
+        match system(&dir) {
+            Some(store) => Self::with(store, dir, origin, user).await,
+            None => {
+                let mut locker = Self::session(Fault::Missing);
+                locker.trust = Trust::load(dir.join(format!("{}.trust", item(origin, user))));
+                locker
+            }
+        }
+    }
+
+    pub(crate) async fn with(
+        store: Arc<dyn Keystore>,
+        dir: PathBuf,
+        origin: &str,
+        user: &str,
+    ) -> Self {
+        let item = item(origin, user);
+        let mut locker = Self {
+            trust: Trust::load(dir.join(format!("{item}.trust"))),
+            store,
+            dir: Some(dir),
+            item,
+            storage: Storage::System,
+            wrap: None,
+            sealed: None,
+        };
+        match timed(locker.store.load(&locker.item)).await {
+            Ok(Some(key)) if key.len() == 32 => locker.wrap = Some(key),
+            // Without its wrapping key a sealed file opens nothing.
+            Ok(_) => locker.remove_file(),
+            Err(fault) => locker.storage = Storage::Session(fault),
+        }
+        locker
+    }
+
+    fn file(&self) -> Option<PathBuf> {
+        Some(self.dir.as_ref()?.join(format!("{}.keys", self.item)))
+    }
+    fn remove_file(&mut self) {
+        if let Some(path) = self.file() {
+            remove(&path)
+        }
+        self.sealed = None;
+    }
+    fn aad(&self) -> String {
+        format!("stellarr/e2ee/local/v1|{}", self.item)
+    }
+
+    fn local(&self) -> Option<Bytes> {
+        let wrap = self.wrap.as_ref()?;
+        let sealed = if self.storage == Storage::System {
+            serde_json::from_slice(&read_limited(&self.file()?, 64 * 1024)?).ok()?
+        } else {
+            self.sealed.clone()?
+        };
+        open(wrap, &sealed, self.aad().as_bytes()).ok()
+    }
+
+    fn entries(&self) -> (Option<Entry>, Option<Entry>) {
+        let Some(local) = self.local() else {
+            return (None, None);
+        };
+        let Ok(parsed) = serde_json::from_slice::<Local>(&local) else {
+            return (None, None);
+        };
+        if parsed.version != 1 {
+            return (None, None);
+        }
+        let entry = |kept: Option<Kept>| {
+            let kept = kept?;
+            Some(Entry {
+                key_id: kept.key_id.to_owned(),
+                public_key: kept.public_key.to_owned(),
+                secret: decode(kept.secret).ok()?,
+            })
+        };
+        (entry(parsed.account), entry(parsed.device))
+    }
+
+    async fn write(&mut self, account: Option<&Entry>, device: Option<&Entry>) {
+        if account.is_none() && device.is_none() {
+            return self.remove_file();
+        }
+        let size = |e: Option<&Entry>| {
+            e.map_or(0, |e| {
+                e.key_id.len() + e.public_key.len() + e.secret.len().div_ceil(3) * 4 + 64
+            })
+        };
+        let mut body = Zeroizing::new(String::with_capacity(32 + size(account) + size(device)));
+        body.push_str(r#"{"version":1"#);
+        for (name, entry) in [("account", account), ("device", device)] {
+            let Some(entry) = entry else { continue };
+            // Both interpolated fields are restricted to safe ASCII. Keep the
+            // secret in this single, pre-sized, zeroizing buffer.
+            if !(entry.key_id.is_empty() || http::valid_id(&entry.key_id))
+                || !decode(&entry.public_key).is_ok_and(|k| k.len() == 32)
+            {
+                return;
+            }
+            body.push_str(r#",""#);
+            body.push_str(name);
+            body.push_str(r#"":{"keyId":""#);
+            body.push_str(&entry.key_id);
+            body.push_str(r#"","publicKey":""#);
+            body.push_str(&entry.public_key);
+            body.push_str(r#"","secret":""#);
+            BASE64.encode_append(&entry.secret, &mut body);
+            body.push_str(r#""}"#);
+        }
+        body.push('}');
+        if self.wrap.is_none() {
+            let Ok(key) = setup::random::<32>() else {
+                return;
+            };
+            let key = Zeroizing::new(key.to_vec());
+            if self.storage == Storage::System
+                && let Err(fault) = timed(self.store.save(&self.item, &key)).await
+            {
+                self.storage = Storage::Session(fault);
+            }
+            self.wrap = Some(key);
+        }
+        let Some(wrap) = &self.wrap else { return };
+        let Ok(sealed) = seal(wrap, body.as_bytes(), self.aad().as_bytes()) else {
+            return;
+        };
+        if self.storage == Storage::System {
+            if let Some(path) = self.file()
+                && store_file(&path, sealed.to_string().as_bytes()).is_ok()
+            {
+                return;
+            }
+            self.storage = Storage::Session(Fault::Failed);
+        }
+        self.sealed = Some(sealed);
+    }
+
+    /// The account key kept for `own`, the server's current account key. A
+    /// copy for any other key is deleted: a reset elsewhere left it behind.
+    pub(super) async fn account(&mut self, own: &Value) -> ResultWire<Option<Account>> {
+        let (account, device) = self.entries();
+        let Some(kept) = account else {
+            return Ok(None);
+        };
+        if kept.key_id != field(own, "keyId")? || kept.public_key != field(own, "publicKey")? {
+            self.write(None, device.as_ref()).await;
+            return Ok(None);
+        }
+        account_payload(kept.secret, own).map(Some)
+    }
+
+    /// Keeps a backup payload that opens `own`, and nothing else.
+    pub(super) async fn keep(&mut self, own: &Value, payload: &[u8]) {
+        let (Ok(key_id), Ok(public_key)) = (field(own, "keyId"), field(own, "publicKey")) else {
+            return;
+        };
+        if account_payload(Zeroizing::new(payload.to_vec()), own).is_err() {
+            return;
+        }
+        let account = Entry {
+            key_id: key_id.to_owned(),
+            public_key: public_key.to_owned(),
+            secret: Zeroizing::new(payload.to_vec()),
+        };
+        let (_, device) = self.entries();
+        self.write(Some(&account), device.as_ref()).await;
+    }
+
+    pub(super) fn device(&self) -> Option<(PrivateKey, String)> {
+        let device = self.entries().1?;
+        let private = PrivateKey::from_private_key(&X25519, &device.secret).ok()?;
+        let public = BASE64.encode(private.compute_public_key().ok()?.as_ref());
+        (public == device.public_key).then_some((private, public))
+    }
+
+    pub(super) async fn keep_device(&mut self, public: &str, raw: &[u8]) {
+        let device = Entry {
+            key_id: String::new(),
+            public_key: public.to_owned(),
+            secret: Zeroizing::new(raw.to_vec()),
+        };
+        let (account, _) = self.entries();
+        self.write(account.as_ref(), Some(&device)).await;
+    }
+
+    /// Sign-out: the wrapping key and the sealed file go. The file goes even
+    /// when the keystore cannot be reached, which leaves the key useless.
+    pub(crate) async fn forget(&mut self) {
+        let _ = timed(self.store.delete(&self.item)).await;
+        self.remove_file();
+        self.wrap = None;
+    }
+}
+
+/// Explicit safety code confirmations, peer bindings and previously seen peer
+/// account keys. Public data only, so it survives sign-out.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Trust {
+    #[serde(skip)]
+    path: Option<PathBuf>,
+    version: u8,
+    verified: BTreeMap<String, Verified>,
+    peers: BTreeMap<String, String>,
+    known: BTreeMap<String, Vec<Value>>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Verified {
+    pub(super) code: String,
+    pub(super) previous: Vec<String>,
+    pub(super) at: String,
+}
+const KNOWN: usize = 16;
+
+fn safety_code(code: &str) -> bool {
+    code.len() == 71
+        && code.split(' ').count() == 12
+        && code
+            .split(' ')
+            .all(|g| g.len() == 5 && g.bytes().all(|b| b.is_ascii_digit()))
+}
+fn public_key(key: &Value) -> Option<Value> {
+    let id = key["keyId"].as_str()?;
+    let public = key["publicKey"].as_str()?;
+    (http::valid_id(id)
+        && key["algorithm"] == "x25519"
+        && BASE64.decode(public.as_bytes()).ok()?.len() == 32)
+        .then(|| json!({"keyId":id,"algorithm":"x25519","publicKey":public}))
+}
+
+impl Trust {
+    fn load(path: PathBuf) -> Self {
+        let mut trust = read_limited(&path, 1 << 20)
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(Self::valid)
+            .unwrap_or_default();
+        trust.path = Some(path);
+        trust
+    }
+    fn valid(&self) -> bool {
+        self.version == 1
+            && self.verified.iter().all(|(peer, v)| {
+                http::valid_id(peer)
+                    && safety_code(&v.code)
+                    && v.previous.len() <= KNOWN
+                    && v.previous.iter().all(|c| safety_code(c))
+                    && v.at.len() <= 64
+            })
+            && self
+                .peers
+                .iter()
+                .all(|(id, peer)| http::valid_id(id) && http::valid_id(peer))
+            && self.known.iter().all(|(peer, keys)| {
+                http::valid_id(peer)
+                    && keys.len() <= KNOWN
+                    && keys.iter().all(|k| public_key(k).as_ref() == Some(k))
+            })
+    }
+    fn save(&mut self) {
+        self.version = 1;
+        if let Some(path) = &self.path
+            && let Ok(bytes) = serde_json::to_vec(self)
+        {
+            let _ = store_file(path, &bytes);
+        }
+    }
+
+    /// Pins the participant of a conversation on first use.
+    pub(super) fn bind(&mut self, conversation: &str, peer: &str) -> bool {
+        if let Some(bound) = self.peers.get(conversation) {
+            return bound == peer;
+        }
+        self.peers.insert(conversation.into(), peer.into());
+        self.save();
+        true
+    }
+
+    /// A confirmed code that no longer matches must be compared again.
+    pub(super) fn changed(&self, peer: &str, code: &str) -> bool {
+        self.verified.get(peer).is_some_and(|v| v.code != code)
+    }
+
+    pub(super) fn verify(&mut self, peer: &str, code: &str) {
+        let mut previous = self
+            .verified
+            .remove(peer)
+            .map(|v| {
+                let mut list = v.previous;
+                list.push(v.code);
+                list
+            })
+            .unwrap_or_default();
+        previous.retain(|c| c != code);
+        previous.dedup();
+        if previous.len() > KNOWN {
+            previous.drain(..previous.len() - KNOWN);
+        }
+        self.verified.insert(
+            peer.into(),
+            Verified {
+                code: code.into(),
+                previous,
+                at: jiff::Timestamp::now().to_string(),
+            },
+        );
+        self.save();
+    }
+
+    pub(super) fn known(&self, peer: &str) -> &[Value] {
+        self.known.get(peer).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn know(&mut self, peer: &str, key: &Value) {
+        let Some(key) = public_key(key) else { return };
+        let seen = self.known.entry(peer.into()).or_default();
+        if seen.contains(&key) {
+            return;
+        }
+        if seen.len() >= KNOWN {
+            seen.remove(0);
+        }
+        seen.push(key);
+        self.save();
+    }
+}

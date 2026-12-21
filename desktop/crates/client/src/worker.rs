@@ -135,12 +135,13 @@ pub async fn run(
         let (wallpaper, refresh) =
             tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
         let (photos, requests) = mpsc::channel(1);
+        let locker = crate::e2ee::Locker::open(&api.origin, &scope.user_id).await;
         let mut chat = Chat {
             layout,
             photos,
             wallpaper,
             marks,
-            vault: Default::default(),
+            vault: crate::e2ee::Vault::new(locker),
             images,
             api: Arc::new(api),
             cache: load(dir.as_deref(), scope),
@@ -174,6 +175,10 @@ pub async fn run(
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
+        // An ended session takes this device's encryption keys with it.
+        if matches!(result, Err(SESSION)) {
+            chat.vault.forget().await;
+        }
         if matches!(result, Err(ACCESS | SESSION))
             && retain(chat.dir.as_deref(), chat.cache.scope(), &[]).is_err()
         {
@@ -1425,6 +1430,8 @@ impl Chat<'_> {
                 Some(Command::Logout) => {
                     drop(transfer);
                     drop(direct);
+                    // This device's encryption keys go before the session does.
+                    self.vault.forget().await;
                     // The sign-out screen only consumes Ended. Report both
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();
