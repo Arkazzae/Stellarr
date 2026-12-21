@@ -75,6 +75,8 @@ The installer needs no administrator rights. It installs for the current user in
 
 For the portable archive, extract all files and run `stellarr-desktop.exe`. Choose **Demo** to try the client offline.
 
+Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper.exe` is CEF's start-up program: it sets the sandbox up and then loads `stellarr-engine-helper.dll` from its own folder, so keep it, that DLL and `chrome_elf.dll` beside `stellarr-desktop.exe`, with the `engine` folder. The processes that run page code have **Untrusted** integrity and a restricted token, and the GPU process has **Low**; the engine's main process and its network process run outside the sandbox, as in Chromium's defaults. To see it, add the **Integrity Level** column in Sysinternals Process Explorer (**View** > **Select Columns**) and expand `stellarr-desktop.exe`: the `stellarr-engine-helper.exe` processes with `--type=renderer` on their command line draw the pages. Task Manager names the engine's processes **CEF Bootstrap Application**. The helper stops at start-up when its full path is 260 characters or longer, so extract the portable archive to a short path.
+
 ## Optional video support
 
 Video capture and playback use an external FFmpeg executable with libvpx. It runs locally and can receive camera, screen or decoded call data. Install a trusted build separately. Neither package downloads it. Text, audio and DM encryption do not need FFmpeg.
@@ -146,10 +148,24 @@ Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use th
 ```powershell
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
+cargo build --locked --profile ship -p stellarr-engine-helper
+node packaging/engine-pack.mjs windows64 target/ship
 packaging/windows.ps1
 ```
 
+The two middle lines add the activity engine and need Node.js; without them the packages have no engine. [`engine-pack.mjs`](engine-pack.mjs) checks CEF's archive against [`engine/cef.json`](engine/cef.json), unpacks its runtime into `target/ship/engine`, and replaces the built `stellarr-engine-helper.exe` with CEF's `bootstrap.exe` under that name. The built `stellarr_engine_helper.dll` becomes `stellarr-engine-helper.dll` beside it, with CEF's `chrome_elf.dll`. Run it after each build of the helper.
+
+CEF's start-up program loads the helper's DLL and `chrome_elf.dll` only when all three files are unsigned, or all carry valid signatures with the same certificate. A signed release must therefore sign `stellarr-engine-helper.exe`, `stellarr-engine-helper.dll` and `chrome_elf.dll` with one certificate, which means signing CEF's own `chrome_elf.dll` too. `desktop-release.yml` signs no Windows file yet.
+
 Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml). Before packaging, the job lists the executable's imports with `dumpbin /dependents` and fails if it imports `vcruntime` or `msvcp`. [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically; a `RUSTFLAGS` variable replaces that setting, so leave it unset for release builds. After packaging, CI runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
+
+With the engine, `windows-test.ps1` also checks that the helper is CEF's bootstrap and that the three helper files in the ZIP and the installation are the ones built. The job then checks that the helper's DLL imports no Visual C++ runtime and starts the engine of the installed app and of the portable ZIP as the app does, in its sandbox. It checks the start and the first picture, that every process that draws a page runs at **Low** or **Untrusted** integrity with a restricted token, and that no engine process outlives a killed app. To run the same tests against a folder of your own:
+
+```powershell
+$env:STELLARR_ENGINE_HELPER = "$env:LOCALAPPDATA\Programs\Stellarr Desktop\stellarr-engine-helper.exe"
+$env:STELLARR_ENGINE_DIR = "$env:LOCALAPPDATA\Programs\Stellarr Desktop\engine"
+cargo test --locked -p stellarr-engine-helper --test boot --test killed_app --test sandbox -- --ignored --nocapture --test-threads=1
+```
 
 To check startup on a Windows desktop with a graphics driver, run the following command and check for exit code 0.
 
