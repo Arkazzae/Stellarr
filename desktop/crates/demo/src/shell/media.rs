@@ -1,4 +1,5 @@
 use super::*;
+mod access;
 mod activity_slot;
 mod call;
 mod settings;
@@ -54,6 +55,8 @@ impl ChatScene {
             return;
         }
         let wide = self.wide_audio();
+        let had = self.stage_had();
+        let keyboard = self.shell.media_focus == Some(c);
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
         v.save_notice = "";
@@ -179,6 +182,9 @@ impl ChatScene {
             _ => {}
         }
         self.sync_stage_tiles();
+        if keyboard {
+            self.stage_keyboard(c, had);
+        }
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;

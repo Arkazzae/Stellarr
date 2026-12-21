@@ -1,0 +1,545 @@
+//! The stage for the keyboard and for screen readers. Tab walks the stage's
+//! controls in the order they are drawn, every tile that takes a click
+//! included, and scrolls the tile it reaches into view. Enter presses, and
+//! the keyboard follows what it did: a tile put on the stage hands it to the
+//! stage's first control, and going back to the grid hands it to the tile
+//! that had the stage. A screen reader is given the same controls, labelled
+//! as the web labels them, the names of the tiles that take no click, and a
+//! direct call's face.
+use super::tiles::StageLayout;
+use super::*;
+use stellarr_client::voice::{Controller, Tile as Seat};
+
+/// One thing on the stage a screen reader is told about.
+pub(crate) struct StageNode {
+    /// What pressing it does; none for a name alone.
+    pub control: Option<Control>,
+    pub rect: Rect,
+    pub label: String,
+    pub description: Option<String>,
+    /// Which tile it is, so a reader keeps its place when tiles move.
+    pub identity: Option<String>,
+}
+
+fn focus_of(name: &str) -> String {
+    tr_fmt!(
+        "Pokaż na scenie: {}",
+        "Show on stage: {}",
+        "Auf der Bühne zeigen: {}",
+        name
+    )
+}
+
+fn identity(t: &Seat) -> String {
+    format!("{}{}", if t.screen { "screen:" } else { "person:" }, t.user)
+}
+
+impl ChatScene {
+    /// The stage's Tab order: its controls as drawn, with every tile that
+    /// takes a click in layout order, scrolled out of view or not.
+    fn stage_tab_order(&self, v: &Controller, layout: &StageLayout) -> Vec<Control> {
+        let mut order = vec![];
+        let mut done = false;
+        let tiles = v.tiles();
+        for (c, _, _) in self.media_buttons() {
+            match c {
+                Tile(_) if done => {}
+                Tile(_) => {
+                    done = true;
+                    order.extend(
+                        layout
+                            .tiles
+                            .iter()
+                            .map(|t| t.0)
+                            .filter(|&i| self.takes_click(v, layout, &tiles, i))
+                            .map(Tile),
+                    );
+                }
+                c => order.push(c),
+            }
+        }
+        order
+    }
+
+    /// Tab and Shift+Tab while the stage is open: on round, wrapping at the
+    /// ends, scrolling a tile into view when the keyboard reaches it.
+    pub(super) fn stage_tab(&mut self, reverse: bool) -> bool {
+        let Some(v) = self.voice.as_ref() else {
+            return false;
+        };
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let order = self.stage_tab_order(v, &layout);
+        let n = order.len();
+        if n == 0 {
+            return false;
+        }
+        let at = order
+            .iter()
+            .position(|&c| Some(c) == self.shell.media_focus);
+        let next = match (at, reverse) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        self.shell.media_focus = Some(order[next]);
+        if let Tile(i) = order[next] {
+            self.reveal_tile(&layout, i)
+        }
+        self.follow_keyboard();
+        true
+    }
+
+    /// Keeps the keyboard on its tile when tiles come or go before it, as
+    /// when a share starts or someone joins. If its tile has gone it keeps
+    /// its place in the order.
+    pub(super) fn follow_keyboard(&mut self) {
+        let Some(Tile(i)) = self.shell.media_focus else {
+            self.shell.stage.keyed = None;
+            return;
+        };
+        let Some(v) = self.voice.as_ref() else {
+            return;
+        };
+        let tiles = v.tiles();
+        let at = match &self.shell.stage.keyed {
+            Some((k, seat)) if *k == i && tiles.get(i) != Some(seat) => {
+                tiles.iter().position(|t| t == seat).unwrap_or(i)
+            }
+            _ => i,
+        };
+        self.shell.stage.keyed = tiles.get(at).map(|t| (at, t.clone()));
+        self.shell.media_focus = Some(Tile(at));
+    }
+
+    /// Scrolls the tiles until the one at `i` is whole in view.
+    fn reveal_tile(&mut self, layout: &StageLayout, i: usize) {
+        let Some(&(_, r)) = layout.tiles.iter().find(|t| t.0 == i) else {
+            return;
+        };
+        let a = layout.area;
+        let past = |from: i32, len: u32, start: i32, span: u32| {
+            let (end, stop) = (from + len as i32, start + span as i32);
+            if from < start {
+                from - start
+            } else if end > stop {
+                (end - stop).min(from - start)
+            } else {
+                0
+            }
+        };
+        let by = past(r.x, r.width, a.x, a.width) + past(r.y, r.height, a.y, a.height);
+        if by != 0 && layout.max_scroll > 0 {
+            let st = &mut self.shell.stage;
+            st.scroll = (st.scroll.clamp(0, layout.max_scroll) + by).clamp(0, layout.max_scroll);
+            self.sync_stage_tiles();
+        }
+    }
+
+    /// Where the keyboard goes once it pressed a stage control. `had` is
+    /// the tile with the stage before the press, else the screen watched.
+    /// A switch over the picture keeps the keyboard while it is there.
+    pub(super) fn stage_keyboard(&mut self, pressed: Control, had: Option<Seat>) {
+        if !self.stage_panel() {
+            return;
+        }
+        let Some(v) = self.voice.as_ref() else {
+            return;
+        };
+        let next = match pressed {
+            Strip | ScreenFull | ListenShare => self
+                .media_buttons()
+                .iter()
+                .any(|b| b.0 == pressed)
+                .then_some(pressed),
+            Tile(_) if v.focused().is_some() && v.focused() != had.as_ref() => {
+                let present = self.media_buttons();
+                [Grid, Unwatch, ListenShare, ScreenFull, Strip]
+                    .into_iter()
+                    .find(|c| present.iter().any(|b| b.0 == *c))
+            }
+            Tile(i) => {
+                let layout = self.stage_layout(v, self.stage_area(v));
+                self.takes_click(v, &layout, &v.tiles(), i)
+                    .then_some(pressed)
+            }
+            Grid | Unwatch => had
+                .and_then(|t| v.tiles().iter().position(|s| *s == t))
+                .map(Tile),
+            _ => return,
+        };
+        self.shell.media_focus = next;
+        self.follow_keyboard();
+    }
+
+    /// What `stage_keyboard` calls the tile with the stage before a press.
+    pub(super) fn stage_had(&self) -> Option<Seat> {
+        let v = self.voice.as_ref()?;
+        v.focused().cloned().or_else(|| {
+            let w = v.watching()?;
+            Some(Seat {
+                user: w.user.clone(),
+                screen: true,
+            })
+        })
+    }
+
+    /// The person behind a stage tile, for the member menu: the tile under
+    /// `at`, or without a point the tile the keyboard is on, with the part
+    /// of the tile in view to anchor the menu. In a direct call the face in
+    /// the middle is the other person. Screens have no member menu.
+    pub(crate) fn stage_member(&self, at: Option<(i32, i32)>) -> Option<(String, Rect)> {
+        if !self.stage_panel() {
+            return None;
+        }
+        let v = self.voice.as_ref()?;
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let area = layout.area;
+        let tile = match at {
+            Some((x, y)) if !area.contains(x, y) => return None,
+            Some((x, y)) => layout.tiles.iter().find(|t| t.1.contains(x, y)),
+            None => match self.shell.media_focus {
+                Some(Tile(i)) => layout.tiles.iter().find(|t| t.0 == i),
+                _ => return None,
+            },
+        };
+        let Some(&(i, r)) = tile else {
+            let who = layout.who?;
+            let (x, y) = at?;
+            let peer = v.peer().filter(|_| who.contains(x, y))?;
+            return Some((peer.to_owned(), who));
+        };
+        let t = v.tiles().into_iter().nth(i)?;
+        (!t.screen).then(|| (t.user, r.intersection(area).unwrap_or(r)))
+    }
+
+    /// What a screen reader is told about the stage, in the order drawn.
+    /// `public` screens the free-form names; a name it refuses reads
+    /// `hidden`.
+    pub(crate) fn stage_nodes(&self, public: fn(&str) -> bool, hidden: &str) -> Vec<StageNode> {
+        let Some(v) = self.voice.as_ref() else {
+            return vec![];
+        };
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let tiles = v.tiles();
+        let me = &self.shell.me_id;
+        let clean = |s: &str| {
+            if public(s) {
+                s.to_owned()
+            } else {
+                hidden.to_owned()
+            }
+        };
+        let mut out = vec![];
+        if let Some(rect) = layout.who {
+            let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
+            let state = if !v.connected {
+                Some(web!("shell.voiceConnecting"))
+            } else if !self.peer_joined(v) {
+                Some(web!("dm.calling"))
+            } else {
+                None
+            };
+            let lock = v.encrypted().then(|| web!("dm.callEncrypted"));
+            let about: Vec<&str> = [state, lock].into_iter().flatten().collect();
+            out.push(StageNode {
+                control: None,
+                rect,
+                label: clean(name),
+                description: (!about.is_empty()).then(|| about.join(" · ")),
+                identity: Some("who".into()),
+            });
+        }
+        for &(i, r) in &layout.tiles {
+            let Some(t) = tiles.get(i) else { continue };
+            let Some(rect) = r.intersection(layout.area) else {
+                continue;
+            };
+            if self.takes_click(v, &layout, &tiles, i) {
+                continue;
+            }
+            let name = clean(self.tile_name(v, t));
+            let label = if t.screen && &t.user != me {
+                tr_fmt!("{} (ekran)", "{} (screen)", "{} (Bildschirm)", name)
+            } else {
+                name
+            };
+            out.push(StageNode {
+                control: None,
+                rect,
+                label,
+                description: None,
+                identity: Some(identity(t)),
+            });
+        }
+        for (c, rect, title) in self.media_buttons() {
+            let (label, identity) = match c {
+                Tile(i) => match tiles.get(i) {
+                    None => {
+                        let act = self.shell.stage.activity.as_ref();
+                        let name = clean(act.map_or("", |a| a.name.as_str()));
+                        (focus_of(&name), Some("activity".into()))
+                    }
+                    Some(t) => {
+                        let name = clean(self.tile_name(v, t));
+                        let watched = v.watching().is_some_and(|w| w.user == t.user);
+                        let label = if !t.screen || &t.user == me {
+                            focus_of(&name)
+                        } else if watched {
+                            tr_fmt!(
+                                "Pokaż na scenie: {} (ekran)",
+                                "Show on stage: {} (screen)",
+                                "Auf der Bühne zeigen: {} (Bildschirm)",
+                                name
+                            )
+                        } else {
+                            tr_fmt!(
+                                "Oglądaj: {} (ekran)",
+                                "Watch: {} (screen)",
+                                "Bildschirm von {} ansehen",
+                                name
+                            )
+                        };
+                        (label, Some(identity(t)))
+                    }
+                },
+                _ if title.is_empty() => continue,
+                _ => (title.to_owned(), None),
+            };
+            out.push(StageNode {
+                control: Some(c),
+                rect,
+                label,
+                description: None,
+                identity,
+            });
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::Snapshot;
+    use stellarr_client::voice::{Member, Roster, Update, fixture};
+
+    fn crowd(w: u32, h: u32, people: usize, cameras: usize) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.voice.as_mut().unwrap().fixture_crowd(people, cameras);
+        scene.media_action(Media);
+        scene
+    }
+    fn index(scene: &ChatScene, user: &str, screen: bool) -> usize {
+        let v = scene.voice.as_ref().unwrap();
+        v.tiles()
+            .iter()
+            .position(|t| t.user == user && t.screen == screen)
+            .unwrap()
+    }
+    fn layout(scene: &ChatScene) -> StageLayout {
+        let v = scene.voice.as_ref().unwrap();
+        scene.stage_layout(v, scene.stage_area(v))
+    }
+    fn tab_to(scene: &mut ChatScene, c: Control, reverse: bool) {
+        for _ in 0..64 {
+            if scene.shell.media_focus == Some(c) {
+                return;
+            }
+            scene.event(Event::Tab { reverse }, 0);
+        }
+        panic!("Tab never reached {c:?}");
+    }
+    fn labels(scene: &ChatScene) -> Vec<String> {
+        Snapshot::new(1., None, Some(scene))
+            .items
+            .iter()
+            .filter_map(|i| i.node.label().or(i.node.value()).map(str::to_owned))
+            .collect()
+    }
+
+    /// Thirteen people on a narrow stage scroll; Tab still reaches the last
+    /// tile, scrolling it whole into view with the cameras around it, and
+    /// Shift+Tab walks back up to the first.
+    #[test]
+    fn voice_tab_reaches_tiles_out_of_view_and_scrolls_to_them() {
+        let mut scene = crowd(320, 600, 13, 13);
+        let (first, last) = (0, scene.voice.as_ref().unwrap().tiles().len() - 1);
+        assert!(!scene.media_buttons().iter().any(|b| b.0 == Tile(last)));
+        tab_to(&mut scene, Tile(last), false);
+        let l = layout(&scene);
+        let r = l.tiles.iter().find(|t| t.0 == last).unwrap().1;
+        assert!(scene.shell.stage.scroll > 0);
+        assert_eq!(r.intersection(l.area), Some(r));
+        let (start, count) = l.shown;
+        assert!(start + count == scene.voice.as_ref().unwrap().tiles().len());
+        tab_to(&mut scene, Tile(first), true);
+        assert_eq!(scene.shell.stage.scroll, 0);
+        // Someone joins ahead of the keyboard: it stays on its person.
+        let person = index(&scene, "Osoba 1", false);
+        tab_to(&mut scene, Tile(person), false);
+        let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
+        people.insert(
+            0,
+            Member {
+                user_id: "Nowy".into(),
+                display_name: "Nowa osoba".into(),
+                muted: false,
+            },
+        );
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Przy ognisku".into(),
+            sequence: 8,
+            participants: people,
+        }));
+        assert_eq!(scene.shell.media_focus, Some(Tile(person + 1)));
+        // The person under the keyboard leaves: the keyboard keeps its place
+        // in the order and Tab carries on.
+        let person = index(&scene, "Osoba 0", false);
+        tab_to(&mut scene, Tile(person), false);
+        let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
+        people.retain(|m| m.user_id != "Osoba 0");
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Przy ognisku".into(),
+            sequence: 9,
+            participants: people,
+        }));
+        assert!(
+            scene
+                .voice
+                .as_ref()
+                .unwrap()
+                .tiles()
+                .iter()
+                .all(|t| t.user != "Osoba 0" || t.screen)
+        );
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert_eq!(scene.shell.media_focus, Some(Tile(person + 1)));
+    }
+
+    /// Enter puts a tile on the stage and the keyboard on Grid; Enter on
+    /// Grid, or Escape, gives the grid back with the keyboard on that tile.
+    #[test]
+    fn voice_keyboard_follows_the_tile_on_and_off_the_stage() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let person = index(&scene, "Osoba 2", false);
+        tab_to(&mut scene, Tile(person), false);
+        scene.event(Event::Key(Key::Enter), 0);
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(v.focused(), Some(&v.tiles()[person]));
+        assert_eq!(scene.shell.media_focus, Some(Grid));
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.voice.as_ref().unwrap().focused().is_none());
+        assert_eq!(scene.shell.media_focus, Some(Tile(person)));
+        scene.event(Event::Key(Key::Enter), 0);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.voice.as_ref().unwrap().focused().is_none());
+        assert_eq!(scene.shell.media_focus, Some(Tile(person)));
+        assert!(scene.stage_panel());
+        // A switch over the picture keeps the keyboard.
+        scene.event(Event::Key(Key::Enter), 0);
+        tab_to(&mut scene, Strip, false);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.shell.stage.strip_hidden);
+        assert_eq!(scene.shell.media_focus, Some(Strip));
+        // A screen: watching it hands the keyboard to Grid, stopping to the
+        // screen's tile, which now watches again.
+        let mut scene = crowd(1280, 800, 3, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        tab_to(&mut scene, Tile(screen), false);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(scene.shell.media_focus, Some(Grid));
+        tab_to(&mut scene, Unwatch, false);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.voice.as_ref().unwrap().watching().is_none());
+        assert_eq!(scene.shell.media_focus, Some(Tile(screen)));
+    }
+
+    /// The reader hears the tiles as the web names their click, the tile
+    /// with the stage by its name, and the controls by their titles. Its
+    /// focus and click go through the stage's own keyboard.
+    #[test]
+    fn voice_stage_reads_tiles_and_controls_like_web() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let all = labels(&scene);
+        for want in [
+            "Pokaż na scenie: Osoba 3",
+            "Oglądaj: Osoba 1 (ekran)",
+            "Rozłącz",
+        ] {
+            assert!(all.iter().any(|l| l == want), "{want} in {all:?}");
+        }
+        let screen = index(&scene, "Osoba 0", true);
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let watch = tree
+            .items
+            .iter()
+            .find(|i| i.node.label() == Some("Oglądaj: Osoba 1 (ekran)"))
+            .unwrap();
+        assert!(watch.focus(None, Some(&mut scene)));
+        assert_eq!(scene.shell.media_focus, Some(Tile(screen)));
+        scene.event(Event::Key(Key::Enter), 0);
+        let all = labels(&scene);
+        assert!(all.iter().any(|l| l == "Osoba 1 (ekran)"), "{all:?}");
+        assert!(all.iter().any(|l| l == web!("stage.grid")));
+        assert!(!all.iter().any(|l| l.starts_with("Oglądaj:")));
+        let tree = Snapshot::new(1., None, Some(&scene));
+        assert!(tree.items.iter().any(|i| i.focused));
+        // Starting the microphone or the camera takes ordinary input.
+        let click = |labels: &[&str]| {
+            let item = tree
+                .items
+                .iter()
+                .find(|i| i.node.label().is_some_and(|l| labels.contains(&l)));
+            item.unwrap().node.supports_action(accesskit::Action::Click)
+        };
+        assert!(!click(&["Włącz mikrofon", "Wycisz mikrofon"]) && !click(&["Podgląd kamery"]));
+        assert!(click(&["Rozłącz"]) && click(&[web!("stage.grid")]));
+        // Names that look like secrets are not read out.
+        let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
+        people[2].display_name = "https://CANARY.invalid".into();
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Przy ognisku".into(),
+            sequence: 9,
+            participants: people,
+        }));
+        assert!(labels(&scene).iter().all(|l| !l.contains("CANARY")));
+        // Closing the stage hands the reader back to the room.
+        scene.media_action(Media);
+        assert!(!labels(&scene).iter().any(|l| l == web!("stage.grid")));
+    }
+
+    /// The member menu finds the person behind a tile, under the pointer or
+    /// the keyboard, and nobody behind a screen or outside the stage.
+    #[test]
+    fn voice_member_menu_finds_the_person_behind_a_tile() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let (person, screen) = (
+            index(&scene, "Osoba 2", false),
+            index(&scene, "Osoba 0", true),
+        );
+        let l = layout(&scene);
+        let at = |i: usize| {
+            let r = l.tiles.iter().find(|t| t.0 == i).unwrap().1;
+            (r, (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2))
+        };
+        let (r, middle) = at(person);
+        assert_eq!(
+            scene.stage_member(Some(middle)),
+            Some(("Osoba 2".into(), r))
+        );
+        assert_eq!(scene.stage_member(Some(at(screen).1)), None);
+        assert_eq!(scene.stage_member(Some((2, 2))), None);
+        assert_eq!(scene.stage_member(None), None);
+        tab_to(&mut scene, Tile(person), false);
+        assert_eq!(
+            scene.stage_member(None).map(|m| m.0),
+            Some("Osoba 2".into())
+        );
+        scene.media_action(Media);
+        assert_eq!(scene.stage_member(Some(middle)), None);
+    }
+}

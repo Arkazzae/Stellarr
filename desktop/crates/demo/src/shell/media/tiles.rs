@@ -3,7 +3,8 @@
 //! others in a strip under it. Controls over a picture fade once the pointer
 //! rests, and stay while one of them has the keyboard. An activity you are
 //! inside takes the stage with the people in one row under it; only a live
-//! screen takes the stage from it.
+//! screen takes the stage from it. The keyboard and screen readers are in
+//! `access`.
 use super::stage::{Button, fit};
 use super::*;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
@@ -52,6 +53,9 @@ pub(crate) struct StageView {
     session: Option<String>,
     /// The whole second the call's clock last showed.
     second: Option<u64>,
+    /// The tile under the keyboard and where it was, to follow it when
+    /// tiles come or go before it.
+    pub(super) keyed: Option<(usize, Seat)>,
 }
 
 /// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
@@ -368,20 +372,13 @@ impl ChatScene {
             }
         }
         for &(i, r) in &layout.tiles {
-            // In a direct call a screen not watched yet waits in the middle.
-            let waiting = |t: &Seat| layout.direct && t.screen && &t.user != me && !watched(t);
-            if Some(i) == layout.focused && !tiles.get(i).is_some_and(waiting) {
-                continue;
-            }
-            let Some(t) = tiles.get(i) else {
-                // The activity waiting in the strip gets the stage back.
-                if let Some(hit) = r.intersection(area) {
-                    out.push((Tile(i), hit, ""));
-                }
-                continue;
-            };
             // As a tile, a watched screen keeps the way to stop in its corner.
-            if layout.focus.is_none() && &t.user != me && watched(t) && !v.ended(t) {
+            if let Some(t) = tiles.get(i)
+                && layout.focus.is_none()
+                && &t.user != me
+                && watched(t)
+                && !v.ended(t)
+            {
                 let title = web!("share.stopWatching");
                 let w = if r.width <= WORDS { 32 } else { chip(title) };
                 let b = Rect::new(r.x + r.width as i32 - 8 - w as i32, r.y + 8, w, 32);
@@ -389,14 +386,39 @@ impl ChatScene {
                     out.push((Unwatch, b, title));
                 }
             }
-            if !v.ended(t)
-                && (act.is_none() && !layout.direct || t.screen)
+            if self.takes_click(v, layout, &tiles, i)
                 && let Some(hit) = r.intersection(area)
             {
                 out.push((Tile(i), hit, ""));
             }
         }
         out
+    }
+
+    /// Whether a click on the tile does something: it puts a person or a
+    /// screen on the stage, watches a screen, or gives the stage back to the
+    /// activity waiting in the strip. The tile with the stage takes none, so
+    /// a stray click never throws you out of what you watch, and neither does
+    /// a share that has ended. Inside an activity or a direct call only
+    /// screens take the stage.
+    pub(super) fn takes_click(
+        &self,
+        v: &Controller,
+        layout: &StageLayout,
+        tiles: &[Seat],
+        i: usize,
+    ) -> bool {
+        let Some(t) = tiles.get(i) else {
+            return i == tiles.len() && layout.tiles.iter().any(|&(k, _)| k == i);
+        };
+        let me = &self.shell.me_id;
+        // In a direct call a screen not watched yet waits in the middle.
+        let unwatched = t.screen && &t.user != me && v.watching().is_none_or(|w| w.user != t.user);
+        if Some(i) == layout.focused && !(layout.direct && unwatched) {
+            return false;
+        }
+        let inside = self.shell.stage.activity.is_some();
+        !v.ended(t) && (!inside && !layout.direct || t.screen)
     }
 
     pub(super) fn tile_name<'a>(&'a self, v: &'a Controller, t: &Seat) -> &'a str {
@@ -866,13 +888,19 @@ impl ChatScene {
                 true
             }
             Event::Key(Key::Escape) if !self.shell.stage_full && focus => {
-                self.shell.media_focus = None;
+                // The keyboard, if it was in use, lands on the tile that had
+                // the stage.
+                let had = self.stage_had();
                 if let Some(v) = self.voice.as_mut() {
                     v.show_grid()
                 }
                 self.sync_stage_tiles();
+                if self.shell.media_focus.is_some() {
+                    self.stage_keyboard(Grid, had);
+                }
                 true
             }
+            Event::Tab { reverse } => self.stage_tab(*reverse),
             _ => false,
         }
     }
@@ -904,6 +932,7 @@ impl ChatScene {
         if let Some(v) = self.voice.as_mut() {
             v.show_tiles(first, count)
         }
+        self.follow_keyboard();
     }
 
     /// Fades the chrome, drops ended shares and keeps the clock. True to repaint.

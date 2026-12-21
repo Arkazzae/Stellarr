@@ -20,6 +20,8 @@ pub(super) enum Target {
     Status,
     Panel(channel_panel::Target),
     PanelStatus,
+    /// A name on the call stage that takes no click.
+    Stage,
 }
 
 #[derive(PartialEq)]
@@ -90,7 +92,15 @@ impl Snapshot {
             && !matches!(
                 target,
                 Target::Shell(
-                    Control::Send | Control::Record | Control::Voice(_) | Control::Occupant(..)
+                    Control::Send
+                        | Control::Record
+                        | Control::Voice(_)
+                        | Control::Occupant(..)
+                        | Control::MicToggle
+                        | Control::Camera
+                        | Control::PublishCamera
+                        | Control::Share
+                        | Control::ConfirmShare
                 )
             )
         {
@@ -121,6 +131,11 @@ impl Item {
         match (&self.target, login, chat) {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
+            (Target::Shell(c), None, Some(chat))
+                if chat.stage_panel() && chat.shell.menu.is_none() =>
+            {
+                chat.shell.media_focus = Some(*c);
+            }
             (Target::Shell(c), None, Some(chat))
                 if !chat.dragging_rail()
                     && chat.preedit.is_empty()
@@ -226,10 +241,41 @@ impl ChatScene {
         }
     }
 
+    /// The call stage covers the window: its tiles and controls alone.
+    fn accessible_stage(&self, tree: &mut Snapshot) {
+        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        for item in self.stage_nodes(public_text, hidden) {
+            let Some(r) = item.rect.intersection(window) else {
+                continue;
+            };
+            let node = match item.control {
+                Some(c) => {
+                    let focused = self.shell.media_focus == Some(c);
+                    tree.control(Target::Shell(c), r, Role::Button, &item.label, focused)
+                }
+                None => {
+                    let mut node = Node::new(Role::Label);
+                    node.set_value(item.label.as_str());
+                    tree.push(Target::Stage, r, node, false)
+                }
+            };
+            if let Some(about) = &item.description {
+                node.set_description(about.as_str());
+            }
+            tree.items.last_mut().unwrap().identity = item.identity;
+        }
+    }
+
     fn accessible_chat(&self, tree: &mut Snapshot) {
         use Control::*;
         if self.shell.menu.is_some() {
             return self.accessible_menu(tree);
+        }
+        // The stage is drawn over everything but an incoming call.
+        if self.stage_panel() && self.banner().is_none() {
+            self.accessible_stage(tree);
+            return;
         }
         if self.social.open
             || self.stage_panel()

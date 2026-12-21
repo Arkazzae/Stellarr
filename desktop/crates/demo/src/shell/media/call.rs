@@ -124,7 +124,7 @@ impl ChatScene {
     }
 
     /// Whether the other person has joined: until then you are calling them.
-    fn peer_joined(&self, v: &Controller) -> bool {
+    pub(super) fn peer_joined(&self, v: &Controller) -> bool {
         v.peer()
             .is_some_and(|p| v.participants().iter().any(|m| m.user_id == p))
     }
@@ -310,6 +310,17 @@ mod tests {
         assert_eq!(scene.stage_deadline(), Some(63_000));
         scene.tick(62_900);
         assert_eq!(scene.clock_second(), Some(61));
+        // They leave: as on the web, the call rings for them again.
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "dm".into(),
+            sequence: 2,
+            participants: vec![],
+        }));
+        assert_eq!(
+            meta(&scene),
+            format!("{} · {encrypted}", web!("dm.calling"))
+        );
+        assert_eq!(scene.clock_second(), None);
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
     }
