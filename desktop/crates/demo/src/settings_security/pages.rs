@@ -266,6 +266,18 @@ impl ChatScene {
                         at,
                         Piece::Button(r, Target::Way(way), String::new(), Tone::Plain),
                     );
+                    // Read out under the web card's name, with its sentence
+                    // only where it holds no address: the e-mail card's
+                    // names the account's e-mail.
+                    let spoken = match way {
+                        Way::Totp => web!("security.method.totp"),
+                        Way::Email => web!("security.way.email"),
+                        Way::Passkey => web!("security.method.passkey"),
+                    };
+                    f.list
+                        .push(Piece::Said(Said::Name(Target::Way(way)), spoken.into()));
+                    f.list
+                        .push(Piece::Said(Said::About(Target::Way(way)), detail));
                     bottom = bottom.max(end);
                 }
                 if across {

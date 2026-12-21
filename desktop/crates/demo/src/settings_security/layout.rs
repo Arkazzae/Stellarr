@@ -34,7 +34,9 @@ pub(crate) enum Said {
     Title,
     Lead,
     Problem,
-    /// The row a control acts on, such as the method a button removes.
+    /// The row a control acts on, such as the method a button removes, or
+    /// what a card says beyond its name. Read only when it holds nothing
+    /// like an address.
     About(Target),
     /// What a control is read out as when its words alone do not say it,
     /// like the web's label on a row's button.

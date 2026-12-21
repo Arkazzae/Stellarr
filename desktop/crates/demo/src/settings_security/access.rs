@@ -72,25 +72,36 @@ impl ChatScene {
         }
         if s.name.is_empty() {
             // A card button: the first words drawn inside it name it, the
-            // rest say more.
+            // rest say more. Words that may hold an address, such as the
+            // account's e-mail, are not read.
             let mut words = list.iter().filter_map(|p| match p {
                 Piece::Text(x, y, text, ..) if rect.contains(*x, *y) => Some(text.as_str()),
                 _ => None,
             });
-            s.name = words.next().unwrap_or_default().to_owned();
-            let rest: Vec<&str> = words.collect();
-            if !rest.is_empty() && s.about.is_none() {
-                s.about = Some(rest.join(" "));
+            s.name = words
+                .next()
+                .filter(|name| public_text(name))
+                .unwrap_or_default()
+                .to_owned();
+            let rest = words.collect::<Vec<&str>>().join(" ");
+            if !rest.is_empty() && s.about.is_none() && public_text(&rest) {
+                s.about = Some(rest);
             }
         }
-        // A button whose words name its row says so in full, and the row
-        // is not read twice. A name chosen elsewhere must read as one.
+        // A name given for a screen reader replaces the drawn words. One
+        // that already names the row leaves the row out, so it is not read
+        // twice. A name chosen elsewhere must read as one.
         if let Some(name) = list.iter().find_map(|p| match p {
             Piece::Said(Said::Name(t), text) if *t == target && public_text(text) => Some(text),
             _ => None,
         }) {
             s.name = name.clone();
-            s.about = None;
+            if s.about
+                .as_ref()
+                .is_some_and(|about| name.contains(about.as_str()))
+            {
+                s.about = None;
+            }
         }
         if matches!(target, Target::Choice(_)) && !public_text(&s.name) {
             // Another way to confirm, named by its kind without its name.

@@ -610,6 +610,32 @@ fn named<'a>(t: &'a crate::accessibility::Snapshot, name: &str) -> &'a crate::ac
 }
 
 #[test]
+fn the_accounts_address_stays_out_of_the_tree() {
+    // No second step yet: the cards to add one, the e-mail card among them,
+    // whose sentence names the address.
+    let mut c = scene(1280, 800, Page::Login);
+    let mut fresh = view();
+    fresh.account.methods.clear();
+    c.chat_result(0, ResultView::Security(Box::new(fresh)));
+    assert!(targets(&c).contains(&Target::Way(Way::Email)));
+    let t = tree(&c);
+    let everything = said(&t);
+    assert!(
+        !everything.contains("maja@") && !everything.contains("example.test"),
+        "{everything}"
+    );
+    // Each card under the web card's name; the sentence is read where it
+    // holds no address.
+    let email = named(&t, web!("security.way.email"));
+    assert_eq!(email.node.role(), accesskit::Role::Button);
+    assert_eq!(email.node.description(), None);
+    assert_eq!(
+        named(&t, web!("security.method.totp")).node.description(),
+        Some(web!("security.way.totpDetail"))
+    );
+}
+
+#[test]
 fn every_control_of_the_panes_has_a_name_and_typing_stays_out() {
     use accesskit::Role;
     for page in [Page::Login, Page::Sessions] {
