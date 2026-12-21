@@ -55,9 +55,15 @@ impl Chip {
     }
     /// The line under the name: web `attachment.uploading`, or the failure
     /// in the web's words for its kind. A file on the server shows its size,
-    /// which the web leaves out.
+    /// which the web leaves out, and a pasted picture says it is being
+    /// prepared until its PNG starts to go.
     pub(crate) fn status(&self) -> String {
         match &self.state {
+            State::Uploading { sent: 0, total: 0 }
+                if matches!(self.source, Source::Picture { .. }) =>
+            {
+                tr!("Przygotowywanie…", "Preparing…", "Wird vorbereitet…").into()
+            }
             State::Uploading { .. } => web!("attachment.uploading").into(),
             State::Failed(refusal) => refused(*refusal).into(),
             State::Ready(_) => crate::channel_panel::materials::bytes(self.size),
@@ -280,6 +286,10 @@ impl Chips {
             // Bytes counted after the file is on the server change nothing.
             if matches!(chip.state, State::Uploading { .. }) {
                 chip.state = state;
+                // The server's size, which a picture has only once sent.
+                if let ResultView::ChipReady { file, .. } = view {
+                    chip.size = file.size;
+                }
             }
         }
         true

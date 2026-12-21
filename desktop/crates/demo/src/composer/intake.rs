@@ -22,14 +22,17 @@ impl ChatScene {
         })
     }
     /// A picture pasted into the channel's field joins its chips as
-    /// `image.png`, the name a browser gives a pasted picture.
-    pub fn paste_picture(&mut self, png: Vec<u8>) -> bool {
+    /// `image.png`, the name a browser gives a pasted picture: `rgba` holds
+    /// `width` × `height` pixels, made a PNG as the chip uploads, away from
+    /// the window's thread.
+    pub fn paste_picture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
         if self.social.open || !self.pastes_files() || self.chip_place().is_none() {
             return false;
         }
-        self.add_chip(Source::Bytes {
-            name: "image.png".into(),
-            data: png.into(),
+        self.add_chip(Source::Picture {
+            width,
+            height,
+            rgba: rgba.into(),
         });
         true
     }

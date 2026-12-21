@@ -750,10 +750,10 @@ impl State {
                 for path in std::mem::take(&mut self.main.input.pasted) {
                     pasted |= self.scene.event(Event::Drop(path), now);
                 }
-                if let Some(png) = self.main.input.picture.take()
+                if let Some((width, height, rgba)) = self.main.input.picture.take()
                     && let Some(chat) = self.scene.shortcut_scene()
                 {
-                    pasted |= chat.paste_picture(png);
+                    pasted |= chat.paste_picture(width, height, rgba);
                 }
                 if pasted {
                     self.redraw(Cause::Input);

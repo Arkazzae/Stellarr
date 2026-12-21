@@ -280,14 +280,57 @@ fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
     scene.event(Event::Text("notes.txt".into()), 0);
     assert_eq!(scene.room().draft.body, "notes.txt");
     assert_eq!(scene.chips.list(0).len(), 1);
-    // A picture comes in by its bytes, named as a browser names it.
-    assert!(scene.paste_picture(vec![1, 2, 3]));
-    assert!(matches!(
-        scene.take_uploads().as_slice(),
-        [(0, Op::Attach(_, Source::Bytes { name, data }))] if name == "image.png" && data.len() == 3
-    ));
+    // A picture comes in by its pixels, named as a browser names it, and
+    // says it is being prepared until its PNG starts to go.
+    assert!(scene.paste_picture(1, 1, vec![1, 2, 3, 4]));
+    let ops = scene.take_uploads();
+    let [
+        (
+            0,
+            Op::Attach(
+                chip,
+                Source::Picture {
+                    width: 1,
+                    height: 1,
+                    rgba,
+                },
+            ),
+        ),
+    ] = ops.as_slice()
+    else {
+        panic!("{ops:?}")
+    };
+    assert_eq!(rgba.len(), 4);
+    let picture = &scene.chips.list(0)[1];
+    assert_eq!(picture.name, "image.png");
+    assert_eq!(picture.status(), "Przygotowywanie…");
+    scene.chat_result(
+        0,
+        ResultView::ChipProgress {
+            chip: *chip,
+            sent: 10,
+            total: 70,
+        },
+    );
+    assert_eq!(
+        scene.chips.list(0)[1].status(),
+        web!("attachment.uploading")
+    );
+    // On the server it shows the size the server keeps.
+    scene.chat_result(
+        0,
+        ResultView::ChipReady {
+            chip: *chip,
+            file: Box::new(stellarr_client::chat_ops::Attachment {
+                id: "f9".into(),
+                size: 70,
+                ..Default::default()
+            }),
+        },
+    );
+    assert_eq!(scene.chips.list(0)[1].size, 70);
     scene.focus.focused = Some(Control::Channel(1));
-    assert!(!scene.pastes_files() && !scene.paste_picture(vec![1]));
+    assert!(!scene.pastes_files() && !scene.paste_picture(1, 1, vec![0; 4]));
     scene.open_social();
     assert!(!scene.pastes_files());
 }

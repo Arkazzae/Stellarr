@@ -103,7 +103,10 @@ fn progress_follows_what_the_connection_takes() {
         let sent = Arc::new(AtomicU64::new(0));
         let counter = sent.clone();
         let api = api(origin);
-        let task = tokio::spawn(async move { send_file(&api, bytes(SIZE), counter).await });
+        let task =
+            tokio::spawn(
+                async move { send_file(&api, bytes(SIZE), counter, Arc::default()).await },
+            );
         // The server has stopped reading: the count stops short of the file
         // and stays there.
         while held.try_recv().is_err() {
@@ -148,6 +151,7 @@ fn a_file_on_disk_goes_out_whole_and_counted() {
             &api(origin),
             Source::Path(path.clone()),
             sent.clone(),
+            Arc::default(),
         ))
         .unwrap();
     assert_eq!(file.size, size as u64);
@@ -210,7 +214,12 @@ fn refusals_take_the_web_kinds() {
             answer(reader, status, body);
         });
         let refused = runtime()
-            .block_on(send_file(&api(origin), bytes(1000), Arc::default()))
+            .block_on(send_file(
+                &api(origin),
+                bytes(1000),
+                Arc::default(),
+                Arc::default(),
+            ))
             .unwrap_err();
         assert_eq!(refused, expected, "{status}");
         server.join().unwrap();
@@ -220,6 +229,7 @@ fn refusals_take_the_web_kinds() {
         .block_on(send_file(
             &api("http://127.0.0.1:9".into()),
             Source::Path(missing),
+            Arc::default(),
             Arc::default(),
         ))
         .unwrap_err();
@@ -234,4 +244,59 @@ fn a_pasted_picture_becomes_a_png() {
     assert_eq!(image.dimensions(), (2, 1));
     assert_eq!(image.into_raw(), rgba);
     assert!(png(2, 2, &rgba).is_none());
+}
+
+#[test]
+fn a_picture_becomes_a_png_when_it_is_sent() {
+    let rgba: Vec<u8> = (0..64 * 64 * 4).map(|i| (i % 253) as u8).collect();
+    let expected = png(64, 64, &rgba).unwrap();
+    let size = expected.len();
+    let (socket, origin) = stand();
+    let server = std::thread::spawn(move || {
+        let (mut reader, length) = head(socket.accept().unwrap().0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        assert!(
+            body.windows(expected.len())
+                .any(|w| w == expected.as_slice())
+        );
+        let text = String::from_utf8_lossy(&body[..400]);
+        assert!(text.contains("filename=\"image.png\""), "{text}");
+        assert!(text.contains("image/png"), "{text}");
+        answer(reader, "201 Created", &attachment(size));
+    });
+    let picture = Source::Picture {
+        width: 64,
+        height: 64,
+        rgba: rgba.into(),
+    };
+    // Its size is known only once the PNG is made.
+    assert_eq!((picture.name().as_str(), picture.size()), (PICTURE, 0));
+    let total = Arc::new(AtomicU64::new(0));
+    let file = runtime()
+        .block_on(send_file(
+            &api(origin),
+            picture,
+            Arc::default(),
+            total.clone(),
+        ))
+        .unwrap();
+    assert_eq!(file.size, size as u64);
+    assert_eq!(total.load(Ordering::Relaxed), size as u64);
+    server.join().unwrap();
+    // Pixels that do not fill the picture cannot be read.
+    let broken = Source::Picture {
+        width: 3,
+        height: 3,
+        rgba: vec![0; 4].into(),
+    };
+    let refused = runtime()
+        .block_on(send_file(
+            &api("http://127.0.0.1:9".into()),
+            broken,
+            Arc::default(),
+            Arc::default(),
+        ))
+        .unwrap_err();
+    assert_eq!(refused, Refusal::Unreadable);
 }

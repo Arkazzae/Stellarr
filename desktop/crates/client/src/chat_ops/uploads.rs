@@ -20,13 +20,24 @@ use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 /// How much of a file one frame carries.
 const CHUNK: usize = 64 * 1024;
 
+/// The name a browser gives a pasted picture.
+pub const PICTURE: &str = "image.png";
+
 /// What a chip uploads.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Source {
     /// A file on this computer, read while it is sent.
     Path(PathBuf),
-    /// Bytes with no file behind them, such as a picture from the clipboard.
+    /// Bytes with no file behind them.
     Bytes { name: String, data: Arc<[u8]> },
+    /// A picture from the clipboard, `width` × `height` pixels of four
+    /// bytes. It becomes a PNG named [`PICTURE`] when it is sent, away from
+    /// the window's thread.
+    Picture {
+        width: u32,
+        height: u32,
+        rgba: Arc<[u8]>,
+    },
 }
 
 impl std::fmt::Debug for Source {
@@ -34,6 +45,7 @@ impl std::fmt::Debug for Source {
         match self {
             Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
             Self::Bytes { name, data } => write!(f, "Bytes({name:?}, {} B)", data.len()),
+            Self::Picture { width, height, .. } => write!(f, "Picture({width}x{height})"),
         }
     }
 }
@@ -48,13 +60,16 @@ impl Source {
                 .to_string_lossy()
                 .into_owned(),
             Self::Bytes { name, .. } => name.clone(),
+            Self::Picture { .. } => PICTURE.into(),
         }
     }
-    /// The size known before sending: a file's as it is now.
+    /// The size known before sending: a file's as it is now. A picture has
+    /// none until its PNG is made.
     pub fn size(&self) -> u64 {
         match self {
             Self::Path(path) => path.symlink_metadata().map_or(0, |m| m.len()),
             Self::Bytes { data, .. } => data.len() as u64,
+            Self::Picture { .. } => 0,
         }
     }
 }
@@ -225,10 +240,13 @@ fn mime_of(path: &Path) -> String {
 
 /// Sends one file to the upload route and checks the answer. The server
 /// decides what is too large or of the wrong type, as it does for the web.
+/// `sent` counts the bytes the connection took, and `total` says the
+/// file's size once it is known: a picture's only after its PNG is made.
 pub(crate) async fn send_file(
     api: &Api,
     source: Source,
     sent: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
 ) -> Result<Attachment, Refusal> {
     let (name, mime, size, from) = match source {
         Source::Path(path) => {
@@ -243,7 +261,27 @@ pub(crate) async fn send_file(
             let size = data.len() as u64;
             (name, mime, size, Reader::Memory(Bytes::from_owner(data)))
         }
+        Source::Picture {
+            width,
+            height,
+            rgba,
+        } => {
+            let data = tokio::task::spawn_blocking(move || png(width, height, &rgba))
+                .await
+                .ok()
+                .flatten()
+                .ok_or(Refusal::Unreadable)?;
+            let size = data.len() as u64;
+            let mime = mime_of(Path::new(PICTURE));
+            (
+                PICTURE.into(),
+                mime,
+                size,
+                Reader::Memory(Bytes::from(data)),
+            )
+        }
     };
+    total.store(size, Ordering::Relaxed);
     let body = Counted {
         left: size,
         sent,
@@ -289,7 +327,7 @@ struct Job {
     epoch: u64,
     abort: AbortHandle,
     sent: Arc<AtomicU64>,
-    total: u64,
+    total: Arc<AtomicU64>,
     told: u64,
 }
 
@@ -313,11 +351,12 @@ impl Jobs {
         self.epoch += 1;
         let epoch = self.epoch;
         let sent = Arc::new(AtomicU64::new(0));
-        let total = source.size();
-        let counter = sent.clone();
-        let abort = self
-            .set
-            .spawn(async move { (chip, epoch, send_file(&api, source, counter).await) });
+        let total = Arc::new(AtomicU64::new(source.size()));
+        let (counter, size) = (sent.clone(), total.clone());
+        let abort = self.set.spawn(async move {
+            let result = send_file(&api, source, counter, size).await;
+            (chip, epoch, result)
+        });
         self.running.insert(
             chip,
             Job {
@@ -369,7 +408,8 @@ impl Jobs {
                 let sent = job.sent.load(Ordering::Relaxed);
                 (sent != job.told).then(|| {
                     job.told = sent;
-                    (job.channel.clone(), chip, sent, job.total.max(sent))
+                    let total = job.total.load(Ordering::Relaxed);
+                    (job.channel.clone(), chip, sent, total.max(sent))
                 })
             })
             .collect()

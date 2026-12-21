@@ -17,8 +17,8 @@ pub struct Input {
     pad_touch: Option<u64>,
     /// Files the last paste brought, for the scene to take.
     pub pasted: Vec<std::path::PathBuf>,
-    /// A picture the last paste brought, as PNG, for the scene to take.
-    pub picture: Option<Vec<u8>>,
+    /// A picture the last paste brought, for the scene to take.
+    pub picture: Option<Picture>,
     drops: Drops,
     /// The last key press was the app's own: a shortcut, the talk key or a
     /// chord being recorded.
@@ -109,13 +109,15 @@ fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
     }
     None
 }
+/// A copied picture: its width, its height and its pixels of four bytes.
+/// It becomes a PNG as it uploads, off the window's thread.
+pub type Picture = (u32, u32, Vec<u8>);
 /// What a paste brings besides text.
 enum Clip {
     /// Files copied in a file manager: a file list on Windows, file URLs on
     /// macOS, `text/uri-list` on X11 and Wayland.
     Files(Vec<std::path::PathBuf>),
-    /// A copied picture, as PNG.
-    Picture(Vec<u8>),
+    Picture(Picture),
 }
 /// The files on the clipboard, or else a copied picture with no words
 /// beside it. Office copies cells and paragraphs with a picture of them,
@@ -134,12 +136,11 @@ fn clipboard_clip() -> Option<Clip> {
         return None;
     }
     let image = clipboard.get_image().ok()?;
-    let png = stellarr_client::chat_ops::uploads::png(
+    Some(Clip::Picture((
         u32::try_from(image.width).ok()?,
         u32::try_from(image.height).ok()?,
-        &image.bytes,
-    )?;
-    Some(Clip::Picture(png))
+        image.bytes.into_owned(),
+    )))
 }
 impl Input {
     /// Files are held over the window, or taken away: the next drop counts
@@ -401,7 +402,7 @@ impl Input {
                 {
                     match clip {
                         Clip::Files(paths) => self.pasted = paths,
-                        Clip::Picture(png) => self.picture = Some(png),
+                        Clip::Picture(picture) => self.picture = Some(picture),
                     }
                     return None;
                 }
