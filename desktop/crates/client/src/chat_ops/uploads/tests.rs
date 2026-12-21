@@ -229,8 +229,8 @@ fn refusals_take_the_web_kinds() {
 #[test]
 fn a_pasted_picture_becomes_a_png() {
     let rgba = [255, 0, 0, 255, 0, 0, 255, 128];
-    let png = png(2, 1, &rgba).unwrap();
-    let image = image::load_from_memory(&png).unwrap().into_rgba8();
+    let encoded = png(2, 1, &rgba).unwrap();
+    let image = image::load_from_memory(&encoded).unwrap().into_rgba8();
     assert_eq!(image.dimensions(), (2, 1));
     assert_eq!(image.into_raw(), rgba);
     assert!(png(2, 2, &rgba).is_none());
