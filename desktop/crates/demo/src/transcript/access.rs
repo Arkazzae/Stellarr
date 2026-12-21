@@ -1,6 +1,7 @@
 //! The messages on screen as a screen reader has them, in a channel and in
 //! a thread: the lines drawn over a message, then the message itself.
 use super::*;
+use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
 use crate::inline::access::headed;
 use accesskit::{Node, Role};
@@ -40,6 +41,44 @@ impl Row {
             headed(&[pin], body)
         }
     }
+    /// The words with what hangs under them: a poll by its question, a file
+    /// by its name.
+    fn whole(&self) -> String {
+        let mut body = self.spoken_body();
+        if let Some(m) = self.wire() {
+            let poll = m.poll.iter().map(|p| p.question.clone());
+            let files = m.attachments.iter().map(|f| {
+                if f.is_voice_message {
+                    web!("attachment.voiceMessage").to_owned()
+                } else {
+                    file_words(&f.name)
+                }
+            });
+            for words in poll.chain(files) {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(&words);
+            }
+        }
+        body
+    }
+    /// The answered message in short, as its line has it.
+    fn quoted(&self) -> Option<String> {
+        let quote = channel_panel::snippet(self.reply.as_ref()?);
+        Some(match self.wire().and_then(|m| m.reply_to.as_ref()) {
+            Some(q) => format!("@{} {quote}", q.author_name),
+            None => quote,
+        })
+    }
+    /// The message as it is told when it arrives: every line of it, and
+    /// whose it is when it starts a block.
+    fn told(&self) -> String {
+        let over = (!self.grouped).then(|| [self.quoted(), self.used_command()]);
+        let mut lines: Vec<String> = over.into_iter().flatten().flatten().collect();
+        lines.push(self.spoken(!self.grouped, &self.whole()));
+        lines.join("\n")
+    }
     /// The day the message starts and the line where unread ones begin,
     /// drawn from `r`'s top.
     fn accessible_dividers(&self, tree: &mut Snapshot, id: &str, mut r: Rect, clip: Rect) {
@@ -77,12 +116,7 @@ impl ChatScene {
         if !row.grouped {
             from = row.head_top(style);
             let line = |line| Target::MessageLine(id.clone(), line);
-            if let Some(reply) = &row.reply {
-                let quote = channel_panel::snippet(reply);
-                let words = match row.wire().and_then(|m| m.reply_to.as_ref()) {
-                    Some(q) => format!("@{} {quote}", q.author_name),
-                    None => quote,
-                };
+            if let Some(words) = row.quoted() {
                 say(
                     tree,
                     line(Line::Reply),
@@ -109,33 +143,59 @@ impl ChatScene {
         say(tree, Target::Message(id), strip(from, height), clip, &words);
     }
 
+    /// The end of the open channel, as far as arrivals are told from it.
+    pub(crate) fn channel_log(&self) -> Log {
+        let rows = &self.room().messages;
+        let from = rows.len().saturating_sub(TAIL);
+        Log {
+            place: Place::Channel,
+            rows: (from..rows.len())
+                .map(|i| (rows[i].id(i), rows[i].told()))
+                .collect(),
+        }
+    }
+    /// The same of the open thread, whose messages always say whose they are.
+    pub(crate) fn thread_log(&self) -> Option<Log> {
+        let (root, rows) = self.thread_history()?;
+        let from = rows.len().saturating_sub(TAIL);
+        Some(Log {
+            place: Place::Thread(root.to_owned()),
+            rows: (from..rows.len())
+                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole())))
+                .collect(),
+        })
+    }
+    /// What an editor over a message on screen says it could not do.
+    pub(crate) fn edit_refused(&self) -> Option<&'static str> {
+        let room = self.room();
+        let shown = room.timeline.visible().map(|i| &room.messages[i]);
+        let thread = self.thread_rows_on_screen().map(|(.., row)| row);
+        shown
+            .chain(thread)
+            .find_map(|row| row.edit.as_ref()?.problem())
+    }
+
     /// The thread's messages between its header and its field, each with its
-    /// author, as the panel draws them. What hangs under the words is told
-    /// with them: a poll by its question, a file by its name.
+    /// author, as the panel draws them.
     pub(crate) fn accessible_thread_messages(&self, tree: &mut Snapshot) {
         let clip = self.thread_body();
         for (i, top, height, row) in self.thread_rows_on_screen() {
             let id = row.id(i);
             row.accessible_dividers(tree, &id, Rect::new(clip.x, top, clip.width, 0), clip);
             let from = row.divider_inset();
-            let mut body = row.spoken_body();
-            if let Some(m) = row.wire() {
-                let poll = m.poll.iter().map(|p| p.question.clone());
-                let files = m.attachments.iter().map(|f| file_words(&f.name));
-                for words in poll.chain(files) {
-                    if !body.is_empty() {
-                        body.push('\n');
-                    }
-                    body.push_str(&words);
-                }
-            }
             let r = Rect::new(
                 clip.x,
                 top + from as i32,
                 clip.width,
                 height.saturating_sub(from),
             );
-            say(tree, Target::Message(id), r, clip, &row.spoken(true, &body));
+            say(
+                tree,
+                Target::Message(id),
+                r,
+                clip,
+                &row.spoken(true, &row.whole()),
+            );
         }
     }
 }

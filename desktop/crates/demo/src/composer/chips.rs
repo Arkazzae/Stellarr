@@ -707,6 +707,26 @@ impl ChatScene {
             None => format!("{place}: {}", chip.status()),
         })
     }
+    /// What the open field's chips say by themselves: the files going up,
+    /// and the ones that did not.
+    pub(crate) fn uploads_told(&self) -> (String, String) {
+        let (mut going, mut failed) = (String::new(), String::new());
+        let Some(place) = self.chip_place() else {
+            return (going, failed);
+        };
+        for chip in self.chips.list(place) {
+            let out = match chip.state {
+                State::Uploading { .. } => &mut going,
+                State::Failed(_) => &mut failed,
+                State::Ready(_) | State::Restored => continue,
+            };
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            *out += &format!("{}: {}", chip.name, chip.status());
+        }
+        (going, failed)
+    }
     /// Carries a chip to another place among its strip's: a press on a
     /// chip, away from its buttons, and a move of a few pixels lift it, and
     /// letting go over another chip puts it there. True when the event is

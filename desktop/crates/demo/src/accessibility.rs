@@ -8,6 +8,8 @@ use super::*;
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
 
+pub(crate) mod live;
+
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -17,10 +19,15 @@ pub(super) fn fresh_scope() -> u64 {
 #[derive(PartialEq)]
 pub(super) enum Target {
     Login(usize),
+    /// Words of the sign-in page beside its controls, by their place among
+    /// the ones of their kind.
+    LoginWords(live::Kind, usize),
     Shell(Control),
     Message(String),
     /// A line over a message: the day, the unread mark, what it answers.
     MessageLine(String, transcript::access::Line),
+    /// A line that speaks for itself.
+    Live(live::Line),
     /// The member menu, and a stop in it by position.
     Menu,
     MenuStop(usize),
@@ -64,6 +71,7 @@ pub struct Item {
 #[derive(PartialEq)]
 pub struct Snapshot {
     pub items: Vec<Item>,
+    logs: Vec<live::Log>,
     scale: f64,
     scope: (u64, usize),
 }
@@ -72,6 +80,7 @@ impl Snapshot {
     pub fn new(scale: f64, login: Option<&Login>, chat: Option<&ChatScene>) -> Self {
         let mut tree = Self {
             items: Vec::new(),
+            logs: Vec::new(),
             scale,
             scope: (0, 0),
         };
@@ -81,6 +90,7 @@ impl Snapshot {
         } else if let Some(chat) = chat {
             tree.scope = (chat.shell.access_scope, chat.active);
             chat.accessible_chat(&mut tree);
+            chat.accessible_live(&mut tree);
         }
         tree
     }
@@ -167,8 +177,10 @@ impl Item {
     pub fn same_target(&self, other: &Self) -> bool {
         self.target == other.target
             && self.identity == other.identity
-            && (matches!(self.target, Target::Status | Target::PanelStatus)
-                || self.node.label() == other.node.label())
+            && (matches!(
+                self.target,
+                Target::Status | Target::PanelStatus | Target::Live(_) | Target::LoginWords(..)
+            ) || self.node.label() == other.node.label())
     }
     // The host validates this item against a fresh snapshot before dispatch.
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
@@ -952,7 +964,9 @@ mod tests {
             roles[..4],
             [Role::Menu, Role::Slider, Role::Switch, Role::Switch]
         );
-        assert!(roles[4..].iter().all(|r| *r == Role::MenuItem));
+        // The call's line goes on speaking behind the menu.
+        let (line, items) = roles[4..].split_last().unwrap();
+        assert!(*line == Role::Status && items.iter().all(|r| *r == Role::MenuItem));
         assert_eq!(tree.items[0].node.label(), Some("Mira Lis"));
         let slider = &tree.items[1];
         assert!(slider.focused);
@@ -997,20 +1011,25 @@ mod tests {
         );
     }
 
+    /// Every word of a node.
+    fn words(i: &Item) -> String {
+        let of = [i.node.label(), i.node.value(), i.node.description()];
+        of.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    }
+
     #[test]
     fn login_does_not_export_values() {
-        let mut login = Login::new(320, 300, "https://CANARY.invalid".into());
+        let mut login = Login::new(320, 300, "https://klub.example".into());
         login.event(Event::Text("CANARY".into()));
         // Past the forgotten-password link, as on the web.
         login.event(Event::Tab { reverse: false });
         login.event(Event::Tab { reverse: false });
         login.event(Event::Text("CANARY".into()));
         let tree = Snapshot::new(1., Some(&login), None);
-        assert!(
-            tree.items
-                .iter()
-                .all(|i| i.node.value().is_none() && !i.node.label().unwrap().contains("CANARY"))
-        );
+        assert!(tree.items.iter().all(|i| !words(i).contains("CANARY")));
+        // The page's own words are read around its controls.
+        assert!(tree.items.iter().any(|i| i.node.role() == Role::Heading));
+        assert!(tree.items.iter().any(|i| words(i).contains("klub.example")));
         assert!(
             tree.items
                 .iter()
@@ -1020,24 +1039,22 @@ mod tests {
         let way = |kind, name: &str| stellarr_client::Way {
             kind,
             name: name.into(),
-            address: Some("CANARY@example.test".into()),
+            address: Some("ada@example.test".into()),
         };
         login.challenge(vec![
-            way(stellarr_client::WayKind::App, "CANARY"),
-            way(stellarr_client::WayKind::Email, "CANARY"),
-            way(stellarr_client::WayKind::Recovery, "CANARY"),
+            way(stellarr_client::WayKind::App, "Telefon"),
+            way(stellarr_client::WayKind::Email, ""),
+            way(stellarr_client::WayKind::Recovery, ""),
         ]);
-        login.event(Event::Text("12345".into()));
+        login.event(Event::Text("73519".into()));
         let tree = Snapshot::new(1., Some(&login), None);
         let named = |label: &str| tree.items.iter().find(|i| i.node.label() == Some(label));
-        assert!(
-            tree.items
-                .iter()
-                .all(|i| i.node.value().is_none() && !i.node.label().unwrap().contains("CANARY"))
-        );
+        assert!(tree.items.iter().all(|i| !words(i).contains("73519")));
         let cells = named(web!("auth.mfa.code")).unwrap();
         assert!(cells.focused && cells.node.role() == Role::TextInput);
-        assert!(named(web!("auth.mfa.wayEmail")).is_some());
+        // Another way says where its code comes from, as on its button.
+        let email = named(web!("auth.mfa.wayEmail")).unwrap();
+        assert_eq!(email.node.description(), Some("Na adres ada@example.test"));
         // A recovery code is typed like a password.
         assert!(
             named(web!("auth.mfa.wayRecovery"))
@@ -1052,7 +1069,14 @@ mod tests {
         login.challenge_message("");
         login.event(Event::Text("CANARY-RECOVERY".into()));
         let tree = Snapshot::new(1., Some(&login), None);
-        assert!(tree.items.iter().all(|i| i.node.value().is_none()));
+        assert!(tree.items.iter().all(|i| !words(i).contains("CANARY")));
+        // A refusal speaks at once, as the web's alert.
+        login.challenge_message("Kod jest nieprawidłowy.");
+        let tree = Snapshot::new(1., Some(&login), None);
+        let alert = tree.items.iter().find(|i| i.node.role() == Role::Alert);
+        let alert = alert.unwrap();
+        assert_eq!(alert.node.label(), Some("Kod jest nieprawidłowy."));
+        assert_eq!(alert.node.live(), Some(Live::Assertive));
     }
 
     #[test]
@@ -1069,10 +1093,6 @@ mod tests {
             .unwrap();
         assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::False));
         assert!(saved.node.supports_action(Request::Click));
-        assert!(
-            tree.items
-                .iter()
-                .all(|i| !i.node.label().unwrap().contains("CANARY"))
-        );
+        assert!(tree.items.iter().all(|i| !words(i).contains("CANARY")));
     }
 }

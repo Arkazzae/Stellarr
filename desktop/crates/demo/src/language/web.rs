@@ -375,6 +375,7 @@ macro_rules! web {
     ("channel.unmuteNotifications") => { tr!("Włącz powiadomienia kanału", "Enable channel notifications", "Kanalbenachrichtigungen aktivieren") };
     ("channel.voice") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
+    ("common.and") => { tr!("i", "and", "und") };
     ("common.ban") => { tr!("Zbanuj", "Ban", "Sperren") };
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
     ("common.call") => { tr!("Zadzwoń", "Call", "Anrufen") };

@@ -102,6 +102,11 @@ impl ChatScene {
                 .map(move |n| (n, t.at(b, n), t.timeline.height(n), &t.rows[n]))
         })
     }
+    /// The open thread's root and all its messages.
+    pub(crate) fn thread_history(&self) -> Option<(&str, &[Row])> {
+        let t = self.panel.reader.as_ref()?;
+        Some((&t.target.1, &t.rows))
+    }
     /// A message of the open thread by its ID, while the thread is the open
     /// channel's.
     pub(crate) fn thread_message(&self, id: &str) -> Option<&Row> {

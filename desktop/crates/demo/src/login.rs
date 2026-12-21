@@ -133,6 +133,8 @@ pub(super) struct Hit {
     pub id: Id,
     pub rect: Rect,
     pub label: String,
+    /// What a choice says under its name.
+    pub about: String,
 }
 
 pub struct Login {
@@ -1596,12 +1598,41 @@ impl Login {
         Some(LoginAction::Enroll(command))
     }
 
-    /// Controls by their visible labels, never their values. Secrets and
-    /// recovery codes are password inputs; the code cells are one input named
-    /// by their label; a method's own name or address stays off the tree.
+    /// The page's words and its controls in the order drawn. Controls have
+    /// their visible labels, never their values. Secrets and recovery codes
+    /// are password inputs; the code cells are one input named by their label.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
-        use accesskit::{Action, Role, Toggled};
-        for (i, hit) in self.layout().0.iter().enumerate() {
+        use accessibility::live::Kind;
+        use accesskit::{Action, Live, Role, Toggled};
+        let (hits, said) = self.reading();
+        let speak = |tree: &mut accessibility::Snapshot, after: usize| {
+            for (n, words) in said.iter().enumerate().filter(|(_, w)| w.after == after) {
+                let (role, live) = match words.kind {
+                    Kind::Heading => (Role::Heading, None),
+                    Kind::Copy => (Role::Label, None),
+                    Kind::Status => (Role::Status, Some(Live::Polite)),
+                    Kind::Alert => (Role::Alert, Some(Live::Assertive)),
+                };
+                let mut node = accesskit::Node::new(role);
+                if role == Role::Label {
+                    node.set_value(words.words.as_str());
+                } else {
+                    node.set_label(words.words.as_str());
+                }
+                if let Some(live) = live {
+                    node.set_live(live);
+                    node.set_live_atomic();
+                }
+                let n = said[..n].iter().filter(|w| w.kind == words.kind).count();
+                tree.plain(
+                    accessibility::Target::LoginWords(words.kind, n),
+                    words.rect,
+                    node,
+                );
+            }
+        };
+        for (i, hit) in hits.iter().enumerate() {
+            speak(tree, i);
             let role = match hit.id {
                 Id::Field(f) if f.secret() || (f == Field::Code && self.code_is_text()) => {
                     Role::PasswordInput
@@ -1628,7 +1659,11 @@ impl Login {
                 node.set_toggled(if on { Toggled::True } else { Toggled::False });
                 node.add_action(Action::Click);
             }
+            if !hit.about.is_empty() {
+                node.set_description(hit.about.as_str());
+            }
         }
+        speak(tree, hits.len());
     }
 
     pub(super) fn focus_login(&mut self, i: usize) {

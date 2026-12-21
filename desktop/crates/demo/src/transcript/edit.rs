@@ -114,6 +114,10 @@ impl Editing {
         self.saving = true;
         self.error = None;
     }
+    /// What the editor says when the server refused.
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        self.error
+    }
     /// The server refused: the editor stays with the words and says so.
     pub(crate) fn refused(&mut self) {
         self.saving = false;

@@ -2,6 +2,7 @@
 //! AuthControls.module.css. A pass without a surface measures the page and
 //! collects hit rectangles in tab order; the same pass with one paints it.
 use super::*;
+use crate::accessibility::live::Kind;
 use stellarr_ui::text::{author_width, centred, centred_in, draw_author, in_input};
 
 pub(super) const LINK: Color = rgb(198, 194, 240);
@@ -29,6 +30,15 @@ pub(super) struct Input<'a> {
     pub reveal: &'a str,
 }
 
+/// Words of the page that are no control's name, as a screen reader has
+/// them. What is typed, the setup key and the codes are never among them.
+pub(crate) struct Said {
+    /// The hits drawn before the words.
+    pub after: usize,
+    pub rect: Rect,
+    pub words: String,
+    pub kind: Kind,
+}
 /// Where the text of a 44 px control starts and how wide it may grow.
 pub(super) fn inner(r: Rect, lead: Option<&str>, toggle: Option<&str>) -> Rect {
     let left = 14 + lead.map_or(0, |l| width(l, 15) as i32 + 4);
@@ -52,6 +62,8 @@ pub(super) struct Pen<'a> {
     pub y: i32,
     pub w: u32,
     pub hits: Vec<Hit>,
+    /// Kept only for a screen reader.
+    pub said: Option<Vec<Said>>,
     last: String,
     pub focus: Option<Id>,
     pub hover: Option<Id>,
@@ -66,6 +78,7 @@ impl<'a> Pen<'a> {
             y,
             w,
             hits: Vec::new(),
+            said: None,
             last: String::new(),
             focus: None,
             hover: None,
@@ -80,7 +93,23 @@ impl<'a> Pen<'a> {
             id,
             rect,
             label: label.to_owned(),
+            about: String::new(),
         });
+    }
+    /// The words drawn from `top` down to where the pen is now.
+    pub fn say(&mut self, top: i32, kind: Kind, words: &str) {
+        let rect = Rect::new(self.x, top, self.w, (self.y - top).max(0) as u32);
+        let after = self.hits.len();
+        if let Some(said) = &mut self.said
+            && !words.is_empty()
+        {
+            said.push(Said {
+                after,
+                rect,
+                words: words.to_owned(),
+                kind,
+            });
+        }
     }
     fn state(&self, id: Id) -> (bool, bool, bool) {
         let hover = self.hover == Some(id);
@@ -128,6 +157,11 @@ impl<'a> Pen<'a> {
     }
 
     pub fn text(&mut self, value: &str, size: u32, color: Color, line: i32) {
+        let top = self.y;
+        self.lines(value, size, color, line);
+        self.say(top, Kind::Copy, value);
+    }
+    fn lines(&mut self, value: &str, size: u32, color: Color, line: i32) {
         let lines: Vec<&str> = wrap(value, size, self.w).collect();
         let (x, y) = (self.x, self.y);
         let lead = centred_in(size, 100 * line as u32, line as u32);
@@ -141,7 +175,9 @@ impl<'a> Pen<'a> {
 
     pub fn heading(&mut self, value: &str) {
         let size = if self.w <= 380 { 25 } else { 28 };
-        self.text(value, size, INK, size as i32 + 6);
+        let top = self.y;
+        self.lines(value, size, INK, size as i32 + 6);
+        self.say(top, Kind::Heading, value);
     }
 
     /// The label line of a field and, at its end, a small link that Tab
@@ -235,7 +271,14 @@ impl<'a> Pen<'a> {
 
     pub fn hint(&mut self, value: &str, color: Color) {
         self.y += 6;
-        self.text(value, 12, color, 17);
+        let top = self.y;
+        self.lines(value, 12, color, 17);
+        let kind = if color == DANGER {
+            Kind::Alert
+        } else {
+            Kind::Copy
+        };
+        self.say(top, kind, value);
     }
 
     /// The danger box of a form, with the warning icon before the text.
@@ -251,11 +294,14 @@ impl<'a> Pen<'a> {
             }
         }
         self.y += r.height as i32;
+        self.say(r.y, Kind::Alert, value);
     }
 
     /// A positive line, such as "Code sent".
     pub fn notice(&mut self, value: &str) {
-        self.text(value, 14, MINT, 21);
+        let top = self.y;
+        self.lines(value, 14, MINT, 21);
+        self.say(top, Kind::Status, value);
     }
 
     pub fn button(&mut self, id: Id, label: &str, primary: bool, icon: Option<&str>) {
@@ -275,6 +321,7 @@ impl<'a> Pen<'a> {
             draw_author(s, r.x + (r.width as i32 - tw) / 2, y, label, BODY);
         }
         self.y += CONTROL as i32 + 3;
+        self.say(r.y, Kind::Status, label);
     }
 
     pub fn button_at(&mut self, id: Id, r: Rect, label: &str, primary: bool, icon: Option<&str>) {
@@ -447,12 +494,25 @@ impl<'a> Pen<'a> {
                 draw(s, t.x + 8, t.y + centred(12, 22), tag, 12, BODY);
             }
         }
+        self.y += 52;
+        if self.said.is_some() {
+            let tag = match end {
+                Some(End::Tag(tag)) => tag,
+                _ => "",
+            };
+            let runs = detail.iter().map(|(_, run)| *run);
+            let words: Vec<&str> = std::iter::once(name)
+                .chain(runs)
+                .chain([tag])
+                .filter(|run| !run.is_empty())
+                .collect();
+            self.say(r.y, Kind::Copy, &words.join(", "));
+        }
         if let Some(End::Link(id, label)) = end {
             let tw = width(label, 13) as i32;
             let y = r.y + centred(13, r.height);
             self.link(id, r.x + r.width as i32 - tw - 12, y, label, true);
         }
-        self.y += 52;
     }
 
     /// Where a three-step flow stands: the mark's bars lit up to the step,
@@ -474,6 +534,7 @@ impl<'a> Pen<'a> {
             draw(s, after, y + 2, &format!(" · {name}"), 13, FAINT);
         }
         self.y += 20;
+        self.say(y, Kind::Copy, &format!("{label} · {name}"));
     }
 
     /// The invite's heading part: the server's 60 px tile, then who asks.
@@ -501,6 +562,7 @@ impl<'a> Pen<'a> {
             }
         }
         self.y += 72 + 21 * lines.len().max(1) as i32;
+        self.say(y, Kind::Copy, from);
     }
 
     /// Short facts in one wrapping line, each after its icon.
@@ -518,7 +580,11 @@ impl<'a> Pen<'a> {
             }
             x += w + 16;
         }
+        let top = self.y;
         self.y = y + 18;
+        for (_, text) in items {
+            self.say(top, Kind::Copy, text);
+        }
     }
 
     /// A label on the left and a switch on the right, like web switchRow.
@@ -586,6 +652,9 @@ impl<'a> Pen<'a> {
             26 + 20 + 17 * lines.len().max(1) as u32,
         );
         self.hit(id, r, name);
+        if let Some(hit) = self.hits.last_mut() {
+            detail.clone_into(&mut hit.about);
+        }
         let (focus, hover, _) = self.state(id);
         if let Some(s) = self.paint() {
             s.rounded(r, 12, if hover { OVER } else { PANEL });
@@ -659,6 +728,7 @@ impl<'a> Pen<'a> {
             }
         }
         self.y += 17 * lines.len() as i32 + 1;
+        self.say(y, Kind::Status, &text);
     }
 
     /// Code cells: one value drawn a digit per cell.

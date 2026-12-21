@@ -242,6 +242,22 @@ impl ChatScene {
         }
     }
 
+    /// The call's line in the dock: its channel, and what the line says in
+    /// place of the clock.
+    pub(crate) fn call_words(&self) -> Option<String> {
+        let v = self.voice.as_ref()?;
+        let room = v.rooms.get(v.current?)?;
+        let state = super::dock::headline(v)
+            .map_or_else(|| language::connection("Połączono"), |(words, _)| words);
+        Some(format!("{}, {state}", room.name))
+    }
+    /// The call's problem as its card has it, without the buttons.
+    pub(crate) fn call_trouble(&self) -> Option<String> {
+        let p = self.voice.as_ref()?.problem.as_ref()?;
+        let (title, words) = (super::problem::title(p.kind), super::problem::message(p));
+        Some(format!("{title}. {words}"))
+    }
+
     /// What a screen reader is told about the stage, in the order drawn.
     pub(crate) fn stage_nodes(&self) -> Vec<StageNode> {
         let Some(v) = self.voice.as_ref() else {

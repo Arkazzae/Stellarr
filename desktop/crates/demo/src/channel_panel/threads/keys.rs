@@ -4,6 +4,7 @@
 //! Space presses the button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
+use crate::accessibility::live::Line;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::Role;
 
@@ -222,6 +223,9 @@ impl ChatScene {
             {
                 node.set_description(format!("{count} {rest}"))
             }
+        }
+        if let Some(refused) = &reader.error {
+            tree.live(Line::Thread, refused.as_str(), accesskit::Live::Assertive);
         }
     }
 }

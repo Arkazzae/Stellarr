@@ -1,0 +1,140 @@
+//! What a reader is told without moving to it: a message that arrives, and
+//! the lines the web keeps live, with its words and its politeness.
+use super::*;
+
+/// The messages at the end of a history that the next tree is compared
+/// with. When more than these come at once, none is told.
+pub(crate) const TAIL: usize = 8;
+
+/// A line that speaks for itself as it appears or changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Line {
+    Typing,
+    Call,
+    Trouble,
+    Notice,
+    Edit,
+    Thread,
+    Uploading,
+    NotUploaded,
+    Invite,
+}
+
+/// What words of a sign-in page are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    Heading,
+    Copy,
+    /// Said as it appears: politely, or at once.
+    Status,
+    Alert,
+}
+
+/// The end of a history on screen, as the web's log is.
+#[derive(PartialEq, Debug)]
+pub(crate) struct Log {
+    pub place: Place,
+    /// Each message's ID and what is told when it arrives, newest last.
+    pub rows: Vec<(String, String)>,
+}
+#[derive(PartialEq, Debug)]
+pub(crate) enum Place {
+    Channel,
+    Thread(String),
+    Direct(String),
+}
+
+impl Snapshot {
+    /// What the messages say that came since `before` in a history both
+    /// have, once each. Opening a history, an older page and one read anew
+    /// are no arrivals: the message that was last must still be there.
+    pub fn news(&self, before: &Self) -> Option<String> {
+        if !self.same_scope(before) {
+            return None;
+        }
+        let mut told: Vec<&(String, String)> = vec![];
+        for log in &self.logs {
+            let last = before
+                .logs
+                .iter()
+                .find(|l| l.place == log.place)
+                .and_then(|l| l.rows.last());
+            if let Some((last, _)) = last
+                && let Some(i) = log.rows.iter().position(|(id, _)| id == last)
+            {
+                for row in &log.rows[i + 1..] {
+                    // An answer in the open thread stands in the channel too.
+                    if !row.1.is_empty() && !told.iter().any(|t| t.0 == row.0) {
+                        told.push(row);
+                    }
+                }
+            }
+        }
+        let words: Vec<&str> = told.iter().map(|(_, words)| words.as_str()).collect();
+        (!words.is_empty()).then(|| words.join("\n"))
+    }
+
+    pub(crate) fn live(&mut self, line: Line, words: impl Into<String>, live: Live) {
+        let mut node = Node::new(if live == Live::Assertive {
+            Role::Alert
+        } else {
+            Role::Status
+        });
+        node.set_live(live);
+        node.set_live_atomic();
+        node.set_label(words);
+        // No bounds: it lies over nothing a reader points at.
+        self.items.push(Item {
+            target: Target::Live(line),
+            node,
+            focused: false,
+            identity: None,
+        });
+    }
+}
+
+impl ChatScene {
+    /// The histories on screen and the live lines, whatever layer is read.
+    /// The stage's own window leaves them to the main one.
+    pub(super) fn accessible_live(&self, tree: &mut Snapshot) {
+        if self.in_popout() {
+            return;
+        }
+        // The stage takes the place of the transcript.
+        if !self.stage_panel() {
+            if self.social.open {
+                tree.logs.extend(self.dm_log());
+            } else if !self.no_text() {
+                tree.logs.push(self.channel_log());
+                tree.logs.extend(self.thread_log());
+            }
+        }
+        if let Some(words) = self.call_words() {
+            tree.live(Line::Call, words, Live::Polite);
+        }
+        if let Some(words) = self.call_trouble() {
+            tree.live(Line::Trouble, words, Live::Assertive);
+        }
+        if self.social.open || self.stage_panel() || self.no_text() {
+            return;
+        }
+        if let Some(words) = self.typing.sentence() {
+            tree.live(Line::Typing, words, Live::Polite);
+        }
+        if let Some(l) = self.live.as_ref().filter(|l| !l.notice.is_empty()) {
+            tree.live(Line::Notice, l.notice.as_str(), Live::Assertive);
+        }
+        if let Some(words) = self.edit_refused() {
+            tree.live(Line::Edit, words, Live::Assertive);
+        }
+        let (uploading, failed) = self.uploads_told();
+        for (line, words, live) in [
+            (Line::Uploading, uploading, Live::Polite),
+            (Line::NotUploaded, failed, Live::Assertive),
+        ] {
+            if !words.is_empty() {
+                tree.live(line, words, live);
+            }
+        }
+    }
+}

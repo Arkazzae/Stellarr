@@ -1,11 +1,15 @@
-use accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{Action, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 use accesskit_winit::WindowEvent;
+use std::time::{Duration, Instant};
 use stellarr_demo::{
     accessibility::{Item, Snapshot},
     language,
 };
 
 const ROOT: NodeId = NodeId(0);
+/// How long at least a node that tells of new messages stays in the tree.
+/// Windows hands a reader the node and lets it ask for the words later.
+const TOLD: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct Bridge {
@@ -19,6 +23,8 @@ pub(super) struct Bridge {
 struct Published {
     snapshot: Snapshot,
     ids: Vec<NodeId>,
+    /// The nodes that tell of new messages, after the snapshot's own.
+    told: Vec<(NodeId, Instant)>,
     language: &'static str,
     label: Option<String>,
 }
@@ -69,19 +75,19 @@ impl Bridge {
         let mut focus = ROOT;
         let mut nodes = Vec::new();
         let mut ids = Vec::with_capacity(snapshot.items.len());
+        // Two items may be alike, but no two of them are one node.
+        let mut taken = vec![false; old.map_or(0, |p| p.ids.len())];
         // The snapshot is bounded by the viewport, independent of history size.
         for item in &snapshot.items {
             let previous = old
                 .filter(|p| p.snapshot.same_scope(&snapshot))
                 .and_then(|p| {
-                    p.snapshot
-                        .items
-                        .iter()
-                        .zip(&p.ids)
-                        .find(|(prev, _)| item.same_target(prev))
+                    let mut items = p.snapshot.items.iter().zip(&p.ids).enumerate();
+                    items.find(|(k, (prev, _))| !taken[*k] && item.same_target(prev))
                 });
             let id = match previous {
-                Some((prev, &id)) => {
+                Some((k, (prev, &id))) => {
+                    taken[k] = true;
                     if item.node != prev.node {
                         nodes.push((id, item.node.clone()));
                     }
@@ -99,17 +105,38 @@ impl Bridge {
             }
             ids.push(id);
         }
-        if old.is_none_or(|p| p.ids != ids || p.language != language || p.label != self.label) {
+        // New messages are told by a node of their own: the rows on screen
+        // come and go with scrolling and must not speak. Two messages with
+        // the same words are two nodes, so both are heard.
+        let mut told: Vec<_> = old.map_or(vec![], |p| p.told.clone());
+        told.retain(|(_, since)| since.elapsed() < TOLD);
+        if let Some(words) = old.and_then(|p| snapshot.news(&p.snapshot)) {
+            self.serial += 1;
+            let mut node = Node::new(Role::Status);
+            node.set_live(Live::Polite);
+            node.set_label(words);
+            nodes.push((NodeId(self.serial), node));
+            told.push((NodeId(self.serial), Instant::now()));
+        }
+        if old.is_none_or(|p| {
+            p.ids != ids || p.told != told || p.language != language || p.label != self.label
+        }) {
             let mut root = Node::new(Role::Window);
             root.set_label(self.label.as_deref().unwrap_or("Stellarr"));
             root.set_language(language);
-            root.set_children(ids.clone());
+            root.set_children(
+                ids.iter()
+                    .chain(told.iter().map(|(id, _)| id))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
             nodes.push((ROOT, root));
         }
         let tree = old.is_none().then(|| TreeInfo::new(ROOT));
         self.last = Some(Published {
             snapshot,
             ids,
+            told,
             language,
             label: self.label.clone(),
         });
@@ -189,6 +216,67 @@ mod tests {
         let renamed = bridge.update(empty).unwrap();
         assert_eq!(root(&renamed).as_deref(), Some("Obraz w obrazie · Mira"));
         assert!(bridge.update(empty).is_none());
+    }
+
+    /// Each message that comes in the open channel is told once, by a node
+    /// that was not there before. Scrolling and an older page tell nothing.
+    #[test]
+    fn a_message_that_comes_is_told_once_and_scrolling_tells_nothing() {
+        use stellarr_demo::Message;
+        let ids: Vec<String> = (0..80).map(|i| format!("m{i:02}")).collect();
+        let show = |scene: &mut ChatScene, rows: std::ops::Range<usize>| {
+            let rows = ids[rows].iter().map(|id| Message {
+                raw: None,
+                id,
+                name: "Mira Lis",
+                author_id: "mira",
+                created_at: "2026-12-19T17:40:00Z",
+                own: false,
+                edited: false,
+                likes: 0,
+                liked: false,
+                reply: None,
+                content: "Tak",
+            });
+            scene.snapshot(0, rows, true);
+        };
+        let mut scene = ChatScene::connected(
+            1280,
+            600,
+            "Klub Nocny".into(),
+            "Ada Nowak".into(),
+            vec!["ogólny".into()],
+        );
+        let mut bridge = Bridge::default();
+        bridge.event(WindowEvent::InitialTreeRequested);
+        let mut told = |scene: &ChatScene| -> Vec<(NodeId, String)> {
+            let update = bridge.update(|| Snapshot::new(1., None, Some(scene)));
+            let nodes = update.map_or(vec![], |u| u.nodes);
+            let live = nodes.iter().filter(|(_, n)| n.live() == Some(Live::Polite));
+            live.map(|(id, n)| (*id, n.label().unwrap().to_owned()))
+                .collect()
+        };
+        assert!(told(&scene).is_empty());
+        // The first page is not news.
+        show(&mut scene, 20..60);
+        assert!(told(&scene).is_empty());
+        show(&mut scene, 20..61);
+        let first = told(&scene);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].1.ends_with("Tak"), "{first:?}");
+        assert!(told(&scene).is_empty(), "told once");
+        // The same words again are another message.
+        show(&mut scene, 20..62);
+        let second = told(&scene);
+        assert!(second.len() == 1 && second[0].0 != first[0].0);
+        // An older page and scrolling.
+        show(&mut scene, 0..62);
+        assert!(told(&scene).is_empty());
+        scene.event(Event::Move(700, 300), 0);
+        for delta in [400, -400] {
+            scene.event(Event::Scroll(delta), 0);
+            assert!(told(&scene).is_empty());
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! AuthFrame: wide windows put the page's scene beside one 392 px column,
 //! narrow ones show its sticker above the heading.
 use super::*;
+use crate::accessibility::live::Kind;
 use pen::{End, FAINT, Tile};
 
 pub(super) struct Geometry {
@@ -109,6 +110,23 @@ impl Login {
             hit.rect.y += dy;
         }
         (hits, content)
+    }
+
+    /// The hits of `layout`, and the words between them for a reader.
+    pub(super) fn reading(&self) -> (Vec<Hit>, Vec<pen::Said>) {
+        let (hits, content) = self.layout();
+        let mut pen = self.pen(None, self.top(content) - self.scroll);
+        pen.said = Some(vec![]);
+        self.compose(&mut pen);
+        let mut said = pen.said.unwrap_or_default();
+        if self.busy {
+            // Only the hits that are left count.
+            for words in &mut said {
+                let before = &pen.hits[..words.after];
+                words.after = before.iter().filter(|h| h.id == Id::Cancel).count();
+            }
+        }
+        (hits, said)
     }
 
     pub fn draw(&self, s: &mut Surface) {
@@ -1465,6 +1483,7 @@ impl Login {
 /// A fingerprint under its label, eight pairs a line, so it fits the column
 /// and can be compared a line at a time.
 fn fingerprint(p: &mut Pen, label: &str, fingerprint: &[u8; 32]) {
+    let top = p.y;
     p.label(label, None, None);
     let lines: Vec<String> = fingerprint
         .chunks(8)
@@ -1475,5 +1494,7 @@ fn fingerprint(p: &mut Pen, label: &str, fingerprint: &[u8; 32]) {
         .collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     p.plate(&lines, 13);
+    // No secret: it is there to be compared with the administrator's.
+    p.say(top, Kind::Copy, &format!("{label}: {}", lines.join(":")));
     p.space(16);
 }

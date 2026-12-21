@@ -25,6 +25,26 @@ impl Typing {
         self.people.clear();
         self.pending = None
     }
+    /// Who is typing, as the web's line says it: every name, the last after
+    /// "and".
+    pub(super) fn sentence(&self) -> Option<String> {
+        let (last, others) = self.people.split_last()?;
+        if others.is_empty() {
+            let name = &last.name;
+            return Some(tr_fmt!(
+                "{name} pisze…",
+                "{name} is typing…",
+                "{name} schreibt…"
+            ));
+        }
+        let others: Vec<&str> = others.iter().map(|p| p.name.as_str()).collect();
+        let names = format!("{} {} {}", others.join(", "), web!("common.and"), last.name);
+        Some(tr_fmt!(
+            "{names} piszą…",
+            "{names} are typing…",
+            "{names} schreiben…"
+        ))
+    }
 }
 
 impl ChatScene {

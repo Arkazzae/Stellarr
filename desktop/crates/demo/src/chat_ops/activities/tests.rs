@@ -1460,6 +1460,17 @@ fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
 fn read(c: &ChatScene) -> crate::accessibility::Snapshot {
     crate::accessibility::Snapshot::new(1., None, Some(c))
 }
+fn roles(tree: &crate::accessibility::Snapshot) -> Vec<accesskit::Role> {
+    tree.items.iter().map(|i| i.node.role()).collect()
+}
+/// A question and its two answers are all there is, beside the line that
+/// tells how the call goes.
+const QUESTION: [accesskit::Role; 4] = [
+    accesskit::Role::AlertDialog,
+    accesskit::Role::Button,
+    accesskit::Role::Button,
+    accesskit::Role::Status,
+];
 fn named(c: &ChatScene, label: &str) -> bool {
     read(c).items.iter().any(|i| i.node.label() == Some(label))
 }
@@ -1552,8 +1563,7 @@ fn screen_readers_read_the_picker_and_the_swap_question() {
     assert!(named(&c, "Wróć do Orbita"));
     press(&mut c, "Kometa, Zamień");
     let tree = read(&c);
-    assert_eq!(tree.items.len(), 3);
-    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    assert_eq!(roles(&tree), QUESTION);
     assert_eq!(
         tree.items[0].node.label(),
         Some("Zamienić Orbita na Kometa?")
@@ -1613,8 +1623,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     assert!(says(&c, &c.handover()));
     press(&mut c, "Zakończ dla wszystkich");
     let tree = read(&c);
-    assert_eq!(tree.items.len(), 3);
-    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    assert_eq!(roles(&tree), QUESTION);
     assert_eq!(focused(&c).as_deref(), Some("Anuluj"));
     press(&mut c, "Anuluj");
     assert!(!c.activity.session.as_ref().unwrap().confirm);

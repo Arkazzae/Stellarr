@@ -3,6 +3,7 @@
 //! conversation's history. Drafts and typed codes never enter the tree; a
 //! code shown on a step's card is read, as on web.
 use super::*;
+use crate::accessibility::live::{Line, Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
@@ -201,8 +202,36 @@ impl ChatScene {
             (p.notice.into(), Live::Polite)
         };
         if !notice.is_empty() {
-            tree.notice(window, &notice, live);
+            // No place of its own, so it lies over nothing that is pointed at.
+            tree.notice(Rect::new(0, 0, 0, 0), &notice, live);
         }
+        // What became of an invitation, as the add page draws it.
+        if let Some((answer, who)) = &p.friends.answer
+            && p.conversation.is_none()
+            && p.home.tab == Tab::Add
+        {
+            let live = if *answer == stellarr_client::social::Invite::Sent {
+                Live::Polite
+            } else {
+                Live::Assertive
+            };
+            tree.live(Line::Invite, friends::invite_text(*answer, who), live);
+        }
+    }
+
+    /// The end of the open conversation, as far as arrivals are told from it.
+    pub(crate) fn dm_log(&self) -> Option<Log> {
+        let p = &self.social;
+        let (id, page) = p.conversation.as_ref()?;
+        let from = page.messages.len().saturating_sub(TAIL);
+        let told = |m: &Message| p.note_words(&m.id).unwrap_or_else(|| p.spoken(m, true));
+        Some(Log {
+            place: Place::Direct(id.clone()),
+            rows: page.messages[from..]
+                .iter()
+                .map(|m| (m.id.clone(), told(m)))
+                .collect(),
+        })
     }
 
     /// The open conversation as far as it shows: its messages, and the notes
