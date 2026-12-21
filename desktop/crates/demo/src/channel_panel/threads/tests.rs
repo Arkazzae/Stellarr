@@ -1736,6 +1736,40 @@ fn a_thread_message_opens_the_channels_message_menu() {
 }
 
 #[test]
+fn a_still_pointer_keeps_its_thread_message_through_a_reread_and_a_wheel() {
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    let b = c.thread_body();
+    let thumbs_up = |c: &mut ChatScene| matches!(c.take_action(), Some(Action::Chat(0, Op::React(id, e, true))) if id == "1" && e == "👍");
+    let (x, y) = words(&c, 1);
+    c.event(Event::Move(x, y), 0);
+    let (_, buttons) = c.thread_bar(b, 1).unwrap();
+    let thumbs = buttons[0].1;
+    click(&mut c, thumbs.x + 14, thumbs.y + 14);
+    assert!(thumbs_up(&mut c));
+    // The thread reads its messages again under the pointer resting on
+    // the thumb: the toolbar stays, and the next press is the same one.
+    c.chat_result(0, ResultView::Done);
+    c.thread_result(ResultView::Thread("0".into(), rows(4)));
+    assert_eq!(c.thread_toolbar_row(), Some(1));
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert!(thumbs_up(&mut c));
+    // A wheel moves the messages under a still pointer: the toolbar goes
+    // to the one there now.
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 30);
+    let n = c.panel.reader.as_ref().unwrap().timeline.visible().end - 2;
+    let (x, y) = words(&c, n);
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(c.thread_toolbar_row(), Some(n));
+    let t = c.panel.reader.as_ref().unwrap();
+    let step = t.timeline.row_y(n) - t.timeline.row_y(n - 3);
+    c.event(Event::Scroll(-step), 0);
+    assert_eq!(c.thread_toolbar_row(), Some(n - 3));
+}
+
+#[test]
 fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     use crate::transcript::{Button, Source};
     let mut c = scene(1440, 900);

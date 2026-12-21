@@ -359,8 +359,12 @@ impl ChatScene {
             .filter(|_| r.timeline.row_y(r.rows.len()) > body.height as i64)
             .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
+        // The pointer stays on the message it was on, and on its toolbar.
+        let hovered = r
+            .hover
+            .take()
+            .and_then(|(n, _)| r.rows.get(n).map(|row| row.id(n)));
         r.down = None;
-        r.hover = None;
         let mut previous = std::mem::take(&mut r.rows);
         // An editor open on a message stays open over its new copy.
         let mut edits: HashMap<String, Box<crate::transcript::Editing>> = previous
@@ -420,11 +424,13 @@ impl ChatScene {
                 ))
             }
         }
-        r.selected = selection.and_then(|id| {
+        let find = |id: String| {
             r.rows
                 .iter()
                 .position(|row| row.wire().is_some_and(|m| m.id == id))
-        });
+        };
+        r.selected = selection.and_then(find);
+        r.hover = hovered.and_then(find).map(|n| (n, None));
         r.edit_keys &= r.rows.iter().any(|row| row.edit.is_some());
         r.timeline = Timeline::new(&[], 0);
         self.retain_gallery();
@@ -438,6 +444,7 @@ impl ChatScene {
         {
             r.timeline.scroll_by(r.timeline.row_y(i) - y)
         }
+        self.rehover_thread();
     }
     pub(crate) fn refresh_thread_gifs(&mut self, index: usize) {
         if let Some(t) = &mut self.panel.reader

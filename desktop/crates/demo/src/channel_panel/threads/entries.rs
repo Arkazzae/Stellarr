@@ -122,6 +122,20 @@ impl ChatScene {
         }
         t.entry(b, n).contains(x, y).then_some((n, None))
     }
+    /// Finds the pointer's message again once the messages moved under it.
+    pub(crate) fn rehover_thread(&mut self) {
+        if self.panel.reader.is_none() {
+            return;
+        }
+        let b = self.thread_body();
+        let hover = self
+            .panel
+            .pointer
+            .and_then(|(x, y)| self.thread_hover(b, x, y));
+        if let Some(t) = self.panel.reader.as_mut() {
+            t.hover = hover;
+        }
+    }
     /// Whether the smiley on the toolbar over message `id` is under
     /// `(x, y)`: a press on it closes the picker it opened.
     pub(crate) fn thread_pick_at(&self, x: i32, y: i32, id: &str) -> bool {

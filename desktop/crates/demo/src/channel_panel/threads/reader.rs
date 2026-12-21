@@ -517,6 +517,10 @@ impl ChatScene {
             }
         }
         self.fit_thread();
+        // A wheel or a key may have moved the messages under the pointer.
+        if !matches!(e, Event::Move(..)) {
+            self.rehover_thread();
+        }
         true
     }
     /// The thread strip's drag, ahead of the buttons under the pointer.
