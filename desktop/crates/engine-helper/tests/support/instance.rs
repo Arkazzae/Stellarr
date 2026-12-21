@@ -97,13 +97,16 @@ fn start_api() -> (Api, String, String) {
     (Api { child, dir }, origin, code)
 }
 
-/// The TLS front: its address and the base64 SHA-256 of its key's SPKI,
-/// which the engine is told to accept (`ignore-certificate-errors-spki-list`).
+/// The TLS front: its address, its self-signed certificate and the base64
+/// SHA-256 of its key's SPKI, which the engine is told to accept
+/// (`ignore-certificate-errors-spki-list`).
 /// It listens on loopback, or on `STELLARR_ENGINE_FRONT_IP` to stand for an
 /// instance at another address (a private network, say).
 pub struct Front {
     pub ip: String,
     pub port: u16,
+    /// DER.
+    pub certificate: Vec<u8>,
     pub spki: String,
 }
 
@@ -116,6 +119,7 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
         .unwrap();
     let digest = ring::digest::digest(&ring::digest::SHA256, &key.subject_public_key_info());
     let spki = data_encoding::BASE64.encode(digest.as_ref());
+    let certificate = cert.der().to_vec();
     // A test certificate on loopback: ring's provider is enough, and is what
     // the workspace's rustls already builds.
     #[allow(deprecated)]
@@ -149,7 +153,12 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
             });
         }
     });
-    Front { ip, port, spki }
+    Front {
+        ip,
+        port,
+        certificate,
+        spki,
+    }
 }
 
 /// One request per connection: the head gains the forwarding headers, the

@@ -974,3 +974,51 @@ fn a_reload_starts_the_page_again() {
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_page_gives_the_engine_the_pinned_key_of_its_own_instance_alone() {
+    let dir = folder("pinned");
+    let mut engine = Setup::fake(Fake::Normal, &dir, WAIT);
+    // Two instances the person pinned and one an authority vouches for.
+    engine.pinned = Arc::new(|origin: &str| match origin {
+        "https://chat.test" => Some("Y2hhdC50ZXN0".to_owned()),
+        "https://other.test" => Some("b3RoZXIudGVzdA==".to_owned()),
+        _ => None,
+    });
+    let (mut c, _) = scene(1280, 760, Some(engine));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    let vouched = Page {
+        src: "https://vouched.test/_stellarr/activities/launch/key/index.html".into(),
+        origin: "https://vouched.test".into(),
+        ..page(1)
+    };
+    deliver(&mut c, View::Update("room-1".into(), playing(vouched)));
+    until(&mut c, "the second start", |c| {
+        setup(c).watch.switches.lock().unwrap().len() == 2
+    });
+    let keys: Vec<Vec<String>> = setup(&c)
+        .watch
+        .switches
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|start| {
+            start
+                .iter()
+                .filter(|s| s.starts_with("ignore-certificate-errors-spki-list"))
+                .cloned()
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            vec!["ignore-certificate-errors-spki-list=Y2hhdC50ZXN0".to_owned()],
+            vec![],
+        ]
+    );
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -287,7 +287,7 @@ impl Pump {
         });
         let profile = self.setup.profile().ok();
         let started = match &profile {
-            Some(profile) => self.setup.spawn(profile, wake).ok(),
+            Some(profile) => self.setup.spawn(profile, &open.origin, wake).ok(),
             None => None,
         };
         let Some((engine, events)) = started else {

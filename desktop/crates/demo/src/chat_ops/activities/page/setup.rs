@@ -5,8 +5,8 @@
 //! made when a helper starts.
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use stellarr_engine::{Config, Engine, FromHelper, Sandbox};
 
@@ -83,6 +83,11 @@ impl Packaged {
     }
 }
 
+/// The key of the certificate the person pinned for an instance, as the
+/// engine takes it (`stellarr_client::trust::pinned_key`); `None` when an
+/// authority vouches for the instance.
+pub(super) type PinnedKey = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// What starting a helper takes. Shared by every page of a scene; a private
 /// folder it made for itself goes with it.
 pub(crate) struct Setup {
@@ -95,6 +100,7 @@ pub(crate) struct Setup {
     downloads: Option<PathBuf>,
     sandbox: Sandbox,
     switches: Vec<String>,
+    pub(super) pinned: PinnedKey,
     patience: Duration,
     /// The helper's own output, kept only by tests: it may name the page.
     #[cfg(test)]
@@ -173,6 +179,7 @@ impl Setup {
                 None => Sandbox::Off,
             },
             switches: engine_switches(),
+            pinned: Arc::new(stellarr_client::trust::pinned_key),
             patience: PATIENCE,
             #[cfg(test)]
             log: None,
@@ -208,12 +215,30 @@ impl Setup {
         Some(dir)
     }
 
-    /// Starts a helper with `profile`; `wake` runs after each message.
+    /// The engine's switches for a page of the instance at `origin`. The
+    /// engine refuses a certificate no authority vouches for, and with it
+    /// every frame and file from that address, so an instance the person
+    /// pinned gets its key accepted. Only the instance the page opens:
+    /// another one the person pinned stays refused in this helper.
+    pub(super) fn switches_for(&self, origin: &str) -> Vec<String> {
+        let mut switches = self.switches.clone();
+        if let Some(key) = (self.pinned)(origin) {
+            switches.push(format!("ignore-certificate-errors-spki-list={key}"));
+        }
+        switches
+    }
+
+    /// Starts a helper for a page of the instance at `origin`, with
+    /// `profile`; `wake` runs after each message.
     pub(super) fn spawn(
         &self,
         profile: &Path,
+        origin: &str,
         wake: Box<dyn Fn() + Send>,
     ) -> io::Result<(Engine, Receiver<FromHelper>)> {
+        let switches = self.switches_for(origin);
+        #[cfg(test)]
+        self.watch.switches.lock().unwrap().push(switches.clone());
         let config = Config {
             helper: self.helper.clone(),
             engine: self.engine.clone(),
@@ -222,7 +247,7 @@ impl Setup {
             max_width: MOST,
             max_height: MOST,
             sandbox: self.sandbox,
-            switches: self.switches.clone(),
+            switches,
             #[cfg(test)]
             log: self.log.clone(),
             #[cfg(not(test))]
@@ -320,6 +345,8 @@ pub(super) struct Watch {
     pub pid: std::sync::Mutex<Option<u32>>,
     /// How long each start was given to close, in order.
     pub stops: std::sync::Mutex<Vec<Duration>>,
+    /// The engine's switches at each start, in order.
+    pub switches: std::sync::Mutex<Vec<Vec<String>>>,
     /// What each start shares with its body, in order.
     pub runs: std::sync::Mutex<Vec<std::sync::Arc<super::pump::Shared>>>,
 }
@@ -357,6 +384,7 @@ impl Setup {
             downloads: Some(dir.join("downloads")),
             sandbox: Sandbox::Off,
             switches: vec![],
+            pinned: Arc::new(|_: &str| None),
             patience,
             log: None,
             fake: None,

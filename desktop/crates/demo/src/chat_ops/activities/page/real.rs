@@ -15,6 +15,7 @@ use super::tests::{
 use super::*;
 use instance::{Instance, Launch, ORIGIN};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use stellarr_client::chat_ops::activities::{Calls, View};
 
 /// The colour of Orbita's answer buttons.
@@ -22,7 +23,9 @@ const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
 const START: Duration = Duration::from_secs(45);
 
 /// A setup for the helper in the target folder and the engine pack, with
-/// the app's engine switches and those for the instance's front.
+/// the app's engine switches and those for the instance's front. The
+/// front's certificate is self-signed: the engine takes it as it takes one
+/// the person pinned, by the key the app reads from the certificate itself.
 fn engine(dir: &Path, instance: &Instance) -> Setup {
     let helper = std::env::var_os("STELLARR_ENGINE_HELPER")
         .map(PathBuf::from)
@@ -40,8 +43,17 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
     let mut switches = setup::engine_switches();
     let more = std::env::var("STELLARR_ENGINE_SWITCHES").unwrap_or_default();
     switches.extend(more.split(';').filter(|s| !s.is_empty()).map(String::from));
-    switches.extend(instance.switches());
+    let accept = "ignore-certificate-errors-spki-list=";
+    switches.extend(
+        instance
+            .switches()
+            .into_iter()
+            .filter(|s| !s.starts_with(accept)),
+    );
     setup.switches(switches);
+    let key = stellarr_client::trust::engine_key(&instance.front.certificate);
+    assert_eq!(key.as_deref(), Some(instance.front.spki.as_str()));
+    setup.pinned = Arc::new(move |origin: &str| key.clone().filter(|_| origin == ORIGIN));
     setup.log = Some(dir.join("helper.log"));
     setup
 }
@@ -242,6 +254,69 @@ fn orbita_runs_as_a_page_on_the_stage_in_the_room_and_in_full_screen() {
     );
     assert_eq!(watch.starts.load(Ordering::SeqCst), 3);
     shot(&c, "orbita-reloaded");
+    drop(c);
+    let end = Instant::now() + Duration::from_secs(10);
+    while profiles(&dir) > 0 {
+        assert!(Instant::now() < end, "profiles left behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
+fn a_self_signed_instance_shows_its_page_only_with_the_key_of_its_pin() {
+    let instance = Instance::start();
+    let dir = folder("pinned");
+    let install = instance.install(&as_page(&examples().join("orbita"), &dir), "orbita");
+    let launch = instance.launch(&install);
+    // No key until the person's pin has let the front's certificate through.
+    let let_through = Arc::new(AtomicBool::new(false));
+    let mut helper = engine(&dir, &instance);
+    let key = (helper.pinned)(ORIGIN);
+    let pin = let_through.clone();
+    helper.pinned = Arc::new(move |origin: &str| {
+        key.clone()
+            .filter(|_| origin == ORIGIN && pin.load(Ordering::SeqCst))
+    });
+    let (mut c, _) = scene(1280, 760, Some(helper));
+    let watch = setup(&c).watch.clone();
+    let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Orbita");
+    own(&mut c, handle, page_of(&launch, 0));
+    until_for(&mut c, "the host page", START, |_| {
+        answer(&instance, &launch, &mut calls);
+        watch.frames.load(Ordering::SeqCst) > 0
+    });
+    // The engine refuses the certificate, so the activity's frame stays
+    // empty: Orbita answers within a third of a second when it loads.
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        c.receive_activity(0);
+        answer(&instance, &launch, &mut calls);
+        assert!(find(&c, OPTION).is_none(), "Orbita drawn without the key");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // With the key, the page's next start loads it.
+    let_through.store(true, Ordering::SeqCst);
+    deliver(
+        &mut c,
+        View::Update("room-1".into(), playing(page_of(&launch, 1))),
+    );
+    until_for(&mut c, "Orbita's answers", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        assert!(session(c).body.trouble().is_none(), "{}", helper_log(&dir));
+        watch.starts.load(Ordering::SeqCst) == 2 && find(c, OPTION).is_some()
+    });
+    let switches = watch.switches.lock().unwrap().clone();
+    let accepts = |start: &Vec<String>| {
+        start
+            .iter()
+            .any(|s| s.starts_with("ignore-certificate-errors-spki-list="))
+    };
+    assert_eq!(
+        switches.iter().map(accepts).collect::<Vec<_>>(),
+        [false, true]
+    );
     drop(c);
     let end = Instant::now() + Duration::from_secs(10);
     while profiles(&dir) > 0 {
