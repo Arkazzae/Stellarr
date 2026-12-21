@@ -16,6 +16,7 @@ pub use stage::Tile;
 pub use video::Source;
 mod audio;
 pub use audio::memo;
+pub use audio::player;
 mod directory;
 mod peer;
 pub(crate) mod sframe;

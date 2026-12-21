@@ -118,11 +118,12 @@ impl Player {
         self.at[fx as usize] = Some(0)
     }
     pub fn active(&self) -> bool {
-        self.at.iter().any(Option::is_some)
+        self.at.iter().any(Option::is_some) || super::audio::player::call_sounding()
     }
-    /// Adds the next 20 ms of every clip under way; false when none was.
+    /// Adds the next 20 ms of every clip under way, and of the sound of
+    /// whatever plays in a message; false when none was.
     pub fn mix(&mut self, frame: &mut [f32; N]) -> bool {
-        let mut sounding = false;
+        let mut sounding = super::audio::player::mix_call(frame);
         for (fx, at) in ALL.iter().zip(&mut self.at) {
             let Some(start) = *at else { continue };
             let clip = fx.samples();
