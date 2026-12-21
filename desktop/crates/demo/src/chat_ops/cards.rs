@@ -11,8 +11,12 @@ const FOOTER: u32 = 72;
 pub(crate) fn poll_height(p: &Poll) -> u32 {
     HEADER + ANSWER * p.answers.len() as u32 + FOOTER
 }
-pub(crate) fn file_height(f: &Attachment) -> u32 {
-    if f.content_type.starts_with("image/") {
+/// The height of a file's place in a column `w` wide, with the gap under
+/// it: a player's card, or the file card.
+pub(crate) fn file_height(f: &Attachment, w: u32) -> u32 {
+    if let Some((_, h)) = super::clips::card_size(f, w) {
+        h + 8
+    } else if f.content_type.starts_with("image/") {
         84
     } else {
         72
@@ -26,6 +30,9 @@ pub(crate) enum Hit {
     Listen(usize),
     Download(usize),
     Image(usize),
+    /// A part of a player in a thread row, and where along it the press
+    /// landed, 0 to 1.
+    Clip(usize, super::ClipPart, f64),
 }
 pub(crate) fn poll_hit(p: &Poll, own: bool, right: i32, y: i32) -> Hit {
     let footer = poll_height(p) as i32 - FOOTER as i32;
@@ -148,7 +155,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
 
 impl ChatScene {
     pub(super) fn file_card(&self, s: &mut Surface, f: &Attachment, x: i32, y: i32, w: u32) {
-        let card = Rect::new(x, y, w, file_height(f) - 8);
+        let card = Rect::new(x, y, w, file_height(f, w) - 8);
         s.rounded(card, 10, PANEL);
         s.border(card, 10, 1, LINE);
         let image = f.content_type.starts_with("image/");
@@ -226,8 +233,13 @@ impl ChatScene {
         }
         at += row.preview_height(w) as i32;
         for (n, f) in m.attachments.iter().enumerate() {
-            let h = file_height(f) as i32;
+            let h = file_height(f, w) as i32;
             if (at..at + h).contains(&y) {
+                // A player's parts take their own presses; the rest of its
+                // card takes none.
+                if super::clips::plays(f).is_some() {
+                    return true;
+                }
                 let hit = file_hit(f, n, right - x);
                 if matches!(hit, Hit::Image(_)) {
                     return false;

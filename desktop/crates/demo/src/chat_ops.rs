@@ -9,6 +9,8 @@ pub(crate) mod agenda;
 mod attachments;
 mod board;
 pub(crate) mod cards;
+mod clips;
+pub(crate) use clips::{Clips, Part as ClipPart};
 mod form;
 mod integration;
 mod live;
@@ -41,7 +43,10 @@ impl Row {
                     .any(|r| r.emoji != stellarr_client::HEART),
             ))
             + self.preview_height(column)
-            + m.attachments.iter().map(cards::file_height).sum::<u32>()
+            + m.attachments
+                .iter()
+                .map(|f| cards::file_height(f, column))
+                .sum::<u32>()
             + m.poll.as_ref().map_or(0, cards::poll_height)
     }
 }
@@ -255,7 +260,8 @@ impl Tools {
         }
         agenda::voters(&mut items, &m);
         for f in &m.attachments {
-            if f.is_voice_message {
+            // A file that plays has its player in the message.
+            if f.is_voice_message && clips::plays(f).is_none() {
                 items.push(run(
                     tr!("Odtwórz nagranie", "Play recording", "Aufnahme abspielen"),
                     Op::Listen(id.clone(), f.id.clone()),
@@ -685,6 +691,14 @@ impl ChatScene {
         self.action = Some(Action::Chat(self.active, Op::Admin(req)));
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
+        // A player's file, for whichever player asked, beside any dialog.
+        if let ResultView::Media(fetched) = result {
+            self.clip_result(fetched);
+            return;
+        }
+        if matches!(result, ResultView::Error(_)) {
+            self.clip_refused();
+        }
         if let ResultView::Suggested(token, commands) = result {
             if self.active == i {
                 self.receive_commands(token, commands)
@@ -850,6 +864,7 @@ impl ChatScene {
             // Only the server settings read these; a late one is dropped.
             ResultView::Waveform(_) => {}
             ResultView::Memo(clip) => self.receive_memo(clip),
+            // Taken at the top; it never reaches here.
             ResultView::Media(_) => {}
             ResultView::Error(e) => {
                 // A row changed elsewhere: as the web does, the author's
@@ -1764,9 +1779,12 @@ impl ChatScene {
                 y += cards::poll_height(p) as i32;
             }
             y += self.draw_previews(s, row, channel_index, Rect { y, ..area }) as i32;
-            for f in &m.attachments {
-                self.file_card(s, f, x, y, w);
-                y += cards::file_height(f) as i32;
+            for (n, f) in m.attachments.iter().enumerate() {
+                let key = channel_index.map(|i| (i, n));
+                if !self.draw_clip_card(s, f, key, x, y, w) {
+                    self.file_card(s, f, x, y, w);
+                }
+                y += cards::file_height(f, w) as i32;
             }
             if channel_index.is_none() {
                 for (n, rect) in self.thread_reactions(m, Rect { y, ..area }) {

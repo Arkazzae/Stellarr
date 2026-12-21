@@ -166,6 +166,8 @@ pub struct ChatScene {
     sheet: chat_ops::sheet::Sheet,
     gifs: gifs::Browser,
     images: images::Images,
+    /// The videos and sound files that play in messages.
+    clips: chat_ops::Clips,
     rooms: Vec<Room>,
     live: Option<live::Session>,
     active: usize,
@@ -220,6 +222,7 @@ impl ChatScene {
             sheet: Default::default(),
             gifs: Default::default(),
             images: Default::default(),
+            clips: Default::default(),
             rooms,
             geometry,
             active: 1,
@@ -368,6 +371,7 @@ impl ChatScene {
             || self.stage_event(&event, now_ms)
             || self.voice_event(&event)
             || self.gallery_event(&event, now_ms)
+            || self.clip_viewer_event(&event)
         {
             return true;
         }
@@ -442,6 +446,9 @@ impl ChatScene {
             } else {
                 self.activate(Control::Search);
             }
+            return true;
+        }
+        if self.clip_event(&event) {
             return true;
         }
         if self.channel_panel_event(&event, now_ms) {
@@ -647,6 +654,7 @@ impl ChatScene {
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
             | self.stage_tick(now_ms)
+            | self.clip_tick(now_ms)
             || busy
     }
 }

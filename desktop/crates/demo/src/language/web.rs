@@ -109,6 +109,8 @@ macro_rules! web {
     ("activities.window.restore") => { tr!("Zmniejsz do okna", "Back to a window", "Zurück ins Fenster") };
     ("activities.youHost") => { tr!("Prowadzisz.", "You host.", "Sie leiten die Aktivität.") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
+    ("attachment.playbackError") => { tr!("Błąd odtwarzania", "Playback error", "Wiedergabefehler") };
+    ("attachment.voiceMessage") => { tr!("wiadomość głosową", "voice message", "Sprachnachricht") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };
     ("auth.codes.continue") => { tr!("Przejdź do Stellarr", "Go to Stellarr", "Weiter zu Stellarr") };
     ("auth.codes.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
@@ -643,6 +645,7 @@ macro_rules! web {
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
     ("language.interface.description") => { tr!("Daty, elementy sterujące i komunikaty systemowe używają wybranego języka. Treść wiadomości innych osób pozostaje bez zmian.", "Dates, controls and system messages use the selected language. Messages written by people are never changed.", "Datumsangaben, Bedienelemente und Systemmeldungen erscheinen in der gewählten Sprache. Geschriebene Nachrichten bleiben im Original erhalten.") };
     ("language.interface.title") => { tr!("Język interfejsu", "Interface language", "Sprache der Benutzeroberfläche") };
+    ("media.video") => { tr!("Wideo", "Video", "Video") };
     ("message.action.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };
     ("message.action.pin") => { tr!("Przypnij", "Pin", "Anheften") };
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };

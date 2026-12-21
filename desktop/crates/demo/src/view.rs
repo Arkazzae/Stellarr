@@ -552,6 +552,10 @@ impl ChatScene {
             self.paint_voice_overlay(s);
             return;
         }
+        if self.paint_clip_viewer(s) {
+            self.paint_voice_overlay(s);
+            return;
+        }
         if self.social.open {
             self.draw_social(s);
             // The dock in the messages rail opens its panel and the

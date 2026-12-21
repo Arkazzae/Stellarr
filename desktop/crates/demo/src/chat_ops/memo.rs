@@ -237,40 +237,6 @@ impl ChatScene {
     }
 }
 
-impl ChatScene {
-    pub fn play_row_memo(&mut self, i: usize) -> bool {
-        let Some(m) = self.room().messages.get(i).and_then(|row| row.wire()) else {
-            return false;
-        };
-        let [file] = &m.attachments[..] else {
-            return false;
-        };
-        if !file.is_voice_message || self.live.is_none() {
-            return false;
-        }
-        if self.voice.as_ref().is_none_or(|v| v.current.is_some()) {
-            self.notice(tr!(
-                "Zakończ rozmowę przed odsłuchem.",
-                "End the call before playback.",
-                "Vor Wiedergabe auflegen."
-            ));
-            return true;
-        }
-        let op = Op::Listen(m.id.clone(), file.id.clone());
-        self.tools.show(
-            tr!(
-                "Pobieranie nagrania",
-                "Downloading recording",
-                "Aufnahme wird geladen"
-            ),
-            "",
-            vec![run(tr!("Odtwórz", "Play", "Abspielen"), op)],
-        );
-        self.choose(0);
-        true
-    }
-}
-
 #[test]
 fn thread_recording_review_keeps_target_without_recording_audio() {
     let mut scene = ChatScene::connected(680, 700, "Room".into(), "Me".into(), vec!["one".into()]);

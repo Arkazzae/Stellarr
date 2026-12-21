@@ -787,8 +787,9 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     click(&mut c, poll.x + 16, poll.y + 75);
     assert!(c.tools.is_open() && c.take_action().is_none());
     c.event(Event::Key(Key::Escape), 0);
+    // The voice note's own play button asks for the file.
     click(&mut c, audio.x + 16, audio.y + 25);
-    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Listen(id,f))) if id=="1"&&f=="plan"));
+    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Play(id,f))) if id=="1"&&f=="plan"));
 }
 
 #[test]

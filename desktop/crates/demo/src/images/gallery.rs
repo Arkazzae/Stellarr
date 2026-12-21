@@ -135,6 +135,7 @@ impl ChatScene {
             .chain(self.settings_deadline())
             .chain(self.activity_deadline())
             .chain(self.stage_deadline())
+            .chain(self.clip_deadline())
             .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {
@@ -303,7 +304,7 @@ impl ChatScene {
                 }
                 at += 84;
             } else {
-                at += chat_ops::cards::file_height(f) as i32
+                at += chat_ops::cards::file_height(f, self.geometry.column()) as i32
             }
         }
         false

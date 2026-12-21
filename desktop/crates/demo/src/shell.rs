@@ -106,6 +106,8 @@ pub(super) enum Control {
     ShowScheduled,
     RowAt(usize),
     Preview(usize, usize),
+    /// A part of the player of a row's attachment.
+    Clip(usize, usize, chat_ops::ClipPart),
     Reply(usize),
     Copy(usize),
     Like(usize),
@@ -775,6 +777,14 @@ impl ChatScene {
             if let Some((c, _)) = self.preview_rects(i).find(|(_, r)| r.contains(x, y)) {
                 return Some(c);
             }
+            if let Some((c, _)) = self
+                .clip_controls(i)
+                .into_iter()
+                .rev()
+                .find(|(_, r)| r.contains(x, y))
+            {
+                return Some(c);
+            }
             return Some(
                 if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
                     Reaction(i)
@@ -817,6 +827,11 @@ impl ChatScene {
                 }
                 list.extend(
                     self.preview_rects(i)
+                        .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),
+                );
+                list.extend(
+                    self.clip_controls(i)
+                        .into_iter()
                         .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),
                 );
             }
@@ -970,6 +985,7 @@ impl ChatScene {
                 self.media_action(c)
             }
             Call(c) => self.call_action(c),
+            Clip(i, n, part) => self.clip_activate(i, n, part),
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -1184,7 +1200,6 @@ impl ChatScene {
                     && !self.author_card(i)
                     && !self.activate_text(i)
                     && !self.activate_channel_card(i)
-                    && !self.play_row_memo(i)
                     && !self.channel_gallery(i)
                 {
                     self.focus.focused = None;

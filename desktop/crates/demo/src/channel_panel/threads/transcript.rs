@@ -129,8 +129,13 @@ impl ChatScene {
             area.y += rect.height as i32 + 6;
         }
         for (i, file) in m.attachments.iter().enumerate() {
-            let h = cards::file_height(file) as i32;
+            let h = cards::file_height(file, area.width) as i32;
             if (area.y..area.y + h).contains(&y) {
+                if let Some(part) = self.clip_hit(file, (area.x, area.y), area.width, (x, y)) {
+                    return part.and_then(|(part, along)| {
+                        hit(Target::CardAction(cards::Hit::Clip(i, part, along)))
+                    });
+                }
                 return hit(Target::CardAction(cards::file_hit(
                     file,
                     i,
@@ -172,6 +177,9 @@ impl ChatScene {
                 } else if let Some(g) = &mut self.images.gallery {
                     g.thread = Some(m)
                 }
+            }
+            Target::CardAction(cards::Hit::Clip(i, part, along)) => {
+                self.clip_use(&m, i, part, Some(along))
             }
             Target::CardAction(cards::Hit::Image(i)) => {
                 let file = &m.attachments[i];
