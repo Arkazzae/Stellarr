@@ -100,6 +100,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::ServerUpdated(_)
         | Update::SwitchFailed
         | Update::Profile(_)
+        | Update::CustomStatus(_)
         | Update::Removed(_)
         | Update::Status(_)
         | Update::Ended(_)
@@ -1072,6 +1073,21 @@ impl Session {
                     ));
                 }
             }
+            Action::Presence(value) => {
+                // Shown at once: the choice stands before the server says so,
+                // and through a lost connection.
+                if !client.command(Command::Presence(value.into())) {
+                    chat.notice(busy())
+                } else if let Some(m) = self.members.iter_mut().find(|m| m.id == self.me) {
+                    m.presence = value.into();
+                    self.roster(false);
+                }
+            }
+            Action::CustomStatus(text) => {
+                if !client.command(Command::CustomStatus(text)) {
+                    chat.notice(busy())
+                }
+            }
             Action::Logout => {
                 if client.command(Command::Logout) {
                     chat.leave_voice();
@@ -1815,6 +1831,12 @@ impl Session {
                 if let Some(m) = self.members.iter_mut().find(|m| m.id == member.id) {
                     *m = member;
                     self.roster(true);
+                }
+            }
+            Update::CustomStatus(text) => {
+                if let Some(m) = self.members.iter_mut().find(|m| m.id == self.me) {
+                    m.custom_status = (!text.is_empty()).then_some(text);
+                    self.roster(false);
                 }
             }
             Update::Presence(id, status) => {

@@ -153,6 +153,10 @@ pub enum Action {
     Select(usize),
     /// Marks a text channel read without opening it.
     MarkRead(usize),
+    /// Your own availability, as the hub names it.
+    Presence(&'static str),
+    /// Your own status line; an empty one clears it.
+    CustomStatus(String),
     Logout,
     Copy(String),
     /// Text with a key or recovery codes, kept out of debug output.

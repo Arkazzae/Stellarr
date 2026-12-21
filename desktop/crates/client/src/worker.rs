@@ -1,4 +1,5 @@
 mod navigation;
+mod presence;
 mod previews;
 mod typing;
 mod unread;
@@ -933,6 +934,9 @@ impl Chat<'_> {
         let mut reading = None;
         let mut receipts = VecDeque::<String>::new();
         let mut receipt = None;
+        // The status line being saved, and the one written meanwhile.
+        let mut status = None;
+        let mut next_status = None::<String>;
         let mut social_dirty = true;
         let social_api = self.api.clone();
         let mut snapshot = None;
@@ -947,8 +951,10 @@ impl Chat<'_> {
         let socket::Mailbox {
             select,
             typing,
+            presence,
             mut updates,
         } = socket::start(self.api.clone(), self.channel().into());
+        let mut own = presence::Own::new(presence);
         let mut rehydrate = !self.cache.is_empty();
         let mut disconnected = false;
         let mut joined = false;
@@ -982,6 +988,12 @@ impl Chat<'_> {
                     let result = api.mark_read(&id).await;
                     (id, result)
                 }));
+            }
+            if status.is_none()
+                && let Some(text) = next_status.take()
+            {
+                let api = self.api.clone();
+                status = Some(Box::pin(async move { api.save_status(&text).await }));
             }
             let save_at = self.save_at;
             let command = tokio::select! {
@@ -1034,6 +1046,7 @@ impl Chat<'_> {
                                 self.out.emit(Event::Social(self.vault.invalidate())).await;
                             }
                             disconnected = true;
+                            own.disconnected();
                             if direct.take().is_some() {
                                 self.out.emit(Event::Social(View::Error("Utracono połączenie. Transfer przerwany."))).await;
                             }
@@ -1055,6 +1068,9 @@ impl Chat<'_> {
                             }
                         }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
+                        Update::Event(name,data) if name=="PresenceChanged"
+                            && data["userId"]==self.cache.scope().user_id
+                            && !data["presence"].as_str().is_some_and(|p|own.heard(p))=>{}
                         // A scheduled message's row goes on at once and in
                         // order: the author's list takes it instead of being
                         // read again.
@@ -1111,6 +1127,17 @@ impl Chat<'_> {
                             self.queue_art(library);
                         }
                         self.out.emit(Event::Refreshed(Box::new((read,result)))).await;
+                    }
+                    continue;
+                }
+                result=async {status.as_mut().unwrap().await}, if status.is_some()=>{
+                    status=None;
+                    match result{
+                        Ok(text)=>self.out.emit(Event::CustomStatus(text)).await,
+                        Err(SESSION)=>return Err(SESSION),
+                        // The panel keeps what was written, ready to be saved
+                        // again, and says nothing more, as on the web.
+                        Err(_)=>{}
                     }
                     continue;
                 }
@@ -1630,6 +1657,8 @@ impl Chat<'_> {
                         let _ = typing.try_send((id, at));
                     }
                 }
+                Some(Command::Presence(value)) => own.choose(&value),
+                Some(Command::CustomStatus(text)) => next_status = Some(text),
                 Some(Command::Read(id))
                     if self.authorized && !id.is_empty() && id == self.channel() =>
                 {

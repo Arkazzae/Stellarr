@@ -962,6 +962,63 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
 }
 
 #[test]
+fn own_availability_and_status_are_saved_and_said_again_after_a_reconnect() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        let told = json!({"type":"send","method":"SetPresence","args":["dnd"]});
+        let heard = |ws: &mut WebSocket<TcpStream>| -> Value {
+            serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap()
+        };
+        assert_eq!(heard(&mut ws), told);
+        // One field: the rest of the profile may be changing elsewhere.
+        let body = server.reply(
+            server.accept(),
+            "PATCH /api/me",
+            json!({"id":"user","customStatus":"Away"}),
+        );
+        assert_eq!(body, json!({"customStatus":" Away"}));
+        // What the server said before the choice reached it comes late.
+        for presence in ["online", "dnd"] {
+            let data = json!({"userId":"user","presence":presence});
+            let event = json!({"type":"event","name":"PresenceChanged","data":data});
+            ws.send(Message::text(event.to_string())).unwrap();
+        }
+        drop(ws);
+        let mut ws = server.join(server.accept());
+        assert_eq!(heard(&mut ws), told);
+    });
+    let deadline = Instant::now() + LIMIT;
+    let (mut presence, mut status) = (vec![], None);
+    while presence.is_empty() || status.is_none() {
+        match channel_event(&client, &rx, deadline) {
+            Event::Status("Live") => {
+                assert!(client.command(Command::Presence("dnd".into())));
+                assert!(client.command(Command::CustomStatus(" Away".into())));
+            }
+            Event::Presence(id, value) => presence.push((id, value)),
+            Event::CustomStatus(text) => status = Some(text),
+            _ => {}
+        }
+    }
+    assert_eq!(presence, [("user".into(), "dnd".into())]);
+    assert_eq!(status.as_deref(), Some("Away"));
+    worker.join().unwrap();
+}
+
+#[test]
 fn rail_marks_known_text_channels_read_and_drops_other_ids() {
     let server = Server::new();
     let (client, rx) = server.client(None);

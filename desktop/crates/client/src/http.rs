@@ -413,6 +413,20 @@ impl Api {
         }
         Ok(receipt.last_read_at)
     }
+    /// Saves the account's status line and nothing else of its profile, and
+    /// returns it as the server keeps it.
+    pub async fn save_status(&self, text: &str) -> ResultWire<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Saved {
+            #[serde(default)]
+            custom_status: Option<String>,
+        }
+        let body = serde_json::json!({ "customStatus": text });
+        let url = format!("{}/api/me", self.origin);
+        let saved: Saved = read(self.session(self.client.patch(url)).json(&body)).await?;
+        Ok(saved.custom_status.unwrap_or_default())
+    }
     pub(crate) fn target(&self, id: &str) -> ResultWire<String> {
         if !valid_id(id) {
             return Err(INVALID);

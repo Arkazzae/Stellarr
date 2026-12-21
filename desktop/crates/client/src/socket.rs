@@ -42,11 +42,14 @@ pub enum Update {
 pub struct Mailbox {
     pub select: watch::Sender<String>,
     pub typing: mpsc::Sender<(String, std::time::Instant)>,
+    /// The account's own availability: told at once and on every connection.
+    pub presence: watch::Sender<Option<String>>,
     pub updates: mpsc::Receiver<Update>,
 }
 pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
     let (typing, mut notices) = mpsc::channel(1);
     let (select, mut selected) = watch::channel(channel);
+    let (presence, mut own) = watch::channel(None);
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
         let mut backoff = 1;
@@ -54,7 +57,7 @@ pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
             // A server switch drops the receiver, even during a handshake.
             let error = tokio::select! {
                 _=tx.closed()=>break,
-                e=connect(&api,&mut selected,&tx,&mut backoff,&mut notices)=>e,
+                e=connect(&api,&mut selected,&tx,&mut backoff,&mut notices,&mut own)=>e,
             };
             if error != Err(NETWORK) {
                 let _ = tx.send(Update::End(error.err().unwrap_or(INVALID))).await;
@@ -73,6 +76,7 @@ pub fn start(api: Arc<Api>, channel: String) -> Mailbox {
     Mailbox {
         select,
         typing,
+        presence,
         updates: rx,
     }
 }
@@ -83,10 +87,13 @@ async fn connect(
     tx: &mpsc::Sender<Update>,
     backoff: &mut u64,
     typing: &mut mpsc::Receiver<(String, std::time::Instant)>,
+    presence: &mut watch::Receiver<Option<String>>,
 ) -> ResultWire<()> {
     let mut socket = open(api).await?;
     // Never replay typing from the connection we just lost.
     let _ = typing.try_recv();
+    // The server may have forgotten the availability: say it again.
+    presence.mark_changed();
     let mut id = 0;
     let mut pending = None;
     let mut deadline = Instant::now() + READY;
@@ -101,10 +108,17 @@ async fn connect(
                 if id>0 && pending.is_none() && !room.is_empty()
                     && !selected.has_changed().unwrap_or(true)
                     && *selected.borrow()==room && at.elapsed()<Duration::from_millis(500) {
-                    let event=json!({"type":"send","method":"SendTyping","args":[room]});
-                    timeout(Duration::from_secs(2),socket.send(Message::text(event.to_string()))).await.map_err(|_|NETWORK)?.map_err(|_|NETWORK)?;
+                    tell(&mut socket,"SendTyping",&room).await?;
                 }
                 // Sending must not postpone the inbound heartbeat deadline.
+                continue;
+            }
+            changed = presence.changed(), if id > 0 => {
+                changed.map_err(|_| INVALID)?;
+                let own = presence.borrow_and_update().clone();
+                if let Some(own) = own {
+                    tell(&mut socket, "SetPresence", &own).await?;
+                }
                 continue;
             }
             message = socket.next() => match message {
@@ -164,6 +178,18 @@ async fn connect(
             deadline = Instant::now() + SILENCE
         }
     }
+}
+
+/// Calls a method of the hub without waiting for its answer.
+async fn tell(socket: &mut Hub, method: &str, value: &str) -> ResultWire<()> {
+    let call = json!({"type":"send","method":method,"args":[value]});
+    timeout(
+        Duration::from_secs(2),
+        socket.send(Message::text(call.to_string())),
+    )
+    .await
+    .map_err(|_| NETWORK)?
+    .map_err(|_| NETWORK)
 }
 
 pub(super) type Hub =

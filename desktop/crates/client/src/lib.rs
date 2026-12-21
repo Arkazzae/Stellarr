@@ -125,6 +125,12 @@ pub enum Command {
     /// Marks any text channel of this server read, as the rail's menu does.
     MarkRead(String),
     Typing(String, std::time::Instant),
+    /// The account's own availability: `online`, `idle`, `dnd` or `offline`,
+    /// which others see as signed off.
+    Presence(String),
+    /// The account's status line; an empty one clears it. Answered with
+    /// [Event::CustomStatus] once saved.
+    CustomStatus(String),
     Delete(String, String),
     Like(String, String, bool),
     Compose {
@@ -220,6 +226,8 @@ pub enum Event {
     ServerUpdated(ServerInfo),
     SwitchFailed,
     Presence(String, String),
+    /// The account's own status line as the server keeps it now.
+    CustomStatus(String),
     Profile(Member),
     Removed(String),
     Unread(String, u32),
