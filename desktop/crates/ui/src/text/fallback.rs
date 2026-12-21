@@ -2,7 +2,7 @@
 //! Keep glyph data in memory on the rendering thread, never persist fonts.
 use crate::paint::{Color, Rect, Surface};
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, ffi::OsStr, path::PathBuf};
 
 struct Run {
     buffer: Buffer,
@@ -48,6 +48,44 @@ static OUTFIT: [&[u8]; 2] = [
     include_bytes!("outfit-latin.ttf"),
     include_bytes!("outfit-latin-ext.ttf"),
 ];
+
+/// The system's fonts. On Linux they are found through fontconfig's
+/// config, so a system without /etc/fonts/fonts.conf finds none even with
+/// fonts installed; the folders fontconfig reads by default are read then.
+fn system_fonts() -> FontSystem {
+    let mut system = FontSystem::new();
+    if system.db().faces().next().is_none() {
+        let home = std::env::var_os("HOME");
+        let data = std::env::var_os("XDG_DATA_HOME");
+        let db = system.db_mut();
+        for folder in font_folders(home.as_deref(), data.as_deref()) {
+            db.load_fonts_dir(folder);
+        }
+    }
+    system
+}
+
+/// The font folders fontconfig's own config names, where there is one.
+fn font_folders(home: Option<&OsStr>, data: Option<&OsStr>) -> Vec<PathBuf> {
+    if !cfg!(all(
+        unix,
+        not(any(target_os = "macos", target_os = "android"))
+    )) {
+        return Vec::new();
+    }
+    let mut folders = vec![
+        PathBuf::from("/usr/share/fonts"),
+        PathBuf::from("/usr/local/share/fonts"),
+    ];
+    let home = home.filter(|h| !h.is_empty()).map(PathBuf::from);
+    let data = data
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+    folders.extend(data.map(|d| d.join("fonts")));
+    folders.extend(home.map(|h| h.join(".fonts")));
+    folders
+}
 
 impl Fonts {
     fn new(mut system: FontSystem) -> Self {
@@ -156,7 +194,7 @@ fn with_run<T>(
     };
     let h = size + 4;
     FONTS.with_borrow_mut(|slot| {
-        let fonts = slot.get_or_insert_with(|| Fonts::new(FontSystem::new()));
+        let fonts = slot.get_or_insert_with(|| Fonts::new(system_fonts()));
         let Fonts {
             system,
             cache,
@@ -255,6 +293,32 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without fontconfig's config the folders it would name are read: the
+    /// system's, the user's data folder's, and the old one in home.
+    #[test]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+    fn fonts_are_found_without_fontconfig_config() {
+        let home = Some(OsStr::new("/home/a"));
+        let common = ["/usr/share/fonts", "/usr/local/share/fonts"].map(PathBuf::from);
+        assert_eq!(
+            font_folders(home, None),
+            [
+                &common[..],
+                &["/home/a/.local/share/fonts".into(), "/home/a/.fonts".into()]
+            ]
+            .concat()
+        );
+        assert_eq!(
+            font_folders(home, Some(OsStr::new("/data"))),
+            [
+                &common[..],
+                &["/data/fonts".into(), "/home/a/.fonts".into()]
+            ]
+            .concat()
+        );
+        assert_eq!(font_folders(None, Some(OsStr::new(""))), common);
+    }
 
     /// With no fonts on the system, shaping falls back to the bundled
     /// Outfit and draws, where it would otherwise panic.
