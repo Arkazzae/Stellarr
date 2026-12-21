@@ -61,9 +61,7 @@ impl Card {
             id: root.id,
             author: format!("{} · {replies}", root.author_name),
             preview: snippet(&root.preview),
-            stamp: String::new(),
-            highlight: 0..0,
-            raw: None,
+            ..Card::default()
         }
     }
 }
@@ -94,9 +92,7 @@ impl Threads {
                         "Ungesendete Antwort"
                     )
                     .into(),
-                    stamp: String::new(),
-                    highlight: 0..0,
-                    raw: None,
+                    ..Card::default()
                 })
             }
         }
@@ -258,15 +254,7 @@ impl ChatScene {
         if channel.is_some_and(|i| i != self.active) {
             return;
         }
-        if self.panel.open && self.panel.tab == 4 && !self.panel.reading() {
-            self.panel.catalogue_dirty = true;
-            if let Some(id) = removed {
-                self.panel.rows.retain(|r| r.id != id);
-                self.panel.busy = false;
-                self.panel.pressed = None;
-                self.panel.selected = None;
-            }
-        }
+        self.invalidate_panel(removed);
         if let Some(reader) = &mut self.panel.reader {
             if removed == Some(reader.target.1.as_str()) {
                 self.notice(tr!(
@@ -315,9 +303,10 @@ impl ChatScene {
                 scene.lookup_result(i, token, ResultView::Error("Spróbuj ponownie."));
             }
         }
-        if self.panel.catalogue_dirty && !self.panel.busy {
-            self.panel.catalogue_dirty = false;
-            let action = self.panel.request(self.active, Some(Op::Threads));
+        if self.panel.catalogue_dirty
+            && !self.panel.busy
+            && let Some(action) = self.panel.reload(self.active)
+        {
             send(self, client, ids, action)
         }
         if !self.panel.busy

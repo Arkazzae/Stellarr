@@ -86,6 +86,8 @@ pub enum Op {
         query: String,
         kind: &'static str,
         cursor: Option<String>,
+        /// Page size; the API takes 1 to 100.
+        limit: u8,
     },
     Pins,
     Threads,
@@ -553,11 +555,13 @@ pub(crate) async fn run(
             query,
             kind,
             cursor,
+            limit,
         } => {
             let req = api
                 .client
                 .get(format!("{base}/messages/index"))
                 .query(&[("kind", kind), ("query", query.as_str())])
+                .query(&[("limit", limit.clamp(1, 100))])
                 .query(&[("cursor", cursor)]);
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -573,6 +577,7 @@ pub(crate) async fn run(
                     query,
                     kind,
                     cursor: Some(c),
+                    limit,
                 }),
             ));
         }

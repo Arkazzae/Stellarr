@@ -874,13 +874,18 @@ impl ChatScene {
 }
 impl ChatScene {
     pub(super) fn activate(&mut self, c: Control) {
-        if self.panel.open
-            && matches!(
-                c,
-                Channel(_) | Server(_) | Social | Search | Admin | Reply(_) | Edit(_) | Delete(_)
-            )
-        {
-            self.close_channel_panel()
+        // The docked channel panel stays beside the conversation, as on the
+        // web; the drawer below 1280 px and the thread reader close.
+        let docked = self.panel.open && !self.panel.reading() && self.panel.docked(self.geometry.w);
+        match c {
+            Channel(i) if docked && i != self.active => self.switch_panel_channel(i),
+            Reply(_) | Edit(_) | Delete(_) if docked => {}
+            Channel(_) | Server(_) | Social | Search | Admin | Reply(_) | Edit(_) | Delete(_)
+                if self.panel.open =>
+            {
+                self.close_channel_panel()
+            }
+            _ => {}
         }
         let a = self.active;
         let col = self.geometry.column();
@@ -992,10 +997,10 @@ impl ChatScene {
             Attach => self.open_attach(),
             More(i) => self.open_more(i),
             History => {
-                if self.panel.open {
+                if self.panel.open && !self.panel.reading() {
                     self.close_channel_panel()
                 } else {
-                    self.open_channel_panel(0)
+                    self.open_channel_panel(self.panel.last_tab())
                 }
             }
             Search => {

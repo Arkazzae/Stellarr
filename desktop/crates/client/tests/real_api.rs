@@ -385,6 +385,7 @@ async fn real_api() {
                 query: "retry".into(),
                 kind: "all",
                 cursor: None,
+                limit: 50,
             },
             |r| matches!(r,ResultView::Rows(rows,_) if rows.iter().any(|m|m.id==parent)),
         )
@@ -1262,3 +1263,6 @@ mod empty;
 
 #[path = "support/board.rs"]
 mod board;
+
+#[path = "support/panel_index.rs"]
+mod panel_index;

@@ -1210,7 +1210,8 @@ impl Chat<'_> {
                         Err(error) => ResultView::Error(error),
                         Ok(view) => view,
                     };
-                    if let ResultView::Thread(_, rows) = &view {
+                    // Panel pages show their pictures and link previews too.
+                    if let ResultView::Thread(_, rows) | ResultView::Rows(rows, _) = &view {
                         self.queue_media(rows.iter());
                     }
                     self.out.emit(Event::Lookup(id, token, view)).await;

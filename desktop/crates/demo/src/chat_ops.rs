@@ -672,6 +672,9 @@ impl ChatScene {
         let Some(result) = self.settings_result(i, result) else {
             return;
         };
+        if !self.tools.busy && self.panel_unpin_result(i, &result) {
+            return;
+        }
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
             return;
         }

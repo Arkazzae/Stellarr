@@ -266,6 +266,7 @@ impl ChatScene {
         }
         self.geometry = next;
         self.reflow_thread();
+        self.reflow_panel();
 
         self.focus.pressed = None;
         self.refresh();
@@ -387,7 +388,7 @@ impl ChatScene {
             }
             return true;
         }
-        if self.channel_panel_event(&event) {
+        if self.channel_panel_event(&event, now_ms) {
             return true;
         }
         let event = if self.focus.focused == Some(Input)

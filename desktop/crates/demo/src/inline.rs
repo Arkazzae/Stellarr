@@ -422,6 +422,24 @@ impl Rich {
     }
 }
 
+/// Destinations of the links a reader can see, in reading order. Spoilers
+/// and code never contribute one.
+pub(crate) fn visible_links(text: &str) -> Vec<String> {
+    let Some(rich) = Rich::parse(text) else {
+        return vec![];
+    };
+    rich.blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text(p) => Some(p),
+            Block::Code { .. } => None,
+        })
+        .flat_map(|p| &p.runs)
+        .filter(|r| r.style.spoiler.is_none() && !r.style.code)
+        .filter_map(|r| r.href.clone())
+        .collect()
+}
+
 struct Canvas<'a> {
     x: i32,
     y: i32,

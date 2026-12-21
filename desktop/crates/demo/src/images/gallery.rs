@@ -31,6 +31,9 @@ pub(crate) struct Gallery {
     gif: Option<String>,
 }
 impl Gallery {
+    pub(crate) fn shows(&self, url: &str) -> bool {
+        self.items.iter().any(|(item, _)| item == url)
+    }
     fn source(&self) -> &str {
         &self.items[self.index].0
     }

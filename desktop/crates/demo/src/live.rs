@@ -376,6 +376,7 @@ impl ChatScene {
         self.merge_rows(index, rows);
         self.settle_reading(last, near);
         self.retain_gallery();
+        self.panel_transcript();
         self.shell.found = found.and_then(|id| {
             self.rooms[index]
                 .messages

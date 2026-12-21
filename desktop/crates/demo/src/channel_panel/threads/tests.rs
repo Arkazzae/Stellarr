@@ -167,7 +167,9 @@ fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
         Some(Action::Lookup(1, _, Some(Op::Threads)))
     ));
     assert_eq!(c.active, 0);
-    c.threads.rows.push(Card::message(rows(1).remove(0), ""));
+    c.threads
+        .rows
+        .push(Card::message(rows(1).remove(0), "", ""));
     c.choose_thread(1, 0);
     assert!(matches!(c.take_action(), Some(Action::Select(1))));
     assert_eq!(c.active, 1);

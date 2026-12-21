@@ -64,6 +64,7 @@ macro_rules! web {
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };
+    ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };
     ("auth.enroll.emailName") => { tr!("E-mail", "Email", "E-Mail-Adresse") };
     ("auth.setup.stepInvite") => { tr!("Zaproszenie", "Invite", "Einladen") };
@@ -185,6 +186,8 @@ macro_rules! web {
     ("friends.tabPending") => { tr!("Oczekujące", "Pending", "Ausstehend") };
     ("friends.title") => { tr!("Znajomi", "Friends", "Freunde") };
     ("friends.username") => { tr!("Nazwa użytkownika", "Username", "Benutzername") };
+    ("integration.tag.bot") => { tr!("Bot", "Bot", "Bot") };
+    ("integration.tag.webhook") => { tr!("Webhook", "Webhook", "Webhook") };
     ("invite.button") => { tr!("Zaproś", "Invite", "Einladen") };
     ("keybinds.closeSurface") => { tr!("Zamyka kartę profilu, okno dialogowe albo szufladę", "Closes a profile card, dialog or drawer", "Schließt eine Profilkarte, einen Dialog oder eine Schublade") };
     ("keybinds.disconnect") => { tr!("Rozłącz rozmowę", "Disconnect from call", "Anruf verlassen") };
@@ -210,6 +213,7 @@ macro_rules! web {
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
     ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
+    ("message.pinFailed") => { tr!("Nie udało się zmienić przypięcia. Spróbuj ponownie.", "The pin could not be changed. Try again.", "Die angeheftete Nachricht konnte nicht geändert werden. Versuchen Sie es erneut.") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
     ("notifications.emptyBody") => { tr!("Tutaj znajdziesz trwałą historię zaproszeń i zdarzeń przekazanych przez rozszerzenia.", "Invitations and durable extension events will remain available here.", "Einladungen und dauerhafte Erweiterungsveranstaltungen bleiben hier verfügbar.") };
@@ -263,10 +267,22 @@ macro_rules! web {
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
     ("profile.inviteTitle") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
+    ("room.emptyMessage") => { tr!("Wiadomość bez tekstu", "Message without text", "Nachricht ohne Text") };
+    ("room.files") => { tr!("Pliki", "Files", "Dateien") };
+    ("room.loadOlderIndex") => { tr!("Pokaż starsze wyniki", "Show older results", "Ältere Ergebnisse anzeigen") };
+    ("room.loadingPins") => { tr!("Wczytywanie przypiętych wiadomości…", "Loading pinned messages…", "Angeheftete Nachrichten werden geladen…") };
+    ("room.noLinksInChannel") => { tr!("Nikt jeszcze nie wrzucił tu linku.", "Nobody has posted a link here yet.", "Hier hat noch niemand einen Link gepostet.") };
+    ("room.noMediaInChannel") => { tr!("Na tym kanale nie ma jeszcze zdjęć ani nagrań.", "There are no photos or recordings in this channel yet.", "Es gibt noch keine Fotos oder Aufnahmen in diesem Kanal.") };
+    ("room.noPins") => { tr!("Nikt jeszcze nic tu nie przypiął. Przypnij wiadomość z jej menu, a wyląduje w tym miejscu.", "Nobody has pinned anything here yet. Pin a message from its menu and it will appear here.", "Hier hat noch niemand etwas angeheftet. Pinnen Sie eine Nachricht aus ihrem Menü und sie wird hier angezeigt.") };
     ("room.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
+    ("room.searchAttachment") => { tr!("Wiadomość z załącznikiem", "Message with an attachment", "Nachricht mit einem Anhang") };
+    ("room.searchEmpty") => { tr!("Brak pasujących wiadomości.", "No matching messages.", "Keine passenden Nachrichten.") };
+    ("room.searchIndexHint") => { tr!("Szukaj w całej historii: wiadomościach, nazwach plików i linkach.", "Search the full history, including messages, file names and links.", "Durchsuchen Sie den vollständigen Verlauf, einschließlich Nachrichten, Dateinamen und Links.") };
+    ("room.searchPlaceholder") => { tr!("Szukaj w tym kanale…", "Search this channel…", "Diesen Kanal durchsuchen…") };
     ("room.tabLinks") => { tr!("Linki", "Links", "Links") };
     ("room.tabMedia") => { tr!("Multimedia", "Media", "Medien") };
     ("room.tabPinned") => { tr!("Przypięte", "Pinned", "Angeheftet") };
+    ("room.tabSearch") => { tr!("Szukaj", "Search", "Suchen") };
     ("room.thread") => { tr!("Wątek", "Thread", "Thread") };
     ("room.unpin") => { tr!("Odepnij", "Unpin", "Anheftung lösen") };
     ("roster.empty") => { tr!("Nikogo tu nie ma.", "Nobody is here.", "Niemand ist hier.") };

@@ -1,0 +1,601 @@
+use super::list::Kind;
+use super::*;
+
+fn scene(w: u32, h: u32) -> ChatScene {
+    ChatScene::connected(
+        w,
+        h,
+        "Klub Nocny".into(),
+        "Ja".into(),
+        vec!["ogólny".into(), "wypady".into()],
+    )
+}
+fn hit(id: &str, text: &str) -> Wire {
+    let mut m = Wire {
+        id: id.into(),
+        content: text.into(),
+        created_at: "2026-01-03T13:15:00Z".into(),
+        ..Wire::default()
+    };
+    m.author.display_name = "Mira Lis".into();
+    m
+}
+fn pin(id: &str, at: &str) -> Wire {
+    Wire {
+        pinned_at: Some(at.into()),
+        ..hit(id, "Przypięte")
+    }
+}
+fn token(c: &mut ChatScene) -> u64 {
+    let Some(Action::Lookup(0, token, _)) = c.take_action() else {
+        panic!()
+    };
+    token
+}
+fn ids(c: &ChatScene) -> Vec<&str> {
+    c.panel.rows.iter().map(|r| r.id.as_str()).collect()
+}
+fn notices(c: &ChatScene) -> Vec<&'static str> {
+    c.panel
+        .layout
+        .slots
+        .iter()
+        .filter_map(|s| match s.kind {
+            Kind::Notice(text, _) | Kind::Error(text, _) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+fn click(c: &mut ChatScene, t: Target) {
+    let r = c.panel_target_rect(t).unwrap();
+    let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+
+#[test]
+fn submitted_search_keeps_unicode_ranges_across_pages_and_masks_spoilers() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(0);
+    c.event(Event::Text("ŻÓŁĆ".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    let n = token(&mut c);
+    let mut text = "İ… \u{85}".repeat(120);
+    text.push_str("Żółć! ŻÓŁĆ");
+    c.lookup_result(
+        0,
+        n,
+        ResultView::Rows(
+            vec![hit("a", &text), hit("a", &text), hit("b", "||ŻÓŁĆ||")],
+            None,
+        ),
+    );
+    assert_eq!(c.panel.rows.len(), 2);
+    let row = &c.panel.rows[0];
+    assert_eq!(&row.preview[row.highlight.clone()], "Żółć");
+    assert!(row.stamp.contains("sty"));
+    assert!(!c.panel.rows[1].preview.contains("ŻÓŁĆ"));
+}
+
+#[test]
+fn panel_reflows_at_desktop_width_ignores_stale_requests_and_keeps_drafts() {
+    for width in [320, 980, 1279, 1280, 1440] {
+        let mut c = scene(width, 720);
+        let before = c.geometry.viewport.width;
+        c.event(Event::Text("Szkic".into()), 0);
+        c.activate(Control::History);
+        assert_eq!(
+            c.geometry.viewport.width + if width >= 1280 { 320 } else { 0 },
+            before
+        );
+        assert_eq!(c.header_end(), c.geometry.end());
+        let r = c.panel_rect();
+        assert_eq!((r.y, r.height), (0, 720));
+        assert_eq!(r.x + r.width as i32, before as i32 + c.geometry.viewport.x);
+        let first = token(&mut c);
+        c.panel_activate(Target::Tab(2));
+        let media = token(&mut c);
+        c.lookup_result(0, first, ResultView::Rows(vec![hit("wrong", "Nie")], None));
+        assert!(c.panel.rows.is_empty());
+        c.lookup_result(0, media, ResultView::Rows(vec![hit("a", "Tak")], None));
+        assert_eq!(c.panel.rows[0].id, "a");
+        c.draw(&mut Surface::new(width, 720));
+        c.event(Event::Key(Key::Escape), 0);
+        assert_eq!(c.geometry.viewport.width, before);
+        assert_eq!(c.room().draft.body, "Szkic");
+    }
+}
+
+#[test]
+fn jump_is_id_based_bounded_and_cancelled_when_switching() {
+    let mut c = scene(1280, 720);
+    c.live.as_mut().unwrap().older = true;
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(vec![pin("old", "2026-01-04T00:00:00Z")], None),
+    );
+    c.panel_activate(Target::Row(0));
+    for _ in 0..5 {
+        let (_, n) = c.next_history_page().unwrap();
+        c.lookup_result(0, n, ResultView::Done);
+    }
+    assert!(c.panel.error.is_some());
+    assert!(c.next_history_page().is_none());
+    c.panel_activate(Target::Row(0));
+    let (_, n) = c.next_history_page().unwrap();
+    c.snapshot(
+        0,
+        [Message {
+            raw: None,
+            id: "old",
+            name: "Jan",
+            author_id: "jan",
+            created_at: "12:00",
+            content: "Dawno temu",
+            edited: false,
+            own: false,
+            reply: None,
+            likes: 0,
+            liked: false,
+        }],
+        false,
+    );
+    c.lookup_result(0, n, ResultView::Done);
+    // The docked panel stays beside the transcript, which washes the hit.
+    assert!(c.flash(0).is_some() && c.shell.found.is_none());
+    assert!(c.panel.open && c.panel.error.is_none());
+    c.open_channel_panel(2);
+    let old = token(&mut c);
+    c.activate(Control::Channel(1));
+    c.lookup_result(0, old, ResultView::Rows(vec![hit("wrong", "Nie")], None));
+    assert!(c.panel.open);
+    assert!(c.panel.rows.is_empty());
+}
+
+#[test]
+fn jumps_keep_the_docked_panel_open_and_close_the_drawer() {
+    for (width, docked) in [(1280, true), (1440, true), (1279, false), (980, false)] {
+        let mut c = scene(width, 720);
+        c.snapshot(
+            0,
+            [Message {
+                raw: None,
+                id: "a",
+                name: "Jan",
+                author_id: "jan",
+                created_at: "12:00",
+                content: "Tak",
+                edited: false,
+                own: false,
+                reply: None,
+                likes: 0,
+                liked: false,
+            }],
+            false,
+        );
+        c.open_channel_panel(1);
+        let t = token(&mut c);
+        c.lookup_result(
+            0,
+            t,
+            ResultView::Rows(vec![pin("a", "2026-01-02T00:00:00Z")], None),
+        );
+        c.panel_activate(Target::Row(0));
+        // As on the web: the docked panel stays beside the transcript, the
+        // drawer gets out of the way of the message it found.
+        assert!(c.flash(0).is_some());
+        assert_eq!(c.panel.open, docked);
+        assert!(c.take_action().is_none());
+    }
+}
+
+#[test]
+fn toolbar_reopens_the_last_tab_and_keeps_the_query() {
+    let mut c = scene(1280, 720);
+    c.activate(Control::History);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Lookup(0, _, Some(Op::Pins)))
+    ));
+    assert!(c.panel_pressed());
+    click(&mut c, Target::Tab(0));
+    assert!(c.take_action().is_none());
+    assert_eq!(notices(&c), [web!("room.searchIndexHint")]);
+    c.event(Event::Text("ka".into()), 10);
+    assert_eq!(c.search_deadline(), Some(260));
+    assert_eq!(notices(&c), [web!("common.loading")]);
+    c.activate(Control::History);
+    assert!(!c.panel.open && c.search_deadline().is_none());
+    c.activate(Control::History);
+    assert_eq!((c.panel.tab, c.panel.query.body.as_str()), (0, "ka"));
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Lookup(
+            0,
+            _,
+            Some(Op::Index {
+                kind: "all",
+                limit: 50,
+                ..
+            })
+        ))
+    ));
+    // A thread reader gives way to the panel instead of closing everything.
+    c.panel_activate(Target::Tab(4));
+    let t = token(&mut c);
+    c.open_thread(0, "root".into(), false);
+    c.take_action();
+    assert!(!c.panel_pressed());
+    c.activate(Control::History);
+    assert!(c.panel.open && !c.panel.reading());
+    assert_eq!(c.panel.tab, 4);
+    c.lookup_result(0, t, ResultView::Threads(vec![]));
+    assert!(c.panel.rows.is_empty());
+}
+
+#[test]
+fn search_waits_for_two_characters_and_a_pause() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(0);
+    c.event(Event::Text("a".into()), 0);
+    assert_eq!(c.search_deadline(), None);
+    assert_eq!(notices(&c), [web!("room.searchIndexHint")]);
+    // One emoji is two UTF-16 units, which the web counts as two characters.
+    c.event(Event::Key(Key::Backspace), 0);
+    c.event(Event::Text("😀".into()), 50);
+    assert_eq!(c.search_deadline(), Some(300));
+    c.event(Event::Key(Key::Backspace), 60);
+    c.event(Event::Text("ab".into()), 100);
+    assert!(c.poll_search(349).is_none());
+    let (i, t, op) = c.poll_search(350).unwrap();
+    assert!(
+        matches!(op, Op::Index { ref query, kind: "all", limit: 50, cursor: None } if query == "ab")
+    );
+    assert_eq!(i, 0);
+    assert!(c.poll_search(400).is_none());
+    c.lookup_result(0, t, ResultView::Rows(vec![], None));
+    assert_eq!(notices(&c), [web!("room.searchEmpty")]);
+    // A failure offers a retry, which asks again at once.
+    c.event(Event::Text("c".into()), 500);
+    let (_, t, _) = c.poll_search(750).unwrap();
+    c.lookup_result(0, t, ResultView::Error("Spróbuj ponownie."));
+    assert!(c.panel_targets().contains(&Target::Retry));
+    click(&mut c, Target::Retry);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Lookup(0, _, Some(Op::Index { .. })))
+    ));
+    // Older pages append without repeats and show the web button.
+    let t = c.panel.token;
+    let next = Op::Index {
+        query: "abc".into(),
+        kind: "all",
+        cursor: Some("2".into()),
+        limit: 50,
+    };
+    c.lookup_result(0, t, ResultView::Rows(vec![hit("a", "abc")], Some(next)));
+    assert!(c.panel_targets().contains(&Target::More));
+    click(&mut c, Target::More);
+    let t = token(&mut c);
+    assert!(c.panel.busy && c.panel.more);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(vec![hit("a", "abc"), hit("b", "abc")], None),
+    );
+    assert_eq!(ids(&c), ["a", "b"]);
+    assert!(!c.panel_targets().contains(&Target::More));
+}
+
+#[test]
+fn docked_panel_follows_a_channel_switch_and_cancels_a_pending_search() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(0);
+    c.event(Event::Text("gwiazdy".into()), 100);
+    assert_eq!(c.search_deadline(), Some(350));
+    let pending = c.panel.token;
+    c.focus.focused = Some(Control::Channel(1));
+    c.activate(Control::Channel(1));
+    assert_eq!(c.active, 1);
+    assert!(c.panel.open);
+    assert_eq!(c.search_deadline(), None);
+    assert!(c.poll_search(1000).is_none());
+    assert!(matches!(c.take_action(), Some(Action::Select(1))));
+    c.lookup_result(
+        1,
+        pending,
+        ResultView::Rows(vec![hit("a", "gwiazdy")], None),
+    );
+    assert!(c.panel.rows.is_empty());
+    // Once the new channel is current the session reads the same tab again.
+    assert!(c.panel.catalogue_dirty);
+    let Some(Action::Lookup(1, t, Some(Op::Index { query, .. }))) = c.panel.reload(c.active) else {
+        panic!()
+    };
+    assert_eq!(query, "gwiazdy");
+    c.lookup_result(1, t, ResultView::Rows(vec![hit("b", "gwiazdy")], None));
+    assert_eq!(ids(&c), ["b"]);
+    // Below 1280 px the drawer closes with the switch, as on the web.
+    let mut c = scene(1000, 720);
+    c.open_channel_panel(1);
+    c.focus.focused = Some(Control::Channel(1));
+    c.activate(Control::Channel(1));
+    assert!(!c.panel.open);
+}
+
+#[test]
+fn pinned_message_deleted_while_open_leaves_at_once_and_reloads() {
+    let mut c = scene(1280, 720);
+    c.composer_permissions(vec!["manageMessages".into()]);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(
+            vec![
+                pin("a", "2026-01-02T00:00:00Z"),
+                hit("c", "nieprzypięta"),
+                pin("b", "2026-01-03T00:00:00Z"),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(ids(&c), ["b", "a"]);
+    c.invalidate_threads(Some(0), Some("b"));
+    assert_eq!(ids(&c), ["a"]);
+    assert!(c.panel.catalogue_dirty && !c.panel.busy);
+    let Some(Action::Lookup(0, t, Some(Op::Pins))) = c.panel.reload(0) else {
+        panic!()
+    };
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(vec![pin("a", "2026-01-02T00:00:00Z")], None),
+    );
+    assert_eq!(ids(&c), ["a"]);
+    // Unpinning runs the message action; a failure shows the web message.
+    assert!(c.panel_targets().contains(&Target::Unpin(0)));
+    click(&mut c, Target::Unpin(0));
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Pin(ref id, false))) if id == "a"));
+    assert!(c.panel_unpin_result(0, &ResultView::Error("x")));
+    assert_eq!(c.panel.pin_error, Some(web!("message.pinFailed")));
+    assert_eq!(notices(&c), [web!("message.pinFailed")]);
+    click(&mut c, Target::Unpin(0));
+    c.take_action();
+    assert!(c.panel_unpin_result(0, &ResultView::Done));
+    assert!(c.panel.rows.is_empty());
+    assert_eq!(notices(&c), [web!("room.noPins")]);
+    // Losing the channel closes the panel.
+    c.shell.order.retain(|&i| i != 0);
+    c.retain_threads();
+    assert!(!c.panel.open);
+}
+
+#[test]
+fn media_and_links_include_the_loaded_transcript() {
+    let mut c = scene(1280, 720);
+    let mut picture = hit("loaded", "zdjęcie https://example.org/a");
+    picture.created_at = "2026-01-05T10:00:00Z".into();
+    picture.attachments = vec![stellarr_client::chat_ops::Attachment {
+        id: "img".into(),
+        name: "niebo.png".into(),
+        size: 10,
+        content_type: "image/png".into(),
+        is_voice_message: false,
+        preview_url: None,
+    }];
+    let raw = Arc::new(picture);
+    let row = |raw| Message {
+        raw: Some(raw),
+        id: "loaded",
+        name: "Mira Lis",
+        author_id: "mira",
+        created_at: "2026-01-05 10:00",
+        content: "zdjęcie https://example.org/a",
+        edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+    };
+    c.snapshot(0, [row(&raw)], false);
+    c.open_channel_panel(2);
+    let t = token(&mut c);
+    let mut old = hit("old", "plik");
+    old.attachments = vec![stellarr_client::chat_ops::Attachment {
+        id: "doc".into(),
+        name: "plan.pdf".into(),
+        size: 4096,
+        content_type: "application/pdf".into(),
+        is_voice_message: false,
+        preview_url: None,
+    }];
+    c.lookup_result(0, t, ResultView::Rows(vec![old], None));
+    assert_eq!(c.panel.items.len(), 2);
+    assert!(c.panel.items[0].tile());
+    let kinds: Vec<_> = c.panel.layout.slots.iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [Kind::Item(0), Kind::Caption, Kind::Item(1)]);
+    // Opening a picture starts the gallery on it; a deleted message takes
+    // its pictures away from the panel and the gallery.
+    click(&mut c, Target::Item(0));
+    assert!(c.gallery_open());
+    c.invalidate_threads(Some(0), Some("loaded"));
+    c.snapshot(0, [], false);
+    assert!(!c.gallery_open());
+    assert_eq!(c.panel.items.len(), 1);
+    c.panel_activate(Target::Tab(3));
+    let t = token(&mut c);
+    c.lookup_result(0, t, ResultView::Rows(vec![], None));
+    assert!(c.panel.items.is_empty());
+    assert_eq!(notices(&c), [web!("room.noLinksInChannel")]);
+    c.snapshot(0, [row(&raw)], false);
+    assert!(
+        matches!(&c.panel.items[..], [materials::Item::Link { href, .. }] if href == "https://example.org/a")
+    );
+}
+
+#[test]
+fn keyboard_walks_tabs_controls_and_results() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(
+            vec![
+                pin("a", "2026-01-02T00:00:00Z"),
+                pin("b", "2026-01-01T00:00:00Z"),
+            ],
+            None,
+        ),
+    );
+    assert_eq!(c.panel.focus, Some(Target::Tab(1)));
+    c.event(Event::Key(Key::Right), 0);
+    assert_eq!((c.panel.tab, c.panel.focus), (2, Some(Target::Tab(2))));
+    token(&mut c);
+    c.event(Event::Key(Key::Home), 0);
+    assert_eq!((c.panel.tab, c.panel.focus), (0, Some(Target::Tab(0))));
+    c.event(Event::Key(Key::Left), 0);
+    assert_eq!(c.panel.tab, 4);
+    token(&mut c);
+    c.event(Event::Key(Key::Right), 0);
+    c.event(Event::Key(Key::Right), 0);
+    let t = token(&mut c);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(
+            vec![
+                pin("a", "2026-01-02T00:00:00Z"),
+                pin("b", "2026-01-01T00:00:00Z"),
+            ],
+            None,
+        ),
+    );
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.focus, Some(Target::Close));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.focus, Some(Target::Row(0)));
+    c.event(Event::Key(Key::Down), 0);
+    assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    c.event(Event::Key(Key::Down), 0);
+    assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.focus, Some(Target::Tab(1)));
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Key(Key::Up), 0);
+    assert_eq!(c.panel.focus, Some(Target::Tab(1)));
+    // Typing never reaches the composer while the panel has the keyboard.
+    c.event(Event::Text("x".into()), 0);
+    assert!(c.room().draft.body.is_empty());
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.panel.error.is_some() || c.next_history_page().is_some());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.panel.open);
+}
+
+#[test]
+fn tab_strip_fits_narrow_and_touch_layouts() {
+    for (w, coarse) in [
+        (320, false),
+        (320, true),
+        (680, true),
+        (1280, false),
+        (1440, true),
+    ] {
+        let mut c = scene(w, 720);
+        c.pointer_coarse(coarse);
+        for tab in 0..5 {
+            c.open_channel_panel(tab);
+            c.take_action();
+            let (rects, labelled) = c.tab_rects();
+            let close = c.close_rect();
+            let last = rects[4];
+            assert!(last.x + last.width as i32 <= close.x, "{w} {coarse} {tab}");
+            let size = if coarse { 44 } else { 32 };
+            assert_eq!((close.width, close.height), (size, size));
+            assert!(
+                rects
+                    .iter()
+                    .all(|r| r.height == if coarse { 44 } else { 30 })
+            );
+            if !coarse {
+                assert!(labelled, "{w} {tab}");
+            }
+            assert_eq!(c.query_rect().height, if w < 768 { 44 } else { 36 });
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes synthetic panel previews to STELLARR_PREVIEW_DIR"]
+fn preview_panel() {
+    for (w, h) in [(320, 640), (680, 680), (1280, 800), (1440, 900)] {
+        for tab in 0..4 {
+            let mut c = scene(w, h);
+            c.status("Połączono");
+            c.composer_permissions(vec!["manageMessages".into()]);
+            c.rooms[0].messages = fixture::messages(1, 10);
+            let heights = c.rooms[0]
+                .messages
+                .iter()
+                .map(|r| r.height(c.geometry.column(), c.appearance.style))
+                .collect::<Vec<_>>();
+            c.rooms[0].timeline = Timeline::new(&heights, c.geometry.viewport.height);
+            c.open_channel_panel(tab);
+            if tab == 0 {
+                c.event(Event::Text("spacer".into()), 0);
+                c.event(Event::Key(Key::Enter), 0);
+            }
+            let t = token(&mut c);
+            let mut rows = vec![
+                pin("a", "2026-01-03T20:00:00Z"),
+                pin("b", "2026-01-02T20:00:00Z"),
+            ];
+            rows[0].content = "W końcu widać gwiazdy! Kto idzie dziś na nocny spacer? Zbiórka przy bramie o 20:30, potem spacer do obserwatorium.".into();
+            rows[1].content =
+                "Spotkajmy się o 20:30, potem spacer. https://example.org/mapa".into();
+            rows[1].attachments = vec![
+                stellarr_client::chat_ops::Attachment {
+                    id: "trasa".into(),
+                    name: "trasa.gpx".into(),
+                    size: 18_432,
+                    content_type: "application/gpx+xml".into(),
+                    is_voice_message: false,
+                    preview_url: None,
+                },
+                stellarr_client::chat_ops::Attachment {
+                    id: "niebo".into(),
+                    name: "niebo.jpg".into(),
+                    size: 1_300_000,
+                    content_type: "image/jpeg".into(),
+                    is_voice_message: false,
+                    preview_url: None,
+                },
+            ];
+            rows[1].integration = Some(stellarr_client::chat_ops::integration::Integration::Bot);
+            let next = (tab != 1).then(|| Op::Index {
+                query: String::new(),
+                kind: "all",
+                cursor: Some("x".into()),
+                limit: 50,
+            });
+            c.lookup_result(0, t, ResultView::Rows(rows, next));
+            c.panel.pointer = c
+                .panel_target_rect(Target::Row(0))
+                .map(|r| (r.x + 20, r.y + 10));
+            let mut surface = Surface::new(w, h);
+            c.draw(&mut surface);
+            room_header::preview(&surface, &format!("panel-{tab}-{w}"));
+        }
+    }
+}

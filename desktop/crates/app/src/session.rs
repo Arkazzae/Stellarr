@@ -169,6 +169,7 @@ impl Session {
         chat.next_frame()
             .into_iter()
             .chain(chat.import_deadline())
+            .chain(chat.search_deadline())
             .min()
     }
     pub fn tick(&mut self, now: u64) -> bool {
@@ -183,6 +184,23 @@ impl Session {
             ))
         {
             chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
+        }
+        // The channel panel's search waits for typing to pause, as on the web.
+        if !self.switching
+            && !self.signing_out
+            && self.login.is_none()
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some((i, token, op)) = chat.poll_search(now)
+            && !self
+                .ids
+                .get(i)
+                .is_some_and(|id| client.command(Command::Lookup(id.clone(), token, Some(op))))
+        {
+            chat.lookup_result(
+                i,
+                token,
+                stellarr_client::chat_ops::ResultView::Error(busy()),
+            );
         }
         self.chat.as_mut().is_some_and(|c| c.tick(now))
     }
