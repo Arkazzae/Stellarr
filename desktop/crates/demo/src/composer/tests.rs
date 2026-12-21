@@ -557,6 +557,8 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         let mut c = direct(w, 700);
         let touch = w < 768;
         let (frame, send, slots, _, bottom) = c.dm_probe();
+        let (x, width) = c.dm_area();
+        assert_eq!((frame.x, frame.width), (x, width), "the row spans the area");
         assert!(frame.height <= composer::box_height(2, touch), "{w}");
         assert_eq!(frame.y + frame.height as i32, 700 - 16);
         assert!(send.is_none());

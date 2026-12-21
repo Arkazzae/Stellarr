@@ -51,9 +51,9 @@ impl ChatScene {
         );
         let bottom = self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 16;
         let room = (bottom - 54 - 95 - 120).max(0) as u32;
-        let width = probe.text.width;
-        let count = if p.field.body.is_empty() && width > 0 && width < 220 {
-            wrap(&self.dm_hint(), 15, width).take(2).count().max(1)
+        let text = probe.text.width;
+        let count = if p.field.body.is_empty() && text > 0 && text < 220 {
+            wrap(&self.dm_hint(), 15, text).take(2).count().max(1)
         } else {
             self.shell.wrapped.count(&p.field, probe.text)
         };
@@ -157,5 +157,10 @@ impl ChatScene {
             self.social.field.body.clone(),
             a.bottom,
         )
+    }
+    /// Where the conversation area starts and how wide it is.
+    pub(crate) fn dm_area(&self) -> (i32, u32) {
+        let a = self.social_area();
+        (a.x, a.width)
     }
 }
