@@ -137,7 +137,17 @@ fn what_reaches_an_activity_through_the_engine() {
             modifiers: 0,
         });
     }
-    let moved = expect(&mut run, "pointermove", Duration::from_secs(5));
+    let end = Instant::now() + Duration::from_secs(5);
+    while findings(&run)
+        .iter()
+        .filter(|(w, _)| w == "pointermove")
+        .count()
+        < 3
+        && Instant::now() < end
+    {
+        run.idle(Duration::from_millis(50));
+    }
+    let moved = finding(&run, "pointermove");
     note("pointermove", format!("{moved:?}"));
     assert_eq!(moved.as_deref(), Some("[540,220]"));
     run.idle(Duration::from_millis(200));

@@ -138,8 +138,13 @@ async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
         while let Ok((tcp, _)) = listener.accept().await {
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                if let Ok(tls) = acceptor.accept(tcp).await {
-                    let _ = forward(tls, backend).await;
+                match acceptor.accept(tcp).await {
+                    Ok(tls) => {
+                        if let Err(e) = forward(tls, backend).await {
+                            eprintln!("front: {e}");
+                        }
+                    }
+                    Err(e) => eprintln!("front: handshake {e}"),
                 }
             });
         }
@@ -167,7 +172,11 @@ async fn forward(
     };
     let head = String::from_utf8_lossy(&buffer[..end]).into_owned();
     let mut lines = head.split("\r\n").filter(|l| !l.is_empty());
-    let mut out = format!("{}\r\n", lines.next().unwrap_or_default());
+    let request = lines.next().unwrap_or_default();
+    if std::env::var_os("STELLARR_ENGINE_FRONT_LOG").is_some() {
+        eprintln!("front: {request}");
+    }
+    let mut out = format!("{request}\r\n");
     let mut length = 0usize;
     let mut host = String::new();
     for line in lines {

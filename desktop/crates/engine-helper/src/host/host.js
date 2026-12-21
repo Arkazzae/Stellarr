@@ -5,6 +5,10 @@
 import { frameAttributes } from "./sdk/host/frame.js";
 import { bindMediaHost } from "./sdk/host/media-host.js";
 
+// Failures of this page reach the app's log through the console.
+addEventListener("error", event => console.error("host: " + event.message));
+addEventListener("unhandledrejection", event => console.error("host: " + (event.reason?.message ?? event.reason)));
+
 async function bridge(message) {
   const response = await fetch("/_stellarr/host/bridge", {
     method: "POST",
