@@ -824,10 +824,18 @@ pub(super) async fn serve(
 // as for the next message.
 async fn call_keys(requests: &KeyRequests, target: &Target) -> ResultWire<Arc<crate::e2ee::Epoch>> {
     let (reply, answer) = tokio::sync::oneshot::channel();
-    requests
-        .send((target.id.clone(), target.peer_id.clone(), reply))
-        .await
-        .map_err(|_| LOST)?;
+    let (id, peer) = (target.id.clone(), target.peer_id.clone());
+    let ask = crate::e2ee::CallKeys::Epoch(id, peer, reply);
+    requests.send(ask).await.map_err(|_| LOST)?;
+    answer.await.map_err(|_| LOST)?
+}
+// Whether a plain direct call may start: the chat task checks the consent
+// this device keeps and the conversation on the server.
+async fn plain(requests: &KeyRequests, target: &Target) -> ResultWire<()> {
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    let (id, peer) = (target.id.clone(), target.peer_id.clone());
+    let ask = crate::e2ee::CallKeys::Plain(id, peer, reply);
+    requests.send(ask).await.map_err(|_| LOST)?;
     answer.await.map_err(|_| LOST)?
 }
 async fn run_calls(
@@ -1092,7 +1100,7 @@ async fn join(
                 Some(epoch.call(api, &target.id, &target.peer_id).await?)
             }
             (true, false) => {
-                crate::social::plain_call(api, &target.id, &target.peer_id).await?;
+                plain(requests, target).await?;
                 None
             }
             (false, false) => None,

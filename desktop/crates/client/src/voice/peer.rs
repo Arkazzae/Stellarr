@@ -369,7 +369,8 @@ pub(super) async fn run(
         // goes on meanwhile.
         if link.rekey && asked.is_none() && peer.crypto.is_some() {
             let (reply, answer) = tokio::sync::oneshot::channel();
-            match requests.try_send((target.id.clone(), target.peer_id.clone(), reply)) {
+            let (id, peer_id) = (target.id.clone(), target.peer_id.clone());
+            match requests.try_send(crate::e2ee::CallKeys::Epoch(id, peer_id, reply)) {
                 Ok(()) => {
                     link.rekey = false;
                     asked = Some(answer);

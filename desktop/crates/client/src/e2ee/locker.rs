@@ -483,6 +483,10 @@ pub(super) struct Verified {
     pub(super) code: Option<String>,
     pub(super) previous: Vec<String>,
     pub(super) at: String,
+    /// This device's consent to plaintext with the person, as the web keeps
+    /// it on the same record (store.ts 38–48).
+    #[serde(default, rename = "plaintextAllowed")]
+    pub(super) plain: bool,
 }
 const KNOWN: usize = 16;
 // People and conversations kept, so the file stays under the size it is
@@ -494,6 +498,7 @@ static DAMAGED: Verified = Verified {
     code: None,
     previous: Vec::new(),
     at: String::new(),
+    plain: false,
 };
 /// A confirmation, a binding or a report that could not be kept on this
 /// device: nothing changes until it can be.
@@ -653,6 +658,7 @@ impl Trust {
                 code: code.map(Into::into),
                 previous,
                 at: jiff::Timestamp::now().to_string(),
+                plain: false,
             },
         );
         let saved = self.save();
@@ -688,6 +694,43 @@ impl Trust {
 
     pub(super) fn known(&self, peer: &str) -> &[Value] {
         self.known.get(peer).map_or(&[], Vec::as_slice)
+    }
+
+    /// As the web's plaintextAllowed (client.ts 776–785): plaintext with
+    /// someone whose code was compared here needs this device's consent,
+    /// which outlives a restart. A conversation bound to someone else never
+    /// has it. While the file is damaged only the consent given in this
+    /// session counts.
+    pub(super) fn plain_allowed(&self, conversation: &str, peer: &str) -> bool {
+        if self
+            .peers
+            .get(conversation)
+            .is_some_and(|bound| bound != peer)
+        {
+            return false;
+        }
+        self.damaged || self.verified.get(peer).is_none_or(|v| v.plain)
+    }
+
+    /// As the web's setPlaintextAllowed: kept on the person's record, and
+    /// nothing for someone never compared here.
+    pub(super) fn allow_plain(&mut self, peer: &str, allowed: bool) -> ResultWire<()> {
+        let Some(v) = self.verified.get_mut(peer).filter(|v| v.plain != allowed) else {
+            return Ok(());
+        };
+        v.plain = allowed;
+        let saved = self.save();
+        if saved.is_err()
+            && let Some(v) = self.verified.get_mut(peer)
+        {
+            v.plain = !allowed;
+        }
+        saved
+    }
+
+    /// The person a conversation is bound to here.
+    pub(super) fn peer_of(&self, conversation: &str) -> Option<&str> {
+        self.peers.get(conversation).map(String::as_str)
     }
 
     /// Remembers a person's public account key for history. One that cannot

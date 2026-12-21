@@ -50,7 +50,7 @@ pub(super) async fn change(
         .ok_or("Tej wiadomości nie ma już w kolejce.")?;
     let url = format!("{}/api/scheduled/{}", api.origin, identifier(item)?);
     if !matches!(plan, Plan::Cancel(_)) {
-        if !vault.plain(id) {
+        if !vault.plain_for(id, peer) {
             return Err(INVALID);
         }
         plain_call(api, id, peer).await?;
@@ -90,7 +90,7 @@ pub(super) async fn create(
     files: Vec<String>,
 ) -> ResultWire<View> {
     identifier(&id)?;
-    if !vault.plain(&id) {
+    if !vault.plain_for(&id, &peer) {
         return Err(INVALID);
     }
     plain_call(api, &id, &peer).await?;

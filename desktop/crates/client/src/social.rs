@@ -373,7 +373,7 @@ impl Submission {
             }
             result
         } else {
-            if !vault.plain(&conversation) {
+            if !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
             plain_call(api, &conversation, &peer).await?;
@@ -425,7 +425,7 @@ pub(crate) fn transfer(
                 paths,
             },
         ) => {
-            if paths.len() > MAX_ATTACHMENTS || !vault.plain(&conversation) {
+            if paths.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
@@ -456,7 +456,7 @@ pub(crate) fn transfer(
             key,
             paths,
         } if !paths.is_empty() => {
-            if paths.len() > MAX_ATTACHMENTS || !vault.plain(&conversation) {
+            if paths.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
             let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
@@ -558,7 +558,7 @@ pub(crate) async fn run(
             for c in &mut list.conversations {
                 if !c.plain() {
                     vault.protect(&c.id)
-                } else if !vault.plain(&c.id) {
+                } else if !vault.plain_for(&c.id, &c.peer.id) {
                     c.encryption = None
                 }
             }
@@ -675,6 +675,9 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             let matches = |c: &&Conversation| c.id == id && c.peer.id == peer;
             let before = state(api).await?;
             let current = before.conversations.iter().find(matches).ok_or(INVALID)?;
+            // As the web's switchConversation (client.ts 1059–1062): the
+            // consent is kept only for a switch-off.
+            let mut kept = true;
             if let Some(expected) = expected {
                 let actual = current.encryption.as_ref().ok_or(INVALID)?;
                 if expected.state != actual.state
@@ -689,6 +692,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                     "on" if actual.enabled_at.is_some() => "disable",
                     _ => return Err(INVALID),
                 };
+                kept = action == "disable";
                 let result: Encryption =
                     read(api.session(
                         client.post(format!("{url}/conversations/{id}/encryption/{action}")),
@@ -700,7 +704,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 {
                     return Err(INVALID);
                 }
-            } else if !current.plain() || vault.plain(&id) {
+            } else if !current.plain() || vault.plain_for(&id, &peer) {
                 return Err(INVALID);
             }
             let after = state(api).await?;
@@ -713,7 +717,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 return Err(INVALID);
             }
             let messages = page(api, &id, None).await?;
-            vault.allow_plain(&id);
+            vault.allow_plain(&id, &peer, kept)?;
             return Ok(View::Conversation(after, id, messages));
         }
         Op::Enable(id, confirm) => {
@@ -723,7 +727,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 identifier(&id)?
             ))))
             .await?;
-            vault.protect(&id);
+            vault.refuse_plain(&id)?;
             return Ok(View::Conversation(
                 state(api).await?,
                 id.clone(),
@@ -848,7 +852,7 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
     {
         Ok(())
     } else {
-        Err("Połączenie wymaga rozmowy bez E2EE.")
+        Err(crate::e2ee::PLAIN_REFUSED)
     }
 }
 

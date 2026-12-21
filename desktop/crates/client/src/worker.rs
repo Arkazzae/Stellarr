@@ -825,7 +825,7 @@ impl Chat<'_> {
             }
         };
         if let Some(c) = list.conversations.iter_mut().find(|c| c.id == id)
-            && (!c.plain() || !self.vault.plain(&id))
+            && (!c.plain() || !self.vault.plain_for(&id, &c.peer.id))
         {
             if c.plain() {
                 c.encryption = None;
@@ -995,7 +995,22 @@ impl Chat<'_> {
                     self.out.emit(event).await;
                     continue;
                 }
-                Some((id, peer, reply)) = call_keys.recv() => {
+                Some(ask) = call_keys.recv() => {
+                    let (id, peer, reply) = match ask {
+                        crate::e2ee::CallKeys::Epoch(id, peer, reply) => (id, peer, reply),
+                        crate::e2ee::CallKeys::Plain(id, peer, reply) => {
+                            let result = if self.vault.plain_for(&id, &peer) {
+                                social::plain_call(&self.api, &id, &peer).await
+                            } else {
+                                Err(crate::e2ee::PLAIN_REFUSED)
+                            };
+                            let _ = reply.send(result);
+                            if matches!(result, Err(SESSION)) {
+                                return Err(SESSION);
+                            }
+                            continue;
+                        }
+                    };
                     let (result, locked) = self.vault.call_keys(&self.api, &id, &peer).await;
                     let _ = reply.send(result.clone());
                     if matches!(result, Err(SESSION)) {

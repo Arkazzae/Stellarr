@@ -355,6 +355,8 @@ async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
         assert!(trust.damaged());
         assert_eq!(trust.verification("peer-1").unwrap().code, None);
         assert!(trust.changed("peer-1", &code('1')) && !trust.may_read("peer-1", &code('1')));
+        // Plaintext falls back to the consent given in this session.
+        assert!(trust.plain_allowed("conversation-1", "peer-1"));
         // Nothing is written over it.
         assert_eq!(trust.bind("conversation-1", "peer-1"), Ok(true));
         assert_eq!(trust.differ("peer-1"), Err(TRUST));
@@ -388,9 +390,46 @@ async fn a_confirmation_that_cannot_be_kept_changes_nothing() {
     assert_eq!(trust.verify("peer-1", &code('2')), Err(TRUST));
     assert_eq!(trust.differ("peer-1"), Err(TRUST));
     assert_eq!(trust.bind("conversation-1", "peer-1"), Err(TRUST));
+    assert_eq!(trust.allow_plain("peer-1", true), Err(TRUST));
     assert_eq!(trust.verification("peer-1").unwrap().code, Some(code('1')));
-    assert!(!trust.peers.contains_key("conversation-1"));
+    assert!(trust.peer_of("conversation-1").is_none());
+    assert!(!trust.plain_allowed("conversation-1", "peer-1"));
     std::fs::remove_file(&dir.0).unwrap();
+}
+
+#[tokio::test]
+async fn consent_to_plaintext_with_a_compared_person_survives_a_restart() {
+    // As the web keeps plaintextAllowed on the verification record
+    // (client.ts 776–785, 410–412, 1059–1062).
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let (id, peer) = ("conversation-1", "peer-1");
+    let mut vault = Vault::new(locker(&store, &dir).await);
+    // Someone never compared here: plaintext as on the web.
+    assert!(vault.plain_for(id, peer));
+    vault.locker.trust.verify(peer, &code('1')).unwrap();
+    assert!(!vault.plain_for(id, peer));
+    vault.allow_plain(id, peer, true).unwrap();
+    assert!(vault.plain_for(id, peer));
+    let mut vault = Vault::new(locker(&store, &dir).await);
+    assert!(vault.plain_for(id, peer));
+    // Never in a conversation bound to someone else.
+    assert!(!vault.plain_for(id, "peer-2"));
+    // Keys read with encryption on take it back, after a restart too.
+    vault
+        .keys_read(peer, &json!({"encryption":{"state":"on"}}))
+        .unwrap();
+    assert!(!vault.plain_for(id, peer));
+    let mut vault = Vault::new(locker(&store, &dir).await);
+    assert!(!vault.plain_for(id, peer));
+    // A cancelled request is allowed in this session only, as on the web.
+    vault.allow_plain(id, peer, false).unwrap();
+    assert!(!vault.plain_for(id, peer));
+    // Asking for encryption again takes it back.
+    vault.allow_plain(id, peer, true).unwrap();
+    vault.refuse_plain(id).unwrap();
+    assert!(!vault.plain_for(id, peer));
+    assert!(!Vault::new(locker(&store, &dir).await).plain_for(id, peer));
 }
 
 // The web fixture's account and conversation, served by a local stand-in.

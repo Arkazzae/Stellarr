@@ -571,13 +571,21 @@ pub(crate) enum Purpose {
     Read,
     Active,
 }
-/// A request for the epoch an encrypted call starts with: the conversation,
-/// the person and where the answer goes.
-pub(crate) type CallKeys = (
-    String,
-    String,
-    tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>,
-);
+/// A plain call refused: the conversation is encrypted on the server, or
+/// this device has no consent to plaintext with the person.
+pub(crate) const PLAIN_REFUSED: &str = "Połączenie wymaga rozmowy bez E2EE.";
+/// What a direct call asks the chat task, with the conversation, the person
+/// and where the answer goes: the epoch an encrypted call starts or goes on
+/// with, or whether a plain one may start, as the web's callKeys decides
+/// (client.ts 787–795).
+pub(crate) enum CallKeys {
+    Epoch(
+        String,
+        String,
+        tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>,
+    ),
+    Plain(String, String, tokio::sync::oneshot::Sender<ResultWire<()>>),
+}
 // The conversation open for sending, with the directory it was last
 // checked against: at the unlock, the last send or call, or a confirmed code.
 struct Unlocked {
@@ -916,6 +924,7 @@ impl Vault {
         {
             return None;
         }
+        self.keys_read(peer, &keys).ok()?;
         let pin = setup::safety(&keys).ok()?;
         if self.pins.get(peer) != Some(&pin) {
             if self.verified(peer) {
@@ -936,10 +945,42 @@ impl Vault {
     pub fn plain(&self, id: &str) -> bool {
         self.reading.as_deref() != Some(id) && !self.protected.contains(id)
     }
-    pub fn allow_plain(&mut self, id: &str) {
+    /// Whether plaintext may go to `peer` in `id`: allowed in this session,
+    /// and, with someone whose code was compared here, by the consent this
+    /// device keeps, as the web asks before a plain send, upload or call
+    /// (adapters/friends.ts 452–454, 480–482; client.ts 787–792).
+    pub(crate) fn plain_for(&self, id: &str, peer: &str) -> bool {
+        self.plain(id) && self.locker.trust.plain_allowed(id, peer)
+    }
+    /// This device switched `id` off with `peer`, or accepted the switch:
+    /// plaintext is allowed here, and kept as the web's switchConversation
+    /// keeps it (client.ts 1059–1062), only for a confirmed switch-off.
+    pub(crate) fn allow_plain(&mut self, id: &str, peer: &str, kept: bool) -> ResultWire<()> {
+        if !self.locker.trust.bind(id, peer)? {
+            return Err(INVALID);
+        }
+        self.locker.trust.allow_plain(peer, kept)?;
         self.shut();
         self.protected.remove(id);
         self.confirmed_plain.insert(id.into());
+        Ok(())
+    }
+    /// Encryption asked for or confirmed in `id`: the consent kept for the
+    /// person it is bound to goes, as on the web.
+    pub(crate) fn refuse_plain(&mut self, id: &str) -> ResultWire<()> {
+        self.protect(id);
+        match self.locker.trust.peer_of(id).map(str::to_owned) {
+            Some(peer) => self.locker.trust.allow_plain(&peer, false),
+            None => Ok(()),
+        }
+    }
+    // As the web's keysOf (client.ts 410–412): keys read with encryption on
+    // take back this device's consent to plaintext with the person.
+    fn keys_read(&mut self, peer: &str, keys: &Value) -> ResultWire<()> {
+        if keys["encryption"]["state"] == "on" {
+            self.locker.trust.allow_plain(peer, false)?;
+        }
+        Ok(())
     }
     pub fn protect(&mut self, id: &str) {
         if self.retry.as_ref().is_some_and(|r| r.plain_for(id)) {
@@ -1013,6 +1054,7 @@ impl Vault {
         {
             return Err(LOCKED);
         }
+        self.keys_read(peer, &keys)?;
         let pin = setup::safety(&keys)?;
         if let Some(expected) = confirmed {
             if pin != expected {
@@ -1090,6 +1132,7 @@ impl Vault {
         {
             return Err(LOCKED);
         }
+        self.keys_read(peer, &keys)?;
         let pin = setup::safety(&keys)?;
         // A code compared here that changed during this session is compared
         // again first. One never compared is followed, as on the web.
@@ -1268,6 +1311,7 @@ impl Vault {
                 self.revoke(id, &keys);
                 return Err(LOCKED);
             }
+            self.keys_read(peer, &keys)?;
             let pin = setup::safety(&keys)?;
             if !self.verified(peer) {
                 // As the web (client.ts 483–485): with no code compared

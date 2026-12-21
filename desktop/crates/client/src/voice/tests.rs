@@ -295,7 +295,10 @@ async fn exercise(end: End) {
     let (told, mut questions) = mpsc::unbounded_channel();
     let answer = async {
         let mut n = 0;
-        while let Some((id, peer, reply)) = asked.recv().await {
+        while let Some(ask) = asked.recv().await {
+            let crate::e2ee::CallKeys::Epoch(id, peer, reply) = ask else {
+                panic!("a plain call in an encrypted test")
+            };
             assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
             n += 1;
             let _ = reply.send(match (end, n) {
