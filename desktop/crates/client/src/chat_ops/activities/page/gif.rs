@@ -11,6 +11,7 @@ use crate::language::Locale;
 use reqwest::header::ACCEPT;
 use std::collections::HashMap;
 use std::sync::Mutex;
+use tokio::sync::OnceCell;
 
 /// What marks a custom provider's id for the page.
 const CUSTOM: &str = "c.";
@@ -57,15 +58,20 @@ struct Gif {
     preview: String,
     full: String,
 }
-/// GIFs a page's searches found, by the id the page knows, while its room runs.
+/// What a page's room learned about GIFs while it runs: the provider in
+/// effect, asked once as the web's page asks it, and the GIFs its searches
+/// found, by the id the page knows.
 #[derive(Clone, Default)]
-pub(super) struct Known(Arc<Mutex<HashMap<String, Gif>>>);
+pub(super) struct Known {
+    source: Arc<OnceCell<Option<Source>>>,
+    gifs: Arc<Mutex<HashMap<String, Gif>>>,
+}
 impl Known {
     fn get(&self, id: &str) -> Option<Gif> {
-        self.0.lock().unwrap().get(id).cloned()
+        self.gifs.lock().unwrap().get(id).cloned()
     }
     fn keep(&self, id: String, gif: Gif) {
-        let mut known = self.0.lock().unwrap();
+        let mut known = self.gifs.lock().unwrap();
         if known.len() >= KNOWN && !known.contains_key(&id) {
             known.clear();
         }
@@ -119,11 +125,14 @@ fn listed(id: &str, gif: &Gif) -> Value {
     item
 }
 
-async fn provider(api: &Api) -> Result<Source, Failure> {
-    match source(api).await {
+/// The provider in effect. An answer is kept for the room; a failure is
+/// asked again next time.
+async fn provider(api: &Api, known: &Known) -> Result<Source, Failure> {
+    let asked = known.source.get_or_try_init(|| source(api)).await;
+    match asked {
         Err(()) => Err(("failed", "The GIF configuration could not be read.")),
         Ok(None) => Err(OFF),
-        Ok(Some(source)) => Ok(source),
+        Ok(Some(source)) => Ok(source.clone()),
     }
 }
 /// GIPHY is asked only while the person allows it, asked anew each time.
@@ -146,7 +155,8 @@ async fn fetch_json(request: reqwest::RequestBuilder) -> Result<Value, Option<u1
         return Err(Some(response.status().as_u16()));
     }
     let bytes = capped(response, 1024 * 1024).await.map_err(|_| None)?;
-    Ok(serde_json::from_slice(&bytes).unwrap_or_default())
+    let parsed = heavy(bytes.len(), move || serde_json::from_slice(&bytes).ok()).await;
+    Ok(parsed.flatten().unwrap_or_default())
 }
 /// What a refusal of the instance's `/api/gifs` means, by status alone.
 fn instance(status: Option<u16>) -> Failure {
@@ -195,7 +205,7 @@ pub(super) async fn search(
         .code();
     let (offset, limit) = (from.to_string(), limit.to_string());
     let (offset, limit) = (offset.as_str(), limit.as_str());
-    let (page, items, total, giphy_page) = match provider(api).await? {
+    let (page, items, total, giphy_page) = match provider(api, known).await? {
         Source::Custom => {
             let request = api
                 .session(api.client.get(format!("{}/api/gifs/search", api.origin)))
@@ -272,7 +282,7 @@ pub(super) async fn load(
     let full = asked["size"] == "full";
     let most = if full { FULL_BYTES } else { PREVIEW_BYTES };
     let max = asked["maxBytes"].as_u64().map_or(most, |m| m.min(most)) as usize;
-    match provider(api).await? {
+    match provider(api, known).await? {
         Source::Custom => {
             let name = id
                 .strip_prefix(CUSTOM)

@@ -509,10 +509,12 @@ async fn a_page_gets_gifs_from_the_instance_provider() {
         ask(&caller, load("abc123", "preview", 4 << 20)).await,
         refusal(404, "No such GIF.", "notFound")
     );
-    assert_eq!(
-        script.lock().unwrap().paths[asked..],
-        ["/api/config/gifs".to_string()]
-    );
+    // The provider is asked once for the room.
+    let s = script.lock().unwrap();
+    assert_eq!(s.paths.len(), asked);
+    let configs = s.paths.iter().filter(|p| *p == "/api/config/gifs");
+    assert_eq!(configs.count(), 1);
+    drop(s);
     drop(handle);
 }
 
@@ -528,18 +530,21 @@ async fn a_page_hears_why_it_gets_no_gifs() {
     drop(handle);
     let script = page_script(&["media.gifs"]);
     let (handle, _, _rx) = play(&script, "personal", PAGE).await;
-    let caller = handle.caller().unwrap();
     assert_eq!(
-        ask(&caller, search.clone()).await,
+        ask(&handle.caller().unwrap(), search.clone()).await,
         refusal(403, "GIFs are off on this instance.", "unavailable")
     );
+    drop(handle);
     // GIPHY is never asked against the person's own switch, nor while the
-    // switch cannot be read.
+    // switch cannot be read: it is read for every request.
+    let script = page_script(&["media.gifs"]);
     {
         let mut s = script.lock().unwrap();
         s.gif_config = json!({"provider":"giphy","giphy":{"apiKey":"key"}});
         s.privacy = json!({"giphy":false});
     }
+    let (handle, _, _rx) = play(&script, "personal", PAGE).await;
+    let caller = handle.caller().unwrap();
     let declined = refusal(
         403,
         "This player turned GIPHY off in their privacy settings.",

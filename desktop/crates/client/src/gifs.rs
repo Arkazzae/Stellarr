@@ -199,6 +199,7 @@ pub(crate) async fn giphy_on(api: &Api) -> Option<bool> {
 /// The instance's GIF provider as chat reaches it: its own `/api/gifs` with
 /// the session, or GIPHY with the operator's key through a client that sends
 /// no cookies, no referrer and follows no redirect.
+#[derive(Clone)]
 pub(crate) enum Source {
     Custom,
     Giphy(Client, String),
