@@ -16,6 +16,7 @@ use stellarr_client::chat_ops::admin::{
     access::{Action as Access, Entry, Rule, Subject, Target, View as Rules},
     assets::{self, Action as Assets, Emoji, Image},
     notices::{Edit as Notice, Source},
+    ownership::{self, Change as Handover, ServerKey},
 };
 use stellarr_client::chat_ops::moderation::{Ban, Invite, View as Moderated};
 
@@ -155,7 +156,7 @@ impl Pane {
 
 /// What a request in flight was for. The worker answers chat operations in
 /// the order they were sent, so the sheet pairs answers with this queue. The
-/// scene hands the app one operation per input, so requests wait in an
+/// scene hands the app one operation at a time, so requests wait in an
 /// outbox until the action slot is free.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wait {
@@ -243,6 +244,17 @@ pub(super) struct Confirm {
     typed: Option<String>,
     field: Draft,
 }
+impl Confirm {
+    /// Whether the confirm button does anything yet: a typed name must
+    /// match, and the transfer card needs someone picked.
+    fn ready(&self) -> bool {
+        let typed = self
+            .typed
+            .as_ref()
+            .is_none_or(|t| t.is_empty() || self.field.body.trim() == t);
+        typed && !matches!(self.act, Act::HandOver(None))
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Sheet {
@@ -291,6 +303,9 @@ pub(crate) struct Sheet {
     choices: Vec<(String, String)>,
     /// A list dialog opened from a pane; the sheet reloads once it closes.
     stale: bool,
+    /// The people the server can be handed to, read when the transfer card
+    /// opens.
+    heirs: Option<(ServerKey, Vec<ownership::Member>)>,
 }
 impl Sheet {
     fn waits(&self) -> impl Iterator<Item = Wait> + '_ {
@@ -784,6 +799,29 @@ impl ChatScene {
             (_, ResultView::Moderated(_) | ResultView::Done) => {
                 // A write landed; read again what it may have changed.
                 self.reload_sheet();
+            }
+            (_, ResultView::Admin(Panel::Ownership(ownership::View::Review(people)))) => {
+                self.offer_heirs(people)
+            }
+            (_, ResultView::Admin(Panel::Ownership(ownership::View::Changed { deleted }))) => {
+                if deleted {
+                    self.close_server_settings();
+                    self.notice(tr!(
+                        "Serwer został usunięty.",
+                        "The server was deleted.",
+                        "Der Server wurde gelöscht."
+                    ));
+                } else {
+                    // The viewer now holds the default role; the read that
+                    // follows closes what they may no longer open.
+                    s.heirs = None;
+                    self.notice(tr!(
+                        "Przekazano serwer.",
+                        "Ownership was transferred.",
+                        "Eigentum übertragen."
+                    ));
+                    self.reload_sheet();
+                }
             }
             (_, ResultView::Board(view)) => {
                 if let stellarr_client::voice::board::View::Board(board) = *view {

@@ -655,22 +655,29 @@ impl ChatScene {
         if typed {
             h += 50;
         }
-        h += self.sheet.choices.len() as u32 * 44 + 36 + 24;
+        let choices = self.card_choices().len();
+        // The transfer card keeps its height while typing narrows the list.
+        let slots = match (&q.act, &self.sheet.heirs) {
+            (Act::HandOver(_), Some((_, people))) => people.len().min(panes::HEIRS_SHOWN),
+            _ => choices,
+        };
+        h += slots as u32 * 44 + 36 + 24;
         let y = d.y + (d.height.saturating_sub(h) / 2) as i32;
         let card = Rect::new(x, y, w, h);
         f.card = Some(card);
         let cy = y + h as i32 - 60;
+        // What is typed sits above the options it narrows.
+        let list = cy - slots as i32 * 44;
         if typed {
             f.targets
-                .push((Rect::new(x + 24, cy - 50, inner, 40), Hit::Typed, false));
+                .push((Rect::new(x + 24, list - 50, inner, 40), Hit::Typed, false));
         }
-        for i in 0..self.sheet.choices.len() {
-            let top = y + h as i32
-                - 60
-                - if typed { 50 } else { 0 }
-                - ((self.sheet.choices.len() - i) as i32 * 44);
-            f.targets
-                .push((Rect::new(x + 24, top, inner, 38), Hit::Choice(i), false));
+        for i in 0..choices {
+            f.targets.push((
+                Rect::new(x + 24, list + i as i32 * 44, inner, 38),
+                Hit::Choice(i),
+                false,
+            ));
         }
         let no = web!("common.cancel");
         let nw = button_width(no);
@@ -1110,6 +1117,7 @@ impl ChatScene {
             y += 20;
         }
         let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let choices = self.card_choices();
         for (r, hit, _) in &f.targets {
             match hit {
                 Hit::Typed => {
@@ -1121,15 +1129,19 @@ impl ChatScene {
                         q.field.caret,
                         on,
                         false,
-                        tr!(
-                            "Powód (opcjonalnie)",
-                            "Reason (optional)",
-                            "Grund (optional)"
-                        ),
+                        match q.act {
+                            Act::DeleteServer => web!("srv.delete.field"),
+                            Act::HandOver(_) => web!("srv.transfer.placeholder"),
+                            _ => tr!(
+                                "Powód (opcjonalnie)",
+                                "Reason (optional)",
+                                "Grund (optional)"
+                            ),
+                        },
                     );
                 }
                 Hit::Choice(i) => {
-                    let label = self.sheet.choices.get(*i).map_or("", |c| c.0.as_str());
+                    let label = choices.get(*i).map_or("", |c| c.0.as_str());
                     s.rounded(*r, 8, mix(c[10], c[4], if hover_at(*r) { 12 } else { 6 }));
                     draw(s, r.x + 14, r.y + 10, label, 14, INK);
                 }
@@ -1152,11 +1164,18 @@ impl ChatScene {
                                 | Act::RemoveIcon(_)
                                 | Act::DeleteChannel(_)
                                 | Act::DeleteSection(_)
+                                | Act::DeleteServer
                         );
                     let bg = if yes {
                         if danger { c[12] } else { c[7] }
                     } else {
                         mix(c[10], c[4], 8)
+                    };
+                    // Dimmed until the card has what it asks for.
+                    let bg = if yes && !q.ready() {
+                        mix(bg, c[10], 55)
+                    } else {
+                        bg
                     };
                     s.rounded(*r, 8, if hover_at(*r) { mix(bg, c[4], 10) } else { bg });
                     let tw = width(label, 14) as i32;
@@ -1434,9 +1453,16 @@ impl ChatScene {
                 self.sheet.focus = None;
             }
             Hit::Choice(i) => {
-                let Some((_, role)) = self.sheet.choices.get(i).cloned() else {
+                let Some((_, role)) = self.card_choices().get(i).cloned() else {
                     return;
                 };
+                if let Some(q) = &mut self.sheet.confirm
+                    && let Act::HandOver(_) = q.act
+                {
+                    q.act = Act::HandOver(Some(role));
+                    self.sheet.focus = Some(Hit::Yes);
+                    return;
+                }
                 if let Some(Act::Number(slot)) = self.sheet.confirm.as_ref().map(|q| q.act.clone())
                 {
                     self.picked(slot, &role);

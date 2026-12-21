@@ -1167,3 +1167,119 @@ fn the_sheet_covers_a_running_activity() {
     assert!(s.open_server_settings(Pane::Overview));
     assert!(s.activity_covered(Mode::Room) && s.activity_covered(Mode::Window));
 }
+
+fn heirs() -> ownership::Directory {
+    ownership::Directory {
+        server: ServerKey {
+            id: "s".into(),
+            name: "Ognisko".into(),
+        },
+        people: from_json(
+            r#"[{"user":{"id":"me","username":"ja","displayName":"Ja"},"roleId":"r-mod","joinedAt":""},
+                {"user":{"id":"kuba","username":"kuba","displayName":"Kuba"},"roleId":"r-member","joinedAt":""}]"#,
+        ),
+    }
+}
+fn ownership_sent(s: &mut ChatScene) -> bool {
+    matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Ownership(Some(_)))))
+    )
+}
+
+#[test]
+fn deleting_the_server_asks_for_its_name() {
+    // Only the owner is offered the deletion.
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    assert!(s.sheet_frame().rect(&Hit::Delete).is_none());
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Delete);
+    assert_eq!(s.sheet.focus, Some(Hit::Typed));
+    // A wrong name keeps the card and sends nothing.
+    s.event(Event::Text("Ognisk".into()), 0);
+    click(&mut s, Hit::Yes);
+    assert!(s.sheet.confirm.is_some());
+    assert!(s.take_action().is_none());
+    typed(&mut s, Hit::Typed, "Ognisko");
+    click(&mut s, Hit::Yes);
+    assert!(s.sheet.confirm.is_none());
+    assert!(ownership_sent(&mut s));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Ownership(ownership::View::Changed { deleted: true })),
+    );
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn transfer_picks_someone_who_is_still_there() {
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    assert!(
+        !s.blocks()
+            .iter()
+            .any(|b| matches!(b, Block::Item { buttons, .. }
+            if buttons.iter().any(|x| x.act == Act::Transfer)))
+    );
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    press(&mut s, |a| *a == Act::Transfer);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Ownership(None))))
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Ownership(ownership::View::Review(heirs()))),
+    );
+    assert_eq!(s.card_choices().len(), 2);
+    // Typing narrows the people; the button waits for a pick.
+    s.event(Event::Text("ku".into()), 0);
+    let names = s.card_choices();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].0.starts_with("Kuba") && names[0].0.contains("Członek"));
+    click(&mut s, Hit::Yes);
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Choice(0));
+    assert!(s.card_choices()[0].0.starts_with('✓'));
+    click(&mut s, Hit::Yes);
+    assert!(ownership_sent(&mut s));
+    // Someone left meanwhile: the API refuses and the sheet says so, then
+    // reads again.
+    s.chat_result(0, ResultView::Error("Dane zmieniły się."));
+    assert!(s.sheet.open && !s.sheet.error.is_empty());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    // A transfer that lands reads the sheet again.
+    press(&mut s, |a| *a == Act::Transfer);
+    s.take_action();
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Ownership(ownership::View::Review(heirs()))),
+    );
+    click(&mut s, Hit::Choice(1));
+    click(&mut s, Hit::Yes);
+    assert!(ownership_sent(&mut s));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Ownership(ownership::View::Changed {
+            deleted: false,
+        })),
+    );
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    // Nobody to hand it to: no card, a message instead.
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    press(&mut s, |a| *a == Act::Transfer);
+    s.take_action();
+    let mut empty = heirs();
+    empty.people.clear();
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Ownership(ownership::View::Review(empty))),
+    );
+    assert!(s.sheet.confirm.is_none() && !s.sheet.error.is_empty());
+}

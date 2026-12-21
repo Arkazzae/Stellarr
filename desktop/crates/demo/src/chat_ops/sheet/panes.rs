@@ -11,6 +11,8 @@ pub(super) enum Act {
     RemoveIcon(String),
     Upload(Image, PathBuf),
     Transfer,
+    /// The transfer card's pick: who the server goes to.
+    HandOver(Option<String>),
     Webhooks,
     Bots,
     NewChannel(&'static str),
@@ -921,8 +923,25 @@ impl ChatScene {
                     perms.push(key.into())
                 }
             }
-            Act::Transfer => self.hand_off(Request::Ownership(None)),
-            Act::DeleteServer => self.hand_off(Request::Ownership(None)),
+            // The people are read again, so the card offers who is there now.
+            Act::Transfer if !busy => {
+                let wait = Wait::List(Pane::Overview);
+                if !self.sheet.waiting(wait) {
+                    self.sheet_send(wait, Op::Admin(Request::Ownership(None)))
+                }
+            }
+            Act::DeleteServer if !busy => {
+                let Some(c) = &self.sheet.context else { return };
+                self.sheet.confirm = Some(Confirm {
+                    title: web!("srv.delete.title").into(),
+                    detail: web!("srv.delete.detail").into(),
+                    button: web!("srv.delete.button").into(),
+                    act: Act::DeleteServer,
+                    typed: Some(c.menu.server.name.clone()),
+                    field: Draft::default(),
+                });
+                self.sheet.focus = Some(Hit::Typed);
+            }
             Act::Webhooks => self.hand_off(Request::Webhooks(webhooks::Action::List)),
             Act::Bots => self.hand_off(Request::Bots(bots::Action::List)),
             Act::Order => self.hand_off(Request::Order(None)),
@@ -988,13 +1007,11 @@ impl ChatScene {
             return;
         };
         let reason = q.field.body.trim().to_owned();
-        if let Some(expected) = &q.typed
-            && !expected.is_empty()
-            && reason != *expected
-        {
+        if !q.ready() {
             self.sheet.confirm = Some(q);
             return;
         }
+        self.sheet.choices.clear();
         self.apply_locally(&q.act);
         let (wait, op) = match q.act {
             Act::Upload(Image::Icon(Some(url)), path) if path.as_os_str().is_empty() => (
@@ -1024,6 +1041,29 @@ impl ChatScene {
                 None => return,
             },
             Act::Revoke(id) => (Wait::Write, Op::Moderate(Task::Revoke(id))),
+            // The card is the confirmation the web asks for, so the phrase
+            // the client checks is the change's own.
+            Act::DeleteServer => {
+                let Some(c) = &self.sheet.context else { return };
+                let server = &c.menu.server;
+                let change = Handover::Delete(ServerKey {
+                    id: server.id.clone(),
+                    name: server.name.clone(),
+                });
+                (Wait::Save, ownership_op(change))
+            }
+            Act::HandOver(Some(id)) => {
+                let Some((key, people)) = &self.sheet.heirs else {
+                    return;
+                };
+                let Some(heir) = people.iter().find(|m| m.user.id == id) else {
+                    return;
+                };
+                (
+                    Wait::Save,
+                    ownership_op(Handover::Transfer(key.clone(), heir.clone())),
+                )
+            }
             Act::Assign(user, role) => (Wait::Write, Op::Moderate(Task::Assign(user, role))),
             Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),
             Act::DeleteChannel(id) => (Wait::Write, Op::Moderate(Task::DeleteChannel(id))),
@@ -1094,6 +1134,79 @@ impl ChatScene {
         }
     }
     /// The member's role, picked from the server's roles below the owner.
+    /// Opens the transfer card on the people just read.
+    pub(super) fn offer_heirs(&mut self, people: ownership::Directory) {
+        // Answers that land after the viewer moved on open nothing.
+        if self.sheet.pane != Pane::Overview || self.sheet.confirm.is_some() {
+            return;
+        }
+        if people.people.is_empty() {
+            self.sheet.error = tr!(
+                "Na serwerze nie ma nikogo, komu można go przekazać.",
+                "There is no one on the server to hand it to.",
+                "Auf dem Server ist niemand, dem er übergeben werden kann."
+            )
+            .into();
+            return;
+        }
+        self.sheet.heirs = Some((people.server, people.people));
+        self.sheet.confirm = Some(Confirm {
+            title: web!("srv.transfer.title").into(),
+            detail: web!("srv.transfer.detail").into(),
+            button: web!("srv.transfer.confirm").into(),
+            act: Act::HandOver(None),
+            typed: Some(String::new()),
+            field: Draft::default(),
+        });
+        self.sheet.choices.clear();
+        self.sheet.focus = Some(Hit::Typed);
+    }
+    /// The open card's options. The transfer card lists the people whose
+    /// name matches what is typed, a few at a time, with the pick ticked.
+    pub(super) fn card_choices(&self) -> Vec<(String, String)> {
+        let s = &self.sheet;
+        let Some(Confirm {
+            act: Act::HandOver(picked),
+            field,
+            ..
+        }) = &s.confirm
+        else {
+            return s.choices.clone();
+        };
+        let Some((_, people)) = &s.heirs else {
+            return vec![];
+        };
+        let query = field.body.trim().to_lowercase();
+        let role = |id: &str| {
+            let c = s.context.as_ref()?;
+            let member = c.members.iter().find(|m| m.user.id == id)?;
+            c.roles
+                .iter()
+                .find(|r| r.id == member.role_id)
+                .map(|r| r.name.clone())
+        };
+        people
+            .iter()
+            .filter(|m| {
+                query.is_empty()
+                    || m.user.display_name.to_lowercase().contains(&query)
+                    || m.user.username.to_lowercase().contains(&query)
+            })
+            .take(HEIRS_SHOWN)
+            .map(|m| {
+                let mark = if picked.as_deref() == Some(m.user.id.as_str()) {
+                    "✓  "
+                } else {
+                    ""
+                };
+                let label = match role(&m.user.id) {
+                    Some(role) => format!("{mark}{}  ·  {role}", m.user.display_name),
+                    None => format!("{mark}{}", m.user.display_name),
+                };
+                (label, m.user.id.clone())
+            })
+            .collect()
+    }
     fn role_menu(&mut self, user: String, current: String) {
         let Some(c) = &self.sheet.context else { return };
         let name = c
@@ -1122,6 +1235,13 @@ impl ChatScene {
         });
         self.sheet.choices = options;
     }
+}
+/// How many people the transfer card lists at once; typing narrows them.
+pub(super) const HEIRS_SHOWN: usize = 5;
+fn ownership_op(change: Handover) -> Op {
+    let phrase = change.phrase();
+    let verified = change.verify(&phrase).map(Box::new);
+    Op::Admin(Request::Ownership(verified))
 }
 fn channels(c: &Context, b: &mut Vec<Block>) {
     b.push(Block::Head(vec![

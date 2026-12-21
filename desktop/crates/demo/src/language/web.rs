@@ -613,6 +613,9 @@ macro_rules! web {
     ("srv.channels.newSection") => { tr!("Nowa sekcja", "New section", "Neuer Bereich") };
     ("srv.channels.sectionEmpty") => { tr!("W tej sekcji nie ma jeszcze kanałów.", "No channels in this section yet.", "Noch keine Kanäle in diesem Abschnitt.") };
     ("srv.delete.button") => { tr!("Usuń serwer", "Delete server", "Server löschen") };
+    ("srv.delete.detail") => { tr!("Kanały, wiadomości, pliki, role i zaproszenia znikną dla wszystkich. Tego nie da się cofnąć.", "Channels, messages, files, roles and invites go for everyone. This cannot be undone.", "Kanäle, Nachrichten, Dateien, Rollen und Einladungen gehen für alle. Das kann nicht rückgängig gemacht werden.") };
+    ("srv.delete.field") => { tr!("Wpisz nazwę serwera, aby potwierdzić", "Type the server's name to confirm", "Geben Sie den Namen des Servers ein, um dies zu bestätigen") };
+    ("srv.delete.title") => { tr!("Usunąć ten serwer?", "Delete this server?", "Diesen Server löschen?") };
     ("srv.descriptionDetail") => { tr!("Widoczny w Odkrywaniu i na stronach zaproszeń. Opcjonalny.", "Shown in Discover and on invite pages. Optional.", "Gezeigt in Discover und auf Einladungsseiten. Optional.") };
     ("srv.detail.audit") => { tr!("Kto co zmienił na serwerze, od najnowszych", "Who changed what on the server, newest first", "Wer hat was auf dem Server geändert, zuletzt zuletzt") };
     ("srv.detail.bans") => { tr!("Osoby, które nie mogą wrócić", "People who cannot come back", "Menschen, die nicht zurückkommen können") };
@@ -709,6 +712,10 @@ macro_rules! web {
     ("srv.sounds.rateLimitDetail") => { tr!("Żeby rozmowa nie zamieniła się w ścianę klipów.", "Keeps a call from turning into a wall of clips.", "Hält einen Anruf davon ab, sich in eine Wand aus Clips zu verwandeln.") };
     ("srv.sounds.title") => { tr!("Dźwięki", "Sounds", "Töne") };
     ("srv.transfer.button") => { tr!("Przekaż serwer", "Transfer ownership", "Inhaberschaft übertragen") };
+    ("srv.transfer.confirm") => { tr!("Przekaż", "Transfer", "Übertragen") };
+    ("srv.transfer.detail") => { tr!("Nowy właściciel może usunąć serwer albo przekazać go dalej. Ty dostajesz rolę domyślną.", "The new owner can delete the server or hand it on. You get the default role.", "Der neue Besitzer kann den Server löschen oder einhändigen. Sie erhalten die Standardrolle.") };
+    ("srv.transfer.placeholder") => { tr!("Wybierz osobę", "Choose a member", "Wählen Sie ein Mitglied") };
+    ("srv.transfer.title") => { tr!("Przekazać serwer?", "Transfer ownership", "Inhaberschaft übertragen") };
     ("srv.visibility") => { tr!("Widoczność", "Visibility", "Sichtbarkeit") };
     ("srv.webhooks.issued.copy") => { tr!("Kopiuj adres", "Copy URL", "URL kopieren") };
     ("srv.webhooks.rename") => { tr!("Zmień nazwę", "Rename", "Umbenennen") };
