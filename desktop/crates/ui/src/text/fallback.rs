@@ -134,7 +134,7 @@ fn with_run<T>(
         value
     };
     let size = match size {
-        12..=16 | 18..=20 | 25 | 28 => size,
+        12..=16 | 18..=20 | 25 | 28 | 40 => size,
         _ => 14,
     };
     let h = size + 4;

@@ -923,7 +923,7 @@ mod tests {
 
     #[test]
     fn fallback_and_clipped_text() {
-        assert_eq!(width("🦀", 40), width("🦀", 14));
+        assert_eq!(width("🦀", 48), width("🦀", 14));
         assert_eq!(width("", 12), 0);
         assert!(width("WWW", 16) > width("iii", 16));
         let mut surface = Surface::new(40, 20);

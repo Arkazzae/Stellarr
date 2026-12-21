@@ -3,10 +3,10 @@
 use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The web draws a cheer at 40 px; the text drawing here stops at 28.
-pub(crate) const SIZE: u32 = 28;
+/// `.msg-body.jumbo`: 40 px.
+pub(crate) const SIZE: u32 = 40;
 /// `line-height: 1.25`.
-pub(crate) const LEADING: u32 = 35;
+pub(crate) const LEADING: u32 = 50;
 /// At most this many emoji make a cheer.
 const MOST: usize = 3;
 
