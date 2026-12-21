@@ -952,15 +952,10 @@ impl ChatScene {
                 p.query = Draft::default();
                 p.focus = Some(Target::Search);
             }
+            // The picker goes at once; the call's bar shows the way in.
             Target::Join => {
-                let place = p.place.clone();
-                let entry = p.library.as_ref().and_then(|l| {
-                    let live = l.live.as_ref()?;
-                    l.activities.iter().find(|e| e.install == live.install)
-                });
-                if let Some(e) = entry.filter(|e| e.native()).cloned() {
-                    self.launch(place, &e)
-                }
+                self.activity.picker = None;
+                self.join_live_activity();
             }
             Target::Stop => self.leave_activity(),
             Target::Show => self.show_activity(),

@@ -93,7 +93,7 @@ pub(super) fn click(c: &mut ChatScene, r: Rect) {
 }
 
 pub(super) fn content(c: &ChatScene) -> Rect {
-    c.session_parts().unwrap().content
+    c.session_parts().unwrap().page()
 }
 
 pub(super) fn session(c: &ChatScene) -> &Session {
@@ -754,10 +754,11 @@ fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
     loaded(&mut c);
     let watch = setup(&c).watch.clone();
     let typed = |w: &setup::Watch| w.lines(1).iter().filter(|l| l.starts_with("key ")).count();
-    // The page fills the stage's part for it, at scale 1.
+    // The page stands in the stage's part for it, at scale 1.
     let slot = c.activity_slot().unwrap();
     let area = content(&c);
-    assert_eq!(area, Rect::new(slot.x, slot.y, slot.width, slot.height));
+    let part = Rect::new(slot.x, slot.y, slot.width, slot.height);
+    assert_eq!(area, page_rect(part));
     until(&mut c, "a picture of the slot", |_| {
         *watch.size.lock().unwrap() == (area.width, area.height)
     });

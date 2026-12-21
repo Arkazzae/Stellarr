@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::chat_ops::activities::{
-    Author, Board, FINISHED, LEFT, Live, Owner, Phase, STOPPED, TAKEN,
+    Author, Board, FINISHED, FULL, LEFT, Live, Owner, Phase, STOPPED, TAKEN,
 };
 use stellarr_client::live::{Changes, Page, Read};
 
@@ -119,6 +119,7 @@ fn in_call(w: u32) -> ChatScene {
     c.voice = Some(stellarr_client::voice::fixture());
     c.activate(Control::Voice(0));
     c.voice_update(stellarr_client::voice::Update::Connected(1));
+    c.sync_body();
     c
 }
 /// A stage control pressed, then the body told, as after any event.
@@ -165,7 +166,7 @@ fn rail_control(c: &ChatScene, k: Control) -> Option<Rect> {
 fn choice(c: &ChatScene, i: usize) -> Rect {
     let parts = c.session_parts().unwrap();
     let s = c.activity.session.as_ref().unwrap();
-    s.body.stops(parts.content)[i].0
+    s.body.stops(parts.page())[i].0
 }
 /// Draws the scene, and with STELLARR_ACTIVITY_PPM set writes it there.
 fn shot(c: &ChatScene, name: &str) {
@@ -189,7 +190,7 @@ fn launched(c: &mut ChatScene) -> Option<(String, String)> {
 #[test]
 fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
     for w in [320, 680, 1280] {
-        let mut c = scene(w);
+        let mut c = in_call(w);
         c.open_activities(VOICE.into(), "Głośny".into());
         assert!(matches!(
             c.take_action(),
@@ -240,30 +241,28 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
             assert!(c.take_action().is_none());
             assert!(c.activity.picker.is_some());
         }
-        // The running quiz is one click away.
-        let join = picker_target(&c, picker::Target::Join).unwrap();
-        click(&mut c, join);
+        // A card starts its activity; the picker waits for the answer.
+        let quiz = picker_target(&c, picker::Target::Card(0)).unwrap();
+        click(&mut c, Rect::new(quiz.x, quiz.y, quiz.width, 20));
         assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
         shot(&c, &format!("picker-launching-{w}"));
-        deliver(
-            &mut c,
-            View::Refused(
-                VOICE.into(),
-                Some(QUIZ.into()),
-                "Wszystkie miejsca są zajęte.",
-            ),
-        );
+        deliver(&mut c, View::Refused(VOICE.into(), Some(QUIZ.into()), FULL));
         assert!(c.activity.launching.is_none());
         let p = c.activity.picker.as_ref().unwrap();
-        assert_eq!(
-            p.refused,
-            vec![(QUIZ.to_string(), "Wszystkie miejsca są zajęte.")]
-        );
+        assert_eq!(p.refused, vec![(QUIZ.to_string(), FULL)]);
         // The refusal may mean the list changed: it is read again at once.
         assert!(matches!(
             c.poll_activity(0),
             Some((_, Op::Activity(Request::List(p)))) if p == VOICE
         ));
+        // What runs on the call's channel is one press away, and the
+        // picker goes with it.
+        let join = picker_target(&c, picker::Target::Join).unwrap();
+        click(&mut c, join);
+        assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
+        assert!(c.activity.picker.is_none());
+        c.activity.launching = None;
+        c.open_activities(VOICE.into(), "Głośny".into());
         c.event(Event::Key(Key::Escape), 0);
         assert!(c.activity.picker.is_none());
     }
@@ -436,11 +435,9 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     click(&mut c, close);
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
     assert!(c.activity.session.is_none());
+    // Leaving on purpose says nothing.
     deliver(&mut c, View::Closed("room-1".into(), LEFT));
-    assert_eq!(
-        c.activity.notice.as_ref().unwrap().text,
-        language::worker_message(LEFT)
-    );
+    assert!(c.activity.notice.is_none());
     // No floating windows on a narrow screen: the activity takes the room.
     let mut c = scene(680);
     let (handle, _rx) = Handle::fixture("room-2", QUIZ, "Orbita");
@@ -501,14 +498,15 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
     deliver(&mut c, View::Update("room-1".into(), hosting));
     assert!(session_target(&c, window::Target::More).is_some());
     deliver(&mut c, View::Closed("room-1".into(), FINISHED));
-    assert!(c.activity.session.is_none());
-    assert_eq!(
-        c.activity.notice.as_ref().unwrap().text,
-        language::worker_message(FINISHED)
-    );
+    // The call's stage says what ended, for a moment.
+    assert!(c.activity.session.is_none() && c.activity.notice.is_none());
+    let ended = "Aktywność Orbita się zakończyła.";
+    assert_eq!(c.call_activity_ended(), Some(ended));
     c.tick(100);
-    c.tick(100 + NOTICE_MS);
-    assert!(c.activity.notice.is_none());
+    assert_eq!(c.activity_deadline(), Some(100 + NOTICE_MS));
+    c.tick(99 + NOTICE_MS);
+    assert_eq!(c.call_activity_ended(), Some(ended));
+    assert!(c.tick(100 + NOTICE_MS) && c.call_activity_ended().is_none());
 }
 
 #[test]
@@ -547,7 +545,7 @@ fn the_end_question_leaves_even_after_the_activity_is_gone() {
 }
 
 #[test]
-fn another_device_and_a_dropped_connection_end_with_their_reason() {
+fn an_activity_taken_elsewhere_ends_by_its_name() {
     let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
@@ -577,16 +575,95 @@ fn another_device_and_a_dropped_connection_end_with_their_reason() {
     assert!(matches!(rx.try_recv(), Ok(Input::Check)));
     deliver(&mut c, View::Closed("room-1".into(), TAKEN));
     assert!(c.activity.session.is_none());
-    assert_eq!(
-        c.activity.notice.as_ref().unwrap().text,
-        language::worker_message(TAKEN)
-    );
-    // A close for a session that is gone shows nothing new.
+    let ended = "Aktywność Orbita się zakończyła.";
+    assert_eq!(c.call_activity_ended(), Some(ended));
+    // A close for a session that is gone shows nothing new, and your own
+    // activity's end is told over the app.
     deliver(&mut c, View::Closed("room-9".into(), STOPPED));
+    assert!(c.activity.notice.is_none());
+    let (handle, _rx) = Handle::fixture("room-2", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert!(c.call_activity_ended().is_none());
+    deliver(&mut c, View::Closed("room-2".into(), STOPPED));
     assert_eq!(
         c.activity.notice.as_ref().unwrap().text,
-        language::worker_message(TAKEN)
+        "Aktywność Kometa się zakończyła."
     );
+}
+
+/// The list of the call's channel, as the read behind the bar brings it.
+fn bar_reads(c: &mut ChatScene, live: Option<Live>) {
+    let channels = ["c1".to_string()];
+    let reads = c.reads("me", "s", &channels, false);
+    let target = Target::Activities(VOICE.into());
+    let read = reads.into_iter().find(|r| r.target == target).unwrap();
+    c.refresh_sent(c.pending_changes, false, false);
+    c.refreshed(&channels, read, Ok(Page::Activities(library(live))));
+}
+
+#[test]
+fn a_call_offers_its_live_activity_in_one_press() {
+    let mut c = in_call(1280);
+    // The call's list is read once it connects, and again on a change.
+    assert!(c.live_activity().is_none());
+    bar_reads(&mut c, Some(live(QUIZ, &["a", "b"], "a")));
+    assert!(!c.pending_changes.activity);
+    let now = c.live_activity().unwrap();
+    assert_eq!((now.name, now.inside, now.seats), ("Orbita", 2, Some(3)));
+    assert!(!now.full && !now.joining);
+    c.join_live_activity();
+    assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
+    assert!(c.live_activity().unwrap().joining);
+    // A press while on the way in asks nothing more.
+    c.join_live_activity();
+    assert!(launched(&mut c).is_none());
+    // A refusal is said by the bar for a moment, and the list read again.
+    let refused = View::Refused(VOICE.into(), Some(QUIZ.into()), FULL);
+    deliver(&mut c, refused);
+    assert_eq!(
+        c.live_activity_error(),
+        Some(language::worker_message(FULL))
+    );
+    assert!(c.activity.notice.is_none() && !c.live_activity().unwrap().joining);
+    bar_reads(&mut c, Some(live(QUIZ, &["a", "b", "d"], "a")));
+    assert!(c.live_activity().unwrap().full);
+    c.join_live_activity();
+    assert!(launched(&mut c).is_none());
+    c.tick(100);
+    c.tick(100 + NOTICE_MS);
+    assert!(c.live_activity_error().is_none());
+    // Inside there is nothing to join, and coming out asks again.
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    assert!(c.live_activity().is_none() && c.activity_watch().is_none());
+    c.pending_changes = Changes::default();
+    c.leave_activity();
+    c.sync_body();
+    bar_reads(&mut c, None);
+    assert!(c.live_activity().is_none());
+    // An answer that another open channel lost is asked for again.
+    let mut c = in_call(1280);
+    c.pending_changes = Changes::default();
+    c.active = 1;
+    c.sync_body();
+    assert!(c.pending_changes.activity);
+}
+
+#[test]
+fn a_page_keeps_its_shape_in_any_box() {
+    let page = |w, h| {
+        let r = page_rect(Rect::new(10, 20, w, h));
+        (r.x - 10, r.y - 20, r.width, r.height)
+    };
+    // No taller than 16:10, no wider than 16:9, free between the two.
+    assert_eq!(page(1600, 1200), (0, 100, 1600, 1000));
+    assert_eq!(page(2000, 900), (200, 0, 1600, 900));
+    assert_eq!(page(1600, 950), (0, 0, 1600, 950));
+    // An upright box up to 550 px is the page's own; a wider one is not.
+    assert_eq!(page(500, 800), (0, 0, 500, 800));
+    assert_eq!(page(560, 800), (0, 225, 560, 350));
+    assert_eq!(page(500, 400), (0, 44, 500, 312));
+    assert_eq!(page(0, 0), (0, 0, 0, 0));
 }
 
 #[test]
@@ -609,7 +686,7 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
     deliver(&mut c, View::Update("room-1".into(), done));
     let s = c.activity.session.as_ref().unwrap();
     let parts = c.session_parts().unwrap();
-    assert_eq!(s.body.stops(parts.content).len(), 1);
+    assert_eq!(s.body.stops(parts.page()).len(), 1);
     shot(&c, "room-finished-680");
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
@@ -924,7 +1001,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
                 c.show_profile(0, Rect::new(at.x, at.y, 8, 8));
                 let card = c.card_rect().unwrap();
                 assert!(
-                    card.intersection(c.session_parts().unwrap().content)
+                    card.intersection(c.session_parts().unwrap().page())
                         .is_some()
                 );
             }
@@ -1107,7 +1184,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     click(&mut c, maximize);
     assert_eq!(c.activity_mode(), Some(Mode::Room));
     let log = install(&mut c, 2, true);
-    let content = c.session_parts().unwrap().content;
+    let content = c.session_parts().unwrap().page();
     let size = |scale: &str| format!("resize {}x{} @{scale}", content.width, content.height);
     assert!(log.has(&size("1")) && log.has("shown true"));
     c.rescale(2.0);
@@ -1706,6 +1783,10 @@ fn slot_rect(c: &ChatScene) -> Rect {
     let k = c.activity_slot().unwrap();
     Rect::new(k.x, k.y, k.width, k.height)
 }
+/// Where the page stands in it.
+fn slot_page(c: &ChatScene) -> Rect {
+    page_rect(slot_rect(c))
+}
 
 #[test]
 fn a_call_activity_takes_the_stage_with_its_controls_in_the_bar() {
@@ -1794,10 +1875,10 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     let log = install(&mut c, 2, true);
     let size = |r: Rect, scale: &str| format!("resize {}x{} @{scale}", r.width, r.height);
-    assert!(log.has(&size(slot_rect(&c), "1")) && log.has("shown true"));
+    assert!(log.has(&size(slot_page(&c), "1")) && log.has("shown true"));
     // The window's scale reaches the body with the slot.
     c.stage_visibility(false, 2.);
-    assert!(log.has(&size(slot_rect(&c), "2")));
+    assert!(log.has(&size(slot_page(&c), "2")));
     // A screen takes the stage: the activity runs on out of sight.
     stage(&mut c, Control::Tile(0));
     assert!(c.activity_slot().unwrap().hidden);
@@ -1851,7 +1932,7 @@ fn a_call_activity_brings_a_popped_out_stage_back_to_the_main_window() {
     assert!(!c.windows().popout && c.stage_panel());
     assert_eq!(c.activity_mode(), Some(Mode::Stage));
     assert_eq!(log.last("shown"), Some("shown true".into()));
-    let r = slot_rect(&c);
+    let r = slot_page(&c);
     assert_eq!(
         log.last("resize"),
         Some(format!("resize {}x{} @1", r.width, r.height))
@@ -1874,8 +1955,8 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     shot(&c, "stage-quiz-1280");
     // A body sees the input at the place it has in the window.
     let log = install(&mut c, 2, true);
-    let slot = slot_rect(&c);
-    let (x, y) = (slot.x + 40, slot.y + 30);
+    let page = slot_page(&c);
+    let (x, y) = (page.x + 40, page.y + 30);
     c.event(Event::Move(x, y), 0);
     assert!(log.has(&format!("input Move({x}, {y})")));
     c.event(Event::Text("x".into()), 0);
@@ -1955,7 +2036,8 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     let k = c.activity_slot().unwrap();
     assert!(k.cinema && slot_rect(&c).height > before.height);
     assert!(named(&c, "Wyjdź z trybu kinowego (Esc)"));
-    assert!(log.has(&format!("resize {}x{} @1", k.width, k.height)));
+    let page = slot_page(&c);
+    assert!(log.has(&format!("resize {}x{} @1", page.width, page.height)));
     shot(&c, "stage-cinema-1600");
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.activity_slot().unwrap().cinema && c.stage_panel());
@@ -1977,8 +2059,8 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     click(&mut c, full.unwrap().1);
     assert_eq!(c.activity_mode(), Some(Mode::Full));
     assert!(c.stage_fullscreen());
-    let g = (c.geometry.w, c.geometry.h);
-    assert!(log.has(&format!("resize {}x{} @1", g.0, g.1)));
+    let page = page_rect(Rect::new(0, 0, c.geometry.w, c.geometry.h));
+    assert!(log.has(&format!("resize {}x{} @1", page.width, page.height)));
     assert!(c.activity.session.as_ref().unwrap().dock);
     shot(&c, "stage-full-1600");
     // Escape and the dock's way back both return to the stage.

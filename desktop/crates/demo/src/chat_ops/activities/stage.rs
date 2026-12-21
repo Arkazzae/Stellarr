@@ -337,12 +337,13 @@ impl ChatScene {
         if parts.card.is_some() {
             return Some(false);
         }
-        let area = parts.content;
+        // The stage counts from its part's corner; the page stands in it.
+        let (area, slot) = (parts.page(), parts.content);
         let pointer = self.pointer;
         let s = self.activity.session.as_mut()?;
-        let at = |x: i32, y: i32| Some((area.x + x, area.y + y));
+        let at = |x: i32, y: i32| Some((slot.x + x, slot.y + y));
         let (event, pointer) = match input {
-            SlotInput::Move { x, y } => (Event::Move(area.x + x, area.y + y), at(*x, *y)),
+            SlotInput::Move { x, y } => (Event::Move(slot.x + x, slot.y + y), at(*x, *y)),
             SlotInput::Leave => (Event::Leave, None),
             SlotInput::Press { x, y } => (Event::Down, at(*x, *y)),
             SlotInput::Release { x, y } => (Event::Up, at(*x, *y)),

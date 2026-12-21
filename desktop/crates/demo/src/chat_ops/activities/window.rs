@@ -108,6 +108,12 @@ pub(super) struct Parts {
     pub(super) card: Option<(Rect, Vec<String>)>,
     pub(super) targets: Vec<(Target, Rect)>,
 }
+impl Parts {
+    /// Where what runs inside stands on the ground of `content`.
+    pub(super) fn page(&self) -> Rect {
+        page_rect(self.content)
+    }
+}
 
 /// A box kept inside an area, no smaller than the minimum the area allows.
 pub(super) fn fit_box(r: Rect, area: Rect) -> Rect {
@@ -608,7 +614,7 @@ impl ChatScene {
         let hit = self.session_hit(&parts, xy);
         let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
         match hit {
-            Some(Target::Body) => Some(s.body.cursor(parts.content, xy)),
+            Some(Target::Body) => Some(s.body.cursor(parts.page(), xy)),
             Some(_) => Some(Cursor::Pointer),
             None if inside || self.activity_mode() == Some(Mode::Full) => Some(Cursor::Default),
             None => None,
@@ -629,7 +635,7 @@ impl ChatScene {
         {
             return Some(t);
         }
-        if Self::activity_popup(parts, (x, y)) || !parts.content.contains(x, y) {
+        if Self::activity_popup(parts, (x, y)) || !parts.page().contains(x, y) {
             return None;
         }
         if parts.dock.is_some_and(|d| d.contains(x, y)) || parts.card.is_some() {
@@ -682,7 +688,7 @@ impl ChatScene {
         let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
         let always = self.activity.dock_always;
         let s = self.activity.session.as_mut().unwrap();
-        let content = parts.content;
+        let content = parts.page();
         let within = |xy: Option<(i32, i32)>| {
             xy.is_some_and(|xy| {
                 parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy)
@@ -1279,9 +1285,8 @@ impl ChatScene {
             None => {
                 let over = self.pointer.filter(|_| hover == Some(Target::Body));
                 let keyed = session.focused && session.focus == Some(Target::Body);
-                s.with_clip(parts.content, |s| {
-                    session.body.paint(s, parts.content, over, keyed)
-                });
+                let page = parts.page();
+                s.with_clip(page, |s| session.body.paint(s, page, over, keyed));
             }
             Some((r, lines)) => self.paint_content_card(s, *r, lines, parts, &lit, &focus),
         }

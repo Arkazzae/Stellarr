@@ -10,6 +10,7 @@ use stellarr_ui::icons::draw as icon;
 
 mod access;
 mod body;
+mod call;
 mod consent;
 mod page;
 mod picker;
@@ -28,7 +29,8 @@ pub(crate) use stage::ActivityPart;
 pub(super) const PERSONAL: &str = "personal";
 /// The live read nonce that belongs to the picker.
 pub(super) const WATCH: &str = "activities";
-const NOTICE_MS: u64 = 5000;
+/// How long the word that an activity ended, or could not be joined, stays.
+const NOTICE_MS: u64 = 6000;
 /// How long the app waits for an activity to load before it says so. The
 /// web client has no such limit: its frame shows what the page draws.
 const LOAD_MS: u64 = 20_000;
@@ -39,13 +41,14 @@ pub(crate) struct Activities {
     session: Option<Box<Session>>,
     /// A launch the worker has not answered yet: place and install.
     launching: Option<(String, String)>,
-    /// Sessions left on purpose; their outcome is shown once.
-    leaving: Vec<String>,
     /// The room a swap ends; it goes without a word.
     replacing: Option<String>,
     /// Icons the lists named, by install, for marks outside the picker.
     icons: std::collections::HashMap<String, String>,
     notice: Option<Notice>,
+    /// What runs on the channel of the call you are in, and what became of
+    /// the activity there.
+    call: call::Call,
     /// Where the personal window stood last.
     frame: Option<Rect>,
     /// The last time a tick or an event saw.
@@ -63,9 +66,30 @@ pub(crate) struct Activities {
     /// The engine package pages run in, and how they wake the app.
     pages: page::Pages,
 }
+/// A line that stays for [NOTICE_MS] from the first tick that sees it.
 struct Notice {
     text: String,
     until: Option<u64>,
+}
+impl Notice {
+    fn new(text: String) -> Self {
+        Self { text, until: None }
+    }
+    /// Counts it down in `slot`, and takes it away once its time is over.
+    /// True when it went.
+    fn tick(slot: &mut Option<Self>, now: u64) -> bool {
+        match slot.as_mut() {
+            Some(n) if n.until.is_none() => {
+                n.until = Some(now + NOTICE_MS);
+                false
+            }
+            Some(n) if n.until.is_some_and(|t| t <= now) => {
+                *slot = None;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 impl Activities {
     /// The picker is open.
@@ -91,11 +115,28 @@ impl Activities {
             }
         }
     }
+    /// Every line that is counting down.
+    fn notices(&self) -> impl Iterator<Item = &Notice> {
+        self.notice.iter().chain(self.call.notices())
+    }
+    /// An activity ended that you did not leave: your own is told of over
+    /// the app, the call's over the call's stage.
+    fn ended(&mut self, s: &Session) {
+        let title = &s.handle.title;
+        let words = tr_fmt!(
+            "Aktywność {} się zakończyła.",
+            "{} has ended.",
+            "{} ist zu Ende.",
+            title
+        );
+        if s.voice() {
+            self.call.ended(&s.place, words)
+        } else {
+            self.say(&words)
+        }
+    }
     fn say(&mut self, text: &str) {
-        self.notice = Some(Notice {
-            text: text.into(),
-            until: None,
-        })
+        self.notice = Some(Notice::new(text.into()))
     }
 }
 
@@ -192,6 +233,24 @@ impl Session {
     }
 }
 
+/// Where an activity's page stands in the box it is given: between 16:9 and
+/// 16:10, in the middle, as the web's `.act-panel .activity-viewport iframe`.
+/// A small upright box it fills, for its own phone layout. What is left of
+/// the box is the ground around it.
+pub(crate) fn page_rect(r: Rect) -> Rect {
+    if r.width <= 550 && r.height >= r.width {
+        return r;
+    }
+    let w = r.width.min(r.height * 16 / 9);
+    let h = r.height.min(r.width * 10 / 16);
+    Rect::new(
+        r.x + (r.width - w) as i32 / 2,
+        r.y + (r.height - h) as i32 / 2,
+        w,
+        h,
+    )
+}
+
 /// The hue an activity without art wears, the same for the same install.
 pub(super) fn tone(install: &str) -> u32 {
     install
@@ -265,7 +324,7 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
 impl ChatScene {
     /// An activity's mark: its icon once it arrived, its initials on its
     /// tone until then, as the web client draws `ActivityIcon`.
-    pub(super) fn activity_mark(
+    pub(crate) fn activity_mark(
         &self,
         s: &mut Surface,
         install: &str,
@@ -343,12 +402,15 @@ pub(super) fn inside(count: usize) -> String {
 impl ChatScene {
     /// The voice channel you are in, as (ID, name), when activities can run there.
     pub(super) fn voice_place(&self) -> Option<(String, String)> {
+        let room = self.voice_channel()?;
+        Some((room.id.clone(), room.name.clone()))
+    }
+    fn voice_channel(&self) -> Option<&stellarr_client::Channel> {
         let v = self.voice.as_ref()?;
         if !v.connected || v.direct().is_some() {
             return None;
         }
-        let room = v.current.and_then(|i| v.rooms.get(i))?;
-        Some((room.id.clone(), room.name.clone()))
+        v.current.and_then(|i| v.rooms.get(i))
     }
     /// Open the picker for a place, [PERSONAL] or a voice channel's ID with
     /// the channel's name, and ask for its list.
@@ -392,13 +454,14 @@ impl ChatScene {
         match view {
             View::Catalogue(place, library) => {
                 self.activity.remember_icons(&library);
+                self.activity.call.listed(&place, &library);
                 if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
                     p.listed(library)
                 }
             }
             View::Refused(place, Some(install), reason) => {
                 let a = &mut self.activity;
-                if a.launching.as_ref() == Some(&(place, install.clone())) {
+                if a.launching.as_ref() == Some(&(place.clone(), install.clone())) {
                     a.launching = None;
                     a.replacing = None;
                 }
@@ -407,6 +470,10 @@ impl ChatScene {
                         p.refuse(install, reason);
                         // The refusal may mean the catalogue changed.
                         p.due = Some(0);
+                    }
+                    None if a.call.runs(&place, &install) => {
+                        a.call.refused(language::worker_message(reason));
+                        self.pending_changes.activity = true;
                     }
                     None => a.say(language::worker_message(reason)),
                 }
@@ -431,20 +498,19 @@ impl ChatScene {
                     s.body.update(state.content);
                 }
             }
-            View::Closed(id, reason) => {
+            View::Closed(id, _) => {
                 let a = &mut self.activity;
                 if a.replacing.as_ref() == Some(&id) {
                     a.replacing = None;
                     if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
                         a.session = None;
                     }
-                } else if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
-                    a.session = None;
-                    a.say(language::worker_message(reason));
-                } else if let Some(i) = a.leaving.iter().position(|l| *l == id) {
-                    a.leaving.remove(i);
-                    a.say(language::worker_message(reason));
+                } else if a.session.as_ref().is_some_and(|s| s.handle.id == id)
+                    && let Some(s) = a.session.take()
+                {
+                    a.ended(&s)
                 }
+                // One left on purpose goes without a word.
             }
         }
         self.sync_body();
@@ -460,11 +526,10 @@ impl ChatScene {
         let a = &mut self.activity;
         a.launching = None;
         a.picker = None;
+        a.notice = None;
+        a.call.started();
         if let Some(old) = a.session.take() {
             old.handle.submit(Input::Leave);
-            if a.replacing.as_ref() != Some(&old.handle.id) {
-                a.leaving.push(old.handle.id.clone());
-            }
         }
         let voice = place != PERSONAL;
         let mode = match () {
@@ -514,13 +579,23 @@ impl ChatScene {
         }
         self.sync_body();
     }
-    /// A start the worker would not take from the room that is open. True
-    /// when one was waiting. A list is refused under its place instead, so
-    /// what fails beside the picker is never taken for its list.
+    /// A start the worker would not take from the room that is open, asked
+    /// for in the picker or from the call's bar. True when one was waiting.
+    /// A list is refused under its place instead, so what fails beside the
+    /// picker is never taken for its list.
     pub(super) fn activity_error(&mut self, error: &'static str) -> bool {
         let a = &mut self.activity;
         let Some(p) = a.picker.as_mut() else {
-            return false;
+            let Some((place, install)) = a.launching.take() else {
+                return false;
+            };
+            a.replacing = None;
+            if a.call.runs(&place, &install) {
+                a.call.refused(language::worker_message(error))
+            } else {
+                a.say(language::worker_message(error))
+            }
+            return true;
         };
         if let Some((_, install)) = a.launching.take() {
             a.replacing = None;
@@ -529,14 +604,20 @@ impl ChatScene {
         }
         false
     }
-    /// The live read that keeps an open voice picker current.
+    /// The live read that keeps an open voice picker current, and what the
+    /// call's bar offers to join.
     pub(super) fn activity_watch(&self) -> Option<Target> {
-        let p = self.activity.picker.as_ref()?;
-        (p.place != PERSONAL && p.library.is_some()).then(|| Target::Activities(p.place.clone()))
+        let a = &self.activity;
+        let open = a.picker.as_ref().filter(|p| p.library.is_some());
+        open.map(|p| p.place.as_str())
+            .filter(|p| *p != PERSONAL)
+            .or_else(|| a.call.watched())
+            .map(|p| Target::Activities(p.into()))
     }
     pub(super) fn activity_listed(&mut self, place: &str, result: Result<Library, &'static str>) {
         if let Ok(library) = &result {
             self.activity.remember_icons(library);
+            self.activity.call.listed(place, library);
         }
         if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
             match result {
@@ -573,7 +654,7 @@ impl ChatScene {
             .into_iter()
             // The retry countdown counts whole seconds.
             .chain(counting.then(|| a.clock + 1000 - a.clock % 1000))
-            .chain(a.notice.as_ref().map(|n| n.until.unwrap_or(a.clock)))
+            .chain(a.notices().map(|n| n.until.unwrap_or(a.clock)))
             .chain(
                 a.session
                     .as_ref()
@@ -605,16 +686,7 @@ impl ChatScene {
             }
             redraw |= p.failure.is_some() && second;
         }
-        if let Some(n) = a.notice.as_mut() {
-            match n.until {
-                None => n.until = Some(now + NOTICE_MS),
-                Some(t) if t <= now => {
-                    a.notice = None;
-                    redraw = true;
-                }
-                _ => {}
-            }
-        }
+        redraw |= Notice::tick(&mut a.notice, now) | a.call.tick(now);
         let always = a.dock_always;
         if let Some(s) = a.session.as_mut()
             && s.dock_until > 0
@@ -661,13 +733,14 @@ impl ChatScene {
     pub(super) fn sync_body(&mut self) {
         self.sync_stage_activity();
         self.sync_devices();
+        self.follow_call();
         self.follow_stage_keys();
         self.follow_rail_row();
         if self.activity.session.is_none() {
             return;
         }
         let mode = self.activity_mode();
-        let area = self.session_parts().map(|p| p.content).unwrap_or_default();
+        let area = self.session_parts().map(|p| p.page()).unwrap_or_default();
         let slot = self.activity.staged.then(|| self.activity_slot()).flatten();
         let shown = mode.is_some_and(|m| m != Mode::Hidden) && !slot.is_some_and(|k| k.hidden);
         let scale = slot.map_or(self.activity.scale.unwrap_or(1.0), |k| k.scale);
@@ -800,7 +873,6 @@ impl ChatScene {
                 a.frame = Some(s.frame);
             }
             s.handle.submit(Input::Leave);
-            a.leaving.push(s.handle.id.clone());
         }
     }
     fn launch(&mut self, place: String, entry: &Entry) {

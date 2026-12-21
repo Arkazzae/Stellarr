@@ -277,7 +277,7 @@ impl ChatScene {
                 status(tree, At::Notice, *r, &words.join(" "), live);
             }
             None => {
-                let area = parts.content;
+                let area = parts.page();
                 for (r, words) in s.body.reading(area) {
                     if let Some(r) = r.intersection(area) {
                         lines.say(tree, r, &words);
