@@ -748,10 +748,14 @@ impl ChatScene {
                 )
             });
             if !self.shell.drawer && !self.overlay() {
-                let x = v.x + (v.width as i32 - 244) / 2;
+                // The server button only for someone with settings to open.
+                let manage = self.can_open_server_settings();
+                let x = v.x + (v.width as i32 - if manage { 244 } else { 118 }) / 2;
                 let y = self.welcome_y();
                 list.push((Welcome(false), Rect::new(x, y + 72, 118, 36)));
-                list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
+                if manage {
+                    list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
+                }
             }
         }
         self.channel_menu_controls(|c, r| list.push((c, r)));

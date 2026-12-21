@@ -240,14 +240,11 @@ fn ordinary_member_gets_no_dialog() {
     assert!(!s.can_open_server_settings());
     assert!(!s.open_server_settings(Pane::Invites));
     assert!(!s.sheet.open);
-    // The account and server list stays where it was.
+    // Nothing opens in its place, as on the web.
     s.open_admin();
     assert!(!s.sheet.open);
-    assert!(s.tools.is_open());
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Menu)))
-    ));
+    assert!(!s.tools.is_open());
+    assert!(s.take_action().is_none());
 }
 
 #[test]

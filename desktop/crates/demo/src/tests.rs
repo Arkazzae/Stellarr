@@ -543,6 +543,27 @@ fn voice_pointer_controls_and_compact_drawer() {
 }
 
 #[test]
+fn welcome_card_opens_server_settings_only_for_managers() {
+    use stellarr_client::chat_ops::{Op, admin::Request};
+    let mut c = ChatScene::connected(1280, 800, "Klub".into(), "Ja".into(), vec![]);
+    c.status("Połączono");
+    // A member with nothing to manage is offered friends alone.
+    assert!(
+        !c.controls()
+            .iter()
+            .any(|(t, _)| *t == Control::Welcome(true))
+    );
+    c.composer_permissions(vec!["manageChannels".into()]);
+    let server = control(&c, Control::Welcome(true));
+    click(&mut c, server);
+    assert!(c.sheet.open && !c.tools.is_open());
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+}
+
+#[test]
 fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
     for (w, h) in [(320, 300), (1280, 800)] {
         let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec![]);

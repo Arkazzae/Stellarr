@@ -85,21 +85,10 @@ impl ChatScene {
         );
         self.choose(0)
     }
-    /// Server settings for someone who can manage something, otherwise the
-    /// list of account and server choices.
+    /// Server settings for someone who can manage something. Anyone else gets
+    /// no dialog, as on the web.
     pub(crate) fn open_admin(&mut self) {
-        if self.live.is_none() || self.open_server_settings(sheet::Pane::Overview) {
-            return;
-        }
-        self.tools.show(
-            tr!("Ustawienia", "Settings", "Einstellungen"),
-            "",
-            vec![request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Menu,
-            )],
-        );
-        self.choose(0)
+        self.open_server_settings(sheet::Pane::Overview);
     }
     pub(super) fn admin_result(&mut self, p: Panel) {
         if self.sheet.open && matches!(p, Panel::Menu(_) | Panel::Sheet(_)) {
