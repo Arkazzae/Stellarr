@@ -155,6 +155,9 @@ fn profile_actions_and_bounds() {
                     | ("invite", Op::Invite(_))
                     | ("outgoing", Op::Dismiss(_))
             ));
+            // Quiet like the member menu: the card stays, the panel stays shut.
+            assert!(scene.shell.card.is_some() && !scene.social.open);
+            assert!(scene.shell.relation.is_some());
         }
     }
 }

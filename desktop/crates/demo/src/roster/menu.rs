@@ -132,7 +132,7 @@ impl ChatScene {
         self.live.is_some()
             && match item {
                 Item::Profile => member.is_some(),
-                Item::Message => member.is_some() && !me && !blocked && origin != Origin::Tile,
+                Item::Message => member.is_some() && !me && origin != Origin::Tile,
                 Item::Unblock => social && blocked,
                 Item::RemoveFriend => social && !blocked && friend,
                 Item::AddFriend => {

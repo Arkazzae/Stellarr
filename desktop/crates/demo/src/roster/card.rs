@@ -334,6 +334,13 @@ impl ChatScene {
         {
             return true;
         }
+        if let Some(Button::Relation(op)) = &click {
+            // The card stays up and redraws from the list the worker returns.
+            let (id, op) = (c.id.clone(), op.clone());
+            self.focus.pressed = None;
+            self.relationship(id, op);
+            return true;
+        }
         self.preedit.clear();
         self.focus.pressed = None;
         let c = self.shell.card.take().unwrap();
@@ -348,7 +355,6 @@ impl ChatScene {
             Some(Button::Link(url)) => self.confirm_link(url),
             Some(Button::More) => self.person_actions(c.id.clone()),
             Some(Button::Edit) => self.open_account_card(),
-            Some(Button::Relation(op)) => self.relationship(c.id.clone(), op),
             _ => {}
         }
         true

@@ -8,7 +8,7 @@ The banner uses the selected server's asset path with the built-in identity scen
 
 Right-click a roster row, a message author's face or name, or a participant under a voice room in the rail. On a focused roster row, press the menu key or Shift+F10. Each roster row ends with a dots button. It appears on hover or focus, and always on touch screens and below 768 px. Below 768 px the menu opens as a sheet at the bottom of the window. The items and their order follow the web menu:
 
-- **Profil** opens the card beside the row. **Wyślij wiadomość** opens the direct conversation. It is not offered for yourself or for people you blocked.
+- **Profil** opens the card beside the row. **Wyślij wiadomość** opens the direct conversation. It is not offered for yourself. The server refuses a conversation with someone you blocked, so for them the item only says to unblock first.
 - Roster rows add one friendship item, **Dodaj do znajomych**, **Usuń ze znajomych** or **Odblokuj**, and then **Zablokuj**. No friendship item appears while a request is pending. Menus from the rail, message authors and the call stage leave this group out.
 - With the `moderateMembers` permission, **Wyrzuć z kanału** disconnects someone seated in voice and **Wyrzuć z serwera** removes them from the server. With `manageBans`, **Zbanuj** asks for an optional reason of up to 200 characters.
 - **Kopiuj identyfikator** appears with developer mode on.
@@ -16,7 +16,7 @@ Right-click a roster row, a message author's face or name, or a participant unde
 
 Up and Down move through the items and wrap, Home and End jump to either end, and Left and Right move the slider. Enter or Space runs the selected item. Escape or the menu key closes the menu and returns focus to the row. A click outside, scrolling, resizing or leaving the window also closes it. In a window shorter than the menu, the items scroll with the selection.
 
-**Usuń ze znajomych**, **Zablokuj** and the three removals ask first, with **Anuluj** selected. Type a ban reason in the field at the top of the sheet. The person, their seat and your rights are checked again when you run an item and when you confirm. If they changed, nothing is sent and a notice asks you to open the menu again. The server checks permissions and role rank again. Friendship changes from the menu do not open the conversations panel.
+**Usuń ze znajomych**, **Zablokuj** and the three removals ask first, with **Anuluj** selected. Type a ban reason in the field at the top of the sheet. Once you type, Enter confirms the ban. On an untouched sheet Enter keeps **Anuluj**. The person, their seat and your rights are checked again when you run an item and when you confirm. If they changed, nothing is sent and a notice asks you to open the menu again. The server checks permissions and role rank again. Friendship changes do not open the conversations panel, whether they come from the menu, the card buttons or the card sheet. The card stays open and shows the new state when the list returns.
 
 ## Delivery and privacy
 

@@ -225,9 +225,12 @@ fn menu_offers_one_friendship_item_in_web_order() {
     s.social.list.blocked.push(user);
     assert_eq!(
         s.menu_entries(emil, ROW),
-        [Some(I::Profile), None, Some(I::Unblock)]
+        [Some(I::Profile), Some(I::Message), None, Some(I::Unblock)]
     );
-    assert_eq!(s.menu_entries(emil, Origin::Seat), [Some(I::Profile)]);
+    assert_eq!(
+        s.menu_entries(emil, Origin::Seat),
+        [Some(I::Profile), Some(I::Message)]
+    );
     assert_eq!(s.menu_entries("Ada Nowak", ROW), [Some(I::Profile)]);
     s.set_developer_mode(true);
     assert_eq!(
@@ -410,8 +413,15 @@ fn ban_carries_its_reason_and_channel_kick_names_the_seat() {
     s.member_menu("Mira Lis", ROW, rect(&s, Control::Person(2)));
     walk_to(&mut s, I::Ban);
     s.event(Event::Key(Key::Enter), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(
+        s.take_action().is_none() && !s.tools.is_open(),
+        "untouched: Anuluj"
+    );
+    s.member_menu("Mira Lis", ROW, rect(&s, Control::Person(2)));
+    walk_to(&mut s, I::Ban);
+    s.event(Event::Key(Key::Enter), 0);
     s.event(Event::Text("  spam ".into()), 0);
-    s.event(Event::Key(Key::Up), 0);
     s.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         s.take_action(),
@@ -462,7 +472,7 @@ fn friendship_changes_stay_out_of_the_conversations_panel() {
     }));
     assert_eq!(
         s.menu_entries("Emil Polak", ROW),
-        [Some(I::Profile), None, Some(I::Unblock)]
+        [Some(I::Profile), Some(I::Message), None, Some(I::Unblock)]
     );
     right_click(&mut s, Control::Person(1));
     walk_to(&mut s, I::Unblock);
@@ -473,6 +483,15 @@ fn friendship_changes_stay_out_of_the_conversations_panel() {
     );
     s.social_result(View::Error("Nie udało się."));
     assert!(s.shell.relation.is_none());
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::Message);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none() && !s.social.open);
+    assert_eq!(
+        s.live.as_ref().unwrap().notice,
+        "Odblokuj tę osobę, żeby do niej napisać."
+    );
+    assert_eq!(s.focus.focused, Some(Control::Person(1)));
     right_click(&mut s, Control::Person(3));
     walk_to(&mut s, I::AddFriend);
     s.event(Event::Key(Key::Enter), 0);

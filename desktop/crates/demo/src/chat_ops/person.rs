@@ -67,12 +67,10 @@ impl ChatScene {
         for (name, op) in self.relations(&id) {
             choices.push((name.into(), Pick::Relationship(id.clone(), Box::new(op))));
         }
-        if !self.social.list.blocked.iter().any(|m| m.id == id) {
-            choices.push((
-                web!("common.message").into(),
-                Pick::Relationship(id.clone(), Box::new(SocialOp::Open(id.clone()))),
-            ));
-        }
+        choices.push((
+            web!("common.message").into(),
+            Pick::Relationship(id.clone(), Box::new(SocialOp::Open(id.clone()))),
+        ));
         if self.suggestions.allowed("moderateMembers") {
             choices.push(moderation::confirm(
                 tr_fmt!(
@@ -223,9 +221,13 @@ impl ChatScene {
             }
         })
     }
+    /// Runs a relationship action for the card, its sheet or the member
+    /// menu. Friendship changes go out quietly; only a conversation opens the
+    /// panel.
     pub(crate) fn relationship(&mut self, id: String, op: SocialOp) {
+        let blocked = self.social.list.blocked.iter().any(|m| m.id == id);
         let allowed = if let SocialOp::Open(peer) = &op {
-            id == *peer && !self.social.list.blocked.iter().any(|m| m.id == id)
+            id == *peer
         } else {
             self.relations(&id)
                 .iter()
@@ -241,8 +243,19 @@ impl ChatScene {
             return;
         }
         self.tools = Tools::default();
-        self.activate(Control::Social);
-        self.action = Some(Action::Social(op));
+        match op {
+            // The server refuses a conversation with someone you blocked.
+            SocialOp::Open(_) if blocked => self.notice(tr!(
+                "Odblokuj tę osobę, żeby do niej napisać.",
+                "Unblock this person to write to them.",
+                "Entsperren Sie diese Person, um ihr zu schreiben."
+            )),
+            SocialOp::Open(_) => {
+                self.activate(Control::Social);
+                self.action = Some(Action::Social(op));
+            }
+            op => self.quiet_relation(op),
+        }
     }
 }
 
@@ -263,4 +276,41 @@ fn relationship_rechecks_the_current_member_before_sending() {
     assert!(
         matches!(scene.take_action(),Some(Action::Social(SocialOp::Invite(name))) if name=="inna")
     );
+}
+
+#[test]
+fn blocked_people_keep_the_message_item_and_learn_why_it_cannot_open() {
+    let mut scene =
+        ChatScene::connected(1280, 720, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
+    let mut m = roster::demo_member("id".into(), "Ada".into(), true);
+    m.username = "ada".into();
+    scene.roster_members(&[m]);
+    scene
+        .social
+        .list
+        .blocked
+        .push(stellarr_client::social::User {
+            id: "id".into(),
+            ..Default::default()
+        });
+    scene.person_actions("id".into());
+    let message = scene
+        .tools
+        .choices
+        .iter()
+        .position(|(name, _)| name == web!("common.message"))
+        .expect("message item");
+    scene.choose(message);
+    assert!(scene.take_action().is_none() && !scene.social.open && !scene.tools.is_open());
+    assert_eq!(
+        scene.live.as_ref().unwrap().notice,
+        "Odblokuj tę osobę, żeby do niej napisać."
+    );
+    scene.person_actions("id".into());
+    scene.choose(0);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(SocialOp::Unblock("id".into())))
+    );
+    assert!(!scene.social.open && scene.shell.relation.is_some());
 }

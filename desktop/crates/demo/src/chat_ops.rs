@@ -1539,6 +1539,9 @@ impl ChatScene {
                 t.error.clear();
                 t.selected = if t.message.is_some() {
                     t.choices.len() - 2
+                } else if t.deed {
+                    // A typed ban reason means the person meant to confirm.
+                    t.choices.len() - 1
                 } else {
                     0
                 };
