@@ -24,14 +24,16 @@ fn producer() -> ResultWire<Command> {
 }
 
 /// GStreamer turning the screen into raw I420 pictures of a fixed box,
-/// the picture fitted inside with borders, at most `fps` a second.
+/// the picture fitted inside with borders, at most `fps` a second. The
+/// colours are BT.601, as FFmpeg and the web convert them and as VP8 and
+/// VP9 receivers read them; GStreamer would pick BT.709 above 576 lines.
 fn stream(
     mut gst: Command,
     permit: &Permit,
     (width, height, fps): (u32, u32, u32),
 ) -> ResultWire<std::process::ChildStdout> {
     gst.args(["!", "videoconvert","!", "videoscale", "add-borders=true", "!", "videorate", "!",
-        &format!("video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1,framerate={fps}/1"),
+        &format!("video/x-raw,format=I420,width={width},height={height},pixel-aspect-ratio=1/1,colorimetry=bt601,framerate={fps}/1"),
         "!","fdsink","fd=1","sync=false"]);
     permit.launch(gst, true).map(|(pipe, _)| pipe)
 }
@@ -155,8 +157,10 @@ fn synthetic_video_pipewire_conversion() {
     let mut pipe = stream(gst, &permit, shape).unwrap();
     let mut picture = vec![0; capture::i420_size(1280, 720)];
     pipe.read_exact(&mut picture).unwrap();
-    // Red in BT.601 studio range: Y 81, V 240.
-    assert!((70..95).contains(&picture[360 * 1280 + 640]));
+    // Red in BT.601 studio range: Y 81, V 240; BT.709 would give Y 63.
+    let y = picture[360 * 1280 + 640];
+    let v = picture[1280 * 720 + 640 * 360 + 180 * 640 + 320];
+    assert!((70..95).contains(&y) && v > 200, "Y {y}, V {v}");
     permit.stop();
     assert!(permit.children.lock().unwrap().producer.is_none());
 }
