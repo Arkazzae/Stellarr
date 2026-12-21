@@ -681,7 +681,7 @@ impl ChatScene {
             }
             Status => Op::Admin(Request::Account),
             Moderate(task, name) => {
-                self.tools.confirmation(name, task, self.geometry.w);
+                self.tools.confirmation(name, task);
                 return;
             }
         };
@@ -1318,7 +1318,7 @@ impl ChatScene {
                 }
             },
             Pick::Confirm(title, task) => {
-                self.tools.confirmation(title, task, self.geometry.w);
+                self.tools.confirmation(title, task);
                 return;
             }
             Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),

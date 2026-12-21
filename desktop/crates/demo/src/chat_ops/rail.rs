@@ -42,9 +42,7 @@ impl ChatScene {
             "Kanal #{} löschen",
             room.name
         );
-        let width = self.geometry.w;
-        self.tools
-            .confirmation(title, Task::DeleteChannel(room.id), width);
+        self.tools.confirmation(title, Task::DeleteChannel(room.id));
     }
     /// Saves a personal channel mute without a dialog. The bell changes at
     /// once; the answer replaces the marks with the server's list, and a
