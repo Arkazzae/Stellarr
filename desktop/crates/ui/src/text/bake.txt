@@ -1,0 +1,7 @@
+command: node desktop/tools/bake-font.mjs
+masks: 12 13 14 15 15-semibold 16 18 19 20 25 28 11-semibold 13-semibold 14-bold 10-700 11-500 13-550 14-500 14-600 16-550
+chrome: Google Chrome 159.0.8154.108 (/Applications/Google Chrome.app/Contents/MacOS/Google Chrome)
+platform: darwin 27.0.0 arm64
+node: v26.13.0
+font: web/public/fonts/outfit-100-900-latin.woff2 sha256 6c18d579fd87c3776be068b762cbc83fde3acb543d49eabd3ade842eb987e887
+font: web/public/fonts/outfit-100-900-latin-ext.woff2 sha256 0f53d1c03b3918d744a843b5039001ee31695ca1e255e3914188df81beb461e9
