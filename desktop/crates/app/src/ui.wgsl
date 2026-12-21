@@ -46,7 +46,13 @@ fn fragment(q: Quad) -> @location(0) vec4f {
             if q.shape.x < -2.0 && dot(d,d)>1.0 {return vec4f(0.0);}
             let offset = floor(uv * q.color.zw);
             let idx = i32(q.color.x + q.color.y * 2048.0 + offset.x + offset.y * q.color.z);
-            return textureLoad(sprites,vec2i(idx%2048,idx/2048),0);
+            let texel = textureLoad(sprites,vec2i(idx%2048,idx/2048),0);
+            // A picture in a rounded rectangle: shape.y is its radius.
+            if q.shape.y > 0.0 {
+                let edge = coverage(min(p, q.rect.zw - p - 1.0), q.shape.y);
+                return vec4f(texel.rgb, texel.a * edge);
+            }
+            return texel;
         }
         let source = q.color.xy + floor((p + 0.5) * q.color.zw / q.rect.zw);
         return textureLoad(art, vec2i(source), 0);

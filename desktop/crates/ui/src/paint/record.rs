@@ -169,6 +169,21 @@ impl Surface {
         }
     }
 
+    /// A sprite clipped to a rounded rectangle; the stroke carries the radius.
+    pub(super) fn record_rounded_image(&mut self, rect: Rect, source: Rect, radius: u32) {
+        if let Some(clip) = self.clip.intersection(rect) {
+            self.recording.as_mut().unwrap().commands.push(Command {
+                rect,
+                clip,
+                color: Color::default(),
+                radius: 1,
+                stroke: Some(radius),
+                mask: None,
+                picture: Some(source),
+            });
+        }
+    }
+
     pub(crate) fn glyph(&mut self, rect: Rect, alpha: &'static [u8], color: Color) {
         let Some(rec) = self.recording.as_mut() else {
             return self.mask(rect, alpha, color);

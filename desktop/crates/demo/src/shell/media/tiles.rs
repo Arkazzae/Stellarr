@@ -635,18 +635,10 @@ impl ChatScene {
                 let ph = w * 9 / 16;
                 let x = r.x + (r.width - w) as i32 / 2;
                 let at = Rect::new(x, r.y + (r.height - ph) as i32 / 2, w, ph);
-                s.bitmap(at, 960, 540, pixels, false);
+                s.cover(at, 960, 540, pixels, radius);
             } else {
-                // A camera covers its tile.
-                let k = (r.width as f32 / 960.).max(h / 540.);
-                let (w, ph) = ((960. * k).ceil() as u32, (540. * k).ceil() as u32);
-                let at = Rect::new(
-                    r.x - (w as i32 - r.width as i32) / 2,
-                    r.y - (ph as i32 - r.height as i32) / 2,
-                    w,
-                    ph,
-                );
-                s.with_clip(r, |s| s.bitmap(at, 960, 540, pixels, false));
+                // A camera covers its tile, in its rounded corners.
+                s.cover(r, 960, 540, pixels, radius);
             }
         } else if matches!(look, Look::Corner | Look::Frame) {
             let side = if narrow { 32 } else { 48 };
@@ -755,11 +747,13 @@ impl ChatScene {
             );
         };
         if let Some(pixels) = picture {
-            // A screen is contained, never cropped.
+            // A screen is contained, never cropped. Its corners round with
+            // the tile's where they meet them.
             let w = r.width.min(r.height * 16 / 9);
             let h = w * 9 / 16;
             let at = Rect::new(x - (w / 2) as i32, y - (h / 2) as i32, w, h);
-            s.bitmap(at, 960, 540, pixels, false);
+            let meets = (at.x - r.x).max(at.y - r.y) < radius as i32;
+            s.cover(at, 960, 540, pixels, if meets { radius } else { 0 });
         } else if ended {
             note(s, "screencast", web!("share.ended"))
         } else if me {
@@ -1248,6 +1242,42 @@ mod tests {
         assert_eq!(frame(&scene), before);
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
+    }
+
+    /// A camera covers its tile and keeps the tile's rounded corners.
+    #[test]
+    fn voice_cameras_cover_their_tiles_in_rounded_corners() {
+        let mut scene = crowd(1280, 800, 2, 2);
+        let mut frame = Surface::new(960, 540);
+        frame.clear(rgb(250, 120, 30));
+        let orange = [250, 120, 30, 255];
+        for track in sources(&scene) {
+            let picture = frame.pixels().to_vec();
+            scene.voice_update(Update::Picture(1, track, picture));
+        }
+        let person = index(&scene, "Osoba 0", false);
+        let r = layout(&scene)
+            .tiles
+            .iter()
+            .find(|t| t.0 == person)
+            .unwrap()
+            .1;
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+        let at = |x: i32, y: i32| s.pixels().as_chunks::<4>().0[y as usize * 1280 + x as usize];
+        let (mid, bottom) = (r.x + r.width as i32 / 2, r.y + r.height as i32);
+        assert_eq!(at(mid, r.y + 3), orange);
+        assert_eq!(at(r.x + 3, r.y + r.height as i32 / 2), orange);
+        assert_ne!(at(r.x, r.y), orange);
+        assert_ne!(at(r.x + 1, bottom - 2), orange);
+        let mut rec = Surface::recorder(1280, 800);
+        scene.draw(&mut rec);
+        let rounded = rec
+            .commands()
+            .iter()
+            .filter(|c| c.picture.is_some() && c.rect == r)
+            .map(|c| c.stroke);
+        assert_eq!(rounded.collect::<Vec<_>>(), [Some(14)]);
     }
 
     #[test]

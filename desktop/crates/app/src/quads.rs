@@ -198,7 +198,8 @@ impl Quads {
             let t = cmd.color;
             let (x, y) = cmd.mask.map_or((-1., -1.), |(x, y)| (x as f32, y as f32));
             // Negative shape.x selects the immutable picture texture. Reuse
-            // the colour slot for its source rectangle, keeping the stride.
+            // the colour slot for its source rectangle, keeping the stride,
+            // and the stroke slot for a sprite's corner radius.
             let (radius, color) = if let Some(src) = cmd.picture {
                 (
                     -1. - cmd.radius as f32,

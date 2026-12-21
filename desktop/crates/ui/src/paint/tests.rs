@@ -257,3 +257,51 @@ fn same_static_bytes_with_distinct_geometry_collide_but_never_alias() {
     assert_eq!(commands[1].mask, commands[3].mask);
     assert_eq!(surface.atlas_revision(), 2);
 }
+
+#[test]
+fn cover_crops_about_the_middle_and_rounds_the_corners() {
+    // Four columns, one row: a square takes the second column alone.
+    let columns = [
+        [200, 0, 0, 255],
+        [0, 200, 0, 255],
+        [0, 0, 200, 255],
+        [9, 9, 9, 255],
+    ];
+    let rgba: Vec<u8> = columns.concat();
+    let mut s = Surface::new(40, 20);
+    s.clear(WHITE);
+    assert!(s.cover(Rect::new(10, 0, 20, 20), 4, 1, &rgba, 0));
+    assert_eq!(pixel(&s, 20, 10), [0, 200, 0, 255]);
+    assert_eq!(pixel(&s, 10, 0), [0, 200, 0, 255]);
+    assert_eq!(pixel(&s, 9, 10), [255, 255, 255, 255]);
+    // Wide, it keeps the middle two columns at full height.
+    s.clear(WHITE);
+    assert!(s.cover(Rect::new(0, 0, 40, 20), 4, 1, &rgba, 8));
+    assert_eq!(pixel(&s, 12, 10), [0, 200, 0, 255]);
+    assert_eq!(pixel(&s, 28, 10), [0, 0, 200, 255]);
+    // The corners are cut as a rounded rectangle cuts them.
+    let mut shape = Surface::new(40, 20);
+    shape.clear(WHITE);
+    shape.rounded(Rect::new(0, 0, 40, 20), 8, Color::rgb(0, 200, 0));
+    for (x, y) in [(0, 0), (1, 1), (2, 0), (0, 3), (5, 1)] {
+        assert_eq!(pixel(&s, x, y), pixel(&shape, x, y), "({x}, {y})");
+    }
+    assert_eq!(pixel(&s, 39, 19), [255, 255, 255, 255]);
+    // Recorded, only the cropped part is copied and the radius travels.
+    let mut rec = Surface::recorder(40, 20);
+    assert!(rec.cover(Rect::new(0, 0, 40, 20), 4, 1, &rgba, 8));
+    assert_eq!(rec.sprites(), [columns[1], columns[2]].concat());
+    let cmd = rec.commands().last().copied().unwrap();
+    assert_eq!(cmd.picture.map(|p| (p.width, p.height)), Some((2, 1)));
+    assert_eq!((cmd.radius, cmd.stroke), (1, Some(8)));
+    assert!(!rec.cover(Rect::new(0, 0, 40, 20), 4, 2, &rgba, 8));
+    // Taller than the rectangle, the middle rows are kept whole.
+    let mut rec = Surface::recorder(40, 20);
+    assert!(rec.cover(Rect::new(0, 0, 10, 20), 1, 4, &rgba, 0));
+    assert_eq!(rec.sprites(), [columns[1], columns[2]].concat());
+    // A cut of a column or so is let go, so the rows stay whole.
+    let wide = vec![7; 128 * 4];
+    let mut rec = Surface::recorder(200, 20);
+    assert!(rec.cover(Rect::new(0, 0, 127, 1), 128, 1, &wide, 0));
+    assert_eq!(rec.sprites().len(), 128 * 4);
+}

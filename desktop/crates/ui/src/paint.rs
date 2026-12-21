@@ -166,6 +166,73 @@ impl Surface {
         true
     }
 
+    /// Draws `rgba`, `w` by `h`, so that it covers `r`: cropped about its
+    /// middle to `r`'s shape, never stretched beyond a squeeze under 1/64
+    /// of its width, with corners rounded by `radius` as `rounded` rounds
+    /// them. Only the cropped part is copied.
+    pub fn cover(&mut self, r: Rect, w: u32, h: u32, rgba: &[u8], radius: u32) -> bool {
+        if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (4 * w * h) as usize {
+            return false;
+        }
+        if r.width == 0 || r.height == 0 || r.intersection(self.clip).is_none() {
+            return true;
+        }
+        // The largest part of the picture with the rectangle's shape. A
+        // side cut of under 1/64 is let go: the picture keeps whole rows,
+        // copied at once, for a squeeze nobody sees.
+        let (rw, rh) = (u64::from(r.width), u64::from(r.height));
+        let (cw, ch) = if u64::from(w) * rh > u64::from(h) * rw {
+            (((u64::from(h) * rw) / rh).clamp(1, u64::from(w)) as u32, h)
+        } else {
+            (w, ((u64::from(w) * rh) / rw).clamp(1, u64::from(h)) as u32)
+        };
+        let cw = if w - cw < w.div_ceil(64) { w } else { cw };
+        let (cx, cy) = ((w - cw) / 2, (h - ch) / 2);
+        let row = |y: u32| {
+            let start = 4 * ((cy + y) * w + cx) as usize;
+            &rgba[start..start + 4 * cw as usize]
+        };
+        let radius = radius.min(r.width.min(r.height) / 2);
+        if let Some(rec) = self.recording.as_mut() {
+            let size = (4 * cw * ch) as usize;
+            if rec.images.len() + size > 2048 * 2048 * 4 {
+                return false;
+            }
+            let start = rec.images.len() / 4;
+            if cw == w {
+                // Whole rows lie together: one copy.
+                let from = 4 * (cy * w) as usize;
+                rec.images.extend_from_slice(&rgba[from..from + size]);
+            } else {
+                for y in 0..ch {
+                    rec.images.extend_from_slice(row(y));
+                }
+            }
+            let source = Rect::new((start % 2048) as i32, (start / 2048) as i32, cw, ch);
+            self.record_rounded_image(r, source, radius);
+            return true;
+        }
+        let radius = radius as usize;
+        let width = r.width as usize;
+        self.rows(r, |x, y, pixels| {
+            let sample = |v: usize, n: u32, d: u32| (2 * v + 1) * n as usize / (2 * d as usize);
+            let source = row(sample(y, ch, r.height) as u32);
+            let depth = y.min(r.height as usize - 1 - y);
+            let edge = Edge::new(depth, radius, 0);
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let d = (x + i).min(width - 1 - (x + i));
+                let coverage = edge.coverage(d);
+                if coverage == 0 {
+                    continue;
+                }
+                let offset = 4 * sample(x + i, cw, r.width);
+                let c = &source[offset..offset + 4];
+                blend(pixel, Color::rgba(c[0], c[1], c[2], c[3]), coverage);
+            }
+        });
+        true
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
