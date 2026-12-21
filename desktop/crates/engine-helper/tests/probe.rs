@@ -121,6 +121,7 @@ fn what_reaches_an_activity_through_the_engine() {
         embed_hosts: vec![],
         locale: "pl".into(),
         volume: 1.0,
+        ..Default::default()
     }));
     expect(&mut run, "ready", Duration::from_secs(30))
         .unwrap_or_else(|| panic!("probe not ready: {:?}", run.said));

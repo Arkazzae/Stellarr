@@ -6,9 +6,10 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 1;
-/// The longest message either side accepts.
-pub const MAX_MESSAGE: usize = 8 << 20;
+pub const PROTOCOL: u32 = 2;
+/// The longest message either side accepts: room for a 16 MiB shared file in
+/// base64 inside one bridge request or reply.
+pub const MAX_MESSAGE: usize = 32 << 20;
 
 /// A rectangle in physical pixels of the frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,7 +106,7 @@ pub struct Key {
 
 /// What the helper shows: the host page at the instance's own address, which
 /// frames the activity at `src`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Open {
     /// The instance origin, `https://host[:port]`, the host page's own.
     pub origin: String,
@@ -119,6 +120,15 @@ pub struct Open {
     pub locale: String,
     /// Game audio for this listener, 0–1, as the activity is told it.
     pub volume: f32,
+    /// The app draws the call dock over a full-screen activity, so the page
+    /// offers `session.shell.dock` and relays its `shell` requests.
+    pub dock: bool,
+    /// The app sends and fetches shared files (`filePut`, `fileGet`).
+    pub files: bool,
+    /// The app answers GIF searches and loads (`gifSearch`, `gifLoad`).
+    pub gifs: bool,
+    /// The folder the page's downloads are saved in; empty refuses them.
+    pub downloads: String,
 }
 
 /// What the app asks of the helper.
@@ -157,7 +167,7 @@ pub enum ToHelper {
     CancelComposition,
     Focus(bool),
     /// The answer to a `Bridge` request: a JSON value, or on `ok == false`
-    /// a JSON `{ message, status, code? }`.
+    /// a JSON `{ error, status, code? }`.
     Reply {
         id: u64,
         ok: bool,
@@ -229,11 +239,23 @@ pub enum FromHelper {
         samples: Vec<f32>,
     },
     AudioStop,
-    /// A download the page started; the helper refused it.
+    /// A download the page started, under the name the page gave it. It is
+    /// refused when `Open` named no folder, else saved there and followed by
+    /// `Downloaded`.
     Download {
         url: String,
         name: String,
         mime: String,
+    },
+    /// A download finished: the file's name in the folder, and its path.
+    Downloaded {
+        name: String,
+        path: String,
+    },
+    /// Focus left the page past its last control (`next`) or its first, as
+    /// Tab and Shift+Tab move it; the app's own controls take it from here.
+    TakeFocus {
+        next: bool,
     },
     Fullscreen(bool),
     /// A permission the page asked for; the helper denied it.
@@ -401,7 +423,12 @@ impl Message for ToHelper {
                 for h in &open.embed_hosts {
                     o.str(h);
                 }
-                o.str(&open.locale).f32(open.volume);
+                o.str(&open.locale)
+                    .f32(open.volume)
+                    .bool(open.dock)
+                    .bool(open.files)
+                    .bool(open.gifs)
+                    .str(&open.downloads);
             }
             ToHelper::Resize {
                 width,
@@ -500,6 +527,10 @@ impl Message for ToHelper {
                     embed_hosts,
                     locale: i.str()?,
                     volume: i.f32()?,
+                    dock: i.bool()?,
+                    files: i.bool()?,
+                    gifs: i.bool()?,
+                    downloads: i.str()?,
                 })
             }
             2 => ToHelper::Resize {
@@ -651,6 +682,12 @@ impl Message for FromHelper {
             FromHelper::Closed => {
                 o.u8(17);
             }
+            FromHelper::Downloaded { name, path } => {
+                o.u8(18).str(name).str(path);
+            }
+            FromHelper::TakeFocus { next } => {
+                o.u8(19).bool(*next);
+            }
         }
         o.0
     }
@@ -744,6 +781,11 @@ impl Message for FromHelper {
             },
             16 => FromHelper::Crashed { status: i.i32()? },
             17 => FromHelper::Closed,
+            18 => FromHelper::Downloaded {
+                name: i.str()?,
+                path: i.str()?,
+            },
+            19 => FromHelper::TakeFocus { next: i.bool()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -806,6 +848,10 @@ mod tests {
             embed_hosts: vec!["www.youtube-nocookie.com".into()],
             locale: "pl".into(),
             volume: 0.5,
+            dock: true,
+            files: false,
+            gifs: true,
+            downloads: "/home/a/Pobrane/Stellarr".into(),
         }));
         round(ToHelper::Resize {
             width: 1280,
@@ -911,6 +957,11 @@ mod tests {
             name: "a.txt".into(),
             mime: "text/plain".into(),
         });
+        round(FromHelper::Downloaded {
+            name: "a (2).txt".into(),
+            path: "/home/a/Pobrane/Stellarr/a (2).txt".into(),
+        });
+        round(FromHelper::TakeFocus { next: false });
         round(FromHelper::Fullscreen(true));
         round(FromHelper::Denied {
             what: "camera".into(),

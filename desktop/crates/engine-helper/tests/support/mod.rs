@@ -40,6 +40,7 @@ pub fn open(origin: &str, src: &str, permissions: &[&str]) -> ToHelper {
         embed_hosts: vec![],
         locale: "pl".into(),
         volume: 1.0,
+        ..Default::default()
     })
 }
 

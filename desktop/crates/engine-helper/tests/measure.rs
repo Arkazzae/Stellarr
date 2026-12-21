@@ -23,6 +23,7 @@ fn open(launch: &Launch, title: &str) -> ToHelper {
         embed_hosts: vec![],
         locale: "pl".into(),
         volume: 1.0,
+        ..Default::default()
     })
 }
 
