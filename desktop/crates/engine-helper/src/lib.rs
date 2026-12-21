@@ -223,11 +223,10 @@ fn browser_process(
                     eprintln!("stellarr-engine-helper: no sandbox here ({why}); running without it")
                 })
                 .is_ok());
-    let switches = args
-        .iter()
-        .filter_map(|a| a.strip_prefix("--stellarr-switch="))
-        .map(String::from)
-        .collect();
+    let switches = switches(
+        args.iter()
+            .filter_map(|a| a.strip_prefix("--stellarr-switch=")),
+    );
     let _ = STATE.set(State {
         out: Mutex::new(BufWriter::new(link.writer)),
         publisher: Mutex::new(Publisher::new(frames)),
@@ -276,6 +275,7 @@ fn browser_process(
     settings.resources_dir_path = paths[2].cef();
     settings.locales_dir_path = paths[3].cef();
     settings.log_file = paths[4].cef();
+    settings.remote_debugging_port = 0;
     settings.log_severity = cef::LOGSEVERITY_WARNING;
     settings.windowless_rendering_enabled = 1;
     settings.persist_session_cookies = 0;
@@ -297,6 +297,37 @@ fn browser_process(
     }
     tell(FromHelper::Closed);
     0
+}
+
+/// Switches no helper starts with, whoever asks: the ones that open the
+/// engine to another program, drop the sandbox the app asked for, lower
+/// the walls between sites and between pages and files, put the page's
+/// processes in one, or load extensions.
+const REFUSED: [&str; 10] = [
+    "remote-debugging",
+    "remote-allow-origins",
+    "no-sandbox",
+    "disable-web-security",
+    "allow-file-access",
+    "disable-site-isolation",
+    "single-process",
+    "no-zygote",
+    "load-extension",
+    "disable-extensions-except",
+];
+
+/// The engine switches a helper starts with: the app's, less the refused
+/// ones, and never with extensions.
+fn switches<'a>(given: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let refused = |s: &&str| {
+        let name = s.split('=').next().unwrap_or_default();
+        REFUSED.iter().any(|r| name.starts_with(r))
+    };
+    given
+        .filter(|s| !refused(s))
+        .map(String::from)
+        .chain(["disable-extensions".to_owned()])
+        .collect()
 }
 
 static READER: Mutex<Option<Box<dyn std::io::Read + Send>>> = Mutex::new(None);
@@ -452,4 +483,32 @@ pub fn arguments() -> Vec<String> {
 
 pub(crate) fn next_request() -> u64 {
     state().next_request.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_helper_refuses_switches_that_open_or_weaken_the_engine() {
+        let given = [
+            "ozone-platform=headless",
+            "remote-debugging-port=9222",
+            "remote-debugging-pipe",
+            "remote-allow-origins=*",
+            "no-sandbox",
+            "disable-web-security",
+            "allow-file-access-from-files",
+            "disable-site-isolation-trials",
+            "single-process",
+            "load-extension=/tmp/x",
+            "disable-gpu-compositing",
+        ];
+        assert_eq!(
+            super::switches(given.into_iter()),
+            [
+                "ozone-platform=headless",
+                "disable-gpu-compositing",
+                "disable-extensions"
+            ]
+        );
+    }
 }
