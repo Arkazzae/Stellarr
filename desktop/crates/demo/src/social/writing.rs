@@ -68,7 +68,10 @@ impl ChatScene {
             return vec![];
         }
         let top = row.frame.y - row.strip - self.dm_waiting_reserve();
-        composer::format_bar(row.frame, top, self.compact_composer(&self.geometry))
+        composer::format_bar(
+            (row.frame.x + row.frame.width as i32, top),
+            self.fit().compact,
+        )
     }
     /// Whether what the field has open lies over the messages at `(x, y)`: a
     /// list, a command's hint or the formatting bar.

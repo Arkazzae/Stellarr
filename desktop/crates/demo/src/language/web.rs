@@ -621,6 +621,7 @@ macro_rules! web {
     ("composer.schedule.tooFar") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.send") => { tr!("Wyślij", "Send", "Senden") };
     ("composer.sendAsCode") => { tr!("Wyślij jako kod", "Send as code", "Als Code senden") };
+    ("composer.sendFailed") => { tr!("Nie udało się wysłać wiadomości. Spróbuj ponownie.", "The message could not be sent. Try again.", "Die Nachricht konnte nicht gesendet werden. Versuchen Sie es noch einmal.") };
     ("composer.sending") => { tr!("Wysyłanie wiadomości", "Sending message", "Nachricht wird gesendet") };
     ("composer.voiceMustBeSeparate") => { tr!("Wiadomość głosowa musi być wysłana bez tekstu i załączników", "A voice message must be sent without text or attachments", "Eine Sprachnachricht muss ohne Text oder Anhänge gesendet werden") };
     ("composer.waitForAttachments") => { tr!("Poczekaj na przesłanie załączników", "Wait for attachments to upload", "Warten Sie, bis Anhänge hochgeladen werden") };

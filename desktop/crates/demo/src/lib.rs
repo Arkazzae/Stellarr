@@ -280,6 +280,9 @@ struct Room {
     timeline: Timeline,
     draft: Draft,
     mode: Option<Mode>,
+    /// Why the last message did not go, under the field until the next one
+    /// is written.
+    refusal: String,
     /// When the draft goes out; without one it goes at once.
     send_at: Option<stellarr_client::chat_ops::agenda::clock::Timestamp>,
 }
@@ -384,7 +387,7 @@ impl ChatScene {
                 Members::Folded
             },
             false,
-            false,
+            0,
         );
         let rooms = (0..4)
             .map(|id| {
@@ -400,6 +403,7 @@ impl ChatScene {
                         .padded(geometry.around(Type::default())),
                     draft: Draft::default(),
                     mode: None,
+                    refusal: String::new(),
                     send_at: None,
                 }
             })
@@ -472,7 +476,7 @@ impl ChatScene {
             height,
             self.members_at(width),
             self.shell.search,
-            self.room().mode.is_some(),
+            self.reply_bar(width),
         );
         // Your own activity's row and the call's dock sit between the room
         // list and the account row. This is the server rail's, kept while
@@ -951,6 +955,8 @@ impl ChatScene {
             _ => return false,
         }
         if body_changed && focused == Some(Input) {
+            let room = &mut self.rooms[self.active];
+            room.refusal.clear();
             self.relayout();
         }
         if self.focus.focused != focused {

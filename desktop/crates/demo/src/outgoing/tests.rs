@@ -164,7 +164,8 @@ fn a_failed_message_goes_and_the_same_one_is_sent_again() {
     assert_eq!(c.room().messages.len(), 20);
     assert_eq!(c.room().draft.body, "Idę!");
     assert!(c.room().mode.is_some());
-    assert_eq!(c.live.as_ref().unwrap().notice, "offline");
+    // The line under the field says so in the web's words.
+    assert_eq!(c.rooms[0].refusal, web!("composer.sendFailed"));
     // A list read after the failure does not bring it back.
     read(&mut c, 0, &rows);
     assert_eq!(c.room().messages.len(), 20);

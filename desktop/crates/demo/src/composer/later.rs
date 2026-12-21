@@ -129,9 +129,7 @@ impl ChatScene {
     /// The × drops the time: the draft goes out at once again.
     pub(crate) fn drop_channel_time(&mut self) {
         self.rooms[self.active].send_at = None;
-        if let Some(l) = &mut self.live {
-            l.notice.clear();
-        }
+        self.rooms[self.active].refusal.clear();
         self.focus.focused = Some(Control::Input);
         self.relayout();
     }
@@ -199,8 +197,7 @@ impl ChatScene {
             let (field, over) = self.thread_when_place()?;
             return Some(when.card(field, over, self.geometry.w));
         }
-        let over = self.over_chips() - if self.room().mode.is_some() { 42 } else { 0 };
-        Some(when.card(self.geometry.field, over, self.geometry.w))
+        Some(when.card(self.geometry.field, self.over_bar(), self.geometry.w))
     }
     fn later_menu(&self) -> Option<&SendMenu> {
         let menu = self.timing.menu.as_deref()?;
@@ -344,7 +341,7 @@ impl ChatScene {
         let files = if self.chips_go() {
             match self.chips.ready(room) {
                 Some(ready) => ready,
-                None => return self.notice(web!("composer.waitForAttachments")),
+                None => return,
             }
         } else {
             vec![]
@@ -357,19 +354,16 @@ impl ChatScene {
         } else {
             self.room().content()
         };
-        if self.room().language().is_some() && content.encode_utf16().count() > 100_000 {
-            return self.notice(tr!(
-                "Kod przekracza limit 100 000 znaków.",
-                "Code exceeds 100,000 characters.",
-                "Code überschreitet 100.000 Zeichen."
-            ));
+        if self.room().language().is_some() && content.encode_utf16().count() > live::CODE_LIMIT {
+            return self.refuse(room, live::too_much_code());
         }
         if let Some(problem) = clock::problem(at, Timestamp::now()) {
-            return self.notice(if matches!(problem, clock::Problem::TooFar) {
+            let why = if matches!(problem, clock::Problem::TooFar) {
                 web!("composer.schedule.tooFar")
             } else {
                 web!("composer.schedule.passed")
-            });
+            };
+            return self.refuse(room, why);
         }
         let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
         let request = later_request(ids, content, at);
@@ -377,7 +371,7 @@ impl ChatScene {
             Some(Mode::Reply(id, _)) => Op::ThreadPost(id.clone(), Box::new(Op::Agenda(request))),
             _ => Op::Agenda(request),
         };
-        self.notice("");
+        self.refuse(room, "");
         self.send_later(room.into(), chips, words, op);
         self.focus.focused = Some(Control::Input);
     }
@@ -406,7 +400,7 @@ impl ChatScene {
             return;
         }
         let Some(files) = self.chips.ready(&place) else {
-            return self.field_notice(&place, web!("composer.waitForAttachments"));
+            return;
         };
         if let Some(problem) = clock::problem(at, Timestamp::now()) {
             let said = if matches!(problem, clock::Problem::TooFar) {
@@ -465,7 +459,7 @@ impl ChatScene {
                 r.draft.consume(&out.words);
                 r.send_at = None;
                 r.cancel();
-                self.notice("");
+                r.refusal.clear();
             }
         }
         self.chips_moved();
@@ -619,7 +613,7 @@ mod tests {
         answer(scene, tag, ResultView::Agenda(view));
     }
     fn notice(scene: &ChatScene) -> &str {
-        &scene.live.as_ref().unwrap().notice
+        &scene.room().refusal
     }
 
     #[test]
@@ -932,7 +926,7 @@ mod tests {
         // Still uploading: the send waits, as the web's does.
         key(&mut scene, Key::Enter);
         assert!(scene.take_action().is_none());
-        assert_eq!(notice(&scene), web!("composer.waitForAttachments"));
+        assert_eq!(notice(&scene), "");
         // Up: the words and the file go for later as the reply.
         scene.chat_result(0, uploaded(chip, "f1"));
         key(&mut scene, Key::Enter);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_ops::agenda::when;
 use crate::composer::chips::{self, Strip};
-use crate::composer::{self, Look, ROW};
+use crate::composer::{self, Go, Look, ROW, Site};
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
 pub(super) fn column(b: Rect) -> u32 {
@@ -16,6 +16,8 @@ pub(crate) struct ThreadBox {
     pub text: Rect,
     pub slots: Vec<(Control, Rect)>,
     pub send: Option<Rect>,
+    /// Where it stands, shown or not.
+    go: Rect,
     pub touch: bool,
     /// The thread's files, over the bar of scheduled replies as the web's
     /// chips stand over its bar.
@@ -79,10 +81,11 @@ impl ChatScene {
             .flatten()
             .collect()
         };
+        let fit = self.fit();
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,
-            touch,
+            fit,
             true,
             slots.len(),
             payload,
@@ -121,16 +124,19 @@ impl ChatScene {
         let limit = (self.geometry.h / 4).max(50);
         let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
         let lifted = strip(0).height;
+        let told = self.panel.reader.as_ref().and_then(|t| t.error.as_deref());
+        let told = composer::refusal_height(told.unwrap_or_default(), width);
         let room = r.height.saturating_sub(
-            52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted,
+            52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted + told,
         );
         let rows = count
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
-        let height = command.unwrap_or(composer::box_height(rows, touch));
-        let frame = Rect::new(x, r.y + r.height as i32 - 16 - height as i32, width, height);
-        let mut row = composer::row(frame, rows, touch, true, slots.len(), payload);
+        let height = command.unwrap_or_else(|| composer::box_height(rows, fit));
+        let bottom = r.y + r.height as i32 - 16 - told as i32;
+        let frame = Rect::new(x, bottom - height as i32, width, height);
+        let mut row = composer::row(frame, rows, fit, true, slots.len(), payload);
         let shown = time.as_ref().filter(|_| command.is_none() || !inline);
         let chip = shown.map(|(_, label)| {
             let words = if inline { row.text.x } else { frame.x };
@@ -153,6 +159,7 @@ impl ChatScene {
             text: row.text,
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
+            go: row.send,
             touch,
             chips: strip(frame.y - strip_over as i32 - self.thread_waiting_reserve()),
             at: time.map(|(at, _)| at),
@@ -189,7 +196,9 @@ impl ChatScene {
         }
     }
     pub(crate) fn thread_format(&self, b: &ThreadBox) -> Vec<(Control, Rect)> {
-        composer::format_bar(b.frame, self.thread_field_top(b), b.touch)
+        let r = self.panel_rect();
+        let corner = (r.x + r.width as i32 - 20, self.thread_field_top(b) - 4);
+        composer::format_bar(corner, b.touch)
     }
     /// Opens the formatting bar from the touch plus menu.
     pub(crate) fn open_thread_format(&mut self) {
@@ -484,6 +493,7 @@ impl ChatScene {
             }
             _ => {
                 let d = self.threads.drafts.entry(key.clone()).or_default();
+                let before = d.body.len();
                 match e {
                     Event::Key(k) | Event::Extend(k) => {
                         if let Some(data) =
@@ -508,6 +518,9 @@ impl ChatScene {
                         }
                     }
                     _ => {}
+                }
+                if d.body.len() != before {
+                    current.error = None;
                 }
             }
         }
@@ -647,11 +660,8 @@ impl ChatScene {
                 self.paint_thread_poll_tip(s, b, t);
                 self.paint_thread_bars(s, b, t);
             });
-            if let Some(msg) = &t.error
-                && !t.format
-            {
-                s.fill(Rect::new(x + 1, top - 30, r.width - 1, 24), PANEL);
-                label(s, x + 16, top - 26, end - 16, msg, 13, RED)
+            if let Some(why) = &t.error {
+                self.paint_refusal(s, laid.frame, why)
             }
             self.paint_thread_box(s, &laid, t);
             self.paint_thread_stop(s, r, &laid);
@@ -660,9 +670,14 @@ impl ChatScene {
     fn paint_thread_box(&self, s: &mut Surface, laid: &ThreadBox, t: &Reader) {
         use Control::*;
         let pointer = self.panel.pointer;
-        let look = |r: Rect| Look {
-            hover: pointer.is_some_and(|(x, y)| r.contains(x, y)),
-            ..Look::default()
+        let look = |r: Rect| {
+            let hover = pointer.is_some_and(|(x, y)| r.contains(x, y));
+            Look {
+                site: Site::Thread,
+                hover,
+                pressed: hover && self.panel.pressed.is_some(),
+                ..Look::default()
+            }
         };
         let empty = Draft::default();
         let draft = self.thread_draft().unwrap_or(&empty);
@@ -689,7 +704,7 @@ impl ChatScene {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
-        self.paint_box(s, laid.frame, typing);
+        self.paint_box(s, laid.frame, Site::Thread, typing);
         let lead = Look {
             active: self.plus_open(),
             ..look(laid.lead)
@@ -699,8 +714,24 @@ impl ChatScene {
             self.paint_thread_time(s, laid, false);
             return self.paint_arguments(s);
         }
+        let go = if t.rows.is_empty() || laid.send.is_none() {
+            Go::Away
+        } else if pending || place.as_ref().is_some_and(|p| self.sending_later(p)) {
+            Go::Sending
+        } else if blocked {
+            Go::Waiting
+        } else {
+            Go::Ready
+        };
+        let slide = if laid.at.is_some() {
+            0
+        } else {
+            self.paint_send(s, laid.go, look(laid.go), go);
+            self.send_slide(s, Site::Thread, go != Go::Away)
+        };
         for &(c, r) in &laid.slots {
             let l = look(r);
+            let r = Rect::new(r.x + slide, r.y, r.width, r.height);
             match c {
                 Format => self.paint_round(
                     s,
@@ -743,20 +774,6 @@ impl ChatScene {
             }
         }
         let busy = !t.rows.is_empty() && (pending || blocked);
-        if let Some(r) = laid.send
-            && laid.at.is_none()
-        {
-            self.paint_send(
-                s,
-                r,
-                "send",
-                Look {
-                    disabled: t.rows.is_empty(),
-                    ..look(r)
-                },
-                busy,
-            );
-        }
         self.paint_draft(
             s,
             laid.text,

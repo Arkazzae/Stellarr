@@ -33,10 +33,7 @@ fn channel_drops_become_chips_and_the_eleventh_is_refused() {
         scene.event(Event::Drop(format!("{n}.png").into()), 0);
     }
     assert_eq!(scene.chips.list(0).len(), MAX_ATTACHMENTS);
-    assert_eq!(
-        scene.live.as_ref().unwrap().notice,
-        web!("composer.attachmentLimit")
-    );
+    assert_eq!(scene.room().refusal, web!("composer.attachmentLimit"));
     let ops = scene.take_uploads();
     assert_eq!(ops.len(), MAX_ATTACHMENTS);
     assert!(matches!(&ops[0], (0, Op::Attach(_, Source::Path(p))) if p == Path::new("first.png")));

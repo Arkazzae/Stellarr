@@ -45,7 +45,7 @@ fn the_view_is_what_the_columns_leave() {
 }
 #[test]
 fn a_view_goes_without_the_members_and_its_header_and_a_lone_one_without_columns() {
-    let mut g = Geometry::new(1440, 900, Members::Gone, false, false);
+    let mut g = Geometry::new(1440, 900, Members::Gone, false, 0);
     let view = Rect::new(316, TOP, 1124, 900 - TOP as u32);
     assert_eq!((g.view, g.roster.width), (view, 0));
     g.without_header();

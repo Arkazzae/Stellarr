@@ -21,16 +21,7 @@ impl ChatScene {
     }
     /// Where the open grid stands: on whatever stands on its field.
     pub(crate) fn field_emoji_place(&self) -> EmojiPlace {
-        let g = &self.geometry;
-        let corner = if self.panel.reading() {
-            let r = self.panel_rect();
-            let top = self.thread_field_top(&self.thread_box(r));
-            (r.x + r.width as i32 - 20, top - 4)
-        } else {
-            let reply = if self.room().mode.is_some() { 42 } else { 0 };
-            (g.field.x + g.field.width as i32, self.over_chips() - reply)
-        };
-        self.emoji_over(corner, self.emoji.searching())
+        self.emoji_over(self.popover_corner(), self.emoji.searching())
     }
     /// Whether the open grid lies over `(x, y)`, and not what is under it.
     pub(crate) fn emoji_covers(&self, x: i32, y: i32) -> bool {

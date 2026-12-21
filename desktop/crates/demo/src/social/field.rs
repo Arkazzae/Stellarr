@@ -12,7 +12,7 @@
 use super::writing::HEAD;
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
-use crate::composer::{self, Look, ROW};
+use crate::composer::{self, Go, Look, ROW, Site};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
 pub(super) struct Row {
@@ -24,6 +24,8 @@ pub(super) struct Row {
     /// `None` is the microphone: shown, never active.
     pub slots: Vec<(Option<Button>, Rect)>,
     pub send: Option<Rect>,
+    /// Where it stands, shown or not.
+    pub go: Rect,
     /// The draft's time and its ×, in the row or over the box.
     pub chip: Option<(Rect, Rect)>,
     /// How far over the box what stands on it begins: the chip's strip.
@@ -87,10 +89,11 @@ impl ChatScene {
         .filter(|_| !alone)
         .collect();
         let tray = if code { HEAD } else { 0 };
+        let fit = self.fit();
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,
-            touch,
+            fit,
             !code,
             slots.len(),
             payload,
@@ -135,10 +138,10 @@ impl ChatScene {
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
-        let height = command.unwrap_or_else(|| composer::box_height(rows, touch) + tray);
+        let height = command.unwrap_or_else(|| composer::box_height(rows, fit) + tray);
         let frame = Rect::new(x, bottom - height as i32, width, height);
         let under = Rect::new(x, frame.y + tray as i32, width, height - tray);
-        let mut row = composer::row(under, rows, touch, !code, slots.len(), payload);
+        let mut row = composer::row(under, rows, fit, !code, slots.len(), payload);
         // The send button widens to the left to say it schedules.
         row.send = Rect::new(
             row.send.x - grow as i32,
@@ -173,6 +176,7 @@ impl ChatScene {
             text: row.text,
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
+            go: row.send,
             chip,
             strip,
         }
@@ -182,6 +186,8 @@ impl ChatScene {
         // The emoji grid searches with the keyboard while it is open.
         let keys = self.field_has_keys() && !p.extra.open();
         let look = |b: &Button| Look {
+            site: Site::Private,
+            pressed: p.pressed.as_ref() == Some(b),
             hover: p.hover.as_ref() == Some(b),
             focus: p.home.focus.as_ref() == Some(b),
             ..Look::default()
@@ -193,7 +199,7 @@ impl ChatScene {
             .map_or(keys, |b| matches!(b, Button::Input | Button::Submit));
         let bar = Button::ShowScheduled;
         self.paint_dm_waiting(s, row.base(), look(&bar).hover, look(&bar).focus);
-        self.paint_box(s, row.frame, within);
+        self.paint_box(s, row.frame, Site::Private, within);
         // A box that will schedule rather than send says so at its edge.
         if self.dm_later_at().is_some() {
             when::paint_scheduled_edge(s, row.frame);
@@ -216,34 +222,47 @@ impl ChatScene {
         if self.commanding() {
             return self.paint_arguments(s);
         }
+        let busy = p.pending || p.transferring;
+        let go = match row.send {
+            None => Go::Away,
+            Some(_) if busy => Go::Sending,
+            Some(_) => Go::Ready,
+        };
+        let slide = if row.chip.is_some() {
+            0
+        } else {
+            self.paint_send(s, row.go, look(&Button::Submit), go);
+            self.send_slide(s, Site::Private, go != Go::Away)
+        };
         for (button, r) in &row.slots {
+            let r = Rect::new(r.x + slide, r.y, r.width, r.height);
             match button {
                 Some(b @ Button::Write(Control::Format)) => {
                     let active = p.format;
-                    self.paint_round(s, *r, "textFormat", Look { active, ..look(b) })
+                    self.paint_round(s, r, "textFormat", Look { active, ..look(b) })
                 }
                 Some(b @ Button::Write(_)) if p.language().is_some() => {
-                    self.paint_code_on(s, *r, look(b).focus)
+                    self.paint_code_on(s, r, look(b).focus)
                 }
-                Some(b @ Button::Write(_)) => self.paint_round(s, *r, "code", look(b)),
+                Some(b @ Button::Write(_)) => self.paint_round(s, r, "code", look(b)),
                 Some(b @ Button::Browse) => {
                     let disabled = !matches!(self.talk_files(), Some(Ok(())));
-                    self.paint_round(
-                        s,
-                        *r,
-                        "plus",
-                        Look {
-                            disabled,
-                            ..look(b)
-                        },
-                    )
+                    let look = Look {
+                        disabled,
+                        ..look(b)
+                    };
+                    self.paint_round(s, r, "plus", look)
                 }
-                Some(b) => self.paint_round(s, *r, "smiley", look(b)),
+                Some(b) => {
+                    let active = p.extra.picking();
+                    self.paint_round(s, r, "smiley", Look { active, ..look(b) })
+                }
                 None => self.paint_round(
                     s,
-                    *r,
+                    r,
                     "mic",
                     Look {
+                        site: Site::Private,
                         disabled: true,
                         ..Look::default()
                     },
@@ -251,15 +270,7 @@ impl ChatScene {
             }
         }
         if let (Some(r), Some(_)) = (row.send, row.chip) {
-            self.paint_later_send(s, r, look(&Button::Submit), p.pending || p.transferring);
-        } else if let Some(r) = row.send {
-            self.paint_send(
-                s,
-                r,
-                "send",
-                look(&Button::Submit),
-                p.pending || p.transferring,
-            );
+            self.paint_later_send(s, r, look(&Button::Submit), busy);
         }
         if p.field.body.is_empty() && self.preedit.is_empty() {
             let t = row.text;

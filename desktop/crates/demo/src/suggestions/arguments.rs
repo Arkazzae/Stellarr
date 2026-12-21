@@ -6,10 +6,9 @@ use super::commands::{Base, Flow, SLIDE};
 use super::registry::Entry;
 use super::*;
 use crate::accessibility::typed::Wrap;
-use crate::composer::{self, Look};
+use crate::composer::{self, Go, Look, Site};
 use std::borrow::Cow;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{centred, in_input};
 
 /// `.commandName`, and the words of `.arg i`.
@@ -57,18 +56,17 @@ pub(super) struct Active {
 /// What the row depends on besides its width.
 #[derive(Clone, Copy)]
 struct Fit {
-    /// The phone's row of the composer.
-    touch: bool,
-    coarse: bool,
+    /// The row's, as with a draft.
+    row: composer::Fit,
     /// One line that scrolls, under 768 px.
     narrow: bool,
 }
 impl Fit {
     fn chip(self) -> i32 {
-        if self.coarse { 36 } else { 28 }
+        if self.row.coarse { 36 } else { 28 }
     }
     fn face(self) -> Face {
-        Face::new(if self.coarse { 16 } else { 13 }, 400)
+        Face::new(if self.row.coarse { 16 } else { 13 }, 400)
     }
 }
 
@@ -235,7 +233,7 @@ impl Active {
         (chips, line + 1)
     }
     fn lay(&self, frame: Rect, fit: Fit, ime: &str) -> Laid {
-        let strip = composer::row(frame, 1, fit.touch, true, 1, true);
+        let strip = composer::row(frame, 1, fit.row, true, 1, true);
         let view = Rect::new(
             strip.text.x,
             frame.y + 1,
@@ -285,11 +283,9 @@ impl ChatScene {
         self.command().is_some()
     }
     fn argument_fit(&self, window: u32) -> Fit {
-        let (coarse, narrow) = (self.shell.coarse, window < 768);
         Fit {
-            touch: narrow || coarse,
-            coarse,
-            narrow,
+            row: self.fit_at(window),
+            narrow: window < 768,
         }
     }
     /// The height of the box, `width` wide in a window as wide as `window`,
@@ -298,14 +294,10 @@ impl ChatScene {
         let active = self.command()?;
         let fit = self.argument_fit(window);
         let probe = Rect::new(0, 0, width, 54);
-        let space = composer::row(probe, 1, fit.touch, true, 1, true).text.width;
+        let space = composer::row(probe, 1, fit.row, true, 1, true).text.width;
         let (_, lines) = active.flow(space as i32, fit, &self.preedit);
         let high = (8 + lines * (fit.chip() + GAP) - GAP) as u32;
-        Some(if fit.touch {
-            (high + 16).max(62)
-        } else {
-            (high + 18).max(54)
-        })
+        Some(composer::box_round(high, fit.row))
     }
     fn argument_laid(&self, active: &Active) -> Laid {
         let fit = self.argument_fit(self.geometry.w);
@@ -718,17 +710,22 @@ impl ChatScene {
         let inset = (r.width as i32 - 16) / 2;
         let ink = if on { INK } else { DIM };
         icon(s, "x", r.x + inset, r.y + inset, 16, ink);
+        let site = match &active.desk {
+            Desk::Talk(_) => Site::Private,
+            Desk::Room(place) if place.thread.is_some() => Site::Thread,
+            Desk::Room(_) => Site::Channel,
+        };
         let look = Look {
+            site,
             hover: hot == Some(Part::Run),
             ..Look::default()
         };
-        if active.ready() {
-            self.paint_send(s, laid.run, "send", look, false)
+        let go = if active.ready() {
+            Go::Ready
         } else {
-            s.group(Pose::faded(0.45), laid.run, |s| {
-                self.paint_send(s, laid.run, "send", look, false)
-            })
-        }
+            Go::Waiting
+        };
+        self.paint_send(s, laid.run, look, go)
     }
     /// What goes in the argument with the keys, over the box: where the list
     /// of people is not.

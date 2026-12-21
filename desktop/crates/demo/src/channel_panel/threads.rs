@@ -570,14 +570,16 @@ impl ChatScene {
         if let Some(r) = &mut self.panel.reader
             && r.target == key
         {
-            r.error = error.map(String::from);
-        } else if let Some(msg) = error {
-            self.notice(msg)
+            r.error = error.map(|_| crate::live::unsent(gif).into());
+            self.fit_thread();
+        } else if error.is_some() {
+            self.notice(crate::live::unsent(gif))
         }
         true
     }
-    /// Says `msg` by a field's chips: over the thread's field while that
-    /// thread is open, or else on the channel's notice line.
+    /// Says `msg` under a field: the thread's while that thread is open,
+    /// the channel's for its own. A closed thread's goes to the strip over
+    /// the messages.
     pub(crate) fn field_notice(&mut self, place: &crate::composer::chips::Place, msg: &str) {
         if let Some(root) = &place.thread
             && let Some(r) = self.panel.reader.as_mut()
@@ -585,9 +587,13 @@ impl ChatScene {
             && r.target.1 == *root
         {
             r.error = (!msg.is_empty()).then(|| msg.into());
-            return;
+            return self.fit_thread();
         }
-        self.notice(msg)
+        if place.thread.is_none() {
+            self.refuse(place.room, msg)
+        } else {
+            self.notice(msg)
+        }
     }
     /// The words a confirmed post took leave the thread's field; a field
     /// left empty is forgotten.
@@ -628,7 +634,6 @@ impl ChatScene {
             return;
         }
         let Some(files) = self.chips.ready(&place) else {
-            r.error = Some(web!("composer.waitForAttachments").into());
             return;
         };
         r.error = None;

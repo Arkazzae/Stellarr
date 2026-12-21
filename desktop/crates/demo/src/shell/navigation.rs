@@ -243,6 +243,7 @@ impl ChatScene {
                 room.messages = Vec::new();
                 room.timeline.refill(&[]);
                 room.cancel();
+                room.refusal.clear();
             }
             if !withheld {
                 self.outgoing.forget(i);

@@ -660,8 +660,12 @@ fn what_the_field_has_open_takes_the_pointer_from_the_messages() {
     messages.push(last);
     let mut scene = open(messages, None);
     scene.resize(768, 720);
-    // The picture reaches down behind the formatting bar.
+    // The picture reaches down behind the formatting bar once the wheel, which
+    // needs the pointer over the messages, has turned them.
+    let view = scene.private_front().unwrap().view;
+    scene.event(Event::Move(view.x + 40, view.y + 40), 0);
     scene.event(Event::Scroll(-60), 0);
+    assert_eq!(scene.social.talk.below(), 60);
     let bold = Button::Write(Control::Style(Key::Bold));
     dm_press(&mut scene, Button::Write(Control::Format));
     let buttons = scene.social_buttons();

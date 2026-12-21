@@ -208,10 +208,6 @@ fn send_waits_for_the_files_and_takes_only_its_own() {
     scene.event(Event::Text("hello".into()), 0);
     scene.event(Event::Key(Key::Enter), 0);
     assert!(scene.take_action().is_none());
-    assert_eq!(
-        scene.live.as_ref().unwrap().notice,
-        web!("composer.waitForAttachments")
-    );
     let tree = Snapshot::new(1., None, Some(&scene));
     let send = tree
         .items

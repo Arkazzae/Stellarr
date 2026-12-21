@@ -20,6 +20,8 @@ pub(crate) enum Line {
     ActivityRefused,
     Notice,
     Edit,
+    /// Why the last message did not go, under the channel's field.
+    Refusal,
     Thread,
     Uploading,
     NotUploaded,
@@ -156,6 +158,10 @@ impl ChatScene {
         }
         if let Some(words) = self.edit_refused() {
             tree.live(Line::Edit, words, Live::Assertive);
+        }
+        let refusal = &self.room().refusal;
+        if !refusal.is_empty() {
+            tree.live(Line::Refusal, refusal.as_str(), Live::Assertive);
         }
         let (uploading, failed) = self.uploads_told();
         for (line, words, live) in [

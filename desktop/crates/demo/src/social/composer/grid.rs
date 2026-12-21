@@ -1,8 +1,9 @@
 use super::*;
 use crate::appearance::Tones;
+use crate::composer::POP_IN;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose};
+use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred_in, mono};
 type Control = (Button, Rect, &'static str);
 
@@ -16,14 +17,6 @@ const fn px(v: i32) -> i32 {
 const HEAD: i32 = 14 * PX + 1126;
 /// The web's scrollbar takes this much of the room.
 const BAR: u32 = 8;
-/// `emoPopIn`, of a grid over a field or a message.
-const POP_IN: Keyframes<Pose> = Keyframes::new(
-    BASE.ms,
-    BASE.curve,
-    Pose::REST,
-    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
-)
-.calm(Calm::None);
 /// How far a category stands back until the pointer is on it.
 const BACK: f32 = 0.62;
 

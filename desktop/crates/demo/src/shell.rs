@@ -337,10 +337,11 @@ impl Geometry {
     pub fn alone(w: u32, h: u32) -> Self {
         Self {
             view: Rect::new(0, 0, w, h),
-            ..Self::new(w, h, Members::Gone, false, false)
+            ..Self::new(w, h, Members::Gone, false, 0)
         }
     }
-    pub fn new(w: u32, h: u32, members: Members, search: bool, mode: bool) -> Self {
+    /// `over` is what stands over the field, the bar of a reply.
+    pub fn new(w: u32, h: u32, members: Members, search: bool, over: u32) -> Self {
         let x = if w >= 768 { SIDE } else { 0 };
         let roster = match members {
             Members::Gone => 0,
@@ -373,9 +374,9 @@ impl Geometry {
         );
         let query = Rect::new(x + 20, TOP + 9, width.saturating_sub(148), 22);
         // `.composer`'s padding keeps the messages this far over the box.
-        let over = if w >= 768 { 4 } else { 2 };
-        let foot = 66 + over + if mode { 42 } else { 0 };
-        let viewport = Rect::new(x, top, width, h.saturating_sub((top + foot) as u32));
+        let gap = if w >= 768 { 4 } else { 2 };
+        let foot = 66 + gap + over;
+        let viewport = Rect::new(x, top, width, h.saturating_sub(top as u32 + foot));
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
         Self {
             compact_actions: false,

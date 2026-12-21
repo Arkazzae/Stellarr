@@ -586,16 +586,10 @@ impl ChatScene {
         self.draw_messages(s);
         self.paint_latest(s, list.iter().find(|(c, _)| *c == Latest).map(|&(_, r)| r));
         self.draw_typing(s);
-        let pending = self
-            .live
-            .as_ref()
-            .is_some_and(|l| l.pending[self.active].is_some());
         if let Some(l) = &self.live
-            && (!l.notice.is_empty() || pending || compact && l.status != "Połączono")
+            && (!l.notice.is_empty() || compact && l.status != "Połączono")
         {
-            let text = if pending {
-                tr!("Wysyłanie…", "Sending…", "Sende…")
-            } else if l.notice.is_empty() {
+            let text = if l.notice.is_empty() {
                 language::connection(&l.status)
             } else {
                 &l.notice

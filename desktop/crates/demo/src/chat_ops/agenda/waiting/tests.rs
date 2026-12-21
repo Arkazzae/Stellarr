@@ -124,7 +124,7 @@ fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
     // A reply's bar stands over it, as the web stacks them.
     c.rooms[0].mode = Some(Mode::Reply("1".into(), "Ala · hej".into()));
     c.relayout();
-    assert_eq!(c.geometry.viewport.height, base - 35 - 42);
+    assert_eq!(c.geometry.viewport.height, base - 35 - 46);
     let cancel = c
         .controls()
         .into_iter()
@@ -143,7 +143,7 @@ fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
     assert!(place(Control::ShowScheduled) < place(Control::Attach));
     // Sent or deleted elsewhere: the bar goes and the room comes back.
     c.take_scheduled(vec![]);
-    assert_eq!(c.geometry.viewport.height, base - 42);
+    assert_eq!(c.geometry.viewport.height, base - 46);
     assert!(show(&c).is_none());
     c.rooms[0].cancel();
     c.relayout();

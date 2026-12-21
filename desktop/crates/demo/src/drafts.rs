@@ -119,8 +119,12 @@ impl ChatScene {
     pub fn draft_unsaved(&mut self, spot: Spot) {
         let failed = web!("pwa.draftFailed");
         match spot {
-            Spot::Room(room) if room == self.active => self.notice(failed),
-            Spot::Room(_) => {}
+            Spot::Room(room) => {
+                // What a send was refused for says more.
+                if self.rooms.get(room).is_some_and(|r| r.refusal.is_empty()) {
+                    self.refuse(room, failed)
+                }
+            }
             Spot::Thread(room, root) => {
                 let open = self.panel.thread_place() == Some((room, root));
                 if open {

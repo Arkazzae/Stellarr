@@ -279,6 +279,7 @@ impl ChatScene {
                 timeline: Timeline::new(&[], 0),
                 draft: Draft::default(),
                 mode: None,
+                refusal: String::new(),
                 send_at: None,
             })
             .collect();
@@ -351,6 +352,7 @@ impl ChatScene {
                     .padded(self.geometry.around(self.appearance.style)),
                 draft: Draft::default(),
                 mode: None,
+                refusal: String::new(),
                 send_at: None,
             });
             l.names.push(name);
@@ -418,10 +420,10 @@ impl ChatScene {
             return;
         }
         let l = self.live.as_mut().unwrap();
+        l.notice.clear();
         let gif = self.gifs.finish(index, error.is_some());
-        if let Some(msg) = error {
-            l.notice = msg.into();
-            return;
+        if error.is_some() {
+            return self.refuse(index, unsent(gif));
         }
         let room = &mut self.rooms[index];
         if !gif {
@@ -697,7 +699,7 @@ impl ChatScene {
                 if l.pending[self.active].is_none()
                     && (!room.draft.body.trim().is_empty() || self.chips.any(self.active)) =>
             {
-                l.notice.clear();
+                room.refusal.clear();
                 // Files alone go without words: the web fences only typed code.
                 let content = if room.draft.body.trim().is_empty() {
                     String::new()
@@ -709,22 +711,15 @@ impl ChatScene {
                 let files = match self.chips.ready(self.active) {
                     Some(ready) if !ready.is_empty() => Some(ready),
                     Some(_) => None,
-                    None => {
-                        l.notice = web!("composer.waitForAttachments").into();
-                        return;
-                    }
+                    // The send button stands back, and says what it waits
+                    // for.
+                    None => return self.relayout(),
                 };
                 if files.is_none() && room.draft.body.trim().is_empty() {
                     return;
                 }
-                if room.language().is_some() && content.encode_utf16().count() > 100_000 {
-                    l.notice = tr!(
-                        "Kod przekracza limit 100 000 znaków.",
-                        "Code exceeds 100,000 characters.",
-                        "Code überschreitet 100.000 Zeichen."
-                    )
-                    .into();
-                    return;
+                if room.language().is_some() && content.encode_utf16().count() > CODE_LIMIT {
+                    return self.refuse(self.active, too_much_code());
                 }
                 // The words as typed, so the answer can take exactly them.
                 l.pending[self.active] = Some(room.draft.body.clone());
@@ -756,6 +751,24 @@ pub(super) fn full_stamp(at: &str) -> String {
     let local = stellarr_client::chat_ops::agenda::clock::stamp(at);
     localized_stamp(&local).unwrap_or(local)
 }
+/// `CODE_MESSAGE_MAX_LENGTH`.
+pub(super) const CODE_LIMIT: usize = 100_000;
+pub(super) fn too_much_code() -> &'static str {
+    tr!(
+        "Blok kodu może mieć maksymalnie 100 000 znaków.",
+        "A code block can contain at most 100,000 characters.",
+        "Ein Codeblock kann höchstens 100.000 Zeichen enthalten."
+    )
+}
+/// What the web says about a message, or a GIF, that did not go.
+pub(super) fn unsent(gif: bool) -> &'static str {
+    if gif {
+        web!("gif.sendFailed")
+    } else {
+        web!("composer.sendFailed")
+    }
+}
+
 pub(super) fn localized_stamp(local: &str) -> Option<String> {
     let year = local.get(..4)?.parse::<i32>().ok()?;
     let month = local.get(5..7)?.parse::<usize>().ok()?;

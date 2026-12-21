@@ -838,7 +838,10 @@ impl ChatScene {
         let strip = self.chip_strip();
         self.paint_strip(s, &strip, &self.active.into(), |n, part, _| {
             let c = Control::Chip(n, part);
-            (self.focus.hovered == Some(c), self.focus.focused == Some(c))
+            (
+                self.focus.hovered == Some(c),
+                self.keyed(self.focus.focused == Some(c)),
+            )
         });
     }
     /// Paints a field's strip of chips; `look` says whether a chip's button

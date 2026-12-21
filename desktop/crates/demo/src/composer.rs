@@ -5,7 +5,8 @@
 //! rows or a third of the window, as `useAutosizedField` does.
 use super::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose};
+use stellarr_ui::text::{Face, centred, centred_in};
 pub(crate) mod chips;
 mod emoji;
 mod intake;
@@ -20,9 +21,51 @@ pub(crate) fn max_rows(window: u32) -> u32 {
     ROWS.min((window / 3).saturating_sub(12) / ROW).max(1)
 }
 
+/// `emoPopIn` and `gifPanelIn`: how what stands over a field comes in.
+pub(crate) const POP_IN: Keyframes<Pose> = Keyframes::new(
+    BASE.ms,
+    BASE.curve,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+/// `msgIn` of the bar over the field.
+const BAR_IN: Keyframes<Pose> = Keyframes::new(
+    BASE.ms,
+    BASE.curve,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 8.)), (1., Pose::REST)],
+);
+
+/// What the web's media rules make of the row: `compact` under 768 px or
+/// for a finger, `coarse` for a finger alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fit {
+    pub compact: bool,
+    pub coarse: bool,
+}
+impl Fit {
+    /// The width and height of the round buttons, and of send.
+    fn buttons(self) -> (u32, u32) {
+        let size = |large| if large { 44 } else { 34 };
+        (size(self.compact), size(self.coarse))
+    }
+    /// The padding and edge over and under the row, and the box's least
+    /// height.
+    fn frame(self) -> (u32, u32) {
+        if self.coarse { (16, 60) } else { (18, 54) }
+    }
+}
+
 /// Box height for `rows` visible lines.
-pub(crate) fn box_height(rows: u32, touch: bool) -> u32 {
-    (if touch { 62 } else { 54 }) + ROW * rows.saturating_sub(1)
+pub(crate) fn box_height(rows: u32, fit: Fit) -> u32 {
+    box_round(ROW * rows.max(1) + 12, fit)
+}
+/// How high the box round a field `field` high is: its padding and edge
+/// round the field or its buttons, whichever is taller.
+pub(crate) fn box_round(field: u32, fit: Fit) -> u32 {
+    let (around, least) = fit.frame();
+    (around + field.max(fit.buttons().0)).max(least)
 }
 
 /// The wrapped line count of the last draft laid out. Thread and message
@@ -64,17 +107,19 @@ pub(crate) struct Strip {
 pub(crate) fn row(
     frame: Rect,
     rows: u32,
-    touch: bool,
+    fit: Fit,
     lead: bool,
     actions: usize,
     send: bool,
 ) -> Strip {
-    let size = if touch { 44 } else { 34 };
+    let (size, go) = fit.buttons();
+    let touch = fit.compact;
     let plus = if touch { 44 } else { 30 };
     let mid = |h: u32| frame.y + (frame.height as i32 - h as i32) / 2;
     let right = frame.x + frame.width as i32 - 11;
-    let send_rect = Rect::new(right - size as i32, mid(size), size, size);
-    let mut end = if send { send_rect.x - 4 } else { right };
+    let send_rect = Rect::new(right - go as i32, mid(go), go, go);
+    // A send button folded away keeps the gap before it.
+    let mut end = if send { send_rect.x - 4 } else { right - 2 };
     let mut list = Vec::with_capacity(actions);
     for _ in 0..actions {
         end -= size as i32;
@@ -84,7 +129,7 @@ pub(crate) fn row(
     list.reverse();
     let lead_rect = Rect::new(frame.x + if touch { 11 } else { 17 }, mid(plus), plus, plus);
     let x = if lead {
-        lead_rect.x + plus as i32 + if touch { 2 } else { 6 }
+        lead_rect.x + plus as i32 + if touch { 4 } else { 8 }
     } else {
         frame.x + 17
     };
@@ -98,13 +143,12 @@ pub(crate) fn row(
 }
 
 /// Web `.fmt-pop`: bold, italic, strike, spoiler and inline code in a
-/// small bar right-aligned to `field`, ending 6 px above `top`.
-pub(crate) fn format_bar(field: Rect, top: i32, touch: bool) -> Vec<(Control, Rect)> {
+/// small bar whose corner stands at `(right, bottom)`.
+pub(crate) fn format_bar((right, bottom): (i32, i32), touch: bool) -> Vec<(Control, Rect)> {
     use Control::*;
-    let b = if touch { 44 } else { 32 };
-    let w = 5 * b + 4 * 2 + 8;
-    let x = field.x + field.width as i32 - w as i32;
-    let y = top - 6 - (b + 8) as i32;
+    let (w, h) = if touch { (44, 44) } else { (33, 32) };
+    let x = right - (5 * (w + 2) + 8) as i32;
+    let y = bottom - (h + 10) as i32;
     [
         Style(Key::Bold),
         Style(Key::Italic),
@@ -114,7 +158,7 @@ pub(crate) fn format_bar(field: Rect, top: i32, touch: bool) -> Vec<(Control, Re
     ]
     .into_iter()
     .enumerate()
-    .map(|(i, c)| (c, Rect::new(x + 4 + i as i32 * (b as i32 + 2), y + 4, b, b)))
+    .map(|(i, c)| (c, Rect::new(x + 5 + i as i32 * (w as i32 + 2), y + 5, w, h)))
     .collect()
 }
 
@@ -140,20 +184,42 @@ pub(crate) fn bar_area(rects: &[(Control, Rect)]) -> Rect {
         return Rect::default();
     };
     Rect::new(
-        first.1.x - 4,
-        first.1.y - 4,
-        (last.1.x + last.1.width as i32 + 8 - first.1.x) as u32,
-        first.1.height + 8,
+        first.1.x - 5,
+        first.1.y - 5,
+        (last.1.x + last.1.width as i32 + 10 - first.1.x) as u32,
+        first.1.height + 10,
     )
 }
 
+/// Whose box a control stands in, so that each moves on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Site {
+    #[default]
+    Channel,
+    Thread,
+    Private,
+}
 /// State of one round composer control.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Look {
+    pub site: Site,
     pub hover: bool,
     pub focus: bool,
+    pub pressed: bool,
+    /// What it opens is open.
     pub active: bool,
     pub disabled: bool,
+}
+/// What the send button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Go {
+    /// Folded away: there is nothing to send.
+    Away,
+    Ready,
+    /// `.waiting`: until the files are up.
+    Waiting,
+    /// `.sending`.
+    Sending,
 }
 
 fn circle(r: Rect) -> Rect {
@@ -173,20 +239,18 @@ impl ChatScene {
         let c = self.appearance.colors[role];
         Color::rgba(c.r, c.g, c.b, alpha)
     }
-    /// Hover surfaces fade in with the main pointer. Panels that track their
-    /// own pointer show them at once.
-    fn hover_alpha(&self) -> u8 {
-        if self.focus.hovered.is_some() {
-            (255. * self.fade.value()) as u8
-        } else {
-            255
-        }
-    }
     /// The field: `line-subtle` at rest, `line` and the hover surface while
     /// anything inside it has focus. There is no separate ring.
-    pub(crate) fn paint_box(&self, s: &mut Surface, r: Rect, focused: bool) {
-        s.rounded(r, 16, if focused { OVER } else { FIELD });
-        s.border(r, 16, 1, if focused { LINE } else { self.role_tint(4, 15) });
+    pub(crate) fn paint_box(&self, s: &mut Surface, r: Rect, site: Site, focused: bool) {
+        let (back, edge) = if focused {
+            (OVER, LINE)
+        } else {
+            (FIELD, self.appearance.tones.line_subtle)
+        };
+        let back = s.ease("composer.box.back", site, back, FAST);
+        s.rounded(r, 16, back);
+        let edge = s.ease("composer.box.edge", site, edge, FAST);
+        s.border(r, 16, 1, edge);
     }
     /// The page's `:focus-visible` round a disc: two pixels of the quiet
     /// accent, two away.
@@ -200,24 +264,25 @@ impl ChatScene {
         );
     }
     /// A round action: faint at rest, full ink with the hover surface when
-    /// pointed at or open.
-    pub(crate) fn paint_round(&self, s: &mut Surface, r: Rect, name: &str, look: Look) {
+    /// pointed at, and at 55 % while it can do nothing.
+    pub(crate) fn paint_round(&self, s: &mut Surface, r: Rect, name: &'static str, look: Look) {
         let c = circle(r);
-        if look.active {
-            s.rounded(c, c.width / 2, OVER)
-        } else if look.hover && !look.disabled {
-            s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
-        }
+        // In a wide row only GIF shows that what it opens is open.
+        let open = look.active && (name == "GIF" || self.fit().compact);
+        let tint = |role| self.role_tint(role, if look.disabled { 140 } else { 255 });
+        let back = match look {
+            _ if look.pressed && !look.disabled => tint(1),
+            _ if look.hover || open => tint(10),
+            _ => Color::default(),
+        };
+        let lit = look.hover || look.pressed || open;
+        let back = s.ease("composer.act.back", (look.site, name), back, FAST);
+        let color = tint(if lit { 4 } else { 6 });
+        let color = s.ease("composer.act.ink", (look.site, name), color, FAST);
+        s.rounded(c, c.width / 2, back);
         if look.focus {
             self.ring(s, r)
         }
-        let color = if look.disabled {
-            self.role_tint(6, 140)
-        } else if look.hover || look.active {
-            INK
-        } else {
-            DIM
-        };
         if name == "GIF" {
             // `.gif-trigger`: 10 px at 700, 0.01 em apart.
             let face = Face::new(10, 700).tracking(10);
@@ -252,98 +317,150 @@ impl ChatScene {
         );
         icon(s, "code", x, y, 18, LILAC)
     }
-    /// Send: an accent disc, dimmed while a send is in flight. A touch
-    /// pointer gets the full 44 px disc, a narrow window keeps 34 px.
-    pub(crate) fn paint_send(&self, s: &mut Surface, r: Rect, name: &str, look: Look, busy: bool) {
-        let d = if r.width > 34 && !self.shell.coarse {
-            34
+    /// How far to the right of their place the actions still are, while the
+    /// send button beside them unfolds or folds away. A finger's button has
+    /// its full width at once.
+    pub(crate) fn send_slide(&self, s: &mut Surface, site: Site, shown: bool) -> i32 {
+        let to = if shown { 1. } else { 0. };
+        let wide = s.ease("composer.send.wide", site, to, BASE);
+        if self.fit().coarse {
+            0
         } else {
-            r.width.min(r.height)
-        };
-        let c = Rect::new(
-            r.x + (r.width - d) as i32 / 2,
-            r.y + (r.height - d) as i32 / 2,
-            d,
-            d,
-        );
-        s.rounded(c, d / 2, if look.disabled { OVER } else { BRAND });
-        icon(
-            s,
-            name,
-            c.x + (d as i32 - 16) / 2,
-            c.y + (d as i32 - 16) / 2,
-            16,
-            if look.disabled { DIM } else { ON_BRAND },
-        );
-        if busy {
-            s.rounded(c, d / 2, self.role_tint(2, 115))
-        }
-        if look.focus {
-            self.ring(s, r)
+            (34. * (to - wide)).round() as i32
         }
     }
-    /// The bar over the field while replying, editing or deleting: web
-    /// `.comp-reply`, with the verb faint and the author in ink.
+    /// Send: an accent disc that grows in once there is something to send
+    /// and shrinks away with it, and stands back while it waits.
+    pub(crate) fn paint_send(&self, s: &mut Surface, r: Rect, look: Look, go: Go) {
+        let site = look.site;
+        let (level, size, wide) = match go {
+            Go::Away => (0., 0.6, 0.),
+            Go::Ready => (1., 1., 1.),
+            Go::Waiting => (0.45, 1., 1.),
+            Go::Sending => (0.55, 1., 1.),
+        };
+        let hot = look.hover && go == Go::Ready;
+        let back = if hot {
+            self.appearance.tones.accent_hover
+        } else {
+            BRAND
+        };
+        let level = s.ease("composer.send.level", site, level, BASE);
+        let size = s.ease("composer.send.size", site, size, BASE);
+        let wide = s.ease("composer.send.wide", site, wide, BASE);
+        let back = s.ease("composer.send.back", site, back, FAST);
+        if level <= 0. {
+            return;
+        }
+        let d = r.width.min(r.height);
+        let aside = if self.fit().coarse {
+            0.
+        } else {
+            d as f32 / 2. * (1. - wide)
+        };
+        s.group(Pose::faded(level).scaled(size).moved(aside, 0.), r, |s| {
+            s.rounded(r, d / 2, back);
+            let inset = (d as i32 + 1 - 15) / 2;
+            icon(s, "send", r.x + inset, r.y + inset, 15, ON_BRAND);
+            if look.focus {
+                self.ring(s, r)
+            }
+        });
+    }
+    /// The bar over the field while replying: web `.comp-reply`, with the
+    /// verb faint and the author in ink.
     pub(crate) fn paint_bar(
         &self,
         s: &mut Surface,
         r: Rect,
         parts: [(&str, Face, Color); 3],
-        end: i32,
+        close: Option<(Rect, Look)>,
     ) {
-        s.rounded(r, 10, PANEL);
-        s.border(r, 10, 1, self.role_tint(4, 15));
-        let mut x = r.x + 13;
-        for (text, face, color) in parts {
-            if text.is_empty() || x >= end {
-                continue;
+        let tones = &self.appearance.tones;
+        let pose = s.play("composer.bar", (), &BAR_IN);
+        s.group(pose, r, |s| {
+            s.rounded(r, 10, tones.surface_pop);
+            s.border(r, 10, 1, tones.line_subtle);
+            let end = match close {
+                Some((x, _)) => x.x - 10,
+                None => r.x + r.width as i32 - 11,
+            };
+            let mut x = r.x + 13;
+            for (text, face, color) in parts {
+                if text.is_empty() || x >= end {
+                    continue;
+                }
+                let y = r.y + centred(face.size(), r.height);
+                view::label_face(s, x, y, end, text, face, color);
+                x += face.width(text) as i32 + 6;
             }
-            let y = r.y + centred(face.size(), r.height);
-            view::label_face(s, x, y, end, text, face, color);
-            x += face.width(text) as i32 + 5;
-        }
+            if let Some((r, look)) = close {
+                self.paint_close(s, r, look)
+            }
+        });
     }
     /// Web `.comp-lead`: the plus, faint at rest and muted while the field
-    /// has focus.
+    /// has focus. It is a cross while what it opened is open.
     pub(crate) fn paint_lead(&self, s: &mut Surface, r: Rect, look: Look, within: bool) {
         let c = circle(r);
-        if look.hover {
-            s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
-        }
+        let back = match look {
+            _ if look.pressed => PANEL,
+            _ if look.hover || look.active => OVER,
+            _ => Color::default(),
+        };
+        let color = if look.hover || look.pressed || look.active {
+            INK
+        } else if within {
+            BODY
+        } else {
+            DIM
+        };
+        let back = s.ease("composer.lead.back", look.site, back, FAST);
+        let color = s.ease("composer.lead.ink", look.site, color, BASE);
+        s.rounded(c, c.width / 2, back);
         if look.focus {
             self.ring(s, r)
         }
-        let rest = if within { BODY } else { DIM };
         icon(
             s,
-            "plus",
+            if look.active { "x" } else { "plus" },
             c.x + (c.width as i32 - 18) / 2,
             c.y + (c.height as i32 - 18) / 2,
             18,
-            if look.hover { INK } else { rest },
+            color,
         )
     }
+    /// `.comp-reply-x`, all of `r`.
     pub(crate) fn paint_close(&self, s: &mut Surface, r: Rect, look: Look) {
-        let c = Rect::new(
-            r.x + (r.width as i32 - 24) / 2,
-            r.y + (r.height as i32 - 24) / 2,
-            24,
-            24,
-        );
-        if look.hover {
-            s.rounded(c, 6, OVER)
-        }
+        let (back, color) = if look.hover {
+            (OVER, INK)
+        } else {
+            (Color::default(), DIM)
+        };
+        let back = s.ease("composer.bar.close.back", look.site, back, FAST);
+        let color = s.ease("composer.bar.close.ink", look.site, color, FAST);
+        s.rounded(r, 6, back);
         if look.focus {
-            self.rail_ring(s, c, 6, 2, false)
+            self.rail_ring(s, r, 6, 2, false)
         }
-        icon(
-            s,
-            "x",
-            c.x + 5,
-            c.y + 5,
-            14,
-            if look.hover { INK } else { DIM },
-        )
+        let inset = (r.width as i32 - 14) / 2;
+        icon(s, "x", r.x + inset, r.y + inset, 14, color)
+    }
+    /// `.composer-error` under a box: 12 px at 1.5, six under it.
+    pub(crate) fn paint_refusal(&self, s: &mut Surface, frame: Rect, words: &str) {
+        let y = frame.y + frame.height as i32 + 6 + centred_in(12, 1800, 18);
+        let face = Face::regular(12);
+        for (i, line) in face.wrap(words, frame.width).enumerate() {
+            face.draw(s, frame.x, y + 18 * i as i32, line, RED);
+        }
+    }
+}
+/// What `.composer-error` takes under a box `width` wide.
+pub(crate) fn refusal_height(words: &str, width: u32) -> u32 {
+    if words.is_empty() {
+        0
+    } else {
+        6 + 18 * Face::regular(12).line_count(words, width)
     }
 }
 
@@ -362,7 +479,54 @@ impl ChatScene {
         self.live.is_some() && self.chips.any(self.active)
     }
     pub(super) fn compact_composer(&self, g: &Geometry) -> bool {
-        self.live.is_some() && (g.w < 768 || self.shell.coarse)
+        self.fit_at(g.w).compact
+    }
+    pub(super) fn fit_at(&self, w: u32) -> Fit {
+        let live = self.live.is_some();
+        Fit {
+            compact: live && (w < 768 || self.shell.coarse),
+            coarse: live && self.shell.coarse,
+        }
+    }
+    pub(crate) fn fit(&self) -> Fit {
+        self.fit_at(self.geometry.w)
+    }
+    /// What the bar of a reply takes over the channel's field in a window
+    /// `w` wide, its margin included.
+    pub(super) fn reply_bar(&self, w: u32) -> u32 {
+        match (&self.room().mode, self.fit_at(w).compact) {
+            (None, _) => 0,
+            (_, true) => 66,
+            (_, false) => 46,
+        }
+    }
+    /// The top of all that stands on the channel's field.
+    pub(crate) fn over_bar(&self) -> i32 {
+        self.over_chips() - self.reply_bar(self.geometry.w) as i32
+    }
+    /// The corner of what the web hangs over the open field: 20 px from
+    /// the right edge of its form and 4 px into it.
+    pub(crate) fn popover_corner(&self) -> (i32, i32) {
+        if self.panel.reading() {
+            let r = self.panel_rect();
+            let top = self.thread_field_top(&self.thread_box(r));
+            return (r.x + r.width as i32 - 20, top - 4);
+        }
+        let into = if self.geometry.w < 768 { 2 } else { 0 };
+        (self.geometry.end() - 20, self.over_bar() + into)
+    }
+    /// Why the last message did not go, under the channel's field until
+    /// the next is written.
+    pub(crate) fn refuse(&mut self, room: usize, why: &str) {
+        let Some(at) = self.rooms.get_mut(room) else {
+            return;
+        };
+        if at.refusal != why {
+            at.refusal = why.into();
+            if room == self.active {
+                self.relayout();
+            }
+        }
     }
     /// Right-hand actions in web order. The touch row keeps emoji and the
     /// microphone, which gives way to send once there is something to send;
@@ -393,28 +557,31 @@ impl ChatScene {
         .collect()
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
-        let touch = self.compact_composer(g);
-        // A command in the field takes the row between the plus and send.
-        if !self.panel.reading()
-            && let Some(height) = self.argument_height(g.field.width, g.w)
-        {
-            let bottom = g.field.y + g.field.height as i32;
-            g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
-            g.viewport.height = g.viewport.height.saturating_sub(height - 54);
-            let r = row(g.field, 1, touch, true, 1, true);
-            (g.lead, g.text, g.send) = (r.lead, r.text, r.send);
-            g.slots.clear();
-            return;
-        }
+        let fit = self.fit_at(g.w);
         let code = self.room().language().is_some();
         // The code's own bar stands in the plus's place.
         let lead = self.live.is_some() && !code;
         let slots = self.composer_slots(g);
         let send = self.show_send();
-        let bottom = g.field.y + g.field.height as i32;
+        let told = refusal_height(&self.room().refusal, g.field.width);
+        g.viewport.height = g.viewport.height.saturating_sub(told);
+        // A finger's taller box stands in the middle of the same band.
+        let low = if fit.coarse && g.w >= 768 { 3 } else { 0 };
+        let bottom = g.field.y + g.field.height as i32 + low - told as i32;
+        // A command in the field takes the row between the plus and send.
+        if !self.panel.reading()
+            && let Some(height) = self.argument_height(g.field.width, g.w)
+        {
+            g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
+            g.viewport.height = g.viewport.height.saturating_sub(height - low as u32 - 54);
+            let r = row(g.field, 1, fit, true, 1, true);
+            (g.lead, g.text, g.send) = (r.lead, r.text, r.send);
+            g.slots.clear();
+            return;
+        }
         // A time for the draft takes room from the words: the chip where the
         // row has room for it, and the wider send button.
-        let size = if touch { 44 } else { 34 };
+        let size = fit.buttons().1;
         let (shift, grow) = self.channel_time_room(g.field, send.then_some(size));
         let narrowed = |t: Rect| {
             Rect::new(
@@ -424,7 +591,7 @@ impl ChatScene {
                 t.height,
             )
         };
-        let probe = narrowed(row(g.field, 1, touch, lead, slots.len(), send).text);
+        let probe = narrowed(row(g.field, 1, fit, lead, slots.len(), send).text);
         let count = if self.room().draft.body.is_empty() && probe.width > 0 && probe.width < 220 {
             wrap(&self.composer_hint(), 15, probe.width)
                 .take(2)
@@ -438,16 +605,16 @@ impl ChatScene {
             .min(g.viewport.height.saturating_sub(40) / ROW + 1)
             .max(1);
         let tray = if code { 32 } else { 0 };
-        let height = box_height(rows, touch) + tray;
+        let height = box_height(rows, fit) + tray;
         g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
-        g.viewport.height = g.viewport.height.saturating_sub(height - 54);
+        g.viewport.height = g.viewport.height.saturating_sub(height - low as u32 - 54);
         let inner = Rect::new(
             g.field.x,
             g.field.y + tray as i32,
             g.field.width,
             height - tray,
         );
-        let mut r = row(inner, rows, touch, lead, slots.len(), send);
+        let mut r = row(inner, rows, fit, lead, slots.len(), send);
         // The send button widens to the left to say it schedules.
         r.send = Rect::new(
             r.send.x - grow as i32,
@@ -466,9 +633,7 @@ impl ChatScene {
     /// Web `.fmt-pop`: bold, italic, strike, spoiler and inline code in a
     /// small bar right-aligned over the composer.
     pub(super) fn format_rects(&self) -> Vec<(Control, Rect)> {
-        let g = &self.geometry;
-        let top = self.over_chips() - if self.room().mode.is_some() { 42 } else { 0 };
-        format_bar(g.field, top, self.compact_composer(g))
+        format_bar(self.popover_corner(), self.fit().compact)
     }
     /// The open formatting bar, padding included.
     pub(super) fn format_pop(&self) -> Option<Rect> {
@@ -485,10 +650,9 @@ impl ChatScene {
             self.chip_controls(list);
             return self.waiting_controls(list);
         }
-        let y = self.over_chips() - 42;
-        let cx = g.field.x + g.field.width as i32 - 23;
-        let size = if self.compact_composer(g) { 44 } else { 30 };
-        let cancel = Rect::new(cx - size / 2, y + 18 - size / 2, size as u32, size as u32);
+        let size = if self.fit().compact { 44 } else { 24 };
+        let right = g.field.x + g.field.width as i32 - 11;
+        let cancel = Rect::new(right - size, self.over_bar() + 8, size as u32, size as u32);
         list.push((Control::Cancel, cancel));
         self.chip_controls(list);
         self.waiting_controls(list)
@@ -575,7 +739,8 @@ impl ChatScene {
     fn look(&self, c: Control) -> Look {
         Look {
             hover: self.focus.hovered == Some(c),
-            focus: self.focus.focused == Some(c),
+            focus: self.keyed(self.focus.focused == Some(c)),
+            pressed: self.focus.pressed == Some(c),
             ..Look::default()
         }
     }
@@ -587,8 +752,8 @@ impl ChatScene {
         let g = &self.geometry;
         let control = |c: Control| list.iter().find(|p| p.0 == c).map(|p| p.1);
         if let Some(mode) = &self.room().mode {
-            let bar = Rect::new(g.field.x, self.over_chips() - 42, g.field.width, 36);
-            let end = control(Cancel).map_or(bar.x + bar.width as i32 - 12, |r| r.x - 8);
+            let high = self.reply_bar(g.w) - 6;
+            let bar = Rect::new(g.field.x, self.over_bar(), g.field.width, high);
             let Mode::Reply(_, excerpt) = mode;
             let (author, preview) = excerpt.split_once(" · ").unwrap_or(("", excerpt.as_str()));
             let flat = preview.replace('\n', " ");
@@ -599,14 +764,13 @@ impl ChatScene {
                 (author, Face::new(13, 600), INK),
                 (flat.as_str(), plain, DIM),
             ];
-            self.paint_bar(s, bar, parts, end);
-            if let Some(r) = control(Cancel) {
-                self.paint_close(s, r, self.look(Cancel));
-            }
+            let close = control(Cancel).map(|r| (r, self.look(Cancel)));
+            self.paint_bar(s, bar, parts, close);
         }
         self.paint_chips(s);
         self.paint_waiting(s, list);
-        self.paint_box(s, g.field, self.composer_focused());
+        self.paint_box(s, g.field, Site::Channel, self.composer_focused());
+        self.paint_refusal(s, g.field, &self.room().refusal);
         if self.commanding() {
             self.paint_channel_time(s, None, false);
             if let Some(r) = control(Attach) {
@@ -627,8 +791,30 @@ impl ChatScene {
             control(Send),
             pending || scheduling || self.chips_go() && self.chips.blocked(self.active),
         );
+        let empty = self.live.is_some() && self.room().draft.body.trim().is_empty();
+        let go = if pending || scheduling {
+            Go::Sending
+        } else if self.chips_go() && self.chips.blocked(self.active) {
+            Go::Waiting
+        } else if empty && !self.chips_go() {
+            Go::Away
+        } else {
+            Go::Ready
+        };
+        let slide = if timed {
+            0
+        } else {
+            self.paint_send(s, g.send, self.look(Send), go);
+            self.send_slide(s, Site::Channel, go != Go::Away)
+        };
         for &(c, r) in list {
             let look = self.look(c);
+            let r = match c {
+                Format | CodeMode | Gif | Emoji | Record => {
+                    Rect::new(r.x + slide, r.y, r.width, r.height)
+                }
+                _ => r,
+            };
             match c {
                 Attach => {
                     let active = self.plus_open();
@@ -676,20 +862,6 @@ impl ChatScene {
                     },
                 ),
                 Language => self.paint_code_header(s, r, g.field.x + g.field.width as i32 - 10),
-                Send if timed => {}
-                Send => self.paint_send(
-                    s,
-                    r,
-                    "send",
-                    Look {
-                        disabled: !pending
-                            && self.room().draft.body.trim().is_empty()
-                            && !self.chips_go(),
-                        ..look
-                    },
-                    // Web `.send.waiting`: dimmed until the files are up.
-                    pending || self.chips_go() && self.chips.blocked(self.active),
-                ),
                 _ => {}
             }
         }
@@ -697,7 +869,7 @@ impl ChatScene {
             let hovered = self.focus.hovered;
             let focused = self.focus.focused;
             self.paint_format_bar(s, &self.format_rects(), |c| {
-                (hovered == Some(c), focused == Some(c))
+                (hovered == Some(c), self.keyed(focused == Some(c)))
             });
         }
     }
@@ -708,8 +880,19 @@ impl ChatScene {
         rects: &[(Control, Rect)],
         state: impl Fn(Control) -> (bool, bool),
     ) {
-        use Control::*;
         let pop = bar_area(rects);
+        let pose = s.play("composer.format", (), &POP_IN);
+        s.group(pose, pop, |s| self.paint_format(s, pop, rects, state));
+    }
+    fn paint_format(
+        &self,
+        s: &mut Surface,
+        pop: Rect,
+        rects: &[(Control, Rect)],
+        state: impl Fn(Control) -> (bool, bool),
+    ) {
+        use Control::*;
+        self.rail_pop_shadow(s, pop, 10, 255);
         s.rounded(pop, 10, PANEL);
         s.border(pop, 10, 1, LINE);
         for &(c, r) in rects {
@@ -718,7 +901,7 @@ impl ChatScene {
                 s.rounded(r, 7, OVER)
             }
             if focus {
-                s.border(r, 7, 2, LILAC)
+                self.rail_ring(s, r, 7, 1, true)
             }
             let name = match c {
                 Style(Key::Bold) => "bold",
@@ -730,9 +913,9 @@ impl ChatScene {
             icon(
                 s,
                 name,
-                r.x + (r.width as i32 - 18) / 2,
-                r.y + (r.height as i32 - 18) / 2,
-                18,
+                r.x + (r.width as i32 + 1 - 17) / 2,
+                r.y + (r.height as i32 + 1 - 17) / 2,
+                17,
                 if hover { INK } else { BODY },
             )
         }

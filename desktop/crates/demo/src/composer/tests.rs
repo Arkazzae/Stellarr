@@ -1,3 +1,4 @@
+use super::Fit;
 use crate::*;
 use stellarr_client::{
     chat_ops::{Op, ResultView},
@@ -261,6 +262,8 @@ fn channel_row_keeps_web_order_sizes_and_send_rule() {
         c.pointer_coarse(coarse);
         let touch = w < 768 || coarse;
         let (size, plus) = if touch { (44, 44) } else { (34, 30) };
+        // Send grows for a finger, not for a narrow window.
+        let go = if coarse { 44 } else { 34 };
         let check = |c: &ChatScene| {
             let g = &c.geometry;
             let centre = g.field.y + g.field.height as i32 / 2;
@@ -270,7 +273,11 @@ fn channel_row_keeps_web_order_sizes_and_send_rule() {
                 row.push((Send, r));
             }
             for (i, &(key, r)) in row.iter().enumerate() {
-                let side = if key == Attach { plus } else { size };
+                let side = match key {
+                    Attach => plus,
+                    Send => go,
+                    _ => size,
+                };
                 assert_eq!((r.width, r.height), (side, side), "{key:?} at {w}");
                 assert_eq!(r.intersection(g.field), Some(r), "{key:?} at {w}");
                 assert!(r.intersection(g.text).is_none(), "{key:?} at {w}");
@@ -283,7 +290,7 @@ fn channel_row_keeps_web_order_sizes_and_send_rule() {
         assert!(rect(&c, Send).is_none(), "{w}: nothing to send");
         if touch {
             assert_eq!(slots(&c), [Emoji, Record]);
-            assert_eq!(c.geometry.field.height, 62);
+            assert_eq!(c.geometry.field.height, if coarse { 60 } else { 62 });
         } else {
             assert_eq!(slots(&c), [Format, CodeMode, Gif, Emoji, Record]);
             assert_eq!(c.geometry.field.height, 54);
@@ -326,11 +333,18 @@ fn composer_grows_to_eight_rows_or_a_third_of_the_window() {
         let bottom = c.geometry.field.y + c.geometry.field.height as i32;
         let viewport = c.geometry.viewport.height;
         c.event(Event::Text("Jeden\nDwa".into()), 0);
-        assert_eq!(c.geometry.field.height, composer::box_height(2, false));
+        assert_eq!(
+            c.geometry.field.height,
+            composer::box_height(2, Fit::default())
+        );
         assert_eq!(c.geometry.text.height, 2 * composer::ROW);
         c.event(Event::Text(lines.clone()), 0);
         let g = &c.geometry;
-        assert_eq!(g.field.height, composer::box_height(rows, false), "{h}");
+        assert_eq!(
+            g.field.height,
+            composer::box_height(rows, Fit::default()),
+            "{h}"
+        );
         assert_eq!(g.text.height, rows * composer::ROW);
         assert_eq!(
             g.field.y + g.field.height as i32,
@@ -365,9 +379,9 @@ fn format_popover_applies_one_style_and_closes_like_web() {
         ]
     );
     let pop = c.format_pop().unwrap();
-    assert!(pop.y + pop.height as i32 <= field.y);
+    assert_eq!((pop.width, pop.height), (183, 42));
+    assert_eq!(pop.y + pop.height as i32, field.y);
     assert_eq!(pop.x + pop.width as i32, field.x + field.width as i32);
-    assert!(rects.iter().all(|(_, r)| (r.width, r.height) == (32, 32)));
     assert!(pop.intersection(c.geometry.viewport).is_some());
     press(&mut c, rects[0].1);
     assert!(!c.shell.format, "applying a style closes the popover");
@@ -396,13 +410,17 @@ fn reply_bar_names_the_author_and_cancels() {
         let mut c = channel(w, 700);
         c.activate(Reply(1));
         let g = &c.geometry;
-        let bar = Rect::new(g.field.x, g.field.y - 42, g.field.width, 36);
+        let (side, high) = if w < 768 { (44, 60) } else { (24, 40) };
+        let bar = Rect::new(g.field.x, g.field.y - 6 - high, g.field.width, high as u32);
+        assert_eq!(c.over_bar(), bar.y);
+        // The messages end over the bar, as they did over the field.
+        let plain = channel(w, 700);
+        let v = g.viewport.height + high as u32 + 6;
+        assert_eq!(plain.geometry.viewport.height, v);
         let cancel = rect(&c, Cancel).unwrap();
-        let side = if w < 768 { 44 } else { 30 };
         assert_eq!((cancel.width, cancel.height), (side, side));
-        assert!(cancel.intersection(g.field).is_none());
-        assert!(cancel.x + cancel.width as i32 <= bar.x + bar.width as i32);
-        assert!(cancel.x > bar.x + bar.width as i32 / 2);
+        assert_eq!(cancel.y - bar.y, 8);
+        assert_eq!(cancel.x + side as i32 + 11, bar.x + bar.width as i32);
         let mut s = Surface::recorder(w, 700);
         c.draw(&mut s);
         press(&mut c, cancel);
@@ -476,13 +494,15 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
         let mut c = thread(w, 700);
         let r = c.panel_rect();
         let touch = w < 768;
+        let high = |rows| composer::box_height(rows, c.fit());
+        let (one, three) = (high(1), high(3));
         let laid = c.thread_box(r);
         assert_eq!(laid.frame.x, r.x + 16);
         assert_eq!(
             laid.frame.y + laid.frame.height as i32,
             r.y + r.height as i32 - 16
         );
-        assert_eq!(laid.frame.height, composer::box_height(1, touch));
+        assert_eq!(laid.frame.height, one);
         assert!(laid.send.is_none());
         if touch {
             assert_eq!(thread_slots(&c), [Emoji, Record]);
@@ -493,17 +513,17 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
         assert_eq!(body.y + body.height as i32, laid.frame.y - 8);
         c.event(Event::Text("Jeden\nDwa\nTrzy".into()), 0);
         let grown = c.thread_box(r);
-        assert_eq!(grown.frame.height, composer::box_height(3, touch));
-        assert_eq!(c.thread_body().height, body.height - 2 * composer::ROW);
+        assert_eq!(grown.frame.height, three);
+        assert_eq!(c.thread_body().height, body.height - (three - one));
         assert!(grown.send.is_some());
         if touch {
             assert_eq!(thread_slots(&c), [Emoji], "{w}");
         }
         let centre = grown.frame.y + grown.frame.height as i32 / 2;
         let side = if touch { 44 } else { 34 };
-        let mut row: Vec<Rect> = grown.slots.iter().map(|p| p.1).collect();
-        row.push(grown.send.unwrap());
-        for b in row {
+        let mut row: Vec<_> = grown.slots.iter().map(|p| (p.1, side)).collect();
+        row.push((grown.send.unwrap(), 34));
+        for (b, side) in row {
             assert_eq!((b.width, b.height), (side, side));
             assert!((b.y + b.height as i32 / 2 - centre).abs() <= 1);
             assert_eq!(b.intersection(grown.frame), Some(b));
@@ -555,7 +575,8 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         let (frame, send, slots, _, bottom) = c.dm_probe();
         let (x, width) = c.dm_area();
         assert_eq!((frame.x, frame.width), (x, width), "the row spans the area");
-        assert!(frame.height <= composer::box_height(2, touch), "{w}");
+        let two = composer::box_height(2, c.fit());
+        assert!(frame.height <= two, "{w}");
         assert_eq!(frame.y + frame.height as i32, 700 - 16);
         assert!(send.is_none());
         if touch {
@@ -568,7 +589,7 @@ fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
         c.event(Event::Text("druga".into()), 0);
         let (grown, send, _, body, lifted) = c.dm_probe();
         assert_eq!(body, "Hej\ndruga", "Shift+Enter keeps the line");
-        assert_eq!(grown.height, composer::box_height(2, touch));
+        assert_eq!(grown.height, two);
         assert_eq!(
             bottom - lifted,
             (grown.height - frame.height) as i32,
@@ -695,4 +716,74 @@ fn composer_buttons_carry_the_web_labels() {
     assert!(labels(&c).iter().any(|l| l == web!("composer.cancelReply")));
     c.activate(Delete(2));
     assert!(labels(&c).iter().any(|l| l == web!("common.remove")));
+}
+
+#[test]
+fn a_refused_message_says_why_under_the_box_until_one_writes_on() {
+    use crate::accessibility::Snapshot;
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = channel(1280, 800);
+    let (field, viewport) = (c.geometry.field, c.geometry.viewport);
+    c.event(Event::Text("Hej".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Send(..))));
+    // Nothing is said while it is on its way.
+    assert_eq!(c.geometry.viewport, viewport);
+    c.finish_send(0, Some("offline"));
+    // One line of 18 px and the 6 px over it lift the box.
+    assert_eq!(c.geometry.field.y, field.y - 24);
+    assert_eq!(c.geometry.viewport.height, viewport.height - 24);
+    assert!(c.live.as_ref().unwrap().notice.is_empty());
+    let read = |c: &ChatScene| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let why = Some(web!("composer.sendFailed"));
+        tree.items.iter().any(|i| i.node.label() == why)
+    };
+    assert!(read(&c));
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(c.geometry.field, field);
+    assert!(!read(&c));
+    assert_eq!(c.room().draft.body, "Hej!");
+}
+
+#[test]
+fn a_refused_reply_says_why_under_the_threads_box() {
+    let mut c = thread(1280, 800);
+    let frame = |c: &ChatScene| c.thread_box(c.panel_rect()).frame;
+    let before = frame(&c);
+    c.event(Event::Text("Hej".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.take_action().is_some());
+    c.finish_send(0, Some("offline"));
+    // The panel is narrow: two lines.
+    let lifted = before.y - frame(&c).y;
+    assert_eq!((lifted - 6) % 18, 0);
+    assert!(lifted >= 24);
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(frame(&c), before);
+}
+
+#[test]
+fn the_send_button_grows_in_and_pushes_the_actions_aside() {
+    use stellarr_ui::motion::Reduce;
+    let mut c = channel(1280, 800);
+    let mut s = Surface::new(1280, 800);
+    let slide = |c: &ChatScene, s: &mut Surface, now, shown| {
+        s.frame(now, Reduce::Off);
+        c.draw(s);
+        c.send_slide(s, super::Site::Channel, shown)
+    };
+    assert_eq!(slide(&c, &mut s, 0, false), 0);
+    let before = rect(&c, Control::Emoji).unwrap().x;
+    c.event(Event::Text("H".into()), 0);
+    // The action's place is 36 px to the left at once; it is drawn on its
+    // way there, 2 px off the moment the button's margin counts.
+    assert_eq!(before - rect(&c, Control::Emoji).unwrap().x, 36);
+    assert_eq!(slide(&c, &mut s, 100, true), 34);
+    let half = slide(&c, &mut s, 140, true);
+    assert!((1..34).contains(&half), "{half}");
+    assert_eq!(slide(&c, &mut s, 240, true), 0);
+    c.event(Event::Key(Key::Backspace), 0);
+    assert_eq!(slide(&c, &mut s, 300, false), -34);
+    assert_eq!(slide(&c, &mut s, 440, false), 0);
 }
