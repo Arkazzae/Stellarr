@@ -15,6 +15,7 @@ use stellarr_engine::wire::{Key, KeyKind, Pointer, modifiers};
 use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::Run;
 use support::instance::{Instance, ORIGIN};
+use support::{cpu_ticks, family};
 
 /// The `<option>` background the page sets, which only the list shows.
 const OPTION: [u8; 3] = [12, 200, 34];
@@ -332,5 +333,61 @@ fn select_lists_are_drawn_into_the_picture() {
         run.idle(Duration::from_millis(50));
     }
     assert!(run.find(OPTION).is_none(), "the list stayed drawn");
+    run.engine.close(Duration::from_secs(5));
+}
+
+/// CPU of the helper's processes over `time`, in percent of one core, the
+/// pictures a second the app got, and what the page said of its last
+/// second: animation frames, timer ticks of ten a second, visibility.
+fn sample(run: &mut Run, time: Duration) -> (f64, f64, String) {
+    let root = run.engine.pid().expect("a helper process");
+    let before: Vec<(u32, u64)> = family(root)
+        .into_iter()
+        .map(|p| (p.pid, cpu_ticks(p.pid)))
+        .collect();
+    let frames = run.frames;
+    let start = Instant::now();
+    run.idle(time);
+    let seconds = start.elapsed().as_secs_f64();
+    let used: u64 = before
+        .into_iter()
+        .map(|(pid, ticks)| cpu_ticks(pid).saturating_sub(ticks))
+        .sum();
+    let second = findings(run, "second").pop().unwrap_or_default();
+    (
+        used as f64 / seconds,
+        (run.frames - frames) as f64 / seconds,
+        second,
+    )
+}
+
+/// Why a page out of the app's sight runs on at full speed: the web client
+/// parks an activity's frame with `visibility: hidden` in a shown page, and
+/// the engine keeps animating such a frame of another origin. What a page
+/// repainting every frame costs meanwhile.
+#[test]
+#[ignore = "a measurement; needs the engine pack, STELLARR_API_BIN and sqlite3"]
+fn a_hidden_frame_animates_on_as_on_the_web() {
+    let instance = Instance::start();
+    let mut run = open(&instance, "input-hidden");
+    run.click(700, 200);
+    run.idle(Duration::from_millis(200));
+    key(&run, KeyKind::Down, 0x4d, 58, 'm', 0);
+    key(&run, KeyKind::Up, 0x4d, 58, 'm', 0);
+    assert!(expect(&mut run, "second", None, Duration::from_secs(5)).is_some());
+    let (cpu, frames, second) = sample(&mut run, Duration::from_secs(5));
+    eprintln!(
+        "REPORT repainting every frame: helper {cpu:.1}% of a core, {frames:.1} pictures/s; the page's last second [frames, ticks, visibility]: {second}"
+    );
+    let shown = expect(&mut run, "inner", None, Duration::from_secs(3));
+    key(&run, KeyKind::Down, 0x48, 43, 'h', 0);
+    key(&run, KeyKind::Up, 0x48, 43, 'h', 0);
+    run.idle(Duration::from_millis(3500));
+    let hidden = findings(&run, "inner").pop();
+    eprintln!(
+        "REPORT a frame of another origin: shown {shown:?}, hidden {hidden:?} animation frames a second"
+    );
+    let rate = |v: &Option<String>| v.as_deref().and_then(|v| v.parse::<u32>().ok());
+    assert!(rate(&hidden).is_some_and(|n| n >= 30), "{hidden:?}");
     run.engine.close(Duration::from_secs(5));
 }
