@@ -52,8 +52,6 @@ const REPLACED: &str = "Rozmowa została przeniesiona do innej karty lub urządz
 const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
 const REVOKED: &str = "Nie masz już dostępu do tego kanału głosowego.";
 const ENCRYPTION: &str = "Zmiana szyfrowania zakończyła rozmowę.";
-// Never shown: a plain call goes on encrypted, on a new connection.
-const FOLLOW: &str = "follow";
 
 /// Someone seated in a voice room, as the server lists them in the
 /// bootstrap and in `VoiceParticipantChanged`.
@@ -935,8 +933,6 @@ struct Link {
     // A plain call's conversation was switched on, or the other side
     // encrypts: the call asks for an epoch to follow them with.
     follow: bool,
-    // The frame keys it follows with, for the next connection.
-    followed: Option<sframe::Session>,
     // The other side agreed on how the call is protected at least once, so
     // a later disagreement waits rather than ends it.
     agreed: bool,
@@ -1213,7 +1209,6 @@ async fn join(
             epochs: Vec::new(),
             rekey: false,
             follow: false,
-            followed: None,
             agreed: false,
             ws: socket::open(api).await?,
             direct: target.direct,
@@ -1273,28 +1268,7 @@ async fn join(
     })
     .await
     .map_err(|_| CONNECT)??;
-    let (mut target, mut crypto) = (target.clone(), crypto);
-    loop {
-        let result = peer::run(&mut link, &target, settings, out, crypto, requests).await;
-        let Some(session) = link.followed.take().filter(|_| result == Err(FOLLOW)) else {
-            return result.map_err(|e| if e == FOLLOW { LOST } else { e });
-        };
-        // As the web's follow (webrtc.ts 1087–1115): the seat stays, and a
-        // new media session carries the call encrypted from now on.
-        link.encrypted = true;
-        link.directory.encrypt();
-        link.directory.local_id = Some(session.local_id.clone());
-        link.forget_session();
-        link.session = link.invoke("OpenMediaSession").await?["sessionId"]
-            .as_str()
-            .ok_or(INVALID)?
-            .to_string();
-        link.state(true, [false; 2], None).await?;
-        out.emit(Event::Voice(Update::Encrypted(target.generation)))
-            .await;
-        target.encrypted = true;
-        crypto = Some(session);
-    }
+    peer::run(&mut link, target, settings, out, crypto, requests).await
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

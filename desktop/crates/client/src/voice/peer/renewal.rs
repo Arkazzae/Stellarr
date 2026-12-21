@@ -69,6 +69,15 @@ impl Renewal {
         self.due = Some(now + self.pause.mul_f64(stretch));
         false
     }
+    /// The call changed how it is protected: the next session opens now,
+    /// with a fresh run of replacements, and a wait under way is dropped
+    /// (webrtcSfu.ts `renew`).
+    pub fn fresh(&mut self, now: Instant) {
+        *self = Self {
+            due: Some(now),
+            ..Self::new(self.pause)
+        };
+    }
     pub fn connected(&mut self, now: Instant) {
         self.asked = None;
         self.up = Some(now);
@@ -170,6 +179,34 @@ mod tests {
         now += S;
         assert_eq!(r.tick(now), Some(Step::Lost));
         assert_eq!(lose_and_open(&mut r, &mut now, 0.), Some(4 * S));
+    }
+
+    #[test]
+    fn a_change_of_protection_opens_at_once_with_a_fresh_run() {
+        let mut r = Renewal::new(2 * S);
+        let mut now = Instant::now();
+        for _ in 0..2 {
+            lose_and_open(&mut r, &mut now, 0.).unwrap();
+        }
+        // Lost a third time, and waiting 8 s: the change opens now.
+        assert!(!r.lost(now, 0.));
+        r.fresh(now);
+        assert_eq!(r.tick(now), Some(Step::Open));
+        r.connected(now);
+        // The wait it dropped never opens another.
+        for _ in 0..20 {
+            now += S;
+            assert_eq!(r.tick(now), None);
+        }
+        // It did not count: three replacements again before giving up.
+        for pause in [2, 4, 8] {
+            assert_eq!(lose_and_open(&mut r, &mut now, 0.), Some(pause * S));
+        }
+        assert!(r.lost(now, 0.));
+        // Even a call that gave up starts over.
+        r.fresh(now);
+        assert_eq!(r.tick(now), Some(Step::Open));
+        assert_eq!(lose_and_open(&mut r, &mut now, 0.), Some(2 * S));
     }
 
     #[test]

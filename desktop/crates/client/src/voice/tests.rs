@@ -906,16 +906,17 @@ async fn seat_with_offer(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net:
 
 /// The next session's opening on the same seat, after its pause: 200 to
 /// 300 ms in tests for the web's 2 to 3 s, then twice and four times that.
-async fn open(
+async fn open_on(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     id: u64,
     pause: u64,
+    room: &str,
 ) {
     let at = Instant::now();
     let req = request(ws).await;
     assert_eq!(
         (&req["id"], &req["method"], &req["args"]),
-        (&json!(id), &json!("OpenMediaSession"), &json!(["room"]))
+        (&json!(id), &json!("OpenMediaSession"), &json!([room]))
     );
     let waited = at.elapsed().as_millis() as u64;
     assert!(
@@ -965,9 +966,9 @@ async fn a_lost_media_session_is_replaced_on_the_same_seat() {
             json!({"type":"error","id":id,"error":"Media sessions open too fast."}).to_string()
         };
         ws.send(Message::text(closed("sid"))).await.unwrap();
-        open(&mut ws, 6, 200).await;
+        open_on(&mut ws, 6, 200, "room").await;
         ws.send(Message::text(refused(6))).await.unwrap();
-        open(&mut ws, 7, 400).await;
+        open_on(&mut ws, 7, 400, "room").await;
         let opened = json!({"type":"result","id":7,"value":{"sessionId":"sid2"}});
         ws.send(Message::text(opened.to_string())).await.unwrap();
         // Opened, the new connection is offered, and nothing else is said.
@@ -984,7 +985,7 @@ async fn a_lost_media_session_is_replaced_on_the_same_seat() {
         assert!(quiet.is_err(), "{quiet:?}");
         // A refused signal of this session loses it as a close would.
         ws.send(Message::text(refused(8))).await.unwrap();
-        open(&mut ws, 9, 800).await;
+        open_on(&mut ws, 9, 800, "room").await;
         // A fourth loss in a row gives up, once.
         ws.send(Message::text(refused(9))).await.unwrap();
         loop {
@@ -1151,6 +1152,150 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
         assert!(!ui.encrypted());
         ui.update(Update::Encrypted(1));
         assert!(ui.encrypted());
+    };
+    tokio::select! {
+        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
+        _=mail.forward(&output)=>unreachable!(),
+        _=answer=>panic!(),
+        _=hub=>{},
+        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+    }
+}
+
+#[tokio::test]
+async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() {
+    // As the web's `renew` (webrtcSfu.ts): a plain call that follows its
+    // conversation into encryption while it waits to replace a lost
+    // session opens the encrypted one at once, with a fresh run of
+    // replacements, and the wait it dropped opens nothing.
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        origin: format!("http://{}", socket.local_addr().unwrap()),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    let (mut ui, rx) = controls();
+    let (events, mut updates) = mpsc::channel(10);
+    let output = Output {
+        events,
+        wake: Box::new(|| {}),
+    };
+    let mail = outbox::Outbox::default();
+    ui.call("dm", "Mira", "peer", false);
+    let (_ends, keys) = watch::channel(());
+    let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let answer = async {
+        while let Some(ask) = asked.recv().await {
+            match ask {
+                crate::e2ee::CallKeys::Plain(_, _, reply) => {
+                    let _ = reply.send(Ok(()));
+                }
+                crate::e2ee::CallKeys::Follow(id, peer, reply) => {
+                    assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
+                    let directory = json!({
+                        "encryption": {"state": "on", "currentEpochId": "now"},
+                        "currentEpoch": {"id": "now", "sequence": 3},
+                    });
+                    let epoch = crate::e2ee::Epoch::sample("dm", "me", "peer", directory);
+                    let _ = reply.send(Ok(Arc::new(epoch)));
+                }
+                _ => panic!("a plain call asks only to start and to follow"),
+            }
+        }
+        std::future::pending::<()>().await
+    };
+    let hub = async {
+        let (tcp, _) = socket.accept().await.unwrap();
+        let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+        for (id, method) in [
+            (1, "JoinVoice"),
+            (2, "OpenMediaSession"),
+            (3, "SendVoiceSignal"),
+            (4, "SendMediaSignal"),
+        ] {
+            let req = request(&mut ws).await;
+            assert_eq!((&req["id"], &req["method"]), (&json!(id), &json!(method)));
+            if id < 3 {
+                let value = if id == 1 {
+                    json!(null)
+                } else {
+                    json!({"sessionId":"sid"})
+                };
+                let result = json!({"type":"result","id":id,"value":value});
+                ws.send(Message::text(result.to_string())).await.unwrap();
+            }
+        }
+        // Lost: the next session waits 200 to 300 ms. The conversation is
+        // switched on meanwhile.
+        let at = Instant::now();
+        let closed = json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"dm","sessionId":"sid"}});
+        ws.send(Message::text(closed.to_string())).await.unwrap();
+        let on = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"on"}}});
+        ws.send(Message::text(on.to_string())).await.unwrap();
+        let open = request(&mut ws).await;
+        assert_eq!(
+            (&open["id"], &open["method"]),
+            (&json!(5), &json!("OpenMediaSession"))
+        );
+        assert!(
+            at.elapsed() < Duration::from_millis(190),
+            "{:?}",
+            at.elapsed()
+        );
+        let result = json!({"type":"result","id":5,"value":{"sessionId":"sid2"}});
+        ws.send(Message::text(result.to_string())).await.unwrap();
+        // The new session's first word says the call encrypts, and it is
+        // offered.
+        let state = request(&mut ws).await;
+        assert_eq!(state["method"], "SendVoiceSignal");
+        let payload = state["args"][0]["payload"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(payload).unwrap()["encrypted"],
+            true
+        );
+        let offer = request(&mut ws).await;
+        assert_eq!(
+            (&offer["id"], &offer["method"]),
+            (&json!(7), &json!("SendMediaSignal"))
+        );
+        assert_eq!(offer["args"][0]["sessionId"], "sid2");
+        // The wait it dropped would have opened by now.
+        let quiet = timeout(Duration::from_millis(600), ws.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        loop {
+            match updates.recv().await {
+                Some(Event::Voice(Update::Encrypted(1))) => break,
+                Some(Event::Voice(Update::Failed(..) | Update::MediaLost(_))) | None => {
+                    panic!("the call ended")
+                }
+                _ => {}
+            }
+        }
+        // It counted as no loss: three replacements again before giving up.
+        let refused = |id: u64| json!({"type":"error","id":id}).to_string();
+        let closed = json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"dm","sessionId":"sid2"}});
+        ws.send(Message::text(closed.to_string())).await.unwrap();
+        open_on(&mut ws, 8, 200, "dm").await;
+        ws.send(Message::text(refused(8))).await.unwrap();
+        open_on(&mut ws, 9, 400, "dm").await;
+        ws.send(Message::text(refused(9))).await.unwrap();
+        open_on(&mut ws, 10, 800, "dm").await;
+        ws.send(Message::text(refused(10))).await.unwrap();
+        loop {
+            match updates.recv().await {
+                Some(Event::Voice(Update::MediaLost(1))) => break,
+                Some(Event::Voice(Update::Failed(..))) | None => panic!("the call ended"),
+                _ => {}
+            }
+        }
     };
     tokio::select! {
         _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),

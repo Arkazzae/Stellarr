@@ -246,6 +246,11 @@ impl Peer {
         } else {
             self.screen
         };
+        // A picture encoded for the last connection's layers, before the
+        // capture heard of this one's, goes nowhere.
+        if packet.simulcast != self.simulcast {
+            return Ok(());
+        }
         let data = match &mut self.crypto {
             Some(session) => session.seal(
                 if source == Source::Camera { 1 } else { 2 },
@@ -514,6 +519,10 @@ pub(super) async fn run(
     let mut replacements = renewal::Renewal::new(renewal::PAUSE);
     // The next session's offer, until the hub opens that session.
     let mut offer: Option<Value> = None;
+    // The keys a plain call follows its conversation with, for the next
+    // session, and that session's first word says the call encrypts.
+    let mut followed: Option<sframe::Session> = None;
+    let mut restate = false;
     let mut devices = audio::Devices::default();
     devices.route(&target.routes);
     peer.mixer.configure(&target.routes)?;
@@ -558,13 +567,21 @@ pub(super) async fn run(
     let (mut looking, mut following): (Option<Asked>, Option<Asked>) = (None, None);
     let mut lookups = Lookups::default();
     loop {
-        if std::mem::take(&mut lost) {
+        let follows = followed.take();
+        if std::mem::take(&mut lost) || follows.is_some() {
             let now = Instant::now();
             // As the web's (webrtcSfu.ts `replace`): the lost connection
             // closes at once, so nothing of it plays, and the next session
             // waits its pause. The microphone, the captures, the keys and
-            // the clocks the packets are timed by go on into it.
-            if replacements.lost(now, renewal::random()) {
+            // the clocks the packets are timed by go on into it. One that
+            // follows into encryption opens at once and counts as no loss.
+            if let Some(session) = follows {
+                // An encrypted call sends its pictures in one layer, as the
+                // web's does.
+                (peer.crypto, peer.simulcast) = (Some(session), false);
+                restate = true;
+                replacements.fresh(now);
+            } else if replacements.lost(now, renewal::random()) {
                 out.emit(Event::Voice(Update::MediaLost(target.generation)))
                     .await;
             }
@@ -905,6 +922,7 @@ pub(super) async fn run(
                 lost|=std::mem::take(&mut link.gone);
                 // The hub opened the next session: its connection is offered.
                 if std::mem::take(&mut link.opened) && let Some(offer)=offer.take(){
+                    if std::mem::take(&mut restate){link.state(muted,published,peer.watching.as_ref()).await?;}
                     link.signal("offer",offer).await?;
                 }
             }
@@ -955,8 +973,15 @@ pub(super) async fn run(
                     && let Ok(session)=epoch.session(&target.id,&target.peer_id)
                 {
                     link.epochs.push(epoch.id().to_owned());
-                    link.followed=Some(session);
-                    return Err(FOLLOW);
+                    // As the web's follow (webrtc.ts 1087–1115, webrtcSfu.ts
+                    // `renew`): the seat stays, and a new media session
+                    // carries the call encrypted from now on, opened at once
+                    // with a fresh run of replacements.
+                    link.encrypted=true;
+                    link.directory.encrypt();
+                    link.directory.local_id=Some(session.local_id.clone());
+                    followed=Some(session);
+                    out.emit(Event::Voice(Update::Encrypted(target.generation))).await;
                 }
             }
             _=tick.tick()=>{
@@ -1107,6 +1132,28 @@ mod tests {
     use super::*;
     use stellarr_media::core::{Core, CoreConfig};
 
+    // A call with layers that follows into encryption renews into one
+    // layer, and a picture its capture still encoded in two goes nowhere.
+    #[test]
+    fn following_into_encryption_drops_the_layers() {
+        let local = "192.0.2.9:45000".parse().unwrap();
+        let now = Instant::now();
+        let layered = |offer: &Value| offer["sdp"].as_str().unwrap().contains("a=simulcast");
+        let (mut peer, offer) = Peer::new(local, now, true).unwrap();
+        assert!(layered(&offer));
+        assert!(layered(&peer.renew(local, now).unwrap()));
+        peer.simulcast = false;
+        assert!(!layered(&peer.renew(local, now).unwrap()));
+        let picture = video::Encoded {
+            layer: video::Layer::Thumb,
+            codec: Codec::Vp8,
+            data: vec![0; 10],
+            keyframe: true,
+            at_us: 0,
+            simulcast: true,
+        };
+        assert_eq!(peer.video(Source::Camera, picture, now), Ok(()));
+    }
     #[test]
     fn layered_subscriptions_are_the_webs() {
         let local = "192.0.2.9:45000".parse().unwrap();
