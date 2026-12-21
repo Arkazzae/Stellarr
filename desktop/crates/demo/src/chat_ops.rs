@@ -441,14 +441,14 @@ impl ChatScene {
     pub(super) fn open_directory(&mut self) {
         servers::choose(&mut self.tools, servers::Step::Menu)
     }
+    /// The one way into the inbox: the card opens at once and fills when
+    /// the first page arrives.
     pub(super) fn open_notifications(&mut self) {
         let op = Op::Agenda(stellarr_client::chat_ops::agenda::Request::Inbox(None));
-        self.tools.show(
-            web!("channel.notifications"),
-            "",
-            vec![run(tr!("Odśwież", "Refresh", "Aktualisieren"), op)],
-        );
+        self.tools
+            .show(web!("notifications.title"), "", vec![run("", op)]);
         self.choose(0);
+        self.tools.agenda = Some(Box::new(agenda::Sheet::loading_inbox()));
     }
     pub(crate) fn thread_link(&mut self, m: Arc<Wire>, url: String) {
         self.confirm_link(url);
@@ -811,6 +811,9 @@ impl ChatScene {
             }
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
+                let Some(view) = self.inbox_result(view) else {
+                    return;
+                };
                 use stellarr_client::{chat_ops::agenda::View, live::Target};
                 let watch = match &view {
                     View::Inbox(page) => {

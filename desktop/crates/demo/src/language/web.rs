@@ -491,6 +491,8 @@ macro_rules! web {
     ("event.list") => { tr!("Wydarzenia", "Events", "Veranstaltungen") };
     ("event.signOut") => { tr!("Wypisz się", "Sign out", "Abmelden") };
     ("event.signUp") => { tr!("Zapisz się", "Sign up", "Anmelden") };
+    ("format.agoJustNow") => { tr!("przed chwilą", "just now", "gerade eben") };
+    ("format.agoYesterday") => { tr!("wczoraj", "yesterday", "gestern") };
     ("friends.activeNow") => { tr!("Aktywni teraz", "Active now", "Jetzt aktiv") };
     ("friends.activityEmpty") => { tr!("Gdy znajomi pojawią się w sieci, zobaczysz ich tutaj.", "When friends come online, they will appear here.", "Wenn Freunde online gehen, werden sie hier erscheinen.") };
     ("friends.addFriend") => { tr!("Dodaj znajomego", "Add friend", "Freund hinzufügen") };
@@ -559,6 +561,7 @@ macro_rules! web {
     ("notifications.event.changedBody") => { tr!("Zmienił się czas albo miejsce wydarzenia.", "The event's time or place changed.", "Zeit oder Ort der Veranstaltung haben sich geändert.") };
     ("notifications.event.reminderBody") => { tr!("Wydarzenie, na które się zapisałeś, zaraz się zaczyna.", "An event you signed up for is about to start.", "Eine Veranstaltung, für die du angemeldet bist, beginnt gleich.") };
     ("notifications.event.seatBody") => { tr!("Ktoś się wypisał i miejsce z listy rezerwowej jest teraz Twoje.", "Someone signed out, and the seat from the waitlist is now yours.", "Jemand hat sich abgemeldet, und der Platz von der Warteliste gehört jetzt dir.") };
+    ("notifications.inviteJoin") => { tr!("Dołącz do serwera", "Join server", "Server beitreten") };
     ("notifications.loadOlder") => { tr!("Pokaż starsze", "Show older", "Ältere anzeigen") };
     ("notifications.markAllRead") => { tr!("Przeczytaj wszystkie", "Mark all as read", "Alle als gelesen markieren") };
     ("notifications.open") => { tr!("Otwórz powiadomienia", "Open notifications", "Benachrichtigungen öffnen") };

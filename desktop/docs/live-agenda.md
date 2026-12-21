@@ -1,6 +1,6 @@
 # Live updates and scheduled messages
 
-The bell displays the server's unread inbox count, capped at 99. Invitations can appear on every server. Open the bell and select **Wszystkie zaplanowane wiadomości** to see your pending and failed messages across servers and direct conversations. The channel queue and DM clock still show only messages for that destination.
+The bell displays the server's unread inbox count, capped at 99. Invitations can appear on every server. Open **Wszystkie serwery i rozmowy** from a channel queue to see your pending and failed messages across servers and direct conversations. The channel queue and DM clock still show only messages for that destination.
 
 Select an item to see its destination, attachments and delivery time. Missing names fall back to identifiers. Save edits before sending immediately. A failed message can be retried or removed. If a conversation now requires encryption, remove its scheduled message and compose a new one in the secured conversation.
 

@@ -88,10 +88,17 @@ impl ChatScene {
         &mut self,
         channels: &[String],
         read: Read,
-        result: Result<Page, &'static str>,
+        mut result: Result<Page, &'static str>,
     ) {
-        if let Ok(Page::Agenda(View::Inbox(page))) = &result {
+        if let Ok(Page::Agenda(View::Inbox(page))) = &mut result {
             self.inbox_unread = page.unread_count;
+            for n in &mut page.items {
+                n.channel_index = n
+                    .target
+                    .as_ref()
+                    .and_then(|t| t.channel_id.as_ref())
+                    .and_then(|id| channels.iter().position(|k| k == id));
+            }
         }
         if channels
             .get(self.active)
@@ -210,8 +217,10 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.chat_result(0, ResultView::Agenda(page(4)));
     let menu = c.reads("me", "server", &channels, false).pop().unwrap();
     c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(3))));
-    assert!(c.tools.title.contains('3'));
-    c.choose(0);
+    let unread = |c: &ChatScene| c.tools.agenda.as_ref()?.inbox.as_ref().map(|i| i.unread);
+    assert_eq!(unread(&c), Some(3));
+    c.event(crate::Event::Tab { reverse: false }, 0);
+    c.event(crate::Event::Key(crate::Key::Enter), 0);
     assert!(matches!(
         c.take_action(),
         Some(Action::Chat(

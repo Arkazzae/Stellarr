@@ -1024,15 +1024,20 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     use stellarr_client::chat_ops::ResultView;
-                    if let ResultView::Agenda(
-                        stellarr_client::chat_ops::agenda::View::Notification(n),
-                    ) = &mut result
-                    {
-                        n.channel_index = n
-                            .target
-                            .as_ref()
-                            .and_then(|t| t.channel_id.as_ref())
-                            .and_then(|id| self.ids.iter().position(|k| k == id));
+                    if let ResultView::Agenda(view) = &mut result {
+                        use stellarr_client::chat_ops::agenda::View;
+                        let notices = match view {
+                            View::Notification(n) => std::slice::from_mut(&mut **n),
+                            View::Inbox(page) => &mut page.items[..],
+                            _ => &mut [],
+                        };
+                        for n in notices {
+                            n.channel_index = n
+                                .target
+                                .as_ref()
+                                .and_then(|t| t.channel_id.as_ref())
+                                .and_then(|id| self.ids.iter().position(|k| k == id));
+                        }
                     }
                     if let ResultView::Servers(response) = &result
                         && chat.accepts_server_reply(i, response, now)

@@ -55,6 +55,8 @@ pub struct Inbox {
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
     pub id: String,
+    #[serde(default)]
+    pub sequence: u64,
     pub title: String,
     pub body: String,
     pub read_at: Option<String>,

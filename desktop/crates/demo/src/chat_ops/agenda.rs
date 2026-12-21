@@ -1,5 +1,6 @@
 mod event_sheet;
 mod events;
+mod inbox;
 mod picker;
 mod sheet;
 use super::*;
@@ -128,18 +129,6 @@ pub(super) fn worded(n: &stellarr_client::chat_ops::agenda::Notification) -> (St
         _ => (n.title.clone(), n.body.clone()),
     }
 }
-/// The inbox's count as the web caps it: "Nieprzeczytane: 99+".
-pub(super) fn unread_label(count: u64) -> String {
-    if count == 0 {
-        return web!("notifications.allRead").into();
-    }
-    let n = if count > 99 {
-        "99+".into()
-    } else {
-        count.to_string()
-    };
-    tr_fmt!("Nieprzeczytane: {n}", "Unread: {n}", "Ungelesen: {n}")
-}
 fn copy(text: &str, width: u32) -> Vec<Choice> {
     wrap(text, 15, width.saturating_sub(80).clamp(100, 480))
         .filter(|line| !line.is_empty())
@@ -194,43 +183,8 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
     let mut items = vec![];
     let title = match view {
         View::Inbox(page) => {
-            if page.unread_count > 0 {
-                items.push(request(web!("notifications.markAllRead"), Request::ReadAll));
-            }
-            if page.items.is_empty() {
-                items.push((web!("notifications.emptyTitle").into(), Pick::Info));
-                items.extend(copy(web!("notifications.emptyBody"), width));
-            }
-            for n in page.items {
-                let title = worded(&n).0;
-                items.push(request(
-                    format!("{}{title}", if n.read_at.is_none() { "●  " } else { "" }),
-                    Request::Read(n.id),
-                ));
-            }
-            if let Some(next) = page.next_before_sequence {
-                items.push(request(
-                    web!("notifications.loadOlder"),
-                    Request::Inbox(Some(next)),
-                ))
-            }
-            items.push(request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Inbox(None),
-            ));
-            items.push(request(
-                tr!(
-                    "Wszystkie zaplanowane wiadomości",
-                    "All scheduled messages",
-                    "Alle geplanten Nachrichten"
-                ),
-                Request::AccountQueue,
-            ));
-            format!(
-                "{} · {}",
-                web!("notifications.title"),
-                unread_label(page.unread_count)
-            )
+            inbox::show_inbox(t, page);
+            return;
         }
         View::Notification(n) => {
             let (title, body) = worded(&n);
@@ -806,6 +760,7 @@ fn notices_are_worded_in_the_reader_language_and_capped() {
     let notice =
         |title: &str, body: &str, source: Option<Source>, target: Option<Target>| Notification {
             id: "n".into(),
+            sequence: 0,
             title: title.into(),
             body: body.into(),
             read_at: None,
@@ -835,10 +790,7 @@ fn notices_are_worded_in_the_reader_language_and_capped() {
     );
     assert_eq!(worded(&seat).0, "You have a seat: Raid");
     assert_eq!(worded(&invite).1, "Ola invited you to join Gwiazdy.");
-    assert_eq!(unread_label(120), "Unread: 99+");
     sign_in(Locale::Pl);
     assert_eq!(worded(&seat).1, web!("notifications.event.seatBody"));
     assert_eq!(worded(&plain), ("Build done".into(), "Green".into()));
-    assert_eq!(unread_label(0), "Wszystko przeczytane");
-    assert_eq!(unread_label(7), "Nieprzeczytane: 7");
 }
