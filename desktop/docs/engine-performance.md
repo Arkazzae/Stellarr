@@ -99,3 +99,21 @@ The candidate below applies only that change to `eb9a0c555`. Each baseline has i
 | 420703382 | 10,000 | 111.06 | 117.73 | +6.7% | 181.96 | 139.27 |
 
 The 10,000-row candidate improved against `eb9a0c555` in all six pairs and remained slower at p50 than `420703382` in four. The 1,000-row case retained a small slowdown. Allocator behavior and host load vary across platforms. The timings cannot establish the size of the effect on another CI runner.
+
+## Native window
+
+The application measures its own window. From the desktop workspace run `cargo run --release --locked -p stellarr-desktop --features stage-bench -- --benchmark`, or `--idle` or `--smoke-test` in place of `--benchmark`.
+
+- `--benchmark` scrolls the long fixture channel for 120 frames after 10 warmups. It reports percentiles for CPU recording, GPU submission and the queue wait, the bytes written to the GPU per frame and the pictures left out because the sprite space was full. `STELLARR_BENCH_STAGE=main`, `popout` or `pip` shows a call stage with eight cameras and a screen at 960 × 540 instead, and first compares each window's picture with the CPU's. `STELLARR_BENCH_RESIZE=1` moves the right edge by 40 px on every frame and adds the time each resize took.
+- `--idle` lets the window settle for 3 s and then counts wakeups, frames and process CPU time over three phases of `STELLARR_IDLE_SECONDS` (20 by default): without the focus, with it, and covered. With `STELLARR_BENCH_STAGE=main` it idles on the call stage.
+- `--smoke-test` compares the GPU's readback with the CPU's picture on eight frames and fails on a difference above 2 in any channel. `STELLARR_SMOKE_LOSE_GPU=n` destroys the device after frame n, as a driver reset does, and every later frame must match on the new device.
+
+On X11, `WINIT_X11_SCALE_FACTOR=1.5` draws at 150 %. The runs below used Xvfb with a 3840 × 2160 screen and Mesa's lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan`), so the queue wait measures a CPU rasterizer rather than a GPU.
+
+### Ubuntu with lavapipe, 21 December 2026
+
+AMD Ryzen 9 9900X, Ubuntu 24.04.5, Rust 1.100.1, release builds with `stage-bench`, one run per row on a shared host. Stage 1 is `515d62207` on `3d8c15d75`.
+
+The chat scene idles the same before and after stage 1 at 1×: 6 wakeups a minute without the focus, 3 with it and 3 covered, no frames, and at most 0.5 ms of CPU a second. It has no deadlines, so it cannot show the deadline and covered-window changes. On the call stage at 1× after stage 1, the window woke 186 times a minute without the focus and 183 with it, drew 123 frames a minute and used 108.5 and 109.5 ms of CPU a second. Covered, it woke 6 times a minute, drew nothing and used no measurable CPU. The call stage was not measured before stage 1.
+
+The device-loss smoke test at 150 % lost the device after frame 3, took a new one and matched the CPU on all eight frames.
