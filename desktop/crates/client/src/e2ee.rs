@@ -979,8 +979,8 @@ impl Vault {
     /// encrypted calls with them are refused, here and after a restart,
     /// until the code is compared and confirmed again. Messages stay
     /// readable under codes confirmed before; a call under way goes on.
-    pub fn differ(&mut self, peer: &str) {
-        self.locker.trust.differ(peer);
+    pub fn differ(&mut self, peer: &str) -> ResultWire<()> {
+        self.locker.trust.differ(peer)
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {
         setup::safety(&self.open_for(id).ok_or(LOCKED)?.directory)
@@ -1009,7 +1009,7 @@ impl Vault {
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || me == peer
-            || !self.locker.trust.bind(id, peer)
+            || !self.locker.trust.bind(id, peer)?
         {
             return Err(LOCKED);
         }
@@ -1018,6 +1018,8 @@ impl Vault {
             if pin != expected {
                 return Err(LOCKED);
             }
+            // Kept on this device before anything counts it as confirmed.
+            self.locker.trust.verify(peer, &pin)?;
             // As the web's setVerified, the code is kept whatever the open
             // conversation was opened with. An epoch made under another
             // code stops sending; the next send or call makes one for
@@ -1031,7 +1033,6 @@ impl Vault {
                 open.directory = keys.clone();
             }
             self.remember(peer, pin.clone(), &keys);
-            self.locker.trust.verify(peer, &pin);
         }
         Ok(pin)
     }
@@ -1085,7 +1086,7 @@ impl Vault {
                     Some("off" | "requested")
                 ))
             || me == peer
-            || !self.locker.trust.bind(id, peer)
+            || !self.locker.trust.bind(id, peer)?
         {
             return Err(LOCKED);
         }
@@ -1246,7 +1247,7 @@ impl Vault {
         self.ready(id, peer)?;
         // As the web's send (client.ts 1176): a conversation this device
         // bound to someone else refuses as a changed code and locks nothing.
-        if !self.locker.trust.bind(id, peer) {
+        if !self.locker.trust.bind(id, peer)? {
             return Err(CHANGED);
         }
         let Some(open) = self.open_for(id) else {

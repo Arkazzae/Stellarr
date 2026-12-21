@@ -163,7 +163,7 @@ async fn sign_out_wipes_key_material_and_keeps_confirmations() {
     let mut first = locker(&store, &dir).await;
     first.keep(&own, &payload).await;
     first.keep_device(&device_public, device_raw.as_ref()).await;
-    first.trust.verify("peer-1", &code('1'));
+    first.trust.verify("peer-1", &code('1')).unwrap();
     first.forget().await;
     assert!(!store.holds(&first.item));
     assert!(first.account(&own).await.unwrap().is_none());
@@ -277,8 +277,8 @@ async fn confirmations_survive_a_restart_and_flag_a_changed_code() {
     let store = Arc::new(Memory::default());
     let mut first = locker(&store, &dir).await;
     assert!(!first.trust.changed("peer-1", &code('1')));
-    first.trust.verify("peer-1", &code('1'));
-    assert!(first.trust.bind("conversation-1", "peer-1"));
+    first.trust.verify("peer-1", &code('1')).unwrap();
+    assert_eq!(first.trust.bind("conversation-1", "peer-1"), Ok(true));
     first.trust.know(
         "peer-1",
         &json!({"keyId":"key-1","algorithm":"x25519","publicKey":BASE64.encode(&[1; 32])}),
@@ -286,11 +286,11 @@ async fn confirmations_survive_a_restart_and_flag_a_changed_code() {
     let mut second = locker(&store, &dir).await;
     assert!(!second.trust.changed("peer-1", &code('1')));
     assert!(second.trust.changed("peer-1", &code('2')));
-    assert!(second.trust.bind("conversation-1", "peer-1"));
-    assert!(!second.trust.bind("conversation-1", "peer-2"));
+    assert_eq!(second.trust.bind("conversation-1", "peer-1"), Ok(true));
+    assert_eq!(second.trust.bind("conversation-1", "peer-2"), Ok(false));
     assert_eq!(second.trust.known("peer-1").len(), 1);
     // A new confirmation keeps the earlier code for history.
-    second.trust.verify("peer-1", &code('2'));
+    second.trust.verify("peer-1", &code('2')).unwrap();
     let third = locker(&store, &dir).await;
     let verified = &third.trust.verified["peer-1"];
     assert_eq!(verified.code, Some(code('2')));
@@ -303,15 +303,15 @@ async fn codes_said_to_differ_are_kept_until_a_code_is_confirmed() {
     let store = Arc::new(Memory::default());
     let mut first = locker(&store, &dir).await;
     assert!(first.trust.verification("peer-1").is_none());
-    first.trust.verify("peer-1", &code('1'));
+    first.trust.verify("peer-1", &code('1')).unwrap();
     let mut second = locker(&store, &dir).await;
     assert_eq!(
         second.trust.verification("peer-1").unwrap().code,
         Some(code('1'))
     );
     // As the web stores it: no code, the old one kept for history.
-    second.trust.differ("peer-1");
-    second.trust.differ("peer-1");
+    second.trust.differ("peer-1").unwrap();
+    second.trust.differ("peer-1").unwrap();
     let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
     let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(file["verified"]["peer-1"]["code"], Value::Null);
@@ -322,7 +322,7 @@ async fn codes_said_to_differ_are_kept_until_a_code_is_confirmed() {
     // No code matches, not even the one confirmed before.
     assert!(third.trust.changed("peer-1", &code('1')));
     assert!(third.trust.changed("peer-1", &code('2')));
-    third.trust.verify("peer-1", &code('2'));
+    third.trust.verify("peer-1", &code('2')).unwrap();
     let fourth = locker(&store, &dir).await;
     assert!(!fourth.trust.changed("peer-1", &code('2')));
     assert_eq!(
@@ -332,22 +332,65 @@ async fn codes_said_to_differ_are_kept_until_a_code_is_confirmed() {
 }
 
 #[tokio::test]
-async fn an_invalid_trust_file_is_ignored() {
+async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
+    let store = Arc::new(Memory::default());
+    let path = |dir: &Dir| dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
+    for body in [
+        json!({"version":1,"verified":{"peer-1":{"code":"12345","previous":[],"at":"now"}}})
+            .to_string(),
+        json!({"version":1,"verified":{"peer-1":{"code":null,"previous":["12345"],"at":"now"}}})
+            .to_string(),
+        json!({"version":1,"peers":{"../x":"peer-1"}}).to_string(),
+        json!({"version":1,"known":{"peer-1":[{"keyId":"k","algorithm":"x25519","publicKey":"short"}]}})
+            .to_string(),
+        json!({"version":2,"verified":{"peer-1":{"code":code('1'),"previous":[],"at":"now"}}})
+            .to_string(),
+        "{\"version\":1,\"verified\":".into(),
+    ] {
+        let dir = Dir::new();
+        store_file(&path(&dir), body.as_bytes()).unwrap();
+        let mut first = locker(&store, &dir).await;
+        let trust = &mut first.trust;
+        // Not taken for an empty file: everyone counts as said to differ.
+        assert!(trust.damaged());
+        assert_eq!(trust.verification("peer-1").unwrap().code, None);
+        assert!(trust.changed("peer-1", &code('1')) && !trust.may_read("peer-1", &code('1')));
+        // Nothing is written over it.
+        assert_eq!(trust.bind("conversation-1", "peer-1"), Ok(true));
+        assert_eq!(trust.differ("peer-1"), Err(TRUST));
+        let key = json!({"keyId":"key-1","algorithm":"x25519","publicKey":BASE64.encode(&[1; 32])});
+        trust.know("peer-1", &key);
+        assert!(trust.known("peer-1").is_empty());
+        assert_eq!(std::fs::read(path(&dir)).unwrap(), body.as_bytes());
+        // A restart finds it as it was.
+        assert!(locker(&store, &dir).await.trust.damaged());
+        // Confirming a code sets it aside and starts a new file.
+        first.trust.verify("peer-1", &code('1')).unwrap();
+        let aside = path(&dir).with_extension("trust.damaged");
+        assert_eq!(std::fs::read(aside).unwrap(), body.as_bytes());
+        let second = locker(&store, &dir).await;
+        assert!(!second.trust.damaged());
+        assert!(!second.trust.changed("peer-1", &code('1')));
+        assert!(second.trust.verification("peer-2").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_confirmation_that_cannot_be_kept_changes_nothing() {
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
-    let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
-    for body in [
-        json!({"version":1,"verified":{"peer-1":{"code":"12345","previous":[],"at":"now"}}}),
-        json!({"version":1,"verified":{"peer-1":{"code":null,"previous":["12345"],"at":"now"}}}),
-        json!({"version":1,"peers":{"../x":"peer-1"}}),
-        json!({"version":1,"known":{"peer-1":[{"keyId":"k","algorithm":"x25519","publicKey":"short"}]}}),
-        json!({"version":2,"verified":{"peer-1":{"code":code('1'),"previous":[],"at":"now"}}}),
-    ] {
-        store_file(&path, body.to_string().as_bytes()).unwrap();
-        let first = locker(&store, &dir).await;
-        assert!(first.trust.verified.is_empty() && first.trust.peers.is_empty());
-        assert!(first.trust.known.is_empty());
-    }
+    let mut first = locker(&store, &dir).await;
+    first.trust.verify("peer-1", &code('1')).unwrap();
+    // The directory turns into a file: nothing more can be written.
+    std::fs::remove_dir_all(&dir.0).unwrap();
+    std::fs::write(&dir.0, b"").unwrap();
+    let trust = &mut first.trust;
+    assert_eq!(trust.verify("peer-1", &code('2')), Err(TRUST));
+    assert_eq!(trust.differ("peer-1"), Err(TRUST));
+    assert_eq!(trust.bind("conversation-1", "peer-1"), Err(TRUST));
+    assert_eq!(trust.verification("peer-1").unwrap().code, Some(code('1')));
+    assert!(!trust.peers.contains_key("conversation-1"));
+    std::fs::remove_file(&dir.0).unwrap();
 }
 
 // The web fixture's account and conversation, served by a local stand-in.
@@ -555,7 +598,7 @@ async fn a_new_peer_key_confirmed_again_opens_without_a_new_epoch() {
     {
         let mut earlier = Locker::with(store.clone(), dir.path(), ORIGIN, &me).await;
         earlier.keep(&own, &payload).await;
-        earlier.trust.verify(&peer, &earlier_pin);
+        earlier.trust.verify(&peer, &earlier_pin).unwrap();
     }
     // The person made new account keys: the directory names the new key,
     // while the current epoch was made for the one confirmed before.
@@ -616,7 +659,7 @@ async fn a_confirmed_code_that_no_longer_matches_warns_instead_of_trusting() {
         // The code confirmed earlier belonged to the peer's previous key.
         let mut earlier = Locker::with(store.clone(), dir.path(), ORIGIN, &me).await;
         earlier.keep(own, &payload).await;
-        earlier.trust.verify(&peer, &code('9'));
+        earlier.trust.verify(&peer, &code('9')).unwrap();
     }
     let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
     for purpose in [Purpose::Active, Purpose::Read] {
@@ -682,7 +725,7 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
     let (stops, ends) = (vault.stops.subscribe(), vault.ends.subscribe());
     let transfer = vault.guarded(async { Ok(()) });
 
-    vault.differ(&peer);
+    vault.differ(&peer).unwrap();
     assert_eq!(vault.verification(&peer), Verification::Differs);
     assert!(matches!(vault.ready(&id, &peer), Err(CHANGED)));
     // The transfer and a call under way are not stopped, but a new call
@@ -739,7 +782,7 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
                     .await
                     .unwrap();
             }
-            vault.differ(&peer);
+            vault.differ(&peer).unwrap();
         }
         let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
         assert_eq!(vault.verification(&peer), Verification::Differs);
@@ -785,7 +828,7 @@ async fn a_conversation_stays_bound_to_its_first_peer() {
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
     let mut locker = Locker::with(store.clone(), dir.path(), ORIGIN, &me).await;
-    assert!(locker.trust.bind(&id, "another-peer"));
+    assert_eq!(locker.trust.bind(&id, "another-peer"), Ok(true));
     let (api, _) = serve(keys.clone(), json!({}));
     let mut vault = Vault::new(locker);
     assert_eq!(

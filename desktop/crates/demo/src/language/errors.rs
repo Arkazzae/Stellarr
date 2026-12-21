@@ -82,6 +82,7 @@ messages! {
     ("Ta osoba jest już na liście znajomych.", "Already on your friends list.", "Bereits in deiner Freundesliste."),
     ("Nie można zaprosić tej osoby. Sprawdź nazwę użytkownika.", "Cannot send request. Check username.", "Anfrage fehlgeschlagen. Benutzernamen prüfen."),
     ("Połączenie wymaga rozmowy bez E2EE.", "Calling requires a chat without E2EE.", "Anruf erfordert Chat ohne E2EE."),
+    ("Nie udało się zapisać kodu bezpieczeństwa na tym urządzeniu.", "Could not save the safety code on this device.", "Sicherheitscode konnte auf diesem Gerät nicht gespeichert werden."),
     ("Sprawdź kod zaproszenia lub nazwę serwera.", "Check invite code or server name.", "Einladungscode oder Servernamen prüfen."),
     ("Wypełnij pola z gwiazdką.", "Fill in the starred fields.", "Felder mit Stern ausfüllen."),
     ("Podaj liczbę całkowitą.", "Enter an integer.", "Ganze Zahl eingeben."),

@@ -457,7 +457,7 @@ impl Chat {
     // The safety code is confirmed here, as it stands on the server now.
     fn verify(&mut self) -> String {
         let pin = setup::safety(&self.stand.lock().unwrap().keys).unwrap();
-        self.vault.locker.trust.verify(&self.peer, &pin);
+        self.vault.locker.trust.verify(&self.peer, &pin).unwrap();
         pin
     }
     // Who made the epoch the server now sends under.
@@ -821,7 +821,7 @@ async fn a_retired_epoch_reads_only_under_a_code_that_may_be_read() {
     let new = sent(chat.send("new key").await, "new key")
         .encrypted
         .unwrap();
-    chat.vault.differ(&chat.peer);
+    chat.vault.differ(&chat.peer).unwrap();
     assert!(chat.vault.reader(&chat.id, &old).is_err());
     assert!(chat.vault.reader(&chat.id, &new).is_err());
 }

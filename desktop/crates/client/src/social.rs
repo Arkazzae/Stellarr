@@ -664,7 +664,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         }
         Op::Differ(peer) => {
             identifier(&peer)?;
-            vault.differ(&peer);
+            vault.differ(&peer)?;
             let kept = vault.verification(&peer);
             return Ok(View::Verification(peer, kept));
         }

@@ -466,6 +466,11 @@ impl Locker {
 pub(super) struct Trust {
     #[serde(skip)]
     path: Option<PathBuf>,
+    // A file that is there but does not read is never written over: everyone
+    // counts as said to differ until a code is confirmed, which sets it
+    // aside and starts a new one.
+    #[serde(skip)]
+    damaged: bool,
     version: u8,
     verified: BTreeMap<String, Verified>,
     peers: BTreeMap<String, String>,
@@ -480,6 +485,19 @@ pub(super) struct Verified {
     pub(super) at: String,
 }
 const KNOWN: usize = 16;
+// People and conversations kept, so the file stays under the size it is
+// read at: each person takes at most a few kilobytes.
+const PEOPLE: usize = 2048;
+const TRUST_LIMIT: u64 = 8 << 20;
+// What a damaged file says of everyone.
+static DAMAGED: Verified = Verified {
+    code: None,
+    previous: Vec::new(),
+    at: String::new(),
+};
+/// A confirmation, a binding or a report that could not be kept on this
+/// device: nothing changes until it can be.
+pub(crate) const TRUST: &str = "Nie udało się zapisać kodu bezpieczeństwa na tym urządzeniu.";
 
 fn safety_code(code: &str) -> bool {
     code.len() == 71
@@ -498,16 +516,27 @@ fn public_key(key: &Value) -> Option<Value> {
 }
 
 impl Trust {
+    // No file yet is an empty one. One that does not read, is too large or
+    // holds anything invalid is damaged, not missing.
     fn load(path: PathBuf) -> Self {
-        let mut trust = read_limited(&path, 1 << 20)
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .filter(Self::valid)
-            .unwrap_or_default();
+        let read = match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Self::default()),
+            _ => read_limited(&path, TRUST_LIMIT)
+                .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+                .filter(Self::valid),
+        };
+        let mut trust = read.unwrap_or_else(|| Self {
+            damaged: true,
+            ..Self::default()
+        });
         trust.path = Some(path);
         trust
     }
     fn valid(&self) -> bool {
         self.version == 1
+            && self.verified.len() <= PEOPLE
+            && self.peers.len() <= PEOPLE
+            && self.known.len() <= PEOPLE
             && self.verified.iter().all(|(peer, v)| {
                 http::valid_id(peer)
                     && v.code.as_deref().is_none_or(safety_code)
@@ -525,23 +554,48 @@ impl Trust {
                     && keys.iter().all(|k| public_key(k).as_ref() == Some(k))
             })
     }
-    fn save(&mut self) {
-        self.version = 1;
-        if let Some(path) = &self.path
-            && let Ok(bytes) = serde_json::to_vec(self)
-        {
-            let _ = store_file(path, &bytes);
+    // Written whole, or not at all: a damaged file stays as it is.
+    fn save(&mut self) -> ResultWire<()> {
+        if self.damaged {
+            return Err(TRUST);
         }
+        self.version = 1;
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let bytes = serde_json::to_vec(self).map_err(|_| TRUST)?;
+        if bytes.len() as u64 > TRUST_LIMIT {
+            return Err(TRUST);
+        }
+        store_file(path, &bytes).map_err(|_| TRUST)
     }
 
-    /// Pins the participant of a conversation on first use.
-    pub(super) fn bind(&mut self, conversation: &str, peer: &str) -> bool {
+    /// Whether the file did not read. Everyone counts as said to differ
+    /// until a code is confirmed.
+    #[cfg(test)]
+    pub(super) fn damaged(&self) -> bool {
+        self.damaged
+    }
+
+    /// Pins the participant of a conversation on first use. A pin that
+    /// cannot be kept refuses. Nothing is pinned while the file is damaged,
+    /// where everyone counts as said to differ anyway.
+    pub(super) fn bind(&mut self, conversation: &str, peer: &str) -> ResultWire<bool> {
         if let Some(bound) = self.peers.get(conversation) {
-            return bound == peer;
+            return Ok(bound == peer);
+        }
+        if self.damaged {
+            return Ok(true);
+        }
+        if self.peers.len() >= PEOPLE {
+            return Err(TRUST);
         }
         self.peers.insert(conversation.into(), peer.into());
-        self.save();
-        true
+        if let Err(error) = self.save() {
+            self.peers.remove(conversation);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     // The conversation bound to someone else, as another device's state
@@ -554,29 +608,39 @@ impl Trust {
     /// A confirmed code that no longer matches must be compared again. Codes
     /// said to differ never match.
     pub(super) fn changed(&self, peer: &str, code: &str) -> bool {
-        self.verified
-            .get(peer)
+        self.verification(peer)
             .is_some_and(|v| v.code.as_deref() != Some(code))
     }
 
-    pub(super) fn verify(&mut self, peer: &str, code: &str) {
-        self.record(peer, Some(code));
+    /// Kept on this device before it counts. Confirming a code is the way
+    /// out of a damaged file: that file is set aside, under `.damaged`, and
+    /// a new one starts with this confirmation alone.
+    pub(super) fn verify(&mut self, peer: &str, code: &str) -> ResultWire<()> {
+        if self.damaged {
+            let path = self.path.as_ref().ok_or(TRUST)?;
+            std::fs::rename(path, path.with_extension("trust.damaged")).map_err(|_| TRUST)?;
+            self.damaged = false;
+        }
+        self.record(peer, Some(code))
     }
 
     /// The codes differ: kept like a confirmation, so the block outlives a
     /// restart until the code is compared and confirmed again.
-    pub(super) fn differ(&mut self, peer: &str) {
-        self.record(peer, None);
+    pub(super) fn differ(&mut self, peer: &str) -> ResultWire<()> {
+        self.record(peer, None)
     }
 
-    // As the web: the code it replaces joins the earlier ones.
-    fn record(&mut self, peer: &str, code: Option<&str>) {
+    // As the web: the code it replaces joins the earlier ones. Nothing
+    // changes unless it is kept.
+    fn record(&mut self, peer: &str, code: Option<&str>) -> ResultWire<()> {
+        if self.damaged || !self.verified.contains_key(peer) && self.verified.len() >= PEOPLE {
+            return Err(TRUST);
+        }
         let mut previous = Vec::new();
-        if let Some(old) = self.verified.remove(peer) {
-            for c in old.previous.into_iter().chain(old.code) {
-                if !previous.contains(&c) {
-                    previous.push(c);
-                }
+        let old = self.verified.remove(peer);
+        for c in (old.iter()).flat_map(|o| o.previous.iter().chain(&o.code)) {
+            if !previous.contains(c) {
+                previous.push(c.clone());
             }
         }
         previous.retain(|c| Some(c.as_str()) != code);
@@ -591,10 +655,20 @@ impl Trust {
                 at: jiff::Timestamp::now().to_string(),
             },
         );
-        self.save();
+        let saved = self.save();
+        if saved.is_err() {
+            match old {
+                Some(old) => self.verified.insert(peer.into(), old),
+                None => self.verified.remove(peer),
+            };
+        }
+        saved
     }
 
     pub(super) fn verification(&self, peer: &str) -> Option<&Verified> {
+        if self.damaged {
+            return Some(&DAMAGED);
+        }
         self.verified.get(peer)
     }
 
@@ -602,14 +676,13 @@ impl Trust {
     /// nothing is kept for this person, or the code is the confirmed one or
     /// one confirmed before. Codes said to differ keep the earlier ones.
     pub(super) fn may_read(&self, peer: &str, code: &str) -> bool {
-        self.verified
-            .get(peer)
+        self.verification(peer)
             .is_none_or(|v| v.code.as_deref() == Some(code) || v.previous.iter().any(|c| c == code))
     }
 
     /// The codes `may_read` accepts, or None when it accepts any.
     pub(super) fn readable(&self, peer: &str) -> Option<Vec<String>> {
-        let v = self.verified.get(peer)?;
+        let v = self.verification(peer)?;
         Some(v.code.iter().chain(&v.previous).cloned().collect())
     }
 
@@ -617,16 +690,27 @@ impl Trust {
         self.known.get(peer).map_or(&[], Vec::as_slice)
     }
 
+    /// Remembers a person's public account key for history. One that cannot
+    /// be kept is not remembered: it would only widen what history reads.
     pub(super) fn know(&mut self, peer: &str, key: &Value) {
         let Some(key) = public_key(key) else { return };
-        let seen = self.known.entry(peer.into()).or_default();
-        if seen.contains(&key) {
+        if self.damaged
+            || self.known(peer).contains(&key)
+            || !self.known.contains_key(peer) && self.known.len() >= PEOPLE
+        {
             return;
         }
+        let before = self.known.get(peer).cloned();
+        let seen = self.known.entry(peer.into()).or_default();
         if seen.len() >= KNOWN {
             seen.remove(0);
         }
         seen.push(key);
-        self.save();
+        if self.save().is_err() {
+            match before {
+                Some(before) => self.known.insert(peer.into(), before),
+                None => self.known.remove(peer),
+            };
+        }
     }
 }
