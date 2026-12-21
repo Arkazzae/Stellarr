@@ -60,6 +60,10 @@ pub(super) enum Act {
     SoundGlyph,
     SaveSound,
     CloseSound,
+    JoinServer(String),
+    JoinInvite,
+    RetryDirectory,
+    CloseDialog,
     DeleteServer,
     DeleteChannel(String),
     DeleteSection(String),
@@ -102,6 +106,8 @@ pub(super) enum Mark {
     Color(Color),
     Icon(&'static str),
     Emoji(String),
+    /// A server without its picture: the initials of its name.
+    Initials(String),
 }
 pub(super) enum Control {
     Input(usize, &'static str),
@@ -299,6 +305,9 @@ pub(super) fn edit() -> &'static str {
 impl ChatScene {
     pub(super) fn blocks(&self) -> Vec<Block> {
         let s = &self.sheet;
+        if s.scope == Scope::Discover {
+            return self.discover_blocks();
+        }
         let Some(c) = &s.context else {
             return vec![loading()];
         };
@@ -1233,6 +1242,9 @@ impl ChatScene {
             | Act::SoundGlyph
             | Act::SaveSound
             | Act::CloseSound => self.sound_acts(act),
+            Act::JoinServer(_) | Act::JoinInvite | Act::RetryDirectory | Act::CloseDialog => {
+                self.directory_acts(act)
+            }
             Act::NewChannel(kind) => {
                 self.open_channel_create(kind, None);
             }

@@ -1,7 +1,7 @@
 //! Entry points the rails call into dialogs owned elsewhere. Each is one call
 //! so it can follow those dialogs when they move.
 use super::*;
-use stellarr_client::chat_ops::{activities::Request as Activities, servers::Request as Servers};
+use stellarr_client::chat_ops::activities::Request as Activities;
 
 impl ChatScene {
     /// Launcher: create a server.
@@ -10,13 +10,7 @@ impl ChatScene {
     }
     /// Launcher: browse public servers.
     pub(crate) fn open_server_discovery(&mut self) {
-        let op = Op::Servers(Servers::Discover);
-        self.tools.show(
-            web!("shell.findServers"),
-            "",
-            vec![run(web!("shell.browsePublic"), op)],
-        );
-        self.choose(0);
+        self.open_discover()
     }
     /// Launcher: activities for oneself.
     pub(crate) fn open_personal_activities(&mut self) {

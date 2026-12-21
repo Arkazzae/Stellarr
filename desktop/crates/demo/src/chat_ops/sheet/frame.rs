@@ -144,7 +144,7 @@ impl ChatScene {
         let g = &self.geometry;
         let inset = self.voice_inset();
         let (w, h) = (g.w, g.h.saturating_sub(inset));
-        let create = self.sheet.scope.creates();
+        let create = self.sheet.scope.dialog();
         let full = w < if create { 560 } else { 768 };
         let (dialog, side, pad) = if create && !full {
             let (dw, dh) = (520.min(w - 32), h.saturating_sub(48).min(680));
@@ -229,7 +229,7 @@ impl ChatScene {
             self.place_nav(&mut f);
         }
         let s = &self.sheet;
-        if s.form.dirty() || s.saved || create {
+        if s.form.dirty() || s.saved || s.scope.creates() {
             f.save = Some(if full {
                 Rect::new(
                     main.x + 12,
@@ -1066,7 +1066,7 @@ impl ChatScene {
                             sheet.query.caret,
                             on,
                             false,
-                            web!("srv.members.search"),
+                            self.search_hint(),
                         );
                     }
                     Paint::Switch(r, on, enabled) => {
@@ -1475,6 +1475,24 @@ impl ChatScene {
                 s.rounded(r, 10, OVER);
                 icon(s, name, r.x + 9, r.y + 9, 18, BODY);
             }
+            Mark::Initials(name) => {
+                s.rounded(r, 12, BRAND);
+                let initials: String = name
+                    .split_whitespace()
+                    .filter_map(|w| w.chars().next())
+                    .take(2)
+                    .collect::<String>()
+                    .to_uppercase();
+                let tw = width(&initials, 14) as i32;
+                draw(
+                    s,
+                    r.x + (r.width as i32 - tw) / 2,
+                    r.y + 9,
+                    &initials,
+                    14,
+                    ON_BRAND,
+                );
+            }
             Mark::Emoji(code) => {
                 if !images::draw_emoji(
                     s,
@@ -1594,6 +1612,9 @@ impl ChatScene {
             Event::Key(Key::Escape) => self.sheet_close_requested(),
             Event::Key(Key::Enter | Key::Submit) => match self.sheet.focus.clone() {
                 Some(Hit::Field(i)) if self.sheet_area(i) => self.sheet_text("\n"),
+                Some(Hit::Field(LOOSE)) if self.sheet.scope == Scope::Discover => {
+                    self.sheet_act(Act::JoinInvite)
+                }
                 Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Webhooks => {
                     self.sheet_act(Act::CreateHook)
                 }
@@ -1651,6 +1672,7 @@ impl ChatScene {
     }
     fn sheet_text(&mut self, text: &str) {
         let limit: usize = match (self.sheet.focus.clone(), self.sheet.pane) {
+            (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::Discover => 512,
             (Some(Hit::Field(0)), Pane::Overview) => 80,
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 34,

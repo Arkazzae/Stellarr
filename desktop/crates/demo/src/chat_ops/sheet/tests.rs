@@ -2539,3 +2539,172 @@ fn preview_sound_page() {
         }
     }
 }
+
+use stellarr_client::chat_ops::servers::{
+    INVITE_INVALID, Listing, Request as Directory, View as Found,
+};
+fn listing(id: &str, name: &str, description: Option<&str>) -> Listing {
+    Listing {
+        id: id.into(),
+        name: name.into(),
+        description: description.map(Into::into),
+        icon_url: None,
+    }
+}
+/// The labels of the buttons the blocks show.
+fn button_labels(s: &ChatScene) -> Vec<String> {
+    let mut out = vec![];
+    for b in s.blocks() {
+        if let Block::Item { buttons, .. } | Block::Foot(_, buttons) | Block::Head(buttons) = b {
+            out.extend(buttons.into_iter().map(|b| b.label));
+        }
+    }
+    out
+}
+fn discovering(w: u32, h: u32) -> ChatScene {
+    let mut s = scene(w, h, MEMBER, "me");
+    s.open_server_discovery();
+    assert!(s.sheet.open && s.sheet.scope == Scope::Discover);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Servers(Directory::Discover)))
+    ));
+    s
+}
+fn found(s: &mut ChatScene) {
+    s.chat_result(
+        0,
+        ResultView::Servers(Found::Public(vec![
+            listing("p1", "Klub Planszówek", Some("Gramy w czwartki")),
+            listing("p2", "Kino Nocne", None),
+        ])),
+    );
+}
+
+#[test]
+fn discover_lists_and_searches_public_servers() {
+    let mut s = discovering(1280, 800);
+    assert!(shown(&s).contains(web!("shell.loadingServers")));
+    assert_eq!(s.search_hint(), web!("shell.searchServersPlaceholder"));
+    found(&mut s);
+    let text = shown(&s);
+    assert!(
+        text.contains("Gramy w czwartki") && text.contains(web!("shell.publicServerNoDescription"))
+    );
+    // The search reads names and descriptions; an empty search is told
+    // apart from an empty directory.
+    typed(&mut s, Hit::Query, "czwartki");
+    let text = shown(&s);
+    assert!(text.contains("Klub Planszówek") && !text.contains("Kino Nocne"));
+    typed(&mut s, Hit::Query, "zzz");
+    assert!(shown(&s).contains(web!("shell.noServerMatch")));
+    s.chat_result(0, ResultView::Error("x"));
+    assert!(s.sheet.open, "an answer nobody waits for changes nothing");
+    s.sheet_act(Act::RetryDirectory);
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Servers(Directory::Discover))
+    ));
+    s.chat_result(0, ResultView::Error("Błąd sieci."));
+    assert!(shown(&s).contains(web!("shell.serverDiscoveryFailed")));
+    click(&mut s, Hit::Act(Act::RetryDirectory));
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Servers(Directory::Discover))
+    ));
+    s.chat_result(0, ResultView::Servers(Found::Public(vec![])));
+    s.sheet.query = Draft::default();
+    assert!(shown(&s).contains(web!("shell.noPublicServers")));
+    // Closing forgets everything; opening reads the list again.
+    click(&mut s, Hit::Act(Act::CloseDialog));
+    assert!(!s.sheet.open);
+    s.open_server_discovery();
+    assert!(s.sheet.listing.is_none() && s.sheet.query.body.is_empty());
+}
+
+#[test]
+fn joining_from_the_directory_switches_to_the_server() {
+    let mut s = discovering(1280, 800);
+    found(&mut s);
+    click(&mut s, Hit::Act(Act::JoinServer("p2".into())));
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Servers(Directory::Join(id))) if id == "p2"
+    ));
+    assert!(button_labels(&s).contains(&web!("shell.joiningServer").to_owned()));
+    // A join under way keeps the dialog and takes no second one.
+    s.event(Event::Key(Key::Escape), 0);
+    click(&mut s, Hit::Act(Act::JoinServer("p1".into())));
+    assert!(s.sheet.open && next(&mut s).is_none());
+    s.chat_result(0, ResultView::Error("Serwer odrzucił żądanie."));
+    assert_eq!(s.sheet.error, web!("shell.serverJoinFailed"));
+    click(&mut s, Hit::Act(Act::JoinServer("p2".into())));
+    assert!(next(&mut s).is_some());
+    s.import_destination(Some(1));
+    s.chat_result(
+        0,
+        ResultView::Servers(Found::Joined(stellarr_client::Channel {
+            id: "p2".into(),
+            name: "Kino Nocne".into(),
+        })),
+    );
+    assert!(!s.sheet.open);
+    assert_eq!(s.take_action(), Some(Action::Server(1)));
+}
+
+#[test]
+fn an_invite_link_joins_or_says_why_not() {
+    let mut s = discovering(1280, 800);
+    found(&mut s);
+    // Nothing typed, nothing sent.
+    click(&mut s, Hit::Act(Act::JoinInvite));
+    assert!(next(&mut s).is_none());
+    typed(
+        &mut s,
+        Hit::Field(LOOSE),
+        " https://stellarr.test/invite/abc123 ",
+    );
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Servers(Directory::Invite(link)))) if link == "https://stellarr.test/invite/abc123"
+    ));
+    assert!(button_labels(&s).contains(&web!("shell.joiningServer").to_owned()));
+    s.chat_result(0, ResultView::Error(INVITE_INVALID));
+    assert_eq!(s.sheet.error, web!("shell.inviteInvalidDetail"));
+    assert!(s.sheet.open);
+    click(&mut s, Hit::Act(Act::JoinInvite));
+    assert!(next(&mut s).is_some());
+    s.chat_result(0, ResultView::Error("Brak połączenia."));
+    assert_eq!(s.sheet.error, web!("shell.serverJoinFailed"));
+}
+
+#[test]
+#[ignore = "writes directory previews to STELLARR_PREVIEW_DIR"]
+fn preview_discover() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 680), (680, 760), (1280, 800)] {
+        for name in ["loading", "list", "refused"] {
+            let mut s = discovering(w, h);
+            if name != "loading" {
+                found(&mut s);
+            }
+            if name == "refused" {
+                typed(&mut s, Hit::Field(LOOSE), "abc123");
+                s.sheet_act(Act::JoinInvite);
+                assert!(next(&mut s).is_some());
+                s.chat_result(0, ResultView::Error(INVITE_INVALID));
+            }
+            let mut surface = Surface::new(w, h);
+            s.draw(&mut surface);
+            let path = dir.join(format!("discover-{w}-{name}.ppm"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
+        }
+    }
+}

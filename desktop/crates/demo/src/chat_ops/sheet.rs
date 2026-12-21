@@ -5,6 +5,7 @@
 //! checks permissions and role hierarchy again.
 use super::*;
 mod bot_pane;
+mod directory;
 mod frame;
 mod panes;
 mod preview;
@@ -57,8 +58,14 @@ pub(crate) enum Scope {
     /// The dialog that names a new channel where it will sit.
     NewChannel,
     NewSection,
+    /// Finding a server to join: not about the server open now.
+    Discover,
 }
 impl Scope {
+    /// The short centred dialogs, without navigation.
+    fn dialog(&self) -> bool {
+        self.creates() || *self == Self::Discover
+    }
     /// The create dialogs, which have one form and no navigation.
     fn creates(&self) -> bool {
         matches!(self, Self::NewChannel | Self::NewSection)
@@ -197,6 +204,10 @@ enum Wait {
     Wave,
     /// A saved sound's clip, read to be heard.
     Listen,
+    /// The public servers, read for the directory.
+    Directory,
+    /// Joining a server from the directory.
+    Join,
 }
 
 /// A typed form: the drafts, what is saved, and the role editor's extras.
@@ -356,6 +367,12 @@ pub(crate) struct Sheet {
     playing: Option<sounds::Playing>,
     /// The saved sound whose clip is being read to be heard.
     listening: Option<String>,
+    /// The directory's public servers.
+    listing: directory::Listed,
+    /// The public server being joined; none while an invite is.
+    joining: Option<String>,
+    /// Where the server list put the server just joined.
+    joined_at: Option<usize>,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -432,6 +449,7 @@ impl ChatScene {
                 .filter(|p| self.server_pane(*p))
                 .collect(),
             Scope::Channel(id) => self.channel_panes(id),
+            Scope::Discover => vec![Pane::Room],
             _ if !self.can("manageChannels") => vec![],
             Scope::Section(_) => vec![Pane::Room, Pane::Access],
             Scope::NewChannel | Scope::NewSection => vec![Pane::Room],
@@ -799,6 +817,12 @@ impl ChatScene {
         }
         let s = &mut self.sheet;
         match (wait, result) {
+            (Wait::Directory | Wait::Join, ResultView::Servers(view)) => {
+                self.directory_read(wait, Ok(view))
+            }
+            (Wait::Directory | Wait::Join, ResultView::Error(e)) => {
+                self.directory_read(wait, Err(e))
+            }
             (Wait::Order, ResultView::Error(_)) if s.pane == Pane::Sounds => {
                 // The order shown first goes back to the server's.
                 s.error = web!("settings.soundOrderFailed").into();
@@ -1035,6 +1059,13 @@ impl ChatScene {
         }
         if self.sheet.scope.creates() {
             return self.close_server_settings();
+        }
+        if self.sheet.scope == Scope::Discover {
+            // A join under way keeps the dialog, as on the web.
+            if !self.sheet.waiting(Wait::Join) {
+                self.close_server_settings();
+            }
+            return;
         }
         if self.sheet.bots.open.is_some() {
             self.sheet.bots.open = None;

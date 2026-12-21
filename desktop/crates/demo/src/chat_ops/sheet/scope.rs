@@ -304,6 +304,7 @@ impl ChatScene {
             if s.context.as_deref().and_then(|c| room(c, id)).is_some_and(|r| r.kind == "voice"));
         match (&s.scope, s.pane) {
             (Scope::NewChannel, _) => (web!("channel.new"), web!("channel.placeHint")),
+            (Scope::Discover, _) => (web!("shell.findServers"), web!("shell.findServersDetail")),
             (Scope::NewSection, _) => (web!("section.newTitle"), web!("section.newDetail")),
             (Scope::Section(_), Pane::Room) => {
                 (web!("server.overview"), web!("section.overviewDetail"))

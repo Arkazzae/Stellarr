@@ -599,7 +599,10 @@ impl ChatScene {
         w.destination = None;
         true
     }
+    /// Where the server list put a server the scene asked to join or
+    /// import.
     pub fn import_destination(&mut self, index: Option<usize>) {
+        self.directory_destination(index);
         if let Some(w) = &mut self.tools.import {
             w.destination = index
         }
