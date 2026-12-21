@@ -349,7 +349,11 @@ fn resource_handler() -> Ref<cef::cef_resource_handler_t> {
 
 // --- Which requests the helper answers, and what the app hears of the rest. ---
 
-/// The host page's own request: from the main frame, below the prefix.
+/// The host page's own request: from the main frame, below the prefix. The
+/// main frame shows nothing but the host page (`before_browse`), so its
+/// address is not read: the page's request for its script can arrive before
+/// the browser has noted that the page committed, and then went to the
+/// instance instead, so the page never got its script.
 unsafe fn ours(frame: *mut cef::cef_frame_t, request: *mut cef::cef_request_t) -> bool {
     let Some(origin) = state()
         .open
@@ -366,11 +370,7 @@ unsafe fn ours(frame: *mut cef::cef_frame_t, request: *mut cef::cef_request_t) -
     // SAFETY: live objects lent by the caller.
     unsafe {
         call!(frame.is_main()) != 0
-            && cef::take(call!(frame.get_url())).starts_with(&prefix(&origin))
             && cef::take(call!(request.get_url())).starts_with(&prefix(&origin))
-            || call!(frame.is_main()) != 0
-                && call!(request.get_resource_type()) == cef::RT_MAIN_FRAME
-                && cef::take(call!(request.get_url())) == page(&origin)
     }
 }
 
