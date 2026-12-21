@@ -49,7 +49,7 @@ The [development media guide](../docs/media.md) covers the optional Linux GStrea
 
 ## Build packages
 
-Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned. The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically. Keep [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
+Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned. The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically. Keep [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
 
 ### Linux
 
@@ -87,13 +87,10 @@ Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use th
 ```powershell
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
-New-Item -ItemType Directory -Force target/dist
-Copy-Item target/ship/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
-Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/ACCESSKIT.txt,target/dist/SONORA.txt,target/dist/SPEEXDSP.txt,target/dist/RNNOISE.txt,target/dist/GTCRN.txt,target/dist/PFFFT.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
+packaging/windows.ps1
 ```
 
-Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI extracts the installer with 7-Zip, checks that its executable matches the portable build and runs the extracted executable's smoke test with DirectX 12.
+Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI runs `packaging/windows-test.ps1`, which checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
 
 To check startup on a Windows desktop with a graphics driver, run the following command and check for exit code 0.
 

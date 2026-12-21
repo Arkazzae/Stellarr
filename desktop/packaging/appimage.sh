@@ -8,6 +8,11 @@ file -L "$binary" | grep -q 'ELF 64-bit.*x86-64' || {
     echo 'Expected a Linux x86-64 executable' >&2
     exit 1
 }
+# mksquashfs dates the image and every file in it from SOURCE_DATE_EPOCH, so
+# the same files give the same AppImage. By default that is the commit's time.
+if [[ -z ${SOURCE_DATE_EPOCH:-} ]] && commit=$(git log -1 --format=%ct 2>/dev/null); then
+    export SOURCE_DATE_EPOCH=$commit
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [[ -n ${APPIMAGE_RUNTIME:-} ]]; then

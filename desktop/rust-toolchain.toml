@@ -1,0 +1,6 @@
+# The compiler CI and the packages use. Clippy runs with -D warnings, so a
+# new stable release can fail a build that passed; raise this on purpose.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

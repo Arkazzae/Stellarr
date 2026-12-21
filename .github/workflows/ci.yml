@@ -1,17 +1,19 @@
 name: CI
 
-# Runs for pull requests into main and for pushes to main; a push to any other
-# branch runs nothing. A draft pull request runs nothing until it is marked ready
-# for review. Each job runs only when files it checks have changed, so a change
-# to the web client does not rebuild the server. A job that does not run counts
-# as passed for branch protection. "Run workflow" on the Actions tab checks
-# everything by default. Select desktop_only to run the desktop and chat API jobs.
+# Runs for pull requests into main and for pushes to main. A push to dev runs
+# only the desktop and chat API jobs, when their files changed; a push to any
+# other branch runs nothing. A draft pull request runs nothing until it is
+# marked ready for review. Each job runs only when files it checks have
+# changed, so a change to the web client does not rebuild the server. A job
+# that does not run counts as passed for branch protection. "Run workflow" on
+# the Actions tab checks everything by default. Select desktop_only to run the
+# desktop and chat API jobs.
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       desktop_only:
@@ -50,6 +52,7 @@ jobs:
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           DESKTOP_ONLY: ${{ inputs.desktop_only }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -66,7 +69,10 @@ jobs:
           fi
           printf 'Changed files:\n%s\n' "$changed"
           check() {
-            if [[ $EVENT == workflow_dispatch && $DESKTOP_ONLY == true ]]; then
+            # dev carries the desktop client ahead of main.
+            if [[ $EVENT == push && $REF == refs/heads/dev && $1 != desktop && $1 != chat_api ]]; then
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            elif [[ $EVENT == workflow_dispatch && $DESKTOP_ONLY == true ]]; then
               case "$1" in
                 desktop|chat_api) echo "$1=true" >> "$GITHUB_OUTPUT" ;;
                 *) echo "$1=false" >> "$GITHUB_OUTPUT" ;;
@@ -128,7 +134,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # The toolchain desktop/rust-toolchain.toml names, which also builds the
+      # API here.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
@@ -166,7 +174,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        # Fixed images, so a new runner image cannot change a build unseen.
+        os: [ubuntu-22.04, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -176,8 +185,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
-      - run: rustup default stable
+      # The toolchain desktop/rust-toolchain.toml names.
+      - run: rustup toolchain install
+      - name: Date the packages from the commit
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
@@ -226,6 +238,10 @@ jobs:
           echo "Highest required glibc symbol version: $required"
           dpkg --compare-versions "${required#GLIBC_}" le 2.35
           bash packaging/appimage.sh
+          # The same files must give the same AppImage, whatever their dates.
+          touch target/ship/stellarr-desktop
+          bash packaging/appimage.sh target/ship/stellarr-desktop target/again
+          cmp target/dist/Stellarr-x86_64.AppImage target/again/Stellarr-x86_64.AppImage
           (
             mkdir -p target/verify
             cd target/verify
@@ -239,32 +255,25 @@ jobs:
             cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
           )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
-      - name: Package and verify the Windows installer
+      - name: Package the Windows executable
         if: runner.os == 'Windows'
         run: |
-          choco install nsis -y --no-progress
+          choco install nsis --version=3.13.0 -y --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force target/dist
-          Copy-Item target/ship/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
-          Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/ACCESSKIT.txt,target/dist/SONORA.txt,target/dist/SPEEXDSP.txt,target/dist/RNNOISE.txt,target/dist/GTCRN.txt,target/dist/PFFFT.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          7z x target/dist/Stellarr-Setup-x64.exe -otarget/verify -y
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ((Get-FileHash target/verify/stellarr-desktop.exe).Hash -ne (Get-FileHash target/dist/stellarr-desktop.exe).Hash) {
-            throw 'The installer contains a different executable'
+          packaging/windows.ps1
+          # The same executable must give the same packages.
+          packaging/windows.ps1 -Out target/again
+          foreach ($file in 'Stellarr-Portable-x64.zip', 'Stellarr-Setup-x64.exe') {
+            if ((Get-FileHash target/dist/$file).Hash -ne (Get-FileHash target/again/$file).Hash) {
+              throw "Two packaging runs gave different $file files"
+            }
           }
-      - name: Smoke-test the extracted Windows application
+      - name: Install, run and uninstall the Windows packages
         if: runner.os == 'Windows'
-        timeout-minutes: 2
-        env:
-          # DX12 can use the WARP software adapter on a runner without a GPU.
-          WGPU_BACKEND: dx12
-        run: |
-          $app = Start-Process target/verify/stellarr-desktop.exe -ArgumentList '--smoke-test' -Wait -PassThru
-          exit $app.ExitCode
+        timeout-minutes: 10
+        run: packaging/windows-test.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Stellarr-${{ runner.os }}-x64
