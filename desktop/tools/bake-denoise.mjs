@@ -2,12 +2,18 @@
 // build (artifacts/recipes/speex and rnnoise) into crates/denoise/upstream/,
 // from the commits and the model that artifacts/manifest.json pins, and makes
 // RNNoise's weights file from that model with upstream's own write_weights.c.
+// For GTCRN it lays out the sources artifacts/recipes/gtcrn/snapshot.sh pins
+// and runs the steps of gtcrn-wasm's build/build-wasm.sh that come before
+// Emscripten, which turn the model into C, then copies that C in with the
+// front end and the FFT it is compiled with.
 //
 //   node tools/bake-denoise.mjs [--check]
 //
-// It needs git, tar, a C compiler (CC, or cc) and the network, so it runs on a
-// build machine, not in the workspace checks. --check makes everything again
-// and fails when any committed file differs or is missing or extra.
+// It needs git, tar, a C compiler (CC, or cc) and the network, and for GTCRN
+// also uv with Python 3.12 or newer, cmake, and protobuf's protoc and C++
+// library, so it runs on a build machine, not in the workspace checks.
+// --check makes everything again and fails when any committed file differs
+// or is missing or extra.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,6 +74,25 @@ const RNNOISE = [
   'src/vec.h',
   'src/x86/x86_arch_macros.h',
 ];
+// GTCRN's front end (STFT, the 3:1 resampler and the entry points) and the
+// bidirectional GRU it runs by hand, from gtcrn-wasm's build directory.
+const GTCRN = ['gtcrn_dsp.c', 'gtcrn_gru.c'];
+// What the generator writes: the three parts of the network as onnx2c makes
+// them, and rewrite_gru.py's glue and GRU weights that chain them.
+const GTCRN_MODEL = ['gtcrn_glue.c', 'gtcrn_gru_weights.c', 'gtcrn_part0.c', 'gtcrn_part1.c', 'gtcrn_part2.c'];
+// The FFT the front end calls, and what it includes.
+const PFFFT = [
+  'LICENSE.txt',
+  'include/pffft/pffft.h',
+  'src/pffft.c',
+  'src/pffft_common.c',
+  'src/pffft_priv_impl.h',
+  'src/simd/pf_altivec_float.h',
+  'src/simd/pf_float.h',
+  'src/simd/pf_neon_float.h',
+  'src/simd/pf_scalar_float.h',
+  'src/simd/pf_sse1_float.h',
+];
 
 const manifest = JSON.parse(readFileSync(join(repo, 'artifacts/manifest.json'), 'utf8'));
 const from = (id) => {
@@ -80,6 +105,40 @@ const rnnoisePin = from('noise-suppression/rnnoise-wasm').match(
   /^(https:\/\/\S+\.git)#([0-9a-f]{40}), with the model (https:\/\/\S+\/rnnoise_data-([0-9a-f]{64})\.tar\.gz)$/,
 );
 if (!speexPin || !rnnoisePin) throw new Error('the manifest names its sources in a form this tool does not read');
+
+/**
+ * The GTCRN recipe's snapshots, read from snapshot.sh itself: each
+ * `snapshot REPO COMMIT DIR [PATHS...]` line, with the script's `name=value`
+ * variables put into DIR as the shell would.
+ */
+function gtcrnSnapshots() {
+  const script = readFileSync(join(repo, 'artifacts/recipes/gtcrn/snapshot.sh'), 'utf8');
+  const variables = new Map();
+  const expand = (word) => word.replace(/^"(.*)"$/, '$1').replace(/\$(\w+)/g, (_, name) => {
+    if (!variables.has(name)) throw new Error(`snapshot.sh uses $${name} before setting it`);
+    return variables.get(name);
+  });
+  const snapshots = [];
+  for (const line of script.split('\n')) {
+    const assignment = line.match(/^(\w+)=(\S+)$/);
+    if (assignment) variables.set(assignment[1], expand(assignment[2]));
+    const call = line.match(/^snapshot (\S+) ([0-9a-f]{40}) (.+)$/);
+    if (call) {
+      const [dir, ...paths] = call[3].trim().split(/\s+/).map(expand);
+      snapshots.push({ project: call[1], commit: call[2], dir, paths });
+    }
+  }
+  return snapshots;
+}
+const gtcrnPins = gtcrnSnapshots();
+const gtcrnPin = (project) => {
+  const pin = gtcrnPins.find((snapshot) => snapshot.project === project);
+  if (!pin) throw new Error(`artifacts/recipes/gtcrn/snapshot.sh does not snapshot ${project}`);
+  return pin;
+};
+if (!from('noise-suppression/gtcrn-wasm').startsWith(gtcrnPin('sapphi-red/gtcrn-wasm').commit)) {
+  throw new Error('artifacts/manifest.json and the GTCRN recipe name different gtcrn-wasm commits');
+}
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -115,6 +174,54 @@ function checkout(url, commit, dir) {
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['fetch', '-q', '--depth', '1', url, commit], { cwd: dir });
   execFileSync('git', ['checkout', '-q', 'FETCH_HEAD'], { cwd: dir });
+}
+
+/** The recipe's `snapshot`: the commit's tree, or the paths given, with no Git metadata. */
+function snapshot({ project, commit, dir, paths }, root) {
+  const source = join(root, '.source');
+  execFileSync('git', ['init', '-q', source]);
+  execFileSync('git', ['-C', source, 'fetch', '-q', '--depth', '1', '--filter=blob:none', `https://github.com/${project}.git`, commit]);
+  const tree = execFileSync('git', ['-C', source, 'archive', commit, ...paths], { maxBuffer: 1 << 30 });
+  mkdirSync(join(root, dir), { recursive: true });
+  execFileSync('tar', ['-x', '-C', join(root, dir)], { input: tree });
+  rmSync(source, { recursive: true, force: true });
+}
+
+/**
+ * Steps 1 to 3 of build/build-wasm.sh in `build`, as the script runs them,
+ * with uv held to the commit's lock: rewrite_gru.py splits the model and
+ * writes the glue, onnx2c turns each part into C, and the native check runs
+ * that C against onnxruntime on the original model. Git is kept from looking
+ * above the snapshot, which has no Git metadata, so onnx2c's header names no
+ * branch or commit wherever this runs. Python's string hashing is fixed:
+ * rewrite_gru.py orders the two GRU outputs that enter the middle part by
+ * iterating a set, so with a random seed the parameters of that part and
+ * the glue's buffers come out in either order from run to run. Either order
+ * computes the same; a fixed seed writes the same files every time.
+ */
+function generateGtcrn(root, build) {
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: root, PYTHONHASHSEED: '0' };
+  const run = (command, args, options = {}) => execFileSync(command, args, { cwd: build, env, maxBuffer: 1 << 30, ...options });
+  const shown = { stdio: ['ignore', 'inherit', 'inherit'] };
+  mkdirSync(join(build, 'out'), { recursive: true });
+  run('uv', ['run', '--frozen', 'rewrite_gru.py', 'gtcrn/stream/onnx_models/gtcrn_simple.onnx', 'out'], shown);
+  if (!readFileSync(join(build, 'out/gtcrn_glue.c'), 'utf8').includes('void entry(const float tensor_mix[1][257][1][2]')) {
+    throw new Error("the generated glue's entry signature changed; gtcrn_dsp.c and the crate call it as before");
+  }
+  run('cmake', ['-S', 'onnx2c', '-B', 'out/onnx2c-build', '-DCMAKE_BUILD_TYPE=Release'], { stdio: 'ignore' });
+  run('cmake', ['--build', 'out/onnx2c-build', '--parallel', '--target', 'onnx2c'], { stdio: 'ignore' });
+  for (const part of [0, 1, 2]) {
+    writeFileSync(join(build, `out/gtcrn_part${part}.c`), run('out/onnx2c-build/onnx2c', [`out/gtcrn_part${part}.onnx`]));
+  }
+  const cc = process.env.CC ?? 'cc';
+  for (const part of [0, 1, 2]) {
+    run(cc, ['-O1', '-c', `-Dentry=entry_p${part}`, `out/gtcrn_part${part}.c`, '-o', `out/native_part${part}.o`]);
+  }
+  run(cc, [
+    '-O1', '-o', 'out/native_check', 'native_harness.c', 'gtcrn_gru.c', 'out/gtcrn_glue.c', 'out/gtcrn_gru_weights.c',
+    'out/native_part0.o', 'out/native_part1.o', 'out/native_part2.o', '-lm',
+  ]);
+  run('uv', ['run', '--frozen', 'check_native.py', 'out/native_check', 'gtcrn/stream/onnx_models/gtcrn_simple.onnx'], shown);
 }
 
 const work = mkdtempSync(join(tmpdir(), 'bake-denoise-'));
@@ -161,11 +268,29 @@ try {
   const weights = readFileSync(join(work, 'weights_blob.bin'));
   files.set('rnnoise/model/weights.bin', weights);
 
+  // GTCRN, in the recipe's own tree, generated where the recipe generates it.
+  const gtcrnRoot = join(work, 'gtcrn-recipe');
+  mkdirSync(gtcrnRoot);
+  for (const pin of gtcrnPins) snapshot(pin, gtcrnRoot);
+  const build = join(gtcrnRoot, 'gtcrn/build');
+  generateGtcrn(gtcrnRoot, build);
+  files.set('gtcrn/LICENSE', readFileSync(join(gtcrnRoot, 'gtcrn/LICENSE')));
+  for (const path of GTCRN) files.set(`gtcrn/${path}`, readFileSync(join(build, path)));
+  files.set('gtcrn/model/LICENSE', readFileSync(join(build, 'gtcrn/LICENSE')));
+  for (const path of GTCRN_MODEL) files.set(`gtcrn/model/${path}`, readFileSync(join(build, 'out', path)));
+  for (const path of PFFFT) files.set(`pffft/${path}`, readFileSync(join(build, 'pffft', path)));
+  const gtcrnModel = readFileSync(join(build, 'gtcrn/stream/onnx_models/gtcrn_simple.onnx'));
+
+  const github = (project) => `https://github.com/${project}.git ${gtcrnPin(project).commit}`;
   files.set('PINS', Buffer.from([
     `speexdsp ${speexUrl} ${speexCommit}`,
     `rnnoise ${rnnoiseUrl} ${rnnoiseCommit}`,
     `rnnoise model ${modelUrl} sha256 ${named}`,
     `rnnoise/model/weights.bin sha256 ${sha256(weights)}`,
+    `gtcrn ${github('sapphi-red/gtcrn-wasm')}`,
+    `gtcrn model ${github('Xiaobin-Rong/gtcrn')} stream/onnx_models/gtcrn_simple.onnx sha256 ${sha256(gtcrnModel)}`,
+    `gtcrn generator ${github('kraiskil/onnx2c')}, rewrite_gru.py under gtcrn's build/uv.lock`,
+    `pffft ${github('marton78/pffft')}`,
     '',
   ].join('\n')));
 } finally {

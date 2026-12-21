@@ -2,3 +2,7 @@ speexdsp https://github.com/xiph/speexdsp.git 7a158783df74efe7c2d1c6ee8363c1e695
 rnnoise https://github.com/xiph/rnnoise.git 70f1d256acd4b34a572f999a05c87bf00b67730d
 rnnoise model https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz sha256 0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37
 rnnoise/model/weights.bin sha256 1ad07b428be34c74d9678d05b3c387b73ccf0e6203a1a5f9ce58689b30b303c8
+gtcrn https://github.com/sapphi-red/gtcrn-wasm.git 24662ff13f184b96edf91f1568e186341a8ac988
+gtcrn model https://github.com/Xiaobin-Rong/gtcrn.git 3862c44808dca492ea5a8a145d2dc2a1028d08c8 stream/onnx_models/gtcrn_simple.onnx sha256 b4718df6228e7bdf1a8a435cf98f838636eb2fd331acabf86ba87c5192ebcb87
+gtcrn generator https://github.com/kraiskil/onnx2c.git bfd0753ac0ad32ce6ccd324add61ff5505a68c02, rewrite_gru.py under gtcrn's build/uv.lock
+pffft https://github.com/marton78/pffft.git a4b03590cc2a4bea56f9721996e3057835799179

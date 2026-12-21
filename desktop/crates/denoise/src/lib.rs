@@ -1,7 +1,7 @@
 //! The noise suppressors the web client offers besides the browser's own:
-//! SpeexDSP's preprocessor and RNNoise, built from the source the web's
-//! binaries are built from (see `build.rs`) and driven the way the web's
-//! worklets drive them, so that a frame comes out as it does on the web.
+//! SpeexDSP's preprocessor, RNNoise and GTCRN, built from the source the
+//! web's binaries are built from (see `build.rs`) and driven the way the
+//! web's worklets drive them, so that a frame comes out as it does on the web.
 //!
 //! Each takes frames of a fixed size at 48 kHz, floats at full scale 1, and
 //! cleans them in place. Framing the stream is the caller's work.
@@ -13,7 +13,7 @@ pub mod detector;
 
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 #[repr(C)]
 struct SpeexPreprocessState {
@@ -27,6 +27,11 @@ struct DenoiseState {
 
 #[repr(C)]
 struct RnnModel {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct GtcrnState {
     _private: [u8; 0],
 }
 
@@ -47,6 +52,10 @@ unsafe extern "C" {
     fn rnnoise_create(model: *mut RnnModel) -> *mut DenoiseState;
     fn rnnoise_destroy(state: *mut DenoiseState);
     fn rnnoise_process_frame(state: *mut DenoiseState, output: *mut f32, input: *const f32) -> f32;
+
+    fn gtcrn_create() -> *mut GtcrnState;
+    fn gtcrn_destroy(state: *mut GtcrnState);
+    fn gtcrn_process_48k(state: *mut GtcrnState, input: *const f32, output: *mut f32);
 }
 
 /// From speex/speex_preprocess.h. The value it reads is an int behind a pointer.
@@ -196,5 +205,66 @@ impl Default for Rnnoise {
 impl Drop for Rnnoise {
     fn drop(&mut self) {
         unsafe { rnnoise_destroy(self.state.as_ptr()) };
+    }
+}
+
+/// The network's C holds its intermediate tensors in static arrays, one set
+/// for the whole program, where the web gives every worklet a module of its
+/// own. Each [`Gtcrn`] keeps its own caches and buffers; this lets one
+/// network run at a time.
+static NETWORK: Mutex<()> = Mutex::new(());
+
+/// GTCRN over frames of [`Gtcrn::FRAME`] samples: the web's GTCRN mode, as
+/// its published worklet runs gtcrn.wasm. A frame is resampled 3:1 to
+/// 16 kHz, cleaned by the network as one 256-sample hop of its STFT and
+/// resampled back, so nothing above 8 kHz comes through, as on the web.
+///
+/// The output is one frame late, the STFT's overlap, plus the resamplers'
+/// filters.
+pub struct Gtcrn {
+    state: NonNull<GtcrnState>,
+    output: [f32; Gtcrn::FRAME],
+}
+
+// The state is plain memory that only this value reaches; the network's
+// shared scratch is behind `NETWORK`.
+unsafe impl Send for Gtcrn {}
+
+impl Gtcrn {
+    /// 16 ms at 48 kHz, the frame the web's worklet hands the library.
+    pub const FRAME: usize = 768;
+
+    pub fn new() -> Self {
+        let state = NonNull::new(unsafe { gtcrn_create() }).expect("the GTCRN state is allocated");
+        Self {
+            state,
+            output: [0.0; Self::FRAME],
+        }
+    }
+
+    /// Cleans one frame in place. The samples go in as they are, neither
+    /// scaled nor clamped, as the worklet copies them into the binary.
+    pub fn process(&mut self, frame: &mut [f32; Self::FRAME]) {
+        let _network = NETWORK.lock().unwrap_or_else(PoisonError::into_inner);
+        unsafe {
+            gtcrn_process_48k(
+                self.state.as_ptr(),
+                frame.as_ptr(),
+                self.output.as_mut_ptr(),
+            )
+        };
+        *frame = self.output;
+    }
+}
+
+impl Default for Gtcrn {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Gtcrn {
+    fn drop(&mut self) {
+        unsafe { gtcrn_destroy(self.state.as_ptr()) };
     }
 }

@@ -1,13 +1,14 @@
-//! Compiles SpeexDSP's preprocessor and RNNoise from `upstream/`, which
-//! `tools/bake-denoise.mjs` copies from the commits and the model the web's
-//! recipes pin (`artifacts/recipes/speex` and `rnnoise`), with the recipes'
-//! configuration.
+//! Compiles SpeexDSP's preprocessor, RNNoise and GTCRN from `upstream/`,
+//! which `tools/bake-denoise.mjs` copies from the commits and the models the
+//! web's recipes pin (`artifacts/recipes/speex`, `rnnoise` and `gtcrn`), with
+//! the recipes' configuration. GTCRN's network is C that the recipe's
+//! generator wrote from the model, which the tool runs and commits.
 //!
-//! The web runs both as WebAssembly, whose float arithmetic is plain IEEE
+//! The web runs them as WebAssembly, whose float arithmetic is plain IEEE
 //! single and double precision: nothing fused, nothing reordered. This build
 //! is held to the same. Fast math stays off, a multiply and an add are never
-//! contracted into one rounding, the code is optimised at -O2 as the recipes
-//! build it in every profile, and RNNoise runs vec.h's generic kernels (see
+//! contracted into one rounding, the code is optimised at -O2 in every
+//! profile, and RNNoise runs vec.h's generic kernels (see
 //! `c/rnnoise_generic.h`). The oracle tests check the output against the
 //! web's records.
 use std::path::Path;
@@ -16,6 +17,7 @@ fn main() {
     println!("cargo:rerun-if-changed=upstream");
     println!("cargo:rerun-if-changed=c");
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
+    let aarch64 = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "aarch64");
 
     let speex = Path::new("upstream/speexdsp");
     let mut build = base(msvc);
@@ -70,6 +72,52 @@ fn main() {
         .file("c/rnnoise_nnet.c")
         .file("c/rnnoise_layers.c")
         .compile("rnnoise");
+
+    // GTCRN as gtcrn-wasm's build-wasm.sh compiles it. The front end, the
+    // glue that chains the network's three parts and the GRU the glue runs
+    // by hand come first. The glue's `entry` is the whole network, which the
+    // front end calls; it gets a name of its own here, out of the way of
+    // anything else the program links.
+    let gtcrn = Path::new("upstream/gtcrn");
+    let pffft = Path::new("upstream/pffft");
+    let mut build = base(msvc);
+    build
+        .define("entry", "gtcrn_entry")
+        .include("c/emscripten")
+        .include(pffft.join("include/pffft"));
+    if msvc {
+        // M_PI, which the front end uses, is behind this in MSVC's math.h.
+        build.define("_USE_MATH_DEFINES", None);
+    }
+    build
+        .file(gtcrn.join("gtcrn_dsp.c"))
+        .file(gtcrn.join("gtcrn_gru.c"))
+        .file(gtcrn.join("model/gtcrn_glue.c"))
+        .file(gtcrn.join("model/gtcrn_gru_weights.c"))
+        .compile("gtcrn");
+    // Each part on its own, its `entry` renamed to the one the glue calls.
+    for part in 0..3 {
+        base(msvc)
+            .define("entry", format!("entry_p{part}").as_str())
+            .file(gtcrn.join(format!("model/gtcrn_part{part}.c")))
+            .compile(&format!("gtcrn_part{part}"));
+    }
+    // The web's build has pffft's four-wide kernels: Emscripten's SSE, which
+    // x86-64 has too. On ARM they come as NEON only when asked for; the
+    // scalar ones pffft falls back to otherwise add in another order.
+    let mut build = base(msvc);
+    build.include(pffft.join("include/pffft"));
+    if aarch64 {
+        build.define("PFFFT_ENABLE_NEON", None);
+    }
+    build
+        .file(pffft.join("src/pffft.c"))
+        .file(pffft.join("src/pffft_common.c"))
+        // pffft names the kernels it picked in a #pragma message on every
+        // build, which no GCC flag silences. A failure still fails the
+        // build, with the command that failed.
+        .cargo_warnings(false)
+        .compile("pffft");
 }
 
 fn base(msvc: bool) -> cc::Build {
