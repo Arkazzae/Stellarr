@@ -1170,13 +1170,27 @@ impl Vault {
             let mut history =
                 setup::history(api, private, &keys, &previous, codes.as_deref()).await?;
             // An encrypted conversation opens read only, with its current
-            // epoch when that code may still be read.
-            if !reading
-                && self.locker.trust.may_read(peer, &pin)
-                && let Ok(mut current) = Epoch::load(&private.active, keys.clone(), me, peer, id)
-            {
-                current.directory = Value::Null;
-                history.insert(current.id.clone(), current);
+            // epoch when that code may still be read. One made for the
+            // person's earlier key opens as any older epoch does, with the
+            // key its envelope carries under a code that may be read.
+            if !reading {
+                if self.locker.trust.may_read(peer, &pin)
+                    && let Ok(mut current) =
+                        Epoch::load(&private.active, keys.clone(), me, peer, id)
+                {
+                    current.directory = Value::Null;
+                    history.insert(current.id.clone(), current);
+                } else if keys["currentEpoch"].is_object()
+                    && let Ok(current) = setup::historical(
+                        private,
+                        &keys,
+                        &keys["currentEpoch"],
+                        &previous,
+                        codes.as_deref(),
+                    )
+                {
+                    history.insert(current.id.clone(), current);
+                }
             }
             if history.is_empty() {
                 return Err(if reading { NO_HISTORY } else { CHANGED });

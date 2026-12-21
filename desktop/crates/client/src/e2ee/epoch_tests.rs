@@ -1078,3 +1078,29 @@ async fn the_last_attempt_left_goes_to_the_server_as_on_the_web() {
     assert_eq!(chat.unlock(&code).await, Ok(true));
     assert_eq!(chat.stand.lock().unwrap().posts("/backup/unlock").len(), 1);
 }
+
+#[tokio::test]
+async fn an_epoch_for_a_key_never_seen_here_opens_under_a_code_that_may_be_read() {
+    // As the web (client.ts 497–538): the envelope carries the person's key
+    // of its time, and the code computed with it is checked as any other.
+    // Here they renewed their key before this device saw the old one.
+    let old = fixture()["message"].clone();
+    let mut chat = Chat::new(false).await;
+    chat.renew_peer();
+    assert_eq!(chat.unlock("").await, Ok(true));
+    assert!(chat.vault.reader(&chat.id, &old).is_ok());
+
+    // The code of the old key confirmed here: it reads, read only.
+    let mut chat = Chat::new(false).await;
+    chat.verify();
+    chat.renew_peer();
+    assert_eq!(chat.unlock("").await, Ok(false));
+    assert!(chat.vault.reader(&chat.id, &old).is_ok());
+
+    // Only the new key's code confirmed: the old key's stays sealed.
+    let mut chat = Chat::new(false).await;
+    chat.renew_peer();
+    chat.verify();
+    assert_eq!(chat.unlock("").await, Ok(true));
+    assert!(chat.vault.reader(&chat.id, &old).is_err());
+}

@@ -310,19 +310,29 @@ pub(super) fn historical(
             directory: Value::Null,
         });
     }
-    // A previous peer identity must already have been bound locally. The
-    // envelope must still authenticate the exact corresponding public key.
+    // The person's key of its time: one seen here before, or, as the web
+    // (client.ts 497–538), the one its envelope carries. Either way the code
+    // computed with it below is checked, and the envelope must authenticate
+    // that exact key.
     let mut keys = directory.clone();
     let other = recipients
         .iter()
         .find(|r| r["kind"] == "account" && r["userId"] == peer)
         .ok_or(LOCKED)?;
     if keys["peer"]["accountKey"]["keyId"] != other["keyId"] {
-        keys["peer"]["accountKey"] = previous
+        keys["peer"]["accountKey"] = match previous
             .iter()
             .find(|old| old["keyId"] == other["keyId"])
-            .ok_or(LOCKED)?
-            .clone();
+        {
+            Some(old) => old.clone(),
+            None => {
+                let material = Epoch::unwrap_material(private, item, id, field(own, "keyId")?)?;
+                if material.len() != 64 {
+                    return Err(LOCKED);
+                }
+                json!({"keyId":other["keyId"],"algorithm":"x25519","publicKey":BASE64.encode(&material[32..])})
+            }
+        };
     }
     keys["self"]["accountKey"] = own.clone();
     // As the web: the epoch's code must be one confirmed here, unless

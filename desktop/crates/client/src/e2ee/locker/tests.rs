@@ -652,12 +652,15 @@ async fn a_new_peer_key_confirmed_again_opens_without_a_new_epoch() {
     assert_ne!(pin, earlier_pin);
     let (api, seen) = serve(keys, account);
     let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
+    // It opens read only, as on the web (client.ts 497–538): the epoch's
+    // envelope carries the key it was made for, whose code was confirmed.
     assert_eq!(
         vault
             .unlock(&api, &me, &id, &peer, "", Purpose::Active)
             .await,
-        Err(CHANGED)
+        Ok(false)
     );
+    assert!(vault.reader(&id, &f["message"]).is_ok());
     // Confirming the new code is taken as the web takes it, and the next
     // unlock opens for sending instead of refusing the old epoch. The epoch
     // for the new key waits for the next send or call.
