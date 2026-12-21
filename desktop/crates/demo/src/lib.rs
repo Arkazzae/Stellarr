@@ -241,13 +241,11 @@ impl ChatScene {
             self.shell.search,
             self.room().mode.is_some(),
         );
-        let inset = self.voice_inset();
+        let inset = self.voice_strip_at(width);
         next.viewport.y += inset as i32;
         next.viewport.height = next.viewport.height.saturating_sub(inset);
-        if self.shell.drawer {
-            next.rail.height = next.rail.height.saturating_sub(inset);
-            next.servers.height = next.servers.height.saturating_sub(inset);
-        }
+        // The call's dock sits between the room list and the account row.
+        next.rail.height = next.rail.height.saturating_sub(self.dock_height_at(width));
         next.compact_actions = self.live.is_some() && width < 768;
         self.panel.constrain(&mut next);
         if self.panel.reading() {
@@ -592,6 +590,7 @@ impl ChatScene {
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.rail_tick(now_ms)
             | self.board_tick(now_ms)
+            | self.call_tick(now_ms)
             | self.memo_tick()
             | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)

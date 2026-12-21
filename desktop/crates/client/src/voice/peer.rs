@@ -357,6 +357,13 @@ pub(super) async fn run(
                     if let Some(pair) = stats.selected_candidate_pair {
                         relay.selected(pair.local.addr)
                     }
+                    let loss = stats
+                        .egress_loss_fraction
+                        .unwrap_or(0.)
+                        .max(stats.ingress_loss_fraction.unwrap_or(0.));
+                    let rtt = stats.rtt.map(|d| d.as_millis().min(60_000) as u32);
+                    out.emit(Event::Voice(Update::Link(target.generation, rtt, loss)))
+                        .await;
                 }
                 RtcOutput::Event(RtcEvent::Connected) => {
                     devices.update(muted, deaf)?;

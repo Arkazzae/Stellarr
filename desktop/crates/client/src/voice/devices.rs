@@ -245,6 +245,30 @@ impl Controller {
 }
 
 impl Controller {
+    /// The current choice of a listed parameter: Opus target (3), noise
+    /// suppression level (4), camera (11) or screen (16) preset.
+    pub fn choice(&self, index: u8) -> u8 {
+        match index {
+            3 => self.routes.tuning.opus,
+            4 => self.routes.tuning.noise,
+            11 => self.routes.quality,
+            16 => self.routes.screen_quality,
+            _ => 0,
+        }
+    }
+    /// Picks a listed parameter directly, as the call's quality menus do.
+    /// Video presets apply when capture starts again.
+    pub fn choose(&mut self, index: u8, value: u8) {
+        let t = &mut self.routes.tuning;
+        match (index, value) {
+            (3, 0..=5) => t.opus = value,
+            (4, 0..=4) => t.noise = value,
+            (11, 0..=5) => self.routes.quality = value,
+            (16, 0..=5) => self.routes.screen_quality = value,
+            _ => return,
+        }
+        self.send();
+    }
     pub fn position(&self, id: u8) -> u8 {
         let t = self.routes.tuning;
         match id {
@@ -275,4 +299,21 @@ impl Controller {
         }
         self.send();
     }
+}
+#[test]
+fn menus_choose_listed_parameters_within_range() {
+    let (mut v, _) = fresh_controller(vec![], HashMap::new());
+    for (index, value) in [(3, 5), (4, 2), (11, 3), (16, 4)] {
+        v.choose(index, value);
+        assert_eq!(v.choice(index), value);
+        v.choose(index, 6);
+        assert_eq!(v.choice(index), value);
+    }
+    assert_eq!(v.parameter(3), "256 kb/s");
+    assert_eq!(
+        (v.parameter(4), v.parameter(11)),
+        ("12 dB".into(), "480p/24".into())
+    );
+    v.choose(0, 1);
+    assert_eq!(v.choice(0), 0);
 }

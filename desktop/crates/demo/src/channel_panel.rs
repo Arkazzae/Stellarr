@@ -281,7 +281,7 @@ impl ChatScene {
     }
     pub(crate) fn panel_rect(&self) -> Rect {
         let g = &self.geometry;
-        let y = self.voice_inset() as i32;
+        let y = self.voice_strip() as i32;
         let (x, w) = if self.panel.docked(g.w) {
             (g.end(), self.panel.dock_width())
         } else if self.panel.reading() {

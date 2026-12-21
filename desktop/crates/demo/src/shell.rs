@@ -51,6 +51,7 @@ pub(super) enum Control {
     ListenShare,
     MicToggle,
     SoundToggle,
+    Call(Call),
     Gif,
     Emoji,
     Spoiler,
@@ -132,6 +133,7 @@ pub(super) struct Shell {
     pub drag_result: Option<&'static str>,
     navigation: Option<navigation::Navigation>,
     pub media_open: bool,
+    pub clock: media::Clock,
     pub stage_full: bool,
     pub sound_page: Option<u8>,
     pub devices_open: bool,
@@ -553,22 +555,7 @@ impl ChatScene {
         let mut list = Vec::new();
         if !self.shell.drawer && !self.overlay() {
             self.header_controls(&mut list);
-            if let Some(voice) = &self.voice
-                && voice.current.is_some()
-            {
-                let y = v.y - 38;
-                list.push((Hangup, Rect::new(end - 48, y, 34, 34)));
-                if voice.connected {
-                    list.push((Media, Rect::new(end - 178, y, 50, 34)));
-                    if voice.source().is_some() {
-                        list.push((StopVideo, Rect::new(end - 240, y, 58, 34)));
-                    }
-                    list.push((Deafen, Rect::new(end - 86, y, 34, 34)));
-                    if !voice.deaf {
-                        list.push((Mute, Rect::new(end - 124, y, 34, 34)));
-                    }
-                }
-            }
+            self.strip_controls(&mut list);
             if self.shell.search {
                 list.push((Query, g.query));
                 list.push((Prev, Rect::new(end - 106, TOP + 4, 30, 30)));
@@ -605,7 +592,7 @@ impl ChatScene {
             }
             if self.live.is_some() {
                 let end = g.rail.x + g.rail.width as i32;
-                let bottom = g.rail.y + g.rail.height as i32 + 78;
+                let bottom = g.rail.y + g.rail.height as i32 + 78 + self.dock_height() as i32;
                 let tile = (g.servers.width as i32 - 46) / 2;
                 if ["manageChannels", "manageServer", "administrator"]
                     .iter()
@@ -624,6 +611,7 @@ impl ChatScene {
                     Rect::new(g.rail.x + 6, bottom - 63, g.rail.width - 56, 48),
                 ));
             }
+            self.dock_controls(&mut list);
             let dragging = self.dragging_rail();
             self.nav(|c, r| {
                 if dragging || r.intersection(g.rail).is_some() {
@@ -897,6 +885,7 @@ impl ChatScene {
             | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
                 self.media_action(c)
             }
+            Call(c) => self.call_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -920,6 +909,12 @@ impl ChatScene {
                 {
                     voice.select(Some(i));
                     self.notice("");
+                } else if self.voice.as_ref().is_some_and(|v| v.connected) && !self.shell.media_open
+                {
+                    // As on the web, the joined room's row leads to its call view.
+                    self.shell.drawer = false;
+                    self.media_action(Media);
+                    return self.relayout();
                 }
                 self.shell.drawer = false;
                 self.focus.focused = Some(Input);
@@ -1223,6 +1218,7 @@ impl ChatScene {
             stellarr_client::voice::Update::Picture(..)
                 | stellarr_client::voice::Update::Preview(..)
                 | stellarr_client::voice::Update::Speakers(..)
+                | stellarr_client::voice::Update::Link(..)
         );
         if let Some(v) = &mut self.voice {
             let error = v.update(update);
@@ -1264,7 +1260,7 @@ impl ChatScene {
             g.h.saturating_sub(h)
         } else if self.appearance.open || self.tools.is_open() {
             0
-        } else if self.shell.drawer || self.overlay() {
+        } else if self.overlay() {
             g.h.saturating_sub(h)
         } else {
             return None;
@@ -1433,3 +1429,4 @@ impl ChatScene {
     }
 }
 mod media;
+pub(crate) use media::Call;

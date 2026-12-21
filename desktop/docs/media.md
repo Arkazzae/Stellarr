@@ -48,7 +48,7 @@ Select a voice message to download and play it through the chosen output. Playba
 
 ## Camera and screen controls
 
-Join a voice channel or a direct call, then open **A/V**. Calls start with the microphone muted. Use **Urządzenia** to select a microphone, speaker or camera. Changing microphones mutes the new device. Device discovery runs on demand. A device error may require reconnecting. Use the quality button when idle to cycle through 540p at 12 fps, 720p at 15 fps and 360p at 8 fps.
+Join a voice channel or a direct call, then select the joined room or the dock's status line to open the call view. Calls start with the microphone muted. Use **Urządzenia** to select a microphone, speaker or camera. Changing microphones mutes the new device. Device discovery runs on demand. A device error may require reconnecting. Use the quality button when idle to cycle through 540p at 12 fps, 720p at 15 fps and 360p at 8 fps.
 
 * **Podgląd kamery** opens the camera locally. Closing the panel stops a private preview. **Nadaj obraz** becomes available after a frame arrives. It starts a fresh encoder and publishes new frames. The camera and screen can run together. Each has a separate stop button.
 * **Pokaż ekran…** opens a confirmation. Check the source and use **Zmień źródło** to cycle available options. **Udostępnij** confirms the current source. Linux portal sharing then asks the system for a fresh selection. Cancelling never switches to another source.

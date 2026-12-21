@@ -472,6 +472,10 @@ impl ChatScene {
                 }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 Confirm => web!("common.remove"),
+                Call(call) => match &self.voice {
+                    Some(v) => call.label(v),
+                    None => continue,
+                },
                 _ => continue,
             };
             if under.is_some_and(|column| r.intersection(column) == Some(r)) {

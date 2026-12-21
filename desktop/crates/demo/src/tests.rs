@@ -471,24 +471,29 @@ fn voice_pointer_controls_and_compact_drawer() {
     let mut scene = ChatScene::new(1280, 800, 12);
     scene.me_id("Stefan Król".into());
     scene.voice = Some(fixture());
-    let original = scene.geometry.viewport;
+    let original = scene.geometry.rail;
+    let viewport = scene.geometry.viewport;
     press(&mut scene, Voice(0));
     assert_eq!(scene.voice.as_ref().unwrap().current, Some(0));
-    assert_eq!(scene.geometry.viewport.height + 42, original.height);
-    assert!(!scene.controls().iter().any(|(c, _)| *c == Mute));
+    // The dock takes the rail's foot; the conversation keeps its height.
+    assert_eq!(scene.geometry.viewport, viewport);
+    assert_eq!(scene.geometry.rail.height + 96, original.height);
+    press(&mut scene, Call(shell::Call::Mic));
+    assert!(scene.voice.as_ref().unwrap().muted);
     scene.voice_update(Update::Connected(1));
     for level in [75, 50, 25, 0, 100] {
         press(&mut scene, Level(0));
         assert_eq!(scene.voice.as_ref().unwrap().level("Mira Lis"), level);
     }
-    press(&mut scene, Mute);
+    press(&mut scene, Call(shell::Call::Mic));
     assert!(!scene.voice.as_ref().unwrap().muted);
-    press(&mut scene, Deafen);
+    press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| v.deaf && v.muted));
     scene.resize(420, 620);
-    press(&mut scene, Deafen);
+    assert_eq!(scene.geometry.viewport.y, TOP + 42);
+    press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| !v.deaf && v.muted));
-    press(&mut scene, Hangup);
+    press(&mut scene, Call(shell::Call::Hang));
     assert!(scene.voice.as_ref().unwrap().current.is_none());
     press(&mut scene, Menu);
     press(&mut scene, Voice(1));

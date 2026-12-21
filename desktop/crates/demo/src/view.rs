@@ -290,12 +290,7 @@ impl ChatScene {
         let rail = g.rail;
         let x = rail.x;
         let end = x + rail.width as i32;
-        let h = g.h as i32
-            - if self.shell.drawer {
-                self.voice_inset() as i32
-            } else {
-                0
-            };
+        let h = g.h as i32;
         s.fill(Rect::new(0, 0, x as u32, g.h), CANVAS);
         s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
@@ -678,6 +673,7 @@ impl ChatScene {
                 s.border(r, 6, 1, LILAC)
             }
         }
+        self.paint_dock(s);
         self.paint_rail_drag(s);
     }
     pub fn draw(&self, s: &mut Surface) {
@@ -729,17 +725,7 @@ impl ChatScene {
                 icon(s, "warning", end - 125, 62, 18, RED)
             }
         }
-        if self.voice_inset() > 0 && self.voice_overlay().is_none() {
-            self.paint_voice_status(
-                s,
-                Rect::new(v.x, v.y - 42, v.width, 42),
-                end - if self.voice.as_ref().is_some_and(|v| v.source().is_some()) {
-                    244
-                } else {
-                    182
-                },
-            );
-        }
+        self.paint_strip(s);
         self.draw_messages(s);
         self.paint_latest(s, list.iter().find(|(c, _)| *c == Latest).map(|&(_, r)| r));
         self.draw_typing(s);
@@ -826,49 +812,6 @@ impl ChatScene {
                         15,
                         if settings { INK } else { ON_BRAND },
                     );
-                }
-                Mute => self.button(
-                    s,
-                    c,
-                    r,
-                    if self.voice.as_ref().is_some_and(|v| v.muted) {
-                        "micSlash"
-                    } else {
-                        "mic"
-                    },
-                ),
-                Deafen => self.button(
-                    s,
-                    c,
-                    r,
-                    if self.voice.as_ref().is_some_and(|v| v.deaf) {
-                        "headphonesSlash"
-                    } else {
-                        "headphones"
-                    },
-                ),
-                Media | StopVideo => {
-                    let (name, bg) = if c == StopVideo {
-                        ("STOP", rgb(160, 44, 55))
-                    } else {
-                        ("A/V", SOFT)
-                    };
-                    s.rounded(r, 8, bg);
-                    if self.focus.focused == Some(c) || self.focus.hovered == Some(c) {
-                        s.border(r, 8, 1, LILAC);
-                    }
-                    draw(
-                        s,
-                        r.x + (r.width as i32 - width(name, 14) as i32) / 2,
-                        r.y + 8,
-                        name,
-                        14,
-                        INK,
-                    );
-                }
-                Hangup => {
-                    s.rounded(r, 10, rgb(142, 47, 51));
-                    self.button(s, c, r, "phoneX");
                 }
                 Prev => self.button(s, c, r, "arrowUp"),
                 Next => self.button(s, c, r, "arrowDown"),

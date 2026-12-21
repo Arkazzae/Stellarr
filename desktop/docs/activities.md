@@ -1,6 +1,6 @@
 # Aktywności w Stellarr Desktop
 
-Na kanale tekstowym otwórz menu **+** obok pola wiadomości i wybierz **Aktywności · dla mnie**. Po połączeniu z kanałem głosowym w tym samym menu pojawia się też **Aktywności** z nazwą kanału. W panelu **A/V** ten sam wybór otwiera przycisk **Aktywności**. Gdy Twoja aktywność już trwa na tym kanale, przycisk ją pokazuje.
+Na kanale tekstowym otwórz menu **+** obok pola wiadomości i wybierz **Aktywności · dla mnie**. Po połączeniu z kanałem głosowym w tym samym menu pojawia się też **Aktywności** z nazwą kanału. W widoku rozmowy ten sam wybór otwiera przycisk **Aktywności**. Gdy Twoja aktywność już trwa na tym kanale, przycisk ją pokazuje.
 
 ## Wybór aktywności
 

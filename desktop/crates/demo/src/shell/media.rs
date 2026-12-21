@@ -2,10 +2,12 @@ use super::*;
 mod access;
 mod activity_slot;
 mod call;
+mod dock;
 mod settings;
 mod stage;
 mod tiles;
 use crate::view::label;
+pub(crate) use dock::{Call, Clock};
 use stellarr_client::voice::{DeviceKind, Source};
 pub(crate) use tiles::{StageActivity, StageView};
 
@@ -613,7 +615,7 @@ mod tests {
     #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
-        enter(&mut scene, Media);
+        enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
@@ -639,11 +641,10 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
         scene.event(Event::Key(Key::Escape), 0);
-        scene.shell.drawer = true;
-        let bar = scene.voice_overlay().unwrap();
         let stop = scene
-            .voice_safety_buttons(bar)
-            .find(|b| b.0 == StopVideo)
+            .controls()
+            .into_iter()
+            .find(|b| b.0 == Control::Call(Call::Stop))
             .unwrap()
             .1;
         assert!(stop.x >= 0);
@@ -652,8 +653,7 @@ mod tests {
         }
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
-        scene.shell.drawer = false;
-        enter(&mut scene, Media);
+        enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Share);
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         scene.event(Event::Key(Key::Escape), 0);
@@ -664,7 +664,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().preview_only());
         scene.event(Event::Key(Key::Escape), 0);
         assert!(scene.voice.as_ref().unwrap().source().is_none());
-        enter(&mut scene, Media);
+        enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Camera);
         scene.voice.as_mut().unwrap().preview = Some(vec![0; 960 * 540 * 4]);
         enter(&mut scene, PublishCamera);

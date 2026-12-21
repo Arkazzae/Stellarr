@@ -478,7 +478,12 @@ impl ChatScene {
         false
     }
     pub(crate) fn board_frame(&self) -> Option<u64> {
-        self.tools.board.next
+        self.tools
+            .board
+            .next
+            .into_iter()
+            .chain(self.call_frame())
+            .min()
     }
     pub(crate) fn board_tick(&mut self, now: u64) -> bool {
         let t = &mut self.tools;

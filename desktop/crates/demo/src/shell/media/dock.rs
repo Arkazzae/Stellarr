@@ -1,0 +1,700 @@
+//! The call in progress above the account row, as on the web: who else is in
+//! it, where, how it goes, then the controls in the bar's two groups. While
+//! the rail is hidden a one-line strip keeps the status and the way out.
+use super::*;
+use stellarr_client::voice::{Controller, Quality};
+use stellarr_ui::icons::draw as icon;
+
+/// One control of the dock, the strip or the call's bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Call {
+    Mic,
+    Sound,
+    Camera,
+    Screen,
+    Board,
+    Hang,
+    /// The status line, the way to the call's own view.
+    Status,
+    /// Stops outbound video and shared system audio.
+    Stop,
+}
+const HANG: Color = rgb(171, 48, 62);
+const WARN: Color = rgb(232, 179, 76);
+const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
+const DOCK: u32 = 96;
+const DOCK_COARSE: u32 = 176;
+pub(crate) const STRIP: u32 = 42;
+
+/// The call's clock, read once per tick so painting never asks the time.
+#[derive(Default)]
+pub(crate) struct Clock {
+    since: Option<u64>,
+    seconds: u64,
+    next: Option<u64>,
+}
+/// How the status line words the call: waiting, a warning, a failure or your own share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Busy,
+    Warn,
+    Acc,
+}
+
+impl Call {
+    /// The control's name for a screen reader, as the web's `aria-label`.
+    pub(crate) fn label(self, v: &Controller) -> &'static str {
+        match self {
+            Call::Mic => web!("voice.microphone"),
+            Call::Sound => web!("shell.muteSound"),
+            Call::Camera if v.camera() => web!("voiceBar.cameraStop"),
+            Call::Camera => web!("voiceBar.cameraStart"),
+            Call::Screen => web!("voiceBar.shareScreen"),
+            Call::Board => web!("voice.soundboard"),
+            Call::Hang => web!("voiceBar.disconnect"),
+            Call::Status => web!("shell.returnToChannel"),
+            Call::Stop => tr!("Zatrzymaj nadawanie", "Stop sending", "Senden beenden"),
+        }
+    }
+}
+
+/// What the status says in place of the clock, if anything.
+pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
+    if !v.connected {
+        Some((web!("shell.voiceConnecting"), Tone::Busy))
+    } else if v.link_quality() == Quality::Poor {
+        Some((web!("shell.voiceDegraded"), Tone::Warn))
+    } else if v.sharing() {
+        Some((web!("shell.voiceScreen"), Tone::Acc))
+    } else if v.direct().is_some() && v.participants().len() < 2 {
+        Some((web!("dm.calling"), Tone::Busy))
+    } else {
+        None
+    }
+}
+
+/// The text cut to `space` with an ellipsis, or nothing when not even that fits.
+pub(crate) fn ellipsize(text: &str, size: u32, space: u32) -> String {
+    if width(text, size) <= space {
+        return text.into();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        out.push(c);
+        if width(&out, size) + width("…", size) > space {
+            out.pop();
+            break;
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    out.push('…');
+    out
+}
+/// Minutes and seconds, as the web's `CallClock`.
+pub(crate) fn clock(seconds: u64) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+impl ChatScene {
+    fn in_call(&self) -> Option<&Controller> {
+        self.voice.as_ref().filter(|v| v.current.is_some())
+    }
+    /// The dock's height at a window width, while the rail is on screen.
+    pub(crate) fn dock_height_at(&self, w: u32) -> u32 {
+        if self.in_call().is_none() || (w < 768 && !self.shell.drawer) {
+            0
+        } else if self.shell.coarse {
+            DOCK_COARSE
+        } else {
+            DOCK
+        }
+    }
+    pub(crate) fn dock_height(&self) -> u32 {
+        self.dock_height_at(self.geometry.w)
+    }
+    /// The strip above the conversation, only where the rail is a drawer.
+    pub(crate) fn voice_strip_at(&self, w: u32) -> u32 {
+        if self.in_call().is_some() && w < 768 {
+            STRIP
+        } else {
+            0
+        }
+    }
+    pub(crate) fn voice_strip(&self) -> u32 {
+        self.voice_strip_at(self.geometry.w)
+    }
+    fn dock_rect(&self) -> Rect {
+        let r = self.geometry.rail;
+        Rect::new(r.x, r.y + r.height as i32, r.width, self.dock_height())
+    }
+    /// The dock's two groups: what you say and hear, then what you show.
+    fn dock_groups(&self, v: &Controller) -> [Vec<Call>; 2] {
+        let mut show = vec![Call::Camera, Call::Screen];
+        if v.direct().is_none() && self.live.is_some() {
+            show.push(Call::Board);
+        }
+        [vec![Call::Mic, Call::Sound], show]
+    }
+    /// The dock's controls with the pill each group sits in. Hang up ends
+    /// the status line; the groups share the line below, or with finger-sized
+    /// targets take a line each.
+    fn dock_layout(&self) -> (Vec<(Call, Rect)>, Vec<Rect>) {
+        let (mut list, mut pills) = (vec![], vec![]);
+        let Some(v) = self.in_call() else {
+            return (list, pills);
+        };
+        let d = self.dock_rect();
+        if d.height == 0 {
+            return (list, pills);
+        }
+        let coarse = self.shell.coarse;
+        let side: i32 = if coarse { 44 } else { 32 };
+        let (x, end) = (d.x + 12, d.x + d.width as i32 - 12);
+        list.push((
+            Call::Status,
+            Rect::new(
+                x - 6,
+                d.y + 5,
+                (end - side - 2 - x) as u32,
+                side as u32 + 10,
+            ),
+        ));
+        list.push((
+            Call::Hang,
+            Rect::new(end - side, d.y + 10, side as u32, side as u32),
+        ));
+        let y = d.y + 20 + side;
+        for (row, group) in self.dock_groups(v).into_iter().enumerate() {
+            let n = group.len() as i32;
+            let (w, h, left, top) = if coarse {
+                ((end - x - 4) / n, 44, x + 2, y + 2 + row as i32 * 54)
+            } else if row == 0 {
+                (34, 30, x + 3, y + 2)
+            } else {
+                (34, 30, end - 3 - 34 * n, y + 2)
+            };
+            pills.push(Rect::new(
+                left - 3 + i32::from(coarse),
+                top - 2,
+                (w * n + 6 - 2 * i32::from(coarse)) as u32,
+                h + 4,
+            ));
+            for (i, c) in group.into_iter().enumerate() {
+                list.push((c, Rect::new(left + w * i as i32, top, w as u32, h)));
+            }
+        }
+        (list, pills)
+    }
+    pub(crate) fn dock_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        list.extend(
+            self.dock_layout()
+                .0
+                .into_iter()
+                .map(|(c, r)| (Control::Call(c), r)),
+        );
+    }
+    /// The strip's controls: status, a capture stop, microphone, sound and hang up.
+    pub(crate) fn strip_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        let Some(v) = self.in_call() else { return };
+        if self.voice_strip() == 0 {
+            return;
+        }
+        let g = &self.geometry;
+        let y = g.viewport.y - STRIP as i32 + 4;
+        let mut x = g.end() - 8;
+        let mut add = |c: Call, w: u32| {
+            x -= w as i32;
+            list.push((Control::Call(c), Rect::new(x, y, w, 34)));
+            x -= 4;
+        };
+        add(Call::Hang, 40);
+        if v.connected {
+            add(Call::Sound, 34);
+            add(Call::Mic, 34);
+            if v.source().is_some() {
+                add(Call::Stop, 58);
+            }
+        }
+        list.push((
+            Control::Call(Call::Status),
+            Rect::new(
+                g.viewport.x + 4,
+                y,
+                (x - g.viewport.x - 4).max(0) as u32,
+                34,
+            ),
+        ));
+    }
+    /// Pressing a control of the dock, the strip or the bar.
+    pub(crate) fn call_action(&mut self, c: Call) {
+        let Some(v) = self.voice.as_mut().filter(|v| v.current.is_some()) else {
+            return;
+        };
+        match c {
+            Call::Hang => self.leave_voice(),
+            Call::Status => {
+                if !self.shell.media_open {
+                    self.media_action(Media)
+                }
+            }
+            _ if !v.connected => {}
+            Call::Mic => v.mute(),
+            Call::Sound => v.deafen(),
+            Call::Stop => v.capture(None),
+            // Capture keeps its consent: a private preview first, a confirmed share.
+            Call::Camera if v.camera() => v.stop(Source::Camera),
+            Call::Screen if v.sharing() => v.stop(Source::Screen),
+            Call::Camera | Call::Screen => {
+                if !self.shell.media_open {
+                    self.media_action(Media);
+                }
+                self.media_action(if c == Call::Camera { Camera } else { Share });
+            }
+            Call::Board => self.sound_menu(false),
+        }
+    }
+    /// Advances the call's clock; true when its second turned over.
+    pub(crate) fn call_tick(&mut self, now: u64) -> bool {
+        let live = self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.connected && v.current.is_some());
+        let c = &mut self.shell.clock;
+        if !live {
+            *c = Clock::default();
+            return false;
+        }
+        let since = *c.since.get_or_insert(now);
+        let seconds = now.saturating_sub(since) / 1000;
+        c.next = Some(since + (seconds + 1) * 1000);
+        std::mem::replace(&mut c.seconds, seconds) != seconds
+    }
+    pub(crate) fn call_frame(&self) -> Option<u64> {
+        self.shell.clock.next
+    }
+    fn call_button(&self, s: &mut Surface, v: &Controller, c: Call, b: Rect, size: u32) {
+        let control = Control::Call(c);
+        let talking = v.push_to_talk() && !v.muted;
+        let (glyph, pressed, muted) = match c {
+            Call::Mic => (if v.muted { "micSlash" } else { "mic" }, talking, v.muted),
+            Call::Sound => (
+                if v.deaf {
+                    "headphonesSlash"
+                } else {
+                    "headphones"
+                },
+                false,
+                v.deaf,
+            ),
+            Call::Camera => ("camera", v.camera(), false),
+            Call::Screen => ("screencast", v.sharing(), false),
+            _ => ("board", false, false),
+        };
+        let hot = self.focus.hovered == Some(control);
+        let (bg, fg) = if muted {
+            (Some(DANGER_SOFT), RED)
+        } else if pressed {
+            (Some(BRAND), ON_BRAND)
+        } else if hot {
+            (Some(OVER), INK)
+        } else {
+            (None, BODY)
+        };
+        if let Some(bg) = bg {
+            s.rounded(b, 9, bg);
+        }
+        icon(
+            s,
+            glyph,
+            b.x + (b.width as i32 - size as i32) / 2,
+            b.y + (b.height as i32 - size as i32) / 2,
+            size,
+            if v.connected { fg } else { DIM },
+        );
+        if self.focus.focused == Some(control) {
+            s.border(b, 9, 1, LILAC);
+        }
+    }
+    /// The faces of the others in the call, three at most, speakers first.
+    fn paint_faces(&self, s: &mut Surface, v: &Controller, x: i32, y: i32, faded: bool) -> i32 {
+        let others: Vec<_> = v
+            .participants()
+            .iter()
+            .filter(|m| m.user_id != self.shell.me_id)
+            .collect();
+        if others.is_empty() {
+            return x;
+        }
+        let mut ordered: Vec<_> = others.iter().filter(|m| v.speaking(&m.user_id)).collect();
+        ordered.extend(others.iter().filter(|m| !v.speaking(&m.user_id)));
+        let mut cx = x;
+        for m in ordered.iter().take(3) {
+            s.rounded(Rect::new(cx - 2, y - 2, 26, 26), 13, PANEL);
+            crate::view::avatar(self, s, cx, y, 22, &m.user_id, None);
+            if faded {
+                s.rounded(Rect::new(cx, y, 22, 22), 11, Color::rgba(24, 24, 27, 140));
+            }
+            if v.speaking(&m.user_id) && !m.muted {
+                s.border(Rect::new(cx - 4, y - 4, 30, 30), 15, 2, BRAND);
+            }
+            cx += 16;
+        }
+        if others.len() > 3 {
+            let more = format!("+{}", others.len() - 3);
+            let w = (width(&more, 11) + 10).max(22);
+            s.rounded(Rect::new(cx - 2, y - 2, w + 4, 26), 13, PANEL);
+            s.rounded(Rect::new(cx, y, w, 22), 11, SOFT);
+            label(s, cx + 5, y + 4, cx + w as i32, &more, 11, INK);
+            cx += w as i32 - 6;
+        }
+        cx + 14
+    }
+    /// The status line: faces, the channel, the clock or what is wrong.
+    fn paint_status(&self, s: &mut Surface, v: &Controller, r: Rect) {
+        let control = Control::Call(Call::Status);
+        let status = headline(v);
+        let live = v.sharing();
+        if live || self.focus.hovered == Some(control) {
+            s.rounded(r, 10, if live { OVER } else { ROOM });
+        }
+        if self.focus.focused == Some(control) {
+            s.border(r, 10, 1, LILAC);
+        }
+        let mid = r.y + r.height as i32 / 2;
+        let end = r.x + r.width as i32 - if live { 26 } else { 6 };
+        let x = self.paint_faces(
+            s,
+            v,
+            r.x + 6,
+            mid - 11,
+            status.is_some_and(|(_, t)| t != Tone::Acc),
+        );
+        let (words, color) = match status {
+            Some((w, t)) => (
+                w.to_string(),
+                match t {
+                    Tone::Busy => BODY,
+                    Tone::Warn => WARN,
+                    Tone::Acc => LILAC,
+                },
+            ),
+            None => (clock(self.shell.clock.seconds), DIM),
+        };
+        let tw = width(&words, 12) as i32;
+        let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
+        let name = ellipsize(name, 13, (end - tw - 8 - x).max(0) as u32);
+        label(s, x, mid - 9, end - tw - 8, &name, 13, INK);
+        label(s, end - tw, mid - 8, end, &words, 12, color);
+        if live {
+            icon(s, "arrowRight", end + 6, mid - 7, 14, LILAC);
+        }
+    }
+    pub(crate) fn paint_dock(&self, s: &mut Surface) {
+        let Some(v) = self.in_call() else { return };
+        let d = self.dock_rect();
+        if d.height == 0 {
+            return;
+        }
+        s.fill(Rect::new(d.x, d.y, d.width, 1), LINE);
+        let (list, pills) = self.dock_layout();
+        for pill in pills {
+            s.rounded(pill, 12, FIELD);
+            s.border(pill, 12, 1, LINE);
+        }
+        let size = if self.shell.coarse { 20 } else { 16 };
+        for (c, b) in list {
+            match c {
+                Call::Status => self.paint_status(s, v, b),
+                Call::Hang => self.paint_hang(s, b, size),
+                _ => self.call_button(s, v, c, b, size),
+            }
+        }
+    }
+    /// The one button that ends something: the bar's red face on a darker edge.
+    fn paint_hang(&self, s: &mut Surface, b: Rect, size: u32) {
+        let control = Control::Call(Call::Hang);
+        s.rounded(
+            Rect::new(b.x, b.y + 2, b.width, b.height),
+            10,
+            rgb(110, 30, 40),
+        );
+        s.rounded(
+            b,
+            10,
+            if self.focus.hovered == Some(control) {
+                rgb(190, 58, 72)
+            } else {
+                HANG
+            },
+        );
+        icon(
+            s,
+            "phoneX",
+            b.x + (b.width as i32 - size as i32) / 2,
+            b.y + (b.height as i32 - size as i32) / 2,
+            size,
+            WHITE,
+        );
+        if self.focus.focused == Some(control) {
+            s.border(b, 10, 1, LILAC);
+        }
+    }
+    pub(crate) fn paint_strip(&self, s: &mut Surface) {
+        let Some(v) = self.in_call() else { return };
+        if self.voice_strip() == 0 {
+            return;
+        }
+        let g = &self.geometry;
+        let r = Rect::new(
+            g.viewport.x,
+            g.viewport.y - STRIP as i32,
+            g.viewport.width,
+            STRIP,
+        );
+        s.fill(r, PANEL);
+        s.fill(Rect::new(r.x, r.y + STRIP as i32 - 1, r.width, 1), LINE);
+        let mut list = vec![];
+        self.strip_controls(&mut list);
+        for (c, b) in list {
+            let Control::Call(c) = c else { continue };
+            match c {
+                Call::Status => self.paint_status(s, v, b),
+                Call::Stop => {
+                    s.rounded(b, 9, rgb(160, 44, 55));
+                    label(
+                        s,
+                        b.x + (b.width as i32 - width("STOP", 14) as i32) / 2,
+                        b.y + 8,
+                        b.x + b.width as i32,
+                        "STOP",
+                        14,
+                        INK,
+                    );
+                    if self.focus.focused == Some(Control::Call(c)) {
+                        s.border(b, 9, 1, LILAC);
+                    }
+                }
+                Call::Hang => self.paint_hang(s, b, 16),
+                _ => self.call_button(s, v, c, b, 16),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, fixture};
+    fn call(w: u32, h: u32) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene
+    }
+    fn press(scene: &mut ChatScene, c: Call) {
+        let r = scene
+            .controls()
+            .into_iter()
+            .find(|(o, _)| *o == Control::Call(c))
+            .unwrap_or_else(|| panic!("missing {c:?}"))
+            .1;
+        for event in [Event::Move(r.x + 3, r.y + 3), Event::Down, Event::Up] {
+            scene.event(event, 0);
+        }
+    }
+    #[test]
+    fn voice_dock_sits_above_the_account_row_and_strip_only_without_rail() {
+        for w in [1280, 680, 320] {
+            let mut scene = call(w, 800);
+            let g = &scene.geometry;
+            if w >= 768 {
+                assert_eq!(scene.voice_strip(), 0);
+                assert_eq!(g.viewport.y, TOP);
+                let d = scene.dock_rect();
+                assert_eq!(d.y + d.height as i32, 800 - 78);
+                assert_eq!(g.rail.y + g.rail.height as i32, d.y);
+            } else {
+                assert_eq!(scene.voice_strip(), STRIP);
+                assert_eq!(g.viewport.y, TOP + STRIP as i32);
+                assert_eq!(scene.dock_height(), 0);
+                scene.activate(Menu);
+                assert_eq!(scene.dock_height(), DOCK);
+                assert!(scene.voice_overlay().is_none());
+            }
+            let list = scene.controls();
+            for (c, r) in &list {
+                if matches!(c, Control::Call(_)) {
+                    assert!(r.x >= 0 && r.x as u32 + r.width <= w, "{c:?} {r:?}");
+                    for (o, q) in &list {
+                        if matches!(o, Control::Call(_))
+                            && o != c
+                            && *o != Control::Call(Call::Status)
+                            && *c != Control::Call(Call::Status)
+                        {
+                            assert!(r.intersection(*q).is_none(), "{c:?} {o:?}");
+                        }
+                    }
+                }
+            }
+            scene.leave_voice();
+            assert_eq!(scene.dock_height() + scene.voice_strip(), 0);
+            assert!(
+                !scene
+                    .controls()
+                    .iter()
+                    .any(|(c, _)| matches!(c, Control::Call(_)))
+            );
+        }
+    }
+    #[test]
+    fn voice_dock_controls_toggle_and_keep_capture_consent() {
+        let mut scene = call(1280, 800);
+        press(&mut scene, Call::Mic);
+        assert!(!scene.voice.as_ref().unwrap().muted);
+        press(&mut scene, Call::Sound);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.deaf && v.muted);
+        press(&mut scene, Call::Sound);
+        press(&mut scene, Call::Camera);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(scene.stage_panel() && v.preview_only());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        press(&mut scene, Call::Screen);
+        assert!(scene.shell.share_warning);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        scene.media_action(ConfirmShare);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.voice.as_ref().unwrap().sharing());
+        assert_eq!(
+            headline(scene.voice.as_ref().unwrap()),
+            Some((web!("shell.voiceScreen"), Tone::Acc))
+        );
+        press(&mut scene, Call::Screen);
+        assert!(!scene.voice.as_ref().unwrap().sharing());
+        press(&mut scene, Call::Status);
+        assert!(scene.stage_panel());
+        scene.event(Event::Key(Key::Escape), 0);
+        press(&mut scene, Call::Hang);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+    }
+    #[test]
+    fn voice_strip_keeps_stop_and_opens_the_stage_from_its_status() {
+        let mut scene = call(320, 700);
+        press(&mut scene, Call::Mic);
+        assert!(!scene.voice.as_ref().unwrap().muted);
+        press(&mut scene, Call::Status);
+        assert!(scene.stage_panel());
+        scene.media_action(Camera);
+        scene.event(Event::Key(Key::Escape), 0);
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        press(&mut scene, Call::Stop);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
+    }
+    #[test]
+    fn voice_status_name_ellipsizes_within_its_space() {
+        for n in 0..160 {
+            let text = ellipsize("Przy ognisku i gwiazdach", 13, n);
+            assert!(width(&text, 13) <= n);
+            assert!(text.is_empty() || text.ends_with('…') || text == "Przy ognisku i gwiazdach");
+        }
+    }
+    #[test]
+    fn voice_clock_turns_over_each_second_and_resets_on_leave() {
+        let mut scene = call(1280, 800);
+        assert!(!scene.call_tick(500));
+        assert_eq!(scene.call_frame(), Some(1500));
+        assert!(!scene.call_tick(1400));
+        assert!(scene.call_tick(1500));
+        assert_eq!(clock(scene.shell.clock.seconds), "00:01");
+        assert!(scene.call_tick(62_600));
+        assert_eq!(clock(scene.shell.clock.seconds), "01:02");
+        scene.leave_voice();
+        assert!(!scene.call_tick(63_000));
+        assert_eq!(scene.call_frame(), None);
+        assert_eq!(clock(scene.shell.clock.seconds), "00:00");
+    }
+    #[test]
+    fn voice_status_words_follow_connection_quality_and_sharing() {
+        let mut scene = call(1280, 800);
+        scene.voice.as_mut().unwrap().select(Some(0));
+        assert_eq!(
+            headline(scene.voice.as_ref().unwrap()),
+            Some((web!("shell.voiceConnecting"), Tone::Busy))
+        );
+        scene.voice_update(Update::Connected(2));
+        assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
+        for _ in 0..4 {
+            scene.voice_update(Update::Link(2, Some(420), 0.0));
+        }
+        assert_eq!(scene.voice.as_ref().unwrap().link_quality(), Quality::Poor);
+        assert_eq!(
+            headline(scene.voice.as_ref().unwrap()),
+            Some((web!("shell.voiceDegraded"), Tone::Warn))
+        );
+        for _ in 0..8 {
+            scene.voice_update(Update::Link(2, Some(40), 0.0));
+        }
+        assert_eq!(scene.voice.as_ref().unwrap().link_quality(), Quality::Good);
+    }
+    /// Writes one frame as a PPM next to the others of this run.
+    pub(crate) fn shot(scene: &ChatScene, name: &str) {
+        use std::io::Write;
+        let Some(dir) = std::env::var_os("STELLARR_PREVIEW_DIR") else {
+            return;
+        };
+        let (w, h) = (scene.geometry.w, scene.geometry.h);
+        let mut surface = Surface::new(w, h);
+        scene.draw(&mut surface);
+        let path = std::path::PathBuf::from(dir).join(format!("{name}-{w}.ppm"));
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        write!(file, "P6\n{w} {h}\n255\n").unwrap();
+        for pixel in surface.pixels().as_chunks::<4>().0 {
+            file.write_all(&pixel[..3]).unwrap()
+        }
+        file.flush().unwrap();
+    }
+    #[test]
+    #[ignore = "writes synthetic dock and strip snapshots to STELLARR_PREVIEW_DIR"]
+    fn voice_dock_preview() {
+        use crate::language::{Locale, sign_in};
+        for (w, h) in [(1280, 800), (680, 680), (320, 700)] {
+            let mut scene = call(w, h);
+            scene.me_id("Stefan Król".into());
+            scene.voice_update(Update::Speakers(1, vec!["Mira Lis".into()]));
+            scene.call_tick(0);
+            scene.call_tick(83_000);
+            shot(&scene, "dock-muted");
+            press(&mut scene, Call::Mic);
+            if w < 768 {
+                shot(&scene, "strip-open");
+                scene.activate(Menu);
+            }
+            shot(&scene, "dock-open");
+            scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+            scene.voice.as_mut().unwrap().deafen();
+            shot(&scene, "dock-sharing");
+            scene.shell.drawer = false;
+            scene.voice.as_mut().unwrap().capture(None);
+            scene.voice.as_mut().unwrap().deafen();
+            for _ in 0..4 {
+                scene.voice_update(Update::Link(1, Some(500), 0.1));
+            }
+            scene.shell.coarse = true;
+            scene.relayout();
+            if w < 768 {
+                scene.activate(Menu);
+            }
+            shot(&scene, "dock-coarse-poor");
+        }
+        sign_in(Locale::De);
+        let mut scene = call(1280, 800);
+        shot(&scene, "dock-de");
+        scene.activate(Voice(1));
+        shot(&scene, "dock-connecting");
+        sign_in(Locale::Pl);
+    }
+}

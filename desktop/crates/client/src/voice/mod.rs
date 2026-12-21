@@ -56,6 +56,14 @@ pub struct Activity {
     pub name: String,
     pub participants: Vec<String>,
 }
+/// The link's tier, by the web's thresholds: the worse of round trip and loss wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Unknown,
+    Good,
+    Fair,
+    Poor,
+}
 #[derive(Debug)]
 pub enum Update {
     Activity(u64, Option<Activity>),
@@ -68,6 +76,8 @@ pub enum Update {
     Preview(u64, u64, Vec<u8>),
     VideoError(u64, u64, Source),
     Speakers(u64, Vec<String>),
+    /// Round trip in milliseconds and the worse direction's loss fraction.
+    Link(u64, Option<u32>, f32),
     Roster(Roster),
     Connected(u64),
     Failed(u64, &'static str),
@@ -98,6 +108,8 @@ type Receiver = watch::Receiver<Option<Target>>;
 pub struct Controller {
     pub activity: Option<Activity>,
     pub keys: keys::Bindings,
+    /// Smoothed round trip (ms) and loss of the current seat's media link.
+    link: Option<(f32, f32)>,
     opened_mic: bool,
     board: board::Controls,
     board_next: Option<Instant>,
@@ -149,6 +161,7 @@ fn fresh_controller(
     (
         Controller {
             keys: Default::default(),
+            link: None,
             opened_mic: false,
             activity: None,
             board: Default::default(),
@@ -353,6 +366,7 @@ impl Controller {
             self.encrypted = false;
         }
         self.generation += 1;
+        self.link = None;
         self.activity = None;
         self.playing.clear();
         self.opened_mic = false;
@@ -398,6 +412,19 @@ impl Controller {
             self.muted = true;
             self.send();
         }
+    }
+    /// Classified like the web client's link quality, from readings every two seconds.
+    pub fn link_quality(&self) -> Quality {
+        match self.link {
+            _ if !self.connected => Quality::Unknown,
+            None => Quality::Unknown,
+            Some((rtt, loss)) if loss >= 0.08 || rtt >= 300. => Quality::Poor,
+            Some((rtt, loss)) if loss >= 0.02 || rtt >= 150. => Quality::Fair,
+            Some(_) => Quality::Good,
+        }
+    }
+    pub fn latency_ms(&self) -> Option<u32> {
+        self.link.map(|l| l.0.round() as u32)
     }
     pub fn level(&self, user: &str) -> u8 {
         self.gain.get(user).copied().unwrap_or(100)
@@ -496,6 +523,13 @@ impl Controller {
             }
             Update::Picture(g, t, p) if g == self.generation => self.picture(t, p),
             Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,
+            Update::Link(g, rtt, loss) if g == self.generation => {
+                let rtt = rtt.map_or(self.link.map_or(0., |l| l.0), |ms| ms as f32);
+                let loss = loss.clamp(0., 1.);
+                self.link = Some(self.link.map_or((rtt, loss), |(r, l)| {
+                    (r + (rtt - r) * 0.5, l + (loss - l) * 0.5)
+                }));
+            }
             Update::VideoError(g, epoch, kind)
                 if g == self.generation
                     && epoch
