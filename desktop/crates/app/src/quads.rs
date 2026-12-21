@@ -1,5 +1,7 @@
 //! One ordered, instanced triangle strip draw for all shapes and glyphs.
+use std::collections::HashMap;
 use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, Surface};
+use stellarr_ui::paint::{Video, Yuv};
 use wgpu as w;
 
 type Instance = [f32; 18];
@@ -12,6 +14,7 @@ pub struct Quads {
     /// Bytes the last frame wrote to the GPU: atlas rows, sprites and
     /// instances.
     uploaded: u64,
+    videos: Videos,
 }
 
 impl Quads {
@@ -62,6 +65,7 @@ impl Quads {
             instances: Vec::new(),
             buffer: vertex_buffer(device, 65536),
             uploaded: 0,
+            videos: Videos::new(device),
         }
     }
 
@@ -86,6 +90,7 @@ impl Quads {
             + self.atlas.as_ref().map_or(0, |(atlas, sprites, ..)| {
                 texture(atlas) + texture(sprites) + art
             })
+            + self.videos.bytes()
     }
 
     pub fn draw(
@@ -276,6 +281,13 @@ impl Quads {
                 sy,
             ]);
         }
+        self.videos.prepare(
+            (device, queue),
+            list.videos(),
+            list.commands(),
+            &mut self.instances,
+            &mut self.uploaded,
+        );
         let bytes = bytemuck::cast_slice(&self.instances);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = vertex_buffer(device, bytes.len().next_power_of_two() as u64);
@@ -298,7 +310,12 @@ impl Quads {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &*group, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..4, 0..self.instances.len() as u32);
+        self.videos.draw(
+            &mut pass,
+            &self.pipeline,
+            group,
+            self.instances.len() as u32,
+        );
     }
 }
 
@@ -309,4 +326,523 @@ fn vertex_buffer(device: &w::Device, size: u64) -> w::Buffer {
         usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+/// Video pictures: a pipeline of their own, and one set of plane textures
+/// per stream that takes each picture once.
+struct Videos {
+    pipeline: w::RenderPipeline,
+    streams: HashMap<u64, Planes>,
+    /// This frame's video instances, in order, with the stream each
+    /// draws: None for a picture the GPU cannot hold, drawn by neither.
+    runs: Vec<(u32, Option<u64>)>,
+    /// Draws so far, to tell how long a stream has gone unseen.
+    draws: u64,
+}
+
+/// One stream's Y, U and V planes and the picture they hold.
+struct Planes {
+    size: (u32, u32),
+    serial: Option<u64>,
+    textures: [w::Texture; 3],
+    group: w::BindGroup,
+    last_used: u64,
+}
+
+/// What the instance loop makes of a video's placeholder: no corners, no
+/// mask and a transparent colour.
+const PLACEHOLDER: [f32; 8] = [0., 0., -1., -1., 0., 0., 0., 0.];
+
+impl Videos {
+    /// Draws a stream may go unseen before its planes are let go.
+    const KEEP: u64 = 120;
+
+    fn new(device: &w::Device) -> Self {
+        let shader = device.create_shader_module(w::include_wgsl!("video.wgsl"));
+        let attributes = w::vertex_attr_array![
+            0 => Float32x4,
+            1 => Float32x4,
+            2 => Float32x4,
+            3 => Float32x4,
+            4 => Float32x2,
+        ];
+        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some("Stellarr video"),
+            layout: None,
+            vertex: w::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[w::VertexBufferLayout {
+                    array_stride: size_of::<Instance>() as u64,
+                    step_mode: w::VertexStepMode::Instance,
+                    attributes: &attributes,
+                }],
+            },
+            primitive: w::PrimitiveState {
+                topology: w::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(w::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(w::ColorTargetState {
+                    format: w::TextureFormat::Rgba8Unorm,
+                    blend: Some(w::BlendState::ALPHA_BLENDING),
+                    write_mask: w::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            streams: HashMap::new(),
+            runs: Vec::new(),
+            draws: 0,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.streams.values().map(Planes::bytes).sum()
+    }
+
+    /// Turns each video's placeholder instance into the video's, uploading
+    /// a picture's planes only when its serial is new, then lets go of the
+    /// streams unseen for [Self::KEEP] draws.
+    fn prepare(
+        &mut self,
+        (device, queue): (&w::Device, &w::Queue),
+        videos: &[Video],
+        commands: &[stellarr_ui::paint::Command],
+        instances: &mut [Instance],
+        uploaded: &mut u64,
+    ) {
+        self.draws += 1;
+        self.runs.clear();
+        // The instance loop leaves out a command with nothing to draw:
+        // count those to find each placeholder's instance.
+        let (mut seen, mut skipped) = (0, 0);
+        for video in videos {
+            let Some(before) = commands.get(seen..video.command) else {
+                continue;
+            };
+            skipped += before
+                .iter()
+                .filter(|c| c.rect.intersection(c.clip).is_none())
+                .count();
+            seen = video.command;
+            let index = video.command - skipped;
+            // Anything but a placeholder there means the count went wrong:
+            // the UI's own instance stays as it is.
+            let Some(instance) = instances.get_mut(index) else {
+                continue;
+            };
+            if instance[8..16] != PLACEHOLDER {
+                continue;
+            }
+            let stream = self.upload(device, queue, &video.frame, uploaded);
+            if stream.is_some() {
+                let (r, d) = (video.rect, video.dest);
+                let radius = video.radius.min(r.width.min(r.height) / 2);
+                instance[8..16].copy_from_slice(&[
+                    radius as f32,
+                    0.,
+                    d.x as f32,
+                    d.y as f32,
+                    d.width as f32,
+                    d.height as f32,
+                    0.,
+                    0.,
+                ]);
+            }
+            self.runs.push((index as u32, stream));
+        }
+        let draws = self.draws;
+        self.streams
+            .retain(|_, set| draws - set.last_used < Self::KEEP);
+    }
+
+    /// The stream's planes, holding `frame` now; None for a malformed
+    /// frame or one larger than the GPU's textures, which draws nothing:
+    /// a texture past the limit would lose the device.
+    fn upload(
+        &mut self,
+        device: &w::Device,
+        queue: &w::Queue,
+        frame: &Yuv,
+        uploaded: &mut u64,
+    ) -> Option<u64> {
+        let planes = frame.planes()?;
+        let limit = device.limits().max_texture_dimension_2d;
+        if frame.width > limit || frame.height > limit {
+            return None;
+        }
+        let size = (frame.width, frame.height);
+        let set = self
+            .streams
+            .entry(frame.stream)
+            .or_insert_with(|| Planes::new(device, &self.pipeline, size));
+        if set.size != size {
+            *set = Planes::new(device, &self.pipeline, size);
+        }
+        if set.serial != Some(frame.serial) {
+            for (texture, data) in set.textures.iter().zip(planes) {
+                // A texture write needs no aligned rows, unlike a copy
+                // from a buffer.
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    data,
+                    w::TexelCopyBufferLayout {
+                        bytes_per_row: Some(texture.width()),
+                        ..Default::default()
+                    },
+                    texture.size(),
+                );
+                *uploaded += data.len() as u64;
+            }
+            set.serial = Some(frame.serial);
+        }
+        set.last_used = self.draws;
+        Some(frame.stream)
+    }
+
+    /// Draws the UI's instances in runs with each video between them on
+    /// its own pipeline, so what comes after a video stays on top of it.
+    fn draw(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        ui: &w::RenderPipeline,
+        group: &w::BindGroup,
+        count: u32,
+    ) {
+        let mut start = 0;
+        for &(at, stream) in &self.runs {
+            if start < at {
+                pass.draw(0..4, start..at);
+            }
+            if let Some(set) = stream.and_then(|s| self.streams.get(&s)) {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &set.group, &[]);
+                pass.draw(0..4, at..at + 1);
+                pass.set_pipeline(ui);
+                pass.set_bind_group(0, group, &[]);
+            }
+            start = at + 1;
+        }
+        if start < count {
+            pass.draw(0..4, start..count);
+        }
+    }
+}
+
+impl Planes {
+    fn new(device: &w::Device, pipeline: &w::RenderPipeline, (width, height): (u32, u32)) -> Self {
+        let half = (width.div_ceil(2), height.div_ceil(2));
+        let textures = [(width, height), half, half].map(|(width, height)| {
+            device.create_texture(&w::TextureDescriptor {
+                label: Some("Video plane"),
+                size: w::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::R8Unorm,
+                usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        });
+        let views = textures
+            .each_ref()
+            .map(|t| t.create_view(&Default::default()));
+        let entries: [w::BindGroupEntry; 3] = std::array::from_fn(|i| w::BindGroupEntry {
+            binding: i as u32,
+            resource: w::BindingResource::TextureView(&views[i]),
+        });
+        let group = device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("Video planes"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        Self {
+            size: (width, height),
+            serial: None,
+            textures,
+            group,
+            last_used: 0,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.textures
+            .iter()
+            .map(|t| u64::from(t.width()) * u64::from(t.height()))
+            .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    use stellarr_ui::paint::{Color, Fit, Rect};
+
+    const W: u32 = 1600;
+    const H: u32 = 1200;
+    /// The planes of one 1920 by 1080 picture and one 1280 by 720.
+    const PLANES: u64 = 1920 * 1080 * 3 / 2 + 1280 * 720 * 3 / 2;
+
+    /// A device with no window, and the adapter's name.
+    fn headless() -> (w::Device, w::Queue, String) {
+        let instance = w::Instance::new(&w::InstanceDescriptor::from_env_or_default());
+        let adapter = [false, true]
+            .into_iter()
+            .find_map(|fallback| {
+                pollster::block_on(instance.request_adapter(&w::RequestAdapterOptions {
+                    force_fallback_adapter: fallback,
+                    ..Default::default()
+                }))
+                .ok()
+            })
+            .expect("no adapter: for lavapipe set VK_ICD_FILENAMES and WGPU_BACKEND=vulkan");
+        let info = adapter.get_info();
+        let (device, queue) = pollster::block_on(adapter.request_device(&w::DeviceDescriptor {
+            required_limits:
+                w::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .expect("device");
+        (device, queue, format!("{} ({:?})", info.name, info.backend))
+    }
+
+    fn canvas(device: &w::Device, width: u32, height: u32) -> w::Texture {
+        device.create_texture(&w::TextureDescriptor {
+            label: Some("Test canvas"),
+            size: w::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: w::TextureFormat::Rgba8Unorm,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    fn render(
+        (device, queue): (&w::Device, &w::Queue),
+        quads: &mut Quads,
+        target: &w::Texture,
+        list: &Surface,
+    ) {
+        let view = target.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let size = (&view, target.width(), target.height());
+        quads.draw(device, queue, &mut encoder, size, list);
+        queue.submit([encoder.finish()]);
+    }
+
+    /// The canvas, tightly packed.
+    fn read(device: &w::Device, queue: &w::Queue, target: &w::Texture) -> Vec<u8> {
+        let row = target.width() * 4;
+        let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&w::BufferDescriptor {
+            label: Some("Test readback"),
+            size: u64::from(stride) * u64::from(target.height()),
+            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: w::TexelCopyBufferLayout {
+                    bytes_per_row: Some(stride),
+                    ..Default::default()
+                },
+            },
+            target.size(),
+        );
+        queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        slice.map_async(w::MapMode::Read, |result| result.expect("readback"));
+        device.poll(w::PollType::Wait).expect("poll");
+        let bytes = slice.get_mapped_range();
+        bytes
+            .chunks_exact(stride as usize)
+            .flat_map(|line| &line[..row as usize])
+            .copied()
+            .collect()
+    }
+
+    /// Ramps, one-texel lines, sharp blocks, a thin grid and saturated
+    /// colour blocks; the serial moves them.
+    fn picture(width: u32, height: u32, stream: u64, serial: u64) -> Yuv {
+        let (w, h) = (width as usize, height as usize);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let shift = serial as usize * 37;
+        let mut data = Vec::with_capacity(w * h + 2 * cw * ch);
+        for y in 0..h {
+            data.extend((0..w).map(|x| match 4 * y / h {
+                0 => 16 + ((x + shift) * 219 / w % 220) as u8,
+                1 if x < w / 2 => [235, 16][x % 2],
+                1 => [235, 16][y % 2],
+                2 => [220, 30][((x + shift) / 24 + y / 24) % 2],
+                _ if x % 64 == 0 || y % 48 == 0 => 235,
+                _ => 16 + (y * 200 / h) as u8,
+            }));
+        }
+        let colours: [(u8, u8); 7] = [
+            (90, 240),
+            (54, 34),
+            (240, 110),
+            (128, 128),
+            (16, 146),
+            (166, 16),
+            (200, 200),
+        ];
+        for plane in 0..2 {
+            for y in 0..ch {
+                data.extend((0..cw).map(|x| {
+                    let (u, v) = if 4 * y < ch {
+                        let ramp = 16 + (x * 224 / cw) as u8;
+                        (ramp, 255 - ramp)
+                    } else {
+                        colours[(x / 20 + 3 * (y / 20) + shift) % colours.len()]
+                    };
+                    if plane == 0 { u } else { v }
+                }));
+            }
+        }
+        Yuv {
+            width,
+            height,
+            stream,
+            serial,
+            data: data.into(),
+        }
+    }
+
+    fn scene(s: &mut Surface, big: &Yuv, small: &Yuv) {
+        s.fill(Rect::new(0, 0, W, H), Color::rgb(24, 26, 33));
+        // About 0.55 of the picture, cropped at the sides, rounded.
+        assert!(s.video(Rect::new(20, 20, 1000, 620), big, Fit::Cover, 24));
+        // Whole in a square, with bars above and below.
+        assert!(s.video(Rect::new(1040, 20, 540, 540), big, Fit::Contain, 40));
+        // A tile a sixth of the picture: three taps a side.
+        assert!(s.video(Rect::new(1040, 580, 320, 180), big, Fit::Cover, 12));
+        // Whole in a tall rectangle, and in a wide one with side bars.
+        assert!(s.video(Rect::new(1380, 580, 200, 300), small, Fit::Contain, 16));
+        assert!(s.video(Rect::new(1240, 900, 340, 100), small, Fit::Contain, 16));
+        // At its own size, cut by a clip and by the canvas's edge.
+        s.with_clip(Rect::new(0, 660, 1200, H), |s| {
+            assert!(s.video(Rect::new(20, 660, 1280, 720), small, Fit::Cover, 0));
+        });
+        // A veil and a name over that one and a wash over the first:
+        // painter's order keeps them on top.
+        s.fill(Rect::new(20, 1000, 1180, 200), Color::rgba(0, 0, 0, 140));
+        s.rounded(Rect::new(40, 1020, 220, 40), 12, Color::rgb(240, 240, 250));
+        s.fill(Rect::new(500, 300, 300, 120), Color::rgba(200, 40, 40, 200));
+    }
+
+    /// The largest channel difference, how many pixels differ at all, and
+    /// where the largest is.
+    fn compare(gpu: &[u8], cpu: &Surface) -> (u8, usize, String) {
+        let mut worst = (0, 0, String::new());
+        let pixels = gpu.as_chunks::<4>().0.iter();
+        let pixels = pixels.zip(cpu.pixels().as_chunks::<4>().0);
+        for (i, (g, c)) in pixels.enumerate() {
+            let delta = g.iter().zip(c).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            worst.1 += usize::from(delta > 0);
+            if delta > worst.0 {
+                let (x, y) = (i % W as usize, i / W as usize);
+                worst.0 = delta;
+                worst.2 = format!("({x}, {y}): gpu {g:?}, cpu {c:?}");
+            }
+        }
+        worst
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn video_draws_as_the_cpu_does_and_uploads_each_picture_once() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let gpu = (&device, &queue);
+        let mut quads = Quads::new(&device);
+        let target = canvas(&device, W, H);
+        let mut list = Surface::recorder(W, H);
+        let mut uploads = Vec::new();
+        for serial in [1, 2, 2] {
+            let big = picture(1920, 1080, 1, serial);
+            let small = picture(1280, 720, 2, serial);
+            list.reset();
+            scene(&mut list, &big, &small);
+            assert_eq!(list.videos().len(), 6);
+            render(gpu, &mut quads, &target, &list);
+            uploads.push(quads.uploaded());
+            let mut cpu = Surface::new(W, H);
+            scene(&mut cpu, &big, &small);
+            let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+            println!(
+                "serial {serial}: max channel delta {delta}, {differ} of {} pixels differ; worst at {at}",
+                W * H
+            );
+            assert!(delta <= 2, "GPU differs from the CPU by {delta} at {at}");
+        }
+        // A new serial uploads both streams' planes once, though the big
+        // picture is drawn three times; the same serial uploads none and
+        // only the instances go.
+        let instances = (list.commands().len() * size_of::<Instance>()) as u64;
+        assert_eq!(uploads[1] - uploads[2], PLANES, "{uploads:?}");
+        assert_eq!(uploads[2], instances, "{uploads:?}");
+        // Unseen for KEEP draws, a stream's planes are let go.
+        let held = quads.bytes();
+        let small_target = canvas(&device, 64, 64);
+        list.reset();
+        list.fill(Rect::new(0, 0, 64, 64), Color::rgb(1, 2, 3));
+        for _ in 1..Videos::KEEP {
+            render(gpu, &mut quads, &small_target, &list);
+        }
+        assert_eq!(quads.bytes(), held);
+        render(gpu, &mut quads, &small_target, &list);
+        assert_eq!(held - quads.bytes(), PLANES);
+        device.poll(w::PollType::Wait).expect("poll");
+
+        // A new picture every draw: upload, draw and wait.
+        let stage = canvas(&device, 1920, 1080);
+        let mut list = Surface::recorder(1920, 1080);
+        let full = Rect::new(0, 0, 1920, 1080);
+        for (width, height, stream) in [(1280, 720, 3), (1920, 1080, 4)] {
+            let mut frame = picture(width, height, stream, 0);
+            let mut draw = |frame: &Yuv| {
+                list.reset();
+                list.fill(full, Color::rgb(0, 0, 0));
+                assert!(list.video(full, frame, Fit::Contain, 0));
+                render(gpu, &mut quads, &stage, &list);
+                device.poll(w::PollType::Wait).expect("poll");
+            };
+            draw(&frame);
+            let start = Instant::now();
+            for serial in 1..=50 {
+                frame.serial = serial;
+                draw(&frame);
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / 50.0;
+            println!(
+                "{width}x{height} picture, new each draw, onto 1920x1080: {ms:.2} ms per frame \
+                 (upload + draw + wait; software raster on {name})"
+            );
+        }
+    }
 }
