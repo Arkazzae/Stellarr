@@ -1,6 +1,23 @@
+//! The panel the GIF button opens: the web's `GifBrowser` with the rules
+//! under "GIPHY BROWSER" in `composer.css`.
 use super::*;
+use crate::shell::ellipsize_face;
+use crate::suggestions::people::{RISE, scroll_mark};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{centred, in_input};
+use stellarr_ui::motion::{Calm, FAST, Pose};
+use stellarr_ui::text::{Face, centred, centred_in, in_input};
+
+/// `--veil`, `--veil-strong` and `--on-hang`, the same on every theme.
+const VEIL: Color = Color::rgba(10, 10, 10, 191);
+const VEIL_STRONG: Color = Color::rgba(6, 6, 6, 235);
+const ON_HANG: Color = rgb(255, 250, 250);
+const EMPTY_TILES: usize = 12;
+/// Empty tiles after the results while the next page comes.
+const MORE_TILES: usize = 3;
+/// `.gif-state`, the words in place of the results.
+const STATE: u32 = 180;
+/// `.gif-send-error`: a line of 12 px and 8 px under it.
+const ERROR: u32 = 27;
 
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
 enum Target {
@@ -8,7 +25,8 @@ enum Target {
     Search,
     Close,
     Tile(usize),
-    More,
+    /// Asks again for what failed to come.
+    Again,
     Credit,
 }
 #[derive(Default)]
@@ -23,8 +41,34 @@ pub(super) struct Picker {
     pub(super) send_error: bool,
     pub(super) scroll: u32,
     focus: Target,
+    /// The keys moved the focus last, so it shows.
+    ring: bool,
     pressed: Option<Target>,
     preedit: String,
+}
+impl Picker {
+    /// Nothing to show yet, and an answer on its way.
+    fn waiting(&self) -> bool {
+        (self.loading || self.due.is_some()) && self.items.is_empty()
+    }
+    /// Lets go of the results for a new search.
+    pub(super) fn begin(&mut self) {
+        self.items.clear();
+        self.more = None;
+        self.failed = false;
+        self.scroll = 0;
+        self.due = None;
+        self.loading = true;
+    }
+    fn tiles(&self) -> usize {
+        if self.waiting() {
+            EMPTY_TILES
+        } else if self.loading {
+            self.items.len() + MORE_TILES
+        } else {
+            self.items.len()
+        }
+    }
 }
 pub(super) struct Grid {
     panel: Rect,
@@ -35,6 +79,8 @@ pub(super) struct Grid {
     cols: usize,
     step: u32,
     tile: u32,
+    /// The height of what is pressed besides the tiles.
+    button: u32,
 }
 impl Grid {
     fn tile(&self, i: usize, p: &Picker) -> Rect {
@@ -45,31 +91,62 @@ impl Grid {
             self.step - 6,
         )
     }
+    /// The bottom of the last row of tiles.
     fn end(&self, p: &Picker) -> u32 {
-        p.items.len().div_ceil(self.cols) as u32 * self.step
+        (p.tiles().div_ceil(self.cols) as u32 * self.step).saturating_sub(6)
     }
     pub(super) fn max_scroll(&self, p: &Picker) -> u32 {
-        (self.end(p) + if p.more.is_some() || p.failed { 46 } else { 6 })
-            .saturating_sub(self.area.height)
+        let high = if p.tiles() == 0 {
+            STATE
+        } else if p.failed {
+            self.end(p) + 8 + self.button
+        } else {
+            self.end(p)
+        };
+        (high + 12).saturating_sub(self.area.height)
     }
-    fn more(&self, p: &Picker) -> Rect {
+    /// What asks again: a button after the results, or a link under the
+    /// words where they would be.
+    fn again(&self, p: &Picker) -> Rect {
+        let a = self.area;
+        if !p.items.is_empty() {
+            let y = a.y + (self.end(p) + 8) as i32 - p.scroll as i32;
+            return Rect::new(a.x, y, a.width, self.button);
+        }
+        let touch = self.button == 44;
+        let w = Face::new(13, 550).width(web!("gif.retry")) + if touch { 24 } else { 0 };
+        let (high, lines) = (if touch { 44 } else { 21 }, self.fetch_failed().len());
+        let all = lines as i32 * 21 + 12 + high as i32;
+        let y = a.y - p.scroll as i32 + (STATE as i32 - all) / 2 + lines as i32 * 21 + 12;
+        Rect::new(a.x + (a.width.saturating_sub(w) / 2) as i32, y, w, high)
+    }
+    /// The results from edge to edge of the panel, where a focus ring and
+    /// the scrollbar's mark reach.
+    fn rows(&self) -> Rect {
         Rect::new(
-            self.area.x,
-            self.area.y + self.end(p) as i32 - p.scroll as i32,
-            self.area.width,
-            42,
+            self.panel.x,
+            self.area.y,
+            self.panel.width,
+            self.area.height,
         )
+    }
+    fn fetch_failed(&self) -> Vec<&'static str> {
+        let space = self.area.width.saturating_sub(48);
+        Face::new(13, 400)
+            .wrap(web!("gif.fetchFailed"), space)
+            .collect()
     }
     pub(super) fn visible(&self, p: &Picker) -> std::ops::Range<usize> {
         let start = p.scroll / self.step;
         let end = (p.scroll + self.area.height).div_ceil(self.step);
-        start as usize * self.cols..(end as usize * self.cols).min(p.items.len())
+        (start as usize * self.cols).min(p.items.len())
+            ..(end as usize * self.cols).min(p.items.len())
     }
     fn hit(&self, p: &Picker, (x, y): (i32, i32)) -> Option<Target> {
         if self.input.contains(x, y) {
             return Some(Target::Search);
         }
-        if self.close.contains(x, y) || !self.panel.contains(x, y) {
+        if self.close.contains(x, y) {
             return Some(Target::Close);
         }
         if self.credit.contains(x, y) {
@@ -78,8 +155,8 @@ impl Grid {
         if !self.area.contains(x, y) {
             return None;
         }
-        if (p.more.is_some() || p.failed) && self.more(p).contains(x, y) {
-            return Some(Target::More);
+        if p.failed && self.again(p).contains(x, y) {
+            return Some(Target::Again);
         }
         self.visible(p)
             .find(|&i| self.tile(i, p).contains(x, y))
@@ -88,7 +165,7 @@ impl Grid {
     fn reveal(&self, p: &mut Picker) {
         let r = match p.focus {
             Target::Tile(i) => self.tile(i, p),
-            Target::More => self.more(p),
+            Target::Again => self.again(p),
             _ => return,
         };
         let d = r.y - self.area.y;
@@ -99,6 +176,10 @@ impl Grid {
         }
     }
 }
+/// The size of the words in the search field.
+fn words(g: &Grid) -> Face {
+    Face::new(if g.button == 44 { 16 } else { 14 }, 400)
+}
 impl ChatScene {
     /// Where the open picker is drawn.
     pub(crate) fn gif_panel(&self) -> Option<Rect> {
@@ -107,11 +188,13 @@ impl ChatScene {
     pub(super) fn gif_grid(&self) -> Grid {
         let g = &self.geometry;
         let small = g.w < 768;
+        let touch = small || self.shell.coarse;
         let panel = if small {
             Rect::new(12, 12, g.w.saturating_sub(24), g.h.saturating_sub(24))
         } else {
             let bottom = g.field.y + 5;
-            let h = (bottom - 6).clamp(0, 520);
+            // The web's panel leaves a low window through its top.
+            let h = (g.h as i32 - 96).clamp(320, 520).min(bottom - 6).max(0);
             let end = if self.panel.reading() {
                 let r = self.panel_rect();
                 r.x + r.width as i32 - 6
@@ -120,32 +203,47 @@ impl ChatScene {
             };
             Rect::new((end - 468).max(0), bottom - h, 468, h as u32)
         };
-        let side = if small || self.shell.coarse { 44 } else { 38 };
-        let footer = if side == 44 { 44 } else { 34 };
+        let (side, cross) = if touch { (44, 44) } else { (38, 36) };
         let input = Rect::new(
             panel.x + 12,
             panel.y + 12,
-            panel.width.saturating_sub(side + 32) + u32::from(side == 38) * 2,
+            panel.width.saturating_sub(cross + 32),
             side,
         );
-        let close = Rect::new(input.x + input.width as i32 + 8, input.y, side, side);
+        let close = Rect::new(
+            input.x + input.width as i32 + 8,
+            input.y + (side - cross) as i32 / 2,
+            cross,
+            cross,
+        );
+        let mark = |p: &Provider| p.template.is_none();
+        let footer = if touch {
+            44
+        } else if self.gifs.provider.as_ref().is_some_and(mark) {
+            35
+        } else {
+            34
+        };
         let credit = Rect::new(
             panel.x,
             panel.y + panel.height as i32 - footer as i32,
             panel.width,
             footer,
         );
+        let picker = self.gifs.picker.as_ref();
+        let errors = picker.map_or(0, |p| {
+            u32::from(p.failed && !p.items.is_empty()) + u32::from(p.send_error)
+        });
         let area = Rect::new(
             input.x,
             panel.y + 51 + side as i32,
             panel.width.saturating_sub(32),
-            panel.height.saturating_sub(side + 51 + footer),
+            panel
+                .height
+                .saturating_sub(side + 51 + footer + errors * ERROR),
         );
         let cols = if g.w < 480 { 2 } else { 3 };
-        let tile = (area.width + 6)
-            .checked_div(cols)
-            .unwrap()
-            .saturating_sub(6);
+        let tile = ((area.width + 6) / cols).saturating_sub(6);
         Grid {
             panel,
             input,
@@ -155,14 +253,16 @@ impl ChatScene {
             cols: cols as usize,
             step: (tile * 3 + 2) / 4 + 6,
             tile,
+            button: if touch { 44 } else { 34 },
         }
     }
     pub(crate) fn gif_ime(&self) -> (i32, i32) {
         let r = self.gif_grid().input;
-        (r.x + 32, r.y + r.height as i32)
+        (r.x + 35, r.y + r.height as i32)
     }
     pub(crate) fn open_gifs(&mut self) {
-        if !self.gif_offered()
+        if std::mem::take(&mut self.gifs.shut)
+            || !self.gif_offered()
             || self.gifs.sending.is_some()
             || self.live.as_ref().unwrap().pending[self.active].is_some()
         {
@@ -172,6 +272,7 @@ impl ChatScene {
         self.gifs.close();
         self.gifs.picker = Some(Picker {
             thread: self.panel.reply_target(),
+            query: Draft::kept(&self.gifs.words),
             due: Some(0),
             ..Default::default()
         });
@@ -182,12 +283,27 @@ impl ChatScene {
         self.refresh()
     }
     pub(crate) fn gif_event(&mut self, event: &Event, now: u64) -> bool {
+        if !matches!(event, Event::Move(..) | Event::Up) {
+            self.gifs.shut = false;
+        }
         if !self.gifs.open() {
             return false;
         }
-        if matches!(event, Event::Key(Key::Escape) | Event::Blur) {
+        if matches!(event, Event::Key(Key::Escape)) {
             self.dismiss_gifs();
             return true;
+        }
+        // A press beside the panel closes it and still lands, but on the
+        // button that opened it, which would open it again.
+        if matches!(event, Event::Down)
+            && self
+                .pointer
+                .is_some_and(|(x, y)| !self.gif_grid().panel.contains(x, y))
+        {
+            self.gifs.close();
+            self.gifs.shut = true;
+            self.refresh();
+            return false;
         }
         if self.gifs.sending.is_some() {
             return true;
@@ -204,7 +320,16 @@ impl ChatScene {
                 p.scroll =
                     (i64::from(p.scroll).saturating_add(*d)).clamp(0, g.max_scroll(p) as i64) as u32
             }
-            Event::Down => p.pressed = self.pointer.and_then(|xy| g.hit(p, xy)),
+            Event::Down => {
+                p.pressed = self.pointer.and_then(|xy| g.hit(p, xy));
+                p.ring = false;
+            }
+            // Another window took the keys; the panel waits for them.
+            Event::Blur => {
+                self.pointer = None;
+                p.pressed = None;
+                p.preedit.clear();
+            }
             Event::Up => {
                 fire = p
                     .pressed
@@ -214,14 +339,15 @@ impl ChatScene {
             Event::Tab { reverse } => {
                 let mut seq = vec![Target::Search, Target::Close];
                 seq.extend((0..p.items.len()).map(Target::Tile));
-                if p.more.is_some() || p.failed {
-                    seq.push(Target::More)
+                if p.failed {
+                    seq.push(Target::Again)
                 }
                 if b.provider.as_ref().unwrap().attribution.is_some() {
                     seq.push(Target::Credit)
                 }
                 let i = seq.iter().position(|t| *t == p.focus).unwrap_or(0);
                 p.focus = seq[(i + if *reverse { seq.len() - 1 } else { 1 }) % seq.len()];
+                p.ring = true;
                 g.reveal(p)
             }
             Event::Text(s) => {
@@ -242,11 +368,12 @@ impl ChatScene {
             Event::Key(Key::Enter | Key::Submit) => {
                 fire = Some(if p.focus == Target::Search {
                     if p.failed {
-                        Target::More
+                        Target::Again
                     } else if p.items.is_empty() {
                         return true;
                     } else {
                         p.focus = Target::Tile(0);
+                        p.ring = true;
                         g.reveal(p);
                         return true;
                     }
@@ -274,10 +401,11 @@ impl ChatScene {
                     Key::Down => g.cols as i32,
                     _ => -(g.cols as i32),
                 };
+                p.ring = true;
                 p.focus = if n < 0 {
                     Target::Search
-                } else if n >= p.items.len() as i32 && (p.more.is_some() || p.failed) {
-                    Target::More
+                } else if n >= p.items.len() as i32 && p.failed {
+                    Target::Again
                 } else {
                     Target::Tile((n as usize).min(p.items.len() - 1))
                 };
@@ -286,12 +414,10 @@ impl ChatScene {
             _ => {}
         }
         if p.query.body != old {
-            p.items.clear();
-            p.failed = false;
+            // What was found stays until the search for the new words begins.
             p.send_error = false;
+            p.failed = false;
             p.loading = false;
-            p.scroll = 0;
-            p.more = None;
             p.pressed = None;
             p.due = Some(if p.query.body.trim().is_empty() {
                 now
@@ -299,36 +425,35 @@ impl ChatScene {
                 now + 280
             });
             b.cancel();
-            b.visible.clear();
             return true;
         }
         match fire {
             Some(Target::Close) => self.dismiss_gifs(),
             Some(Target::Credit) => {
-                if let Some(url) = b.provider.as_ref().unwrap().attribution.clone() {
-                    self.dismiss_gifs();
-                    self.confirm_link(url)
+                let provider = b.provider.as_ref().unwrap();
+                if let Some(url) = provider.attribution.clone() {
+                    self.action = Some(Action::OpenWeb(url))
                 }
             }
             Some(Target::Search) => {
                 p.focus = Target::Search;
                 if let Some((x, _)) = self.pointer {
-                    let left = g.input.x + 33;
-                    let shift = (caret_x(&p.query.body, 15, p.query.caret) + 2)
-                        .saturating_sub(g.input.width.saturating_sub(41));
-                    p.query.caret = caret_at(&p.query.body, 15, (x - left).max(0) as u32 + shift);
+                    let (left, face) = (g.input.x + 35, words(&g));
+                    let shift = (face.caret_x(&p.query.body, p.query.caret) + 2)
+                        .saturating_sub(g.input.width.saturating_sub(46));
+                    p.query.caret = face.caret_at(&p.query.body, (x - left).max(0) as u32 + shift);
                     p.query.anchor = None;
                 }
             }
-            Some(Target::More) if !p.loading => {
-                let r = Request::Search(
-                    p.query.body.clone(),
-                    language::current(),
-                    p.more.unwrap_or(0),
-                );
-                p.loading = true;
-                p.failed = false;
+            Some(Target::Again) if !p.loading => {
                 p.focus = Target::Search;
+                p.failed = false;
+                let Some(offset) = p.more.filter(|_| !p.items.is_empty()) else {
+                    p.due = Some(now);
+                    return true;
+                };
+                p.loading = true;
+                let r = Request::Search(p.query.body.clone(), language::current(), offset);
                 b.cancel();
                 b.request(r);
             }
@@ -370,230 +495,307 @@ impl ChatScene {
         true
     }
     pub(crate) fn draw_gifs(&self, s: &mut Surface) {
-        let b = &self.gifs;
-        let Some(p) = &b.picker else { return };
-        let provider = b.provider.as_ref().unwrap();
+        if !self.gifs.open() {
+            return;
+        }
         let g = self.gif_grid();
-        let r = g.input;
-        let hover = self.pointer.and_then(|xy| g.hit(p, xy));
-        let active = |t| hover == Some(t) || p.focus == t;
-        let center = |s: &mut Surface, r: Rect, label: &str, size: u32, color: Color| {
-            s.with_clip(r, |s| {
-                draw(
-                    s,
-                    r.x + (r.width.saturating_sub(width(label, size)) / 2) as i32,
-                    r.y + centred(size, r.height),
-                    label,
-                    size,
-                    color,
-                )
-            })
+        let pose = s.play("gifs.in", (), &RISE.calm(Calm::None));
+        s.group(pose, g.panel, |s| self.paint_gifs(s, &g))
+    }
+    fn paint_gifs(&self, s: &mut Surface, g: &Grid) {
+        let b = &self.gifs;
+        let (Some(p), Some(provider)) = (&b.picker, &b.provider) else {
+            return;
+        };
+        let tones = &self.appearance.tones;
+        let sending = b.sending.is_some();
+        let hover = self
+            .pointer
+            .and_then(|xy| g.hit(p, xy))
+            .filter(|_| !sending);
+        let ring = |s: &mut Surface, target, r: Rect, radius: u32| {
+            if p.ring && p.focus == target && !sending {
+                let r = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
+                s.border(r, radius + 4, 2, tones.accent_quiet)
+            }
         };
         let panel = g.panel;
-        s.rounded(
-            Rect::new(panel.x - 3, panel.y - 3, panel.width + 6, panel.height + 8),
-            16,
-            Color::rgba(0, 0, 0, 54),
-        );
+        s.shadow(panel, 14, 4, 14, tones.elev_pop);
         s.rounded(panel, 14, PANEL);
-        s.rounded(r, 6, OVER);
-        s.border(
-            r,
-            6,
-            1,
-            if p.focus == Target::Search {
-                rgb(83, 83, 90)
-            } else {
-                LINE
-            },
-        );
-        icon(
-            s,
-            "search",
-            r.x + 10,
-            r.y + r.height as i32 / 2 - 8,
-            16,
-            DIM,
-        );
-        if active(Target::Close) {
+        self.paint_gif_search(s, g, p, provider);
+        let ink = hover == Some(Target::Close);
+        if ink {
             s.rounded(g.close, 6, OVER)
         }
-        center(s, g.close, "×", 18, BODY);
-        let input = Rect::new(r.x + 33, r.y, r.width.saturating_sub(41), r.height);
-        s.with_clip(input, |s| {
-            let y = input.y + in_input(15, input.height);
-            if p.query.body.is_empty() && p.preedit.is_empty() {
-                draw(
-                    s,
-                    input.x,
-                    y,
-                    &format!(
-                        "{} {}",
-                        tr!("Szukaj w serwisie", "Search", "Suche auf"),
-                        provider.name
-                    ),
-                    15,
-                    DIM,
-                )
-            } else {
-                let before = &p.query.body[..p.query.caret];
-                let after = &p.query.body[p.query.caret..];
-                let caret = caret_x(&p.query.body, 15, p.query.caret);
-                let x = input.x - (caret + 2).saturating_sub(input.width) as i32;
-                if p.query.anchor.is_some() {
-                    let sel = p.query.selection();
-                    let a = caret_x(&p.query.body, 15, sel.start);
-                    let b = caret_x(&p.query.body, 15, sel.end);
-                    s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), 19), BRAND)
-                }
-                draw(s, x, y, &format!("{before}{}{after}", p.preedit), 15, INK);
-                if p.focus == Target::Search {
-                    s.fill(Rect::new(x + caret as i32, y, 1, 19), INK)
-                }
-            }
-        });
-        let title = if b.sending.is_some() {
-            tr!("Wysyłanie…", "Sending…", "Wird gesendet…")
-        } else if p.send_error {
-            tr!("Błąd wysyłania", "Send failed", "Senden fehlgeschlagen")
-        } else if p.query.body.trim().is_empty() {
-            tr!("Popularne", "Trending", "Beliebt")
-        } else {
-            tr!("Wyniki", "Results", "Ergebnisse")
-        };
-        draw(
-            s,
-            r.x,
-            g.area.y - 24,
-            title,
-            12,
-            if p.send_error { RED } else { BODY },
-        );
-        if g.cols == 3 {
-            let hint = tr!(
-                "Wybór wysyła od razu",
-                "Selection sends immediately",
-                "Auswahl wird sofort gesendet"
-            );
-            draw(
-                s,
-                g.area.x + g.area.width as i32 - width(hint, 12) as i32,
-                g.area.y - 24,
-                hint,
-                12,
-                DIM,
-            );
+        let c = g.close;
+        let inset = (c.width as i32 - 16) / 2;
+        let color = if ink { INK } else { DIM };
+        icon(s, "x", c.x + inset, c.y + inset, 16, color);
+        ring(s, Target::Close, c, 6);
+
+        let (left, top) = (g.input.x, g.area.y - 27);
+        let mut end = panel.x + panel.width as i32 - 12;
+        if self.geometry.w >= 480 {
+            let (hint, face) = (web!("gif.sendImmediately"), Face::new(11, 400));
+            end -= face.width(hint) as i32;
+            face.draw(s, end, top + centred(11, 19), hint, DIM);
+            end -= 12;
         }
-        s.with_clip(g.area, |s| {
-            if p.items.is_empty() && !p.failed {
-                if p.loading || p.due.is_some() {
-                    for i in 0..12 {
-                        s.rounded(g.tile(i, p), 7, OVER)
-                    }
-                } else {
-                    center(
-                        s,
-                        g.area,
-                        tr!("Brak wyników", "No GIFs found", "Keine GIFs gefunden"),
-                        14,
-                        DIM,
-                    )
+        let term = p.query.body.trim();
+        let title: String = if term.is_empty() {
+            web!("gif.popular").into()
+        } else {
+            tr_fmt!(
+                "Wyniki dla „{term}”",
+                "Results for “{term}”",
+                "Ergebnisse für “ {term} ”"
+            )
+        };
+        let face = Face::new(12, 550);
+        let title = ellipsize_face(&title, face, (end - left).max(0) as u32);
+        face.draw(s, left, top + centred(12, 19), &title, BODY);
+
+        s.with_clip(g.rows(), |s| {
+            if p.tiles() == 0 {
+                self.paint_gif_state(s, g, p, hover == Some(Target::Again));
+                if p.failed {
+                    ring(s, Target::Again, g.again(p), 6);
                 }
+                return;
             }
-            for i in g.visible(p) {
+            for i in p.items.len()..p.tiles() {
+                s.rounded(g.tile(i, p), 6, OVER)
+            }
+            // While one is on its way the others stand back.
+            let faded = Pose::faded(if sending { 0.52 } else { 1. });
+            s.group(faded, g.area, |s| {
+                for i in g.visible(p) {
+                    let target = Target::Tile(i);
+                    if sending && p.focus == target {
+                        continue;
+                    }
+                    let light = match hover == Some(target) {
+                        true if p.pressed == hover => -1.,
+                        true => 1.,
+                        false => 0.,
+                    };
+                    self.paint_gif(s, g.tile(i, p), &p.items[i], light);
+                    ring(s, target, g.tile(i, p), 6);
+                }
+            });
+            if let Target::Tile(i) = p.focus
+                && sending
+                && let Some(item) = p.items.get(i)
+            {
                 let r = g.tile(i, p);
-                let item = &p.items[i];
-                s.rounded(r, 7, OVER);
-                if let Some(c) = b.visible.get(&item.id) {
-                    if c.picture.is_some() {
-                        c.draw(s, r, true)
-                    } else {
-                        center(s, r, &item.alt, 12, BODY)
-                    }
-                }
-                if !item.creator.is_empty() {
-                    let footer = Rect::new(r.x, r.y + r.height as i32 - 20, r.width, 20);
-                    s.fill(footer, Color::rgba(0, 0, 0, 130));
-                    center(s, footer, &format!("@{}", item.creator), 11, WHITE)
-                }
-                // The native bitmap primitive clips to a rectangle. Mask
-                // the outer pixels for a six-pixel corner in both renderers.
-                if r.width >= 12 && r.height >= 12 {
-                    for (dy, w) in [(0, 4), (1, 2), (2, 1), (3, 1)] {
-                        for y in [r.y + dy, r.y + r.height as i32 - 1 - dy] {
-                            s.fill(Rect::new(r.x, y, w, 1), PANEL);
-                            s.fill(Rect::new(r.x + (r.width - w) as i32, y, w, 1), PANEL);
-                        }
-                    }
-                }
-                if active(Target::Tile(i)) {
-                    s.border(r, 5, 2, LILAC)
-                }
+                self.paint_gif(s, r, item, 0.);
+                s.rounded(r, 6, VEIL);
+                let (text, face) = (web!("gif.sending"), Face::new(12, 600));
+                let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
+                face.draw(s, x, r.y + centred(12, r.height), text, ON_HANG);
             }
-            if p.failed || p.more.is_some() {
-                let more = g.more(p);
-                s.rounded(more, 7, if active(Target::More) { BRAND } else { OVER });
-                center(
-                    s,
-                    more,
-                    if p.loading {
-                        tr!("Wczytywanie…", "Loading…", "Wird geladen…")
-                    } else if p.failed {
-                        tr!(
-                            "Błąd · Ponów",
-                            "Failed · Retry",
-                            "Fehler · Erneut versuchen"
-                        )
-                    } else {
-                        tr!("Pokaż więcej", "Show more", "Mehr anzeigen")
-                    },
-                    13,
-                    INK,
-                );
+            if p.failed {
+                let (r, on) = (g.again(p), hover == Some(Target::Again));
+                if on {
+                    s.rounded(r, 6, OVER)
+                }
+                let edge = if on {
+                    tones.line_strong
+                } else {
+                    tones.line_subtle
+                };
+                s.border(r, 6, 1, edge);
+                let (text, face) = (web!("gif.retry"), Face::new(12, 400));
+                let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
+                let y = r.y + centred(12, r.height);
+                face.draw(s, x, y, text, if on { INK } else { BODY });
+                ring(s, Target::Again, r, 6);
             }
         });
         let max = g.max_scroll(p);
-        if max > 0 {
-            let h = g.area.height.min(48);
-            let offset =
-                u64::from(g.area.height - h) * u64::from(p.scroll.min(max)) / u64::from(max);
-            s.fill(
-                Rect::new(
-                    panel.x + panel.width as i32 - 5,
-                    g.area.y + offset as i32,
-                    3,
-                    h,
-                ),
-                LINE,
-            )
+        let high = (g.area.height + max) as i32;
+        scroll_mark(s, g.rows(), high, p.scroll.min(max) as i32);
+
+        let mut y = g.area.y + g.area.height as i32;
+        let failed = p.failed && !p.items.is_empty();
+        for (shown, text) in [
+            (failed, web!("gif.fetchFailed")),
+            (p.send_error, web!("gif.sendFailed")),
+        ] {
+            if shown {
+                let (face, space) = (Face::new(12, 400), panel.width.saturating_sub(24));
+                let text = ellipsize_face(text, face, space);
+                face.draw(s, left, y + centred(12, 19), &text, RED);
+                y += ERROR as i32;
+            }
         }
-        s.fill(Rect::new(panel.x, g.credit.y, panel.width, 1), LINE);
-        if provider.template.is_none() {
-            let r = Rect::new(
-                panel.x + panel.width as i32 - 112,
-                g.credit.y + (g.credit.height as i32 - 21) / 2,
-                100,
-                21,
+        self.paint_gif_source(s, g, provider, hover == Some(Target::Credit));
+        // The panel cuts a ring round the whole line off, so it stands inside.
+        let c = g.credit;
+        let c = Rect::new(c.x + 7, c.y + 7, c.width - 14, c.height - 13);
+        ring(s, Target::Credit, c, 2);
+    }
+    fn paint_gif_search(&self, s: &mut Surface, g: &Grid, p: &Picker, provider: &Provider) {
+        let tones = &self.appearance.tones;
+        let r = g.input;
+        let typing = p.focus == Target::Search && self.gifs.sending.is_none();
+        let (ground, edge) = if typing {
+            (OVER, tones.line_strong)
+        } else {
+            (FIELD, tones.line_subtle)
+        };
+        let ground = s.ease("gifs.search", (), ground, FAST);
+        let edge = s.ease("gifs.search.edge", (), edge, FAST);
+        s.rounded(r, 6, ground);
+        s.border(r, 6, 1, edge);
+        let middle = r.y + r.height as i32 / 2 - 8;
+        icon(s, "search", r.x + 11, middle, 16, DIM);
+        let input = Rect::new(r.x + 35, r.y, r.width.saturating_sub(46), r.height);
+        let face = words(g);
+        let high = face.size() + 4;
+        s.with_clip(input, |s| {
+            let y = input.y + in_input(face.size(), input.height);
+            if p.query.body.is_empty() && p.preedit.is_empty() {
+                let name = &provider.name;
+                let hint: std::borrow::Cow<str> = if provider.template.is_none() {
+                    web!("gif.searchPlaceholder").into()
+                } else {
+                    tr_fmt!(
+                        "Szukaj w serwisie {name}",
+                        "Search {name}",
+                        "In {name} suchen"
+                    )
+                    .into()
+                };
+                face.draw(s, input.x, y, &hint, DIM);
+                if typing {
+                    s.fill(Rect::new(input.x, y, 1, high), INK)
+                }
+                return;
+            }
+            let before = &p.query.body[..p.query.caret];
+            let after = &p.query.body[p.query.caret..];
+            let caret = face.caret_x(&p.query.body, p.query.caret);
+            let x = input.x - (caret + 2).saturating_sub(input.width) as i32;
+            if p.query.anchor.is_some() {
+                let sel = p.query.selection();
+                let a = face.caret_x(&p.query.body, sel.start);
+                let b = face.caret_x(&p.query.body, sel.end);
+                s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), high), BRAND)
+            }
+            face.draw(s, x, y, &format!("{before}{}{after}", p.preedit), INK);
+            if typing {
+                s.fill(Rect::new(x + caret as i32, y, 1, high), INK)
+            }
+        });
+    }
+    /// One result. `light` is 1 under the pointer and -1 while pressed.
+    fn paint_gif(&self, s: &mut Surface, r: Rect, item: &Item, light: f32) {
+        s.rounded(r, 6, OVER);
+        match self.gifs.visible.get(&item.id) {
+            Some(clip) if clip.picture.is_some() => {
+                clip.cover(s, r, 6);
+                // `brightness(1.12)` and `.92`, laid over: white lifts the
+                // dark parts a little more than the filter does.
+                let light = s.ease("gifs.light", &item.id, light, FAST);
+                if light > 0. {
+                    s.rounded(r, 6, Color::rgba(255, 255, 255, (20. * light) as u8))
+                } else if light < 0. {
+                    s.rounded(r, 6, Color::rgba(0, 0, 0, (-20. * light) as u8))
+                }
+            }
+            Some(_) => {
+                let face = Face::new(12, 400);
+                let text = ellipsize_face(&item.alt, face, r.width.saturating_sub(12));
+                let x = r.x + (r.width as i32 - face.width(&text) as i32) / 2;
+                face.draw(s, x, r.y + centred(12, r.height), &text, BODY);
+            }
+            None => {}
+        }
+        if !item.creator.is_empty() {
+            let label = Rect::new(
+                r.x + 5,
+                r.y + r.height as i32 - 23,
+                r.width.saturating_sub(10),
+                18,
             );
-            let mark = stellarr_ui::paint::Picture::fixed(200, 42, stellarr_client::gifs::mark());
-            s.kept_bitmap(r, mark, false);
-            if active(Target::Credit) {
-                s.border(g.credit, 6, 1, LILAC)
+            s.rounded(label, 6, VEIL_STRONG);
+            let face = Face::new(10, 400);
+            let text = format!("@{}", item.creator);
+            let text = ellipsize_face(&text, face, label.width.saturating_sub(8));
+            let y = label.y + 2 + centred_in(10, 1350, 14);
+            face.draw(s, label.x + 4, y, &text, ON_HANG)
+        }
+    }
+    /// What stands in place of the results: nothing was found, or nothing
+    /// came.
+    fn paint_gif_state(&self, s: &mut Surface, g: &Grid, p: &Picker, hover: bool) {
+        let top = g.area.y - p.scroll as i32;
+        let line = |s: &mut Surface, y: i32, face: Face, text: &str, color: Color| {
+            let x = g.area.x + (g.area.width as i32 - face.width(text) as i32) / 2;
+            face.draw(s, x, y, text, color);
+        };
+        if p.failed {
+            let r = g.again(p);
+            let lines = g.fetch_failed();
+            let mut y = r.y - 12 - lines.len() as i32 * 21;
+            for text in lines {
+                line(s, y + centred(13, 21), Face::new(13, 400), text, BODY);
+                y += 21;
+            }
+            let face = Face::new(13, 550);
+            let y = r.y + centred(13, r.height);
+            line(s, y, face, web!("gif.retry"), LILAC);
+            if hover {
+                let w = face.width(web!("gif.retry"));
+                let x = g.area.x + (g.area.width.saturating_sub(w) / 2) as i32;
+                let under = y + stellarr_ui::text::baseline(13) + 2;
+                s.fill(Rect::new(x, under, w, 1), LILAC)
             }
             return;
         }
-        let credit = &provider.credit;
-        let x = (panel.x + panel.width as i32 - 12 - width(credit, 12) as i32).max(panel.x + 10);
-        s.with_clip(g.credit, |s| {
-            draw(
-                s,
-                x,
-                g.credit.y + centred(12, g.credit.height),
-                credit,
-                12,
-                if active(Target::Credit) { LILAC } else { DIM },
-            )
-        });
+        let space = g.area.width.saturating_sub(48);
+        let (big, small) = (Face::new(13, 400), Face::new(12, 400));
+        let first: Vec<_> = big.wrap(web!("gif.noResults"), space).collect();
+        let then: Vec<_> = small.wrap(web!("gif.noResultsDetail"), space).collect();
+        let high = first.len() as i32 * 21 + 6 + then.len() as i32 * 19;
+        let mut y = top + (STATE as i32 - high) / 2;
+        for text in first {
+            line(s, y + centred(13, 21), big, text, BODY);
+            y += 21;
+        }
+        y += 6;
+        for text in then {
+            line(s, y + centred(12, 19), small, text, DIM);
+            y += 19;
+        }
+    }
+    /// GIPHY's mark, or the words another source asks to be named by.
+    fn paint_gif_source(&self, s: &mut Surface, g: &Grid, provider: &Provider, hover: bool) {
+        let (panel, r) = (g.panel, g.credit);
+        s.fill(
+            Rect::new(r.x, r.y, r.width, 1),
+            self.appearance.tones.line_subtle,
+        );
+        let end = panel.x + panel.width as i32 - 12;
+        // 5 px over what it holds and 8 under it, inside the line.
+        let (top, room) = (r.y + 6, r.height - 14);
+        if provider.template.is_none() {
+            let mark = stellarr_ui::paint::Picture::fixed(200, 42, stellarr_client::gifs::mark());
+            let y = top + (room as i32 - 21) / 2;
+            s.kept_bitmap(Rect::new(end - 100, y, 100, 21), mark, false);
+            return;
+        }
+        let face = Face::new(11, 400);
+        let credit = ellipsize_face(&provider.credit, face, panel.width.saturating_sub(24));
+        let (w, y) = (face.width(&credit), top + centred(11, room));
+        let link = hover && provider.attribution.is_some();
+        let color = if link { INK } else { DIM };
+        face.draw(s, end - w as i32, y, &credit, color);
+        if link {
+            let under = y + stellarr_ui::text::baseline(11) + 2;
+            s.fill(Rect::new(end - w as i32, under, w, 1), INK)
+        }
     }
 }
 
@@ -659,10 +861,13 @@ fn click_targets_page_and_motion_lifecycle() {
         c.tick_gifs(3);
         assert!(c.gifs.picker.as_ref().unwrap().loading);
         c.gif_update(Update::Results(c.gifs.serial, None));
-        let p = c.gifs.picker.as_ref().unwrap();
+        let failed = c.gif_grid();
+        let p = c.gifs.picker.as_mut().unwrap();
         assert!(p.failed && p.items.len() == 24);
-        let more = grid.more(p);
-        click(&mut c, more);
+        p.scroll = failed.max_scroll(p);
+        let again = failed.again(p);
+        assert!(again.y + again.height as i32 <= failed.credit.y);
+        click(&mut c, again);
         assert!(c.gifs.picker.as_ref().unwrap().loading);
         c.gif_update(Update::Results(
             c.gifs.serial,
@@ -727,4 +932,90 @@ fn thread_gif_is_a_reply_and_preserves_both_drafts() {
     assert_eq!(c.thread_caption(), "private");
     assert_eq!(c.room().draft.body, "channel");
     assert!(!c.gifs.open())
+}
+
+#[cfg(test)]
+fn opened(w: u32, h: u32) -> ChatScene {
+    let rooms = vec!["one".into(), "two".into()];
+    let mut c = ChatScene::connected(w, h, "Room".into(), "Me".into(), rooms);
+    c.fixture_open();
+    c
+}
+
+#[test]
+fn the_words_looked_for_outlive_the_panel() {
+    let mut c = opened(1280, 800);
+    c.event(Event::Text("cat".into()), 0);
+    // What was found stays until the search for the new words begins.
+    assert_eq!(c.gifs.picker.as_ref().unwrap().items.len(), 24);
+    c.tick_gifs(280);
+    assert!(c.gifs.picker.as_ref().unwrap().items.is_empty());
+    c.event(Event::Key(Key::Escape), 300);
+    assert!(!c.gifs.open());
+    c.activate(Control::Gif);
+    assert_eq!(c.gifs.picker.as_ref().unwrap().query.body, "cat");
+}
+
+#[test]
+fn a_press_beside_the_panel_closes_it_and_lands() {
+    let mut c = opened(1280, 800);
+    let rect = |c: &ChatScene, t| c.controls().iter().find(|(k, _)| *k == t).unwrap().1;
+    let click = |c: &mut ChatScene, r: Rect| {
+        c.event(Event::Move(r.x + 5, r.y + 5), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+    };
+    let at = rect(&c, Control::Gif);
+    click(&mut c, at);
+    assert!(!c.gifs.open(), "the button opened the panel again");
+    click(&mut c, at);
+    assert!(c.gifs.open());
+    let at = rect(&c, Control::Channel(1));
+    click(&mut c, at);
+    assert!(!c.gifs.open());
+    assert_eq!(c.active, 1);
+}
+
+#[test]
+fn another_window_leaves_the_panel_open() {
+    let mut c = opened(1280, 800);
+    c.event(Event::Text("cat".into()), 0);
+    c.tick_gifs(280);
+    let asked = c.gifs.serial;
+    c.event(Event::Blur, 290);
+    c.gif_visibility(false);
+    c.tick_gifs(300);
+    assert!(c.gifs.open() && c.gifs.deadline().is_none());
+    c.gif_visibility(true);
+    c.tick_gifs(400);
+    assert!(c.gifs.serial > asked && c.gifs.picker.as_ref().unwrap().loading);
+}
+
+#[test]
+fn the_panel_stays_inside_a_low_window() {
+    for (w, h) in [(1280, 360), (1280, 1000), (600, 400), (320, 480)] {
+        let c = opened(w, h);
+        let g = c.gif_grid();
+        let r = g.panel;
+        assert!(r.x >= 0 && r.y >= 0, "{w}x{h}");
+        assert!(r.x + r.width as i32 <= w as i32 && r.y + r.height as i32 <= h as i32);
+        let last = g.tile(g.cols - 1, c.gifs.picker.as_ref().unwrap());
+        assert!(last.x + last.width as i32 <= r.x + r.width as i32 - 12);
+        assert!(g.area.height >= last.height, "no whole tile at {w}x{h}");
+    }
+}
+
+#[test]
+fn a_search_that_failed_offers_to_try_again() {
+    let mut c = opened(1280, 800);
+    c.event(Event::Text("cat".into()), 0);
+    c.tick_gifs(280);
+    c.gif_update(Update::Results(c.gifs.serial, None));
+    let r = c.gif_grid().again(c.gifs.picker.as_ref().unwrap());
+    c.event(Event::Move(r.x + 5, r.y + 5), 300);
+    c.event(Event::Down, 300);
+    c.event(Event::Up, 300);
+    c.tick_gifs(300);
+    let p = c.gifs.picker.as_ref().unwrap();
+    assert!(p.loading && !p.failed);
 }

@@ -17,6 +17,10 @@ pub(super) struct Browser {
     saving: bool,
     serial: u64,
     picker: Option<picker::Picker>,
+    /// What was looked for last, kept while the panel is closed.
+    words: String,
+    /// The press now held closed the panel.
+    shut: bool,
     sending: Option<usize>,
     once: Option<String>,
     pending: Option<String>,
@@ -39,8 +43,29 @@ impl Clip {
             ..Default::default()
         }
     }
+    fn frame(&self) -> Option<&stellarr_client::images::Frame> {
+        self.picture.as_ref()?.frames.get(self.index)
+    }
+    fn picture<'a>(
+        &self,
+        f: &'a stellarr_client::images::Frame,
+    ) -> stellarr_ui::paint::Picture<'a> {
+        stellarr_ui::paint::Picture {
+            id: self.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.index as u64,
+            version: self.serial,
+            width: f.width,
+            height: f.height,
+            rgba: &f.rgba,
+        }
+    }
+    /// Fills `r`, cropped to its shape, with corners rounded by `radius`.
+    pub(crate) fn cover(&self, s: &mut Surface, r: Rect, radius: u32) {
+        if let Some(f) = self.frame() {
+            s.kept_cover(r, self.picture(f), radius);
+        }
+    }
     fn draw(&self, s: &mut Surface, r: Rect, crop: bool) {
-        let Some(f) = self.picture.as_ref().and_then(|p| p.frames.get(self.index)) else {
+        let Some(f) = self.frame() else {
             return;
         };
         let a = r.width as f64 / f.width as f64;
@@ -54,13 +79,7 @@ impl Clip {
             w,
             h,
         );
-        let picture = stellarr_ui::paint::Picture {
-            id: self.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.index as u64,
-            version: self.serial,
-            width: f.width,
-            height: f.height,
-            rgba: &f.rgba,
-        };
+        let picture = self.picture(f);
         s.with_clip(r, |s| {
             s.kept_bitmap(dst, picture, false);
         });
@@ -95,6 +114,9 @@ impl Browser {
         (self.provider.as_ref()?.template.is_none() && !self.saving).then_some(self.enabled)
     }
     pub(super) fn deadline(&self) -> Option<u64> {
+        if self.hidden {
+            return None;
+        }
         self.visible
             .values()
             .filter_map(|v| v.next)
@@ -124,9 +146,23 @@ impl Browser {
         self.visible.clear();
     }
     pub(super) fn close(&mut self) {
-        self.picker = None;
+        if let Some(p) = self.picker.take() {
+            self.words = p.query.body;
+        }
         self.cancel();
         self.visible.clear();
+    }
+    /// The window is out of sight or without the keys. An open panel stays
+    /// with its pictures at rest, and what was on its way is asked for again
+    /// on return.
+    fn rest(&mut self) {
+        self.cancel();
+        let Some(p) = &mut self.picker else {
+            return self.visible.clear();
+        };
+        if std::mem::take(&mut p.loading) && p.items.is_empty() {
+            p.due = Some(0)
+        }
     }
     pub(super) fn finish(&mut self, index: usize, failed: bool) -> bool {
         if self.sending != Some(index) {
@@ -325,7 +361,7 @@ impl ChatScene {
         if self.gifs.hidden == visible {
             self.gifs.hidden = !visible;
             if !visible {
-                self.gifs.close()
+                self.gifs.rest()
             }
         }
     }
@@ -361,8 +397,7 @@ impl ChatScene {
         let b = &mut self.gifs;
         let ids: Vec<_> = if let (Some(grid), Some(p)) = (grid.as_ref(), &mut b.picker) {
             if p.due.is_some_and(|t| t <= now) {
-                p.due = None;
-                p.loading = true;
+                p.begin();
                 let req = Request::Search(p.query.body.clone(), language::current(), 0);
                 b.request(req);
                 return;

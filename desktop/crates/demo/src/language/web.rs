@@ -646,6 +646,15 @@ macro_rules! web {
     ("friends.username") => { tr!("Nazwa użytkownika", "Username", "Benutzername") };
     ("friends.usernameExample") => { tr!("np. ada", "e.g. ada", "z.B. ada") };
     ("gif.browse") => { tr!("Przeglądaj GIF-y", "Browse GIFs", "GIFs durchsuchen") };
+    ("gif.fetchFailed") => { tr!("Nie udało się pobrać GIF-ów.", "GIFs could not be loaded.", "GIFs konnten nicht geladen werden.") };
+    ("gif.noResults") => { tr!("Brak GIF-ów dla tego wyszukiwania.", "No GIFs for this search.", "Keine GIFs für diese Suche.") };
+    ("gif.noResultsDetail") => { tr!("Spróbuj krótszego lub bardziej ogólnego hasła.", "Try a shorter or more general search.", "Versuchen Sie eine kürzere oder allgemeinere Suche.") };
+    ("gif.popular") => { tr!("Popularne", "Popular", "Populäre") };
+    ("gif.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
+    ("gif.searchPlaceholder") => { tr!("Szukaj GIF-ów", "Search GIFs", "GIFs suchen") };
+    ("gif.sendFailed") => { tr!("Nie udało się wysłać GIF-a. Spróbuj ponownie.", "The GIF could not be sent. Try again.", "Das GIF konnte nicht verschickt werden. Versuchen Sie es noch einmal.") };
+    ("gif.sendImmediately") => { tr!("Wybór wysyła od razu", "Selection sends immediately", "Auswahl wird sofort gesendet") };
+    ("gif.sending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
     ("integration.tag.bot") => { tr!("Bot", "Bot", "Bot") };
     ("integration.tag.webhook") => { tr!("Webhook", "Webhook", "Webhook") };
     ("invite.alreadyMember") => { tr!("Na serwerze", "On the server", "Auf dem Server") };
