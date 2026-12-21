@@ -20,6 +20,25 @@ pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Co
     draw_with_atlas(surface, x, y, value, 15, color, SEMIBOLD)
 }
 
+/// The web's heavier small cuts: 11 and 13 px at 600 for rail captions,
+/// badges and unread names, 14 px at 700 for server marks. Other sizes use
+/// the regular cut, which is already 600 from 16 px up.
+pub fn heavy_width(value: &str, size: u32) -> u32 {
+    measured(value, size, heavy(size))
+}
+pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
+    draw_with_atlas(surface, x, y, value, size, color, heavy(size))
+}
+const fn heavy(size: u32) -> &'static [u8] {
+    match size {
+        11 => include_bytes!("text/11-semibold.bin"),
+        13 => include_bytes!("text/13-semibold.bin"),
+        14 => include_bytes!("text/14-bold.bin"),
+        15 => SEMIBOLD,
+        _ => atlas(size),
+    }
+}
+
 const fn atlas(size: u32) -> &'static [u8] {
     match size {
         13 => include_bytes!("text/13.bin"),
@@ -449,7 +468,12 @@ mod tests {
         for (size, data) in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
             .into_iter()
             .map(|size| (size, atlas(size)))
-            .chain([(15, SEMIBOLD)])
+            .chain([
+                (15, SEMIBOLD),
+                (11, heavy(11)),
+                (13, heavy(13)),
+                (14, heavy(14)),
+            ])
         {
             let mut next = CHARACTERS.chars().count() * 8;
             for ch in CHARACTERS.chars() {
@@ -465,6 +489,8 @@ mod tests {
             }
             assert_eq!(next, data.len());
         }
+        assert!(heavy_width("Kanał", 13) > width("Kanał", 13));
+        assert_eq!(heavy_width("Kanał", 18), width("Kanał", 18));
     }
 
     #[test]
