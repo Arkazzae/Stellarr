@@ -455,3 +455,54 @@ fn dropping_the_engine_returns_at_once_and_stops_the_helper_later() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The helper outlives the thread that started it, but not the app: this
+/// test runs itself again as the app, which starts the helper from a thread
+/// that ends at once and is then killed.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_ends_when_the_app_is_killed() {
+    const APP: &str = "STELLARR_ENGINE_TEST_APP";
+    if let Some(dir) = std::env::var_os(APP) {
+        let dir = PathBuf::from(dir);
+        let (engine, _events) = std::thread::spawn({
+            let dir = dir.clone();
+            move || start(&dir)
+        })
+        .join()
+        .unwrap();
+        let pid = engine.pid().expect("a helper process");
+        std::fs::write(dir.join("helper.pid.new"), pid.to_string()).unwrap();
+        std::fs::rename(dir.join("helper.pid.new"), dir.join("helper.pid")).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    let dir = workdir("orphan");
+    let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_helper_ends_when_the_app_is_killed"])
+        .env(APP, &dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let pid: u32 = loop {
+        if let Ok(pid) = std::fs::read_to_string(dir.join("helper.pid")) {
+            break pid.parse().unwrap();
+        }
+        assert!(Instant::now() < end, "the app never started its helper");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        running(pid),
+        "the helper ended with the thread that started it"
+    );
+    app.kill().unwrap();
+    app.wait().unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while running(pid) {
+        assert!(Instant::now() < end, "the helper outlived the app");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

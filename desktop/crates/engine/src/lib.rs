@@ -118,7 +118,7 @@ impl Engine {
             }
         }
         offer.prepare(&mut command);
-        let mut child = command.spawn()?;
+        let mut child = launch(command)?;
         // A helper that fails or goes quiet before its hello is stopped, not
         // left running.
         let (reader, writer, first) =
@@ -186,6 +186,42 @@ impl Engine {
         stop(helper, patience, || {
             *self.writer.lock().unwrap() = BufWriter::new(Box::new(io::sink()));
         })
+    }
+}
+
+/// Starts the helper process. On Linux the helper is told to stop when the
+/// thread that started it ends (`PR_SET_PDEATHSIG` follows the thread, not
+/// the process), so every helper is started by one thread of this crate that
+/// lives as long as the app, whichever thread calls `Engine::spawn`.
+fn launch(command: Command) -> io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    {
+        type Job = (Command, Sender<io::Result<Child>>);
+        static LAUNCHER: Mutex<Option<Sender<Job>>> = Mutex::new(None);
+        let gone = || io::Error::other("the helper's launcher is gone");
+        let (tx, rx) = channel();
+        {
+            let mut launcher = LAUNCHER.lock().unwrap();
+            if launcher.is_none() {
+                let (jobs, queue) = channel::<Job>();
+                std::thread::Builder::new()
+                    .name("engine-launcher".into())
+                    .spawn(move || {
+                        for (mut command, reply) in queue {
+                            let _ = reply.send(command.spawn());
+                        }
+                    })?;
+                *launcher = Some(jobs);
+            }
+            let jobs = launcher.as_ref().expect("made above");
+            jobs.send((command, tx)).map_err(|_| gone())?;
+        }
+        rx.recv().map_err(|_| gone())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut command = command;
+        command.spawn()
     }
 }
 

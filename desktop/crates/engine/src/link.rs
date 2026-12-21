@@ -115,7 +115,9 @@ impl Offer {
         }
     }
 
-    /// Tells the helper's command line where its end is.
+    /// Tells the helper's command line where its end is. On Linux the
+    /// helper is also told to stop when the thread that starts it ends, which
+    /// is why `Engine::spawn` starts it from a thread that never does.
     pub(crate) fn prepare(&self, command: &mut Command) {
         #[cfg(unix)]
         {
@@ -123,11 +125,27 @@ impl Offer {
             use std::os::unix::process::CommandExt;
             let fd = self.theirs.as_ref().expect("offered once").as_raw_fd();
             command.arg(format!("--stellarr-ipc-fd={fd}"));
-            // SAFETY: only fcntl runs between fork and exec, which is async-signal-safe.
+            #[cfg(target_os = "linux")]
+            let parent = std::process::id();
+            // SAFETY: only fcntl, prctl and getppid run between fork and exec,
+            // and all three are async-signal-safe.
             unsafe {
                 command.pre_exec(move || {
                     if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
                         return Err(io::Error::last_os_error());
+                    }
+                    // The helper goes with the app, also when the app is
+                    // killed or crashes, and does not start at all when the
+                    // app went before this point.
+                    #[cfg(target_os = "linux")]
+                    {
+                        let signal = libc::SIGTERM as libc::c_ulong;
+                        if libc::prctl(libc::PR_SET_PDEATHSIG, signal) == -1 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        if libc::getppid() as u32 != parent {
+                            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                        }
                     }
                     Ok(())
                 });
