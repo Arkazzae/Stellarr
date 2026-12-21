@@ -2,7 +2,8 @@
 //! by its handle within its section or into another one, and sections moved
 //! with their channels. Text and voice channels keep their own lists inside
 //! each group, as they do in the rail. The keyboard lifts a handle with Space
-//! or Enter, moves it with the arrows and drops it the same way.
+//! or Enter, moves it with the arrows and drops it the same way. The
+//! soundboard pane's sounds are carried the same way, in one list.
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Mark, Tone, button, edit};
 use super::*;
@@ -18,6 +19,7 @@ pub(super) enum Sort {
     Section(String),
     /// The channels outside sections.
     Loose,
+    Sound(String),
 }
 /// Where a carried row lands against the row under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +42,13 @@ pub(super) struct Drag {
 pub(super) struct Landing {
     pub mark: Rect,
     pub into: bool,
-    change: Change,
+    change: Moved,
+}
+/// The order a drop asks for: a channel's or section's move, or the sounds'
+/// whole new order.
+enum Moved {
+    Channels(Change),
+    Sounds(Vec<String>),
 }
 
 const KINDS: [&str; 2] = ["text", "voice"];
@@ -282,8 +290,17 @@ impl ChatScene {
         self.sheet.scroll = next;
         speed < 0 && next > 0 || speed > 0 && next < f.max
     }
+    fn may_sort(&self, sort: &Sort) -> bool {
+        match sort {
+            Sort::Sound(_) => {
+                self.sheet.board.as_ref().is_some_and(|b| b.can_manage)
+                    && self.sheet.sound.is_none()
+            }
+            _ => self.can("manageChannels"),
+        }
+    }
     fn lift_handle(&mut self, sort: Sort, pointer: bool) {
-        if self.sheet.confirm.is_some() || !self.can("manageChannels") {
+        if self.sheet.confirm.is_some() || !self.may_sort(&sort) {
             return;
         }
         if self.sheet.waiting(Wait::Order) {
@@ -352,6 +369,14 @@ impl ChatScene {
                     }
                 }
             }
+            Sort::Sound(id) => {
+                let sounds = &self.sheet.board.as_ref()?.sounds;
+                let at = sounds.iter().position(|s| s.id == *id)?;
+                for (n, s) in sounds.iter().enumerate() {
+                    let place = if n > at { Place::After } else { Place::Before };
+                    slots.push((Sort::Sound(s.id.clone()), place));
+                }
+            }
             Sort::Loose => return None,
         }
         Some(slots)
@@ -359,8 +384,15 @@ impl ChatScene {
     /// Where the carried row would land now, with the order change for it.
     pub(super) fn landing(&self, f: &Frame) -> Option<Landing> {
         let d = self.sheet.drag.as_ref().filter(|d| d.active)?;
-        if self.sheet.pane != Pane::Channels || !self.can("manageChannels") {
+        let pane = match d.sort {
+            Sort::Sound(_) => Pane::Sounds,
+            _ => Pane::Channels,
+        };
+        if self.sheet.pane != pane || !self.may_sort(&d.sort) {
             return None;
+        }
+        if pane == Pane::Sounds {
+            return self.sound_landing(f, d);
         }
         let c = self.sheet.context.as_ref()?;
         let spot = |key: &Sort| f.sorts.iter().find(|(_, s)| s == key).map(|(r, _)| *r);
@@ -426,11 +458,55 @@ impl ChatScene {
         Some(Landing {
             mark,
             into: place == Place::Into,
-            change: Change {
+            change: Moved::Channels(Change {
                 seen: Arc::new(layout),
                 index,
                 target,
-            },
+            }),
+        })
+    }
+    /// Where a carried sound lands: before or after the row under it, as
+    /// the sounds' whole new order.
+    fn sound_landing(&self, f: &Frame, d: &Drag) -> Option<Landing> {
+        let sounds = &self.sheet.board.as_ref()?.sounds;
+        let (at, place, rect) = if let Some((slots, index)) = &d.keys {
+            let (at, place) = slots.get(*index)?.clone();
+            let rect = f.sorts.iter().find(|(_, s)| *s == at).map(|(r, _)| *r)?;
+            (at, place, rect)
+        } else {
+            let (x, y) = self.pointer?;
+            if !f.body.contains(x, y) {
+                return None;
+            }
+            let (r, at) = f
+                .sorts
+                .iter()
+                .find(|(r, _)| y >= r.y && y < r.y + r.height as i32)?;
+            (at.clone(), Place::side(y >= r.y + r.height as i32 / 2), *r)
+        };
+        let (Sort::Sound(carried), Sort::Sound(other)) = (&d.sort, &at) else {
+            return None;
+        };
+        let mut ids: Vec<String> = sounds.iter().map(|s| s.id.clone()).collect();
+        let before = ids.clone();
+        let from = ids.iter().position(|id| id == carried)?;
+        let id = ids.remove(from);
+        let to = ids
+            .iter()
+            .position(|id| id == other)
+            .map_or(from, |o| if place == Place::After { o + 1 } else { o });
+        ids.insert(to.min(ids.len()), id);
+        if ids == before {
+            return None;
+        }
+        let mark = match place {
+            Place::After => Rect::new(rect.x, rect.y + rect.height as i32 - 1, rect.width, 2),
+            _ => Rect::new(rect.x, rect.y - 1, rect.width, 2),
+        };
+        Some(Landing {
+            mark,
+            into: false,
+            change: Moved::Sounds(ids),
         })
     }
     /// A section's own row with its channels.
@@ -445,7 +521,7 @@ impl ChatScene {
                     .channels
                     .iter()
                     .any(|x| x.id == *room && x.section_id.as_deref() == Some(id)),
-                Sort::Loose => false,
+                Sort::Loose | Sort::Sound(_) => false,
             };
             if inside {
                 rect = Some(rect.map_or(*r, |a| {
@@ -460,8 +536,24 @@ impl ChatScene {
     fn drop_carried(&mut self) {
         let landing = self.landing(&self.sheet_frame());
         self.sheet.drag = None;
-        if let Some(Landing { change, .. }) = landing {
-            self.sheet_send(Wait::Order, Op::Admin(Request::Order(Some(change))));
+        match landing.map(|l| l.change) {
+            Some(Moved::Channels(change)) => {
+                self.sheet_send(Wait::Order, Op::Admin(Request::Order(Some(change))))
+            }
+            Some(Moved::Sounds(ids)) => {
+                // Shown at once; a refusal reads the server's order again.
+                if let Some(board) = &mut self.sheet.board {
+                    let board = Arc::make_mut(board);
+                    board
+                        .sounds
+                        .sort_by_key(|s| ids.iter().position(|id| *id == s.id));
+                }
+                self.sheet_send(
+                    Wait::Order,
+                    Op::Board(Box::new(stellarr_client::voice::board::Request::Order(ids))),
+                )
+            }
+            None => {}
         }
     }
     /// Scrolls the pane so the keyboard's place stays in sight.
@@ -516,6 +608,14 @@ impl ChatScene {
                 .iter()
                 .find(|s| s.id == *id)
                 .map(|s| s.name.clone()),
+            Sort::Sound(id) => self
+                .sheet
+                .board
+                .as_ref()?
+                .sounds
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| format!("{}  {}", s.glyph, s.name)),
             Sort::Loose => None,
         }
     }

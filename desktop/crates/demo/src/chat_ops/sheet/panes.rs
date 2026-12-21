@@ -51,7 +51,15 @@ pub(super) enum Act {
     Older,
     Rules(bool, bool),
     RemoveSound(String, String),
-    Sounds,
+    AddSound,
+    EditSound(String),
+    /// Plays a saved sound's clip, or stops it while it plays.
+    PlaySound(String),
+    /// Plays the edited stretch, or stops it while it plays.
+    PreviewDraft,
+    SoundGlyph,
+    SaveSound,
+    CloseSound,
     DeleteServer,
     DeleteChannel(String),
     DeleteSection(String),
@@ -139,6 +147,22 @@ pub(super) enum Block {
     Sorted(super::sorting::Sort, Box<Block>),
     /// Ends a card without a heading over the next one.
     Break,
+    /// A page's own heading, outside the cards.
+    Title(String),
+    /// The last row of a card: a muted note with buttons at its end.
+    Foot(String, Vec<Button>),
+    /// A sound's symbol, which opens the emoji grid, and its name with the
+    /// count of what it holds.
+    Symbol(String, String),
+    /// A sound's recording with the kept stretch, as parts of the whole.
+    Clip {
+        source: String,
+        peaks: Vec<f32>,
+        start: f64,
+        end: f64,
+    },
+    /// Labelled values in a line, with a button at its end.
+    Times([(&'static str, String); 3], Button),
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
@@ -286,7 +310,7 @@ impl ChatScene {
             Pane::Overview => self.overview(c, &mut b),
             Pane::Channels => self.channels_pane(c, &mut b),
             Pane::Emoji => self.emoji_pane(&mut b),
-            Pane::Sounds => self.sounds(&mut b),
+            Pane::Sounds => self.soundboard_pane(&mut b),
             Pane::Members => self.member_rows(c, &mut b),
             Pane::Roles => match &s.role {
                 Some(id) => self.role_editor(c, id.as_deref(), &mut b),
@@ -767,72 +791,6 @@ impl ChatScene {
             })
         }
     }
-    fn sounds(&self, b: &mut Vec<Block>) {
-        let Some(board) = &self.sheet.board else {
-            return b.push(loading());
-        };
-        let rules = &board.settings;
-        b.push(Block::Section(web!("srv.sounds.playback").into()));
-        b.push(Block::Row(
-            tr!(
-                "Każdy może odtwarzać",
-                "Everyone can play",
-                "Alle dürfen abspielen"
-            )
-            .into(),
-            tr!(
-                "Wyłączone: odtwarzać mogą tylko osoby zarządzające serwerem.",
-                "Off: only people who manage the server can play.",
-                "Aus: Nur Personen, die den Server verwalten, können abspielen."
-            )
-            .into(),
-            Control::Switch(
-                rules.everyone_can_play,
-                Some(Act::Rules(!rules.everyone_can_play, rules.rate_limited)),
-            ),
-        ));
-        b.push(Block::Row(
-            web!("srv.sounds.rateLimit").into(),
-            web!("srv.sounds.rateLimitDetail").into(),
-            Control::Switch(
-                rules.rate_limited,
-                Some(Act::Rules(rules.everyone_can_play, !rules.rate_limited)),
-            ),
-        ));
-        b.push(Block::Section(tr_fmt!(
-            "{} · {}",
-            "{} · {}",
-            "{} · {}",
-            web!("srv.sounds.title"),
-            board.sounds.len()
-        )));
-        if board.sounds.is_empty() {
-            b.push(Block::Note(web!("srv.sounds.empty").into()))
-        }
-        for sound in &board.sounds {
-            b.push(Block::Item {
-                mark: Mark::None,
-                title: format!("{}  {}", sound.glyph, sound.name),
-                detail: format!("{:.1} s", sound.trim_end_seconds - sound.trim_start_seconds),
-                tag: None,
-                buttons: vec![button(
-                    web!("common.remove"),
-                    Act::RemoveSound(sound.id.clone(), sound.name.clone()),
-                    Tone::Danger,
-                )],
-            })
-        }
-        b.push(Block::Note(web!("srv.sounds.note").into()));
-        b.push(Block::Head(vec![button(
-            tr!(
-                "Dodaj lub przytnij dźwięki",
-                "Add or trim sounds",
-                "Klänge hinzufügen oder kürzen"
-            ),
-            Act::Sounds,
-            Tone::Plain,
-        )]));
-    }
     fn member_rows(&self, c: &Context, b: &mut Vec<Block>) {
         let query = self.sheet.query.body.trim().to_lowercase();
         let owner = c.roles.iter().find(|r| r.is_owner).map(|r| r.id.as_str());
@@ -1161,16 +1119,29 @@ impl ChatScene {
                 web!("settings.revoke"),
                 Act::Revoke(id),
             ),
-            Act::RemoveSound(id, name) => self.sheet_ask(
-                tr_fmt!("Usunąć {name}?", "Delete {name}?", "{name} löschen?"),
-                tr!(
-                    "Dźwięk zniknie z soundboardu na każdym kanale.",
-                    "The sound leaves the soundboard in every channel.",
-                    "Der Klang verschwindet aus dem Soundboard in jedem Kanal."
-                ),
-                web!("common.remove"),
-                Act::RemoveSound(id, name),
-            ),
+            Act::RemoveSound(id, name) => {
+                let Some(sound) = self
+                    .sheet
+                    .board
+                    .as_ref()
+                    .and_then(|b| b.sounds.iter().find(|s| s.id == id))
+                else {
+                    return;
+                };
+                let detail = format!(
+                    "{}  {} · {}. {}",
+                    sound.glyph,
+                    sound.name,
+                    sounds::seconds(sound.trim_end_seconds - sound.trim_start_seconds),
+                    web!("settings.deleteSoundDescription")
+                );
+                self.sheet_ask(
+                    web!("settings.deleteSoundTitle"),
+                    detail,
+                    web!("common.remove"),
+                    Act::RemoveSound(id, name),
+                )
+            }
             Act::Unban(id, name) if !busy => {
                 self.apply_locally(&Act::Unban(id.clone(), name));
                 self.sheet_send(Wait::Write, Op::Moderate(Task::Unban(id)))
@@ -1255,10 +1226,13 @@ impl ChatScene {
             | Act::BotAcceptVersion
             | Act::BotAcceptOperator
             | Act::BotUninstall => self.bot_acts(act),
-            Act::Sounds => {
-                self.sheet.stale = true;
-                self.sound_menu(false)
-            }
+            Act::AddSound
+            | Act::EditSound(_)
+            | Act::PlaySound(_)
+            | Act::PreviewDraft
+            | Act::SoundGlyph
+            | Act::SaveSound
+            | Act::CloseSound => self.sound_acts(act),
             Act::NewChannel(kind) => {
                 self.open_channel_create(kind, None);
             }

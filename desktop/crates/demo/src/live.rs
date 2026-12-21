@@ -141,6 +141,8 @@ pub enum Action {
     Photo(stellarr_client::images::Photo),
     Browse,
     BrowseImage,
+    /// Picks an audio file for a new sound in the server settings.
+    BrowseSound,
     ImportTheme,
     ExportTheme,
     Social(stellarr_client::social::Op),

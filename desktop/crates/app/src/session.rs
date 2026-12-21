@@ -595,6 +595,18 @@ impl Session {
                     chat.image_selected(path);
                 }
             }
+            Action::BrowseSound => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title(tr!("Dodaj dźwięk", "Add sound", "Sound hinzufügen"))
+                    .add_filter(
+                        tr!("Dźwięk", "Audio", "Audio"),
+                        &stellarr_client::voice::board::EXTENSIONS,
+                    )
+                    .pick_file()
+                {
+                    chat.sound_selected(path);
+                }
+            }
             Action::Browse => {
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title(tr!(

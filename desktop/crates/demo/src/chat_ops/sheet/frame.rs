@@ -22,8 +22,10 @@ pub(super) enum Hit {
     No,
     Typed,
     Choice(usize),
-    /// A channel's or section's handle in the channels pane.
+    /// A channel's, section's or sound's handle.
     Grip(Sort),
+    /// A part of a sound's waveform: an end of the kept stretch, or all of it.
+    Trim(sounds::Edge),
 }
 pub(super) enum Paint {
     Card(Rect),
@@ -55,6 +57,10 @@ pub(super) enum Paint {
     Landing(Rect, bool),
     /// Its name under the pointer.
     Carried(Rect, String),
+    /// A waveform's box and plot, its bars and the kept stretch.
+    Wave(Rect, Rect, Vec<f32>, f32, f32),
+    /// A sound's symbol as the button that changes it.
+    Symbol(Rect, String),
 }
 pub(super) struct Frame {
     pub dialog: Rect,
@@ -72,8 +78,10 @@ pub(super) struct Frame {
     pub tabs: Vec<(Rect, Pane)>,
     pub paint: Vec<Paint>,
     pub max: i32,
-    /// The channels pane's rows and the places to drop on, top to bottom.
+    /// The rows a pane sorts and the places to drop on, top to bottom.
     pub sorts: Vec<(Rect, Sort)>,
+    /// The plot of the sound page's waveform.
+    pub wave: Option<Rect>,
 }
 impl Frame {
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
@@ -209,6 +217,7 @@ impl ChatScene {
             paint: vec![],
             max: 0,
             sorts: vec![],
+            wave: None,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -386,6 +395,143 @@ impl ChatScene {
                     rows_in_card = 0;
                 }
                 Block::Break => close(&mut f.paint, &mut card, &mut y),
+                Block::Title(text) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let h = text_height(&text, 16, w, 22);
+                    f.paint
+                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 16, INK));
+                    y += h as i32 + 20;
+                }
+                Block::Foot(note, buttons) => {
+                    if card.is_none() {
+                        card = Some((f.paint.len(), y));
+                        f.paint.push(Paint::Rule(Rect::default()));
+                        rows_in_card = 0;
+                    }
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    let need: u32 = buttons.iter().map(|b| button_width(&b.label) + 8).sum();
+                    let inline = buttons.is_empty() || iw >= need + 160;
+                    let tw = if inline {
+                        iw.saturating_sub(need + 8)
+                    } else {
+                        iw
+                    };
+                    let th = text_height(&note, 13, tw, 19);
+                    f.paint
+                        .push(Paint::Text(Rect::new(ix, y + 16, tw, th), note, 13, DIM));
+                    let by = if inline {
+                        y + 12
+                    } else {
+                        y + 16 + th as i32 + 12
+                    };
+                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by);
+                    for (r, b) in rects.into_iter().zip(buttons) {
+                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.targets.push((r, Hit::Act(b.act), true));
+                    }
+                    y += if inline {
+                        (th as i32 + 32).max(bh as i32 + 24)
+                    } else {
+                        by - y + bh as i32 + 14
+                    };
+                }
+                Block::Symbol(glyph, count) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    f.paint.push(Paint::Text(
+                        Rect::new(x0, y, 120, 16),
+                        web!("settings.soundSymbol").into(),
+                        12,
+                        DIM,
+                    ));
+                    f.paint.push(Paint::Text(
+                        Rect::new(x0 + 56, y, w.saturating_sub(56), 16),
+                        web!("settings.soundName").into(),
+                        12,
+                        DIM,
+                    ));
+                    let pick = Rect::new(x0, y + 24, 44, 40);
+                    f.paint.push(Paint::Symbol(pick, glyph));
+                    f.targets.push((pick, Hit::Act(Act::SoundGlyph), true));
+                    let r = Rect::new(x0 + 56, y + 24, w.saturating_sub(56), 40);
+                    f.paint.push(Paint::Field(r, LOOSE, false, ""));
+                    f.targets.push((r, Hit::Field(LOOSE), true));
+                    let cw = width(&count, 11);
+                    f.paint.push(Paint::Text(
+                        Rect::new(r.x + r.width as i32 - 12 - cw as i32, r.y + 13, cw, 14),
+                        count,
+                        11,
+                        DIM,
+                    ));
+                    y += 24 + 40 + 20;
+                }
+                Block::Clip {
+                    source,
+                    peaks,
+                    start,
+                    end,
+                } => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let label = web!("settings.soundClip");
+                    let lw = width(label, 12) + 12;
+                    f.paint
+                        .push(Paint::Text(Rect::new(x0, y, lw, 16), label.into(), 12, DIM));
+                    let room = w.saturating_sub(lw);
+                    let sw = width(&source, 12);
+                    if sw <= room {
+                        f.paint.push(Paint::Text(
+                            Rect::new(x0 + w as i32 - sw as i32, y, sw, 16),
+                            source,
+                            12,
+                            DIM,
+                        ));
+                        y += 24;
+                    } else {
+                        let h = text_height(&source, 12, w, 18);
+                        f.paint
+                            .push(Paint::Text(Rect::new(x0, y + 20, w, h), source, 12, DIM));
+                        y += 20 + h as i32 + 8;
+                    }
+                    ChatScene::place_wave(f, Rect::new(x0, y, w, 112), peaks, start, end);
+                    y += 112 + 12;
+                }
+                Block::Times(times, b) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let mut x = x0;
+                    let mut row = y + 8;
+                    for (label, value) in times {
+                        let lw = width(label, 12);
+                        let vw = width(&value, 12);
+                        if x > x0 && x + (lw + 4 + vw) as i32 > x0 + w as i32 {
+                            x = x0;
+                            row += 22;
+                        }
+                        f.paint.push(Paint::Text(
+                            Rect::new(x, row, lw, 16),
+                            label.into(),
+                            12,
+                            DIM,
+                        ));
+                        f.paint.push(Paint::Text(
+                            Rect::new(x + lw as i32 + 4, row, vw, 16),
+                            value,
+                            12,
+                            BODY,
+                        ));
+                        x += (lw + 4 + vw + 20) as i32;
+                    }
+                    let bw = button_width(&b.label);
+                    let by = if x - 20 + bw as i32 + 12 > x0 + w as i32 {
+                        row + 26
+                    } else {
+                        y
+                    };
+                    let (rects, bh) = row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by);
+                    if let Some(r) = rects.first() {
+                        f.paint.push(Paint::Button(*r, b.label.clone(), b.tone));
+                        f.targets.push((*r, Hit::Act(b.act.clone()), true));
+                    }
+                    y = by + bh as i32 + 20;
+                }
                 Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -620,7 +766,7 @@ impl ChatScene {
                     rule(&mut f.paint, &mut rows_in_card, y);
                     // A sorted row is carried by the handle at its start.
                     let mx = match &sort {
-                        Some(grip @ (Sort::Room(_) | Sort::Section(_))) => {
+                        Some(grip @ (Sort::Room(_) | Sort::Section(_) | Sort::Sound(_))) => {
                             let r = Rect::new(ix - 6, y + 18, 26, 28);
                             let on = self.sheet.focus.as_ref() == Some(&Hit::Grip(grip.clone()));
                             f.paint.push(Paint::Grip(r, on));
@@ -1061,6 +1207,18 @@ impl ChatScene {
                         icon(s, "grip", r.x + 12, r.y + 10, 16, BODY);
                         s.with_clip(*r, |s| draw(s, r.x + 36, r.y + 9, name, 14, INK));
                     }
+                    Paint::Wave(r, plot, peaks, start, end) => {
+                        sounds::paint_wave(s, *r, *plot, peaks, (*start, *end), c[7])
+                    }
+                    Paint::Symbol(r, glyph) => {
+                        let hot = hover_at(*r);
+                        s.rounded(*r, 8, FIELD);
+                        s.border(*r, 8, 1, if hot { DIM } else { LINE });
+                        let gw = width(glyph, 20) as i32;
+                        s.with_clip(*r, |s| {
+                            draw(s, r.x + (r.width as i32 - gw) / 2, r.y + 8, glyph, 20, INK)
+                        });
+                    }
                     Paint::Glyph(r, voice) => {
                         let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
                         s.rounded(*r, 8, if hot { OVER } else { FIELD });
@@ -1172,6 +1330,7 @@ impl ChatScene {
                 LILAC,
             );
         }
+        self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
     }
     fn draw_card(&self, s: &mut Surface, f: &Frame) {
@@ -1344,7 +1503,7 @@ impl ChatScene {
             return false;
         }
         self.recheck_sheet();
-        if self.sheet.open {
+        if self.sheet.open && !self.sound_picker_event(e) {
             self.sheet_input(e);
         }
         self.flush_sheet();
@@ -1352,7 +1511,7 @@ impl ChatScene {
     }
     fn sheet_input(&mut self, e: &Event) {
         let f = self.sheet_frame();
-        if self.sort_event(e, &f) {
+        if self.trim_event(e, &f) || self.sort_event(e, &f) {
             return;
         }
         match e {
@@ -1496,6 +1655,7 @@ impl ChatScene {
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 34,
             (Some(Hit::Field(_)), Pane::Webhooks) => 64,
+            (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
             (Some(Hit::Field(1)), Pane::Room) => 1024,
             (Some(Hit::Field(_)), Pane::Room) => 60,
             (Some(Hit::Typed), _) => 200,
@@ -1510,10 +1670,26 @@ impl ChatScene {
             value = value.replace('\n', " ");
         }
         value.retain(|c| !c.is_control() || c == '\n');
+        // A sound's name counts UTF-16 units, as the web and the API do.
+        let units = self.sheet.pane == Pane::Sounds;
         let Some(d) = self.sheet_draft() else { return };
-        let room =
-            limit.saturating_sub(d.body.chars().count() - d.body[d.selection()].chars().count());
-        let value: String = value.chars().take(room).collect();
+        let count = |t: &str| {
+            if units {
+                t.encode_utf16().count()
+            } else {
+                t.chars().count()
+            }
+        };
+        let mut room = limit.saturating_sub(count(&d.body) - count(&d.body[d.selection()]));
+        let value: String = value
+            .chars()
+            .take_while(|c| {
+                let n = if units { c.len_utf16() } else { 1 };
+                let fits = n <= room;
+                room = room.saturating_sub(n);
+                fits
+            })
+            .collect();
         if !value.is_empty() {
             d.insert(&value);
         }
@@ -1540,7 +1716,7 @@ impl ChatScene {
                 }
             }
             Hit::Back => self.sheet_close_requested(),
-            Hit::Field(_) | Hit::Query | Hit::Typed | Hit::Grip(_) => {}
+            Hit::Field(_) | Hit::Query | Hit::Typed | Hit::Grip(_) | Hit::Trim(_) => {}
             Hit::Act(act) => self.sheet_act(act),
             Hit::Yes => self.confirmed(),
             Hit::No => {

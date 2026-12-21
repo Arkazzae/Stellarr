@@ -10,6 +10,7 @@ mod panes;
 mod preview;
 mod scope;
 mod sorting;
+mod sounds;
 #[cfg(test)]
 mod tests;
 use frame::Hit;
@@ -192,6 +193,10 @@ enum Wait {
     Order,
     Save,
     Write,
+    /// A recording decoded for the sound's page.
+    Wave,
+    /// A saved sound's clip, read to be heard.
+    Listen,
 }
 
 /// A typed form: the drafts, what is saved, and the role editor's extras.
@@ -343,8 +348,14 @@ pub(crate) struct Sheet {
     /// The text channel a new webhook posts to, as an index into the rooms.
     hook_room: usize,
     bots: bot_pane::BotView,
-    /// A channel or section carried by its handle.
+    /// A channel, section or sound carried by its handle.
     drag: Option<sorting::Drag>,
+    /// The sound on its own page.
+    sound: Option<sounds::SoundDraft>,
+    /// The clip the soundboard pane plays.
+    playing: Option<sounds::Playing>,
+    /// The saved sound whose clip is being read to be heard.
+    listening: Option<String>,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -505,6 +516,8 @@ impl ChatScene {
     /// Closes the sheet. A channel or section opened from server settings
     /// goes back to the channels pane.
     pub(crate) fn close_server_settings(&mut self) {
+        // A sound's symbol grid is shared with the composer; it closes too.
+        self.close_sound();
         let back = self.sheet.parent && self.live.is_some();
         let queue = std::mem::take(&mut self.sheet.queue);
         self.sheet = Sheet {
@@ -648,6 +661,9 @@ impl ChatScene {
             c.sheet.bots.open = None;
             c.sheet.bots.done = None;
             c.sheet.drag = None;
+            c.close_sound();
+            c.stop_sound();
+            c.sheet.listening = None;
             c.enter_pane();
         })
     }
@@ -783,9 +799,27 @@ impl ChatScene {
         }
         let s = &mut self.sheet;
         match (wait, result) {
+            (Wait::Order, ResultView::Error(_)) if s.pane == Pane::Sounds => {
+                // The order shown first goes back to the server's.
+                s.error = web!("settings.soundOrderFailed").into();
+                self.reload_sheet();
+            }
             (Wait::Order, ResultView::Error(_)) => {
                 // Read the order again: someone may have changed it first.
                 s.error = web!("srv.channels.moveFailed").into();
+                self.reload_sheet();
+            }
+            (Wait::Wave, ResultView::Error(_)) => self.wave_failed(),
+            (Wait::Wave, ResultView::Waveform(wave)) => self.wave_read(*wave),
+            (Wait::Listen, ResultView::Board(view)) => self.sound_heard(*view),
+            (Wait::Listen, ResultView::Error(e)) => {
+                s.listening = None;
+                s.error = language::worker_message(e).into();
+            }
+            (Wait::Save, ResultView::Error(_)) if s.sound.is_some() => {
+                // The page stays; the read after it closes the page if the
+                // sound went away meanwhile.
+                s.error = web!("settings.soundSaveFailed").into();
                 self.reload_sheet();
             }
             (_, ResultView::Error(e)) => {
@@ -814,6 +848,8 @@ impl ChatScene {
                 s.emoji = context.emoji.take();
                 s.board = context.board.take().map(Arc::new);
                 s.context = Some(context);
+                self.recheck_sounds();
+                let s = &mut self.sheet;
                 if let Some(gone) = scope::gone(s) {
                     self.close_server_settings();
                     self.notice(gone);
@@ -957,7 +993,7 @@ impl ChatScene {
             }
             (_, ResultView::Board(view)) => {
                 if let stellarr_client::voice::board::View::Board(board) = *view {
-                    s.board = Some(Arc::new(board));
+                    self.board_read(board, wait);
                 }
             }
             // Answers the sheet does not show.
@@ -1003,6 +1039,12 @@ impl ChatScene {
         if self.sheet.bots.open.is_some() {
             self.sheet.bots.open = None;
             self.sheet.bots.done = None;
+            return;
+        }
+        if self.sheet.sound.is_some() {
+            if !self.sheet.waiting(Wait::Save) {
+                self.close_sound();
+            }
             return;
         }
         if self.sheet.role.is_some() {

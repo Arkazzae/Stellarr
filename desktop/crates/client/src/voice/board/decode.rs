@@ -25,6 +25,10 @@ impl Pcm {
     pub fn seconds(&self) -> f64 {
         self.0.len() as f64 / HZ as f64
     }
+    /// A clip from samples at 48 kHz, one channel.
+    pub fn from_samples(samples: Vec<f32>) -> Self {
+        Self(samples.into())
+    }
     /// The stretch between two times in seconds, or none when it is empty.
     pub fn cut(&self, start: f64, end: f64) -> Option<Self> {
         let at = |t: f64| ((t.max(0.) * HZ as f64).round() as usize).min(self.0.len());
