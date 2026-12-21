@@ -1104,3 +1104,28 @@ async fn an_epoch_for_a_key_never_seen_here_opens_under_a_code_that_may_be_read(
     assert_eq!(chat.unlock("").await, Ok(true));
     assert!(chat.vault.reader(&chat.id, &old).is_err());
 }
+
+#[tokio::test]
+async fn opening_a_conversation_gives_up_on_a_server_that_does_not_answer() {
+    // The worker's loop waits on it, so it is bounded as a whole.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let held: Vec<_> = listener.incoming().take(1).collect();
+        std::thread::sleep(Duration::from_secs(30));
+        drop(held);
+    });
+    let api = Api {
+        origin,
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: reqwest::Client::new(),
+    };
+    let mut vault = Vault::default();
+    let (id, peer) = (crate::new_message_id(), crate::new_message_id());
+    let code = social::Secret::new(String::new());
+    let started = std::time::Instant::now();
+    let unlock = social::run(&api, Op::Unlock(id, peer, code), &mut vault, "me");
+    assert_eq!(unlock.await.unwrap_err(), crate::NETWORK);
+    assert!(started.elapsed() < Duration::from_secs(15));
+}

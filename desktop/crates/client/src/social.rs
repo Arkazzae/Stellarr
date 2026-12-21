@@ -531,6 +531,11 @@ pub(crate) fn transfer(
     }
 }
 
+// How long opening a conversation may read keys, the account, the backup and
+// its history before it gives up.
+const UNLOCK_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 5 } else { 30 });
+
 pub(crate) async fn run(
     api: &Api,
     op: Op,
@@ -741,8 +746,12 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         }
         Op::Unlock(id, peer, code) | Op::History(id, peer, code) => {
             // A changed or differing code opens an encrypted conversation
-            // read only, like history.
-            let sending = vault.unlock(api, me, &id, &peer, &code.0, purpose).await?;
+            // read only, like history. Its reads are bounded as a whole:
+            // the worker's socket and a call's keys wait meanwhile, and a
+            // server that slow ends it as a lost connection would.
+            let unlock = vault.unlock(api, me, &id, &peer, &code.0, purpose);
+            let sending = (tokio::time::timeout(UNLOCK_LIMIT, unlock).await)
+                .map_err(|_| crate::NETWORK)??;
             let data = page(api, &id, None).await?;
             return Ok(if sending {
                 View::Unlocked(id, data)
