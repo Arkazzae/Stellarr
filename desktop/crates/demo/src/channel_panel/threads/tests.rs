@@ -310,12 +310,10 @@ fn picker_and_formatting_route_only_to_the_reader() {
             c.take_action(),
             Some(Action::Reply(0, "0".into(), "**text**:wave:".into()))
         );
+        // Words typed while the reply waits outlive it, as on the web.
         c.event(Event::Text(" more".into()), 0);
         c.finish_send(0, None);
-        assert_eq!(
-            c.threads.drafts[&(0, "0".into())].body,
-            "**text**:wave: more"
-        );
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "more");
         click(&mut c, r.x + r.width as i32 - 20, r.y + 25);
         assert!(!c.panel.open);
     }

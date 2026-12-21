@@ -165,6 +165,24 @@ pub enum Action {
     Like(usize, String, bool),
     Send(usize, String),
 }
+impl Draft {
+    /// Takes the delivered words off the front once the server confirms a
+    /// send, as the web's composer does: a slow answer must not erase what
+    /// was typed after the send began, and a draft changed in place stays
+    /// whole.
+    pub(crate) fn consume(&mut self, sent: &str) {
+        let Some(rest) = self.body.strip_prefix(sent) else {
+            return;
+        };
+        let rest = rest.trim_start().to_owned();
+        let used = self.body.len() - rest.len();
+        *self = Draft {
+            caret: self.caret.saturating_sub(used),
+            body: rest,
+            anchor: None,
+        };
+    }
+}
 struct Anchor {
     id: String,
     clip: u64,
@@ -312,11 +330,12 @@ impl ChatScene {
             return;
         }
         let room = &mut self.rooms[index];
-        if !gif && room.content() == content {
+        if !gif {
+            room.draft.consume(&content);
+            // The web drops a chosen code mode with every confirmed send.
             if room.language().is_some() {
                 room.code = None;
             }
-            room.draft = Draft::default();
         }
         if !matches!(room.mode, Some(Mode::Edit(..))) {
             room.timeline.scroll_to_end();
@@ -530,7 +549,8 @@ impl ChatScene {
                     .into();
                     return;
                 }
-                l.pending[self.active] = Some(content.clone());
+                // The words as typed, so the answer can take exactly them.
+                l.pending[self.active] = Some(room.draft.body.clone());
                 self.action = Some(match &room.mode {
                     Some(Mode::Reply(id, _)) => Action::Reply(self.active, id.clone(), content),
                     Some(Mode::Edit(id, ..)) => Action::Edit(self.active, id.clone(), content),

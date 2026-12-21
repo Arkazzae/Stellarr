@@ -253,12 +253,32 @@ fn server_ack_only_clears_the_submitted_text() {
     scene.finish_send(0, Some("Błąd"));
     assert_eq!(scene.room().draft.body, "żółć");
     scene.event(Event::Key(Key::Enter), 0);
-    scene.event(Event::Text("!".into()), 0);
+    scene.event(Event::Text(" !".into()), 0);
     scene.finish_send(0, None);
-    assert_eq!(scene.room().draft.body, "żółć!");
+    assert_eq!(scene.room().draft.body, "!");
+    assert_eq!(scene.room().draft.caret, 1);
     scene.event(Event::Key(Key::Enter), 0);
     scene.finish_send(0, None);
     assert!(scene.room().draft.body.is_empty());
+}
+
+#[test]
+fn typing_during_a_pending_send_keeps_only_the_new_words() {
+    let mut scene = live_chat();
+    scene.event(Event::Text("hello".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), Some(Action::Send(0, "hello".into())));
+    scene.event(Event::Text(" again".into()), 0);
+    scene.finish_send(0, None);
+    assert_eq!(scene.room().draft.body, "again");
+    assert_eq!(scene.room().draft.caret, "again".len());
+    // A draft changed in place before the answer stays whole.
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(scene.take_action(), Some(Action::Send(0, "again".into())));
+    scene.event(Event::Key(Key::Home), 0);
+    scene.event(Event::Text("once ".into()), 0);
+    scene.finish_send(0, None);
+    assert_eq!(scene.room().draft.body, "once again");
 }
 
 #[test]

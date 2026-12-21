@@ -207,9 +207,11 @@ mod tests {
                 format!("{long}rust\n@everyone\n    let x = 1;\n{marker}\n{long}")
             ))
         );
+        // Words typed while the send waits outlive it, and the code mode
+        // goes with the message, as on the web.
         scene.event(Event::Text("!".into()), 0);
         scene.finish_send(0, None);
-        assert!(scene.room().draft.body.ends_with('!'));
-        assert_eq!(scene.room().language(), Some("rust"));
+        assert_eq!(scene.room().draft.body, "!");
+        assert_eq!(scene.room().language(), None);
     }
 }

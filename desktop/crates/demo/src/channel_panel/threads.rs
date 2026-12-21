@@ -499,14 +499,11 @@ impl ChatScene {
         let key = (i, id);
         let gif = self.gifs.finish(i, error.is_some());
         if error.is_none() {
-            if !gif
-                && self
-                    .threads
-                    .drafts
-                    .get(&key)
-                    .is_some_and(|d| d.body == content)
-            {
-                self.threads.drafts.remove(&key);
+            if !gif && let Some(draft) = self.threads.drafts.get_mut(&key) {
+                draft.consume(content);
+                if draft.body.is_empty() {
+                    self.threads.drafts.remove(&key);
+                }
             }
             self.invalidate_threads(Some(i), None);
         }
