@@ -1189,6 +1189,7 @@ macro_rules! web {
     ("voice.noise.offHint") => { tr!("Surowy dźwięk z mikrofonu.", "Raw microphone audio.", "Unverarbeiteter Mikrofonton.") };
     ("voice.noise.summaryOff") => { tr!("bez redukcji szumu", "no noise reduction", "keine Rauschunterdrückung") };
     ("voice.noiseReduction") => { tr!("Redukcja szumu", "Noise reduction", "Rauschunterdrückung") };
+    ("voice.pictureHeldBack") => { tr!("Obraz wstrzymany: za słabe łącze", "Video paused: your connection is too weak", "Video angehalten: Ihre Verbindung ist zu schwach") };
     ("voice.profile.auto") => { tr!("Automatycznie", "Automatic", "Automatisch") };
     ("voice.profile.balanced") => { tr!("Zrównoważony", "Balanced", "Ausgewogen") };
     ("voice.profile.clarity") => { tr!("Wyrazisty", "Clarity", "Klarheit") };

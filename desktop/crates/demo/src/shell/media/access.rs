@@ -250,6 +250,10 @@ impl ChatScene {
                 hidden.to_owned()
             }
         };
+        let held = |t: &Seat| {
+            self.held_back(v, t)
+                .then(|| web!("voice.pictureHeldBack").to_owned())
+        };
         let mut out = vec![];
         if let Some(rect) = layout.who {
             let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
@@ -261,7 +265,8 @@ impl ChatScene {
                 None
             };
             let lock = v.encrypted().then(|| web!("dm.callEncrypted"));
-            let about: Vec<&str> = [state, lock].into_iter().flatten().collect();
+            let paused = self.peer_held(v).then(|| web!("voice.pictureHeldBack"));
+            let about: Vec<&str> = [state, lock, paused].into_iter().flatten().collect();
             out.push(StageNode {
                 control: None,
                 rect,
@@ -289,7 +294,7 @@ impl ChatScene {
                 control: None,
                 rect,
                 label,
-                description: None,
+                description: held(t),
                 identity: Some(identity(t)),
                 value: None,
             });
@@ -363,11 +368,15 @@ impl ChatScene {
             let value = (c == ShareVolume)
                 .then(|| owner.as_deref().map(|id| v.level(id)))
                 .flatten();
+            let description = match c {
+                Tile(i) => tiles.get(i).and_then(held),
+                _ => None,
+            };
             out.push(StageNode {
                 control: Some(c),
                 rect,
                 label,
-                description: None,
+                description,
                 identity,
                 value,
             });

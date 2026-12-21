@@ -21,6 +21,9 @@ const NARROW: u32 = 600;
 /// Wider than this, a control over a picture says its name.
 const WORDS: u32 = 560;
 pub(crate) const IDLE_MS: u64 = 2500;
+/// `WATCH_FRESH_MS`: for this long after watching starts, a held-back
+/// picture is the first on its way rather than a link without room.
+const WATCH_FRESH_MS: u64 = 10_000;
 const VEIL: Color = Color::rgba(9, 9, 11, 191);
 const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
 const ON_VEIL: Color = rgb(244, 244, 245);
@@ -61,6 +64,8 @@ pub(crate) struct StageView {
     pub slot: super::activity_slot::SlotState,
     /// The pointer drags the watched screen's volume.
     pub(super) sliding: bool,
+    /// The watched screen and, while it is fresh, when it stops being so.
+    watched: Option<(stellarr_client::voice::Track, Option<u64>)>,
 }
 
 /// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
@@ -162,6 +167,21 @@ pub(super) fn silent_chip(r: Rect) -> (Rect, bool) {
         Rect::new(r.x + 12, r.y + r.height as i32 - 44, w, 32),
         words,
     )
+}
+
+/// Under a face, the note that its picture is held back, while it fits in
+/// the tile `r` at `y`.
+fn held_note(s: &mut Surface, r: Rect, y: i32) {
+    if y + 16 > r.y + r.height as i32 {
+        return;
+    }
+    let text = fit(
+        web!("voice.pictureHeldBack"),
+        12,
+        r.width.saturating_sub(24),
+    );
+    let x = r.x + (r.width as i32 - width(&text, 12) as i32) / 2;
+    label(s, x, y, r.x + r.width as i32, &text, 12, DIM);
 }
 
 /// The controls the tiles draw over themselves, rather than the bar or
@@ -727,6 +747,38 @@ impl ChatScene {
         true
     }
 
+    /// The watched screen was put on only now: what the media server holds
+    /// back is its first picture on the way. A watch not yet seen by the
+    /// tick counts as fresh.
+    fn watch_fresh(&self, v: &Controller) -> bool {
+        match (&self.shell.stage.watched, v.watching()) {
+            (Some((t, until)), Some(w)) if t == w => until.is_some(),
+            _ => true,
+        }
+    }
+
+    /// When a fresh watch ends, while that turns "connecting" into the
+    /// held-back note: the watched screen is held with no picture yet.
+    fn fresh_deadline(&self, v: &Controller) -> Option<u64> {
+        let (track, until) = self.shell.stage.watched.as_ref()?;
+        let seat = Seat {
+            user: track.user.clone(),
+            screen: true,
+        };
+        let waits = v.watching() == Some(track) && v.held(&seat) && v.frame(&seat).is_none();
+        until.filter(|_| waits)
+    }
+
+    /// The web's "picture held back" note: the media server holds the
+    /// tile's picture back for this side's link and none has shown yet. A
+    /// watched screen says it is connecting instead while the watch is fresh.
+    pub(super) fn held_back(&self, v: &Controller, t: &Seat) -> bool {
+        if t.user == self.shell.me_id || v.ended(t) || v.frame(t).is_some() || !v.held(t) {
+            return false;
+        }
+        !t.screen || (v.watching().is_some_and(|w| w.user == t.user) && !self.watch_fresh(v))
+    }
+
     /// While a screen has the stage, the activity waits as a tile: its mark
     /// and its name, nothing of the activity itself.
     fn paint_activity_tile(&self, s: &mut Surface, r: Rect) {
@@ -756,6 +808,7 @@ impl ChatScene {
         let speaking = !muted && v.speaking(&t.user);
         let radius = if look == Look::Strip { 10 } else { 14 };
         let picture = v.frame(t);
+        let held = self.held_back(v, t);
         let frame = look == Look::Frame;
         s.rounded(r, radius, if frame { CANVAS } else { ROOM });
         let h = r.height as f32;
@@ -782,6 +835,9 @@ impl ChatScene {
             let x = r.x + (r.width as i32 - side) / 2;
             let y = r.y + (r.height as i32 - side) / 2;
             crate::view::avatar(self, s, x, y, side as u32, &t.user, None);
+            if frame && held {
+                held_note(s, r, y + side + 8);
+            }
         } else {
             // The face scales with the tile, the name and the marks under it.
             let side = (h * 0.34).clamp(36., 104.) as u32;
@@ -806,6 +862,9 @@ impl ChatScene {
                 }
                 if playing {
                     icon(s, "apps", mx, ly + 2, 14, LILAC);
+                }
+                if held {
+                    held_note(s, r, ly + 20);
                 }
             }
         }
@@ -895,6 +954,8 @@ impl ChatScene {
             note(s, "screencast", web!("share.ended"))
         } else if me {
             note(s, "monitor", web!("share.previewHidden"))
+        } else if self.held_back(v, t) {
+            note(s, "screencast", web!("voice.pictureHeldBack"))
         } else if watched {
             // The spinner's ring, held still: it repaints only with a picture.
             let ring = if small { 16 } else { 24 };
@@ -1133,6 +1194,18 @@ impl ChatScene {
             return false;
         };
         let mut changed = v.expire_ended(now);
+        // A new watch is fresh for a while; its end may turn "connecting"
+        // into the held-back note.
+        let watching = v.watching().cloned();
+        match (&mut self.shell.stage.watched, watching) {
+            (Some((t, until)), Some(w)) if *t == w => {
+                if until.is_some_and(|u| now >= u) {
+                    *until = None;
+                    changed = true;
+                }
+            }
+            (slot, w) => *slot = w.map(|w| (w, Some(now + WATCH_FRESH_MS))),
+        }
         if v.connected && v.current.is_some() {
             self.shell.stage.since.get_or_insert(now);
         } else {
@@ -1156,7 +1229,8 @@ impl ChatScene {
     }
 
     /// The next time the stage changes by itself: the chrome fading, a
-    /// share that ended losing its tile or the call's clock turning over.
+    /// share that ended losing its tile, a watch no longer fresh or the
+    /// call's clock turning over.
     pub(crate) fn stage_deadline(&self) -> Option<u64> {
         if !self.stage_panel() {
             return None;
@@ -1167,6 +1241,7 @@ impl ChatScene {
             .then_some(st.wake + IDLE_MS)
             .into_iter()
             .chain(v.ended_deadline())
+            .chain(self.fresh_deadline(v))
             .chain(self.clock_deadline())
             .min()
     }
@@ -1434,6 +1509,52 @@ mod tests {
         assert!(!has(&scene, ShareVolume) && has(&scene, Unwatch));
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
+    }
+
+    /// A picture the media server holds back for this side's link, with
+    /// none shown yet, says so as the web's note: a camera under its name,
+    /// a watched screen once the watch is no longer fresh, "connecting"
+    /// until then. A picture that has shown keeps its last frame instead.
+    #[test]
+    fn voice_held_back_pictures_say_so_like_web() {
+        let mut scene = crowd(1280, 800, 3, 2);
+        scene.tick(1_000);
+        let held = sources(&scene);
+        let sounding = vec!["Osoba 0".to_owned()];
+        scene.voice_update(Update::Streams(1, Streams { held, sounding }));
+        let camera = index(&scene, "Osoba 1", false);
+        let screen = index(&scene, "Osoba 0", true);
+        let note = |scene: &ChatScene, i: usize| {
+            let v = scene.voice.as_ref().unwrap();
+            scene.held_back(v, &v.tiles()[i])
+        };
+        let read = |scene: &ChatScene| {
+            let nodes = scene.stage_nodes(|_| true, "");
+            nodes
+                .iter()
+                .filter(|n| n.description.as_deref() == Some(web!("voice.pictureHeldBack")))
+                .count()
+        };
+        assert!(note(&scene, camera) && !note(&scene, screen));
+        assert_eq!(read(&scene), 2);
+        scene.media_action(Tile(screen));
+        scene.tick(2_000);
+        assert!(!note(&scene, screen));
+        let until = |scene: &ChatScene| scene.shell.stage.watched.as_ref().and_then(|w| w.1);
+        assert_eq!(until(&scene), Some(12_000));
+        assert!(scene.stage_deadline().is_some_and(|d| d <= 12_000));
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+        assert!(scene.tick(12_000));
+        assert!(note(&scene, screen) && until(&scene).is_none());
+        scene.draw(&mut s);
+        feed(&mut scene);
+        assert!(!note(&scene, camera) && !note(&scene, screen));
+        assert_eq!(read(&scene), 0);
+        // The next watch starts fresh.
+        scene.media_action(Unwatch);
+        scene.tick(13_000);
+        assert!(scene.shell.stage.watched.is_none());
     }
 
     /// A picture that stalls, or whose decoder restarts with an empty

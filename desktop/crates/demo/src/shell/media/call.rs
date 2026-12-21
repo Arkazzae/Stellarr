@@ -162,6 +162,16 @@ impl ChatScene {
 
     /// The other person's face in the middle, ringed while they speak or
     /// while you call them, their name with the mute mark, and the meta line.
+    /// The other person's camera is on, but held back for this side's link
+    /// with no picture shown yet.
+    pub(super) fn peer_held(&self, v: &Controller) -> bool {
+        let Some(peer) = v.peer() else { return false };
+        let tiles = v.tiles();
+        tiles
+            .iter()
+            .any(|t| !t.screen && t.user == peer && self.held_back(v, t))
+    }
+
     pub(super) fn paint_who(&self, s: &mut Surface, v: &Controller, r: Rect, call: u32) {
         let side: i32 = if call < NARROW { 112 } else { 128 };
         let peer = v.peer().unwrap_or_default();
@@ -171,7 +181,8 @@ impl ChatScene {
         let ringing = v.connected && !self.peer_joined(v);
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
         let meta = self.dm_meta(v);
-        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 };
+        let held = self.peer_held(v);
+        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 } + if held { 22 } else { 0 };
         let top = r.y + (r.height as i32 - (side + 20 + lines)).max(0) / 2;
         let x = r.x + r.width as i32 / 2;
         let ring = if speaking {
@@ -208,13 +219,24 @@ impl ChatScene {
             let mx = x - width(&meta, 14) as i32 / 2;
             label(s, mx, ny + 32, r.x + r.width as i32, &meta, 14, DIM);
         }
+        if held {
+            // Under the name, as the web's note in the face.
+            let hy = ny + if meta.is_empty() { 32 } else { 56 };
+            let text = fit(
+                web!("voice.pictureHeldBack"),
+                12,
+                r.width.saturating_sub(16),
+            );
+            let hx = x - width(&text, 12) as i32 / 2;
+            label(s, hx, hy, r.x + r.width as i32, &text, 12, DIM);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::voice::{Member, Roster, Update, fixture};
+    use stellarr_client::voice::{Member, Roster, Streams, Update, fixture};
 
     /// You call "Osoba 1" in an encrypted conversation and open the stage.
     fn direct(w: u32, h: u32) -> ChatScene {
@@ -367,6 +389,38 @@ mod tests {
         assert_eq!(f.width * 9 / 16, f.height);
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
+    }
+
+    /// Their camera is on but held back, with no picture yet: their face
+    /// stays in the middle and says so under the name, as the web's note.
+    #[test]
+    fn voice_direct_call_face_says_the_camera_is_held_back() {
+        let mut scene = direct(1280, 800);
+        scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        let mut camera = scene.voice.as_ref().unwrap().sources.clone();
+        camera.retain(|t| t.source == Source::Camera);
+        scene.voice_update(Update::Sources(1, camera.clone()));
+        let who = |scene: &ChatScene| {
+            let nodes = scene.stage_nodes(|_| true, "");
+            let who = nodes
+                .into_iter()
+                .find(|n| n.identity.as_deref() == Some("who"));
+            who.map(|n| n.description.unwrap_or_default())
+        };
+        assert!(!who(&scene).unwrap().contains(web!("voice.pictureHeldBack")));
+        let streams = Streams {
+            held: camera,
+            sounding: vec![],
+        };
+        scene.voice_update(Update::Streams(1, streams));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(scene.peer_held(v) && layout(&scene).who.is_some());
+        assert!(who(&scene).unwrap().contains(web!("voice.pictureHeldBack")));
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(!scene.peer_held(v) && who(&scene).is_none());
     }
 
     /// Narrow, the corner moves to the top and shrinks, and lies over the
