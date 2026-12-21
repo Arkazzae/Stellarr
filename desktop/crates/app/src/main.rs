@@ -445,7 +445,9 @@ impl Win {
                     self.canvas.resize_recorder(w, h);
                 } else {
                     let largest = self.gpu.as_ref().map_or(8192, gpu::Gpu::largest_texture);
-                    self.canvas = Surface::scaled_recorder(w, h, scale, largest);
+                    let mut canvas = Surface::scaled_recorder(w, h, scale, largest);
+                    canvas.follow(&self.canvas);
+                    self.canvas = canvas;
                     if let Some(gpu) = &mut self.gpu {
                         gpu.forget_atlas();
                     }
@@ -1220,9 +1222,18 @@ impl State {
         };
         let now = Instant::now();
         let mut next: Option<Instant> = None;
+        // What moves in a window, by what its last frame drew.
+        let moving = |win: Option<&Win>| {
+            win.filter(|w| w.drawable && !w.hidden && w.retry.is_none())
+                .and_then(|w| w.canvas.next_frame())
+        };
+        let (popout, pip) = (self.popout.as_ref(), self.pip.as_ref());
         for (due, win) in [
             (main_due, Some(&self.main)),
-            (popout_due, self.popout.as_ref()),
+            (popout_due, popout),
+            (moving(Some(&self.main)), Some(&self.main)),
+            (moving(popout), popout),
+            (moving(pip), pip),
         ] {
             if let (Some(ms), Some(win)) = (due, win) {
                 let deadline = self.start + Duration::from_millis(ms);
@@ -1324,6 +1335,7 @@ impl State {
             scene.rescale(win.window.scale_factor());
         }
         let animating = tick(scene, ticked, now);
+        win.canvas.frame(now, scene.reduced_motion());
         win.canvas.reset();
         paint(role, scene, &mut win.canvas);
         // Masks that found no room in the atlas: the frame draws again from
@@ -1347,6 +1359,7 @@ impl State {
         if mode == Mode::Smoke && role == Role::Main {
             let mut reference =
                 Surface::scaled(win.canvas.width(), win.canvas.height(), win.canvas.scale());
+            reference.follow(&win.canvas);
             paint(role, scene, &mut reference);
             gpu.verify(&reference)?;
             // `STELLARR_SMOKE_LOSE_GPU=n` loses the device after frame n,
@@ -1359,6 +1372,7 @@ impl State {
             // Each window's first picture read back against the CPU's.
             let mut reference =
                 Surface::scaled(win.canvas.width(), win.canvas.height(), win.canvas.scale());
+            reference.follow(&win.canvas);
             paint(role, scene, &mut reference);
             print!("{role:?} window: ");
             if let Err(err) = gpu.verify(&reference) {

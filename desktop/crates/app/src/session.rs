@@ -7,7 +7,7 @@ use stellarr_client::{
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
 use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction, Windows};
-use stellarr_ui::paint::Surface;
+use stellarr_ui::{motion::Reduce, paint::Surface};
 use winit::event_loop::EventLoopProxy;
 
 /// The language the account screens start in, before any window opens:
@@ -452,6 +452,13 @@ impl Session {
             Ceremony::Cancel => vec![Command::Enroll(Enroll::Cancel)],
         };
         commands.into_iter().all(|command| client.command(command))
+    }
+    /// How much motion the windows go without: the account's own setting.
+    pub fn reduced_motion(&self) -> Reduce {
+        match &self.chat {
+            Some(chat) if chat.reduced_motion() => Reduce::Setting,
+            _ => Reduce::Off,
+        }
     }
     pub fn next_frame(&self) -> Option<u64> {
         if self.login.is_some() || self.switching || self.signing_out {

@@ -112,6 +112,10 @@ impl Gallery {
     }
 }
 impl ChatScene {
+    /// Whether the account asks for no animations.
+    pub fn reduced_motion(&self) -> bool {
+        self.images.reduce
+    }
     pub fn set_reduced_motion(&mut self, reduce: bool) {
         if self.images.reduce != reduce {
             self.gifs.reset_media()
