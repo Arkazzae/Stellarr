@@ -28,6 +28,8 @@ pub enum Request {
     Bots(bots::Action),
     Access(access::Action),
     Menu,
+    Sheet,
+    Visibility(bool),
     Account,
     Roles,
     Commands,
@@ -63,6 +65,7 @@ pub enum Panel {
     Bots(std::sync::Arc<bots::Catalogue>),
     Access(access::View),
     Menu(Menu),
+    Sheet(Box<Context>),
     Account(Account),
     Roles(Vec<Role>),
     Commands(Vec<BotCommand>),
@@ -103,6 +106,31 @@ pub struct Server {
     pub id: String,
     pub name: String,
     pub description: String,
+    #[serde(default, rename = "isPublic")]
+    pub is_public: bool,
+    #[serde(default, rename = "createdAt")]
+    pub created_at: String,
+}
+/// What the server settings sheet reads in one request: the server, its
+/// layout and the viewer's permissions, plus each list the viewer's
+/// permissions open. A list that is not allowed or fails stays `None`.
+#[derive(Debug)]
+pub struct Context {
+    pub menu: Menu,
+    pub roles: Vec<Role>,
+    pub members: Vec<super::moderation::Member>,
+    pub invites: Option<Vec<super::moderation::Invite>>,
+    pub bans: Option<Vec<super::moderation::Ban>>,
+    pub audit: Option<Vec<access::Entry>>,
+    pub emoji: Option<Vec<assets::Emoji>>,
+    pub board: Option<crate::voice::board::Board>,
+}
+impl Context {
+    /// The member holding the owner role, if the member list was readable.
+    pub fn owner(&self) -> Option<&super::moderation::Member> {
+        let owner = self.roles.iter().find(|r| r.is_owner)?;
+        self.members.iter().find(|m| m.role_id == owner.id)
+    }
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct Room {
@@ -398,6 +426,37 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             let m:self::Menu=read(get("bootstrap")).await?;
             if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}
             Panel::Menu(m)
+        }
+        Sheet=>{
+            use super::moderation::{Task,View as Moderated};
+            let menu:self::Menu=read(get("bootstrap")).await?;
+            if !menu.matches(scope) || menu.server.id!=api.server{return Err(INVALID)}
+            let can=|keys:&[&str]|menu.permissions.iter().any(|k|k=="administrator"||keys.contains(&k.as_str()));
+            let (people,server,bans,audit)=(can(&["manageServer","manageRoles","manageMembers","moderateMembers","manageBans"]),can(&["manageServer"]),can(&["manageBans"]),can(&["viewAuditLog"]));
+            let (roles,members,invites,banned,entries,emoji,board)=tokio::join!(
+                async{if people{read::<Vec<self::Role>>(get("admin/roles")).await.ok()}else{None}},
+                async{if people{read::<Vec<super::moderation::Member>>(get("admin/members")).await.ok()}else{None}},
+                async{match server{true=>super::moderation::execute(api,scope,Task::Invites).await.ok(),false=>None}},
+                async{match bans{true=>super::moderation::execute(api,scope,Task::Bans).await.ok(),false=>None}},
+                async{match audit{true=>access::execute(api,scope,access::Action::Audit(None)).await.ok(),false=>None}},
+                async{match server{true=>assets::execute(api,scope,assets::Action::List).await.ok(),false=>None}},
+                async{match server{true=>crate::voice::board::load(api).await.ok(),false=>None}},
+            );
+            let (roles,members)=(roles.unwrap_or_default(),members.unwrap_or_default());
+            if roles.iter().any(|r|!valid_id(&r.id)) || members.iter().any(|m|!valid_id(&m.user.id)){return Err(INVALID)}
+            Panel::Sheet(Box::new(Context{
+                menu,roles,members,
+                invites:match invites{Some(Moderated::Invites(list))=>Some(list),_=>None},
+                bans:match banned{Some(Moderated::Bans(list))=>Some(list),_=>None},
+                audit:match entries{Some(access::View::Audit(rows))=>Some(rows),_=>None},
+                emoji:emoji.map(|v|v.emoji),
+                board,
+            }))
+        }
+        Visibility(public)=>{
+            let s:self::Server=read(patch("admin/server",json!({"isPublic":public}))).await?;
+            if s.id!=scope.server_id || s.is_public!=public{return Err(INVALID)}
+            Panel::UpdatedServer(s)
         }
         Picture(kind,expected,path)=>Panel::Account(assets::picture(api,scope,kind,expected,path).await?),
         Account=>Panel::Account(read(get("me")).await?),

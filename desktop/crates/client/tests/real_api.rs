@@ -1198,6 +1198,34 @@ async fn native_settings() {
         })
         .await;
     let members = members.into_inner();
+    // The settings sheet reads every list the owner may see in one request.
+    reader
+        .operation(Op::Admin(Request::Sheet), |r| match r {
+            ResultView::Admin(Panel::Sheet(c)) => {
+                c.owner().is_some_and(|m| m.user.display_name == "Owner")
+                    && c.members.len() >= 3
+                    && c.roles.iter().any(|r| r.name == "Editors")
+                    && c.invites
+                        .as_ref()
+                        .is_some_and(|l| l.iter().any(|e| e.id == invite.id))
+                    && c.bans.as_ref().is_some_and(Vec::is_empty)
+                    && c.audit.as_ref().is_some_and(|rows| {
+                        rows.iter()
+                            .any(|e| e.actor.as_ref().is_some_and(|a| a.display_name == "Owner"))
+                    })
+                    && c.emoji.is_some()
+                    && c.board.is_some()
+            }
+            _ => false,
+        })
+        .await;
+    for public in [true, false] {
+        reader
+            .operation(Op::Admin(Request::Visibility(public)), |r| {
+                matches!(r, ResultView::Admin(Panel::UpdatedServer(s)) if s.is_public == public && s.name == "Test Space")
+            })
+            .await;
+    }
     let user = |name: &str| {
         members
             .iter()

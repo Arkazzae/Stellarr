@@ -1,0 +1,1316 @@
+//! The web's settings shell: a side panel of captioned panes, a fixed bar
+//! naming the pane, one scrolling column and the save bar at its foot. Under
+//! 768 px the sheet fills the window and the panes become a strip of tabs.
+use super::*;
+use panes::{Block, Control, Mark, Tone};
+use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
+use stellarr_ui::text::line_count;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Hit {
+    Nav(Pane),
+    Close,
+    Save,
+    Reset,
+    Delete,
+    Back,
+    Field(usize),
+    Query,
+    Act(Act),
+    Yes,
+    No,
+    Typed,
+    Choice(usize),
+}
+pub(super) enum Paint {
+    Card(Rect),
+    Heading(i32, i32, String),
+    Copy(Rect, String, String),
+    Text(Rect, String, u32, Color),
+    Field(Rect, usize, bool, &'static str),
+    Search(Rect),
+    Switch(Rect, bool, bool),
+    Button(Rect, String, Tone),
+    Mark(Rect, Mark),
+    Rule(Rect),
+    Swatch(Rect, Color, bool),
+    Tag(Rect, String),
+}
+pub(super) struct Frame {
+    pub dialog: Rect,
+    pub full: bool,
+    pub side: u32,
+    pub bar: Rect,
+    pub strip: Rect,
+    pub main: Rect,
+    pub body: Rect,
+    pub pad: i32,
+    pub save: Option<Rect>,
+    pub card: Option<Rect>,
+    /// Targets in tab order; the flag marks those that scroll with the pane.
+    pub targets: Vec<(Rect, Hit, bool)>,
+    pub tabs: Vec<(Rect, Pane)>,
+    pub paint: Vec<Paint>,
+    pub max: i32,
+}
+impl Frame {
+    pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        let card = self.card.is_some();
+        // The save bar covers the column under it.
+        let open = self.body.contains(x, y) && !self.save.is_some_and(|r| r.contains(x, y));
+        self.targets
+            .iter()
+            .rev()
+            .find(|(r, h, scrolls)| {
+                r.contains(x, y)
+                    && (!scrolls || open)
+                    && (!*scrolls || !card)
+                    && (!card || matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_)))
+            })
+            .map(|(_, h, _)| h.clone())
+    }
+    pub(super) fn rect(&self, hit: &Hit) -> Option<(Rect, bool)> {
+        self.targets
+            .iter()
+            .find(|(_, h, _)| h == hit)
+            .map(|(r, _, s)| (*r, *s))
+    }
+}
+fn mix(a: Color, b: Color, p: u32) -> Color {
+    let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
+    rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
+}
+fn button_width(label: &str) -> u32 {
+    width(label, 14) + 30
+}
+/// Lays out buttons from the right edge, wrapping into rows of 34 px.
+fn row_of(buttons: &[panes::Button], right: i32, left: i32, y: i32) -> (Vec<Rect>, u32) {
+    let mut rects = vec![];
+    let mut x = right;
+    let mut top = y;
+    for b in buttons.iter().rev() {
+        let w = button_width(&b.label).min((right - left).max(60) as u32);
+        if x - (w as i32) < left && x != right {
+            x = right;
+            top += 42;
+        }
+        x -= w as i32;
+        rects.push(Rect::new(x, top, w, 34));
+        x -= 8;
+    }
+    rects.reverse();
+    (rects, (top - y + 34) as u32)
+}
+fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
+    if text.is_empty() {
+        0
+    } else {
+        line_count(text, size, w.max(1)) * leading
+    }
+}
+
+impl ChatScene {
+    pub(super) fn sheet_frame(&self) -> Frame {
+        let g = &self.geometry;
+        let inset = self.voice_inset();
+        let (w, h) = (g.w, g.h.saturating_sub(inset));
+        let full = w < 768;
+        let (dialog, side, pad) = if full {
+            (Rect::new(0, inset as i32, w, h), 0, 16)
+        } else if w < 1024 {
+            (
+                Rect::new(16, inset as i32 + 16, w - 32, h.saturating_sub(32)),
+                220,
+                24,
+            )
+        } else {
+            let (dw, dh) = ((w - 48).min(1120), h.saturating_sub(48).min(800));
+            (
+                Rect::new(
+                    ((w - dw) / 2) as i32,
+                    inset as i32 + ((h - dh) / 2) as i32,
+                    dw,
+                    dh,
+                ),
+                252,
+                40,
+            )
+        };
+        let bottom = dialog.y + dialog.height as i32;
+        let bar = if full {
+            Rect::new(dialog.x, dialog.y, dialog.width, 68)
+        } else {
+            Rect::new(dialog.x + side as i32, dialog.y, dialog.width - side, 90)
+        };
+        let strip = if full {
+            Rect::new(dialog.x, bar.y + 68, dialog.width, 57)
+        } else {
+            Rect::default()
+        };
+        let main = if full {
+            let top = strip.y + 57;
+            Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32)
+        } else {
+            let top = bar.y + 90;
+            Rect::new(bar.x, top, bar.width, (bottom - top).max(0) as u32)
+        };
+        let body = main;
+        let mut f = Frame {
+            dialog,
+            full,
+            side,
+            bar,
+            strip,
+            main,
+            body,
+            pad,
+            save: None,
+            card: None,
+            targets: vec![],
+            tabs: vec![],
+            paint: vec![],
+            max: 0,
+        };
+        let close = if full {
+            Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
+        } else {
+            Rect::new(bar.x + bar.width as i32 - 54, bar.y + 16, 36, 36)
+        };
+        f.targets.push((close, Hit::Close, false));
+        self.place_nav(&mut f);
+        let s = &self.sheet;
+        if s.form.dirty() || s.saved {
+            f.save = Some(if full {
+                Rect::new(
+                    main.x + 12,
+                    bottom - 124,
+                    main.width.saturating_sub(24),
+                    112,
+                )
+            } else {
+                Rect::new(
+                    main.x + pad,
+                    bottom - 74,
+                    main.width.saturating_sub(2 * pad as u32),
+                    58,
+                )
+            });
+        }
+        self.place_body(&mut f);
+        if let Some(r) = f.save
+            && !s.saved
+        {
+            let (save, reset) = (web!("common.saveChanges"), web!("common.reset"));
+            if full {
+                let half = (r.width.saturating_sub(32)) / 2;
+                f.targets
+                    .push((Rect::new(r.x + 12, r.y + 56, half, 44), Hit::Reset, false));
+                f.targets.push((
+                    Rect::new(r.x + 20 + half as i32, r.y + 56, half, 44),
+                    Hit::Save,
+                    false,
+                ));
+            } else {
+                let sw = button_width(save);
+                let rw = button_width(reset);
+                let right = r.x + r.width as i32 - 10;
+                f.targets.push((
+                    Rect::new(right - sw as i32 - 8 - rw as i32, r.y + 11, rw, 36),
+                    Hit::Reset,
+                    false,
+                ));
+                f.targets.push((
+                    Rect::new(right - sw as i32, r.y + 11, sw, 36),
+                    Hit::Save,
+                    false,
+                ));
+            }
+        }
+        self.place_card(&mut f);
+        f
+    }
+    fn place_nav(&self, f: &mut Frame) {
+        let offered = self.offered();
+        let owner = self.owner() && self.can("manageServer");
+        let d = f.dialog;
+        if f.full {
+            let right = d.x + d.width as i32 - if owner { 60 } else { 8 };
+            let mut x = d.x + 8;
+            let mut tabs = vec![];
+            for p in &offered {
+                let w = 13 + 18 + 8 + width(p.label(), 13) + 13;
+                tabs.push((Rect::new(x, f.strip.y + 5, w, 44), *p));
+                x += w as i32 + 4;
+            }
+            let span = x - 4 - (d.x + 8);
+            let room = right - (d.x + 8);
+            let max = (span - room).max(0);
+            let mut offset = self.sheet.strip;
+            if offset < 0 {
+                offset = 0;
+                if let Some((r, _)) = tabs.iter().find(|(_, p)| *p == self.sheet.pane) {
+                    let end = r.x + r.width as i32;
+                    if end > right {
+                        offset = end - right + 8;
+                    }
+                }
+            }
+            let offset = offset.clamp(0, max);
+            for (r, p) in tabs {
+                let r = Rect::new(r.x - offset, r.y, r.width, r.height);
+                f.tabs.push((r, p));
+                if r.x + r.width as i32 > d.x && r.x < right {
+                    f.targets.push((r, Hit::Nav(p), false));
+                }
+            }
+            if owner {
+                f.targets.push((
+                    Rect::new(right + 8, f.strip.y + 5, 44, 44),
+                    Hit::Delete,
+                    false,
+                ));
+            }
+            return;
+        }
+        let x = d.x + 12;
+        let w = f.side - 24;
+        let mut y = d.y + 64;
+        let mut group = None;
+        for p in offered {
+            if group != Some(p.group()) {
+                y += if group.is_none() { 10 } else { 18 } + 15 + 6;
+                group = Some(p.group());
+            }
+            let r = Rect::new(x, y, w, 34);
+            f.tabs.push((r, p));
+            f.targets.push((r, Hit::Nav(p), false));
+            y += 36;
+        }
+        if owner {
+            let bottom = d.y + d.height as i32;
+            f.targets
+                .push((Rect::new(x, bottom - 46, w, 34), Hit::Delete, false));
+        }
+    }
+    fn place_body(&self, f: &mut Frame) {
+        let s = &self.sheet;
+        let (top, end) = match (f.full, f.side) {
+            (true, _) => (18, 36),
+            (_, 220) => (20, 48),
+            _ => (6, 56),
+        };
+        let end = end + f.save.map_or(0, |r| r.height as i32 + 16);
+        let x0 = f.main.x + f.pad;
+        let w = f.main.width.saturating_sub(2 * f.pad as u32);
+        let start = f.body.y + top - s.scroll;
+        let mut y = start;
+        let inner = if f.full { 16 } else { 20 };
+        let ix = x0 + inner;
+        let iw = w.saturating_sub(2 * inner as u32);
+        let mut card: Option<(usize, i32)> = None;
+        let mut rows_in_card = 0;
+        let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
+            if let Some((i, top)) = card.take() {
+                paint[i] = Paint::Card(Rect::new(x0, top, w, (*y - top).max(0) as u32));
+                *y += 30;
+            }
+        };
+        for block in self.blocks() {
+            let rule = |paint: &mut Vec<Paint>, rows: &mut u32, y: i32| {
+                if *rows > 0 {
+                    paint.push(Paint::Rule(Rect::new(ix, y, iw, 1)))
+                }
+                *rows += 1;
+            };
+            match block {
+                Block::Section(title) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    f.paint.push(Paint::Heading(x0 + 4, y + 6, title));
+                    y += 38;
+                    card = Some((f.paint.len(), y));
+                    f.paint.push(Paint::Rule(Rect::default()));
+                    rows_in_card = 0;
+                }
+                Block::Head(buttons) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y);
+                    for (r, b) in rects.into_iter().zip(buttons) {
+                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.targets.push((r, Hit::Act(b.act), true));
+                    }
+                    y += h as i32 + 16;
+                }
+                Block::Back(label) => {
+                    let r = Rect::new(x0, y, width(&label, 14) + 40, 34);
+                    f.paint
+                        .push(Paint::Button(r, format!("←  {label}"), Tone::Plain));
+                    f.targets.push((r, Hit::Back, true));
+                    y += 46;
+                }
+                Block::Search => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let r = Rect::new(x0, y, w, 40);
+                    f.paint.push(Paint::Search(r));
+                    f.targets.push((r, Hit::Query, true));
+                    y += 56;
+                }
+                Block::Alert(text) => {
+                    let h = text_height(&text, 13, w, 19);
+                    f.paint
+                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 13, RED));
+                    y += h as i32 + 14;
+                }
+                Block::Note(text) if card.is_none() => {
+                    let h = text_height(&text, 13, w, 19);
+                    f.paint
+                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 13, DIM));
+                    y += h as i32 + 14;
+                }
+                Block::Note(text) => {
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    let h = text_height(&text, 13, iw, 19);
+                    f.paint
+                        .push(Paint::Text(Rect::new(ix, y + 14, iw, h), text, 13, DIM));
+                    y += h as i32 + 28;
+                }
+                Block::Row(title, detail, control) => {
+                    if card.is_none() {
+                        card = Some((f.paint.len(), y));
+                        f.paint.push(Paint::Rule(Rect::default()));
+                        rows_in_card = 0;
+                    }
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    let switch = matches!(control, Control::Switch(..));
+                    let wide = iw >= 400;
+                    let lw = if switch {
+                        iw.saturating_sub(64)
+                    } else if wide {
+                        (iw.saturating_sub(28)) * 4 / 9
+                    } else {
+                        iw
+                    };
+                    let label_h = if title.is_empty() {
+                        0
+                    } else {
+                        20 + text_height(&detail, 13, lw, 19)
+                    };
+                    let (cx, cw) = if wide && !switch {
+                        (ix + lw as i32 + 28, iw.saturating_sub(lw + 28))
+                    } else {
+                        (ix, iw)
+                    };
+                    let below = !wide && !switch && label_h > 0;
+                    let cy = y + 16 + if below { label_h as i32 + 10 } else { 0 };
+                    let control_h = match &control {
+                        Control::Input(i, hint) => {
+                            let r = Rect::new(cx, cy, cw, 42);
+                            f.paint.push(Paint::Field(r, *i, false, hint));
+                            f.targets.push((r, Hit::Field(*i), true));
+                            42
+                        }
+                        Control::Area(i, hint) => {
+                            let r = Rect::new(cx, cy, cw, 96);
+                            f.paint.push(Paint::Field(r, *i, true, hint));
+                            f.targets.push((r, Hit::Field(*i), true));
+                            96
+                        }
+                        Control::Switch(on, act) => {
+                            let lh = label_h.max(24);
+                            let r = Rect::new(
+                                ix + iw as i32 - 44,
+                                y + 16 + (lh as i32 - 24) / 2,
+                                44,
+                                24,
+                            );
+                            f.paint.push(Paint::Switch(r, *on, act.is_some()));
+                            if let Some(act) = act {
+                                f.targets.push((r, Hit::Act(act.clone()), true));
+                            }
+                            lh
+                        }
+                        Control::Buttons(buttons) => {
+                            let (rects, h) = row_of(buttons, cx + cw as i32, cx, cy);
+                            for (r, b) in rects.into_iter().zip(buttons) {
+                                f.paint.push(Paint::Button(r, b.label.clone(), b.tone));
+                                f.targets.push((r, Hit::Act(b.act.clone()), true));
+                            }
+                            h
+                        }
+                        Control::Swatches(list) => {
+                            let per = ((cw + 8) / 36).max(1) as usize;
+                            for (n, (color, act, on)) in list.iter().enumerate() {
+                                let r = Rect::new(
+                                    cx + (n % per) as i32 * 36,
+                                    cy + (n / per) as i32 * 36,
+                                    28,
+                                    28,
+                                );
+                                f.paint.push(Paint::Swatch(r, *color, *on));
+                                f.targets.push((r, Hit::Act(act.clone()), true));
+                            }
+                            list.len().div_ceil(per) as u32 * 36 - 8
+                        }
+                        Control::Value(text) => {
+                            let h = text_height(text, 14, cw, 20);
+                            if h > 0 {
+                                f.paint.push(Paint::Text(
+                                    Rect::new(cx, cy, cw, h),
+                                    text.clone(),
+                                    14,
+                                    BODY,
+                                ));
+                            }
+                            h
+                        }
+                    };
+                    if label_h > 0 {
+                        f.paint.push(Paint::Copy(
+                            Rect::new(ix, y + 16, lw, label_h),
+                            title,
+                            detail,
+                        ));
+                    }
+                    let content = if below {
+                        label_h + 10 + control_h
+                    } else {
+                        label_h.max(control_h)
+                    };
+                    y += content as i32 + 32;
+                }
+                Block::Item {
+                    mark,
+                    title,
+                    detail,
+                    tag,
+                    buttons,
+                } => {
+                    if card.is_none() {
+                        card = Some((f.paint.len(), y));
+                        f.paint.push(Paint::Rule(Rect::default()));
+                        rows_in_card = 0;
+                    }
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    let tx = if matches!(mark, Mark::None) {
+                        ix
+                    } else {
+                        f.paint
+                            .push(Paint::Mark(Rect::new(ix, y + 14, 36, 36), mark));
+                        ix + 48
+                    };
+                    let need: u32 = buttons.iter().map(|b| button_width(&b.label) + 8).sum();
+                    let side = (ix + iw as i32 - tx) as u32;
+                    let inline = buttons.is_empty() || side >= need + 140;
+                    let text_w = if inline {
+                        side.saturating_sub(need + 8)
+                    } else {
+                        side
+                    };
+                    // Long details wrap and the row grows with them.
+                    let copy = 22 + text_height(&detail, 13, text_w, 19).max(18);
+                    f.paint.push(Paint::Copy(
+                        Rect::new(tx, y + 13, text_w, copy),
+                        title.clone(),
+                        detail,
+                    ));
+                    if let Some(tag) = tag {
+                        let tw = width(&title, 14).min(text_w.saturating_sub(40));
+                        f.paint.push(Paint::Tag(
+                            Rect::new(tx + tw as i32 + 8, y + 13, width(&tag, 12) + 14, 20),
+                            tag,
+                        ));
+                    }
+                    let mut h = (copy as i32 + 26).max(64);
+                    let (rects, bh) = if inline {
+                        row_of(&buttons, ix + iw as i32, tx, y + 15)
+                    } else {
+                        row_of(&buttons, ix + iw as i32, tx, y + h - 6)
+                    };
+                    if !inline {
+                        h += bh as i32 + 8;
+                    }
+                    for (r, b) in rects.into_iter().zip(buttons) {
+                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.targets.push((r, Hit::Act(b.act), true));
+                    }
+                    y += h;
+                }
+            }
+        }
+        close(&mut f.paint, &mut card, &mut y);
+        f.max = (y - start + end - f.body.height as i32).max(0);
+    }
+    fn place_card(&self, f: &mut Frame) {
+        let Some(q) = &self.sheet.confirm else { return };
+        let d = f.dialog;
+        let w = d.width.saturating_sub(32).min(440);
+        let x = d.x + (d.width - w) as i32 / 2;
+        let inner = w - 48;
+        let mut h = 24
+            + text_height(&q.title, 18, inner, 24)
+            + 8
+            + text_height(&q.detail, 14, inner, 20)
+            + 20;
+        let typed = q.typed.is_some();
+        if typed {
+            h += 50;
+        }
+        h += self.sheet.choices.len() as u32 * 44 + 36 + 24;
+        let y = d.y + (d.height.saturating_sub(h) / 2) as i32;
+        let card = Rect::new(x, y, w, h);
+        f.card = Some(card);
+        let cy = y + h as i32 - 60;
+        if typed {
+            f.targets
+                .push((Rect::new(x + 24, cy - 50, inner, 40), Hit::Typed, false));
+        }
+        for i in 0..self.sheet.choices.len() {
+            let top = y + h as i32
+                - 60
+                - if typed { 50 } else { 0 }
+                - ((self.sheet.choices.len() - i) as i32 * 44);
+            f.targets
+                .push((Rect::new(x + 24, top, inner, 38), Hit::Choice(i), false));
+        }
+        let no = web!("common.cancel");
+        let nw = button_width(no);
+        if q.button.is_empty() {
+            f.targets.push((
+                Rect::new(x + w as i32 - 24 - nw as i32, cy, nw, 36),
+                Hit::No,
+                false,
+            ));
+        } else {
+            let yw = button_width(&q.button);
+            let right = x + w as i32 - 24;
+            f.targets.push((
+                Rect::new(right - yw as i32 - 8 - nw as i32, cy, nw, 36),
+                Hit::No,
+                false,
+            ));
+            f.targets
+                .push((Rect::new(right - yw as i32, cy, yw, 36), Hit::Yes, false));
+        }
+    }
+
+    pub(crate) fn draw_server_sheet(&self, s: &mut Surface) {
+        if !self.sheet.open {
+            return;
+        }
+        let f = self.sheet_frame();
+        let c = &self.appearance.colors;
+        let side_bg = mix(c[13], c[0], 45);
+        let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let tint = |base: Color, p| mix(base, c[4], p);
+        let d = f.dialog;
+        s.fill(
+            Rect::new(0, 0, self.geometry.w, self.geometry.h),
+            Color::rgba(0, 0, 0, 164),
+        );
+        let radius = if f.full { 0 } else { 18 };
+        s.rounded(d, radius, ROOM);
+        let sheet = &self.sheet;
+        let focus = sheet.focus.as_ref();
+        let target = |h: &Hit| f.rect(h).map(|(r, _)| r);
+        // Side panel with the server's mark and the captioned panes.
+        if f.side > 0 {
+            let nav = Rect::new(d.x, d.y, f.side, d.height);
+            s.with_clip(nav, |s| {
+                s.rounded(Rect::new(d.x, d.y, f.side + 20, d.height), radius, side_bg)
+            });
+            s.fill(Rect::new(d.x + f.side as i32 - 1, d.y, 1, d.height), LINE);
+            let mark = Rect::new(d.x + 20, d.y + 20, 36, 36);
+            self.server_mark(s, mark);
+            s.with_clip(Rect::new(d.x + 66, d.y, f.side - 80, 64), |s| {
+                draw(
+                    s,
+                    d.x + 66,
+                    d.y + 20,
+                    self.live.as_ref().map_or("", |l| l.server.as_str()),
+                    15,
+                    INK,
+                );
+                draw(s, d.x + 66, d.y + 41, web!("server.settings"), 12, DIM);
+            });
+            let mut group = None;
+            for (r, p) in &f.tabs {
+                if group != Some(p.group()) {
+                    group = Some(p.group());
+                    draw(s, r.x + 10, r.y - 21, Pane::caption(p.group()), 12, DIM);
+                }
+            }
+            if let Some(r) = target(&Hit::Delete) {
+                s.fill(Rect::new(r.x, r.y - 12, r.width, 1), LINE);
+                if hover_at(r) {
+                    s.rounded(r, 8, mix(side_bg, c[12], 14));
+                }
+                icon(s, "trash", r.x + 10, r.y + 8, 18, RED);
+                draw(s, r.x + 39, r.y + 8, web!("srv.delete.button"), 14, RED);
+            }
+        } else if let Some(r) = target(&Hit::Delete) {
+            s.fill(Rect::new(r.x - 8, r.y, 1, r.height), LINE);
+            if hover_at(r) {
+                s.rounded(r, 8, mix(c[0], c[12], 14));
+            }
+            icon(s, "trash", r.x + 13, r.y + 13, 18, RED);
+        }
+        let strip_clip = if f.full {
+            let right = target(&Hit::Delete).map_or(d.x + d.width as i32 - 8, |r| r.x - 8);
+            s.fill(Rect::new(d.x, f.strip.y + 56, d.width, 1), LINE);
+            Rect::new(d.x, f.strip.y, (right - d.x).max(0) as u32, 57)
+        } else {
+            d
+        };
+        s.with_clip(strip_clip, |s| {
+            for (r, p) in &f.tabs {
+                let on = *p == sheet.pane;
+                let base = if f.full { c[0] } else { side_bg };
+                if on {
+                    s.rounded(*r, 8, tint(base, 9));
+                } else if hover_at(*r) {
+                    s.rounded(*r, 8, tint(base, 5));
+                }
+                let size = if f.full { 13 } else { 14 };
+                let ix = if f.full { r.x + 13 } else { r.x + 10 };
+                icon(
+                    s,
+                    p.icon(),
+                    ix,
+                    r.y + (r.height as i32 - 18) / 2,
+                    18,
+                    if on { LILAC } else { DIM },
+                );
+                draw(
+                    s,
+                    ix + if f.full { 26 } else { 29 },
+                    r.y + (r.height as i32 - size as i32) / 2 - 1,
+                    p.label(),
+                    size,
+                    if on { INK } else { BODY },
+                );
+            }
+        });
+        // The bar names the pane and holds the way out.
+        let b = f.bar;
+        let (title_size, detail_size, tx, ty) = if f.full {
+            (18, 12, b.x + 16, b.y + 14)
+        } else {
+            (20, 13, b.x + f.pad, b.y + 26)
+        };
+        s.with_clip(
+            Rect::new(
+                tx,
+                b.y,
+                (b.width as i32 - (tx - b.x) - 70).max(0) as u32,
+                b.height,
+            ),
+            |s| {
+                draw(s, tx, ty, sheet.pane.label(), title_size, INK);
+                draw(
+                    s,
+                    tx,
+                    ty + title_size as i32 + 6,
+                    sheet.pane.detail(),
+                    detail_size,
+                    DIM,
+                );
+            },
+        );
+        if let Some(r) = target(&Hit::Close) {
+            if hover_at(r) {
+                s.rounded(r, 8, OVER);
+            }
+            icon(
+                s,
+                "x",
+                r.x + (r.width as i32 - 18) / 2,
+                r.y + (r.height as i32 - 18) / 2,
+                18,
+                if hover_at(r) { INK } else { DIM },
+            );
+        }
+        if sheet.scroll > 0 {
+            s.fill(Rect::new(f.main.x, f.main.y, f.main.width, 1), LINE);
+        }
+        // The pane.
+        s.with_clip(f.main, |s| {
+            for p in &f.paint {
+                match p {
+                    Paint::Card(r) => {
+                        s.rounded(*r, 12, PANEL);
+                        s.border(*r, 12, 1, LINE);
+                    }
+                    Paint::Heading(x, y, t) => draw(s, *x, *y, t, 14, INK),
+                    Paint::Copy(r, title, detail) => s.with_clip(*r, |s| {
+                        draw(s, r.x, r.y, title, 14, INK);
+                        for (i, line) in wrap(detail, 13, r.width.max(1)).enumerate() {
+                            draw(s, r.x, r.y + 22 + i as i32 * 19, line, 13, DIM);
+                        }
+                    }),
+                    Paint::Text(r, text, size, color) => {
+                        for (i, line) in wrap(text, *size, r.width.max(1)).enumerate() {
+                            draw(
+                                s,
+                                r.x,
+                                r.y + i as i32 * (*size as i32 + 6),
+                                line,
+                                *size,
+                                *color,
+                            );
+                        }
+                    }
+                    Paint::Field(r, i, area, hint) => {
+                        let on = focus == Some(&Hit::Field(*i));
+                        let body = sheet.form.fields.get(*i).map_or("", |d| d.body.as_str());
+                        let caret = sheet.form.fields.get(*i).map_or(0, |d| d.caret);
+                        field(s, *r, body, caret, on, *area, hint);
+                    }
+                    Paint::Search(r) => {
+                        let on = focus == Some(&Hit::Query);
+                        field(
+                            s,
+                            *r,
+                            &sheet.query.body,
+                            sheet.query.caret,
+                            on,
+                            false,
+                            web!("srv.members.search"),
+                        );
+                    }
+                    Paint::Switch(r, on, enabled) => {
+                        let track = if *on { BRAND } else { tint(c[1], 14) };
+                        s.rounded(*r, 12, track);
+                        let knob = Rect::new(if *on { r.x + 22 } else { r.x + 3 }, r.y + 3, 18, 18);
+                        s.rounded(knob, 9, if *enabled { WHITE } else { DIM });
+                    }
+                    Paint::Button(r, label, tone) => {
+                        let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
+                        let (bg, fg) = match tone {
+                            Tone::Primary => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
+                            Tone::Plain => (tint(c[1], if hot { 13 } else { 8 }), INK),
+                            Tone::Danger => (tint(c[1], if hot { 13 } else { 8 }), RED),
+                        };
+                        s.rounded(*r, 8, bg);
+                        s.with_clip(*r, |s| {
+                            let tw = width(label, 14) as i32;
+                            draw(
+                                s,
+                                r.x + ((r.width as i32 - tw) / 2).max(10),
+                                r.y + (r.height as i32 - 18) / 2,
+                                label,
+                                14,
+                                fg,
+                            )
+                        });
+                    }
+                    Paint::Mark(r, mark) => self.mark(s, *r, mark),
+                    Paint::Rule(r) => s.fill(*r, LINE),
+                    Paint::Swatch(r, color, on) => {
+                        if *on {
+                            s.rounded(
+                                Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6),
+                                17,
+                                INK,
+                            );
+                        }
+                        s.rounded(*r, 14, *color);
+                    }
+                    Paint::Tag(r, text) => {
+                        s.rounded(*r, 10, SOFT);
+                        draw(s, r.x + 7, r.y + 3, text, 12, LILAC);
+                    }
+                }
+            }
+        });
+        // The save bar holds the dialog while a typed draft is unsaved.
+        if let Some(r) = f.save {
+            s.rounded(r, 12, OVER);
+            s.border(r, 12, 1, if sheet.blocked { RED } else { LINE });
+            let (title, detail, color) = if sheet.saved {
+                (web!("common.saved"), "", MINT)
+            } else if sheet.blocked {
+                (
+                    web!("settings.unsaved.blocked"),
+                    web!("settings.unsaved.blockedDetail"),
+                    RED,
+                )
+            } else {
+                (
+                    web!("settings.unsaved.title"),
+                    web!("settings.unsaved.detail"),
+                    INK,
+                )
+            };
+            let text_w = if f.full {
+                r.width - 24
+            } else {
+                r.width.saturating_sub(320)
+            };
+            s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
+                draw(
+                    s,
+                    r.x + 18,
+                    r.y + if sheet.saved { 19 } else { 10 },
+                    title,
+                    14,
+                    color,
+                );
+                draw(s, r.x + 18, r.y + 30, detail, 13, DIM);
+            });
+            let saving = sheet.waiting(Wait::Save);
+            for (hit, label, primary) in [
+                (Hit::Reset, web!("common.reset"), false),
+                (
+                    Hit::Save,
+                    if saving {
+                        web!("common.saving")
+                    } else {
+                        web!("common.saveChanges")
+                    },
+                    true,
+                ),
+            ] {
+                if let Some(b) = target(&hit) {
+                    let hot = hover_at(b);
+                    s.rounded(
+                        b,
+                        8,
+                        if primary {
+                            if hot { tint(c[7], 10) } else { BRAND }
+                        } else if hot {
+                            tint(c[10], 8)
+                        } else {
+                            OVER
+                        },
+                    );
+                    let tw = width(label, 14) as i32;
+                    draw(
+                        s,
+                        b.x + (b.width as i32 - tw) / 2,
+                        b.y + (b.height as i32 - 18) / 2,
+                        label,
+                        14,
+                        if primary { ON_BRAND } else { BODY },
+                    );
+                }
+            }
+        }
+        if !f.full {
+            s.border(d, radius, 1, LINE);
+        }
+        // Keyboard focus outside text fields.
+        if let Some(h) = focus
+            && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
+            && let Some((r, scrolls)) = f.rect(h)
+            && (!scrolls || f.body.contains(r.x, r.y + r.height as i32 / 2))
+        {
+            s.border(
+                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
+                10,
+                2,
+                LILAC,
+            );
+        }
+        self.draw_card(s, &f);
+    }
+    fn draw_card(&self, s: &mut Surface, f: &Frame) {
+        let (Some(card), Some(q)) = (f.card, &self.sheet.confirm) else {
+            return;
+        };
+        let c = &self.appearance.colors;
+        s.fill(f.dialog, Color::rgba(0, 0, 0, 120));
+        s.rounded(card, 16, OVER);
+        s.border(card, 16, 1, LINE);
+        let inner = card.width - 48;
+        let mut y = card.y + 24;
+        for line in wrap(&q.title, 18, inner) {
+            draw(s, card.x + 24, y, line, 18, INK);
+            y += 24;
+        }
+        y += 8;
+        for line in wrap(&q.detail, 14, inner) {
+            draw(s, card.x + 24, y, line, 14, BODY);
+            y += 20;
+        }
+        let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        for (r, hit, _) in &f.targets {
+            match hit {
+                Hit::Typed => {
+                    let on = self.sheet.focus == Some(Hit::Typed);
+                    field(
+                        s,
+                        *r,
+                        &q.field.body,
+                        q.field.caret,
+                        on,
+                        false,
+                        tr!(
+                            "Powód (opcjonalnie)",
+                            "Reason (optional)",
+                            "Grund (optional)"
+                        ),
+                    );
+                }
+                Hit::Choice(i) => {
+                    let label = self.sheet.choices.get(*i).map_or("", |c| c.0.as_str());
+                    s.rounded(*r, 8, mix(c[10], c[4], if hover_at(*r) { 12 } else { 6 }));
+                    draw(s, r.x + 14, r.y + 10, label, 14, INK);
+                }
+                Hit::Yes | Hit::No => {
+                    let yes = *hit == Hit::Yes;
+                    let label = if yes {
+                        q.button.as_str()
+                    } else {
+                        web!("common.cancel")
+                    };
+                    let danger = yes
+                        && matches!(
+                            q.act,
+                            Act::Ban(..)
+                                | Act::Kick(..)
+                                | Act::Revoke(_)
+                                | Act::DeleteRole(_)
+                                | Act::DeleteEmoji(_)
+                                | Act::RemoveSound(..)
+                                | Act::RemoveIcon(_)
+                        );
+                    let bg = if yes {
+                        if danger { c[12] } else { c[7] }
+                    } else {
+                        mix(c[10], c[4], 8)
+                    };
+                    s.rounded(*r, 8, if hover_at(*r) { mix(bg, c[4], 10) } else { bg });
+                    let tw = width(label, 14) as i32;
+                    draw(
+                        s,
+                        r.x + (r.width as i32 - tw) / 2,
+                        r.y + 9,
+                        label,
+                        14,
+                        if yes { ON_BRAND } else { INK },
+                    );
+                }
+                _ => {}
+            }
+        }
+        if let Some(h) = &self.sheet.focus
+            && matches!(h, Hit::Yes | Hit::No | Hit::Choice(_))
+            && let Some((r, _)) = f.rect(h)
+        {
+            s.border(
+                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
+                10,
+                2,
+                LILAC,
+            );
+        }
+    }
+    fn server_mark(&self, s: &mut Surface, r: Rect) {
+        if let Some(path) = self.shell.server_icons.get(&self.shell.server)
+            && self.draw_server_icon(s, path, r)
+        {
+            return;
+        }
+        s.rounded(r, 12, BRAND);
+        let name = self.live.as_ref().map_or("", |l| l.server.as_str());
+        let initials = name
+            .split_whitespace()
+            .filter_map(|w| w.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase();
+        let tw = width(&initials, 14) as i32;
+        draw(
+            s,
+            r.x + (r.width as i32 - tw) / 2,
+            r.y + 9,
+            &initials,
+            14,
+            ON_BRAND,
+        );
+    }
+    fn mark(&self, s: &mut Surface, r: Rect, mark: &Mark) {
+        match mark {
+            Mark::None => {}
+            Mark::Avatar(id) => avatar(s, avatar_index(id), r.x, r.y, r.width),
+            Mark::Color(color) => s.rounded(Rect::new(r.x + 8, r.y + 8, 20, 20), 10, *color),
+            Mark::Icon(name) => {
+                s.rounded(r, 10, OVER);
+                icon(s, name, r.x + 9, r.y + 9, 18, BODY);
+            }
+            Mark::Emoji(code) => {
+                if !images::draw_emoji(
+                    s,
+                    &self.images.emoji,
+                    code,
+                    Rect::new(r.x + 4, r.y + 4, 28, 28),
+                ) {
+                    s.rounded(r, 10, OVER);
+                    icon(s, "smiley", r.x + 9, r.y + 9, 18, BODY);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn server_sheet_cursor(&self) -> Cursor {
+        match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
+            Some(Hit::Field(_) | Hit::Query | Hit::Typed) => Cursor::Text,
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        }
+    }
+    /// Input for the open sheet. It takes every event while open, then hands
+    /// the app the next waiting request.
+    pub(crate) fn server_sheet_event(&mut self, e: &Event) -> bool {
+        if !self.sheet.open {
+            return false;
+        }
+        self.recheck_sheet();
+        if self.sheet.open {
+            self.sheet_input(e);
+        }
+        self.flush_sheet();
+        true
+    }
+    fn sheet_input(&mut self, e: &Event) {
+        let f = self.sheet_frame();
+        match e {
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave | Event::Blur => {
+                self.pointer = None;
+                self.sheet.pressed = None;
+            }
+            Event::Down => {
+                let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
+                if matches!(hit, Some(Hit::Field(_) | Hit::Query | Hit::Typed)) {
+                    self.sheet.focus = hit.clone();
+                }
+                self.sheet.pressed = hit;
+            }
+            Event::Up => {
+                let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
+                if let Some(h) = hit
+                    && self.sheet.pressed.take().as_ref() == Some(&h)
+                {
+                    self.sheet.focus = Some(h.clone());
+                    self.sheet_activate(h);
+                }
+            }
+            Event::Scroll(d) => {
+                let over_strip =
+                    f.full && self.pointer.is_some_and(|(x, y)| f.strip.contains(x, y));
+                if over_strip {
+                    let current = self.sheet.strip.max(0);
+                    self.sheet.strip = (current as i64 + d).clamp(0, 10_000) as i32;
+                } else if self.sheet.confirm.is_none() {
+                    self.sheet.scroll =
+                        (self.sheet.scroll as i64 + d).clamp(0, f.max as i64) as i32;
+                }
+            }
+            Event::Tab { reverse } => {
+                let order: Vec<_> = f
+                    .targets
+                    .iter()
+                    .filter(|(_, h, _)| {
+                        f.card.is_none()
+                            || matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_))
+                    })
+                    .map(|(r, h, s)| (*r, h.clone(), *s))
+                    .collect();
+                if order.is_empty() {
+                    return;
+                }
+                let at = self
+                    .sheet
+                    .focus
+                    .as_ref()
+                    .and_then(|h| order.iter().position(|(_, o, _)| o == h));
+                let n = order.len();
+                let next = match (at, reverse) {
+                    (None, false) => 0,
+                    (None, true) => n - 1,
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                };
+                let (r, h, scrolls) = order[next].clone();
+                if let Hit::Nav(_) = h {
+                    self.sheet.strip = -1;
+                }
+                self.sheet.focus = Some(h);
+                if scrolls {
+                    let (top, bottom) = (
+                        f.body.y + 8,
+                        f.body.y + f.body.height as i32
+                            - f.save.map_or(16, |s| s.height as i32 + 32),
+                    );
+                    if r.y < top {
+                        self.sheet.scroll = (self.sheet.scroll - (top - r.y)).max(0);
+                    } else if r.y + r.height as i32 > bottom {
+                        self.sheet.scroll =
+                            (self.sheet.scroll + (r.y + r.height as i32 - bottom)).min(f.max);
+                    }
+                }
+            }
+            Event::Key(Key::Escape) => self.sheet_close_requested(),
+            Event::Key(Key::Enter | Key::Submit) => match self.sheet.focus.clone() {
+                Some(Hit::Field(i)) if self.sheet_area(i) => self.sheet_text("\n"),
+                Some(Hit::Field(_)) => self.save_sheet(),
+                Some(Hit::Typed) => self.confirmed(),
+                Some(Hit::Query) | None => {}
+                Some(h) => self.sheet_activate(h),
+            },
+            Event::Text(t) => self.sheet_text(t),
+            Event::Key(Key::SelectAll) => {
+                if let Some(d) = self.sheet_draft() {
+                    d.anchor = Some(0);
+                    d.caret = d.body.len();
+                }
+            }
+            Event::Key(
+                k @ (Key::Left | Key::Right | Key::Delete | Key::Backspace | Key::Home | Key::End),
+            ) if self.sheet_draft().is_some() => {
+                if let Some(d) = self.sheet_draft() {
+                    d.edit(*k)
+                }
+                self.sheet.saved = false;
+            }
+            Event::Key(Key::Up) => self.sheet.scroll = (self.sheet.scroll - 48).max(0),
+            Event::Key(Key::Down) => self.sheet.scroll = (self.sheet.scroll + 48).min(f.max),
+            Event::Key(Key::PageUp) => {
+                self.sheet.scroll = (self.sheet.scroll - f.body.height as i32 + 80).max(0)
+            }
+            Event::Key(Key::PageDown) => {
+                self.sheet.scroll = (self.sheet.scroll + f.body.height as i32 - 80).min(f.max)
+            }
+            _ => {}
+        }
+    }
+    fn sheet_area(&self, i: usize) -> bool {
+        self.sheet.pane == Pane::Overview && i == 1
+    }
+    fn sheet_draft(&mut self) -> Option<&mut Draft> {
+        let s = &mut self.sheet;
+        match s.focus {
+            Some(Hit::Field(i)) => s.form.fields.get_mut(i),
+            Some(Hit::Query) => Some(&mut s.query),
+            Some(Hit::Typed) => s.confirm.as_mut().map(|q| &mut q.field),
+            _ => None,
+        }
+    }
+    fn sheet_text(&mut self, text: &str) {
+        let limit: usize = match (self.sheet.focus.clone(), self.sheet.pane) {
+            (Some(Hit::Field(0)), Pane::Overview) => 80,
+            (Some(Hit::Field(_)), Pane::Overview) => 280,
+            (Some(Hit::Field(_)), Pane::Emoji) => 34,
+            (Some(Hit::Typed), _) => 512,
+            _ => 100,
+        };
+        let area = matches!(self.sheet.focus, Some(Hit::Field(i)) if self.sheet_area(i));
+        let mut value = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', " ");
+        if !area {
+            value = value.replace('\n', " ");
+        }
+        value.retain(|c| !c.is_control() || c == '\n');
+        let Some(d) = self.sheet_draft() else { return };
+        let room =
+            limit.saturating_sub(d.body.chars().count() - d.body[d.selection()].chars().count());
+        let value: String = value.chars().take(room).collect();
+        if !value.is_empty() {
+            d.insert(&value);
+        }
+        self.sheet.saved = false;
+        self.sheet.blocked &= self.sheet.dirty();
+    }
+    pub(super) fn sheet_activate(&mut self, hit: Hit) {
+        match hit {
+            Hit::Nav(p) => {
+                self.sheet.strip = -1;
+                self.select_pane(p)
+            }
+            Hit::Close => self.sheet_close_requested(),
+            Hit::Save => self.save_sheet(),
+            Hit::Reset => {
+                self.sheet.form.reset();
+                self.sheet.blocked = false;
+                self.sheet.error.clear();
+            }
+            Hit::Delete => self.sheet_act(Act::DeleteServer),
+            Hit::Back => self.sheet_close_requested(),
+            Hit::Field(_) | Hit::Query | Hit::Typed => {}
+            Hit::Act(act) => self.sheet_act(act),
+            Hit::Yes => self.confirmed(),
+            Hit::No => {
+                self.sheet.confirm = None;
+                self.sheet.choices.clear();
+                self.sheet.focus = None;
+            }
+            Hit::Choice(i) => {
+                let Some((_, role)) = self.sheet.choices.get(i).cloned() else {
+                    return;
+                };
+                if let Some(q) = &mut self.sheet.confirm
+                    && let Act::Assign(user, _) = &q.act
+                {
+                    q.act = Act::Assign(user.clone(), role);
+                }
+                self.sheet.choices.clear();
+                self.sheet.focus = None;
+                self.confirmed();
+            }
+        }
+    }
+}
+fn field(s: &mut Surface, r: Rect, body: &str, caret: usize, on: bool, area: bool, hint: &str) {
+    s.rounded(r, 10, FIELD);
+    s.border(r, 10, 1, if on { LILAC } else { LINE });
+    let inner = Rect::new(
+        r.x + 14,
+        r.y + 4,
+        r.width.saturating_sub(28),
+        r.height.saturating_sub(8),
+    );
+    s.with_clip(inner, |s| {
+        if body.is_empty() {
+            draw(s, inner.x, r.y + 11, hint, 14, DIM);
+            if on {
+                s.fill(Rect::new(inner.x, r.y + 11, 1, 19), LILAC);
+            }
+            return;
+        }
+        if area {
+            let mut y = r.y + 11;
+            for line in body
+                .split('\n')
+                .flat_map(|p| wrap(p, 14, inner.width.max(1)).collect::<Vec<_>>())
+            {
+                draw(s, inner.x, y, line, 14, INK);
+                y += 20;
+            }
+            if on {
+                let before = &body[..caret.min(body.len())];
+                let lines: Vec<_> = before
+                    .split('\n')
+                    .flat_map(|p| {
+                        let v: Vec<_> = wrap(p, 14, inner.width.max(1)).collect();
+                        if v.is_empty() { vec![""] } else { v }
+                    })
+                    .collect();
+                let row = lines.len().saturating_sub(1) as i32;
+                let cx = width(lines.last().copied().unwrap_or(""), 14) as i32;
+                s.fill(Rect::new(inner.x + cx, r.y + 11 + row * 20, 1, 19), LILAC);
+            }
+            return;
+        }
+        let at = width(&body[..caret.min(body.len())], 14);
+        let left = inner.x - at.saturating_sub(inner.width.saturating_sub(4)) as i32;
+        draw(s, left, r.y + (r.height as i32 - 18) / 2, body, 14, INK);
+        if on {
+            s.fill(
+                Rect::new(left + at as i32, r.y + (r.height as i32 - 20) / 2, 1, 20),
+                LILAC,
+            );
+        }
+    });
+}

@@ -44,6 +44,13 @@ pub struct Rule {
 pub struct Entry {
     pub at: String,
     pub summary: String,
+    #[serde(default)]
+    pub actor: Option<Actor>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Actor {
+    #[serde(rename = "displayName")]
+    pub display_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

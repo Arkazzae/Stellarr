@@ -16,6 +16,7 @@ pub(crate) mod person;
 mod security;
 mod servers;
 mod settings;
+pub(crate) mod sheet;
 use std::{path::PathBuf, sync::Arc};
 use stellarr_client::chat_ops::moderation::Task;
 use stellarr_client::{
@@ -670,6 +671,9 @@ impl ChatScene {
             return;
         }
         let Some(result) = self.settings_result(i, result) else {
+            return;
+        };
+        let Some(result) = self.sheet_result(i, result) else {
             return;
         };
         if !self.tools.busy && self.panel_unpin_result(i, &result) {

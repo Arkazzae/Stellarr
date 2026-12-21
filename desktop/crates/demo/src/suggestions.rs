@@ -271,6 +271,7 @@ impl ChatScene {
         if self.suggesting() {
             self.complete_at_caret()
         }
+        self.recheck_sheet();
     }
     pub fn mention_members(&mut self, members: &[stellarr_client::Member]) {
         self.suggestions.members = members

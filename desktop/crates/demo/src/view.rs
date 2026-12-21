@@ -996,6 +996,7 @@ impl ChatScene {
         self.emoji.draw(s, self.picker_area(), &self.images.emoji);
         self.draw_gifs(s);
         self.paint_activity_overlay(s);
+        self.draw_server_sheet(s);
         if self.appearance.open {
             self.draw_appearance(s);
         }

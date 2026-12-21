@@ -229,6 +229,9 @@ impl ChatScene {
             self.confirm_picture(kind, expected, Some(path));
             return;
         }
+        if !self.tools.is_open() && self.sheet_image(path.clone()) {
+            return;
+        }
         let t = &self.tools;
         let Some((_, Pick::Asset(step))) = t.choices.get(t.selected) else {
             return;

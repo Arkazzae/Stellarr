@@ -815,6 +815,7 @@ impl ChatScene {
             || self.emoji.is_open()
             || self.shell.format
             || self.appearance.open
+            || self.sheet.open
             || self.tools.is_open()
             || self.shell.drawer
             || self.overlay()
@@ -822,6 +823,9 @@ impl ChatScene {
             || self.room().mode.is_some()
     }
     pub(super) fn dismiss(&mut self) {
+        if self.sheet.open {
+            return self.sheet_close_requested();
+        }
         if self.shell.format && !self.shell.drawer && !self.overlay() && !self.shell.search {
             self.shell.format = false;
             self.relayout();

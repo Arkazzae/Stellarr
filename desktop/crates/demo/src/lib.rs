@@ -148,6 +148,7 @@ pub struct ChatScene {
     social: social::Panel,
     tools: chat_ops::Tools,
     activity: chat_ops::Activities,
+    sheet: chat_ops::sheet::Sheet,
     gifs: gifs::Browser,
     images: images::Images,
     rooms: Vec<Room>,
@@ -197,6 +198,7 @@ impl ChatScene {
             social: Default::default(),
             tools: Default::default(),
             activity: Default::default(),
+            sheet: Default::default(),
             gifs: Default::default(),
             images: Default::default(),
             rooms,
@@ -300,6 +302,9 @@ impl ChatScene {
         if self.social.open {
             return self.social.cursor();
         }
+        if self.sheet.open && !self.tools.is_open() {
+            return self.server_sheet_cursor();
+        }
         if self
             .pointer
             .and_then(|(x, y)| self.choice_at(x, y))
@@ -342,6 +347,9 @@ impl ChatScene {
         }
         if self.social.open {
             self.social_event(event);
+            return true;
+        }
+        if !self.tools.is_open() && self.server_sheet_event(&event) {
             return true;
         }
         if self.card_event(&event) {

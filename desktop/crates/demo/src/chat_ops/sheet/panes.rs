@@ -1,0 +1,1168 @@
+//! What each pane shows, as blocks the frame lays out, and what its controls do.
+use super::*;
+use stellarr_client::chat_ops::admin::{bots, webhooks};
+use stellarr_client::voice::board::Request as Board;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Act {
+    Public(bool),
+    PickIcon,
+    RemoveIcon(String),
+    Upload(Image, PathBuf),
+    Transfer,
+    Webhooks,
+    Bots,
+    NewChannel(&'static str),
+    EditChannel(String),
+    NewSection,
+    EditSection(String),
+    Order,
+    Role(Option<String>),
+    Color(&'static str),
+    Permission(&'static str),
+    DeleteRole(String),
+    Assign(String, String),
+    Kick(String, String),
+    Ban(String, String),
+    CreateInvite,
+    Copy(String),
+    Revoke(String),
+    Friends(String),
+    Unban(String, String),
+    UploadEmoji,
+    DeleteEmoji(Emoji),
+    Older,
+    Rules(bool, bool),
+    RemoveSound(String, String),
+    Sounds,
+    DeleteServer,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tone {
+    Primary,
+    Plain,
+    Danger,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Button {
+    pub label: String,
+    pub act: Act,
+    pub tone: Tone,
+}
+fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
+    Button {
+        label: label.into(),
+        act,
+        tone,
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Mark {
+    None,
+    Avatar(String),
+    Color(Color),
+    Icon(&'static str),
+    Emoji(String),
+}
+pub(super) enum Control {
+    Input(usize, &'static str),
+    Area(usize, &'static str),
+    Switch(bool, Option<Act>),
+    Buttons(Vec<Button>),
+    Swatches(Vec<(Color, Act, bool)>),
+    Value(String),
+}
+pub(super) enum Block {
+    /// A heading over a lifted group; the rows after it sit in the group.
+    Section(String),
+    Row(String, String, Control),
+    Item {
+        mark: Mark,
+        title: String,
+        detail: String,
+        tag: Option<String>,
+        buttons: Vec<Button>,
+    },
+    /// Buttons above the groups, aligned to the end of the column.
+    Head(Vec<Button>),
+    Back(String),
+    Search,
+    Note(String),
+    Alert(String),
+}
+pub(super) const SWATCHES: [&str; 9] = [
+    "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
+    "#58a6ff",
+];
+pub(super) fn hex(value: &str) -> Option<Color> {
+    let v = value.strip_prefix('#')?;
+    let n = u32::from_str_radix(v, 16).ok().filter(|_| v.len() == 6)?;
+    Some(rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+/// The web's permission groups, in its order.
+fn groups() -> [(&'static str, &'static [&'static str]); 7] {
+    [
+        (
+            web!("srv.roles.groupServer"),
+            &["manageServer", "manageChannels", "viewChannel"],
+        ),
+        (
+            web!("srv.roles.groupPeople"),
+            &["manageRoles", "manageMembers", "createInvite"],
+        ),
+        (
+            web!("srv.roles.groupModeration"),
+            &[
+                "manageMessages",
+                "moderateMembers",
+                "manageBans",
+                "viewAuditLog",
+            ],
+        ),
+        (
+            web!("srv.roles.groupText"),
+            &[
+                "sendMessages",
+                "attachFiles",
+                "addReactions",
+                "mentionEveryone",
+            ],
+        ),
+        (web!("srv.roles.groupVoice"), &["connect"]),
+        (
+            web!("srv.roles.groupEvents"),
+            &["createEvents", "manageEvents"],
+        ),
+        (web!("srv.roles.groupAdvanced"), &["administrator"]),
+    ]
+}
+fn permission(key: &str) -> (&'static str, &'static str) {
+    match key {
+        "manageServer" => (
+            web!("settings.permission.manageServer"),
+            web!("srv.perm.manageServer"),
+        ),
+        "manageChannels" => (
+            web!("settings.permission.manageChannels"),
+            web!("srv.perm.manageChannels"),
+        ),
+        "viewChannel" => (
+            web!("settings.permission.viewChannel"),
+            web!("srv.perm.viewChannel"),
+        ),
+        "manageRoles" => (
+            web!("settings.permission.manageRoles"),
+            web!("srv.perm.manageRoles"),
+        ),
+        "manageMembers" => (
+            web!("settings.permission.manageMembers"),
+            web!("srv.perm.manageMembers"),
+        ),
+        "createInvite" => (
+            web!("settings.permission.createInvite"),
+            web!("srv.perm.createInvite"),
+        ),
+        "manageMessages" => (
+            web!("settings.permission.manageMessages"),
+            web!("srv.perm.manageMessages"),
+        ),
+        "moderateMembers" => (
+            web!("settings.permission.moderateMembers"),
+            web!("srv.perm.moderateMembers"),
+        ),
+        "manageBans" => (
+            web!("settings.permission.manageBans"),
+            web!("srv.perm.manageBans"),
+        ),
+        "viewAuditLog" => (
+            web!("settings.permission.viewAuditLog"),
+            web!("srv.perm.viewAuditLog"),
+        ),
+        "sendMessages" => (
+            web!("settings.permission.sendMessages"),
+            web!("srv.perm.sendMessages"),
+        ),
+        "attachFiles" => (
+            web!("settings.permission.attachFiles"),
+            web!("srv.perm.attachFiles"),
+        ),
+        "addReactions" => (
+            web!("settings.permission.addReactions"),
+            web!("srv.perm.addReactions"),
+        ),
+        "mentionEveryone" => (
+            web!("settings.permission.mentionEveryone"),
+            web!("srv.perm.mentionEveryone"),
+        ),
+        "connect" => (
+            web!("settings.permission.connect"),
+            web!("srv.perm.connect"),
+        ),
+        "createEvents" => (
+            web!("settings.permission.createEvents"),
+            web!("srv.perm.createEvents"),
+        ),
+        "manageEvents" => (
+            web!("settings.permission.manageEvents"),
+            web!("srv.perm.manageEvents"),
+        ),
+        _ => (
+            web!("settings.permission.administrator"),
+            web!("srv.perm.administrator"),
+        ),
+    }
+}
+fn date(at: &str) -> &str {
+    at.get(..10).unwrap_or(at)
+}
+fn loading() -> Block {
+    Block::Note(web!("common.loading").into())
+}
+fn edit() -> &'static str {
+    web!("settings.permission.edit")
+}
+
+impl ChatScene {
+    pub(super) fn blocks(&self) -> Vec<Block> {
+        let s = &self.sheet;
+        let Some(c) = &s.context else {
+            return vec![loading()];
+        };
+        let mut b = vec![];
+        if !s.error.is_empty() {
+            b.push(Block::Alert(s.error.clone()));
+        }
+        match s.pane {
+            Pane::Overview => self.overview(c, &mut b),
+            Pane::Channels => channels(c, &mut b),
+            Pane::Emoji => self.emoji_pane(&mut b),
+            Pane::Sounds => self.sounds(&mut b),
+            Pane::Members => self.member_rows(c, &mut b),
+            Pane::Roles => match &s.role {
+                Some(id) => self.role_editor(c, id.as_deref(), &mut b),
+                None => roles(c, &mut b),
+            },
+            Pane::Invites => self.invites(&mut b),
+            Pane::Bans => match &s.bans {
+                None => b.push(loading()),
+                Some(list) => {
+                    b.push(Block::Section(web!("srv.bans.title").into()));
+                    if list.is_empty() {
+                        b.push(Block::Note(web!("srv.bans.empty").into()))
+                    }
+                    for ban in list {
+                        b.push(Block::Item {
+                            mark: Mark::Avatar(ban.user_id.clone()),
+                            title: ban.display_name.clone(),
+                            detail: ban.reason.clone(),
+                            tag: None,
+                            buttons: vec![button(
+                                web!("srv.bans.unban"),
+                                Act::Unban(ban.user_id.clone(), ban.display_name.clone()),
+                                Tone::Plain,
+                            )],
+                        })
+                    }
+                }
+            },
+            Pane::Audit => match &s.audit {
+                None => b.push(loading()),
+                Some(rows) => {
+                    b.push(Block::Section(web!("srv.nav.audit").into()));
+                    if rows.is_empty() {
+                        b.push(Block::Note(web!("srv.audit.empty").into()))
+                    }
+                    for row in rows {
+                        let who = row.actor.as_ref().map_or("", |a| a.display_name.as_str());
+                        b.push(Block::Item {
+                            mark: Mark::Icon("clipboard"),
+                            title: row.summary.clone(),
+                            detail: if who.is_empty() {
+                                row.at.replace('T', " ").chars().take(16).collect()
+                            } else {
+                                format!(
+                                    "{who} · {}",
+                                    row.at
+                                        .replace('T', " ")
+                                        .chars()
+                                        .take(16)
+                                        .collect::<String>()
+                                )
+                            },
+                            tag: None,
+                            buttons: vec![],
+                        })
+                    }
+                    if s.audit_more {
+                        b.push(Block::Head(vec![button(
+                            web!("srv.audit.older"),
+                            Act::Older,
+                            Tone::Plain,
+                        )]))
+                    }
+                }
+            },
+            Pane::Webhooks => {
+                b.push(Block::Section(web!("srv.nav.webhooks").into()));
+                b.push(Block::Row(
+                    tr!("Webhooki przychodzące", "Incoming webhooks", "Eingehende Webhooks").into(),
+                    tr!(
+                        "Adres można skopiować tylko raz, zaraz po utworzeniu lub wymianie. Każdy, kto go ma, może pisać na kanale.",
+                        "An address can be copied once, right after it is created or rotated. Anyone holding it can post to the channel.",
+                        "Eine Adresse lässt sich nur einmal kopieren, direkt nach dem Erstellen oder Erneuern. Wer sie hat, kann im Kanal posten."
+                    )
+                    .into(),
+                    Control::Buttons(vec![button(edit(), Act::Webhooks, Tone::Plain)]),
+                ));
+            }
+            Pane::Bots => {
+                b.push(Block::Section(web!("srv.nav.bots").into()));
+                b.push(Block::Row(
+                    tr!("Boty serwera", "Server bots", "Server-Bots").into(),
+                    tr!(
+                        "Instaluj boty z katalogu instancji, zmieniaj ich kanały i przyjmuj nowe wersje.",
+                        "Install bots from the instance catalogue, change their channels and accept new versions.",
+                        "Bots aus dem Katalog der Instanz installieren, Kanäle ändern und neue Versionen annehmen."
+                    )
+                    .into(),
+                    Control::Buttons(vec![button(edit(), Act::Bots, Tone::Plain)]),
+                ));
+            }
+        }
+        b
+    }
+    fn overview(&self, c: &Context, b: &mut Vec<Block>) {
+        let server = &c.menu.server;
+        b.push(Block::Section(web!("srv.profile").into()));
+        b.push(Block::Row(
+            web!("srv.name").into(),
+            web!("settings.serverNameDetail").into(),
+            Control::Input(0, ""),
+        ));
+        let mut icon = vec![button(
+            if server.icon_url.is_some() {
+                web!("srv.iconChange")
+            } else {
+                web!("srv.iconAdd")
+            },
+            Act::PickIcon,
+            Tone::Plain,
+        )];
+        if let Some(url) = &server.icon_url {
+            icon.push(button(
+                web!("common.remove"),
+                Act::RemoveIcon(url.clone()),
+                Tone::Danger,
+            ))
+        }
+        b.push(Block::Row(
+            web!("srv.icon").into(),
+            web!("srv.iconDetail").into(),
+            Control::Buttons(icon),
+        ));
+        b.push(Block::Row(
+            web!("settings.description").into(),
+            web!("srv.descriptionDetail").into(),
+            Control::Area(1, web!("settings.serverDescriptionPlaceholder")),
+        ));
+        b.push(Block::Section(web!("srv.visibility").into()));
+        b.push(Block::Row(
+            web!("settings.publicServer").into(),
+            web!("srv.publicDetail").into(),
+            Control::Switch(server.is_public, Some(Act::Public(!server.is_public))),
+        ));
+        if let Some(owner) = c.owner() {
+            let me = self.owner();
+            b.push(Block::Section(web!("srv.ownership").into()));
+            b.push(Block::Item {
+                mark: Mark::Avatar(owner.user.id.clone()),
+                title: if me {
+                    web!("srv.ownerYou").into()
+                } else {
+                    tr_fmt!(
+                        "Właściciel: {}",
+                        "Owner: {}",
+                        "Eigentümer: {}",
+                        owner.user.display_name
+                    )
+                },
+                detail: web!("srv.ownerDetail").into(),
+                tag: None,
+                buttons: if me {
+                    vec![button(
+                        web!("srv.transfer.button"),
+                        Act::Transfer,
+                        Tone::Plain,
+                    )]
+                } else {
+                    vec![]
+                },
+            });
+        }
+    }
+    fn emoji_pane(&self, b: &mut Vec<Block>) {
+        let Some(list) = &self.sheet.emoji else {
+            return b.push(loading());
+        };
+        b.push(Block::Section(tr_fmt!(
+            "Emoji · {}",
+            "Emoji · {}",
+            "Emoji · {}",
+            list.len()
+        )));
+        b.push(Block::Row(
+            tr!("Kod emoji", "Emoji code", "Emoji-Code").into(),
+            web!("srv.emoji.note").into(),
+            Control::Input(0, ":party_frog:"),
+        ));
+        b.push(Block::Row(
+            String::new(),
+            String::new(),
+            Control::Buttons(vec![button(
+                web!("srv.emoji.upload"),
+                Act::UploadEmoji,
+                Tone::Primary,
+            )]),
+        ));
+        if list.is_empty() {
+            b.push(Block::Note(web!("srv.emoji.empty").into()))
+        }
+        for e in list {
+            b.push(Block::Item {
+                mark: Mark::Emoji(e.shortcode.clone()),
+                title: format!(":{}:", e.shortcode),
+                detail: String::new(),
+                tag: None,
+                buttons: vec![button(
+                    web!("common.remove"),
+                    Act::DeleteEmoji(e.clone()),
+                    Tone::Danger,
+                )],
+            })
+        }
+    }
+    fn sounds(&self, b: &mut Vec<Block>) {
+        let Some(board) = &self.sheet.board else {
+            return b.push(loading());
+        };
+        let rules = &board.settings;
+        b.push(Block::Section(web!("srv.sounds.playback").into()));
+        b.push(Block::Row(
+            tr!(
+                "Każdy może odtwarzać",
+                "Everyone can play",
+                "Alle dürfen abspielen"
+            )
+            .into(),
+            tr!(
+                "Wyłączone: odtwarzać mogą tylko osoby zarządzające serwerem.",
+                "Off: only people who manage the server can play.",
+                "Aus: Nur Personen, die den Server verwalten, können abspielen."
+            )
+            .into(),
+            Control::Switch(
+                rules.everyone_can_play,
+                Some(Act::Rules(!rules.everyone_can_play, rules.rate_limited)),
+            ),
+        ));
+        b.push(Block::Row(
+            web!("srv.sounds.rateLimit").into(),
+            web!("srv.sounds.rateLimitDetail").into(),
+            Control::Switch(
+                rules.rate_limited,
+                Some(Act::Rules(rules.everyone_can_play, !rules.rate_limited)),
+            ),
+        ));
+        b.push(Block::Section(tr_fmt!(
+            "{} · {}",
+            "{} · {}",
+            "{} · {}",
+            web!("srv.sounds.title"),
+            board.sounds.len()
+        )));
+        if board.sounds.is_empty() {
+            b.push(Block::Note(web!("srv.sounds.empty").into()))
+        }
+        for sound in &board.sounds {
+            b.push(Block::Item {
+                mark: Mark::None,
+                title: format!("{}  {}", sound.glyph, sound.name),
+                detail: format!("{:.1} s", sound.trim_end_seconds - sound.trim_start_seconds),
+                tag: None,
+                buttons: vec![button(
+                    web!("common.remove"),
+                    Act::RemoveSound(sound.id.clone(), sound.name.clone()),
+                    Tone::Danger,
+                )],
+            })
+        }
+        b.push(Block::Note(web!("srv.sounds.note").into()));
+        b.push(Block::Head(vec![button(
+            tr!(
+                "Dodaj lub przytnij dźwięki",
+                "Add or trim sounds",
+                "Klänge hinzufügen oder kürzen"
+            ),
+            Act::Sounds,
+            Tone::Plain,
+        )]));
+    }
+    fn member_rows(&self, c: &Context, b: &mut Vec<Block>) {
+        let query = self.sheet.query.body.trim().to_lowercase();
+        let owner = c.roles.iter().find(|r| r.is_owner).map(|r| r.id.as_str());
+        b.push(Block::Search);
+        let shown: Vec<_> = c
+            .members
+            .iter()
+            .filter(|m| query.is_empty() || m.user.display_name.to_lowercase().contains(&query))
+            .collect();
+        b.push(Block::Section(tr_fmt!(
+            "{} · {}",
+            "{} · {}",
+            "{} · {}",
+            web!("srv.nav.members"),
+            c.members.len()
+        )));
+        if shown.is_empty() {
+            b.push(Block::Note(web!("srv.members.none").into()));
+        }
+        for m in shown {
+            let me = m.user.id == self.shell.me_id;
+            let held_by_owner = owner.is_some_and(|o| o == m.role_id);
+            let role = c.roles.iter().find(|r| r.id == m.role_id);
+            let mut buttons = vec![];
+            if !me && !held_by_owner {
+                if self.can("manageMembers") {
+                    buttons.push(button(
+                        role.map_or("—", |r| r.name.as_str()),
+                        Act::Assign(m.user.id.clone(), m.role_id.clone()),
+                        Tone::Plain,
+                    ))
+                }
+                if self.can("moderateMembers") {
+                    buttons.push(button(
+                        web!("common.kick"),
+                        Act::Kick(m.user.id.clone(), m.user.display_name.clone()),
+                        Tone::Plain,
+                    ))
+                }
+                if self.can("manageBans") {
+                    buttons.push(button(
+                        web!("common.ban"),
+                        Act::Ban(m.user.id.clone(), m.user.display_name.clone()),
+                        Tone::Danger,
+                    ))
+                }
+            }
+            b.push(Block::Item {
+                mark: Mark::Avatar(m.user.id.clone()),
+                title: m.user.display_name.clone(),
+                detail: if buttons.is_empty() || !self.can("manageMembers") {
+                    let role = role.map_or("", |r| r.name.as_str());
+                    if m.joined_at.is_empty() {
+                        role.into()
+                    } else {
+                        format!("{role} · {}", date(&m.joined_at))
+                    }
+                } else if m.joined_at.is_empty() {
+                    String::new()
+                } else {
+                    date(&m.joined_at).into()
+                },
+                tag: me.then(|| web!("srv.members.you").into()),
+                buttons,
+            });
+        }
+    }
+    fn role_editor(&self, c: &Context, id: Option<&str>, b: &mut Vec<Block>) {
+        let role = id.and_then(|id| c.roles.iter().find(|r| r.id == id));
+        let locked = role.is_some_and(|r| r.is_owner);
+        b.push(Block::Back(web!("srv.roles.back").into()));
+        if locked {
+            b.push(Block::Note(web!("srv.roles.ownerLock").into()))
+        } else if role.is_some_and(|r| r.is_system) {
+            b.push(Block::Note(web!("srv.roles.defaultLock").into()))
+        }
+        let f = &self.sheet.form;
+        b.push(Block::Section(if f.value(0).is_empty() {
+            web!("settings.newRole").into()
+        } else {
+            f.value(0).into()
+        }));
+        b.push(Block::Row(
+            web!("srv.name").into(),
+            web!("srv.roles.nameDetail").into(),
+            if locked {
+                Control::Value(f.value(0).into())
+            } else {
+                Control::Input(0, "")
+            },
+        ));
+        let mut swatches: Vec<_> = SWATCHES
+            .iter()
+            .map(|h| {
+                (
+                    hex(h).unwrap_or(BRAND),
+                    Act::Color(h),
+                    h.eq_ignore_ascii_case(&f.color),
+                )
+            })
+            .collect();
+        if !SWATCHES.iter().any(|h| h.eq_ignore_ascii_case(&f.color))
+            && let Some(own) = hex(&f.color)
+        {
+            swatches.push((own, Act::Color(""), true))
+        }
+        b.push(Block::Row(
+            web!("srv.roles.color").into(),
+            web!("srv.roles.colorDetail").into(),
+            if locked {
+                Control::Value(f.color.clone())
+            } else {
+                Control::Swatches(swatches)
+            },
+        ));
+        if let Some(r) = role {
+            let holders = c
+                .members
+                .iter()
+                .filter(|m| m.role_id == r.id || m.role_ids.contains(&r.id))
+                .count();
+            b.push(Block::Row(
+                web!("srv.roles.people").into(),
+                web!("srv.roles.giveInMembers").into(),
+                Control::Value(if holders == 0 {
+                    web!("srv.roles.nobody").into()
+                } else {
+                    language::counted(
+                        holders as u32,
+                        ["osoba", "osoby", "osób"],
+                        ["person", "people"],
+                        ["Person", "Personen"],
+                    )
+                }),
+            ));
+        }
+        b.push(Block::Section(web!("srv.roles.permissions").into()));
+        for (caption, keys) in groups() {
+            b.push(Block::Row(
+                caption.into(),
+                String::new(),
+                Control::Value(String::new()),
+            ));
+            for key in keys {
+                let (label, detail) = permission(key);
+                b.push(Block::Row(
+                    label.into(),
+                    detail.into(),
+                    Control::Switch(
+                        locked || f.perms.iter().any(|p| p == key),
+                        (!locked).then_some(Act::Permission(key)),
+                    ),
+                ))
+            }
+        }
+        if let Some(r) = role.filter(|r| !r.is_owner && !r.is_system) {
+            b.push(Block::Section(web!("srv.roles.deleteSection").into()));
+            b.push(Block::Item {
+                mark: Mark::None,
+                title: web!("srv.roles.deleteRow").into(),
+                detail: String::new(),
+                tag: None,
+                buttons: vec![button(
+                    web!("common.remove"),
+                    Act::DeleteRole(r.id.clone()),
+                    Tone::Danger,
+                )],
+            })
+        }
+    }
+    fn invites(&self, b: &mut Vec<Block>) {
+        let Some(list) = &self.sheet.invites else {
+            return b.push(loading());
+        };
+        b.push(Block::Head(vec![button(
+            web!("settings.newInvite"),
+            Act::CreateInvite,
+            Tone::Primary,
+        )]));
+        b.push(Block::Section(tr_fmt!(
+            "{} · {}",
+            "{} · {}",
+            "{} · {}",
+            web!("srv.invites.title"),
+            list.len()
+        )));
+        if list.is_empty() {
+            b.push(Block::Note(web!("srv.invites.empty").into()))
+        }
+        for invite in list {
+            let uses = language::counted(
+                invite.uses as u32,
+                ["użycie", "użycia", "użyć"],
+                ["use", "uses"],
+                ["Nutzung", "Nutzungen"],
+            );
+            b.push(Block::Item {
+                mark: Mark::Icon("link"),
+                title: invite.url.clone(),
+                detail: match &invite.expires_at {
+                    Some(at) => format!("{} · {uses} · {}", invite.created_by_name, date(at)),
+                    None => format!("{} · {uses}", invite.created_by_name),
+                },
+                tag: None,
+                buttons: vec![
+                    button(
+                        web!("srv.invites.copy"),
+                        Act::Copy(invite.url.clone()),
+                        Tone::Plain,
+                    ),
+                    button(
+                        web!("common.inviteFriends"),
+                        Act::Friends(invite.id.clone()),
+                        Tone::Plain,
+                    ),
+                    button(
+                        web!("settings.revoke"),
+                        Act::Revoke(invite.id.clone()),
+                        Tone::Danger,
+                    ),
+                ],
+            })
+        }
+        b.push(Block::Note(web!("srv.invites.note").into()));
+    }
+
+    pub(super) fn sheet_act(&mut self, act: Act) {
+        let busy = self.sheet.busy();
+        match act {
+            Act::Public(public) if !busy => {
+                self.sheet_send(Wait::Write, Op::Admin(Request::Visibility(public)))
+            }
+            Act::PickIcon => {
+                let current = self
+                    .sheet
+                    .context
+                    .as_ref()
+                    .and_then(|c| c.menu.server.icon_url.clone());
+                self.sheet.picking = Some(Image::Icon(current));
+                self.action = Some(Action::BrowseImage);
+            }
+            Act::UploadEmoji => match assets::shortcode(self.sheet.form.value(0)) {
+                Ok(code) => {
+                    self.sheet.picking = Some(Image::Emoji(code));
+                    self.action = Some(Action::BrowseImage);
+                }
+                Err(e) => self.sheet.error = language::worker_message(e).into(),
+            },
+            Act::RemoveIcon(url) => self.sheet_ask(
+                tr!(
+                    "Usunąć ikonę serwera?",
+                    "Delete server icon?",
+                    "Serversymbol löschen?"
+                ),
+                tr!(
+                    "Serwer będzie pokazywany z inicjałami.",
+                    "The server will show its initials instead.",
+                    "Der Server zeigt dann seine Initialen."
+                ),
+                tr!("Usuń ikonę", "Delete icon", "Symbol löschen"),
+                Act::Upload(Image::Icon(Some(url)), PathBuf::new()),
+            ),
+            Act::DeleteEmoji(e) => self.sheet_ask(
+                tr_fmt!("Usunąć :{}:?", "Delete :{}:?", ":{}: löschen?", e.shortcode),
+                tr!(
+                    "Wiadomości z tym emoji pokażą jego kod.",
+                    "Messages with this emoji will show its code.",
+                    "Nachrichten mit diesem Emoji zeigen dann den Code."
+                ),
+                web!("common.remove"),
+                Act::DeleteEmoji(e),
+            ),
+            Act::DeleteRole(id) => {
+                let holders = self
+                    .sheet
+                    .context
+                    .as_ref()
+                    .map_or(0, |c| c.members.iter().filter(|m| m.role_id == id).count());
+                self.sheet_ask(
+                    web!("srv.roles.deleteTitle"),
+                    if holders == 0 {
+                        web!("srv.roles.deleteNobody").to_owned()
+                    } else {
+                        tr_fmt!(
+                            "Osoby z tą rolą ({holders}) dostaną rolę domyślną.",
+                            "People with this role ({holders}) get the default role.",
+                            "Personen mit dieser Rolle ({holders}) erhalten die Standardrolle."
+                        )
+                    },
+                    web!("common.remove"),
+                    Act::DeleteRole(id),
+                )
+            }
+            Act::Kick(id, name) => self.sheet_ask(
+                tr_fmt!("Wyrzucić {name}?", "Kick {name}?", "{name} entfernen?"),
+                tr!(
+                    "Ta osoba może wrócić z nowym zaproszeniem.",
+                    "They can come back with a new invite.",
+                    "Diese Person kann mit einer neuen Einladung zurückkehren."
+                ),
+                web!("common.kick"),
+                Act::Kick(id, name),
+            ),
+            Act::Ban(id, name) => {
+                self.sheet_ask(
+                    tr_fmt!("Zbanować {name}?", "Ban {name}?", "{name} sperren?"),
+                    tr!(
+                        "Ta osoba nie wróci, dopóki ban nie zostanie zdjęty. Powód jest opcjonalny.",
+                        "They cannot come back until the ban is lifted. The reason is optional.",
+                        "Diese Person kann erst nach Aufhebung der Sperre zurückkehren. Der Grund ist optional."
+                    ),
+                    web!("common.ban"),
+                    Act::Ban(id, name),
+                );
+                if let Some(q) = &mut self.sheet.confirm {
+                    q.typed = Some(String::new());
+                }
+            }
+            Act::Revoke(id) => self.sheet_ask(
+                tr!("Unieważnić link?", "Revoke this link?", "Link widerrufen?"),
+                tr!(
+                    "Nikt już przez niego nie dołączy.",
+                    "Nobody can join through it any more.",
+                    "Niemand kann mehr darüber beitreten."
+                ),
+                web!("settings.revoke"),
+                Act::Revoke(id),
+            ),
+            Act::RemoveSound(id, name) => self.sheet_ask(
+                tr_fmt!("Usunąć {name}?", "Delete {name}?", "{name} löschen?"),
+                tr!(
+                    "Dźwięk zniknie z soundboardu na każdym kanale.",
+                    "The sound leaves the soundboard in every channel.",
+                    "Der Klang verschwindet aus dem Soundboard in jedem Kanal."
+                ),
+                web!("common.remove"),
+                Act::RemoveSound(id, name),
+            ),
+            Act::Unban(id, name) if !busy => {
+                self.apply_locally(&Act::Unban(id.clone(), name));
+                self.sheet_send(Wait::Write, Op::Moderate(Task::Unban(id)))
+            }
+            Act::Assign(user, current) => self.role_menu(user, current),
+            Act::CreateInvite if !busy => {
+                self.sheet_send(Wait::Write, Op::Moderate(Task::CreateInvite))
+            }
+            Act::Copy(url) => self.action = Some(Action::Copy(url)),
+            Act::Friends(id) if !busy => {
+                self.sheet_send(Wait::Write, Op::Moderate(Task::InviteFriends(id)))
+            }
+            Act::Older if !busy => {
+                let before = self
+                    .sheet
+                    .audit
+                    .as_ref()
+                    .and_then(|r| r.last())
+                    .map(|e| e.at.clone());
+                self.sheet_send(
+                    Wait::Write,
+                    Op::Admin(Request::Access(Access::Audit(before))),
+                )
+            }
+            Act::Rules(everyone, limited) if !busy => self.sheet_send(
+                Wait::Write,
+                Op::Board(Box::new(Board::Rules(everyone, limited))),
+            ),
+            Act::Role(id) => {
+                self.sheet.role = Some(id);
+                self.sheet.scroll = 0;
+                self.sheet.error.clear();
+                self.sheet.saved = false;
+                self.load_form();
+            }
+            Act::Color(h) => {
+                if !h.is_empty() {
+                    self.sheet.form.color = h.into()
+                }
+            }
+            Act::Permission(key) => {
+                let perms = &mut self.sheet.form.perms;
+                if perms.iter().any(|p| p == key) {
+                    perms.retain(|p| p != key)
+                } else {
+                    perms.push(key.into())
+                }
+            }
+            Act::Transfer => self.hand_off(Request::Ownership(None)),
+            Act::DeleteServer => self.hand_off(Request::Ownership(None)),
+            Act::Webhooks => self.hand_off(Request::Webhooks(webhooks::Action::List)),
+            Act::Bots => self.hand_off(Request::Bots(bots::Action::List)),
+            Act::Order => self.hand_off(Request::Order(None)),
+            Act::Sounds => {
+                self.sheet.stale = true;
+                self.sound_menu(false)
+            }
+            Act::NewChannel(kind) => {
+                self.sheet.stale = true;
+                self.create_rail_room(kind)
+            }
+            Act::NewSection => {
+                self.sheet.stale = true;
+                self.tools.editor_form(Box::new(admin::Edit::Section(None)))
+            }
+            Act::EditSection(id) => {
+                let section = self
+                    .sheet
+                    .context
+                    .as_ref()
+                    .and_then(|c| c.menu.sections.iter().find(|s| s.id == id).cloned());
+                if let Some(section) = section {
+                    self.sheet.stale = true;
+                    self.open_rail_section(section)
+                }
+            }
+            Act::EditChannel(id) => {
+                let room = self
+                    .sheet
+                    .context
+                    .as_ref()
+                    .and_then(|c| c.menu.channels.iter().find(|r| r.id == id).cloned());
+                if let Some(room) = room {
+                    self.sheet.stale = true;
+                    self.tools.editor_form(Box::new(admin::Edit::Room(room)))
+                }
+            }
+            _ => {}
+        }
+    }
+    /// Sends what a question card confirmed.
+    pub(super) fn confirmed(&mut self) {
+        let Some(q) = self.sheet.confirm.take() else {
+            return;
+        };
+        let reason = q.field.body.trim().to_owned();
+        if let Some(expected) = &q.typed
+            && !expected.is_empty()
+            && reason != *expected
+        {
+            self.sheet.confirm = Some(q);
+            return;
+        }
+        self.apply_locally(&q.act);
+        let (wait, op) = match q.act {
+            Act::Upload(Image::Icon(Some(url)), path) if path.as_os_str().is_empty() => (
+                Wait::Write,
+                Op::Admin(Request::Assets(Assets::RemoveIcon(url))),
+            ),
+            Act::Upload(image, path) => (
+                Wait::Write,
+                Op::Admin(Request::Assets(Assets::Upload(image, path))),
+            ),
+            Act::DeleteEmoji(e) => (
+                Wait::Write,
+                Op::Admin(Request::Assets(Assets::DeleteEmoji(e))),
+            ),
+            Act::DeleteRole(id) => {
+                self.sheet.role = None;
+                self.sheet.form = Form::default();
+                (Wait::Write, Op::Moderate(Task::DeleteRole(id)))
+            }
+            Act::Kick(id, _) => (Wait::Write, Op::Moderate(Task::Kick(id))),
+            Act::Ban(id, _) => (Wait::Write, Op::Moderate(Task::Ban(id, reason))),
+            Act::Revoke(id) => (Wait::Write, Op::Moderate(Task::Revoke(id))),
+            Act::Assign(user, role) => (Wait::Write, Op::Moderate(Task::Assign(user, role))),
+            Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),
+            _ => return,
+        };
+        self.sheet_send(wait, op)
+    }
+    /// Shows a confirmed removal or change before the server answers. An
+    /// error reloads the sheet, which puts back what the server kept.
+    fn apply_locally(&mut self, act: &Act) {
+        let s = &mut self.sheet;
+        match act {
+            Act::Kick(id, _) | Act::Ban(id, _) => {
+                if let Some(c) = &mut s.context {
+                    c.members.retain(|m| &m.user.id != id)
+                }
+            }
+            Act::Assign(user, role) => {
+                if let Some(m) = s
+                    .context
+                    .as_mut()
+                    .and_then(|c| c.members.iter_mut().find(|m| &m.user.id == user))
+                {
+                    m.role_id.clone_from(role);
+                    m.role_ids = vec![role.clone()];
+                }
+            }
+            Act::DeleteRole(id) => {
+                if let Some(c) = &mut s.context {
+                    c.roles.retain(|r| &r.id != id)
+                }
+            }
+            Act::Revoke(id) => {
+                if let Some(list) = &mut s.invites {
+                    list.retain(|i| &i.id != id)
+                }
+            }
+            Act::Unban(id, _) => {
+                if let Some(list) = &mut s.bans {
+                    list.retain(|b| &b.user_id != id)
+                }
+            }
+            Act::DeleteEmoji(e) => {
+                if let Some(list) = &mut s.emoji {
+                    list.retain(|x| x.id != e.id)
+                }
+            }
+            Act::RemoveSound(id, _) => {
+                if let Some(board) = &mut s.board {
+                    Arc::make_mut(board).sounds.retain(|x| &x.id != id)
+                }
+            }
+            _ => {}
+        }
+    }
+    /// The member's role, picked from the server's roles below the owner.
+    fn role_menu(&mut self, user: String, current: String) {
+        let Some(c) = &self.sheet.context else { return };
+        let name = c
+            .members
+            .iter()
+            .find(|m| m.user.id == user)
+            .map_or_else(String::new, |m| m.user.display_name.clone());
+        let options: Vec<_> = c
+            .roles
+            .iter()
+            .filter(|r| !r.is_owner && r.id != current)
+            .map(|r| (r.name.clone(), r.id.clone()))
+            .collect();
+        self.sheet.confirm = Some(Confirm {
+            title: tr_fmt!("Rola: {name}", "Role: {name}", "Rolle: {name}"),
+            detail: tr!(
+                "Nowa rola zastąpi obecny wybór ról tej osoby.",
+                "The new role replaces this person's role selection.",
+                "Die neue Rolle ersetzt die Rollenauswahl dieser Person."
+            )
+            .into(),
+            button: String::new(),
+            act: Act::Assign(user, String::new()),
+            typed: None,
+            field: Draft::default(),
+        });
+        self.sheet.choices = options;
+    }
+}
+fn channels(c: &Context, b: &mut Vec<Block>) {
+    b.push(Block::Head(vec![
+        button(
+            web!("srv.channels.newSection"),
+            Act::NewSection,
+            Tone::Plain,
+        ),
+        button(
+            web!("srv.channels.newChannel"),
+            Act::NewChannel("text"),
+            Tone::Primary,
+        ),
+    ]));
+    let item = |r: &stellarr_client::chat_ops::admin::Room| Block::Item {
+        mark: Mark::Icon(if r.kind == "voice" {
+            "speaker"
+        } else {
+            "hash2"
+        }),
+        title: r.name.clone(),
+        detail: r.topic.clone(),
+        tag: None,
+        buttons: vec![button(edit(), Act::EditChannel(r.id.clone()), Tone::Plain)],
+    };
+    let loose: Vec<_> = c
+        .menu
+        .channels
+        .iter()
+        .filter(|r| r.section_id.is_none())
+        .collect();
+    if !loose.is_empty() {
+        b.push(Block::Section(web!("srv.channels.loose").into()));
+        b.extend(loose.into_iter().map(item));
+    }
+    for section in &c.menu.sections {
+        b.push(Block::Section(section.name.clone()));
+        b.push(Block::Item {
+            mark: Mark::Icon("folder"),
+            title: section.name.clone(),
+            detail: web!("server.sectionsDetail").into(),
+            tag: None,
+            buttons: vec![button(
+                edit(),
+                Act::EditSection(section.id.clone()),
+                Tone::Plain,
+            )],
+        });
+        let rooms: Vec<_> = c
+            .menu
+            .channels
+            .iter()
+            .filter(|r| r.section_id.as_deref() == Some(section.id.as_str()))
+            .collect();
+        if rooms.is_empty() {
+            b.push(Block::Note(web!("srv.channels.sectionEmpty").into()))
+        }
+        b.extend(rooms.into_iter().map(item));
+    }
+    b.push(Block::Head(vec![button(
+        tr!(
+            "Kolejność i sekcje kanałów",
+            "Channel order and sections",
+            "Kanalreihenfolge und Bereiche"
+        ),
+        Act::Order,
+        Tone::Plain,
+    )]));
+}
+fn roles(c: &Context, b: &mut Vec<Block>) {
+    let count = |id: &str| {
+        c.members
+            .iter()
+            .filter(|m| m.role_id == id || m.role_ids.iter().any(|r| r == id))
+            .count() as u32
+    };
+    let row = |r: &stellarr_client::chat_ops::admin::Role, detail: String| Block::Item {
+        mark: Mark::Color(hex(&r.color).unwrap_or(BRAND)),
+        title: r.name.clone(),
+        detail,
+        tag: None,
+        buttons: vec![button(edit(), Act::Role(Some(r.id.clone())), Tone::Plain)],
+    };
+    let people = |n| {
+        language::counted(
+            n,
+            ["osoba", "osoby", "osób"],
+            ["person", "people"],
+            ["Person", "Personen"],
+        )
+    };
+    if let Some(fallback) = c.roles.iter().find(|r| r.is_system && !r.is_owner) {
+        b.push(Block::Section(web!("srv.roles.default").into()));
+        b.push(row(fallback, web!("srv.roles.defaultDetail").into()));
+    }
+    b.push(Block::Section(web!("server.roles").into()));
+    for r in c.roles.iter().filter(|r| !r.is_system || r.is_owner) {
+        b.push(row(
+            r,
+            if r.is_owner {
+                web!("srv.roles.summaryOwner").into()
+            } else {
+                people(count(&r.id))
+            },
+        ));
+    }
+    b.push(Block::Note(web!("srv.roles.note").into()));
+    b.push(Block::Head(vec![button(
+        web!("settings.newRole"),
+        Act::Role(None),
+        Tone::Primary,
+    )]));
+}

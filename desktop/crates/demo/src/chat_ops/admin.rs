@@ -99,8 +99,10 @@ impl ChatScene {
         );
         self.choose(0)
     }
+    /// Server settings for someone who can manage something, otherwise the
+    /// list of account and server choices.
     pub(crate) fn open_admin(&mut self) {
-        if self.live.is_none() {
+        if self.live.is_none() || self.open_server_settings(sheet::Pane::Overview) {
             return;
         }
         self.tools.show(
@@ -114,8 +116,14 @@ impl ChatScene {
         self.choose(0)
     }
     pub(super) fn admin_result(&mut self, p: Panel) {
+        if self.sheet.open && matches!(p, Panel::Menu(_) | Panel::Sheet(_)) {
+            // "Back to settings" from a list opened over the sheet.
+            self.tools = Tools::default();
+            return;
+        }
         let t = &mut self.tools;
         match p {
+            Panel::Sheet(_) => {}
             Panel::Order(layout) => order::show(t, order::Step::List(layout), self.geometry.w),
             Panel::VoiceMembers(roster) => voice_members::list(t, roster),
             Panel::Notices(view) => notices::show(t, view),

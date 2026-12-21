@@ -20,6 +20,12 @@ use std::{path::PathBuf, sync::Arc};
 pub use stellarr_cache::{Message, Quote, Reaction};
 use tokio::sync::mpsc;
 
+/// Reads a test fixture written in the API's JSON shape.
+#[cfg(feature = "fixtures")]
+pub fn from_json<T: serde::de::DeserializeOwned>(json: &str) -> T {
+    serde_json::from_str(json).expect("fixture JSON")
+}
+
 pub struct Credentials {
     pub origin: String,
     pub username: String,
