@@ -759,18 +759,41 @@ mod tests {
     /// where the largest is.
     fn compare(gpu: &[u8], cpu: &Surface) -> (u8, usize, String) {
         let mut worst = (0, 0, String::new());
+        let width = cpu.device_width() as usize;
         let pixels = gpu.as_chunks::<4>().0.iter();
         let pixels = pixels.zip(cpu.pixels().as_chunks::<4>().0);
         for (i, (g, c)) in pixels.enumerate() {
             let delta = g.iter().zip(c).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
             worst.1 += usize::from(delta > 0);
             if delta > worst.0 {
-                let (x, y) = (i % W as usize, i / W as usize);
+                let (x, y) = (i % width, i / width);
                 worst.0 = delta;
                 worst.2 = format!("({x}, {y}): gpu {g:?}, cpu {c:?}");
             }
         }
         worst
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn video_on_a_scaled_surface_draws_as_the_cpu_does() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let mut quads = Quads::new(&device);
+        let (big, small) = (picture(1920, 1080, 1, 1), picture(1280, 720, 2, 1));
+        let mut list = Surface::scaled_recorder(W, H, 1.5, 8192);
+        scene(&mut list, &big, &small);
+        assert_eq!(list.videos().len(), 6);
+        let target = canvas(&device, list.device_width(), list.device_height());
+        render((&device, &queue), &mut quads, &target, &list);
+        let mut cpu = Surface::scaled(W, H, 1.5);
+        scene(&mut cpu, &big, &small);
+        assert_eq!((cpu.device_width(), cpu.device_height()), (2400, 1800));
+        let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+        println!(
+            "at 150 %: max channel delta {delta}, {differ} of 2400 x 1800 pixels differ; worst at {at}"
+        );
+        assert!(delta <= 2, "GPU differs from the CPU by {delta} at {at}");
     }
 
     #[test]
