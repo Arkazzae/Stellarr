@@ -72,6 +72,40 @@ fn toggles_hand_the_call_their_sounds_once_each() {
     assert!(sounds(&rx).is_empty());
 }
 
+#[test]
+fn a_failed_seat_keeps_its_problem_until_tried_again() {
+    use problem::{Kind, Seat};
+    let (mut ui, rx) = controls();
+    ui.select(Some(1));
+    ui.update(Update::Failed(1, LOST));
+    let p = ui.problem.clone().unwrap();
+    assert_eq!(
+        (p.kind, p.seat),
+        (Kind::Transport, Some(Seat::Room("other".into())))
+    );
+    assert!(rx.borrow().is_none() && ui.current.is_none());
+    ui.rejoin();
+    assert!(ui.problem.is_none() && ui.current == Some(1));
+    // A camera that failed stays told until the camera is tried again.
+    ui.update(Update::Connected(ui.generation));
+    ui.update(Update::VideoError(
+        ui.generation,
+        ui.video_epoch,
+        Source::Camera,
+    ));
+    assert_eq!(ui.problem.as_ref().map(|p| p.kind), Some(Kind::Camera));
+    ui.capture(Some(Source::Camera));
+    assert!(ui.problem.is_none());
+    // A private call comes back as the same call.
+    ui.call("dm", "Mira", "peer", false);
+    ui.update(Update::Failed(ui.generation, KICKED));
+    assert!(ui.problem.as_ref().is_some_and(|p| p.server_ended()));
+    ui.rejoin();
+    assert_eq!(ui.direct(), Some("dm"));
+    ui.select(None);
+    assert!(ui.problem.is_none());
+}
+
 #[derive(Clone, Copy)]
 enum End {
     Denied,
@@ -248,6 +282,9 @@ async fn exercise(end: End) {
                 End::Denied => CONNECT,
                 End::Moved => MOVED,
                 End::Malformed => INVALID,
+                End::Kick => KICKED,
+                End::Replaced => REPLACED,
+                End::Revoked | End::Permissions => REVOKED,
                 _ => LOST,
             }
         );

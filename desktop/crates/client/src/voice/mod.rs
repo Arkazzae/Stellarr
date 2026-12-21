@@ -5,6 +5,7 @@ mod devices;
 mod fx;
 pub mod keys;
 mod preferences;
+pub mod problem;
 mod stage;
 mod video;
 pub use devices::DeviceKind;
@@ -38,6 +39,10 @@ const DEVICE: &str = "Urządzenie audio jest niedostępne. Sprawdź uprawnienia 
 const MOVED: &str = "Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.";
 const LOST: &str = "Połączenie głosowe zostało zakończone.";
 const CONNECT: &str = "Nie udało się połączyć z kanałem głosowym.";
+const REPLACED: &str = "Rozmowa została przeniesiona do innej karty lub urządzenia.";
+const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
+const REVOKED: &str = "Nie masz już dostępu do tego kanału głosowego.";
+const ENCRYPTION: &str = "Zmiana szyfrowania zakończyła rozmowę.";
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +125,8 @@ pub struct Controller {
     fx_seq: u64,
     /// Your own leave, on a local stream once the call is gone.
     chime: Option<audio::memo::Playback>,
+    /// What last went wrong, until the next join or a retry clears it.
+    pub problem: Option<problem::Problem>,
     /// Smoothed round trip (ms) and loss of the current seat's media link.
     link: Option<(f32, f32)>,
     opened_mic: bool,
@@ -177,6 +184,7 @@ fn fresh_controller(
             fx: Default::default(),
             fx_seq: 0,
             chime: None,
+            problem: None,
             link: None,
             opened_mic: false,
             activity: None,
@@ -264,6 +272,7 @@ impl Controller {
         if self.connected && !self.camera() {
             self.routes.monitor = true;
             self.video_epoch += 1;
+            self.solved(problem::Kind::Camera);
             self.capture = Some(Arc::new(video::Permit::preview()));
             self.send();
         }
@@ -306,11 +315,13 @@ impl Controller {
         match source {
             Some(Source::Camera) if self.connected => {
                 self.revoke(Source::Camera);
+                self.solved(problem::Kind::Camera);
                 self.capture = Some(Arc::new(video::Permit::publish(false)));
             }
             Some(Source::Screen) if self.connected && !self.sharing() => {
                 let system = self.share_audio && self.can_share_audio();
                 self.share_epoch += 1;
+                self.solved(problem::Kind::Screen);
                 self.sharing = Some(Arc::new(video::Permit::publish(system)));
             }
             None => {
@@ -348,6 +359,7 @@ impl Controller {
     pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str, encrypted: bool) {
         // From one call straight into another: no leave sound, as on the web.
         self.reset(None);
+        self.problem = None;
         self.current = Some(self.rooms.len());
         self.rooms.push(Channel {
             id: channel_id.into(),
@@ -369,6 +381,7 @@ impl Controller {
     }
     fn reset(&mut self, room: Option<usize>) {
         self.stop_probe();
+        self.problem = None;
         for permit in [self.capture.take(), self.sharing.take()]
             .into_iter()
             .flatten()
@@ -440,6 +453,43 @@ impl Controller {
             self.muted = true;
             self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
+        }
+    }
+    /// The seat in use, as a failure's way back to it.
+    fn seat(&self) -> Option<problem::Seat> {
+        let room = &self.rooms[self.current?];
+        Some(if self.direct {
+            problem::Seat::Direct {
+                id: room.id.clone(),
+                name: room.name.clone(),
+                peer: self.peer_id.clone(),
+                encrypted: self.encrypted,
+            }
+        } else {
+            problem::Seat::Room(room.id.clone())
+        })
+    }
+    /// Tries the seat a failure ended again, as the notice's Reconnect.
+    pub fn rejoin(&mut self) {
+        match self.problem.as_ref().and_then(|p| p.seat.clone()) {
+            Some(problem::Seat::Room(id)) => {
+                let room = self.rooms.iter().position(|r| r.id == id);
+                if room.is_some() {
+                    self.select(room)
+                }
+            }
+            Some(problem::Seat::Direct {
+                id,
+                name,
+                peer,
+                encrypted,
+            }) => self.call(&id, &name, &peer, encrypted),
+            None => {}
+        }
+    }
+    fn solved(&mut self, kind: problem::Kind) {
+        if self.problem.as_ref().is_some_and(|p| p.kind == kind) {
+            self.problem = None
         }
     }
     /// A toggle's sound for the call to play; the next `send` carries it.
@@ -582,6 +632,7 @@ impl Controller {
             {
                 self.stop(kind);
                 self.save_notice = video::ERROR;
+                self.problem = Some(problem::Problem::video(kind, video::ERROR));
             }
             Update::Roster(r)
                 if self.rooms.iter().any(|c| c.id == r.channel_id)
@@ -601,7 +652,15 @@ impl Controller {
             }
             Update::Connected(g) if g == self.generation => self.connected = true,
             Update::Failed(g, msg) if g == self.generation => {
-                self.select(None);
+                let problem = problem::Problem::ended(msg, self.seat());
+                // The web leaves the room, with its sound, only when the
+                // server ended the seat; a failed link keeps its place.
+                if problem.server_ended() {
+                    self.select(None)
+                } else {
+                    self.reset(None)
+                }
+                self.problem = Some(problem);
                 return Some(msg);
             }
             _ => {}
@@ -707,18 +766,21 @@ impl Link {
                             || (self.direct
                                 && self.encrypted
                                 && name == Some("EncryptionAccountChanged"))
-                            || (matches!(
-                                name,
-                                Some(
-                                    "ServerAccessRevoked"
-                                        | "PermissionsChanged"
-                                        | "ChannelAccessChanged"
-                                )
-                            ) && v["data"]
-                                .get("serverId")
-                                .is_none_or(|id| id == &self.server))
                         {
                             return Err(LOST);
+                        }
+                        if matches!(
+                            name,
+                            Some(
+                                "ServerAccessRevoked"
+                                    | "PermissionsChanged"
+                                    | "ChannelAccessChanged"
+                            )
+                        ) && v["data"]
+                            .get("serverId")
+                            .is_none_or(|id| id == &self.server)
+                        {
+                            return Err(REVOKED);
                         }
                         // A moderator moves the seat on the server. Drop the dedicated
                         // connection and its devices without following the destination.
@@ -754,7 +816,7 @@ impl Link {
                                 crate::e2ee::echoes_epoch(name.unwrap_or_default(), &v["data"], id)
                             })
                         {
-                            return Err("Zmiana szyfrowania zakończyła rozmowę.");
+                            return Err(ENCRYPTION);
                         }
                     }
                     if !self.direct
@@ -784,18 +846,18 @@ impl Link {
                     if v["type"] == "error" {
                         return Err(CONNECT);
                     }
-                    if v["type"] == "event"
-                        && matches!(
-                            v["name"].as_str(),
-                            Some(
-                                "VoiceChannelKicked"
-                                    | "VoiceSessionReplaced"
-                                    | "MediaSessionClosed"
-                            )
-                        )
-                        && v["data"]["channelId"] == self.channel
-                    {
-                        return Err(LOST);
+                    if v["type"] == "event" && v["data"]["channelId"] == self.channel {
+                        match v["name"].as_str() {
+                            Some("VoiceChannelKicked")
+                                if v["data"]["reason"] == "access-revoked" =>
+                            {
+                                return Err(REVOKED);
+                            }
+                            Some("VoiceChannelKicked") => return Err(KICKED),
+                            Some("VoiceSessionReplaced") => return Err(REPLACED),
+                            Some("MediaSessionClosed") => return Err(LOST),
+                            _ => {}
+                        }
                     }
                     return Ok(v);
                 }

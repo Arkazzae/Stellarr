@@ -1,0 +1,133 @@
+//! What went wrong with a call, in the web's kinds (`voiceProblems.ts`), and
+//! where it happened, so the notice can offer the way back into that room.
+use super::{CONNECT, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED, Source};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The microphone or speaker could not be opened.
+    Mic,
+    /// The call could not be set up or the server stopped answering.
+    Signaling,
+    /// The media link dropped.
+    Transport,
+    /// The same account took the call on another device.
+    Replaced,
+    /// A moderator disconnected or moved you.
+    Kicked,
+    /// The channel is no longer yours to join.
+    Revoked,
+    Camera,
+    Screen,
+    Encryption,
+}
+
+/// The seat a failure ended, so trying again joins that room or calls that person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seat {
+    Room(String),
+    Direct {
+        id: String,
+        name: String,
+        peer: String,
+        encrypted: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub kind: Kind,
+    /// The worker's sentence. A kind's own sentence is shown instead unless
+    /// `specific` says this one names the cause better, as on the web.
+    pub message: &'static str,
+    /// The seat it ended; none while the call goes on without a camera or share.
+    pub seat: Option<Seat>,
+}
+
+impl Problem {
+    /// A call that stopped with the worker's `message`.
+    pub(super) fn ended(message: &'static str, seat: Option<Seat>) -> Self {
+        let kind = match message {
+            DEVICE => Kind::Mic,
+            LOST => Kind::Transport,
+            REPLACED => Kind::Replaced,
+            KICKED | MOVED => Kind::Kicked,
+            REVOKED => Kind::Revoked,
+            ENCRYPTION => Kind::Encryption,
+            _ if seat.as_ref().is_some_and(|s| {
+                matches!(
+                    s,
+                    Seat::Direct {
+                        encrypted: true,
+                        ..
+                    }
+                )
+            }) && message != CONNECT
+                && message != crate::NETWORK
+                && message != crate::INVALID =>
+            {
+                Kind::Encryption
+            }
+            _ => Kind::Signaling,
+        };
+        Self {
+            kind,
+            message,
+            seat,
+        }
+    }
+    /// A camera or share that failed while the call goes on.
+    pub(super) fn video(source: Source, message: &'static str) -> Self {
+        Self {
+            kind: match source {
+                Source::Camera => Kind::Camera,
+                Source::Screen => Kind::Screen,
+            },
+            message,
+            seat: None,
+        }
+    }
+    /// The server ended this seat, rather than the link or this device: the
+    /// web leaves the room then, with its leave sound.
+    pub fn server_ended(&self) -> bool {
+        matches!(self.kind, Kind::Replaced | Kind::Kicked | Kind::Revoked)
+    }
+    /// Whether the worker's sentence says more than the kind's own: a failed
+    /// camera or share, encryption, a move, or a cause the kinds do not name.
+    pub fn specific(&self) -> bool {
+        matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
+            || self.message == MOVED
+            || self.kind == Kind::Signaling
+                && ![CONNECT, crate::NETWORK, crate::INVALID].contains(&self.message)
+    }
+}
+
+#[test]
+fn failures_read_as_the_web_kinds() {
+    let room = || Some(Seat::Room("r".into()));
+    let kind = |m| Problem::ended(m, room()).kind;
+    assert_eq!(kind(DEVICE), Kind::Mic);
+    assert_eq!(kind(LOST), Kind::Transport);
+    assert_eq!(kind(CONNECT), Kind::Signaling);
+    assert_eq!(kind(crate::NETWORK), Kind::Signaling);
+    assert_eq!(kind(REPLACED), Kind::Replaced);
+    assert_eq!(kind(KICKED), Kind::Kicked);
+    assert_eq!(kind(REVOKED), Kind::Revoked);
+    assert_eq!(kind(ENCRYPTION), Kind::Encryption);
+    // A move ends the seat as a kick does, but says where it went.
+    let moved = Problem::ended(MOVED, room());
+    assert!(moved.kind == Kind::Kicked && moved.specific() && moved.server_ended());
+    assert!(!Problem::ended(LOST, room()).server_ended());
+    assert!(!Problem::ended(CONNECT, room()).specific());
+    // A private encrypted call's own failure is about its encryption.
+    let direct = Some(Seat::Direct {
+        id: "d".into(),
+        name: "Ala".into(),
+        peer: "p".into(),
+        encrypted: true,
+    });
+    let e2ee = Problem::ended("Klucze się nie zgadzają.", direct.clone());
+    assert!(e2ee.kind == Kind::Encryption && e2ee.specific());
+    assert_eq!(Problem::ended(CONNECT, direct).kind, Kind::Signaling);
+    let camera = Problem::video(Source::Camera, "x");
+    assert!(camera.kind == Kind::Camera && camera.seat.is_none() && camera.specific());
+}
