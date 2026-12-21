@@ -1372,3 +1372,6 @@ mod board;
 
 #[path = "support/panel_index.rs"]
 mod panel_index;
+
+#[path = "support/administrator.rs"]
+mod administrator;
