@@ -72,10 +72,19 @@ fn run(permit: &Permit, samples: Samples, failed: Flag) -> ResultWire<()> {
     if permit.revoked() {
         return Err(DEVICE);
     }
-    let _stream = open(output, config, true, samples, failed.clone())?;
+    // The microphone's source, on the render endpoint: what plays, mixed
+    // down to one channel at 48 kHz.
+    let mut source = super::source::Source::open(output, config, failed.clone())?;
     while !permit.revoked() {
         if failed.load(Ordering::Acquire) {
             return Err(DEVICE);
+        }
+        let ring = source.frames();
+        if ring.available() > 0 {
+            let mut q = samples.lock().unwrap();
+            ring.read(usize::MAX, |sample| q.push_back(sample));
+            let late = q.len().saturating_sub(N * 5);
+            q.drain(..late);
         }
         thread::sleep(std::time::Duration::from_millis(5));
     }
