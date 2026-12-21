@@ -1,5 +1,6 @@
 //! Lazily initialize system font discovery only for unbaked graphemes.
 //! Keep glyph data in memory on the rendering thread, never persist fonts.
+use super::Stand;
 use crate::paint::{Color, Rect, Surface};
 use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
 use std::{cell::RefCell, collections::HashMap, ffi::OsStr, path::PathBuf};
@@ -140,19 +141,19 @@ impl Fonts {
 pub(super) fn render(
     value: &str,
     size: u32,
-    target: Option<(&mut Surface, i32, i32, Color)>,
+    target: Option<(&mut Surface, i32, Stand, Color)>,
 ) -> u64 {
     render_family(value, size, target, false)
 }
 pub(super) fn render_family(
     value: &str,
     size: u32,
-    target: Option<(&mut Surface, i32, i32, Color)>,
+    target: Option<(&mut Surface, i32, Stand, Color)>,
     mono: bool,
 ) -> u64 {
     with_run(value, size, mono, false, |run, system, cache, h| {
-        if let Some((s, x, y, color)) = target {
-            run.paint(s, x, y, color, (system, cache), h);
+        if let Some((s, x, at, color)) = target {
+            run.paint(s, x, at, color, (system, cache), h);
         }
         run.advance
     })
@@ -161,13 +162,13 @@ pub(super) fn render_family(
 pub(super) fn directional(
     value: &str,
     size: u32,
-    target: Option<(&mut Surface, i32, i32, Color)>,
+    target: Option<(&mut Surface, i32, Stand, Color)>,
     inspect: impl FnOnce(&Buffer),
 ) -> u64 {
     with_run(value, size, false, true, |run, system, cache, h| {
         inspect(&run.buffer);
-        if let Some((s, x, y, color)) = target {
-            run.paint(s, x, y, color, (system, cache), h);
+        if let Some((s, x, at, color)) = target {
+            run.paint(s, x, at, color, (system, cache), h);
         }
         run.advance
     })
@@ -280,13 +281,13 @@ impl Run {
         &mut self,
         s: &mut Surface,
         x: i32,
-        y: i32,
+        at: Stand,
         color: Color,
         fonts: (&mut FontSystem, &mut SwashCache),
         h: u32,
     ) {
         if s.scale() != 1. {
-            return self.paint_device(s, x, y, color, fonts, h);
+            return self.paint_device(s, x, at, color, fonts, h);
         }
         let (system, cache) = fonts;
         let width = self.advance.div_ceil(64) as u32 + 4;
@@ -312,7 +313,7 @@ impl Run {
                 self.image = Some((color, data));
             }
             s.bitmap(
-                Rect::new(left, y, w, h),
+                Rect::new(left, at.y, w, h),
                 w,
                 h,
                 &self.image.as_ref().unwrap().1,
@@ -329,7 +330,7 @@ impl Run {
         &mut self,
         s: &mut Surface,
         x: i32,
-        y: i32,
+        Stand { y, nudge }: Stand,
         color: Color,
         (system, cache): (&mut FontSystem, &mut SwashCache),
         h: u32,
@@ -367,7 +368,7 @@ impl Run {
         let pad = (2. * scale).round() as u32;
         let height = (h as f32 * scale).ceil() as u32;
         let width = device.advance.div_ceil(64) as u32 + 2 * pad;
-        let top = at(y).clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        let top = (at(y) + i64::from(nudge)).clamp(i32::MIN.into(), i32::MAX.into()) as i32;
         for start in (0..width).step_by(2048) {
             let w = (width - start).min(2048);
             let left = (at(x) - i64::from(pad) + i64::from(start))
@@ -457,7 +458,12 @@ mod tests {
         let w = directional(
             text,
             16,
-            Some((&mut surface, 0, 0, Color::rgb(255, 255, 255))),
+            Some((
+                &mut surface,
+                0,
+                Stand { y: 0, nudge: 0 },
+                Color::rgb(255, 255, 255),
+            )),
             |_| {},
         );
         FONTS.with_borrow(|slot| {

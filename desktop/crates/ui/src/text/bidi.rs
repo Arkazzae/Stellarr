@@ -1,6 +1,6 @@
 //! Keep joining, visual order and hit geometry together for RTL prose.
 //! Logical strings, byte offsets and the monospace source grid stay intact.
-use super::{Color, Surface, fallback, units, width};
+use super::{Color, Stand, Surface, fallback, units, width};
 use std::{cell::RefCell, collections::HashMap, ops::Range};
 
 /// The shaping engine determines the actual bidi levels. This gate keeps
@@ -35,16 +35,16 @@ fn chunk(text: &str) -> &str {
 pub(super) fn render(
     mut text: &str,
     size: u32,
-    mut target: Option<(&mut Surface, i32, i32, Color)>,
+    mut target: Option<(&mut Surface, i32, Stand, Color)>,
 ) -> u32 {
     let mut pen = 32u64;
     while !text.is_empty() {
         let run = chunk(text);
-        let at = target.as_mut().map(|(s, x, y, color)| {
+        let at = target.as_mut().map(|(s, x, at, color)| {
             (
                 &mut **s,
                 x.saturating_add((pen / 64).min(i32::MAX as u64) as i32),
-                *y,
+                *at,
                 *color,
             )
         });

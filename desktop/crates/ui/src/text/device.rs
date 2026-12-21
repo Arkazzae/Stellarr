@@ -52,10 +52,17 @@ thread_local! {
 }
 
 /// Draws the baked character `ch` of the cut `source` with its pen at `pen`
-/// in 1/64 logical pixels, on the line box at `y`, at the surface's scale.
-/// The pen lands on the nearest quarter of a device pixel and the baseline
-/// on a whole one, as the browser places text.
-pub(super) fn glyph(surface: &mut Surface, pen: i64, y: i32, ch: char, source: u32, color: Color) {
+/// in 1/64 logical pixels, on the line `at`, at the surface's scale. The
+/// pen lands on the nearest quarter of a device pixel and the baseline on a
+/// whole one, as the browser places text.
+pub(super) fn glyph(
+    surface: &mut Surface,
+    pen: i64,
+    at: super::Stand,
+    ch: char,
+    source: u32,
+    color: Color,
+) {
     // A character the bake lacks, a tab or a line break among them, takes
     // its space, which has no ink.
     if ch == ' ' || !((' '..='~').contains(&ch) || super::extended_index(ch).is_some()) {
@@ -66,7 +73,8 @@ pub(super) fn glyph(surface: &mut Surface, pen: i64, y: i32, ch: char, source: u
     let px = f64::from(size) * scale;
     let quarter = (pen as f64 * scale / 16.).round() as i64;
     let (x, phase) = (quarter >> 2, (quarter & 3) as u32);
-    let baseline = ((f64::from(y) + line_baseline(size)) * scale).round() as i64;
+    // The whole size: 16.5 px has the baseline of 16 px.
+    let baseline = row(at.y, size as u32, scale) + i64::from(at.nudge);
     let key = u64::from(ch)
         | u64::from(source) << 21
         | u64::from(phase) << 26
@@ -85,12 +93,11 @@ pub(super) fn glyph(surface: &mut Surface, pen: i64, y: i32, ch: char, source: u
     surface.device_mask(rect, (TAG, key), color, || ink.alpha.clone());
 }
 
-/// Where the bake puts the baseline in a line box, in whole logical
-/// pixels: Chrome's, as [baseline](super::baseline) gives it, which 16.5 px
-/// shares with 16 px. Runs of two sizes that share a baseline at scale 1
-/// then share it at every scale.
-fn line_baseline(size: f32) -> f64 {
-    f64::from(super::baseline(size as u32))
+/// The device row under the baseline of `size` px text whose box size + 4 px
+/// tall is at `y`: the bake's row, scaled, so that runs of two sizes that
+/// share a baseline at scale 1 share it at every scale.
+pub(super) fn row(y: i32, size: u32, scale: f64) -> i64 {
+    ((f64::from(y) + f64::from(super::baseline(size))) * scale).round() as i64
 }
 
 /// The rasterized glyph `key` names, made once per thread.
@@ -277,7 +284,7 @@ mod tests {
 
     fn draw(s: &mut Surface, x: i32, y: i32, text: &str, font: super::super::Font) {
         let white = Color::rgb(255, 255, 255);
-        super::super::draw_with(s, i64::from(x) << 6, y, text, font, white);
+        super::super::draw_with(s, i64::from(x) << 6, y.into(), text, font, white);
     }
 
     /// At scales 1.5 and 2 each letter's ink ends where the bake's ends at
@@ -324,7 +331,7 @@ mod tests {
         let (_, body) = every_font().nth(3).unwrap();
         let line = |font: super::super::Font| {
             let (half, _) = super::super::FACES[font.source as usize];
-            line_baseline(f32::from(half) / 2.) as i32
+            super::super::baseline(u32::from(half) / 2)
         };
         for (source, font) in every_font() {
             for scale in [1., 1.25, 1.5, 2.] {
@@ -340,6 +347,34 @@ mod tests {
                     end(body, 10),
                     "cut {source} beside cut 3 at {scale}"
                 );
+            }
+        }
+    }
+
+    /// On a [LineBox](super::super::LineBox) every cut ends its ink on the
+    /// row of the line's own size, and text of the system's fonts moves as
+    /// far as the baked text beside it.
+    #[test]
+    fn device_text_stands_on_its_line_box() {
+        use super::super::{LineBox, Stand};
+        let white = Color::rgb(255, 255, 255);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for y in 3..7 {
+                let line = LineBox::centred_in(11, 1430, y, 18);
+                let Stand { y: top, nudge } = line.stand(11, scale);
+                let stands = row(top, 11, scale.into()) as i32 + nudge;
+                for (source, font) in every_font() {
+                    let mut s = Surface::scaled(48, 64, scale);
+                    super::super::draw_with(&mut s, 128, line, "H", font, white);
+                    let end = ink_rows(&s).unwrap().1;
+                    assert_eq!(end, stands, "cut {source} from {y} at {scale}");
+                }
+                let first = |at: LineBox| {
+                    let mut s = Surface::scaled_recorder(48, 64, scale, 8192);
+                    super::super::draw(&mut s, 2, at, "\u{5d0}", 11, white);
+                    s.commands()[0].rect.y
+                };
+                assert_eq!(first(line), first(top.into()) + nudge, "{y} at {scale}");
             }
         }
     }

@@ -8,7 +8,7 @@ use stellarr_client::voice::{
     problem::{Kind, Problem},
 };
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 36);
 const DANGER_LINE: Color = rgb(196, 64, 76);
@@ -273,7 +273,7 @@ impl ChatScene {
                 crate::view::label_face(
                     s,
                     b.x + ((b.width as i32 - tw) / 2).max(10),
-                    b.y + centred(12, b.height),
+                    LineBox::centred(12, b.y, b.height),
                     b.x + b.width as i32 - 8,
                     &text,
                     face,

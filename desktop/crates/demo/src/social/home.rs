@@ -1,7 +1,7 @@
 use super::*;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 mod rail;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,8 @@ fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
     let face = Face::new(11, 600).tabular();
     let w = face.width(&t).max(10) + 10;
     s.rounded(Rect::new(right - w as i32, y, w, 20), 10, BRAND);
-    face.draw(s, right - w as i32 + 5, y + centred(11, 20), &t, ON_BRAND);
+    let y = LineBox::centred(11, y, 20);
+    face.draw(s, right - w as i32 + 5, y, &t, ON_BRAND);
 }
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {

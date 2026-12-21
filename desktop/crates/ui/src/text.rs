@@ -89,17 +89,32 @@ impl Face {
     pub fn width(self, value: &str) -> u32 {
         measured(value, self.font())
     }
-    /// Draws at the top left of a line box four pixels taller than the size.
-    pub fn draw(self, surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
-        draw_with(surface, i64::from(x) << 6, y, value, self.font(), color)
+    /// Draws from `x` on the line `y`: a [LineBox], or the top of a box
+    /// four pixels taller than the size.
+    pub fn draw(
+        self,
+        surface: &mut Surface,
+        x: i32,
+        y: impl Into<LineBox>,
+        value: &str,
+        color: Color,
+    ) {
+        self.draw_run(surface, i64::from(x) << 6, y, value, color)
     }
     /// The unrounded advance in 1/64 pixels, see [run_advance].
     pub fn run_advance(self, value: &str) -> u64 {
         advance_of(value, self.font())
     }
     /// Draws from a pen position in 1/64 pixels, see [run_advance].
-    pub fn draw_run(self, surface: &mut Surface, x: i64, y: i32, value: &str, color: Color) {
-        draw_with(surface, x, y, value, self.font(), color)
+    pub fn draw_run(
+        self,
+        surface: &mut Surface,
+        x: i64,
+        y: impl Into<LineBox>,
+        value: &str,
+        color: Color,
+    ) {
+        draw_with(surface, x, y.into(), value, self.font(), color)
     }
     /// See [wrap].
     pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
@@ -154,6 +169,130 @@ pub const fn centred_in(size: u32, line: u32, height: u32) -> i32 {
 /// whatever its line-height is.
 pub const fn in_input(size: u32, height: u32) -> i32 {
     centred_in(size, 100 * (size + descent(size) as u32), height)
+}
+
+/// A line of text as the web lays it out: `line` hundredths of a pixel tall
+/// and holding text of `size` px. [draw] and [Face] put text given one on
+/// the very row of device pixels where Chrome has it, at any display scale.
+/// The offsets above count whole logical pixels, which leaves text up to two
+/// device pixels away at 125 to 175 % and three at 200 %. At 100 % both agree.
+///
+/// Every size drawn on one line box stands on the baseline of `size`, so
+/// texts that share a baseline take the same one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineBox(Laid);
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Laid {
+    /// The top of a box size + 4 px tall, for text of any size.
+    Whole(i32),
+    /// A line whose top is `below` two-hundredths of a pixel under `y`, in
+    /// a box that ends in a line of its own when `ruled`.
+    Web {
+        size: u32,
+        line: u32,
+        y: i32,
+        below: i32,
+        ruled: bool,
+    },
+}
+impl From<i32> for LineBox {
+    fn from(y: i32) -> Self {
+        Self(Laid::Whole(y))
+    }
+}
+impl LineBox {
+    /// Centred in a box `height` px tall with its top at `y`, at the body's
+    /// line-height of 1.6: the line [centred] gives the offset of.
+    pub const fn centred(size: u32, y: i32, height: u32) -> Self {
+        Self::centred_in(size, 160 * size, y, height)
+    }
+    /// [LineBox::centred] for text with a line-height of its own, in
+    /// hundredths of a pixel as [centred_in] takes it.
+    pub const fn centred_in(size: u32, line: u32, y: i32, height: u32) -> Self {
+        Self(Laid::Web {
+            size,
+            line,
+            y,
+            below: 100 * height as i32 - line as i32,
+            ruled: false,
+        })
+    }
+    /// [LineBox::centred_in] a head `height` px tall that ends in a line
+    /// 1 px thick. The browser draws that line one device pixel thick below
+    /// 200 %, which leaves the text a taller box than `height - 1`.
+    pub const fn in_head(size: u32, line: u32, y: i32, height: u32) -> Self {
+        Self(Laid::Web {
+            size,
+            line,
+            y,
+            below: 100 * height as i32 - line as i32 - 100,
+            ruled: true,
+        })
+    }
+    /// A line whose top is `below` hundredths of a pixel under `y`: one of
+    /// several in a column, whose heights above it add up to a fraction.
+    pub const fn below(size: u32, line: u32, y: i32, below: i32) -> Self {
+        Self(Laid::Web {
+            size,
+            line,
+            y,
+            below: 2 * below,
+            ruled: false,
+        })
+    }
+    /// The top of the box size + 4 px tall that stands nearest to text of
+    /// `size` px on this line at `scale`, for what is drawn in whole logical
+    /// pixels beside it: a highlight, a selection or a caret.
+    pub fn top(self, size: u32, scale: f32) -> i32 {
+        let Stand { y, nudge } = self.stand(size, scale);
+        (f64::from(y) + f64::from(nudge) / f64::from(scale)).round() as i32
+    }
+    /// Where text of `size` px stands at `scale`.
+    fn stand(self, size: u32, scale: f32) -> Stand {
+        let (own, line, top, below, ruled) = match self.0 {
+            Laid::Whole(y) => return Stand { y, nudge: 0 },
+            Laid::Web {
+                size,
+                line,
+                y,
+                below,
+                ruled,
+            } => (size, line, y, below, ruled),
+        };
+        let over = (line as i32 - 100 * (own as i32 + descent(own))).div_euclid(200);
+        let row = top + (below + 100).div_euclid(200) + over + own as i32;
+        let y = row - baseline(size);
+        if scale == 1. {
+            return Stand { y, nudge: 0 };
+        }
+        // Chrome rounds the ascent of 1 em and the descent of 0.26 em at the
+        // device size, the leading over the text down and the top of the
+        // whole to the nearest row. A descent of exactly half rounds down.
+        let scale = f64::from(scale);
+        let em = f64::from(own) * scale;
+        let ascent = (em + 0.5).floor();
+        let descent = (0.26 * em + 0.5 - 1e-6).floor();
+        let over = ((f64::from(line) / 100. * scale - ascent - descent) / 2.).floor();
+        let mut start = (f64::from(top) + f64::from(below) / 200.) * scale;
+        if ruled {
+            start += (scale - scale.floor().max(1.)) / 2.;
+        }
+        let top = (start + 0.5).floor();
+        let nudge = (top + over + ascent) as i64 - device::row(y, size, scale);
+        Stand {
+            y,
+            nudge: nudge as i32,
+        }
+    }
+}
+
+/// Where a run is drawn: the top of its box size + 4 px tall in whole
+/// logical pixels, and how many device pixels under the row that box gives
+/// its baseline, zero at scale 1.
+#[derive(Clone, Copy)]
+struct Stand {
+    y: i32,
+    nudge: i32,
 }
 
 /// A resolved face: the cut, its glyph cache source and the size the
@@ -321,7 +460,13 @@ const fn rank(weight: u16, w: u16) -> (u16, u16) {
 pub fn author_width(value: &str) -> u32 {
     Face::new(15, 600).width(value)
 }
-pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
+pub fn draw_author(
+    surface: &mut Surface,
+    x: i32,
+    y: impl Into<LineBox>,
+    value: &str,
+    color: Color,
+) {
     Face::new(15, 600).draw(surface, x, y, value, color)
 }
 
@@ -329,7 +474,14 @@ pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Co
 pub fn heavy_width(value: &str, size: u32) -> u32 {
     heavy(size).width(value)
 }
-pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
+pub fn draw_heavy(
+    surface: &mut Surface,
+    x: i32,
+    y: impl Into<LineBox>,
+    value: &str,
+    size: u32,
+    color: Color,
+) {
     heavy(size).draw(surface, x, y, value, color)
 }
 const fn heavy(size: u32) -> Face {
@@ -343,7 +495,7 @@ pub fn weighted_width(value: &str, size: u32, weight: u16) -> u32 {
 pub fn draw_weighted(
     surface: &mut Surface,
     x: i32,
-    y: i32,
+    y: impl Into<LineBox>,
     value: &str,
     size: u32,
     weight: u16,
@@ -893,9 +1045,16 @@ fn wrap_inner(
     })
 }
 
-/// Draws [Face::regular] at the top left of a line box four pixels taller
-/// than the size.
-pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
+/// Draws [Face::regular] from `x` on the line `y`: a [LineBox], or the top
+/// of a box four pixels taller than the size.
+pub fn draw(
+    surface: &mut Surface,
+    x: i32,
+    y: impl Into<LineBox>,
+    value: &str,
+    size: u32,
+    color: Color,
+) {
     Face::regular(size).draw(surface, x, y, value, color)
 }
 /// The unrounded advance of a run in 1/64 pixels. Runs that follow one
@@ -906,14 +1065,22 @@ pub fn run_advance(value: &str, size: u32) -> u64 {
     Face::regular(size).run_advance(value)
 }
 /// Draws from a pen position in 1/64 pixels, see [run_advance].
-pub fn draw_run(surface: &mut Surface, x: i64, y: i32, value: &str, size: u32, color: Color) {
+pub fn draw_run(
+    surface: &mut Surface,
+    x: i64,
+    y: impl Into<LineBox>,
+    value: &str,
+    size: u32,
+    color: Color,
+) {
     Face::regular(size).draw_run(surface, x, y, value, color)
 }
 /// `x` is in 1/64 pixels. As in the browser, each glyph lands on the
 /// nearest quarter pixel with the mask baked at that phase, so spacing
 /// follows the advances instead of whole-pixel rounding.
-fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, color: Color) {
+fn draw_with(surface: &mut Surface, x: i64, line: LineBox, value: &str, font: Font, color: Color) {
     let color = surface.resolve(color);
+    let at = line.stand(font.size, surface.scale());
     let Font { cut, track, .. } = font;
     let mut pen = x;
     // A cut with tabular figures shares its twin's slots but for the figures.
@@ -933,7 +1100,7 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
         let pen = pen + cut.kern(row, glyph);
         // Off scale 1 the ink is made at the device size; the advance stays.
         if surface.scale() != 1. {
-            device::glyph(surface, pen, y, ch, font.source, color);
+            device::glyph(surface, pen, at, ch, font.source, color);
             return (pen + i64::from(glyph.advance) + track, glyph.row);
         }
         let quarter = (pen + 8) >> 4;
@@ -950,7 +1117,7 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
             return (pen, glyph.row);
         }
         if p.w > 0 && left >= i64::from(i32::MIN) {
-            let top = y.saturating_add(p.top.into());
+            let top = at.y.saturating_add(p.top.into());
             let rect = Rect::new(left as i32, top, p.w.into(), p.h.into());
             let place = if figures.is_some() && ch.is_ascii_digit() {
                 GLYPHS + i - index('0')
@@ -970,7 +1137,7 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
         bidi::render(
             value,
             font.size,
-            Some((surface, ((x + 32) >> 6) as i32, y, color)),
+            Some((surface, ((x + 32) >> 6) as i32, at, color)),
         );
     } else {
         for (_, unit) in units(value) {
@@ -981,7 +1148,7 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
                 row = 0;
                 if let Ok(left) = i32::try_from((pen + 32) >> 6) {
                     pen +=
-                        fallback::render(unit, font.size, Some((surface, left, y, color))) as i64;
+                        fallback::render(unit, font.size, Some((surface, left, at, color))) as i64;
                 }
             }
         }
@@ -1139,13 +1306,20 @@ mod tests {
         let white = Color::rgb(255, 255, 255);
         let mut s = Surface::recorder(200, 40);
         let text = "AVATówo";
-        draw_with(&mut s, 640, 0, text, face.font(), white);
+        draw_with(&mut s, 640, 0.into(), text, face.font(), white);
         let drawn: Vec<_> = s.commands().iter().map(|c| c.rect).collect();
         for (k, (i, c)) in text.char_indices().enumerate() {
             let one = c.to_string();
             let start = face.run_advance(&text[..i + c.len_utf8()]) - face.run_advance(&one);
             s.reset();
-            draw_with(&mut s, 640 + start as i64, 0, &one, face.font(), white);
+            draw_with(
+                &mut s,
+                640 + start as i64,
+                0.into(),
+                &one,
+                face.font(),
+                white,
+            );
             assert_eq!(s.commands()[0].rect, drawn[k], "{c} in {text}");
             let x = ((start + 32) / 64) as u32;
             assert_eq!((face.caret_x(text, i), face.caret_at(text, x)), (x, i));
@@ -1205,6 +1379,79 @@ mod tests {
         }
         assert_eq!(centred(13, 32), 8);
         assert_eq!(centred(11, 18), 1);
+    }
+
+    /// The device rows Chrome puts the baseline on at 100, 125, 150, 175
+    /// and 200 %, read off its pixels on 22 December: text centred in a flex
+    /// box, then the second line of a centred column. Each is a size, its
+    /// line-height in hundredths, the top of the box and its height, or how
+    /// far below the top the line starts in hundredths.
+    #[test]
+    fn line_boxes_stand_on_the_browsers_rows() {
+        let centred: [(u32, u32, i32, u32, [i64; 5]); 24] = [
+            (10, 1450, 0, 18, [12, 16, 19, 22, 26]),
+            (10, 1600, 0, 18, [12, 16, 19, 22, 25]),
+            (11, 1540, 0, 18, [12, 16, 20, 22, 26]),
+            (11, 1760, 0, 16, [11, 15, 18, 21, 23]),
+            (12, 1500, 0, 18, [14, 16, 19, 24, 27]),
+            (12, 1740, 0, 18, [13, 16, 19, 24, 27]),
+            (13, 1885, 0, 18, [14, 16, 20, 23, 27]),
+            (13, 1625, 0, 18, [14, 17, 20, 24, 27]),
+            (14, 1750, 0, 16, [12, 16, 20, 23, 27]),
+            (14, 1960, 0, 16, [12, 16, 19, 23, 26]),
+            (15, 2100, 0, 16, [14, 17, 20, 23, 27]),
+            (15, 2400, 0, 20, [15, 20, 23, 27, 31]),
+            (16, 2320, 0, 16, [13, 18, 21, 24, 28]),
+            (16, 2560, 0, 16, [13, 17, 21, 24, 27]),
+            (18, 2520, 0, 18, [15, 20, 23, 28, 31]),
+            (18, 2250, 0, 22, [17, 22, 26, 31, 36]),
+            (19, 2755, 0, 18, [15, 20, 24, 28, 31]),
+            (19, 2375, 0, 20, [16, 21, 25, 29, 33]),
+            (20, 2900, 0, 20, [18, 21, 25, 30, 35]),
+            (20, 2500, 0, 16, [16, 19, 22, 26, 31]),
+            (25, 3500, 0, 16, [18, 21, 26, 30, 34]),
+            (25, 4000, 0, 18, [18, 22, 28, 32, 36]),
+            (28, 3500, 0, 16, [19, 22, 27, 31, 36]),
+            (28, 4480, 0, 18, [19, 24, 29, 34, 38]),
+        ];
+        let column: [(u32, u32, i32, i32, [i64; 5]); 3] = [
+            (11, 1595, 0, 2445, [35, 45, 55, 63, 72]),
+            (12, 1920, 1, 2250, [38, 46, 55, 65, 75]),
+            (13, 1885, 1, 2300, [38, 47, 57, 66, 76]),
+        ];
+        let boxes = centred
+            .map(|(size, line, y, height, rows)| {
+                (size, LineBox::centred_in(size, line, y, height), rows)
+            })
+            .into_iter()
+            .chain(column.map(|(size, line, y, below, rows)| {
+                (size, LineBox::below(size, line, y, below), rows)
+            }))
+            // The roster's head, 52 px with its line: 18 px text at 1.25.
+            .chain([(18, LineBox::in_head(18, 2250, 0, 52), [31, 40, 48, 56, 65])]);
+        for (size, at, rows) in boxes {
+            let ours = [1f32, 1.25, 1.5, 1.75, 2.].map(|scale| {
+                let Stand { y, nudge } = at.stand(size, scale);
+                device::row(y, size, scale.into()) + i64::from(nudge)
+            });
+            assert_eq!(ours, rows, "{size} px in {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_box_is_the_whole_pixel_one_at_scale_1() {
+        for size in 10..=28 {
+            for line in [100, 125, 145, 160].map(|percent| percent * size) {
+                for height in 8..=80 {
+                    let y = 7 + centred_in(size, line, height);
+                    let at = LineBox::centred_in(size, line, 7, height);
+                    assert_eq!(at.top(size, 1.), y, "{size} px, {line} in {height}");
+                    // Another size on the line shares its baseline.
+                    let shared = y + baseline(size) - baseline(13);
+                    assert_eq!(at.top(13, 1.), shared);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1377,7 +1624,7 @@ mod tests {
             for c in CHARACTERS.chars().map(String::from) {
                 for &font in &fonts {
                     for phase in 0..PHASES as i64 {
-                        draw_with(&mut s, 16 * phase, 0, &c, font, white);
+                        draw_with(&mut s, 16 * phase, 0.into(), &c, font, white);
                     }
                 }
             }
@@ -1420,7 +1667,7 @@ mod tests {
                 let nth = |i: usize| chars[..i].iter().filter(|&&c| c != ' ').count();
                 for fraction in 0..64 {
                     s.reset();
-                    draw_with(&mut s, 640 + fraction, 0, text, font, white);
+                    draw_with(&mut s, 640 + fraction, 0.into(), text, font, white);
                     let (bytes, stride, _) = s.atlas();
                     let centre = |i: usize| {
                         let c = s.commands()[nth(i)];

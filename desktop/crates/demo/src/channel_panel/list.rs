@@ -1080,7 +1080,7 @@ impl ChatScene {
                 icon(s, glyph, ix, t.y + (t.height as i32 - 14) / 2, 14, color);
                 if on && labelled {
                     // Centred in the head above its line, not in the tab.
-                    let y = r.y + centred(13, HEAD as u32 - 1);
+                    let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32);
                     draw(s, ix + 18, y, name, 13, INK)
                 }
                 ring(s, Target::Tab(n), t, 6);
@@ -1203,7 +1203,7 @@ impl ChatScene {
                     draw(
                         s,
                         b.x + (b.width as i32 - width(label, 12) as i32) / 2,
-                        b.y + centred_in(12, 12 * 145, b.height),
+                        LineBox::centred_in(12, 12 * 145, b.y, b.height),
                         label,
                         12,
                         RED,
@@ -1230,7 +1230,7 @@ impl ChatScene {
                 draw(
                     s,
                     at.x + (at.width as i32 - width(label, 13) as i32) / 2,
-                    at.y + centred(13, at.height),
+                    LineBox::centred(13, at.y, at.height),
                     label,
                     13,
                     if hover == Some(Target::More) {

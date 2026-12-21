@@ -11,7 +11,7 @@ use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 
 /// The largest rectangle of a `w` × `h` picture's shape inside `r`,
 /// centred in it.
@@ -825,7 +825,7 @@ impl ChatScene {
         label_face(
             s,
             end - face.width(&text) as i32,
-            b.y + centred(11, b.height),
+            LineBox::centred(11, b.y, b.height),
             end,
             &text,
             face,

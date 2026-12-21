@@ -1,6 +1,6 @@
 //! System monospace for source code. Wide grapheme clusters occupy multiple
 //! cells. The same integer grid drives the caret, selection, wrapping and ink.
-use super::{Color, Surface, fallback, units};
+use super::{Color, Stand, Surface, fallback, units};
 use unicode_width::UnicodeWidthStr;
 
 fn cell(size: u32) -> u32 {
@@ -42,7 +42,12 @@ pub fn draw(surface: &mut Surface, mut x: i32, y: i32, text: &str, size: u32, co
             break;
         }
         if x >= -(step as i32) && g != " " && g != "\t" {
-            fallback::render_family(g, size, Some((surface, x, y, color)), true);
+            fallback::render_family(
+                g,
+                size,
+                Some((surface, x, Stand { y, nudge: 0 }, color)),
+                true,
+            );
         }
         x = x.saturating_add(step as i32);
     }

@@ -2,7 +2,7 @@ use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::Pose;
-use stellarr_ui::text::{Face, centred_in};
+use stellarr_ui::text::{Face, LineBox, centred_in};
 use view::{label, label_face};
 
 pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Member {
@@ -175,7 +175,8 @@ impl ChatScene {
             let dy = (top - 52) / 2;
             s.fill(Rect::new(r.x, top - 1, r.width, 1), LINE);
             icon(s, "users", r.x + 16, 16 + dy, 20, BODY);
-            draw(s, r.x + 46, 14 + dy, web!("roster.people"), 18, INK);
+            let y = LineBox::in_head(18, 2250, 0, top as u32);
+            draw(s, r.x + 46, y, web!("roster.people"), 18, INK);
         }
         let b = self.roster_toggle();
         if self.focus.hovered == Some(Control::Roster)

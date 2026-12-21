@@ -6,7 +6,7 @@ use friends::{DANGER, button_face, custom, presence};
 use home::Tab;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The confirm dialog: the title at the web's 700 but 16 px, as its 20 px
@@ -336,7 +336,8 @@ impl ChatScene {
         } else {
             r.x + 16
         };
-        label(s, tx, 14, right - 48, title, 18, INK);
+        let y = LineBox::in_head(18, 2250, 0, 52);
+        label(s, tx, y, right - 48, title, 18, INK);
         if let Some(u) = person {
             let status_top = if self.compact() {
                 self.social_avatar(s, r.x + 16, 64, 48, u);

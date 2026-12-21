@@ -6,7 +6,7 @@
 //! `RailVoiceDock`: your own activity's row and the call's dock.
 use super::*;
 use crate::shell::SideKey;
-use stellarr_ui::text::draw_weighted;
+use stellarr_ui::text::{LineBox, draw_weighted};
 
 /// The rail's left edge and width, the same as the server side's.
 const X: i32 = 68;
@@ -28,7 +28,8 @@ fn pill(s: &mut Surface, end: i32, y: i32, n: u64, line: u32) -> i32 {
     let x = end - w as i32;
     s.rounded(Rect::new(x, y, w, 18), 9, BRAND);
     let left = x + (w - wide) as i32 / 2;
-    face.draw(s, left, y + centred_in(11, 11 * line, 18), &t, ON_BRAND);
+    let y = LineBox::centred_in(11, 11 * line, y, 18);
+    face.draw(s, left, y, &t, ON_BRAND);
     x
 }
 
@@ -458,8 +459,8 @@ impl ChatScene {
         let x = r.x + 52;
         let right = r.x + r.width as i32 - 8;
         // The name line: the lock, the name, the time at its end. The unread
-        // pill makes the line under it taller and lifts it by a pixel.
-        let top = r.y + if unread { 3 } else { 4 };
+        // pill makes the line under it taller and lifts it by 1.2 px.
+        let top = if unread { 290 } else { 410 };
         let time = c
             .last_message
             .as_ref()
@@ -471,7 +472,8 @@ impl ChatScene {
             let w = face.width(&time) as i32;
             // `.dm-line` centres the time's line box on the name's, which
             // puts its baseline a pixel above the name's.
-            face.draw(s, right - w, top + 1, &time, DIM);
+            let y = LineBox::below(12, 1560, r.y, top + 130);
+            face.draw(s, right - w, y, &time, DIM);
             name_end = right - w - 8;
         }
         let mut name_x = x;
@@ -482,9 +484,10 @@ impl ChatScene {
         // `.dm-name`: 14 px at 500, or 600 while unread.
         let ink = self.rail_lit(BODY, INK, if unread || current { 255 } else { hot });
         let weight = if unread { 600 } else { 500 };
+        let y = LineBox::below(14, 1820, r.y, top);
         s.with_clip(
             Rect::new(name_x, r.y, (name_end - name_x).max(0) as u32, 26),
-            |s| draw_weighted(s, name_x, top, &user.display_name, 14, weight, ink),
+            |s| draw_weighted(s, name_x, y, &user.display_name, 14, weight, ink),
         );
         // The preview line ends in the count, or the call when all is read.
         let mut line_end = right;
@@ -498,7 +501,7 @@ impl ChatScene {
         label(
             s,
             x,
-            r.y + 24,
+            LineBox::below(12, 1560, r.y, 2430),
             line_end,
             &preview,
             12,

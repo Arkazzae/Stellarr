@@ -4,7 +4,7 @@
 use super::*;
 use stellarr_client::voice::Source;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, draw_heavy, heavy_width};
+use stellarr_ui::text::{Face, LineBox, centred, draw_heavy, heavy_width};
 
 /// The marks on a seat in the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -222,7 +222,8 @@ impl ChatScene {
             let w = wide.max(8) + 10;
             end -= w as i32;
             s.rounded(Rect::new(end, r.y + 7, w, 18), 9, BRAND);
-            face.draw(s, end + (w - wide) as i32 / 2, r.y + 8, &n, ON_BRAND);
+            let y = LineBox::centred(11, r.y + 7, 18);
+            face.draw(s, end + (w - wide) as i32 / 2, y, &n, ON_BRAND);
             end -= 8;
         }
         if muted {
@@ -315,7 +316,8 @@ impl ChatScene {
             let count = members.len().to_string();
             end -= face.width(&count) as i32;
             let ink = if here { INK } else { DIM };
-            face.draw(s, end, r.y + centred(11, head.height), &count, ink);
+            let y = LineBox::centred(11, r.y, head.height);
+            face.draw(s, end, y, &count, ink);
             end -= 8;
         }
         view::label(

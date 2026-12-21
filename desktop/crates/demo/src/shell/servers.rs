@@ -5,7 +5,7 @@ use super::motion::{fade, mix};
 use super::*;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, draw_heavy, heavy_width};
+use stellarr_ui::text::{Face, LineBox, draw_heavy, heavy_width};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
 /// click pins it so that a second click closes it; the pointer leaving or
@@ -195,7 +195,7 @@ impl ChatScene {
         s.rounded(Rect::new(x - 2, y - 2, w + 4, 24), 12, CANVAS);
         s.rounded(Rect::new(x, y, w, 20), 10, BRAND);
         let left = x + (w - wide) as i32 / 2;
-        face.draw(s, left, y + centred(11, 20), value, ON_BRAND);
+        face.draw(s, left, LineBox::centred(11, y, 20), value, ON_BRAND);
     }
     pub(crate) fn paint_server(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         s.with_clip(self.server_clip(), |s| {

@@ -4,7 +4,7 @@ use super::*;
 use home::{Kind, Tab};
 use stellarr_client::social::{Invite, Moment, User};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 #[cfg(test)]
 mod tests;
@@ -74,7 +74,7 @@ pub(super) fn pill(s: &mut Surface, x: i32, y: i32, n: u64) {
     face.draw(
         s,
         x + (w as i32 - face.width(&t) as i32) / 2,
-        y + 1,
+        LineBox::centred(11, y, 18),
         &t,
         ON_BRAND,
     );

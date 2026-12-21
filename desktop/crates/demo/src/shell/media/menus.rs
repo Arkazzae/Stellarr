@@ -6,7 +6,7 @@ use super::*;
 use stellarr_client::voice::{Controller, Source, profile};
 use stellarr_ui::{
     icons::draw as icon,
-    text::{Face, centred, centred_in, line_count},
+    text::{Face, LineBox, centred, centred_in, line_count},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -551,7 +551,7 @@ impl ChatScene {
                         label(
                             s,
                             end - 30 - detail_w as i32,
-                            r.y + centred(11, r.height),
+                            LineBox::centred(11, r.y, r.height),
                             end - 26,
                             detail,
                             11,

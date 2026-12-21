@@ -1,7 +1,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
@@ -151,7 +151,7 @@ pub(super) fn presence_dot(
 pub(super) fn label(
     s: &mut Surface,
     x: i32,
-    y: i32,
+    y: impl Into<LineBox>,
     end: i32,
     value: &str,
     size: u32,
@@ -163,7 +163,7 @@ pub(super) fn label(
 pub(super) fn label_face(
     s: &mut Surface,
     x: i32,
-    y: i32,
+    y: impl Into<LineBox>,
     end: i32,
     value: &str,
     face: Face,

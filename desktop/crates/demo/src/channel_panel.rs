@@ -12,7 +12,7 @@ use stellarr_client::{
     chat_ops::{Op, ResultView},
 };
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in, in_input};
+use stellarr_ui::text::{Face, LineBox, centred, in_input};
 pub(super) use threads::{RowTarget, Threads};
 use view::label;
 
