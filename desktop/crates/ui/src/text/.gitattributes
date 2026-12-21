@@ -1,2 +1,3 @@
 *.bin binary
+*.ttf binary
 characters.txt -text

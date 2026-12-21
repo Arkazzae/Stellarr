@@ -42,8 +42,25 @@ pub fn clear_cache() {
     });
 }
 
+/// The web's Outfit, unpacked from its WOFF2 files by
+/// tools/bake-outfit.mjs, for a system that has no fonts of its own.
+static OUTFIT: [&[u8]; 2] = [
+    include_bytes!("outfit-latin.ttf"),
+    include_bytes!("outfit-latin-ext.ttf"),
+];
+
 impl Fonts {
-    fn new(system: FontSystem) -> Self {
+    fn new(mut system: FontSystem) -> Self {
+        // A system with no fonts at all, as a minimal Linux install has,
+        // would leave shaping without a face, which cosmic-text does not
+        // survive. The bundled Outfit stands in, and what it lacks draws
+        // as its missing-glyph box.
+        if system.db().faces().next().is_none() {
+            let db = system.db_mut();
+            for face in OUTFIT {
+                db.load_font_data(face.to_vec());
+            }
+        }
         Self {
             system,
             cache: SwashCache::new(),
@@ -238,6 +255,25 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no fonts on the system, shaping falls back to the bundled
+    /// Outfit and draws, where it would otherwise panic.
+    #[test]
+    fn shaping_survives_a_system_without_fonts() {
+        let empty = cosmic_text::fontdb::Database::new();
+        let mut fonts = Fonts::new(FontSystem::new_with_locale_and_db("en".into(), empty));
+        assert!(fonts.system.db().faces().next().is_some());
+        let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(15., 19.));
+        let attrs = Attrs::new();
+        for text in ["ŧ", "Ж漢", "\u{200e}שלום", "🦀"] {
+            buffer.set_text(&mut fonts.system, text, &attrs, Shaping::Advanced);
+            let width = buffer.layout_runs().next().map_or(0., |r| r.line_w);
+            assert!(width > 0., "{text:?} took no room");
+        }
+        let mono = Attrs::new().family(cosmic_text::Family::Monospace);
+        buffer.set_text(&mut fonts.system, "x", &mono, Shaping::Advanced);
+        assert!(buffer.layout_runs().next().is_some_and(|r| r.line_w > 0.));
+    }
 
     #[test]
     fn reset_releases_text_and_rasters_and_allows_redraw() {
