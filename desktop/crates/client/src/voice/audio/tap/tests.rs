@@ -212,6 +212,53 @@ fn a_finished_tap_plays_out_then_leaves() {
     assert_eq!(taps.count(), 0);
 }
 
+#[test]
+fn a_source_that_panicked_holding_its_queue_leaves_the_mixer_working() {
+    let taps = Taps::testing();
+    let tap = taps.open(Kind::Media);
+    tap.queue().lock().unwrap().extend([0.5; N]);
+    let held = tap.clone();
+    let _ = std::thread::spawn(move || {
+        let _queue = held.queue().lock().unwrap();
+        panic!("a source that fails");
+    })
+    .join();
+    assert!(tap.queue().is_poisoned());
+    assert!(taps.sounding());
+    let mut frame = [0.; N];
+    assert!(taps.mix(&mut frame));
+    assert!(frame.iter().all(|x| (x - 0.5).abs() < 1e-6));
+    tap.push(48_000, 1, &[0.25; 480]);
+    assert_eq!(tap.queued(), Duration::from_millis(10));
+}
+
+#[test]
+fn a_speaker_thread_that_panicked_lets_the_next_tap_start_another() {
+    let taps = Taps::testing();
+    let speaking = || taps.list.lock().unwrap().speaking;
+    taps.choose(Some("broken"));
+    let tap = taps.open(Kind::Media);
+    taps.wake();
+    let started = Instant::now();
+    while speaking() {
+        assert!(started.elapsed() < Duration::from_secs(5), "never let go");
+        std::thread::sleep(LOOK);
+    }
+    // Another speaker comes up and plays the tap.
+    taps.choose(None);
+    tap.queue().lock().unwrap().extend([0.5; N]);
+    taps.wake();
+    assert!(speaking());
+    let started = Instant::now();
+    while !tap.queue().lock().unwrap().is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "it plays the tap"
+        );
+        std::thread::sleep(LOOK);
+    }
+}
+
 /// Sample `id` of the test's source: each a value of its own.
 fn sample(id: u32) -> f32 {
     id as f32 * 1e-5

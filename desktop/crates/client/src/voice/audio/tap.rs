@@ -18,7 +18,7 @@ use super::{
 };
 use std::{
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -42,6 +42,12 @@ const PLAY_OUT: Duration = Duration::from_secs(1);
 const LINGER: Duration = Duration::from_secs(1);
 /// How often the shared speaker looks at its device and the taps.
 const LOOK: Duration = Duration::from_millis(5);
+
+/// Takes a lock even when a thread panicked holding it: a panicking source
+/// must not take the call's loop down with it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Where a tap's sound comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +103,8 @@ impl Inner {
     /// Adds the next 20 ms to `frame`, ramping a new gain over it; true when
     /// it was heard.
     fn mix(&self, frame: &mut [f32; N]) -> bool {
-        let mut out = self.output.lock().unwrap();
-        let mut q = self.queue.lock().unwrap();
+        let mut out = lock(&self.output);
+        let mut q = lock(&self.queue);
         if self.kind == Kind::Game {
             if !out.playing {
                 if q.len() < PRIME && !self.ended.load(Ordering::Acquire) {
@@ -127,8 +133,8 @@ impl Inner {
     /// Has sound waiting that would be heard. A game that stalled short of
     /// starting has none: it keeps no deafened seat's speaker open.
     fn sounding(&self) -> bool {
-        let out = self.output.lock().unwrap();
-        let q = self.queue.lock().unwrap();
+        let out = lock(&self.output);
+        let q = lock(&self.queue);
         let ready = match self.kind {
             Kind::Game => out.playing || q.len() >= PRIME || self.ended.load(Ordering::Acquire),
             Kind::Media => true,
@@ -167,7 +173,7 @@ impl Tap {
         let mono = interleaved
             .chunks_exact(channels)
             .map(|frame| frame.iter().sum::<f32>() / channels as f32);
-        let mut input = self.0.input.lock().unwrap();
+        let mut input = lock(&self.0.input);
         let mut samples = Vec::with_capacity(interleaved.len() / channels + 64);
         if rate == HZ {
             *input = None;
@@ -180,7 +186,7 @@ impl Tap {
             let mono: Vec<f32> = mono.collect();
             converter.process(&mono, |y| samples.push(y));
         }
-        let mut q = self.0.queue.lock().unwrap();
+        let mut q = lock(&self.0.queue);
         q.extend(
             samples
                 .into_iter()
@@ -199,14 +205,14 @@ impl Tap {
     }
     /// What waits to be played.
     pub fn queued(&self) -> Duration {
-        let samples = self.0.queue.lock().unwrap().len();
+        let samples = lock(&self.0.queue).len();
         Duration::from_secs_f64(samples as f64 / f64::from(HZ))
     }
     /// The source is done: what it holds plays out, then the tap goes.
     pub fn finish(self) {
         self.0.ended.store(true, Ordering::Release);
         if let Some(taps) = self.0.taps {
-            let mut list = taps.list.lock().unwrap();
+            let mut list = lock(&taps.list);
             let until = Instant::now() + self.queued() + PLAY_OUT;
             list.ending.push((self.0.clone(), until));
         }
@@ -261,7 +267,7 @@ impl List {
     /// Lets go of taps that are gone or have played out, and lists the rest.
     fn live(&mut self, now: Instant) -> Vec<Arc<Inner>> {
         self.ending
-            .retain(|(tap, until)| now < *until && !tap.queue.lock().unwrap().is_empty());
+            .retain(|(tap, until)| now < *until && !lock(&tap.queue).is_empty());
         self.open.retain(|tap| tap.strong_count() > 0);
         self.open.iter().filter_map(Weak::upgrade).collect()
     }
@@ -315,18 +321,19 @@ impl Taps {
     }
     pub(in crate::voice) fn open(&'static self, kind: Kind) -> Tap {
         let inner = Inner::new(kind, queue(), Some(self));
-        self.list.lock().unwrap().open.push(Arc::downgrade(&inner));
+        lock(&self.list).open.push(Arc::downgrade(&inner));
         Tap(inner)
     }
     /// Starts the shared speaker's thread unless it runs.
     fn wake(&'static self) {
-        let mut list = self.list.lock().unwrap();
+        let mut list = lock(&self.list);
         if std::mem::replace(&mut list.speaking, true) {
             return;
         }
         let started = std::thread::Builder::new()
             .name("media-speaker".into())
             .spawn(move || {
+                let _awake = Awake(self);
                 let mut speaker = Speaker::new(self);
                 while speaker.step(Instant::now()) {
                     std::thread::sleep(LOOK);
@@ -336,7 +343,7 @@ impl Taps {
     }
     /// Adds the next 20 ms of every tap; false when none was heard.
     pub(in crate::voice) fn mix(&self, frame: &mut [f32; N]) -> bool {
-        let live = self.list.lock().unwrap().live(Instant::now());
+        let live = lock(&self.list).live(Instant::now());
         let mut heard = false;
         for tap in live {
             heard |= tap.mix(frame);
@@ -346,11 +353,11 @@ impl Taps {
     /// Whether a tap has sound waiting that would be heard, so a deafened
     /// seat keeps its speaker for it.
     pub(in crate::voice) fn sounding(&self) -> bool {
-        let live = self.list.lock().unwrap().live(Instant::now());
+        let live = lock(&self.list).live(Instant::now());
         live.iter().any(|tap| tap.sounding())
     }
     fn choose(&self, name: Option<&str>) {
-        let mut chosen = self.chosen.lock().unwrap();
+        let mut chosen = lock(&self.chosen);
         if chosen.as_deref() != name {
             *chosen = name.map(str::to_owned);
         }
@@ -379,6 +386,18 @@ impl Drop for Draining {
     }
 }
 
+/// Held by the shared speaker's thread: one that panics is no longer
+/// speaking, so the next tap starts another. A thread that ends as it
+/// should has said so itself, under the lock that a new one starts under.
+struct Awake(&'static Taps);
+impl Drop for Awake {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            lock(&self.0.list).speaking = false;
+        }
+    }
+}
+
 /// The shared speaker: plays the taps on the chosen output while no call
 /// takes them, through the same kind of stream as the call's speaker, so
 /// it goes at the device's own pace and keeps as little queued.
@@ -395,7 +414,7 @@ pub(in crate::voice) struct Speaker {
 
 impl Speaker {
     fn new(taps: &'static Taps) -> Self {
-        let chosen = taps.chosen.lock().unwrap().clone();
+        let chosen = lock(&taps.chosen).clone();
         Self {
             taps,
             side: Side::new(Route::speaker(chosen.clone())),
@@ -408,7 +427,7 @@ impl Speaker {
     /// open for a while, when the thread ends and the device closes.
     pub(in crate::voice) fn step(&mut self, now: Instant) -> bool {
         {
-            let mut list = self.taps.list.lock().unwrap();
+            let mut list = lock(&self.taps.list);
             if list.live(now).is_empty() {
                 let since = *self.idle.get_or_insert(now);
                 if now.duration_since(since) >= LINGER {
@@ -431,7 +450,7 @@ impl Speaker {
             return true;
         }
         self.aside = None;
-        let chosen = self.taps.chosen.lock().unwrap().clone();
+        let chosen = lock(&self.taps.chosen).clone();
         if chosen != self.chosen {
             self.side.choose(chosen.clone());
             self.chosen = chosen;
@@ -467,10 +486,12 @@ impl Speaker {
 
 #[cfg(test)]
 impl Taps {
-    /// Taps of a test's own, whose speaker opens any device but `gone`.
+    /// Taps of a test's own, whose speaker opens any device but `gone`,
+    /// and panics on `broken`.
     pub(in crate::voice) fn testing() -> &'static Self {
         fn device(name: Option<&str>, _: Flag) -> Option<Device> {
             OPENED.with(|opened| opened.borrow_mut().push(name.map(str::to_owned)));
+            assert_ne!(name, Some("broken"), "a driver that panics");
             (name != Some("gone")).then(|| Box::new(Fake(PLAYED.with(Clone::clone))) as Device)
         }
         Box::leak(Box::new(Self::new(device)))
@@ -481,7 +502,7 @@ impl Taps {
     }
     /// Taps open now, finished ones playing out included.
     pub(in crate::voice) fn count(&self) -> usize {
-        self.list.lock().unwrap().live(Instant::now()).len()
+        lock(&self.list).live(Instant::now()).len()
     }
 }
 /// A test's speaker stream, kept at the level a call's speaker keeps for a
