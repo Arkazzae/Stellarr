@@ -4,6 +4,7 @@ mod events;
 mod inbox;
 pub(crate) mod picker;
 mod queue;
+pub(crate) mod send_menu;
 mod sheet;
 mod waiting;
 pub(crate) mod when;

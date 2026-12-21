@@ -76,6 +76,12 @@ impl ChatScene {
             node.set_modal();
             tree.push(Target::Read, card.frame, node, false);
         }
+        // The send button's menu, named as the web names it; its rows follow.
+        if let Some(layout) = self.dm_menu_layout() {
+            let mut node = Node::new(Role::Menu);
+            node.set_label(web!("composer.schedule.menu"));
+            tree.push(Target::Read, layout.card, node, false);
+        }
         let controls = self.social_buttons();
         let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
         for i in super::keys::field_order(&buttons, self.dm_composing()) {
@@ -93,6 +99,7 @@ impl ChatScene {
                     Role::SearchInput
                 }
                 Button::Input | Button::When(later::Spot::Pick(Part::Time)) => Role::TextInput,
+                Button::SendLater(_) => Role::MenuItem,
                 Button::Find => Role::SearchInput,
                 Button::Saved => Role::CheckBox,
                 _ => Role::Button,
@@ -101,6 +108,7 @@ impl ChatScene {
             let focused = match b {
                 Button::Input => matches!(p.home.focus, None | Some(Button::Input)) && !p.home.find,
                 Button::When(spot) => self.dm_when().is_some_and(|w| w.focus == *spot),
+                Button::SendLater(i) => self.dm_menu().is_some_and(|m| m.cursor == *i),
                 Button::Find => {
                     p.home.find && p.home.focus.as_ref().is_none_or(|f| *f == Button::Find)
                 }
@@ -239,6 +247,7 @@ impl ChatScene {
             Button::Submit => web!("composer.send").into(),
             Button::DropTime => web!("composer.schedule.remove").into(),
             Button::When(later::Spot::Pick(Part::Grid)) => self.dm_when_day()?,
+            Button::SendLater(i) => self.dm_menu()?.name(*i)?,
             Button::Emoji => web!("emoji.open").into(),
             Button::Queue => web!("composer.schedule.menu").into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
@@ -334,6 +343,11 @@ impl ChatScene {
             Button::When(spot) => {
                 if let Some(when) = p.later.when.as_deref_mut() {
                     when.focus = spot;
+                }
+            }
+            Button::SendLater(i) => {
+                if let Some(menu) = p.later.menu.as_deref_mut() {
+                    menu.cursor = i;
                 }
             }
             Button::Input => {

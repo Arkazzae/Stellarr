@@ -160,7 +160,7 @@ pub(crate) fn when_label(at: Timestamp, now: Timestamp, zone: &TimeZone) -> Stri
 }
 /// "30 lis", "30 Nov", "30. Nov.": the day and the short month, as the
 /// browser writes them in each language.
-fn short_date(day: Date) -> String {
+pub(crate) fn short_date(day: Date) -> String {
     const PL: [&str; 12] = [
         "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
     ];

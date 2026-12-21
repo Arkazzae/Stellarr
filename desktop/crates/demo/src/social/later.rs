@@ -6,6 +6,7 @@
 use super::*;
 #[cfg(test)]
 use crate::chat_ops::agenda::picker::{Hit, Part};
+use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
 use crate::chat_ops::agenda::when::Card;
 pub(super) use crate::chat_ops::agenda::when::Spot;
 use crate::chat_ops::agenda::when::{Outcome, When};
@@ -21,6 +22,8 @@ pub(super) struct Later {
     pub at: Option<Timestamp>,
     /// The popover choosing it.
     pub when: Option<Box<When>>,
+    /// The send button's **Wyślij później** menu.
+    pub menu: Option<Box<SendMenu>>,
 }
 
 impl ChatScene {
@@ -102,6 +105,94 @@ impl ChatScene {
         p.home.focus = None;
         p.hover = None;
         p.pressed = None;
+    }
+    pub(super) fn dm_menu_layout(&self) -> Option<send_menu::Layout> {
+        let menu = self.social.later.menu.as_deref()?;
+        self.dm_schedule_place()?;
+        Some(menu.layout((self.geometry.w, self.geometry.h), self.shell.coarse))
+    }
+    pub(super) fn dm_menu(&self) -> Option<&SendMenu> {
+        self.dm_schedule_place()?;
+        self.social.later.menu.as_deref()
+    }
+    /// A right click on the send button, or the menu key while it has the
+    /// keyboard, opens **Wyślij później** over it, as on the web: only while
+    /// there is something to send.
+    pub(super) fn dm_send_menu_opens(&mut self, e: &Event) -> bool {
+        if !matches!(e, Event::Secondary | Event::Key(Key::Menu))
+            || self.social.pending
+            || self.dm_schedule_place().is_none()
+        {
+            return false;
+        }
+        let a = self.social_area();
+        let Some(send) = self.dm_row(a.x, a.width).send else {
+            return false;
+        };
+        let open = match e {
+            Event::Secondary => self.pointer.is_some_and(|(x, y)| send.contains(x, y)),
+            _ => self.social.home.focus == Some(Button::Submit),
+        };
+        if !open {
+            return false;
+        }
+        let p = &mut self.social;
+        let menu = SendMenu::new(send, Timestamp::now(), &clock::zone());
+        p.later.menu = Some(Box::new(menu));
+        p.hover = None;
+        p.pressed = None;
+        p.notice = "";
+        true
+    }
+    /// Takes every event while the menu is open. A preset gives the draft
+    /// its time, **Wybierz termin…** opens the popover on it, and the
+    /// keyboard goes back to the field.
+    pub(super) fn dm_send_menu_event(&mut self, e: &Event) -> bool {
+        let Some(layout) = self.dm_menu_layout() else {
+            self.social.later.menu = None;
+            return false;
+        };
+        if let Event::Move(x, y) = e {
+            self.pointer = Some((*x, *y));
+        }
+        let pointer = self.pointer;
+        let Some(menu) = self.social.later.menu.as_deref_mut() else {
+            return false;
+        };
+        match menu.event(e, &layout, pointer) {
+            send_menu::Outcome::Open => {}
+            send_menu::Outcome::Closed => self.close_dm_menu(),
+            send_menu::Outcome::Chosen(Item::At(at)) => {
+                self.social.later.at = Some(at);
+                self.close_dm_menu();
+            }
+            send_menu::Outcome::Chosen(Item::Pick) => {
+                self.close_dm_menu();
+                self.open_dm_when();
+            }
+        }
+        true
+    }
+    fn close_dm_menu(&mut self) {
+        let p = &mut self.social;
+        p.later.menu = None;
+        p.home.focus = None;
+        p.hover = None;
+        p.pressed = None;
+    }
+    /// The menu's rows for the accessibility tree.
+    pub(super) fn dm_menu_controls(&self) -> Option<Vec<(Button, Rect, &'static str)>> {
+        let layout = self.dm_menu_layout()?;
+        let rows = layout.rows.iter();
+        Some(
+            rows.filter_map(|&(r, i)| Some((Button::SendLater(i?), r, "")))
+                .collect(),
+        )
+    }
+    pub(super) fn paint_dm_send_menu(&self, s: &mut Surface) {
+        if let (Some(menu), Some(layout)) = (self.dm_menu(), self.dm_menu_layout()) {
+            self.paint_send_menu(s, menu, &layout)
+        }
     }
     /// The draft goes out at its time: refused under the field when that
     /// time has passed or lies too far, the words and the time kept.
@@ -424,6 +515,94 @@ mod tests {
                 .iter()
                 .all(|(b, ..)| matches!(b, Button::When(_)))
         );
+    }
+
+    #[test]
+    fn the_send_button_offers_the_webs_presets_and_the_picker() {
+        use crate::chat_ops::agenda::send_menu::{Preset, presets};
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut scene = dm_plain(1280, 800);
+        // With nothing to send there is no button and no menu.
+        assert!(row(&scene).send.is_none());
+        scene.event(Event::Secondary, 0);
+        assert!(scene.dm_menu().is_none());
+        scene.event(Event::Text("Później".into()), 0);
+        let send = row(&scene).send.unwrap();
+        scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+        scene.event(Event::Secondary, 0);
+        // The web's presets for now, the rule, then Wybierz termin….
+        let offered = presets(Timestamp::now(), &clock::zone());
+        let menu = scene.dm_menu().expect("the menu");
+        let items: Vec<Item> = menu.items().map(|(i, _)| i).collect();
+        let want: Vec<Item> = offered
+            .iter()
+            .map(|&(_, at)| Item::At(at))
+            .chain([Item::Pick])
+            .collect();
+        assert_eq!(items, want);
+        assert_eq!(menu.cursor, 0, "the first row is lit, as on the web");
+        // It opens up and to the left of the button's top right corner.
+        let layout = scene.dm_menu_layout().unwrap();
+        let card = layout.card;
+        assert_eq!(card.x + card.width as i32, send.x + send.width as i32);
+        assert_eq!(card.y + card.height as i32, send.y);
+        assert_eq!(layout.rows.iter().filter(|(_, i)| i.is_none()).count(), 1);
+        // A screen reader hears a menu named as the web's, its rows inside.
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let menu_node = tree
+            .items
+            .iter()
+            .find(|i| i.node.label() == Some(web!("composer.schedule.menu")))
+            .expect("the menu's node");
+        assert_eq!(menu_node.node.role(), Role::Menu);
+        let rows: Vec<_> = tree
+            .items
+            .iter()
+            .filter(|i| i.node.role() == Role::MenuItem)
+            .collect();
+        assert_eq!(rows.len(), items.len());
+        assert!(rows[0].focused);
+        assert_eq!(
+            rows.last().unwrap().node.label(),
+            Some(web!("composer.schedule.pick"))
+        );
+        // Tomorrow at 9:00 gives the draft its time; nothing is sent.
+        let (k, tomorrow) = offered
+            .iter()
+            .enumerate()
+            .find_map(|(k, &(p, at))| (p == Preset::Tomorrow).then_some((k, at)))
+            .unwrap();
+        for _ in 0..k {
+            key(&mut scene, Key::Down);
+        }
+        key(&mut scene, Key::Enter);
+        assert!(scene.dm_menu().is_none());
+        assert!(scene.take_action().is_none());
+        assert_eq!(scene.social.later.at, Some(tomorrow));
+        assert_eq!(scene.social.field.body, "Później");
+        assert!(row(&scene).chip.is_some());
+        // The menu key on the button opens it too; Wybierz termin… opens
+        // the popover on the draft's time.
+        scene.social.home.focus = Some(Button::Submit);
+        key(&mut scene, Key::Menu);
+        assert!(scene.dm_menu().is_some());
+        key(&mut scene, Key::End);
+        key(&mut scene, Key::Enter);
+        assert!(scene.dm_menu().is_none());
+        assert_eq!(scene.dm_when().unwrap().picker.at(), Some(tomorrow));
+        key(&mut scene, Key::Escape);
+        assert!(scene.dm_when().is_none());
+        // Escape and a press beside it close it with the time kept.
+        for close in [Event::Key(Key::Escape), Event::Down] {
+            let send = row(&scene).send.unwrap();
+            scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+            scene.event(Event::Secondary, 0);
+            assert!(scene.dm_menu().is_some());
+            scene.event(Event::Move(2, 2), 0);
+            scene.event(close, 0);
+            assert!(scene.dm_menu().is_none());
+            assert_eq!(scene.social.later.at, Some(tomorrow));
+        }
     }
 
     #[test]

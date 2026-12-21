@@ -132,6 +132,8 @@ enum Button {
     DropTime,
     /// A control of the time popover over the field.
     When(later::Spot),
+    /// A row of the send button's **Wyślij później** menu.
+    SendLater(usize),
     Item(usize),
     Confirm,
     Refresh,
@@ -1061,6 +1063,9 @@ impl ChatScene {
         if let Some(list) = self.dm_when_controls() {
             return list;
         }
+        if let Some(list) = self.dm_menu_controls() {
+            return list;
+        }
         if self.social.security.is_some() {
             return self.dialog_controls();
         }
@@ -1244,6 +1249,12 @@ impl ChatScene {
             return;
         }
         if self.social.later.when.is_some() && self.dm_when_event(&event) {
+            return;
+        }
+        if self.social.later.menu.is_some() && self.dm_send_menu_event(&event) {
+            return;
+        }
+        if self.dm_send_menu_opens(&event) {
             return;
         }
         let area = self.social_area();
@@ -2048,6 +2059,7 @@ impl ChatScene {
         }
         self.draw_overlays(s);
         self.paint_dm_when(s);
+        self.paint_dm_send_menu(s);
         if p.extra.picking() {
             self.draw_composer_tool(s);
         }

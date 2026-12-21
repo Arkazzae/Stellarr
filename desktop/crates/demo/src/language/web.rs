@@ -450,6 +450,7 @@ macro_rules! web {
     ("composer.schedule.nextMonth") => { tr!("Następny miesiąc", "Next month", "Nächster Monat") };
     ("composer.schedule.noTime") => { tr!("Wpisz godzinę.", "Enter a time.", "Geben Sie eine Uhrzeit ein.") };
     ("composer.schedule.passed") => { tr!("Ten termin już minął. Wybierz nowy.", "That time has passed. Choose another.", "Dieser Zeitpunkt ist vorbei. Wählen Sie einen neuen.") };
+    ("composer.schedule.pick") => { tr!("Wybierz termin…", "Choose a time…", "Zeitpunkt wählen…") };
     ("composer.schedule.previousMonth") => { tr!("Poprzedni miesiąc", "Previous month", "Vorheriger Monat") };
     ("composer.schedule.refused.content") => { tr!("Wiadomość jest pusta albo za długa.", "The message is empty or too long.", "Die Nachricht ist leer oder zu lang.") };
     ("composer.schedule.remove") => { tr!("Usuń termin", "Remove send time", "Sendezeit entfernen") };
