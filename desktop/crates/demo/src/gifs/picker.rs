@@ -847,7 +847,7 @@ fn click_targets_page_and_motion_lifecycle() {
                     delay_ms: 100,
                 })
                 .collect(),
-            poster_only: false,
+            ..Default::default()
         };
         c.gif_update(Update::Media(c.gifs.serial, Some(picture)));
         c.tick_gifs(2);

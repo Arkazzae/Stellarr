@@ -53,6 +53,31 @@ impl Clip {
     pub(crate) fn next(&self) -> Option<u64> {
         self.next
     }
+    /// The present frame and the picture's own size.
+    pub(crate) fn still(&self) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
+        let f = self.frame()?;
+        let whole = match self.picture.as_ref()?.whole {
+            (0, _) | (_, 0) => (f.width, f.height),
+            whole => whole,
+        };
+        Some((self.picture(f), whole))
+    }
+    /// The first frame, which is what copying takes.
+    pub(crate) fn first(&self) -> Option<&stellarr_client::images::Frame> {
+        self.picture.as_ref()?.frames.first()
+    }
+    /// Stops where it is until the next tick.
+    pub(crate) fn pause(&mut self) {
+        self.next = None
+    }
+    /// Leaves the first frame alone, for reduced motion.
+    pub(crate) fn stand(&mut self) {
+        if let Some(p) = &mut self.picture {
+            p.frames.truncate(1)
+        }
+        self.index = 0;
+        self.next = None
+    }
     fn picture<'a>(
         &self,
         f: &'a stellarr_client::images::Frame,
@@ -499,7 +524,7 @@ impl ChatScene {
                         rgba: rgba.clone(),
                         delay_ms: 0,
                     }],
-                    poster_only: false,
+                    ..Default::default()
                 })),
             );
         }

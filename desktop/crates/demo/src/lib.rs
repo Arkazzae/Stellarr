@@ -513,8 +513,11 @@ impl ChatScene {
         if let Some(cursor) = self.activity_cursor() {
             return cursor;
         }
-        if self.banner_hover() || self.gallery_open() || self.call_hit().is_some() {
+        if self.banner_hover() || self.call_hit().is_some() {
             return Cursor::Pointer;
+        }
+        if self.gallery_open() {
+            return self.gallery_cursor();
         }
         if self.gifs.open() {
             return Cursor::Pointer;
@@ -596,7 +599,7 @@ impl ChatScene {
         if self.banner_event(&event)
             || self.voice_event(&event)
             || self.stage_fullscreen() && self.call_view_event(&event, now_ms)
-            || self.gallery_event(&event, now_ms)
+            || self.gallery_event(&event)
             || self.clip_viewer_event(&event)
         {
             return true;

@@ -25,7 +25,7 @@ fn file(w: u32, h: u32) -> Picture {
             rgba: vec![200; (4 * w * h) as usize],
             delay_ms: 0,
         }],
-        poster_only: false,
+        ..Default::default()
     }
 }
 fn places(c: &ChatScene, i: usize) -> Vec<Rect> {
@@ -112,7 +112,7 @@ fn a_press_opens_the_pictures_of_its_own_gallery_alone() {
     let r = places(&c, 0);
     click(&mut c, r[1]);
     assert!(
-        matches!(c.take_action(), Some(Action::Photo(p)) if p.source == "/assets/b" && p.save.is_none())
+        matches!(c.take_action(), Some(Action::Photo(p)) if p.source == "/assets/b" && p.want == Default::default())
     );
     let open = c.images.gallery.as_ref().unwrap();
     assert!(open.shows("/assets/a") && !open.shows("/assets/c"));

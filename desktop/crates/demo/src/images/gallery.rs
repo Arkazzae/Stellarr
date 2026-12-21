@@ -1,115 +1,163 @@
+//! A picture over the whole window, after the web's `MediaViewer`: a black
+//! page with the picture at its own size at most, its name and place in the
+//! gallery in a bar, round arrows at the sides and the picture's menu. The
+//! desktop adds zoom, drag and pause, on the wheel and the keys alone.
 use super::*;
-use stellarr_client::images::{Frame, Photo, PhotoResult, Picture};
-use stellarr_ui::text::centred;
+use crate::gifs::Clip;
+use stellarr_client::{
+    images::{Photo, PhotoResult, Picture, Want},
+    social::Op,
+};
+mod menu;
+mod paint;
+use paint::places;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Travel before a touch is taken for a swipe or a scroll, the travel along
+/// that steps to the next picture, how much one axis must outweigh the
+/// other, and how far the picture follows the finger.
+const SWIPE_START: i32 = 8;
+const SWIPE_STEP: i32 = 48;
+const SWIPE_AXIS: f32 = 1.15;
+const SWIPE_FOLLOW: i32 = 120;
+/// A press of the zoom keys, and how far the wheel has to go for as much.
+const ZOOM: f64 = 1.25;
+const ZOOM_WHEEL: f64 = 110.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tool {
+    Save,
     Close,
     Prev,
     Next,
-    Out,
-    Fit,
-    In,
-    Save,
-    Play,
+}
+impl Tool {
+    fn label(self) -> &'static str {
+        match self {
+            Tool::Save => web!("media.download"),
+            Tool::Close => web!("common.close"),
+            Tool::Prev => web!("media.previous"),
+            Tool::Next => web!("media.next"),
+        }
+    }
+}
+/// What a press on the stage holds until it is let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    /// The empty page: let go there, it closes the viewer.
+    Page,
+    /// The picture, moved about where it is larger than its place.
+    Pan(i32, i32),
+    /// A finger on one picture of several.
+    Swipe {
+        from: (i32, i32),
+        /// Whether it goes along the row, once it has gone far enough.
+        along: Option<bool>,
+        dx: i32,
+    },
 }
 #[derive(Default)]
 pub(crate) struct Gallery {
+    /// The address and name of each picture. One from memory has no address.
     items: Vec<(String, String)>,
     index: usize,
-    picture: Option<(Picture, Option<[u8; 32]>)>,
-    /// Which picture shown since the program started this one is.
-    serial: u64,
-    frame: usize,
-    next: Option<u64>,
-    zoom: i32,
+    /// The original; until it is in, a smaller copy stands in for it.
+    clip: Option<Clip>,
+    hash: Option<[u8; 32]>,
+    failed: bool,
+    /// Which opening of the viewer this is, for what moves in it.
+    opening: u64,
+    /// The natural logarithm of how much larger than at rest it is shown.
+    zoom: f64,
     pan: (i32, i32),
-    drag: Option<(i32, i32)>,
+    held: Option<Held>,
     pressed: Option<Tool>,
     focus: Option<Tool>,
+    menu: Option<menu::Menu>,
+    paused: bool,
+    /// How saving went.
     note: &'static str,
     saving: bool,
     channel: bool,
     pub(crate) thread: Option<std::sync::Arc<stellarr_client::Message>>,
     gif: Option<String>,
+    /// Saves a private picture through its conversation.
+    sealed: Option<Op>,
 }
 impl Gallery {
+    fn open(items: Vec<(String, String)>, index: usize) -> Self {
+        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            items,
+            index,
+            opening: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ..Default::default()
+        }
+    }
     pub(crate) fn shows(&self, url: &str) -> bool {
         self.items.iter().any(|(item, _)| item == url)
     }
     fn source(&self) -> &str {
         &self.items[self.index].0
     }
-    /// Shows `picture`, told apart from every one shown before.
-    fn show(&mut self, picture: Picture, hash: Option<[u8; 32]>) {
-        static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.serial = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.picture = Some((picture, hash));
+    /// The picture's own address on the server, if it has one.
+    fn address(&self) -> Option<&str> {
+        Some(self.source()).filter(|url| url.starts_with('/'))
     }
-    fn current(&self) -> Option<&Frame> {
-        self.picture.as_ref()?.0.frames.get(self.frame)
+    fn name(&self) -> &str {
+        match self.items[self.index].1.trim() {
+            "" => web!("media.image"),
+            name => name,
+        }
     }
-    fn animated(&self) -> bool {
-        self.picture.as_ref().is_some_and(|p| p.0.frames.len() > 1)
+    fn many(&self) -> bool {
+        self.items.len() > 1
     }
-    fn controls(&self, area: Rect) -> Vec<(Tool, Rect, String)> {
-        use Tool::*;
-        let w = area.width as i32;
-        let y = area.y + area.height as i32 + 8;
-        let z = (100. * 1.25f32.powi(self.zoom)).round() as u32;
-        let mut list = vec![(Close, Rect::new(w - 43, area.y - 41, 34, 32), "×".into())];
-        let mut line = vec![];
-        if self.items.len() > 1 {
-            line.extend([(Prev, "‹".into(), 32), (Next, "›".into(), 32)])
-        }
-        line.extend([
-            (Out, "−".into(), 32),
-            (Fit, format!("{z}%"), 55),
-            (In, "+".into(), 32),
-        ]);
-        if self.animated() {
-            line.push((Play, if self.next.is_some() { "Ⅱ" } else { "▶" }.into(), 32))
-        }
-        if matches!(self.picture, Some((_, Some(_)))) {
-            line.push((Save, web!("settings.save").into(), 60))
-        }
-        let width = line.iter().map(|(_, _, d)| d + 4).sum::<u32>();
-        let mut x = (w - width as i32 + 4) / 2;
-        for (t, label, size) in line {
-            list.push((t, Rect::new(x, y, size, 34), label));
-            x += size as i32 + 4;
-        }
-        list
+    /// Whether the picture can be saved.
+    fn saves(&self) -> bool {
+        !self.source().is_empty() || self.sealed.is_some()
     }
-    fn scaled(&self, area: Rect) -> Option<Rect> {
-        let f = self.current()?;
-        let scale = (area.width as f64 / f.width as f64).min(area.height as f64 / f.height as f64)
-            * 1.25f64.powi(self.zoom);
-        let w = (f.width as f64 * scale).round().max(1.) as u32;
-        let h = (f.height as f64 * scale).round().max(1.) as u32;
-        let pos = |n: u32, d: u32, p: i32| {
-            let x = (n as i32 - d as i32) / 2;
-            let max = (-x).max(0);
-            x + p.clamp(-max, max)
+    /// Where a picture `whole` large lies: whole and in the middle, never
+    /// past its own size, then as it was zoomed and moved.
+    fn place(&self, room: Rect, whole: (u32, u32)) -> Rect {
+        let (w, h) = (f64::from(whole.0.max(1)), f64::from(whole.1.max(1)));
+        let fit = (f64::from(room.width) / w)
+            .min(f64::from(room.height) / h)
+            .min(1.);
+        // Rounded so that no row of the picture is ever cut.
+        let width = (w * fit * self.zoom.exp() + 1e-6).floor().max(1.);
+        let height = (width * h / w - 1e-6).ceil().max(1.);
+        let along = |room: u32, size: f64, pan: i32| {
+            let rest = (room as i32 - size as i32) / 2;
+            rest + pan.clamp(-(-rest).max(0), (-rest).max(0))
         };
-        Some(Rect::new(
-            area.x + pos(area.width, w, self.pan.0),
-            area.y + pos(area.height, h, self.pan.1),
-            w,
-            h,
-        ))
+        Rect::new(
+            room.x + along(room.width, width, self.pan.0),
+            room.y + along(room.height, height, self.pan.1),
+            width as u32,
+            height as u32,
+        )
+    }
+    fn zoom_by(&mut self, steps: f64) {
+        self.zoom = (self.zoom + steps * ZOOM.ln()).clamp(-5. * ZOOM.ln(), 10. * ZOOM.ln());
     }
     fn load(&mut self) -> Action {
-        self.next = None;
-        self.frame = 0;
-        self.picture = None;
-        self.zoom = 0;
+        self.clip = None;
+        self.hash = None;
+        self.failed = false;
+        self.zoom = 0.;
         self.pan = (0, 0);
-        self.note = web!("common.loading");
+        self.held = None;
+        self.paused = false;
+        self.note = "";
         Action::Photo(Photo {
             source: self.source().into(),
-            save: None,
+            want: Want::Show,
         })
+    }
+    fn step(&mut self, back: bool) -> Action {
+        let n = self.items.len();
+        self.index = (self.index + if back { n - 1 } else { 1 }) % n;
+        self.load()
     }
 }
 impl ChatScene {
@@ -133,15 +181,8 @@ impl ChatScene {
             return;
         }
         self.gifs.reset_media();
-        if still && let Some(g) = self.images.gallery.as_mut() {
-            g.next = None;
-            g.frame = 0;
-            if let Some((picture, _)) = g.picture.as_mut()
-                && picture.frames.len() > 1
-            {
-                picture.frames.truncate(1);
-                g.note = tr!("Ograniczony ruch", "Reduced motion", "Weniger Bewegung");
-            }
+        if still && let Some(clip) = self.images.gallery.as_mut().and_then(|g| g.clip.as_mut()) {
+            clip.stand();
         }
     }
     pub fn gallery_open(&self) -> bool {
@@ -151,7 +192,7 @@ impl ChatScene {
         self.images
             .gallery
             .as_ref()
-            .and_then(|g| g.next)
+            .and_then(|g| g.clip.as_ref()?.next())
             .into_iter()
             .chain(self.gifs.deadline())
             .chain(self.images.stills.deadline())
@@ -170,31 +211,33 @@ impl ChatScene {
             .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {
+        let hidden = self.gifs.hidden();
         if let Some(g) = self.images.gallery.as_mut()
-            && g.next.is_some_and(|t| t <= now)
-            && let Some((picture, _)) = g.picture.as_ref()
+            && let Some(clip) = g.clip.as_mut()
         {
-            g.frame = (g.frame + 1) % picture.frames.len();
-            g.next = Some(now + u64::from(picture.frames[g.frame].delay_ms.max(67)));
+            if g.paused || hidden {
+                clip.pause()
+            } else {
+                clip.tick(now)
+            }
         }
     }
     pub(crate) fn gallery(&mut self, items: Vec<(String, String)>, source: &str) {
         let Some(index) = items.iter().position(|(url, _)| url == source) else {
             return;
         };
-        let mut g = Gallery {
-            items,
-            index,
-            ..Default::default()
-        };
+        let mut g = Gallery::open(items, index);
         self.focus = Focus::default();
         self.action = Some(g.load());
         self.images.gallery = Some(g);
     }
-    // Decrypted frames never enter the asset queue. Saving requires the
-    // separate authenticated download action in the conversation.
-    pub(crate) fn private_gallery(&mut self, name: String, picture: Picture) {
+    /// A deciphered picture. Its pixels never enter the asset queue, and
+    /// `save` is the conversation's own download of it.
+    pub(crate) fn private_gallery(&mut self, name: String, picture: Picture, save: Option<Op>) {
         self.memory_gallery(name, picture, None);
+        if let Some(g) = self.images.gallery.as_mut() {
+            g.sealed = save
+        }
     }
     pub(crate) fn memory_gallery(
         &mut self,
@@ -209,25 +252,11 @@ impl ChatScene {
             picture.frames.truncate(1);
         }
         self.focus = Focus::default();
-        let mut g = Gallery {
-            items: vec![(String::new(), name)],
-            note: if picture.poster_only {
-                tr!(
-                    "Tylko pierwsza klatka",
-                    "First frame only",
-                    "Nur erstes Bild"
-                )
-            } else if gif.is_some() {
-                "GIF"
-            } else {
-                "E2EE"
-            },
-            next: (gif.is_some() && picture.frames.len() > 1).then_some(0),
+        self.images.gallery = Some(Gallery {
+            clip: Some(Clip::new(Some(picture))),
             gif,
-            ..Default::default()
-        };
-        g.show(picture, None);
-        self.images.gallery = Some(g);
+            ..Gallery::open(vec![(String::new(), name)], 0)
+        });
     }
     pub fn photo_result(&mut self, source: &str, result: PhotoResult) {
         let still = self.images.still();
@@ -241,44 +270,34 @@ impl ChatScene {
         };
         match result {
             PhotoResult::Loaded(mut picture, hash)
-                if !picture.frames.is_empty() && g.picture.is_none() =>
+                if !picture.frames.is_empty() && g.clip.is_none() =>
             {
-                g.note = if still && picture.frames.len() > 1 {
+                if still {
                     picture.frames.truncate(1);
-                    tr!("Ograniczony ruch", "Reduced motion", "Weniger Bewegung")
-                } else if picture.poster_only {
-                    tr!(
-                        "Tylko pierwsza klatka",
-                        "First frame only",
-                        "Nur erstes Bild"
-                    )
-                } else {
-                    ""
-                };
-                g.show(picture, Some(hash))
+                }
+                g.clip = Some(Clip::new(Some(picture)));
+                g.hash = Some(hash);
+                g.failed = false;
             }
-            PhotoResult::Loaded(..) => return,
+            PhotoResult::Failed(Want::Show) => g.failed = g.clip.is_none(),
             PhotoResult::Saved if g.saving => {
+                g.saving = false;
                 g.note = tr!(
                     "Zapisano w folderze Pobrane",
                     "Saved to Downloads",
                     "Im Download-Ordner gespeichert"
                 )
             }
-            PhotoResult::Saved => return,
-            PhotoResult::Failed => {
-                g.note = if g.saving {
-                    tr!("Błąd zapisu", "Save failed", "Speichern fehlgeschlagen")
-                } else {
-                    tr!(
-                        "Obraz niedostępny",
-                        "Image unavailable",
-                        "Bild nicht verfügbar"
-                    )
-                }
+            PhotoResult::Failed(Want::Save(..)) => {
+                g.saving = false;
+                g.note = tr!("Błąd zapisu", "Save failed", "Speichern fehlgeschlagen")
             }
+            PhotoResult::Failed(Want::Copy) => {
+                g.note = tr!("Błąd kopiowania", "Copy failed", "Kopieren fehlgeschlagen")
+            }
+            // The clipboard's picture never comes here.
+            PhotoResult::Loaded(..) | PhotoResult::Saved | PhotoResult::Copy(_) => {}
         }
-        g.saving = false
     }
     /// Opens picture `n` of `m` in the viewer, with the pictures it stands
     /// in one gallery with to step through.
@@ -357,363 +376,205 @@ impl ChatScene {
             }
         }
     }
-    fn gallery_area(&self) -> Rect {
-        Rect::new(0, 50, self.geometry.w, self.geometry.h.saturating_sub(102))
+    /// The viewer's page: the whole window.
+    fn gallery_page(&self) -> Rect {
+        Rect::new(0, 0, self.geometry.w, self.geometry.h)
     }
-    pub(crate) fn gallery_event(&mut self, event: &Event, now: u64) -> bool {
-        use Tool::*;
-        let area = self.gallery_area();
+    /// The picture on the stage and its own size: the original, or the
+    /// smaller copy its message shows until the original is in.
+    fn viewed(&self) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
+        let g = self.images.gallery.as_ref()?;
+        match &g.clip {
+            Some(clip) => clip.still(),
+            None => {
+                let smaller = format!("{}/preview", g.source());
+                let stills = &self.images.stills;
+                stills
+                    .file(&smaller)
+                    .or_else(|| stills.file(g.source()))
+                    .or_else(|| {
+                        let picture = self.kept_picture(&smaller)?;
+                        Some((picture, (picture.width, picture.height)))
+                    })
+            }
+        }
+    }
+    /// What the pointer is on: a button of the viewer or an entry of its
+    /// menu, both under its hand.
+    pub(crate) fn gallery_cursor(&self) -> Cursor {
+        let hot = self.images.gallery.as_ref().is_some_and(|g| {
+            let Some((x, y)) = self.pointer else {
+                return false;
+            };
+            match &g.menu {
+                Some(menu) => menu.entry_at(self.gallery_page(), g, x, y).is_some(),
+                None => places(self.gallery_page(), g.many())
+                    .tools(g.saves())
+                    .iter()
+                    .any(|(_, r)| r.contains(x, y)),
+            }
+        });
+        if hot {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        }
+    }
+    pub(crate) fn gallery_event(&mut self, event: &Event) -> bool {
+        if self.images.gallery.is_none() {
+            return false;
+        }
+        if self.gallery_menu_event(event) {
+            return true;
+        }
+        let page = self.gallery_page();
+        let whole = self.viewed().map(|(_, whole)| whole);
+        let (pointer, coarse) = (self.pointer, self.shell.coarse);
         let Some(g) = self.images.gallery.as_mut() else {
             return false;
         };
-        let list = g.controls(area);
-        let hit = |pos: Option<(i32, i32)>| {
-            pos.and_then(|(x, y)| {
-                list.iter()
-                    .find(|(_, r, _)| r.contains(x, y))
-                    .map(|(t, ..)| *t)
-            })
-        };
-        let button = match event {
+        let at = places(page, g.many());
+        let picture = whole.map(|whole| g.place(at.room, whole));
+        let tools = at.tools(g.saves());
+        let over = pointer.and_then(|(x, y)| {
+            let (tool, _) = tools.iter().find(|(_, r)| r.contains(x, y))?;
+            Some(*tool)
+        });
+        let mut chosen = None;
+        match event {
             Event::Move(x, y) => {
-                if let Some((px, py)) = g.drag {
-                    g.pan.0 = g.pan.0.saturating_add(x.saturating_sub(px));
-                    g.pan.1 = g.pan.1.saturating_add(y.saturating_sub(py));
-                    if let Some(r) = g.scaled(area) {
-                        g.pan = (
-                            r.x - (area.width as i32 - r.width as i32) / 2,
-                            r.y - area.y - (area.height as i32 - r.height as i32) / 2,
-                        )
+                match &mut g.held {
+                    Some(Held::Pan(px, py)) => {
+                        g.pan.0 += x - *px;
+                        g.pan.1 += y - *py;
+                        (*px, *py) = (*x, *y);
+                        // No further than its edges.
+                        if let Some(whole) = whole {
+                            let r = g.place(at.room, whole);
+                            g.pan = (
+                                r.x - at.room.x - (at.room.width as i32 - r.width as i32) / 2,
+                                r.y - at.room.y - (at.room.height as i32 - r.height as i32) / 2,
+                            );
+                        }
                     }
-                    g.drag = Some((*x, *y))
+                    Some(Held::Swipe { from, along, dx }) => {
+                        *dx = x - from.0;
+                        let (across, down) = (dx.abs(), (y - from.1).abs());
+                        if along.is_none() && across.max(down) >= SWIPE_START {
+                            if across as f32 > down as f32 * SWIPE_AXIS {
+                                *along = Some(true)
+                            } else if down as f32 > across as f32 * SWIPE_AXIS {
+                                *along = Some(false)
+                            }
+                        }
+                    }
+                    Some(Held::Page) | None => {}
                 }
                 self.pointer = Some((*x, *y));
                 g.focus = None;
-                None
             }
             Event::Down => {
                 g.focus = None;
-                g.pressed = hit(self.pointer);
-                g.drag = self.pointer.filter(|(x, y)| area.contains(*x, *y));
-                None
+                g.pressed = over;
+                g.held = pointer
+                    .filter(|&(x, y)| g.pressed.is_none() && at.stage.contains(x, y))
+                    .map(|(x, y)| {
+                        if picture.is_none_or(|r| !r.contains(x, y)) {
+                            Held::Page
+                        } else if coarse && g.many() && g.zoom <= 0. {
+                            Held::Swipe {
+                                from: (x, y),
+                                along: None,
+                                dx: 0,
+                            }
+                        } else {
+                            Held::Pan(x, y)
+                        }
+                    });
             }
             Event::Up => {
-                g.drag = None;
-                g.pressed.take().filter(|t| hit(self.pointer) == Some(*t))
+                chosen = g.pressed.take().filter(|t| over == Some(*t));
+                match g.held.take() {
+                    Some(Held::Page)
+                        if pointer.is_some_and(|(x, y)| {
+                            at.stage.contains(x, y)
+                                && over.is_none()
+                                && picture.is_none_or(|r| !r.contains(x, y))
+                        }) =>
+                    {
+                        chosen = Some(Tool::Close)
+                    }
+                    Some(Held::Swipe {
+                        along: Some(true),
+                        dx,
+                        ..
+                    }) if dx.abs() >= SWIPE_STEP => {
+                        chosen = Some(if dx > 0 { Tool::Prev } else { Tool::Next })
+                    }
+                    _ => {}
+                }
             }
             Event::Leave | Event::Blur => {
-                if matches!(event, Event::Blur) {
-                    g.next = None
-                }
                 g.pressed = None;
-                g.drag = None;
+                g.held = None;
                 self.pointer = None;
-                None
             }
             Event::Tab { reverse } => {
-                let n = list.len();
-                let at = list.iter().position(|(t, ..)| Some(*t) == g.focus);
-                g.focus = Some(
-                    list[if *reverse {
-                        (at.unwrap_or(0) + n - 1) % n
-                    } else {
-                        at.map_or(0, |i| (i + 1) % n)
-                    }]
-                    .0,
-                );
-                None
-            }
-            Event::Key(Key::Escape) => Some(Close),
-            Event::Key(Key::Enter) => g.focus.or(Some(Play)),
-            Event::Key(Key::Left) => Some(Prev),
-            Event::Key(Key::Right) => Some(Next),
-            Event::Key(Key::Home) => Some(Fit),
-            Event::Key(Key::Up) => Some(In),
-            Event::Key(Key::Down) => Some(Out),
-            Event::Scroll(v) => Some(if *v < 0 { In } else { Out }),
-            _ => None,
-        };
-        match button {
-            Some(Close) => self.images.gallery = None,
-            Some(Prev | Next) if !g.saving && g.items.len() > 1 => {
-                let n = g.items.len();
-                g.index = if button == Some(Prev) {
-                    (g.index + n - 1) % n
-                } else {
-                    (g.index + 1) % n
+                let n = tools.len();
+                let now = tools.iter().position(|(t, _)| Some(*t) == g.focus);
+                let to = match (now, reverse) {
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                    (None, false) => 0,
+                    (None, true) => n - 1,
                 };
-                self.action = Some(g.load())
+                g.focus = Some(tools[to].0);
             }
-            Some(Play) if g.animated() => {
-                if g.next.take().is_none() {
-                    g.next = g.current().map(|f| now + u64::from(f.delay_ms.max(67)))
-                }
+            Event::Key(Key::Enter) if g.focus.is_some() => chosen = g.focus,
+            Event::Key(Key::Enter) => g.paused = !g.paused,
+            Event::Text(text) if text == " " => match g.focus {
+                Some(_) => chosen = g.focus,
+                None => g.paused = !g.paused,
+            },
+            Event::Key(Key::Escape) => chosen = Some(Tool::Close),
+            Event::Key(Key::Left) => chosen = Some(Tool::Prev),
+            Event::Key(Key::Right) => chosen = Some(Tool::Next),
+            Event::Key(Key::Up) => g.zoom_by(1.),
+            Event::Key(Key::Down) => g.zoom_by(-1.),
+            Event::Key(Key::Home) => {
+                g.zoom = 0.;
+                g.pan = (0, 0)
             }
-            Some(Out) => g.zoom = (g.zoom - 1).max(-5),
-            Some(In) => g.zoom = (g.zoom + 1).min(10),
-            Some(Fit) => {
-                g.pan = (0, 0);
-                g.zoom = 0
+            Event::Scroll(by) => g.zoom_by(-*by as f64 / ZOOM_WHEEL),
+            _ => {}
+        }
+        match chosen {
+            Some(Tool::Close) => self.images.gallery = None,
+            Some(tool @ (Tool::Prev | Tool::Next)) if g.many() => {
+                self.action = Some(g.step(tool == Tool::Prev))
             }
-            Some(Save) if !g.saving => {
-                if let Some((_, Some(hash))) = &g.picture {
-                    self.action = Some(Action::Photo(Photo {
-                        source: g.source().into(),
-                        save: Some((g.items[g.index].1.clone(), *hash)),
-                    }));
-                    g.saving = true;
-                    g.note = web!("common.saving");
-                }
-            }
+            Some(Tool::Save) => self.save_viewed(),
             _ => {}
         }
         true
     }
-    pub(crate) fn paint_gallery(&self, s: &mut Surface) -> bool {
-        let Some(g) = &self.images.gallery else {
-            return false;
+    /// Saves the picture on show with the downloads.
+    fn save_viewed(&mut self) {
+        let Some(g) = self.images.gallery.as_mut().filter(|g| !g.saving) else {
+            return;
         };
-        let a = self.gallery_area();
-        s.clear(CANVAS);
-        s.fill(Rect::new(0, 0, a.width, a.y as u32), PANEL);
-        let y = a.y - 33;
-        let count = format!("{} / {}", g.index + 1, g.items.len());
-        draw(s, 14, y, &count, 14, LILAC);
-        let x = 26 + width(&count, 14) as i32;
-        view::label(
-            s,
-            x,
-            y,
-            a.width as i32 - 50,
-            if g.note.is_empty() {
-                &g.items[g.index].1
-            } else {
-                g.note
-            },
-            14,
-            INK,
-        );
-        if let (Some(f), Some(rect)) = (g.current(), g.scaled(a)) {
-            let picture = stellarr_ui::paint::Picture {
-                id: crate::images::picture_id("gallery", (g.serial, g.frame)),
-                version: g.serial,
-                width: f.width,
-                height: f.height,
-                rgba: &f.rgba,
-            };
-            s.with_clip(a, |s| {
-                s.kept_bitmap(rect, picture, false);
-            });
+        if let Some(op) = g.sealed.clone() {
+            self.run_dm_file(op)
+        } else if g.saves() {
+            g.saving = true;
+            g.note = web!("common.saving");
+            self.action = Some(Action::Photo(Photo {
+                source: g.source().into(),
+                want: Want::Save(g.items[g.index].1.clone(), g.hash),
+            }))
         }
-        for (tool, r, label) in g.controls(a) {
-            let hovered = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-            let selected = g.focus == Some(tool) || hovered;
-            s.rounded(r, 9, if selected { BRAND } else { SOFT });
-            let size = if matches!(tool, Tool::Save | Tool::Fit) {
-                13
-            } else {
-                19
-            };
-            draw(
-                s,
-                r.x + (r.width.saturating_sub(width(&label, size)) / 2) as i32,
-                r.y + centred(size, r.height),
-                &label,
-                size,
-                if selected { ON_BRAND } else { INK },
-            );
-        }
-        true
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn frame(phase: u32) -> Frame {
-        let width = 640;
-        let height = 360;
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
-            for x in 0..width {
-                let dx = x as i32 - 447 - (phase * 3) as i32;
-                let dy = y as i32 - 144;
-                let ridge = |offset: f32| {
-                    (20. * (x as f32 / 64. + offset).sin() + 15. * (x as f32 / 38. - offset).cos())
-                        as i32
-                };
-                let color = if y as i32 > 250 + ridge(0.7) {
-                    [28, 32, 63]
-                } else if y as i32 > 213 + ridge(2.4) {
-                    [72, 61, 104]
-                } else if y as i32 > 169 + ridge(3.2) {
-                    [146, 92, 139]
-                } else if dx * dx + dy * dy < 2401 {
-                    [255, 234, 184]
-                } else {
-                    [
-                        (79 + y * 3 / 4).min(255) as u8,
-                        (58 + y / 3) as u8,
-                        (168 - y / 9) as u8,
-                    ]
-                };
-                rgba.extend(color);
-                rgba.push(255);
-            }
-        }
-        Frame {
-            width,
-            height,
-            rgba,
-            delay_ms: 100,
-        }
-    }
-    fn viewer(w: u32, h: u32) -> ChatScene {
-        let mut scene = ChatScene::new(w, h, 12);
-        scene.gallery(
-            vec![
-                ("/assets/a".into(), "Wieczór w górach.gif".into()),
-                ("/assets/b".into(), "Dolina.png".into()),
-            ],
-            "/assets/a",
-        );
-        assert!(matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.save.is_none()));
-        scene.photo_result(
-            "/assets/a",
-            PhotoResult::Loaded(
-                Picture {
-                    frames: vec![frame(0), frame(1)],
-                    poster_only: false,
-                },
-                [1; 32],
-            ),
-        );
-        scene
-    }
-    #[test]
-    fn wallpaper_stays_fixed_while_scrolling_and_can_be_removed() {
-        let mut scene = ChatScene::new(440, 360, 100);
-        let mut out = Surface::new(440, 360);
-        scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![frame(
-            0,
-        )])));
-        scene.wallpaper_shaded(80);
-        scene.draw(&mut out);
-        scene.scroll_and_draw(&mut out, -50);
-        let mut reference = Surface::new(440, 360);
-        scene.draw(&mut reference);
-        assert!(reference.pixels() == out.pixels());
-        scene.set_wallpaper(None);
-        scene.draw(&mut reference);
-        assert!(reference.pixels() != out.pixels());
-    }
-    #[test]
-    fn removed_attachment_revokes_the_preview() {
-        let mut scene = viewer(390, 640);
-        scene.images.gallery.as_mut().unwrap().channel = true;
-        scene.retain_gallery();
-        assert!(!scene.gallery_open());
-    }
-    #[test]
-    fn viewer_is_modal_paused_and_revocable() {
-        let mut scene = viewer(320, 300);
-        assert!(scene.next_frame().is_none());
-        let area = scene.gallery_area();
-        for (_, rect, _) in scene.images.gallery.as_ref().unwrap().controls(area) {
-            assert_eq!(rect.intersection(Rect::new(0, 0, 320, 300)), Some(rect))
-        }
-        scene.event(Event::Key(Key::Enter), 50);
-        assert_eq!(scene.next_frame(), Some(150));
-        scene.tick(149);
-        assert_eq!(scene.images.gallery.as_ref().unwrap().frame, 0);
-        scene.tick(150);
-        assert_eq!(scene.images.gallery.as_ref().unwrap().frame, 1);
-        scene.event(Event::Blur, 151);
-        assert!(scene.next_frame().is_none());
-        scene.set_reduced_motion(true);
-        scene.event(Event::Key(Key::Enter), 200);
-        assert!(scene.next_frame().is_none());
-        for event in [
-            Event::Key(Key::Up),
-            Event::Move(150, 160),
-            Event::Down,
-            Event::Move(176, 157),
-            Event::Up,
-        ] {
-            scene.event(event, 200);
-        }
-        assert_ne!(scene.images.gallery.as_ref().unwrap().pan, (0, 0));
-        scene.event(Event::Key(Key::Home), 201);
-        assert_eq!(scene.images.gallery.as_ref().unwrap().pan, (0, 0));
-        scene.event(Event::Key(Key::Right), 202);
-        assert!(
-            matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.source=="/assets/b")
-        );
-        scene.photo_result(
-            "/assets/a",
-            PhotoResult::Loaded(
-                Picture {
-                    frames: vec![frame(0)],
-                    poster_only: false,
-                },
-                [1; 32],
-            ),
-        );
-        assert!(scene.images.gallery.as_ref().unwrap().picture.is_none());
-        scene.event(Event::Key(Key::Escape), 203);
-        assert!(!scene.gallery_open());
-    }
-    #[test]
-    #[ignore = "synthetic previews and recording cost, requires STELLARR_PREVIEW_DIR"]
-    fn preview_gallery() {
-        use std::{io::Write, time::Instant};
-        let root = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-        for (w, h) in [(1280, 720), (390, 844), (320, 300)] {
-            let mut scene = viewer(w, h);
-            for name in ["gallery", "wallpaper", "shade"] {
-                if name == "wallpaper" {
-                    scene.event(Event::Key(Key::Escape), 0);
-                    scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![
-                        frame(0),
-                    ])));
-                    scene.wallpaper_shaded(80);
-                }
-                if name == "shade" {
-                    scene.open_appearance();
-                    scene.wallpaper_controls_preview();
-                }
-                let mut s = Surface::new(w, h);
-                scene.draw(&mut s);
-                let mut out = std::io::BufWriter::new(
-                    std::fs::File::create(root.join(format!("dev-{name}-{w}.ppm"))).unwrap(),
-                );
-                write!(out, "P6\n{w} {h}\n255\n").unwrap();
-                for px in s.pixels().as_chunks::<4>().0 {
-                    out.write_all(&px[..3]).unwrap()
-                }
-                if w == 1280 {
-                    let mut rec = Surface::recorder(w, h);
-                    let mut times = vec![];
-                    if name == "gallery" {
-                        scene.event(Event::Key(Key::Enter), 0);
-                    }
-                    for i in 1..=201 {
-                        let start = Instant::now();
-                        rec.reset();
-                        scene.tick(i * 100);
-                        scene.draw(&mut rec);
-                        std::hint::black_box(rec.sprites().len());
-                        times.push(start.elapsed().as_micros())
-                    }
-                    times.sort_unstable();
-                    println!(
-                        "{name}: CPU scene and texture recording median {} us, p95 {} us; {} bytes per frame",
-                        times[100],
-                        times[190],
-                        rec.sprites().len()
-                    );
-                }
-            }
-        }
-    }
-}
+mod tests;

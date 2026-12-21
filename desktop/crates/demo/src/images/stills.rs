@@ -53,6 +53,10 @@ impl Stills {
     pub(super) fn deadline(&self) -> Option<u64> {
         self.next
     }
+    /// The file at `path` as a message shows it, and its own size.
+    pub(super) fn file(&self, path: &str) -> Option<(stellarr_ui::paint::Picture<'_>, (u32, u32))> {
+        self.kept.get(path)?.clip.as_ref()?.still()
+    }
     /// The shape `f`'s file turned out to have.
     fn shape(&self, f: &Attachment) -> Option<parts::Shape> {
         let kept = self.kept.get(&*path(f))?;

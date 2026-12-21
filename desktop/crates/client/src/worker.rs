@@ -170,7 +170,7 @@ pub async fn run(
         let wallpaper_user = scope.user_id.clone();
         let (wallpaper, refresh) =
             tokio::sync::watch::channel(crate::images::wallpaper::Refresh::Account);
-        let (photos, requests) = mpsc::channel(1);
+        let (photos, requests) = mpsc::channel(8);
         let locker = crate::e2ee::Locker::open(&api.origin, &scope.user_id).await;
         let mut chat = Chat {
             layout,
@@ -1416,12 +1416,9 @@ impl Chat<'_> {
                 }
                 Some(Command::Photo(photo)) => {
                     if let Err(error) = self.photos.try_send(photo) {
-                        self.out
-                            .emit(Event::Photo(
-                                error.into_inner().source,
-                                crate::images::PhotoResult::Failed,
-                            ))
-                            .await;
+                        let photo = error.into_inner();
+                        let failed = crate::images::PhotoResult::Failed(photo.want);
+                        self.out.emit(Event::Photo(photo.source, failed)).await;
                     }
                 }
                 Some(Command::MarkDirect(id)) => {

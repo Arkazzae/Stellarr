@@ -14,23 +14,44 @@ pub(crate) const MAX_FILE: usize = 16 * 1024 * 1024;
 const MAX_RGBA: usize = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 96;
 const MAX_PIXELS: u64 = 24_000_000;
+/// The longer side of an animation in the viewer.
+const VIEWED: u32 = 768;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Photo {
     /// An asset path, or a :shortcode: from the selected server.
     pub source: String,
-    /// Present only after an explicit Save click. Never a path.
-    pub save: Option<(String, [u8; 32])>,
+    pub want: Want,
 }
+/// What a picture is fetched for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Want {
+    #[default]
+    Show,
+    /// Only after an explicit press: into the downloads under this name,
+    /// never a path. The file must still be the one on show, if one was.
+    Save(String, Option<[u8; 32]>),
+    /// For the clipboard, at its whole size.
+    Copy,
+}
+#[derive(Clone, PartialEq, Eq)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
     pub delay_ms: u32,
 }
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Frame({}x{})", self.width, self.height)
+    }
+}
+#[derive(Default)]
 pub struct Picture {
     pub frames: Vec<Frame>,
     pub poster_only: bool,
+    /// The file's own size, upright: its frames may be smaller copies.
+    pub whole: (u32, u32),
 }
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -43,7 +64,10 @@ impl std::fmt::Debug for Picture {
 pub enum PhotoResult {
     Loaded(Picture, [u8; 32]),
     Saved,
-    Failed,
+    /// For the clipboard.
+    Copy(Frame),
+    /// What was asked for did not come.
+    Failed(Want),
 }
 
 fn bounds() -> Limits {
@@ -77,16 +101,19 @@ pub(super) fn on_its_side(held: Orientation) -> bool {
 }
 fn still(data: &[u8], format: ImageFormat, side: u32) -> Option<Picture> {
     let (mut image, held) = open(data, format, bounds())?;
-    let (w, h) = match side {
-        768 if on_its_side(held) => (1600, 1920),
-        768 => (1920, 1600),
-        _ => (side, side),
-    };
-    if image.width() > w || image.height() > h {
-        image = image.thumbnail(w, h);
+    let whole = upright(&image, held);
+    // The surface takes no picture over 2048 px.
+    let side = if side == VIEWED { 2048 } else { side };
+    if image.width() > side || image.height() > side {
+        image = image.thumbnail(side, side);
     }
     image.apply_orientation(held);
-    Some(alone(image))
+    Some(alone(image, whole))
+}
+/// The size of the picture once it is turned as it was held.
+fn upright(image: &DynamicImage, held: Orientation) -> (u32, u32) {
+    let (w, h) = (image.width(), image.height());
+    if on_its_side(held) { (h, w) } else { (w, h) }
 }
 fn animation<'a>(
     mut decoder: impl AnimationDecoder<'a> + ImageDecoder,
@@ -110,6 +137,7 @@ fn animation<'a>(
             return Some(Picture {
                 frames,
                 poster_only: true,
+                whole: (w, h),
             });
         }
         let (num, den) = frame.delay().numer_denom_ms();
@@ -131,6 +159,7 @@ fn animation<'a>(
             return Some(Picture {
                 frames,
                 poster_only: true,
+                whole: (w, h),
             });
         }
         frames.push(Frame {
@@ -143,6 +172,7 @@ fn animation<'a>(
     (!frames.is_empty()).then_some(Picture {
         frames,
         poster_only: false,
+        whole: (w, h),
     })
 }
 pub(crate) fn private_picture(data: &[u8]) -> Option<Picture> {
@@ -177,13 +207,13 @@ fn fitted(data: &[u8], format: ImageFormat) -> Option<Picture> {
         return None;
     }
     let (mut image, held) = open(data, format, bounds())?;
+    let whole = upright(&image, held);
     let (w, h) = (f64::from(image.width()), f64::from(image.height()));
     let (most_w, most_h) = if on_its_side(held) {
         (600., 800.)
     } else {
         (800., 600.)
     };
-    // The surface takes no picture over 2048 px.
     let scale = (most_w / w)
         .min(most_h / h)
         .max(272. / w.min(h))
@@ -193,22 +223,35 @@ fn fitted(data: &[u8], format: ImageFormat) -> Option<Picture> {
         image = image.resize_exact(side(w), side(h), FilterType::Triangle);
     }
     image.apply_orientation(held);
-    Some(alone(image))
+    Some(alone(image, whole))
 }
-fn alone(image: DynamicImage) -> Picture {
-    let image = image.into_rgba8();
+fn alone(image: DynamicImage, whole: (u32, u32)) -> Picture {
     Picture {
-        frames: vec![Frame {
-            width: image.width(),
-            height: image.height(),
-            rgba: image.into_raw(),
-            delay_ms: 0,
-        }],
+        frames: vec![frame(image)],
         poster_only: false,
+        whole,
+    }
+}
+fn frame(image: DynamicImage) -> Frame {
+    let image = image.into_rgba8();
+    Frame {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
+        delay_ms: 0,
     }
 }
 fn picture(data: &[u8], format: ImageFormat) -> Option<Picture> {
-    sized(data, format, 768, MAX_RGBA, false)
+    sized(data, format, VIEWED, MAX_RGBA, false)
+}
+/// The picture upright at its whole size, a moving one's first frame.
+fn full(data: &[u8], format: ImageFormat) -> Option<Frame> {
+    let (mut image, held) = open(data, format, bounds())?;
+    if u64::from(image.width()) * u64::from(image.height()) > MAX_PIXELS {
+        return None;
+    }
+    image.apply_orientation(held);
+    Some(frame(image))
 }
 pub(crate) fn gif_picture(data: &[u8], preview: bool, reduce: bool) -> Option<Picture> {
     let (side, budget) = if preview {
@@ -278,23 +321,25 @@ async fn resolve(api: &Api, source: &str) -> Option<String> {
 async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
     let path = resolve(api, &photo.source).await?;
     let bytes = super::download(api, &path, MAX_FILE).await?;
-    let name = photo.save.clone();
+    let want = photo.want.clone();
     tokio::task::spawn_blocking(move || {
         let format = image::guess_format(&bytes).ok()?;
         let hash: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &bytes)
             .as_ref()
             .try_into()
             .ok()?;
-        if let Some((name, expected)) = name {
-            if hash != expected {
-                return None;
+        Some(match want {
+            Want::Show => PhotoResult::Loaded(picture(&bytes, format)?, hash),
+            Want::Copy => PhotoResult::Copy(full(&bytes, format)?),
+            Want::Save(name, shown) => {
+                if shown.is_some_and(|shown| shown != hash) {
+                    return None;
+                }
+                let dir = crate::system::downloads()?;
+                stellarr_downloads::save(&dir, &name, format.to_mime_type(), &bytes).ok()?;
+                PhotoResult::Saved
             }
-            let dir = crate::system::downloads()?;
-            stellarr_downloads::save(&dir, &name, format.to_mime_type(), &bytes).ok()?;
-            Some(PhotoResult::Saved)
-        } else {
-            Some(PhotoResult::Loaded(picture(&bytes, format)?, hash))
-        }
+        })
     })
     .await
     .ok()?
@@ -304,9 +349,42 @@ pub(crate) async fn serve(
     mut requests: mpsc::Receiver<Photo>,
     out: &Output,
 ) {
-    while let Some(photo) = requests.recv().await {
-        let result = fetch(&api, &photo).await.unwrap_or(PhotoResult::Failed);
-        out.emit(Event::Photo(photo.source, result)).await
+    let mut waiting = VecDeque::new();
+    loop {
+        let photo = match waiting.pop_front() {
+            Some(photo) => photo,
+            None => match requests.recv().await {
+                Some(photo) => photo,
+                None => return,
+            },
+        };
+        if let Some(result) = one(&api, &photo, &mut requests, &mut waiting).await {
+            out.emit(Event::Photo(photo.source, result)).await
+        }
+    }
+}
+/// Fetches `photo`; None once the viewer has stepped on to another picture
+/// and nobody waits for this one.
+async fn one(
+    api: &Api,
+    photo: &Photo,
+    requests: &mut mpsc::Receiver<Photo>,
+    waiting: &mut VecDeque<Photo>,
+) -> Option<PhotoResult> {
+    let show = |p: &Photo| p.want == Want::Show;
+    let passed = |waiting: &VecDeque<Photo>| show(photo) && waiting.iter().any(show);
+    let fetched = fetch(api, photo);
+    tokio::pin!(fetched);
+    loop {
+        if passed(waiting) {
+            return None;
+        }
+        tokio::select! {
+            result = &mut fetched => {
+                return Some(result.unwrap_or_else(|| PhotoResult::Failed(photo.want.clone())));
+            }
+            Some(next) = requests.recv() => waiting.push_back(next),
+        }
     }
 }
 #[cfg(test)]
@@ -372,6 +450,13 @@ mod tests {
         assert_eq!((w, h), (450, 600));
         let at = |x: u32| rgba[((h / 2 * w + x) * 4) as usize];
         assert!(at(20) < 60 && at(w - 20) > 200, "{} {}", at(20), at(w - 20));
+        // Its own size is told upright, whatever it was reduced to.
+        assert_eq!(
+            message_picture(&jpeg(1600, 1200, 6)).unwrap().whole,
+            (1200, 1600)
+        );
+        let copied = full(&jpeg(1600, 1200, 6), ImageFormat::Jpeg).unwrap();
+        assert_eq!((copied.width, copied.height), (1200, 1600));
         // A moving one keeps its frames.
         assert_eq!(message_picture(&gif(3)).unwrap().frames.len(), 3);
         assert_eq!(message_picture(&gif(1)).unwrap().frames.len(), 1);

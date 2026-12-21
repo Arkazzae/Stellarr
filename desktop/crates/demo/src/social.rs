@@ -266,6 +266,10 @@ impl Panel {
     pub(super) fn callable(&self, c: &Conversation) -> bool {
         self.can_call(c) && !self.differs_from(c)
     }
+    /// How the last thing asked for went, in the line over the field.
+    pub(super) fn told(&self) -> &'static str {
+        self.notice
+    }
     /// The open card's refusal, with the attempts left after a wrong code.
     pub(super) fn refusal(&self) -> std::borrow::Cow<'static, str> {
         let wrong = language::worker_message(stellarr_client::encryption::WRONG_CODE);
@@ -945,16 +949,16 @@ impl ChatScene {
                     && let Some((id, page)) = &p.conversation
                     && *id == room
                 {
-                    let name = page
-                        .messages
-                        .iter()
-                        .filter(|m| m.decrypted)
-                        .flat_map(|m| &m.attachments)
-                        .find(|f| f["id"] == file)
-                        .and_then(|f| f["name"].as_str())
-                        .map(str::to_owned);
-                    if let Some(name) = name {
-                        self.private_gallery(name, picture);
+                    let found = page.messages.iter().filter(|m| m.decrypted).find_map(|m| {
+                        let f = m.attachments.iter().find(|f| f["id"] == file)?;
+                        let save = m
+                            .downloads()
+                            .map(|(_, op)| op)
+                            .find(|op| matches!(op, Op::Download(.., id) if *id == file));
+                        Some((f["name"].as_str()?.to_owned(), save))
+                    });
+                    if let Some((name, save)) = found {
+                        self.private_gallery(name, picture, save);
                     }
                 }
             }
@@ -2592,7 +2596,7 @@ mod tests {
                                 rgba: vec![255; 4],
                                 delay_ms: 0,
                             }],
-                            poster_only: false,
+                            ..Default::default()
                         },
                     )
                 };
@@ -2606,7 +2610,7 @@ mod tests {
                 click(&mut scene, hit.unwrap().1);
                 assert!(scene.gallery_open());
                 assert!(
-                    matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.source=="/assets/photo" && photo.save.is_none())
+                    matches!(scene.take_action(),Some(Action::Photo(photo)) if photo.source=="/assets/photo" && photo.want == Default::default())
                 );
                 scene.social_result(View::Changed(
                     "dm".into(),

@@ -656,10 +656,20 @@ impl ChatScene {
             self.paint_share_question(s);
             return;
         }
-        if self.paint_gallery(s) {
+        if let Some(pose) = self.gallery_pose(s) {
+            // What it opened over shows until the viewer has come in.
+            if pose != Pose::REST {
+                self.paint_page(s, entrance)
+            }
+            self.paint_gallery(s, pose);
             self.paint_share_question(s);
             return;
         }
+        self.paint_page(s, entrance)
+    }
+    /// The program's own page, under the viewer and the stage. `entrance` is
+    /// how far the room has come in.
+    fn paint_page(&self, s: &mut Surface, entrance: Pose) {
         if self.paint_clip_viewer(s) {
             self.paint_share_question(s);
             return;
@@ -693,7 +703,7 @@ impl ChatScene {
         s.clear(ROOM);
         self.paint_header(s, &list);
         s.group(entrance, g.view, |s| {
-            if call {
+            if self.room_in_call() {
                 self.paint_call_view(s)
             } else {
                 self.paint_room_view(s, &list)

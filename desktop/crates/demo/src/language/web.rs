@@ -832,6 +832,15 @@ macro_rules! web {
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
     ("language.interface.description") => { tr!("Daty, elementy sterujące i komunikaty systemowe używają wybranego języka. Treść wiadomości innych osób pozostaje bez zmian.", "Dates, controls and system messages use the selected language. Messages written by people are never changed.", "Datumsangaben, Bedienelemente und Systemmeldungen erscheinen in der gewählten Sprache. Geschriebene Nachrichten bleiben im Original erhalten.") };
     ("language.interface.title") => { tr!("Język interfejsu", "Interface language", "Sprache der Benutzeroberfläche") };
+    ("media.copyImage") => { tr!("Kopiuj obraz", "Copy image", "Bild kopieren") };
+    ("media.copyImageLink") => { tr!("Kopiuj adres obrazu", "Copy image address", "Bildadresse kopieren") };
+    ("media.download") => { tr!("Pobierz", "Download", "Herunterladen") };
+    ("media.image") => { tr!("Obraz", "Image", "Bild") };
+    ("media.imageMenu") => { tr!("Obraz", "Image", "Bild") };
+    ("media.next") => { tr!("Następne", "Next", "Weiter") };
+    ("media.openInNewTab") => { tr!("Otwórz w nowej karcie", "Open in new tab", "In einem neuen Tab öffnen") };
+    ("media.previous") => { tr!("Poprzedni", "Previous", "Zurück") };
+    ("media.saveImage") => { tr!("Zapisz obraz", "Save image", "Bild speichern") };
     ("media.video") => { tr!("Wideo", "Video", "Video") };
     ("message.action.chooseReaction") => { tr!("Wybierz reakcję", "Choose a reaction", "Reaktion auswählen") };
     ("message.action.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };

@@ -182,10 +182,14 @@ pub enum Action {
     CustomStatus(String),
     Logout,
     Copy(String),
+    /// A picture's address on the server, as a browser takes it.
+    CopyAddress(String),
+    CopyPicture(stellarr_client::images::Frame),
     /// Text with a key or recovery codes, kept out of debug output.
     CopySecret(stellarr_client::social::Secret),
     /// A step of a security change running on the worker.
     Ceremony(crate::Ceremony),
+    /// A web page, or an address on the server.
     OpenWeb(String),
     Server(usize),
     Reply(usize, String, String),

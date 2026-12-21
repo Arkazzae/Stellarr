@@ -488,7 +488,7 @@ async fn exercise(encrypted: bool) {
         assert_eq!(picture.plain_files().count(), 2);
         let file = picture.plain_files().next().unwrap();
         assert_eq!(file.name, "dm.png");
-        use stellarr_client::images::{Photo, PhotoResult};
+        use stellarr_client::images::{Photo, PhotoResult, Want};
         for source in [
             format!("/assets/{}", file.id),
             "https://invalid.invalid/unknown".into(),
@@ -496,7 +496,7 @@ async fn exercise(encrypted: bool) {
         ] {
             assert!(client.command(Command::Photo(Photo {
                 source: source.clone(),
-                save: None
+                want: Want::Show
             })));
             let photo = tokio::time::timeout(Duration::from_secs(8), async {
                 loop {
@@ -517,7 +517,7 @@ async fn exercise(encrypted: bool) {
                 };
                 assert_eq!(image.frames[0].rgba.len(), 8 * 8 * 4);
             } else {
-                assert!(matches!(photo, PhotoResult::Failed));
+                assert!(matches!(photo, PhotoResult::Failed(Want::Show)));
             }
         }
         let preview = stellarr_client::social::Message::preview(&file).unwrap();

@@ -8,7 +8,7 @@ pub mod placeholder;
 pub(crate) mod stills;
 pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
-pub use gallery::{Frame, Photo, PhotoResult, Picture};
+pub use gallery::{Frame, Photo, PhotoResult, Picture, Want};
 use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
 pub use stills::Wants;

@@ -2,6 +2,7 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
+use stellarr_client::images::{Frame, PhotoResult};
 use stellarr_client::live::{Page, Read, Target};
 use stellarr_client::tr;
 use stellarr_client::{
@@ -176,6 +177,15 @@ fn asker(
     ids.iter()
         .position(|id| id == room)
         .or_else(|| anywhere.then_some(0))
+}
+
+/// The whole address of `url`, which is one already or a path on the server.
+fn absolute(origin: &str, url: String) -> String {
+    if url.starts_with('/') {
+        format!("{}{url}", origin.trim_end_matches('/'))
+    } else {
+        url
+    }
 }
 
 /// A made server's name and description by its ID.
@@ -899,6 +909,23 @@ impl Session {
         }
         any
     }
+    /// Puts a picture on the clipboard, off the window's thread: some
+    /// systems have it encoded there. A clipboard that refuses it says
+    /// nothing, as on the web.
+    fn copy_picture(&mut self, picture: Frame) {
+        // Keep ownership of the selection alive on X11.
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok()
+        }
+        std::thread::spawn(move || {
+            let image = arboard::ImageData {
+                width: picture.width as usize,
+                height: picture.height as usize,
+                bytes: picture.rgba.into(),
+            };
+            let _ = arboard::Clipboard::new().and_then(|mut c| c.set_image(image));
+        });
+    }
     fn perform_action(&mut self, now: u64, redraw: bool) -> bool {
         match self.chat.as_mut().and_then(ChatScene::take_action) {
             Some(action) => self.act(now, action, redraw),
@@ -910,9 +937,14 @@ impl Session {
         let Some(chat) = &mut self.chat else {
             return redraw;
         };
-        if let Action::Copy(_) | Action::CopySecret(_) = &action {
+        if let Action::CopyPicture(picture) = action {
+            self.copy_picture(picture);
+            return true;
+        }
+        if let Action::Copy(_) | Action::CopySecret(_) | Action::CopyAddress(_) = &action {
             let text = match action {
                 Action::Copy(text) => text,
+                Action::CopyAddress(path) => absolute(&self.origin, path),
                 Action::CopySecret(secret) => secret.reveal().to_owned(),
                 _ => unreachable!(),
             };
@@ -945,13 +977,17 @@ impl Session {
                     chat.language_result(Some(locale), Err(busy()));
                 }
             }
-            Action::Copy(_) | Action::CopySecret(_) => unreachable!(),
+            Action::Copy(_)
+            | Action::CopySecret(_)
+            | Action::CopyAddress(_)
+            | Action::CopyPicture(_) => unreachable!(),
             Action::Ceremony(step) => {
                 if !Self::ceremony(client, step) {
                     chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
                 }
             }
             Action::OpenWeb(url) => {
+                let url = absolute(&self.origin, url);
                 if let Some(target) = stellarr_client::chat_ops::safe_link(&url)
                     && open::that_detached(target).is_err()
                 {
@@ -963,9 +999,9 @@ impl Session {
                 }
             }
             Action::Photo(photo) => {
-                let source = photo.source.clone();
+                let (source, want) = (photo.source.clone(), photo.want.clone());
                 if !client.command(Command::Photo(photo)) {
-                    chat.photo_result(&source, stellarr_client::images::PhotoResult::Failed);
+                    chat.photo_result(&source, PhotoResult::Failed(want));
                 }
             }
             // A chat opened beside its call reads it; nothing waits on this.
@@ -2026,6 +2062,7 @@ impl Session {
                     chat.gif_update(update)
                 }
             }
+            Update::Photo(_, PhotoResult::Copy(picture)) => self.copy_picture(picture),
             Update::Photo(source, result) => {
                 if let Some(chat) = &mut self.chat {
                     chat.photo_result(&source, result)

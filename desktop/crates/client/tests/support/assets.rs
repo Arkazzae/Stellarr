@@ -94,7 +94,7 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             .client
             .command(Command::Photo(stellarr_client::images::Photo {
                 source: ":native:".into(),
-                save: None
+                want: Default::default()
             }))
     );
     reader.wait(|event,_|matches!(event,Event::Photo(_,stellarr_client::images::PhotoResult::Loaded(p,_)) if p.frames[0].width==32)).await;
