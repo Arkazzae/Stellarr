@@ -492,12 +492,14 @@ fn voice_pointer_controls_and_compact_drawer() {
     scene.resize(420, 620);
     // A phone-sized window keeps the conversation whole; the drawer has the dock.
     assert_eq!(scene.geometry.viewport.y, TOP);
-    scene.activate(Menu);
+    press(&mut scene, Menu);
+    assert!(scene.shell.drawer);
     press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| !v.deaf && v.muted));
     press(&mut scene, Call(shell::Call::Hang));
     assert!(scene.voice.as_ref().unwrap().current.is_none());
-    press(&mut scene, Menu);
+    // Hanging up in the drawer leaves it open on the channels.
+    assert!(scene.shell.drawer);
     press(&mut scene, Voice(1));
     assert!(!scene.shell.drawer);
     scene.voice_update(Update::Failed(3, "Błąd połączenia"));
