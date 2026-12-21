@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Probe</title>
+<style>
+  body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
+  .c { position: absolute; width: 180px; height: 40px; box-sizing: border-box }
+  button.c { cursor: pointer }
+  #pad { left: 420px; top: 140px; width: 360px; height: 200px; background: #334455; cursor: crosshair }
+</style>
+</head>
+<body>
+<button class="c" id="tone" style="left:20px;top:20px">tone</button>
+<button class="c" id="lock" style="left:220px;top:20px">pointer lock</button>
+<button class="c" id="full" style="left:420px;top:20px">full screen</button>
+<button class="c" id="save" style="left:620px;top:20px">download</button>
+<button class="c" id="copy" style="left:20px;top:80px">clipboard</button>
+<button class="c" id="open" style="left:220px;top:80px">window.open</button>
+<button class="c" id="nav" style="left:420px;top:80px">top navigation</button>
+<select class="c" id="pick" style="left:620px;top:80px"><option>one</option><option>two</option></select>
+<input class="c" id="text" style="left:20px;top:140px;width:360px" autocomplete="off">
+<div class="c" id="pad"></div>
+<script>
+  // Every finding goes to the console as one line: "probe <what> <json>".
+  const log = (what, value = "") => console.log("probe " + what + " " + JSON.stringify(value));
+  const el = id => document.getElementById(id);
+
+  const video = document.createElement("video");
+  const types = {
+    h264: 'video/mp4; codecs="avc1.42E01E"',
+    aac: 'audio/mp4; codecs="mp4a.40.2"',
+    vp9: 'video/webm; codecs="vp9"',
+    av1: 'video/mp4; codecs="av01.0.05M.08"',
+    opus: 'audio/webm; codecs="opus"',
+    mp3: "audio/mpeg",
+  };
+  const codecs = {};
+  for (const [name, type] of Object.entries(types)) {
+    codecs[name] = { canPlayType: video.canPlayType(type), mse: self.MediaSource ? MediaSource.isTypeSupported(type) : null };
+  }
+  log("codecs", codecs);
+  const canvas = document.createElement("canvas");
+  const gl = canvas.getContext("webgl2");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  log("webgl2", gl ? (info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "yes") : null);
+  log("webgpu", Boolean(navigator.gpu));
+  log("wasm", typeof WebAssembly === "object");
+  log("scale", devicePixelRatio);
+
+  let moves = 0;
+  el("pad").addEventListener("pointermove", e => {
+    if (document.pointerLockElement) log("lockedmove", [e.movementX, e.movementY]);
+    else if (moves++ < 3) log("pointermove", [e.clientX, e.clientY]);
+  });
+  el("pad").addEventListener("pointerdown", e => {
+    log("pointerdown", [e.clientX, e.clientY, e.button]);
+    el("pad").style.background = el("pad").style.background === "rgb(200, 60, 60)" ? "#3c8c3c" : "#c83c3c";
+  });
+  el("pad").addEventListener("click", e => log("click", [e.clientX, e.clientY, e.detail]));
+  el("pad").addEventListener("wheel", e => log("wheel", [e.deltaX, e.deltaY, e.deltaMode]), { passive: true });
+  addEventListener("focus", () => log("focus"));
+  addEventListener("blur", () => log("blur"));
+  const text = el("text");
+  for (const type of ["keydown", "keyup"]) text.addEventListener(type, e => log(type, [e.key, e.code, e.keyCode]));
+  text.addEventListener("input", () => log("input", text.value));
+  for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+    text.addEventListener(type, e => log(type, e.data));
+  }
+
+  let audio;
+  el("tone").onclick = async () => {
+    if (audio) { await audio.close(); audio = null; log("tone", "stopped"); return; }
+    audio = new AudioContext();
+    const osc = audio.createOscillator();
+    osc.frequency.value = 440;
+    const gain = audio.createGain();
+    gain.gain.value = 0.5;
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    log("tone", { state: audio.state, rate: audio.sampleRate });
+  };
+  el("lock").onclick = async () => {
+    try { await el("pad").requestPointerLock(); log("lock", "requested"); }
+    catch (e) { log("lock", "error " + e.name + ": " + e.message); }
+  };
+  document.addEventListener("pointerlockchange", () => log("lockchange", Boolean(document.pointerLockElement)));
+  document.addEventListener("pointerlockerror", () => log("lockerror"));
+  el("full").onclick = async () => {
+    try {
+      await document.documentElement.requestFullscreen();
+      log("fullscreen", Boolean(document.fullscreenElement));
+      setTimeout(() => document.exitFullscreen().then(() => log("fullscreen exit", true), e => log("fullscreen exit", e.name)), 500);
+    } catch (e) { log("fullscreen", "error " + e.name + ": " + e.message); }
+  };
+  el("save").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["probe"], { type: "text/plain" }));
+    a.download = "probe.txt";
+    a.click();
+    log("download", "clicked");
+  };
+  el("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText("probe ą"); log("clipboard", "written"); }
+    catch (e) { log("clipboard", "error " + e.name + ": " + e.message); }
+  };
+  el("open").onclick = () => log("open", window.open("https://example.com/") === null ? "null" : "window");
+  el("nav").onclick = () => {
+    try { top.location.href = "https://example.com/"; log("nav", "assigned"); }
+    catch (e) { log("nav", "error " + e.name + ": " + e.message); }
+  };
+  el("pick").addEventListener("change", () => log("pick", el("pick").value));
+  log("ready", true);
+</script>
+</body>
+</html>

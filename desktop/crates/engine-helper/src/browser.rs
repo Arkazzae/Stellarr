@@ -580,8 +580,27 @@ unsafe extern "C" fn before_download(
     0
 }
 
+unsafe extern "C" fn can_download(
+    _this: *mut cef::cef_download_handler_t,
+    browser: *mut cef::cef_browser_t,
+    url: *const cef::cef_string_t,
+    method: *const cef::cef_string_t,
+) -> c_int {
+    // SAFETY: the reference is ours, strings lent.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        note(
+            2,
+            format!("download asked: {} {}", cef::read(method), cef::read(url)),
+        );
+    }
+    // Let it reach `before_download`, which reports and cancels it.
+    1
+}
+
 fn download() -> Ref<cef::cef_download_handler_t> {
     let mut cef: cef::cef_download_handler_t = zeroed();
+    cef.can_download = Some(can_download);
     cef.on_before_download = Some(before_download);
     Object::create(cef, ())
 }

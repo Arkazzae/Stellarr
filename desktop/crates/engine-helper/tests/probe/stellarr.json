@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "id": "probe",
+  "name": "Probe",
+  "version": "1.0.0",
+  "description": "Checks what the desktop engine passes to an activity.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1,
+  "permissions": ["input.pointerLock", "clipboard.write"]
+}
