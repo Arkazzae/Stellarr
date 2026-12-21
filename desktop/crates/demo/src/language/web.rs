@@ -211,10 +211,13 @@ macro_rules! web {
     ("confirm.removeFriendDescription") => { tr!("Zaproszenie możesz wysłać ponownie w każdej chwili.", "You can send another invite at any time.", "Sie können jederzeit eine weitere Einladung senden.") };
     ("confirm.removeFriendTitle") => { tr!("Usunąć tę osobę ze znajomych?", "Remove this person from your friends?", "Diese Person aus Ihrer Freundesliste entfernen?") };
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
+    ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
+    ("dm.calling") => { tr!("Dzwonię…", "Calling…", "Anruf läuft…") };
     ("dm.friendsSince") => { tr!("Znajomi od", "Friends since", "Freunde seit") };
     ("dm.intro") => { tr!("To początek Waszej rozmowy. Wiadomości są zapisane na serwerze bez szyfrowania, więc ma do nich dostęp jego administrator.", "This is the start of your conversation. Messages are stored on the server without encryption, so its administrator can read them.", "Das ist der Beginn Ihres Gesprächs. Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert, so dass der Administrator sie lesen kann.") };
     ("dm.messages") => { tr!("Wiadomości", "Messages", "Nachrichten") };
     ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
+    ("dm.you") => { tr!("Ty", "You", "Sie") };
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };
     ("e2ee.card.confirm") => { tr!("Potwierdź", "Confirm", "Bestätigen") };
     ("e2ee.card.later") => { tr!("Nie teraz", "Not now", "Jetzt nicht") };
@@ -503,6 +506,7 @@ macro_rules! web {
     ("shell.textChannels") => { tr!("Tekstowe", "Text", "Text") };
     ("shell.unmuteSound") => { tr!("Włącz dźwięk", "Turn sound on", "Ton einschalten") };
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
+    ("shell.voiceConnecting") => { tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…") };
     ("shell.voiceJoinSound") => { tr!("Dźwięk dołączenia", "Join sound", "Beitrittston") };
     ("sounds.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
     ("sounds.soundboardVolumeDetail") => { tr!("Jak głośno grają klipy z soundboardu, Twoje i cudze. Głośności rozmowy nie zmienia.", "How loud soundboard clips play, yours and others'. The call volume stays as it is.", "Wie laute Tantantantrinschen spielen, Ihre und andere. Das Anrufvolumen bleibt so, wie es ist.") };

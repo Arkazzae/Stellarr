@@ -1,0 +1,432 @@
+//! A direct call, as the web lays out a call in a conversation. There are
+//! two people, so there is no grid: the other person has the middle, their
+//! face ringed while they speak, their name and how long the call has
+//! lasted, or their camera instead of the face. You are the small tile in
+//! the corner. A shared screen takes the middle and the other person moves
+//! to a small tile above yours.
+use super::stage::fit;
+use super::tiles::StageLayout;
+use super::*;
+use stellarr_client::voice::{Controller, Tile as Seat};
+use stellarr_ui::icons::draw as icon;
+
+/// Narrower than this, the corner moves to the top and shrinks.
+const NARROW: u32 = 768;
+/// The ring round a face that speaks or rings, outside it with a gap.
+const RING: i32 = 3;
+const RING_GAP: i32 = 6;
+
+/// Minutes and seconds, as the web's call clock shows them.
+pub(super) fn clock(ms: u64) -> String {
+    let seconds = ms / 1000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+impl ChatScene {
+    /// The middle: the screen you picked, else the one you watch, else your
+    /// own, else the first; with no screen, their camera.
+    pub(super) fn dm_middle(&self, v: &Controller, tiles: &[Seat]) -> Option<usize> {
+        let me = &self.shell.me_id;
+        let screens: Vec<usize> = (0..tiles.len())
+            .filter(|&i| tiles[i].screen && !v.ended(&tiles[i]))
+            .collect();
+        let first =
+            |test: &dyn Fn(&Seat) -> bool| screens.iter().copied().find(|&i| test(&tiles[i]));
+        first(&|t| v.focused() == Some(t))
+            .or_else(|| first(&|t| v.watching().is_some_and(|w| w.user == t.user)))
+            .or_else(|| first(&|t| &t.user == me))
+            .or_else(|| screens.first().copied())
+            .or_else(|| {
+                let peer = v.peer()?;
+                tiles
+                    .iter()
+                    .position(|t| !t.screen && t.user == peer && v.frame(t).is_some())
+            })
+    }
+
+    pub(super) fn dm_layout(
+        &self,
+        v: &Controller,
+        area: Rect,
+        tiles: &[Seat],
+        middle: Option<usize>,
+    ) -> StageLayout {
+        let narrow = area.width < NARROW;
+        let sharing = middle.is_some_and(|i| tiles[i].screen);
+        let person = |user: &str| tiles.iter().position(|t| !t.screen && t.user == user);
+        let mut corner: Vec<usize> = (0..tiles.len())
+            .filter(|&i| tiles[i].screen && Some(i) != middle && !v.ended(&tiles[i]))
+            .collect();
+        if sharing && let Some(peer) = v.peer().and_then(person) {
+            corner.push(peer)
+        }
+        if let Some(me) = person(&self.shell.me_id) {
+            corner.push(me)
+        }
+        let (cw, gap, inset): (u32, i32, i32) = if narrow { (112, 8, 16) } else { (192, 12, 20) };
+        let ch = cw * 10 / 16;
+        // The stage's padding, with room kept for the corner beside a screen,
+        // or above the middle when narrow, so the corner never covers the
+        // frame or its controls.
+        let (mut top, side, bottom): (u32, u32, u32) =
+            if narrow { (16, 16, 16) } else { (24, 20, 16) };
+        if narrow && middle.is_some() && !corner.is_empty() {
+            top = inset as u32 + corner.len() as u32 * (ch + gap as u32);
+        }
+        let right = if sharing && !narrow {
+            cw + 2 * inset as u32
+        } else {
+            side
+        };
+        let stage = Rect::new(
+            area.x + side as i32,
+            area.y + top as i32,
+            area.width.saturating_sub(side + right),
+            area.height.saturating_sub(top + bottom),
+        );
+        let mut out = vec![];
+        let mut focus = None;
+        if let Some(m) = middle {
+            // The largest 16:9 frame the stage holds.
+            let w = stage.width.min(stage.height * 16 / 9);
+            let h = w * 9 / 16;
+            let r = Rect::new(
+                stage.x + (stage.width - w) as i32 / 2,
+                stage.y + (stage.height - h) as i32 / 2,
+                w,
+                h,
+            );
+            out.push((m, r));
+            focus = Some(r);
+        }
+        let n = corner.len() as i32;
+        let x = area.x + area.width as i32 - inset - cw as i32;
+        for (k, &i) in corner.iter().enumerate() {
+            let k = k as i32;
+            let y = if narrow {
+                area.y + inset + k * (ch as i32 + gap)
+            } else {
+                area.y + area.height as i32 - inset - (n - k) * ch as i32 - (n - k - 1) * gap
+            };
+            out.push((i, Rect::new(x, y, cw, ch)));
+        }
+        StageLayout {
+            area,
+            tiles: out,
+            focused: middle,
+            focus,
+            activity: None,
+            max_scroll: 0,
+            shown: (0, tiles.len()),
+            who: middle.is_none().then_some(stage),
+            direct: true,
+        }
+    }
+
+    /// Whether the other person has joined: until then you are calling them.
+    fn peer_joined(&self, v: &Controller) -> bool {
+        v.peer()
+            .is_some_and(|p| v.participants().iter().any(|m| m.user_id == p))
+    }
+
+    /// How long the call has lasted, or what stands in for it, and how it is
+    /// protected, behind a dot.
+    pub(super) fn dm_meta(&self, v: &Controller) -> String {
+        let st = &self.shell.stage;
+        let time = if !v.connected {
+            web!("shell.voiceConnecting").to_string()
+        } else if !self.peer_joined(v) {
+            web!("dm.calling").to_string()
+        } else {
+            st.since
+                .map_or_else(String::new, |since| clock(st.now.saturating_sub(since)))
+        };
+        match (time.is_empty(), v.encrypted()) {
+            (false, true) => format!("{time} · {}", web!("dm.callEncrypted")),
+            (true, true) => web!("dm.callEncrypted").to_string(),
+            _ => time,
+        }
+    }
+
+    /// The whole second the call's clock shows, while it shows.
+    pub(super) fn clock_second(&self) -> Option<u64> {
+        let v = self.voice.as_ref()?;
+        let st = &self.shell.stage;
+        let since = st.since?;
+        (self.stage_panel() && v.direct().is_some() && self.peer_joined(v))
+            .then(|| st.now.saturating_sub(since) / 1000)
+    }
+
+    /// When the clock next turns over: on the call's whole seconds.
+    pub(super) fn clock_deadline(&self) -> Option<u64> {
+        let second = self.clock_second()?;
+        Some(self.shell.stage.since? + (second + 1) * 1000)
+    }
+
+    /// The other person's face in the middle, ringed while they speak or
+    /// while you call them, their name with the mute mark, and the meta line.
+    pub(super) fn paint_who(&self, s: &mut Surface, v: &Controller, r: Rect, call: u32) {
+        let side: i32 = if call < NARROW { 112 } else { 128 };
+        let peer = v.peer().unwrap_or_default();
+        let member = v.participants().iter().find(|m| m.user_id == peer);
+        let muted = member.is_some_and(|m| m.muted);
+        let speaking = member.is_some() && !muted && v.speaking(peer);
+        let ringing = v.connected && !self.peer_joined(v);
+        let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
+        let meta = self.dm_meta(v);
+        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 };
+        let top = r.y + (r.height as i32 - (side + 20 + lines)).max(0) / 2;
+        let x = r.x + r.width as i32 / 2;
+        let ring = if speaking {
+            Some(BRAND)
+        } else if ringing {
+            Some(DIM)
+        } else {
+            None
+        };
+        if let Some(color) = ring {
+            let out = side + 2 * (RING + RING_GAP);
+            let at = Rect::new(x - out / 2, top - RING - RING_GAP, out as u32, out as u32);
+            s.border(at, out as u32 / 2, RING as u32, color);
+        }
+        crate::view::avatar(self, s, x - side / 2, top, side as u32, peer, None);
+        let mark = if muted { 24 } else { 0 };
+        let text = fit(name, 20, r.width.saturating_sub(16 + mark));
+        let line = width(&text, 20) + mark;
+        let nx = x - line as i32 / 2;
+        let ny = top + side + 20;
+        label(s, nx, ny + 2, nx + width(&text, 20) as i32, &text, 20, INK);
+        if muted {
+            icon(
+                s,
+                "micSlash",
+                nx + width(&text, 20) as i32 + 8,
+                ny + 6,
+                16,
+                RED,
+            );
+        }
+        if !meta.is_empty() {
+            let meta = fit(&meta, 14, r.width.saturating_sub(16));
+            let mx = x - width(&meta, 14) as i32 / 2;
+            label(s, mx, ny + 32, r.x + r.width as i32, &meta, 14, DIM);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Member, Roster, Update, fixture};
+
+    /// You call "Osoba 1" in an encrypted conversation and open the stage.
+    fn direct(w: u32, h: u32) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.me_id("me".into());
+        let mut voice = fixture();
+        voice.call("dm", "Osoba 1", "Osoba 0", true);
+        scene.voice = Some(voice);
+        scene.voice_update(Update::Connected(1));
+        scene.media_action(Media);
+        scene
+    }
+    fn join(scene: &mut ChatScene, muted: bool) {
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "dm".into(),
+            sequence: 1,
+            participants: vec![Member {
+                user_id: "Osoba 0".into(),
+                display_name: "Osoba 1".into(),
+                muted,
+            }],
+        }));
+    }
+    fn picture() -> Vec<u8> {
+        let mut frame = Surface::new(960, 540);
+        frame.clear(rgb(16, 54, 70));
+        frame.pixels().to_vec()
+    }
+    fn feed(scene: &mut ChatScene) {
+        for track in scene.voice.as_ref().unwrap().sources.clone() {
+            scene.voice_update(Update::Picture(1, track, picture()));
+        }
+    }
+    fn layout(scene: &ChatScene) -> StageLayout {
+        let v = scene.voice.as_ref().unwrap();
+        scene.stage_layout(v, scene.stage_area(v))
+    }
+    fn has(scene: &ChatScene, c: Control) -> bool {
+        scene.media_buttons().iter().any(|b| b.0 == c)
+    }
+    fn meta(scene: &ChatScene) -> String {
+        scene.dm_meta(scene.voice.as_ref().unwrap())
+    }
+
+    #[test]
+    fn voice_clock_counts_minutes_and_seconds() {
+        assert_eq!(clock(0), "00:00");
+        assert_eq!(clock(59_999), "00:59");
+        assert_eq!(clock(61_500), "01:01");
+        assert_eq!(clock(75 * 60_000 + 3_000), "75:03");
+    }
+
+    /// Calling: their face in the middle ringed, "Calling…", you in the
+    /// corner. Once they join the clock runs from the connection, ticking
+    /// on its whole seconds.
+    #[test]
+    fn voice_direct_call_rings_then_counts_like_web() {
+        let mut scene = direct(1280, 800);
+        scene.tick(1_000);
+        let l = layout(&scene);
+        assert!(l.direct && l.who.is_some() && l.focused.is_none());
+        let (area, me) = (l.area, l.tiles[0].1);
+        assert_eq!(l.tiles.len(), 1);
+        assert_eq!(
+            me,
+            Rect::new(
+                area.x + area.width as i32 - 212,
+                area.y + area.height as i32 - 140,
+                192,
+                120
+            )
+        );
+        let encrypted = web!("dm.callEncrypted");
+        assert_eq!(
+            meta(&scene),
+            format!("{} · {encrypted}", web!("dm.calling"))
+        );
+        assert_eq!(scene.clock_deadline(), None);
+        assert!(
+            scene
+                .media_buttons()
+                .iter()
+                .all(|b| !matches!(b.0, Tile(_) | Grid | Strip))
+        );
+        join(&mut scene, true);
+        assert_eq!(meta(&scene), format!("00:00 · {encrypted}"));
+        assert!(scene.tick(62_500));
+        assert_eq!(meta(&scene), format!("01:01 · {encrypted}"));
+        assert_eq!(scene.clock_deadline(), Some(63_000));
+        assert_eq!(scene.stage_deadline(), Some(63_000));
+        scene.tick(62_900);
+        assert_eq!(scene.clock_second(), Some(61));
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+    }
+
+    /// A screen takes the middle and they move above you; watching it gives
+    /// it the picture and its controls, but no grid to go back to.
+    #[test]
+    fn voice_direct_call_screen_takes_the_middle() {
+        let mut scene = direct(1280, 800);
+        scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        let v = scene.voice.as_ref().unwrap();
+        let tiles = v.tiles();
+        let screen = tiles.iter().position(|t| t.screen).unwrap();
+        let them = tiles.iter().position(|t| !t.screen && t.user == "Osoba 0");
+        let l = layout(&scene);
+        assert_eq!(l.focused, Some(screen));
+        let corner: Vec<_> = l.tiles[1..].iter().map(|t| t.0).collect();
+        assert_eq!(corner.len(), 2);
+        assert_eq!(Some(corner[0]), them);
+        assert!(l.focus.unwrap().x + l.focus.unwrap().width as i32 <= l.tiles[1].1.x);
+        // Not watched yet: the middle takes the click that watches it.
+        assert!(has(&scene, Tile(screen)) && !has(&scene, Unwatch));
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        for c in [Unwatch, ListenShare, ScreenFull] {
+            assert!(has(&scene, c), "{c:?}");
+        }
+        assert!(!has(&scene, Grid) && !has(&scene, Strip) && !has(&scene, Tile(screen)));
+        scene.media_action(ScreenFull);
+        assert!(scene.screen_full() && scene.stage_fullscreen());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.screen_full() && scene.stage_panel());
+        scene.media_action(Unwatch);
+        assert!(scene.voice.as_ref().unwrap().watching().is_none());
+        assert_eq!(layout(&scene).focused, Some(screen));
+        // Their share ends: their camera takes the middle, held in its frame.
+        let mut camera = scene.voice.as_ref().unwrap().sources.clone();
+        camera.retain(|t| t.source == Source::Camera);
+        scene.voice_update(Update::Sources(1, camera));
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        let l = layout(&scene);
+        let middle = &v.tiles()[l.focused.unwrap()];
+        assert!(!middle.screen && middle.user == "Osoba 0");
+        assert_eq!(l.tiles.len(), 2);
+        let f = l.focus.unwrap();
+        assert_eq!(f.width * 9 / 16, f.height);
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+    }
+
+    /// Narrow, the corner moves to the top and shrinks.
+    #[test]
+    fn voice_direct_call_corner_moves_up_when_narrow() {
+        let mut scene = direct(700, 700);
+        join(&mut scene, false);
+        let l = layout(&scene);
+        let me = l.tiles.last().unwrap().1;
+        assert_eq!(
+            me,
+            Rect::new(l.area.x + l.area.width as i32 - 128, l.area.y + 16, 112, 70)
+        );
+        // A screen in the middle starts below the corner, so the corner
+        // covers neither the frame nor its controls.
+        scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        let l = layout(&scene);
+        let focus = l.focus.unwrap();
+        let bottom = l.tiles[1..]
+            .iter()
+            .map(|t| t.1.y + t.1.height as i32)
+            .max()
+            .unwrap();
+        assert_eq!(l.tiles.len(), 3);
+        assert!(focus.y >= bottom, "{focus:?} under {bottom}");
+    }
+
+    #[test]
+    #[ignore = "writes synthetic direct call snapshots"]
+    fn voice_direct_call_preview() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        let save = |scene: &ChatScene, name: &str, w: u32, h: u32| {
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            let path = dir.join(format!("dm-{name}-{w}.ppm"));
+            let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(file, "P6\n{w} {h}\n255\n").unwrap();
+            for p in s.pixels().as_chunks::<4>().0 {
+                file.write_all(&p[..3]).unwrap()
+            }
+        };
+        for (w, h) in [(320, 600), (680, 680), (1280, 800), (1920, 1080)] {
+            let mut scene = direct(w, h);
+            scene.tick(1_000);
+            save(&scene, "calling", w, h);
+            join(&mut scene, true);
+            scene.voice_update(Update::Speakers(1, vec!["Osoba 0".into()]));
+            scene.tick(84_000);
+            save(&scene, "joined", w, h);
+            let mut scene = direct(w, h);
+            scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+            save(&scene, "screen", w, h);
+            let screen = scene
+                .voice
+                .as_ref()
+                .unwrap()
+                .tiles()
+                .iter()
+                .position(|t| t.screen);
+            scene.media_action(Tile(screen.unwrap()));
+            feed(&mut scene);
+            scene.pointer = Some((w as i32 / 2, h as i32 / 3));
+            save(&scene, "watching", w, h);
+            let mut camera = scene.voice.as_ref().unwrap().sources.clone();
+            camera.retain(|t| t.source == Source::Camera);
+            scene.voice_update(Update::Sources(1, camera));
+            save(&scene, "camera", w, h);
+        }
+    }
+}

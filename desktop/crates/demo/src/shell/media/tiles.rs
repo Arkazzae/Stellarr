@@ -50,6 +50,8 @@ pub(crate) struct StageView {
     pub since: Option<u64>,
     pub activity: Option<StageActivity>,
     session: Option<String>,
+    /// The whole second the call's clock last showed.
+    second: Option<u64>,
 }
 
 /// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
@@ -108,6 +110,19 @@ pub(super) struct StageLayout {
     pub max_scroll: i32,
     /// First and count of the others on screen, as the controller counts them.
     pub shown: (usize, usize),
+    /// A direct call with nobody's picture in the middle: the other person's face.
+    pub who: Option<Rect>,
+    pub direct: bool,
+}
+
+/// How a person's tile is drawn: on the stage, small in its strip, small in
+/// a direct call's corner, or as the picture in its middle.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    Stage,
+    Strip,
+    Corner,
+    Frame,
 }
 
 fn chip(text: &str) -> u32 {
@@ -132,22 +147,31 @@ impl ChatScene {
             .filter(|t| self.shell.stage.activity.is_none() || t.screen && !v.ended(t))
     }
 
+    /// The tile in the middle: the focus, or in a direct call its middle.
+    pub(super) fn focus_index(&self, v: &Controller, tiles: &[Seat]) -> Option<usize> {
+        if v.direct().is_some() {
+            return self.dm_middle(v, tiles);
+        }
+        self.stage_focus(v)
+            .and_then(|f| tiles.iter().position(|t| t == f))
+    }
+
     pub(crate) fn screen_full(&self) -> bool {
         self.shell.stage.screen_full
             && self.stage_panel()
-            && self
-                .voice
-                .as_ref()
-                .and_then(|v| self.stage_focus(v))
-                .is_some_and(|t| t.screen)
+            && self.voice.as_ref().is_some_and(|v| {
+                let tiles = v.tiles();
+                self.focus_index(v, &tiles).is_some_and(|i| tiles[i].screen)
+            })
     }
 
     pub(super) fn stage_layout(&self, v: &Controller, area: Rect) -> StageLayout {
         let tiles = v.tiles();
         let act = self.shell.stage.activity.as_ref();
-        let focused = self
-            .stage_focus(v)
-            .and_then(|f| tiles.iter().position(|t| t == f));
+        let focused = self.focus_index(v, &tiles);
+        if v.direct().is_some() && !self.screen_full() {
+            return self.dm_layout(v, area, &tiles, focused);
+        }
         let mut others: Vec<usize> = (0..tiles.len()).filter(|&i| Some(i) != focused).collect();
         if act.is_some() && focused.is_some() {
             others.insert(0, tiles.len());
@@ -246,6 +270,8 @@ impl ChatScene {
             activity: activity.map(place),
             max_scroll,
             shown,
+            who: None,
+            direct: v.direct().is_some(),
         }
     }
 
@@ -260,11 +286,12 @@ impl ChatScene {
         let me = &self.shell.me_id;
         let watched = |t: &Seat| v.watching().is_some_and(|w| t.screen && w.user == t.user);
         let mut out: Vec<Button> = vec![];
-        if let (Some(f), Some(t)) = (layout.focus, self.stage_focus(v)) {
+        let middle = layout.focused.and_then(|i| tiles.get(i));
+        if let (Some(f), Some(t)) = (layout.focus, middle) {
             let ended = v.ended(t);
             let bottom = f.y + f.height as i32 - 12;
             let mut row = vec![];
-            if !ended && act.is_none() {
+            if !ended && act.is_none() && !layout.direct {
                 row.push((Grid, web!("stage.grid")));
             }
             if !ended && &t.user != me && watched(t) {
@@ -272,7 +299,8 @@ impl ChatScene {
             }
             let strip = tiles.len() - 1 + usize::from(act.is_some());
             let cinema = act.is_some_and(|a| a.cinema);
-            let handle = (!full && !cinema && area.width >= NARROW && strip > 0).then(|| {
+            let room = !full && !cinema && !layout.direct && area.width >= NARROW;
+            let handle = (room && strip > 0).then(|| {
                 if self.shell.stage.strip_hidden {
                     web!("stage.showPeople")
                 } else {
@@ -340,7 +368,9 @@ impl ChatScene {
             }
         }
         for &(i, r) in &layout.tiles {
-            if Some(i) == layout.focused {
+            // In a direct call a screen not watched yet waits in the middle.
+            let waiting = |t: &Seat| layout.direct && t.screen && &t.user != me && !watched(t);
+            if Some(i) == layout.focused && !tiles.get(i).is_some_and(waiting) {
                 continue;
             }
             let Some(t) = tiles.get(i) else {
@@ -360,7 +390,7 @@ impl ChatScene {
                 }
             }
             if !v.ended(t)
-                && (act.is_none() || t.screen)
+                && (act.is_none() && !layout.direct || t.screen)
                 && let Some(hit) = r.intersection(area)
             {
                 out.push((Tile(i), hit, ""));
@@ -373,6 +403,9 @@ impl ChatScene {
         let me = t.user == self.shell.me_id;
         if t.screen && me {
             return web!("share.yourScreen");
+        }
+        if me && v.direct().is_some() {
+            return web!("dm.you");
         }
         v.participants()
             .iter()
@@ -401,8 +434,10 @@ impl ChatScene {
         let pointer = self.pointer;
         let inside = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
         let keyboard = |of: &[Control]| self.shell.media_focus.is_some_and(|c| of.contains(&c));
-        let focused = self.stage_focus(v);
-        let on_screen = focused.is_some_and(|t| t.screen);
+        let on_screen = layout
+            .focused
+            .and_then(|i| tiles.get(i))
+            .is_some_and(|t| t.screen);
         // The stage's own controls show while the pointer moves over it; a
         // focused picture's, while it moves over the picture.
         let stage_awake = (inside(layout.area) && !st.idle) || keyboard(&[Grid, Strip]);
@@ -414,15 +449,24 @@ impl ChatScene {
             if let Some(r) = layout.activity {
                 self.paint_stage_activity(s, r);
             }
+            if let Some(r) = layout.who {
+                self.paint_who(s, v, r, layout.area.width);
+            }
             for &(i, r) in &layout.tiles {
                 let focus = Some(i) == layout.focused;
-                let small = strip && !focus && !full;
+                let small = (strip || layout.direct) && !focus && !full;
+                let look = match () {
+                    _ if layout.direct && focus => Look::Frame,
+                    _ if layout.direct => Look::Corner,
+                    _ if small => Look::Strip,
+                    _ => Look::Stage,
+                };
                 match tiles.get(i) {
                     None => self.paint_activity_tile(s, r),
                     Some(t) if t.screen => {
                         self.paint_screen(s, v, t, r, (focus, small), focus && screen_awake)
                     }
-                    Some(t) => self.paint_person(s, v, t, r, small),
+                    Some(t) => self.paint_person(s, v, t, r, look),
                 }
                 if self.shell.media_focus == Some(Tile(i)) {
                     s.border(r, if small { 10 } else { 14 }, 2, LILAC);
@@ -511,7 +555,7 @@ impl ChatScene {
         s.border(r, 10, 1, LINE);
     }
 
-    fn paint_person(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, small: bool) {
+    fn paint_person(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, look: Look) {
         let me = t.user == self.shell.me_id;
         let member = v.participants().iter().find(|m| m.user_id == t.user);
         let name = self.tile_name(v, t);
@@ -521,41 +565,42 @@ impl ChatScene {
             member.is_none_or(|m| m.muted)
         };
         let speaking = !muted && v.speaking(&t.user);
-        let radius = if small { 10 } else { 14 };
-        s.rounded(r, radius, ROOM);
+        let radius = if look == Look::Strip { 10 } else { 14 };
+        let picture = v.frame(t);
+        let frame = look == Look::Frame;
+        s.rounded(r, radius, if frame { CANVAS } else { ROOM });
         let h = r.height as f32;
         let playing = v
             .activity
             .as_ref()
             .is_some_and(|a| a.participants.contains(&t.user));
         let marks: u32 = if muted { 20 } else { 0 } + if playing { 20 } else { 0 };
-        if let Some(pixels) = v.frame(t) {
-            // A camera covers its tile.
-            let k = (r.width as f32 / 960.).max(h / 540.);
-            let (w, ph) = ((960. * k).ceil() as u32, (540. * k).ceil() as u32);
-            let at = Rect::new(
-                r.x - (w as i32 - r.width as i32) / 2,
-                r.y - (ph as i32 - r.height as i32) / 2,
-                w,
-                ph,
-            );
-            s.with_clip(r, |s| s.bitmap(at, 960, 540, pixels, false));
-            let inset = if small { 6 } else { 10 };
-            let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
-            let text = fit(name, 12, space);
-            let by = r.y + r.height as i32 - inset - 22;
-            let veil = Rect::new(r.x + inset, by, width(&text, 12) + 16 + marks, 22);
-            s.rounded(veil, 6, VEIL);
-            let mut x = veil.x + 8;
-            if muted {
-                icon(s, "micSlash", x, by + 4, 14, RED);
-                x += 20;
+        let narrow = look == Look::Corner && r.width < 150;
+        if let Some(pixels) = picture {
+            if frame {
+                // The middle of a direct call holds the whole picture.
+                let w = r.width.min(r.height * 16 / 9);
+                let ph = w * 9 / 16;
+                let x = r.x + (r.width - w) as i32 / 2;
+                let at = Rect::new(x, r.y + (r.height - ph) as i32 / 2, w, ph);
+                s.bitmap(at, 960, 540, pixels, false);
+            } else {
+                // A camera covers its tile.
+                let k = (r.width as f32 / 960.).max(h / 540.);
+                let (w, ph) = ((960. * k).ceil() as u32, (540. * k).ceil() as u32);
+                let at = Rect::new(
+                    r.x - (w as i32 - r.width as i32) / 2,
+                    r.y - (ph as i32 - r.height as i32) / 2,
+                    w,
+                    ph,
+                );
+                s.with_clip(r, |s| s.bitmap(at, 960, 540, pixels, false));
             }
-            let after = x + width(&text, 12) as i32;
-            label(s, x, by + 3, after, &text, 12, ON_VEIL);
-            if playing {
-                icon(s, "apps", after + 6, by + 4, 14, LILAC);
-            }
+        } else if matches!(look, Look::Corner | Look::Frame) {
+            let side = if narrow { 32 } else { 48 };
+            let x = r.x + (r.width as i32 - side) / 2;
+            let y = r.y + (r.height as i32 - side) / 2;
+            crate::view::avatar(self, s, x, y, side as u32, &t.user, None);
         } else {
             // The face scales with the tile, the name and the marks under it.
             let side = (h * 0.34).clamp(36., 104.) as u32;
@@ -581,6 +626,31 @@ impl ChatScene {
                 if playing {
                     icon(s, "apps", mx, ly + 2, 14, LILAC);
                 }
+            }
+        }
+        if picture.is_some() || matches!(look, Look::Corner | Look::Frame) {
+            // The name on a veil in the corner, the mute mark inside it.
+            let inset = match look {
+                Look::Corner if narrow => 4,
+                Look::Corner => 8,
+                Look::Strip => 6,
+                _ => 10,
+            };
+            let size = 12;
+            let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
+            let text = fit(name, size, space);
+            let by = r.y + r.height as i32 - inset - 22;
+            let veil = Rect::new(r.x + inset, by, width(&text, size) + 16 + marks, 22);
+            s.rounded(veil, 6, VEIL);
+            let mut x = veil.x + 8;
+            if muted {
+                icon(s, "micSlash", x, by + 4, 14, RED);
+                x += 20;
+            }
+            let after = x + width(&text, size) as i32;
+            label(s, x, by + 3, after, &text, size, ON_VEIL);
+            if playing {
+                icon(s, "apps", after + 6, by + 4, 14, LILAC);
             }
         }
         if speaking {
@@ -685,11 +755,11 @@ impl ChatScene {
             }
         }
         let name = self.tile_name(v, t);
-        let live = width(web!("share.live"), 10) + 10;
+        let live = width(web!("share.live"), 12) + 10;
         if !focus && r.width >= 90 && r.height >= 40 {
             // Whose screen, live, in the corner.
             let inset = if small { 6 } else { 10 };
-            let size = if small { 11 } else { 12 };
+            let size = 12;
             let badge = if ended { 0 } else { live + 6 };
             let room = r.width.saturating_sub(2 * inset as u32 + 36 + badge);
             let text = fit(name, size, room);
@@ -706,10 +776,10 @@ impl ChatScene {
                 label(
                     s,
                     bx + 5,
-                    by + 3,
+                    by + 2,
                     bx + live as i32,
                     web!("share.live"),
-                    10,
+                    12,
                     WHITE,
                 );
             }
@@ -725,10 +795,10 @@ impl ChatScene {
             label(
                 s,
                 bx + 5,
-                c.y + 9,
+                c.y + 8,
                 bx + live as i32,
                 web!("share.live"),
-                10,
+                12,
                 WHITE,
             );
         }
@@ -760,7 +830,8 @@ impl ChatScene {
             return false;
         };
         let layout = self.stage_layout(v, self.stage_area(v));
-        let focus = self.stage_focus(v).is_some();
+        // A direct call has no grid to go back to.
+        let focus = self.stage_focus(v).is_some() && v.direct().is_none();
         if let Some(r) = layout.activity {
             let at = match event {
                 Event::Move(x, y) => Some((*x, *y)),
@@ -850,17 +921,22 @@ impl ChatScene {
         if !self.stage_panel() {
             return changed;
         }
+        let second = self.clock_second();
         let st = &mut self.shell.stage;
         if !st.idle && now >= st.wake + IDLE_MS {
             st.idle = true;
+            changed = true;
+        }
+        if second != st.second {
+            st.second = second;
             changed = true;
         }
         self.sync_stage_tiles();
         changed
     }
 
-    /// The next time the stage changes by itself: the chrome fading or a
-    /// share that ended losing its tile.
+    /// The next time the stage changes by itself: the chrome fading, a
+    /// share that ended losing its tile or the call's clock turning over.
     pub(crate) fn stage_deadline(&self) -> Option<u64> {
         if !self.stage_panel() {
             return None;
@@ -871,6 +947,7 @@ impl ChatScene {
             .then_some(st.wake + IDLE_MS)
             .into_iter()
             .chain(v.ended_deadline())
+            .chain(self.clock_deadline())
             .min()
     }
 }
@@ -1255,6 +1332,7 @@ mod tests {
             save(&scene, "full", w, h);
             scene.media_action(ScreenFull);
             scene.media_action(Tile(index(&scene, "Osoba 2", false)));
+            feed(&mut scene);
             save(&scene, "person", w, h);
             scene.media_action(Grid);
             scene.shell.stage.activity = Some(StageActivity {
@@ -1263,6 +1341,7 @@ mod tests {
                 cinema: false,
             });
             scene.sync_stage_tiles();
+            feed(&mut scene);
             save(&scene, "activity", w, h);
         }
     }

@@ -1,5 +1,6 @@
 use super::*;
 mod activity_slot;
+mod call;
 mod settings;
 mod stage;
 mod tiles;

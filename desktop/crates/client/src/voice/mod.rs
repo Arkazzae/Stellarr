@@ -312,6 +312,10 @@ impl Controller {
     pub fn encrypted(&self) -> bool {
         self.encrypted
     }
+    /// The other person in a direct call.
+    pub fn peer(&self) -> Option<&str> {
+        self.direct.then_some(self.peer_id.as_str())
+    }
     pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str, encrypted: bool) {
         self.select(None);
         self.current = Some(self.rooms.len());
