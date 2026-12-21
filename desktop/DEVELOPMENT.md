@@ -28,7 +28,7 @@
 
 ## Powiadomienia, terminy i polecenia
 
-Dzwonek pokazuje do 99 nieprzeczytanych wpisów. Zaproszenia są widoczne na każdym serwerze. W skrzynce wybierz **Wszystkie zaplanowane wiadomości**, aby zarządzać kolejką swojego konta ze wszystkich serwerów i rozmów. Lista kanału i zegar w DM zachowują własny zakres. Nie można planować wysyłki do szyfrowanej rozmowy.
+Dzwonek pokazuje do 99 nieprzeczytanych wpisów. Zaproszenia są widoczne na każdym serwerze. Karta **Zaplanowane** w skrzynce pokazuje kolejkę Twojego konta ze wszystkich serwerów i rozmów. Lista kanału i zegar w DM zachowują własny zakres. Nie można planować wysyłki do szyfrowanej rozmowy.
 
 [Obsługa zdarzeń](crates/client/src/live.rs) grupuje zmiany przez 120 ms. Odświeża licznik i otwarte widoki skrzynki, kolejek, wydarzeń i zapisów, poleceń botów, podpowiedzi oraz emoji. Po wznowieniu połączenia klient ponownie pobiera dane. Edytor i potwierdzenie pozostają otwarte. Wynik polecenia jest śledzony do zamknięcia okna. Sprawdzenie wersji przed zapisem wydarzenia lub zmianą pozycji kolejki konta nie wyklucza równoczesnej zmiany na serwerze. Zobacz [instrukcję i testy kolejki](docs/live-agenda.md).
 
