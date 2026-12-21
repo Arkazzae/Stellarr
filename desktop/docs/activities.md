@@ -12,7 +12,7 @@ Kartę, której ten klient nie uruchomi, widać przygaszoną z powodem pod spode
 
 ## Okno, pokój i pełny ekran
 
-Twoja aktywność otwiera się w oknie nad aplikacją. Okno przeciągasz za pasek tytułu albo jego róg. Po zaznaczeniu paska Tabem strzałki przesuwają okno, a ze Shiftem zmieniają jego rozmiar. Przyciski na pasku włączają pełny ekran, chowają aktywność w tło, powiększają ją na cały pokój i ją zamykają. Schowana aktywność zostawia nad polem wiadomości pigułkę z nazwą, która ją przywraca. W oknie węższym niż 768 px aktywność zawsze zajmuje pokój.
+Twoja aktywność otwiera się w oknie nad aplikacją. Okno przeciągasz za pasek tytułu albo jego róg. Po zaznaczeniu paska Tabem strzałki przesuwają okno, a ze Shiftem zmieniają jego rozmiar. Przyciski na pasku włączają pełny ekran, chowają aktywność w tło, powiększają ją na cały pokój i ją zamykają. Schowana aktywność zostawia pigułkę z nazwą, która ją przywraca. Pigułka stoi nad polem wiadomości, a także nad paskiem odpowiedzi i paskiem zaplanowanych wiadomości, więc ich przyciski zostają wolne. W oknie węższym niż 768 px aktywność zawsze zajmuje pokój.
 
 Aktywność na kanale głosowym od razu zajmuje pokój. Pod nią pasek pokazuje nazwę, liczbę osób w środku i prowadzącego. Obok są przyciski schowania i pełnego ekranu oraz **Wyjdź**.
 

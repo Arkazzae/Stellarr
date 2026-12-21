@@ -1588,3 +1588,53 @@ fn screen_readers_read_a_window_the_pill_and_full_screen() {
     let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
     assert_eq!(frame.unwrap().node.label(), Some("Ukryto"));
 }
+
+#[test]
+fn the_pill_leaves_the_reply_and_scheduled_bars_free() {
+    use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+    let mut c = scene(1280);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let hide = session_target(&c, window::Target::Minimize).unwrap();
+    click(&mut c, hide);
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    let waiting = Scheduled {
+        reply_to_message_id: None,
+        attachments: vec![],
+        failure: None,
+        id: "a".into(),
+        content: Some("Za chwilę".into()),
+        send_at: "2099-11-27T08:00:00Z".into(),
+        state: "pending".into(),
+        target: Destination {
+            kind: "channel".into(),
+            channel_name: Some("ogólny".into()),
+            server_name: Some("Serwer".into()),
+            conversation_id: None,
+            channel_id: Some("c".into()),
+            server_id: Some("s1".into()),
+            elsewhere: false,
+            channel_index: Some(0),
+        },
+    };
+    c.take_scheduled(vec![waiting]);
+    c.rooms[0].mode = Some(crate::shell::Mode::Reply("1".into(), "Ala · hej".into()));
+    c.relayout();
+    let controls = c.controls();
+    let bars: Vec<_> = controls
+        .iter()
+        .filter(|p| matches!(p.0, Control::Cancel | Control::ShowScheduled))
+        .collect();
+    assert_eq!(bars.len(), 2);
+    let pill = session_target(&c, window::Target::Show).unwrap();
+    for (k, r) in bars {
+        assert!(pill.intersection(*r).is_none(), "{k:?}");
+        assert!(pill.y + pill.height as i32 <= r.y, "{k:?}");
+    }
+    shot(&c, "pill-over-bars-1280");
+    // The pill still brings the window back.
+    click(&mut c, pill);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+}

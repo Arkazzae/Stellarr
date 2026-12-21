@@ -140,7 +140,10 @@ impl ChatScene {
                     + width(web!("activities.back"), 13)
                     + 14)
                     .min(g.end().saturating_sub(g.viewport.x + 32).max(0) as u32);
-                let r = Rect::new(g.end() - 16 - w as i32, g.field.y - 54, w, 40);
+                // Over the reply's bar and the scheduled one, as over the
+                // field, so their buttons stay free.
+                let top = self.over_composer();
+                let r = Rect::new(g.end() - 16 - w as i32, top - 54, w, 40);
                 targets.push((Target::Show, r));
                 Parts {
                     frame: r,
