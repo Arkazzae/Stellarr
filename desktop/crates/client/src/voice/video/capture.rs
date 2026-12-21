@@ -1150,10 +1150,19 @@ mod tests {
         command().is_ok()
     }
 
-    /// Pictures from FFmpeg's test source, as a camera would give them.
+    /// Pictures from FFmpeg's test source, as a camera would give them:
+    /// at their rate. Unpaced, the source gave an encoder some 3,000
+    /// pictures a second, and libvpx, which keys every 3,000 pictures it
+    /// is given, dropped ones too, sent a key no one asked for.
     fn synthetic(job: &Job, size: &str, fps: u32) -> Frames {
         let mut cmd = command().unwrap();
-        cmd.args(["-f", "lavfi", "-i", &format!("testsrc2=s={size}:r={fps}")]);
+        cmd.args([
+            "-re",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc2=s={size}:r={fps}"),
+        ]);
         job.produce(cmd, job.plan.main).unwrap()
     }
 
