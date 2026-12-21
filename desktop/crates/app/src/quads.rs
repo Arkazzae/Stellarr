@@ -1,7 +1,8 @@
 //! One ordered, instanced triangle strip draw for all shapes and glyphs.
 use std::collections::HashMap;
+use std::ops::Range;
 use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, SPRITE_ROWS, SPRITE_SIDE, Surface};
-use stellarr_ui::paint::{Video, Yuv};
+use stellarr_ui::paint::{Layer, Rect, Video, Yuv};
 use wgpu as w;
 
 type Instance = [f32; 18];
@@ -15,52 +16,19 @@ pub struct Quads {
     /// instances.
     uploaded: u64,
     videos: Videos,
+    layers: Layers,
     /// The revision of the kept pictures the sprite texture holds.
     kept: u64,
 }
 
 impl Quads {
     pub fn new(device: &w::Device) -> Self {
-        let shader = device.create_shader_module(w::include_wgsl!("ui.wgsl"));
-        let attributes = w::vertex_attr_array![
-            0 => Float32x4,
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-            4 => Float32x2,
-        ];
-        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("Stellarr UI"),
-            layout: None,
-            vertex: w::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[w::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: w::VertexStepMode::Instance,
-                    attributes: &attributes,
-                }],
-            },
-            primitive: w::PrimitiveState {
-                topology: w::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(w::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(w::ColorTargetState {
-                    format: w::TextureFormat::Rgba8Unorm,
-                    blend: Some(w::BlendState::ALPHA_BLENDING),
-                    write_mask: w::ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let pipeline = pipeline(
+            device,
+            "Stellarr UI",
+            w::include_wgsl!("ui.wgsl"),
+            w::BlendState::ALPHA_BLENDING,
+        );
         Self {
             pipeline,
             atlas: None,
@@ -68,6 +36,7 @@ impl Quads {
             buffer: vertex_buffer(device, 65536),
             uploaded: 0,
             videos: Videos::new(device),
+            layers: Layers::new(device),
             kept: u64::MAX,
         }
     }
@@ -95,6 +64,7 @@ impl Quads {
                 texture(atlas) + texture(sprites) + art
             })
             + self.videos.bytes()
+            + self.layers.bytes()
     }
 
     pub fn draw(
@@ -273,8 +243,7 @@ impl Quads {
         self.instances.clear();
         // Commands are in device pixels, one to a pixel of the target; what
         // lies past its edges is cut off.
-        let sx = 2. / target_width as f32;
-        let sy = -2. / target_height as f32;
+        let [sx, sy] = clip_space(target_width, target_height);
         for cmd in list.commands() {
             let r = cmd.rect;
             let Some(c) = r.intersection(cmd.clip) else {
@@ -329,35 +298,121 @@ impl Quads {
             &mut self.instances,
             &mut self.uploaded,
         );
+        let count = self.instances.len() as u32;
+        self.layers.prepare(
+            device,
+            list,
+            (target_width, target_height),
+            &mut self.instances,
+            &self.videos.runs,
+        );
         let bytes = bytemuck::cast_slice(&self.instances);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = vertex_buffer(device, bytes.len().next_power_of_two() as u64);
         }
         self.uploaded += bytes.len() as u64;
         queue.write_buffer(&self.buffer, 0, bytes);
-        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-            label: Some("Chat"),
-            color_attachments: &[Some(w::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: w::Operations {
-                    load: w::LoadOp::Clear(w::Color::BLACK),
-                    store: w::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &*group, &[]);
-        pass.set_vertex_buffer(0, self.buffer.slice(..));
-        self.videos.draw(
-            &mut pass,
-            &self.pipeline,
-            group,
-            self.instances.len() as u32,
-        );
+        // Each group into its own picture, inner ones first, then the
+        // window with the groups' pictures in their places.
+        let shown = self.layers.shown.len();
+        for at in (0..shown).map(Some).chain([None]) {
+            let (view, clear, instances) = match at {
+                Some(i) => (
+                    &self.layers.pool[i].view,
+                    w::Color::TRANSPARENT,
+                    self.layers.shown[i].instances.clone(),
+                ),
+                None => (target, w::Color::BLACK, 0..count),
+            };
+            let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+                label: Some(if at.is_some() { "Group" } else { "Chat" }),
+                color_attachments: &[Some(w::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: w::Operations {
+                        load: w::LoadOp::Clear(clear),
+                        store: w::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &*group, &[]);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            let mut start = instances.start;
+            for (i, inner) in self.layers.shown.iter().enumerate() {
+                if inner.within != at {
+                    continue;
+                }
+                let before = start..inner.instances.start;
+                self.videos.draw(&mut pass, &self.pipeline, group, before);
+                let place = count + i as u32;
+                pass.set_pipeline(&self.layers.pipeline);
+                pass.set_bind_group(0, &self.layers.pool[i].group, &[]);
+                pass.draw(0..4, place..place + 1);
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &*group, &[]);
+                start = inner.instances.end;
+            }
+            let rest = start..instances.end;
+            self.videos.draw(&mut pass, &self.pipeline, group, rest);
+        }
     }
+}
+
+/// What takes a target's pixels to clip space.
+fn clip_space(width: u32, height: u32) -> [f32; 2] {
+    [2. / width as f32, -2. / height as f32]
+}
+
+/// A pipeline that draws each [Instance] as a strip of its shader's.
+fn pipeline(
+    device: &w::Device,
+    label: &str,
+    shader: w::ShaderModuleDescriptor<'_>,
+    blend: w::BlendState,
+) -> w::RenderPipeline {
+    let shader = device.create_shader_module(shader);
+    let attributes = w::vertex_attr_array![
+        0 => Float32x4,
+        1 => Float32x4,
+        2 => Float32x4,
+        3 => Float32x4,
+        4 => Float32x2,
+    ];
+    device.create_render_pipeline(&w::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: w::VertexState {
+            module: &shader,
+            entry_point: Some("vertex"),
+            compilation_options: Default::default(),
+            buffers: &[w::VertexBufferLayout {
+                array_stride: size_of::<Instance>() as u64,
+                step_mode: w::VertexStepMode::Instance,
+                attributes: &attributes,
+            }],
+        },
+        primitive: w::PrimitiveState {
+            topology: w::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(w::FragmentState {
+            module: &shader,
+            entry_point: Some("fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(w::ColorTargetState {
+                format: w::TextureFormat::Rgba8Unorm,
+                blend: Some(blend),
+                write_mask: w::ColorWrites::ALL,
+            })],
+        }),
+        multiview: None,
+        cache: None,
+    })
 }
 
 fn vertex_buffer(device: &w::Device, size: u64) -> w::Buffer {
@@ -399,46 +454,12 @@ impl Videos {
     const KEEP: u64 = 120;
 
     fn new(device: &w::Device) -> Self {
-        let shader = device.create_shader_module(w::include_wgsl!("video.wgsl"));
-        let attributes = w::vertex_attr_array![
-            0 => Float32x4,
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-            4 => Float32x2,
-        ];
-        let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("Stellarr video"),
-            layout: None,
-            vertex: w::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[w::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: w::VertexStepMode::Instance,
-                    attributes: &attributes,
-                }],
-            },
-            primitive: w::PrimitiveState {
-                topology: w::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(w::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(w::ColorTargetState {
-                    format: w::TextureFormat::Rgba8Unorm,
-                    blend: Some(w::BlendState::ALPHA_BLENDING),
-                    write_mask: w::ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let pipeline = pipeline(
+            device,
+            "Stellarr video",
+            w::include_wgsl!("video.wgsl"),
+            w::BlendState::ALPHA_BLENDING,
+        );
         Self {
             pipeline,
             streams: HashMap::new(),
@@ -551,17 +572,17 @@ impl Videos {
         Some(frame.stream)
     }
 
-    /// Draws the UI's instances in runs with each video between them on
+    /// Draws `instances` of the UI in runs with each video between them on
     /// its own pipeline, so what comes after a video stays on top of it.
     fn draw(
         &self,
         pass: &mut w::RenderPass<'_>,
         ui: &w::RenderPipeline,
         group: &w::BindGroup,
-        count: u32,
+        instances: Range<u32>,
     ) {
-        let mut start = 0;
-        for &(at, stream) in &self.runs {
+        let mut start = instances.start;
+        for &(at, stream) in self.runs.iter().filter(|(at, _)| instances.contains(at)) {
             if start < at {
                 pass.draw(0..4, start..at);
             }
@@ -574,8 +595,8 @@ impl Videos {
             }
             start = at + 1;
         }
-        if start < count {
-            pass.draw(0..4, start..count);
+        if start < instances.end {
+            pass.draw(0..4, start..instances.end);
         }
     }
 }
@@ -628,11 +649,203 @@ impl Planes {
     }
 }
 
+/// The pictures groups are drawn into before they go in their places, and
+/// the pipeline that puts them there.
+struct Layers {
+    pipeline: w::RenderPipeline,
+    /// This frame's groups, inner ones first, and a picture for each.
+    shown: Vec<Shown>,
+    pool: Vec<Sheet>,
+}
+
+/// One group of this frame.
+struct Shown {
+    instances: Range<u32>,
+    within: Option<usize>,
+}
+
+/// A picture a group is drawn into, kept while groups are moving.
+struct Sheet {
+    texture: w::Texture,
+    view: w::TextureView,
+    group: w::BindGroup,
+}
+
+impl Layers {
+    fn new(device: &w::Device) -> Self {
+        Self {
+            pipeline: pipeline(
+                device,
+                "Stellarr group",
+                w::include_wgsl!("layer.wgsl"),
+                w::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            ),
+            shown: Vec::new(),
+            pool: Vec::new(),
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.pool
+            .iter()
+            .map(|s| 4 * u64::from(s.texture.width()) * u64::from(s.texture.height()))
+            .sum()
+    }
+
+    /// Moves each group's instances to its own picture and adds one for
+    /// each group that puts the picture in its place. A frame without
+    /// groups lets the pictures go.
+    fn prepare(
+        &mut self,
+        device: &w::Device,
+        list: &Surface,
+        (width, height): (u32, u32),
+        instances: &mut Vec<Instance>,
+        videos: &[(u32, Option<u64>)],
+    ) {
+        let layers = list.layers();
+        self.shown.clear();
+        self.pool.truncate(layers.len());
+        if layers.is_empty() {
+            return;
+        }
+        // The instance loop leaves out a command with nothing to draw.
+        let mut at = 0;
+        let starts: Vec<u32> = list
+            .commands()
+            .iter()
+            .map(|c| {
+                let start = at;
+                at += u32::from(c.rect.intersection(c.clip).is_some());
+                start
+            })
+            .chain([instances.len() as u32])
+            .collect();
+        for (i, layer) in layers.iter().enumerate() {
+            let range = starts[layer.commands.start]..starts[layer.commands.end];
+            self.sheet(device, i, layer.area);
+            let texture = &self.pool[i].texture;
+            let scale = clip_space(texture.width(), texture.height());
+            let (x, y) = (layer.area.x as f32, layer.area.y as f32);
+            // What lies between the groups inside this one is its own.
+            let inner = self.shown.iter().filter(|l| l.within == Some(i));
+            let mut start = range.start;
+            for next in inner
+                .map(|l| l.instances.clone())
+                .chain(std::iter::once(range.end..range.end))
+            {
+                for at in start..next.start {
+                    let instance = &mut instances[at as usize];
+                    instance[0] -= x;
+                    instance[1] -= y;
+                    instance[4] -= x;
+                    instance[5] -= y;
+                    // A video's instance also says where its picture lies.
+                    if videos
+                        .iter()
+                        .any(|&(v, stream)| v == at && stream.is_some())
+                    {
+                        instance[10] -= x;
+                        instance[11] -= y;
+                    }
+                    instance[16..].copy_from_slice(&scale);
+                }
+                start = next.end;
+            }
+            self.shown.push(Shown {
+                instances: range,
+                within: layer.within,
+            });
+        }
+        for layer in layers {
+            let Layer { area, clip, .. } = layer;
+            // Where it goes in the group it is in, or in the window.
+            let (x, y, scale) = match layer.within {
+                Some(i) => {
+                    let texture = &self.pool[i].texture;
+                    let scale = clip_space(texture.width(), texture.height());
+                    (layers[i].area.x as f32, layers[i].area.y as f32, scale)
+                }
+                None => (0., 0., clip_space(width, height)),
+            };
+            let [a, b, c, d] = layer.back;
+            instances.push([
+                a,
+                b,
+                c,
+                d,
+                clip.x as f32 - x,
+                clip.y as f32 - y,
+                clip.width as f32,
+                clip.height as f32,
+                layer.shift[0] + a * x + b * y - area.x as f32,
+                layer.shift[1] + c * x + d * y - area.y as f32,
+                layer.opacity,
+                0.,
+                area.width as f32,
+                area.height as f32,
+                0.,
+                0.,
+                scale[0],
+                scale[1],
+            ]);
+        }
+    }
+
+    /// Makes picture `i` hold `area`, keeping one that does. The GPU's
+    /// largest texture cuts an area larger still.
+    fn sheet(&mut self, device: &w::Device, i: usize, area: Rect) {
+        let limit = device.limits().max_texture_dimension_2d;
+        let side = |length: u32| length.next_multiple_of(64).min(limit);
+        let (width, height) = (side(area.width), side(area.height));
+        if self
+            .pool
+            .get(i)
+            .is_some_and(|s| s.texture.width() >= width && s.texture.height() >= height)
+        {
+            return;
+        }
+        let texture = device.create_texture(&w::TextureDescriptor {
+            label: Some("Group"),
+            size: w::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: w::TextureFormat::Rgba8Unorm,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let group = device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("Group"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[w::BindGroupEntry {
+                binding: 0,
+                resource: w::BindingResource::TextureView(&view),
+            }],
+        });
+        let sheet = Sheet {
+            texture,
+            view,
+            group,
+        };
+        match self.pool.get_mut(i) {
+            Some(slot) => *slot = sheet,
+            None => self.pool.push(sheet),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Instant;
-    use stellarr_ui::paint::{Color, Fit, Picture, Rect};
+    use stellarr_ui::motion::Pose;
+    use stellarr_ui::paint::{Color, Fit, Picture};
 
     const W: u32 = 1600;
     const H: u32 = 1200;
@@ -845,6 +1058,79 @@ mod tests {
             "at 150 %: max channel delta {delta}, {differ} of 2400 x 1800 pixels differ; worst at {at}"
         );
         assert!(delta <= 2, "GPU differs from the CPU by {delta} at {at}");
+    }
+
+    /// Groups moved, scaled, turned and faded, one in another, with text,
+    /// a shadow, a picture and a video in them.
+    fn grouped(s: &mut Surface, photo: &[u8], video: &Yuv) {
+        s.clear(Color::rgb(24, 26, 33));
+        let text = |s: &mut Surface, x, y, size| {
+            stellarr_ui::text::draw(s, x, y, "Pokój główny", size, Color::rgb(230, 231, 235))
+        };
+        let card = Rect::new(40, 30, 260, 180);
+        let opening = Pose::faded(0.6).moved(0., 5.3).scaled(0.985);
+        s.group(opening, card, |s| {
+            s.shadow(card, 12, 8, 32, Color::rgba(0, 0, 0, 120));
+            s.rounded(card, 12, Color::rgb(40, 44, 52));
+            text(s, 60, 50, 15);
+            assert!(s.bitmap(Rect::new(60, 80, 64, 64), 64, 64, photo, true));
+            let chip = Rect::new(150, 90, 120, 60);
+            s.group(Pose::faded(0.7).scaled(1.2), chip, |s| {
+                s.rounded(chip, 8, Color::rgba(88, 101, 242, 200));
+                text(s, 160, 100, 13);
+            });
+            text(s, 60, 170, 13);
+        });
+        let spinner = Rect::new(340, 40, 60, 60);
+        s.group(Pose::REST.turned(37.), spinner, |s| {
+            s.rounded(spinner, 10, Color::rgb(200, 60, 60));
+        });
+        // Cut by a clip and by the window's edge.
+        s.with_clip(Rect::new(330, 120, 90, 200), |s| {
+            let list = Rect::new(320, 110, 180, 100);
+            s.group(Pose::faded(0.5).moved(-7.5, 0.), list, |s| {
+                s.fill(list, Color::rgb(60, 180, 120));
+                text(s, 340, 130, 14);
+            });
+        });
+        let film = Rect::new(300, 230, 320, 180);
+        s.group(Pose::faded(0.8).scaled(0.9), film, |s| {
+            assert!(s.video(film, video, Fit::Cover, 12));
+            s.fill(Rect::new(320, 380, 200, 20), Color::rgba(0, 0, 0, 140));
+        });
+        text(s, 40, 300, 15);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn groups_draw_as_the_cpu_does() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (photo, video) = (photo(64, 64, 40), picture(1280, 720, 1, 1));
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut quads = Quads::new(&device);
+            let mut list = Surface::scaled_recorder(560, 420, scale, 8192);
+            grouped(&mut list, &photo, &video);
+            assert_eq!(list.layers().len(), 5);
+            let target = canvas(&device, list.device_width(), list.device_height());
+            let bare = quads.bytes();
+            render((&device, &queue), &mut quads, &target, &list);
+            let mut cpu = Surface::scaled(560, 420, scale);
+            grouped(&mut cpu, &photo, &video);
+            let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+            println!(
+                "groups at {scale}: max channel delta {delta}, {differ} of {} pixels differ; worst at {at}",
+                cpu.device_width() * cpu.device_height()
+            );
+            assert!(delta <= 3, "GPU differs from the CPU by {delta} at {at}");
+            // A frame without groups keeps no picture for them.
+            let held = quads.layers.bytes();
+            assert!(held > 0 && quads.bytes() > bare + held);
+            list.reset();
+            list.clear(Color::rgb(24, 26, 33));
+            render((&device, &queue), &mut quads, &target, &list);
+            assert_eq!(quads.layers.bytes(), 0);
+        }
     }
 
     /// Opaque pixels no two neighbours share, so a picture read one texel

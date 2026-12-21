@@ -6,8 +6,10 @@
 
 use std::ops::Range;
 mod kept;
+mod layer;
 mod record;
 pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
+pub use layer::Layer;
 pub use record::Command;
 pub(crate) use record::{ICON_SOURCE, PER_SOURCE};
 mod video;
@@ -39,6 +41,20 @@ impl Rect {
         let bottom = (self.y as i64 + self.height as i64).min(other.y as i64 + other.height as i64);
         (right > x as i64 && bottom > y as i64)
             .then(|| Self::new(x, y, (right - x as i64) as u32, (bottom - y as i64) as u32))
+    }
+
+    /// The smallest rectangle around both.
+    pub(crate) fn union(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let end = |at: i32, size: u32| i64::from(at) + i64::from(size);
+        let right = end(self.x, self.width).max(end(other.x, other.width));
+        let bottom = end(self.y, self.height).max(end(other.y, other.height));
+        Self::new(
+            x,
+            y,
+            (right - i64::from(x)) as u32,
+            (bottom - i64::from(y)) as u32,
+        )
     }
 }
 
@@ -101,6 +117,9 @@ pub struct Surface {
     recording: Option<Box<record::Recorder>>,
     /// In device pixels.
     clip: Rect,
+    /// What `pixels` cover, in device pixels: the whole surface, or inside
+    /// a group what shows of it.
+    bounds: Rect,
     palette: Option<[Color; 16]>,
     /// What the elements drawn here are in the middle of.
     pub(crate) motion: crate::motion::Store,
@@ -166,6 +185,7 @@ impl Surface {
             recording: None,
             palette: None,
             clip: Rect::new(0, 0, dw, dh),
+            bounds: Rect::new(0, 0, dw, dh),
             motion: Default::default(),
         }
     }
@@ -428,8 +448,7 @@ impl Surface {
         struct Restore<'a>(&'a mut Surface, Rect);
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
-                let bounds = Rect::new(0, 0, self.0.width, self.0.height);
-                self.0.clip = self.1.intersection(bounds).unwrap_or_default();
+                self.0.clip = self.1.intersection(self.0.bounds).unwrap_or_default();
             }
         }
         let previous = self.clip;
@@ -445,8 +464,9 @@ impl Surface {
         };
         let x = (area.x as i64 - rect.x as i64) as usize;
         let y = (area.y as i64 - rect.y as i64) as usize;
-        let stride = self.width as usize;
-        let mut start = area.y as usize * stride + area.x as usize;
+        let stride = self.bounds.width as usize;
+        let mut start =
+            (area.y - self.bounds.y) as usize * stride + (area.x - self.bounds.x) as usize;
         let pixels = self.pixels.as_chunks_mut::<4>().0;
         for dy in 0..area.height as usize {
             draw(x, y + dy, &mut pixels[start..start + area.width as usize]);
@@ -498,7 +518,8 @@ impl Surface {
         if distance == 0 {
             return None;
         }
-        if self.recording.is_some() || distance >= area.height {
+        let whole = Rect::new(0, 0, self.width, self.height);
+        if self.recording.is_some() || distance >= area.height || self.bounds != whole {
             return Some(area);
         }
         let count = area.height - distance;

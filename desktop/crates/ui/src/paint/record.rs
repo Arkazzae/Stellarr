@@ -75,6 +75,8 @@ pub(super) struct Recorder {
     pub(super) refused: usize,
     /// This frame's videos, each at the index of its placeholder command.
     pub(super) videos: Vec<super::Video>,
+    /// This frame's groups, inner ones first.
+    layers: Vec<super::Layer>,
     commands: Vec<Command>,
     atlas: Vec<u8>,
     hot: Box<[CachedGlyph]>,
@@ -103,6 +105,7 @@ impl Recorder {
             kept: super::kept::Kept::new(largest),
             refused: 0,
             videos: Vec::new(),
+            layers: Vec::new(),
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * rows) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
@@ -144,6 +147,57 @@ impl Recorder {
         }
         self.hot[slot] = CachedGlyph { key, at };
         Some(at)
+    }
+
+    pub(super) fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    /// Makes a group of the commands from `from` on. `place` says, for what
+    /// they cover, what the group covers once moved, the way back and its
+    /// opacity; None leaves it out.
+    pub(super) fn group(
+        &mut self,
+        from: usize,
+        place: impl FnOnce(Rect) -> Option<(Rect, [f32; 4], [f32; 2], f32)>,
+    ) {
+        let inside = self.layers.partition_point(|l| l.commands.start < from);
+        let mut area: Option<Rect> = None;
+        let mut cover = |r: Rect| area = Some(area.map_or(r, |a| a.union(r)));
+        // A group in this one covers what it was moved to, not what it drew.
+        let mut at = from;
+        for inner in self.layers[inside..].iter().filter(|l| l.within.is_none()) {
+            for command in &self.commands[at..inner.commands.start] {
+                cover(command.clip);
+            }
+            cover(inner.clip);
+            at = inner.commands.end;
+        }
+        for command in &self.commands[at..] {
+            cover(command.clip);
+        }
+        if let Some(area) = area
+            && let Some((clip, back, shift, opacity)) = place(area)
+        {
+            let this = self.layers.len();
+            for inner in &mut self.layers[inside..] {
+                inner.within.get_or_insert(this);
+            }
+            self.layers.push(super::Layer {
+                commands: from..self.commands.len(),
+                within: None,
+                area,
+                clip,
+                back,
+                shift,
+                opacity,
+            });
+        } else {
+            // Nothing of it shows where it goes.
+            self.commands.truncate(from);
+            self.layers.truncate(inside);
+            self.videos.retain(|v| v.command < from);
+        }
     }
 
     pub(super) fn custom(&mut self, rect: Rect, alpha: &[u8]) -> Option<(u32, u32)> {
@@ -214,6 +268,7 @@ impl Surface {
         self.height = dh;
         self.logical = (width, height);
         self.clip = Rect::new(0, 0, dw, dh);
+        self.bounds = self.clip;
     }
 
     /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
@@ -240,6 +295,7 @@ impl Surface {
             logical: (width, height),
             pixels: Vec::new(),
             clip: Rect::new(0, 0, dw, dh),
+            bounds: Rect::new(0, 0, dw, dh),
             palette: None,
             motion: Default::default(),
             recording: Some(Box::new(Recorder::new(scale, largest))),
@@ -254,6 +310,7 @@ impl Surface {
         rec.kept.begin();
         rec.refused = 0;
         rec.videos.clear();
+        rec.layers.clear();
         rec.dirty = 0..0;
         rec.clean = rec.revision;
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
@@ -279,6 +336,11 @@ impl Surface {
 
     pub fn commands(&self) -> &[Command] {
         &self.recording.as_ref().expect("requires recorder").commands
+    }
+
+    /// This frame's groups, inner ones first.
+    pub fn layers(&self) -> &[super::Layer] {
+        &self.recording.as_ref().expect("requires recorder").layers
     }
 
     pub fn atlas(&self) -> (&[u8], u32, u32) {
