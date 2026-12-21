@@ -216,6 +216,8 @@ pub(super) struct Decoder {
     shared: Arc<Shared>,
     /// Since when frames went in with no picture out, if they did.
     waiting: Option<Instant>,
+    /// Whether a picture came out yet.
+    shown: bool,
 }
 
 #[derive(Default)]
@@ -308,6 +310,7 @@ impl Decoder {
             input,
             shared,
             waiting: None,
+            shown: false,
         })
     }
 
@@ -325,6 +328,7 @@ impl Decoder {
     pub fn picture(&mut self) -> ResultWire<Option<Arc<Picture>>> {
         if let Some(picture) = self.shared.latest.lock().unwrap().take() {
             self.waiting = None;
+            self.shown = true;
             return Ok(Some(picture));
         }
         if self.shared.ended.load(Ordering::Acquire)
@@ -457,22 +461,32 @@ impl Viewer {
         };
         let resized = !fits(decoder);
         if !decoder.push(data) {
-            self.decoder = None;
-            return self.ask();
+            return self.fail() && self.ask();
         }
         resized && self.ask()
     }
 
-    /// The newest picture, once. A decoder that failed goes: the next
-    /// frame asks for a key frame to start another.
+    /// The newest picture, once. A decoder that failed goes.
     pub fn picture(&mut self) -> Option<Arc<Picture>> {
         match self.decoder.as_mut()?.picture() {
             Ok(picture) => picture,
             Err(_) => {
-                self.decoder = None;
+                self.fail();
                 None
             }
         }
+    }
+
+    /// Drops a decoder that failed, and says whether it showed pictures.
+    /// One that did starts again on the next key frame. One that never did
+    /// would likely fail again, as an FFmpeg that refuses its options does,
+    /// so the next waits its time without asking.
+    fn fail(&mut self) -> bool {
+        let shown = self.decoder.take().is_some_and(|d| d.shown);
+        if !shown {
+            self.retry = Some(Instant::now() + RETRY);
+        }
+        shown
     }
 
     fn ask(&mut self) -> bool {

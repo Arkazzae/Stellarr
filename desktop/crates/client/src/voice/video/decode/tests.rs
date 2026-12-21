@@ -188,6 +188,51 @@ fn a_track_asks_for_a_key_frame_to_start_on() {
     assert!(!v.push(Codec::Vp8, &VP8_INTER));
 }
 
+/// A decoder whose FFmpeg ended, after showing pictures or before.
+fn ended(shown: bool) -> Decoder {
+    let (input, _) = mpsc::sync_channel(QUEUE);
+    let shared = Arc::new(Shared::default());
+    shared.ended.store(true, Ordering::Release);
+    Decoder {
+        process: None,
+        codec: Codec::Vp8,
+        size: (640, 360),
+        input,
+        shared,
+        waiting: None,
+        shown,
+    }
+}
+
+/// A decoder that never gave a picture is not started again on every key
+/// frame, nor are key frames asked for it; one that did starts again on
+/// the next key frame, asked for at once.
+#[test]
+fn a_decoder_that_never_showed_a_picture_waits_before_the_next() {
+    let mut v = Viewer::new();
+    v.decoder = Some(ended(false));
+    assert!(v.picture().is_none());
+    assert!(v.decoder.is_none() && v.retry.is_some());
+    assert!(!v.push(Codec::Vp8, &VP8_INTER));
+    assert!(!v.push(Codec::Vp8, &vp8_key((640, 360))) && v.decoder.is_none());
+
+    let mut v = Viewer::new();
+    v.decoder = Some(ended(false));
+    assert!(!v.push(Codec::Vp8, &VP8_INTER));
+    assert!(v.decoder.is_none() && v.retry.is_some());
+
+    let mut v = Viewer::new();
+    v.decoder = Some(ended(true));
+    assert!(v.picture().is_none());
+    assert!(v.decoder.is_none() && v.retry.is_none());
+    assert!(v.push(Codec::Vp8, &VP8_INTER));
+
+    let mut v = Viewer::new();
+    v.decoder = Some(ended(true));
+    assert!(v.push(Codec::Vp8, &VP8_INTER));
+    assert!(v.decoder.is_none() && v.retry.is_none());
+}
+
 /// `count` frames of a moving test picture, or of one colour, encoded by
 /// FFmpeg into IVF and split into frames.
 fn encoded(codec: &str, source: &str, count: u32) -> Vec<Vec<u8>> {
