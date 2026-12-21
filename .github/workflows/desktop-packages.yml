@@ -1,0 +1,137 @@
+name: Desktop packages
+
+# Builds the Linux AppImage and the Windows installer and portable ZIP from
+# desktop/, checks them and uploads them as the Stellarr-Linux-x64 and
+# Stellarr-Windows-x64 artifacts. ci.yml calls it for every desktop change.
+# desktop-release.yml calls it for a desktop tag with release set, so the
+# packages of a release never come from a cache another run wrote.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Build from scratch, without the shared Rust cache
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fixed images, so a new runner image cannot change a package unseen.
+        os: [ubuntu-22.04, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      # Compile the bundled static Opus, never the host's shared library.
+      OPUS_NO_PKG: "1"
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The toolchain desktop/rust-toolchain.toml names.
+      - run: rustup toolchain install
+        timeout-minutes: 10
+      - name: Date the packages from the commit
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          key: ship
+      - name: Install the Linux build and AppImage tools
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        # The smoke test loads the Vulkan loader and the X11 libraries itself,
+        # so name them rather than count on another package to bring them.
+        run: >-
+          bash tools/apt-install.sh cmake libasound2-dev libpulse-dev
+          squashfs-tools desktop-file-utils xvfb xauth mesa-vulkan-drivers
+          libvulkan1 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          foreach ($attempt in 1..3) {
+            choco install nsis --version=3.13.0 -y --no-progress --execution-timeout=240
+            if (-not $LASTEXITCODE) { exit 0 }
+            Write-Output "::warning::choco attempt $attempt of 3 failed."
+            Start-Sleep -Seconds 15
+          }
+          exit 1
+      - name: Build the Linux executables
+        if: runner.os == 'Linux'
+        run: cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
+      - name: Build the Windows executable
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and smoke-test the Linux AppImage
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          desktop-file-validate packaging/linux/online.stellarr.Stellarr.desktop
+          set -o pipefail
+          test -x target/ship/stellarr-monitor
+          file target/ship/stellarr-desktop | grep -q ', stripped'
+          if target/ship/stellarr-monitor </dev/null; then
+            echo '::error::The monitor must reject an empty request.'
+            exit 1
+          fi
+          dynamic=$(readelf -d target/ship/stellarr-desktop)
+          if grep -Eq 'NEEDED.*\[lib(opus|pulse)\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
+            echo '::error::The AppImage executable requires a system Opus or PulseAudio library.'
+            exit 1
+          fi
+          required=$(readelf --version-info target/ship/stellarr-desktop target/ship/stellarr-monitor |
+            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+          echo "Highest required glibc symbol version: $required"
+          dpkg --compare-versions "${required#GLIBC_}" le 2.35
+          bash packaging/appimage.sh
+          # The same files must give the same AppImage, whatever their dates.
+          touch target/ship/stellarr-desktop
+          bash packaging/appimage.sh target/ship/stellarr-desktop target/again
+          cmp target/dist/Stellarr-x86_64.AppImage target/again/Stellarr-x86_64.AppImage
+          (
+            mkdir -p target/verify
+            cd target/verify
+            ../dist/Stellarr-x86_64.AppImage --appimage-extract >/dev/null
+            test -x squashfs-root/usr/bin/stellarr-monitor
+            cmp ../ship/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
+            cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
+            cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
+            cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
+            cmp ../../packaging/linux/online.stellarr.Stellarr.desktop squashfs-root/online.stellarr.Stellarr.desktop
+            cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
+          )
+          timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
+      - name: Package the Windows executable
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          packaging/windows.ps1
+          # The same executable must give the same packages.
+          packaging/windows.ps1 -Out target/again
+          foreach ($file in 'Stellarr-Portable-x64.zip', 'Stellarr-Setup-x64.exe') {
+            if ((Get-FileHash target/dist/$file).Hash -ne (Get-FileHash target/again/$file).Hash) {
+              throw "Two packaging runs gave different $file files"
+            }
+          }
+      - name: Install, run and uninstall the Windows packages
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: packaging/windows-test.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Stellarr-${{ runner.os }}-x64
+          path: desktop/target/dist/
+          if-no-files-found: error

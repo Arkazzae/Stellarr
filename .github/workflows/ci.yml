@@ -100,7 +100,7 @@ jobs:
           check web '^(locales/|web/|sdk/(dev/|host/|package\.json$)|artifacts/|packages/|package(-lock)?\.json$|website/src/images/logo/mono\.svg$|infra/(nginx\.conf|entrypoint\.sh)$|Dockerfile$|docker-bake\.hcl$|\.github/workflows/ci\.yml$)'
           check media '^(media/|\.github/workflows/ci\.yml$)'
           # The activity engine's helper embeds the SDK's host scripts.
-          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/ci\.yml$)'
+          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/(ci|desktop-(packages|release))\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
           check chat_api '^(locales/|desktop/(tools/bake-labels\.mjs$|crates/demo/src/)|web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
@@ -177,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Fixed images, so a new runner image cannot change a build unseen.
+        # The images desktop-packages.yml builds the packages on.
         os: [ubuntu-22.04, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -191,9 +191,6 @@ jobs:
       # The toolchain desktop/rust-toolchain.toml names.
       - run: rustup toolchain install
         timeout-minutes: 10
-      - name: Date the packages from the commit
-        shell: bash
-        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
@@ -203,14 +200,13 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 15
         run: bash tools/apt-install.sh cmake libasound2-dev libfido2-1 libpulse-dev ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
-      - name: Build bundled Opus for the Linux AppImage
+      - name: Test with the bundled Opus the AppImage links
         if: runner.os == 'Linux'
         run: |
           echo 'OPUS_NO_PKG=1' >> "$GITHUB_ENV"
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
           cargo clean -p audiopus_sys --locked --release
-          cargo clean -p audiopus_sys --locked --profile ship
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - name: Check libfido2 ABI without opening any security keys
@@ -221,82 +217,12 @@ jobs:
         run: cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
       # Exercise rendering and caching without timing gates.
       - run: cargo bench --bench engine --bench cache --locked
-      - name: Install the AppImage tools
-        if: runner.os == 'Linux'
-        timeout-minutes: 15
-        run: bash tools/apt-install.sh squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0 desktop-file-utils
-      - name: Package and smoke-test the Linux AppImage
-        if: runner.os == 'Linux'
-        run: |
-          desktop-file-validate packaging/linux/online.stellarr.Stellarr.desktop
-          cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
-          set -o pipefail
-          test -x target/ship/stellarr-monitor
-          file target/ship/stellarr-desktop | grep -q ', stripped'
-          if target/ship/stellarr-monitor </dev/null; then
-            echo '::error::The monitor must reject an empty request.'
-            exit 1
-          fi
-          dynamic=$(readelf -d target/ship/stellarr-desktop)
-          if grep -Eq 'NEEDED.*\[lib(opus|pulse)\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
-            echo '::error::The AppImage executable requires a system Opus or PulseAudio library.'
-            exit 1
-          fi
-          required=$(readelf --version-info target/ship/stellarr-desktop target/ship/stellarr-monitor |
-            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
-          echo "Highest required glibc symbol version: $required"
-          dpkg --compare-versions "${required#GLIBC_}" le 2.35
-          bash packaging/appimage.sh
-          # The same files must give the same AppImage, whatever their dates.
-          touch target/ship/stellarr-desktop
-          bash packaging/appimage.sh target/ship/stellarr-desktop target/again
-          cmp target/dist/Stellarr-x86_64.AppImage target/again/Stellarr-x86_64.AppImage
-          (
-            mkdir -p target/verify
-            cd target/verify
-            ../dist/Stellarr-x86_64.AppImage --appimage-extract >/dev/null
-            test -x squashfs-root/usr/bin/stellarr-monitor
-            cmp ../ship/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
-            cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
-            cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
-            cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
-            cmp ../../packaging/linux/online.stellarr.Stellarr.desktop squashfs-root/online.stellarr.Stellarr.desktop
-            cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
-          )
-          timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
-      - name: Install NSIS
-        if: runner.os == 'Windows'
-        timeout-minutes: 10
-        run: |
-          foreach ($attempt in 1..3) {
-            choco install nsis --version=3.13.0 -y --no-progress --execution-timeout=240
-            if (-not $LASTEXITCODE) { exit 0 }
-            Write-Output "::warning::choco attempt $attempt of 3 failed."
-            Start-Sleep -Seconds 15
-          }
-          exit 1
-      - name: Package the Windows executable
-        if: runner.os == 'Windows'
-        run: |
-          cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          packaging/windows.ps1
-          # The same executable must give the same packages.
-          packaging/windows.ps1 -Out target/again
-          foreach ($file in 'Stellarr-Portable-x64.zip', 'Stellarr-Setup-x64.exe') {
-            if ((Get-FileHash target/dist/$file).Hash -ne (Get-FileHash target/again/$file).Hash) {
-              throw "Two packaging runs gave different $file files"
-            }
-          }
-      - name: Install, run and uninstall the Windows packages
-        if: runner.os == 'Windows'
-        timeout-minutes: 10
-        run: packaging/windows-test.ps1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Stellarr-${{ runner.os }}-x64
-          path: desktop/target/dist/
-          if-no-files-found: error
+
+  # Builds, checks and uploads the packages, beside the tests above.
+  desktop-packages:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-packages.yml
 
   sdk:
     needs: changes
