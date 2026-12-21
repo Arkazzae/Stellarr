@@ -2,9 +2,9 @@
 
 Stellarr Desktop is a native Rust client for Stellarr servers. Its interface uses the same scene code for the desktop window, snapshots and rendering benchmarks. The window uses winit and wgpu, and the app draws its interface itself, without a browser. Only HTML activities run in a browser engine: a Chromium-based one that the packages carry beside the app and start in a process of its own; see [package pages](docs/activities.md#strony-pakietów).
 
-See the [installation guide](packaging/README.md) for the Linux x64 and Windows x64 downloads, checksums and packaging. There is no release yet; the first will be `desktop-v0.1.0`, with notes in [releases/0.1.0.md](releases/0.1.0.md).
+See the [installation guide](packaging/README.md) for the Linux x64 and Windows x64 downloads, checksums and packaging. The first release is `desktop-v0.1.0`, with notes in [releases/0.1.0.md](releases/0.1.0.md).
 
-The [development handoff of 20 December 2026](DEVELOPMENT.md), in Polish, covers changes on `dev` up to `ae0f51886`, with the gaps and test results at that point. Later changes are not in it.
+The [development handoff of 20 December 2026](DEVELOPMENT.md), in Polish, covers changes on `dev` up to `ae0f51886`, with the gaps and test results at that point. Sentences that later changes made untrue were corrected for 0.1.0, but the later changes themselves are not in it.
 
 ## Run from source
 

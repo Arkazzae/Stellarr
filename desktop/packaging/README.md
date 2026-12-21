@@ -2,7 +2,7 @@
 
 ## Install a release
 
-There is no release yet. The first will be `desktop-v0.1.0` on the [Releases page](https://github.com/Arkazzae/Stellarr/releases), with a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
+Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
 
 The AppImage and the Windows packages are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
 
@@ -73,7 +73,7 @@ The packages are not signed, so Microsoft Defender SmartScreen can stop the inst
 
 The installer needs no administrator rights. It installs for the current user into `%LOCALAPPDATA%\Programs\Stellarr Desktop` and adds Stellarr Desktop to Start. Close the app before installing a newer version over it; the installer waits for it and asks you to close it if it keeps running. Remove the app through Windows Settings under Apps. The uninstaller keeps your settings in `%APPDATA%\stellarr` and the data in `%LOCALAPPDATA%\stellarr`, including the encryption keys kept on this computer, unless you tick **My settings and encryption keys**. A silent uninstall with `/S` removes them only when you add `/REMOVEDATA`. Removing them also removes the trusted certificates, the language choice and the log.
 
-For the portable archive, extract all files and run `stellarr-desktop.exe`. Choose **Demo** to try the client offline.
+For the portable archive, extract all files and run `stellarr-desktop.exe`. Choose **Otwórz demo** to try the client offline.
 
 Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper.exe` is CEF's start-up program: it sets the sandbox up and then loads `stellarr-engine-helper.dll` from its own folder, so keep it, that DLL and `chrome_elf.dll` beside `stellarr-desktop.exe`, with the `engine` folder. The processes that run page code have **Untrusted** integrity and a restricted token, and the GPU process has **Low**; the engine's main process and its network process run outside the sandbox, as in Chromium's defaults. To see it, add the **Integrity Level** column in Sysinternals Process Explorer (**View** > **Select Columns**) and expand `stellarr-desktop.exe`: the `stellarr-engine-helper.exe` processes with `--type=renderer` on their command line draw the pages. Task Manager names the engine's processes **CEF Bootstrap Application**. The helper stops at start-up when its full path is 260 characters or longer, so extract the portable archive to a short path.
 
