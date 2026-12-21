@@ -21,6 +21,9 @@ use crate::state::AppState;
 pub struct Exchange {
     request_id: Option<String>,
     secret: Option<String>,
+    /// False asks for the short-lived session of a sign-in without "keep me
+    /// signed in", as `POST /api/auth/login` takes it.
+    keep_signed_in: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -48,6 +51,7 @@ pub async fn exchange(
         &context,
         request.request_id.as_deref().unwrap_or(""),
         request.secret.as_deref().unwrap_or(""),
+        request.keep_signed_in == Some(false),
     )
     .await?;
     match answer {

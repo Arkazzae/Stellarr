@@ -2271,7 +2271,7 @@ impl World {
 }
 
 async fn exchange(world: &World, id: Id, secret: &str) -> Exchanged {
-    exchange_browser_login(&world.state, &CONTEXT, &id.to_string(), secret)
+    exchange_browser_login(&world.state, &CONTEXT, &id.to_string(), secret, false)
         .await
         .unwrap()
 }
@@ -2335,7 +2335,7 @@ async fn an_unknown_wrong_short_long_expired_or_used_request_is_one_answer() {
         ("used", exchange(&world, used, DESKTOP_SECRET).await),
         (
             "no id",
-            exchange_browser_login(&world.state, &CONTEXT, "nonsense", DESKTOP_SECRET)
+            exchange_browser_login(&world.state, &CONTEXT, "nonsense", DESKTOP_SECRET, false)
                 .await
                 .unwrap(),
         ),

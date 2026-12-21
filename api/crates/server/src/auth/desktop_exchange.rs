@@ -26,8 +26,9 @@ const SECRET_UNITS: std::ops::RangeInclusive<usize> = 16..=512;
 pub struct DesktopSession {
     pub user: Id,
     pub session: Id,
-    /// The `Set-Cookie` line of the session. It is not short-lived: the
-    /// application keeps its cookies across restarts.
+    /// The `Set-Cookie` line of the session. It is long-lived, and the
+    /// application keeps it across restarts, unless the application asked
+    /// for a short-lived one as a sign-in without "keep me signed in" is.
     pub cookie: String,
 }
 
@@ -104,12 +105,14 @@ fn open(row: &Row, secret: &str, now: Timestamp) -> bool {
 /// what the application sent, as text. A request that is not approved yet is
 /// answered from one read and writes nothing; an approved one is read again in
 /// the transaction that redeems it and makes the session, so that two
-/// exchanges of one request make one session.
+/// exchanges of one request make one session. `short_lived` makes the session
+/// as a sign-in without "keep me signed in" makes it.
 pub async fn exchange_browser_login(
     state: &AppState,
     context: &Context<'_>,
     request_id: &str,
     secret: &str,
+    short_lived: bool,
 ) -> Result<Exchanged, DbError> {
     let Some(id) = Id::parse(request_id) else {
         return Ok(Exchanged::Invalid);
@@ -150,7 +153,7 @@ pub async fn exchange_browser_login(
                 trusted_device_cookie: None,
                 passkeys_available: false,
             };
-            redeem(tx, &state_in, &context, id, &secret)
+            redeem(tx, &state_in, &context, id, &secret, short_lived)
         })
         .await
 }
@@ -161,6 +164,7 @@ fn redeem(
     context: &Context<'_>,
     id: Id,
     secret: &str,
+    short_lived: bool,
 ) -> Result<Exchanged, DbError> {
     let now = Timestamp::now();
     let Some(row) = row_of(tx, id)? else {
@@ -223,7 +227,7 @@ fn redeem(
         },
         row.primary_source.as_deref().unwrap_or("desktop"),
         version,
-        false,
+        short_lived,
     );
     session.authenticated_at = authenticated_at;
     session.mfa_completed_at = row.mfa_completed_at;
@@ -245,7 +249,7 @@ fn redeem(
         user_id,
         version,
         session.id,
-        false,
+        short_lived,
     );
     Ok(Exchanged::SignedIn(Box::new(DesktopSession {
         user: user_id,
