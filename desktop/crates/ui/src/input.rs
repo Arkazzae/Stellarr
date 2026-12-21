@@ -7,7 +7,12 @@ pub enum Event {
     Up,
     /// Secondary button press at the last pointer position.
     Secondary,
+    /// Pixels toward the end, to scroll at once: a touchpad's, or a
+    /// scripted scroll.
     Scroll(i64),
+    /// A mouse wheel's notches in pixels toward the end, which a scene may
+    /// ease to as Chrome does, see `animation::ScrollCurve`.
+    Wheel(i64),
     Tab {
         reverse: bool,
     },

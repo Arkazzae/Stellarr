@@ -40,7 +40,8 @@ impl Timeline {
         self.len() == 0
     }
 
-    fn max_offset(&self) -> u64 {
+    /// The furthest offset, with the newest message at the bottom.
+    pub fn max_offset(&self) -> u64 {
         (self.older.total + self.newer.total).saturating_sub(self.viewport.into())
     }
 

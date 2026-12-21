@@ -580,6 +580,11 @@ impl Session {
             return false;
         }
         if let Some(login) = &mut self.login {
+            // The sign-in form scrolls a wheel's notch at once.
+            let event = match event {
+                Event::Wheel(delta) => Event::Scroll(delta),
+                event => event,
+            };
             let action = login.event(event);
             self.login_action(action);
             return true;

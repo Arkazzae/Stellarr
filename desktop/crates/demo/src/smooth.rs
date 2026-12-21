@@ -1,0 +1,335 @@
+//! Scrolling eased as Chrome eases it on the web client's systems: a mouse
+//! wheel's notch or a scrolling key moves along Chromium's curve, see
+//! [ScrollCurve], and the next notch while it runs moves the target and
+//! keeps the speed. A touchpad's pixels scroll at once, as in the browser,
+//! and so does everything under reduced motion, or where the host draws no
+//! frames between inputs, as the tests and the scripted runs do not.
+use super::*;
+use std::cell::Cell;
+use stellarr_ui::animation::{ScrollCurve, ScrollDuration};
+
+thread_local! {
+    /// Set by a host that draws frames while something moves; per thread,
+    /// so a test that turns it on leaves the others alone.
+    static SMOOTH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Turns eased scrolling on or off for scenes on this thread.
+pub fn smooth_scrolling(on: bool) {
+    SMOOTH.set(on);
+}
+
+/// `cc::kPixelsPerLineStep`: an arrow key's scroll.
+pub(crate) const LINE_STEP: i64 = 40;
+
+/// `cc::ScrollUtils::CalculatePageStep`: seven eighths of the view, which
+/// on macOS keeps at most 40 px of the last page in view.
+pub(crate) fn page_step(view: u32) -> i64 {
+    let fraction = (f64::from(view) * 0.875) as i64;
+    let overlap = if cfg!(target_os = "macos") {
+        i64::from(view) - 40
+    } else {
+        i64::MIN
+    };
+    fraction.max(overlap).max(1)
+}
+
+#[derive(Default)]
+pub(crate) struct Smooth {
+    run: Option<Run>,
+}
+
+struct Run {
+    curve: ScrollCurve,
+    /// Whole pixels already scrolled along the curve.
+    done: i64,
+    by: By,
+    /// What the scroll moves through; a change of room or pane ends it.
+    context: Context,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// A wheel scrolls what was under the pointer at its notch, as the
+    /// browser keeps a wheel on the box it began over.
+    Wheel(Option<(i32, i32)>),
+    /// Keys scroll the open room's messages.
+    Keys,
+}
+
+type Context = (usize, bool, bool, bool, bool);
+
+impl ChatScene {
+    fn scroll_context(&self) -> Context {
+        (
+            self.active,
+            self.social.open,
+            self.appearance.open,
+            self.sheet.open,
+            self.tools.is_open(),
+        )
+    }
+
+    fn eased(&self) -> bool {
+        SMOOTH.get() && !self.images.reduce
+    }
+
+    /// A wheel's `delta` pixels toward newer messages.
+    pub(crate) fn wheel(&mut self, delta: i64, now: u64) -> bool {
+        if !self.eased() {
+            return self.handle_event(Event::Scroll(delta), now);
+        }
+        let context = self.scroll_context();
+        if let Some(run) = &mut self.smooth.run
+            && matches!(run.by, By::Wheel(_))
+            && run.context == context
+        {
+            let to = run.curve.target() + delta as f64;
+            run.curve.retarget(now, to);
+            return true;
+        }
+        self.finish_scroll(now);
+        self.smooth.run = Some(Run {
+            curve: ScrollCurve::new(ScrollDuration::Wheel, 0.0, delta as f64, now),
+            done: 0,
+            by: By::Wheel(self.pointer),
+            context,
+        });
+        true
+    }
+
+    /// A scrolling key's `delta` pixels in the open room, kept within its
+    /// history as Chromium keeps a key's target within the page.
+    pub(crate) fn key_scroll(&mut self, delta: i64, now: u64) {
+        if !self.eased() {
+            return self.scroll_by(delta);
+        }
+        let timeline = &self.room().timeline;
+        let (offset, max) = (timeline.offset() as f64, timeline.max_offset() as f64);
+        let context = self.scroll_context();
+        if let Some(run) = &mut self.smooth.run
+            && run.by == By::Keys
+            && run.context == context
+        {
+            // Where the scroll began, and its target from there.
+            let start = offset - run.done as f64;
+            let to = (start + run.curve.target() + delta as f64).clamp(0.0, max) - start;
+            run.curve.retarget(now, to);
+            return;
+        }
+        self.finish_scroll(now);
+        let to = (offset + delta as f64).clamp(0.0, max) - offset;
+        if to.abs() < 1.0 {
+            return;
+        }
+        self.smooth.run = Some(Run {
+            curve: ScrollCurve::new(ScrollDuration::Keyboard, 0.0, to, now),
+            done: 0,
+            by: By::Keys,
+            context,
+        });
+    }
+
+    /// Moves a running scroll on to `now`; true while it has further to go.
+    pub(crate) fn smooth_tick(&mut self, now: u64) -> bool {
+        let context = self.scroll_context();
+        let Some(run) = &mut self.smooth.run else {
+            return false;
+        };
+        if run.context != context {
+            self.smooth.run = None;
+            return false;
+        }
+        let at = run.curve.value(now).round() as i64;
+        let step = at - run.done;
+        run.done = at;
+        let (by, finished) = (run.by, run.curve.done(now));
+        if finished {
+            self.smooth.run = None;
+        }
+        // At an end nothing moves, and the rest of the curve would not.
+        if step != 0 && !self.scroll_step(by, step, now) {
+            self.smooth.run = None;
+            return false;
+        }
+        !finished
+    }
+
+    /// Lands a scroll still under way at its target at once, before another
+    /// kind of scroll starts.
+    fn finish_scroll(&mut self, now: u64) {
+        let Some(run) = self.smooth.run.take() else {
+            return;
+        };
+        let rest = run.curve.target().round() as i64 - run.done;
+        if run.context == self.scroll_context() && rest != 0 {
+            self.scroll_step(run.by, rest, now);
+        }
+    }
+
+    /// Scrolls `step` pixels; true if anything moved.
+    fn scroll_step(&mut self, by: By, step: i64, now: u64) -> bool {
+        match by {
+            By::Keys => {
+                let before = self.room().timeline.offset();
+                self.scroll_by(step);
+                before != self.room().timeline.offset()
+            }
+            By::Wheel(at) => {
+                let here = self.pointer;
+                if at.is_some() {
+                    self.pointer = at;
+                }
+                let moved = self.handle_event(Event::Scroll(step), now);
+                if self.pointer == at {
+                    self.pointer = here;
+                }
+                // The hover follows the pointer where it is now.
+                if here != at {
+                    self.refresh();
+                }
+                moved
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eased_scene() -> ChatScene {
+        smooth_scrolling(true);
+        let mut scene = ChatScene::new(1280, 800, 1000);
+        let (x, y) = (
+            scene.geometry.viewport.x + 200,
+            scene.geometry.viewport.y + 200,
+        );
+        scene.event(Event::Move(x, y), 0);
+        scene
+    }
+
+    fn offset(scene: &ChatScene) -> u64 {
+        scene.room().timeline.offset()
+    }
+
+    #[test]
+    fn a_notch_eases_over_chromes_curve() {
+        let mut scene = eased_scene();
+        let start = offset(&scene);
+        assert!(scene.event(Event::Wheel(-120), 1000));
+        // Nothing moves until a frame; then 200 ms of ease-in-out.
+        assert_eq!(offset(&scene), start);
+        assert!(scene.smooth_tick(1050));
+        let quarter = start - offset(&scene);
+        assert!(scene.smooth_tick(1100));
+        assert_eq!(start - offset(&scene), 60);
+        assert!(scene.smooth_tick(1150));
+        let three = start - offset(&scene);
+        assert!(quarter < 30 && three > 90, "{quarter} {three}");
+        assert!(!scene.smooth_tick(1200));
+        assert_eq!(start - offset(&scene), 120);
+        assert!(!scene.smooth_tick(1300));
+        assert_eq!(start - offset(&scene), 120);
+    }
+
+    #[test]
+    fn notches_in_a_row_add_up_without_a_jump() {
+        let mut scene = eased_scene();
+        let start = offset(&scene);
+        scene.event(Event::Wheel(-120), 0);
+        scene.smooth_tick(100);
+        let mid = start - offset(&scene);
+        scene.event(Event::Wheel(-120), 100);
+        scene.smooth_tick(116);
+        let next = start - offset(&scene);
+        assert!(next > mid && next - mid < 30, "{mid} {next}");
+        for t in (132..600).step_by(16) {
+            scene.smooth_tick(t);
+        }
+        assert_eq!(start - offset(&scene), 240);
+    }
+
+    #[test]
+    fn reduced_motion_and_touchpads_scroll_at_once() {
+        let mut scene = eased_scene();
+        let start = offset(&scene);
+        scene.event(Event::Scroll(-50), 0);
+        assert_eq!(start - offset(&scene), 50);
+        scene.images.reduce = true;
+        scene.event(Event::Wheel(-120), 0);
+        assert_eq!(start - offset(&scene), 170);
+        assert!(!scene.smooth_tick(500));
+        smooth_scrolling(false);
+        scene.images.reduce = false;
+        scene.event(Event::Wheel(-120), 0);
+        assert_eq!(start - offset(&scene), 290);
+    }
+
+    #[test]
+    fn keys_ease_in_nine_frames_and_stop_at_the_ends() {
+        let mut scene = eased_scene();
+        let view = scene.geometry.viewport.height;
+        let start = offset(&scene);
+        scene.event(Event::Key(Key::PageUp), 0);
+        assert_eq!(offset(&scene), start);
+        assert!(scene.smooth_tick(75));
+        assert!(!scene.smooth_tick(150));
+        assert_eq!((start - offset(&scene)) as i64, page_step(view));
+        scene.event(Event::Key(Key::Up), 200);
+        scene.smooth_tick(400);
+        assert_eq!((start - offset(&scene)) as i64, page_step(view) + LINE_STEP);
+        // End eases to the newest message and no further.
+        scene.event(Event::Key(Key::End), 500);
+        assert!(scene.smooth_tick(575));
+        assert!(!scene.smooth_tick(650));
+        assert_eq!(offset(&scene), start);
+        scene.event(Event::Key(Key::Down), 700);
+        assert!(!scene.smooth_tick(716));
+        assert_eq!(offset(&scene), start);
+    }
+
+    #[test]
+    fn a_wheel_stays_on_what_it_began_over() {
+        let mut scene = eased_scene();
+        let start = offset(&scene);
+        scene.event(Event::Wheel(-120), 0);
+        // The pointer leaves for the member list mid-scroll.
+        let x = scene.geometry.end() + 20;
+        scene.event(Event::Move(x, 300), 50);
+        for t in (66..400).step_by(16) {
+            scene.smooth_tick(t);
+        }
+        assert_eq!(start - offset(&scene), 120);
+        assert_eq!(scene.pointer, Some((x, 300)));
+    }
+
+    #[test]
+    fn page_steps_follow_chromium() {
+        let step = page_step(800);
+        if cfg!(target_os = "macos") {
+            assert_eq!(step, 760);
+        } else {
+            assert_eq!(step, 700);
+        }
+        assert_eq!(page_step(0), 1);
+    }
+
+    #[test]
+    fn frames_run_until_a_scroll_lands_and_then_stop() {
+        // The first quiet frame, ticking as the window would.
+        let quiet = |scene: &mut ChatScene, from: u64| {
+            (from..from + 2000).step_by(16).find(|&t| !scene.tick(t))
+        };
+        let mut scene = eased_scene();
+        let start = offset(&scene);
+        scene.event(Event::Wheel(-120), 1000);
+        let end = quiet(&mut scene, 1000).expect("the wheel kept frames coming");
+        assert!(end >= 1200, "{end}");
+        assert_eq!(start - offset(&scene), 120);
+        scene.event(Event::Key(Key::Down), 3000);
+        let end = quiet(&mut scene, 3000).expect("the keys kept frames coming");
+        assert!(end >= 3150, "{end}");
+        assert_eq!(start - offset(&scene), (120 - LINE_STEP) as u64);
+    }
+}

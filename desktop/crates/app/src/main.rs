@@ -536,6 +536,9 @@ impl State {
         let demo = matches!(mode, Mode::Benchmark | Mode::Idle);
         // Pictures an earlier run left behind go, away from the first frame.
         std::thread::spawn(|| pasted::Pasted::default().sweep());
+        // A person's session eases a wheel's scroll; the scripted runs keep
+        // theirs at once, so their frames stay the same.
+        stellarr_demo::smooth_scrolling(mode == Mode::Interactive);
         let mut scene = Session::new(wake.clone(), demo, mode == Mode::Smoke);
         let stage_bench = demo && stage_bench::setup(&mut scene);
         let mut state = Self {
@@ -895,6 +898,11 @@ impl State {
                 input.pasted.clear();
                 input.picture = None;
                 for action in actions {
+                    // The call's own window has no eased scrolling.
+                    let action = match action {
+                        Event::Wheel(delta) => Event::Scroll(delta),
+                        action => action,
+                    };
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.popout_event(action, now) {
                         self.redraw(if hover {

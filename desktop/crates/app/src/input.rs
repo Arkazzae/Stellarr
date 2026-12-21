@@ -11,6 +11,8 @@ use winit::{
 pub struct Input {
     modifiers: ModifiersState,
     remainder: f64,
+    /// A wheel's pixels not yet sent, as `remainder` for a touchpad's.
+    notches: f64,
     composing: bool,
     /// The talk key while it is held: its chord, for the release.
     talk: Option<Chord>,
@@ -71,6 +73,19 @@ fn typed(key: &WKey) -> Option<String> {
         _ => None,
     }
 }
+
+/// Pixels for one of winit's wheel lines, as Chrome turns the same input
+/// into pixels: on Windows a line is a notch, three lines of 100/3 px at
+/// the system's default (web_input_event_builders_win.cc); on macOS a
+/// Cocoa tick of 40 px (kScrollbarPixelsPerCocoaTick); on X11 and Wayland
+/// a notch of 120 px (kWheelScrollAmount, and value120 taken as pixels).
+const PIXELS_PER_LINE: f64 = if cfg!(windows) {
+    100.
+} else if cfg!(target_os = "macos") {
+    40.
+} else {
+    120.
+};
 
 /// The web's `KeyboardEvent.code` for a physical key; winit says Super for Meta.
 fn web_code(code: winit::keyboard::KeyCode) -> String {
@@ -439,11 +454,24 @@ impl Input {
                 state,
                 ..
             } if state.is_pressed() => Event::Secondary,
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.remainder -= match delta {
-                    MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 42.,
-                    MouseScrollDelta::PixelDelta(p) => p.y / scale,
-                };
+            // A wheel's notches ease, a touchpad's pixels scroll at once.
+            WindowEvent::MouseWheel {
+                delta: MouseScrollDelta::LineDelta(_, y),
+                ..
+            } => {
+                self.notches -= f64::from(y) * PIXELS_PER_LINE;
+                let delta = self.notches as i64;
+                self.notches -= delta as f64;
+                if delta == 0 {
+                    return None;
+                }
+                Event::Wheel(delta)
+            }
+            WindowEvent::MouseWheel {
+                delta: MouseScrollDelta::PixelDelta(p),
+                ..
+            } => {
+                self.remainder -= p.y / scale;
                 let delta = self.remainder as i64;
                 self.remainder -= delta as f64;
                 if delta == 0 {
@@ -592,6 +620,20 @@ mod tests {
             input.translate(wheel, 2.),
             Some(Event::Scroll(-1))
         ));
+        // A wheel's notch is a whole step of pixels whatever the scale.
+        let notch = WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::LineDelta(0., -1.),
+            phase: TouchPhase::Moved,
+        };
+        let step = PIXELS_PER_LINE as i64;
+        assert!(matches!(input.translate(notch, 2.), Some(Event::Wheel(d)) if d == step));
+        let half = WindowEvent::MouseWheel {
+            device_id,
+            delta: MouseScrollDelta::LineDelta(0., 0.5),
+            phase: TouchPhase::Moved,
+        };
+        assert!(matches!(input.translate(half, 1.), Some(Event::Wheel(d)) if d == -step / 2));
     }
 
     #[test]

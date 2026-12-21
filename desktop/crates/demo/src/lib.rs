@@ -58,7 +58,9 @@ use shell::*;
 mod live;
 mod reading;
 mod settings_security;
+mod smooth;
 pub use settings_security::{Ceremony, Page as SecurityPage};
+pub use smooth::smooth_scrolling;
 mod typing;
 mod view;
 pub use live::{Action, Message};
@@ -256,6 +258,8 @@ pub struct ChatScene {
     fade: Fade,
     action: Option<Action>,
     preedit: String,
+    /// A wheel's or a key's scroll easing to its target.
+    smooth: smooth::Smooth,
 }
 
 impl ChatScene {
@@ -314,6 +318,7 @@ impl ChatScene {
             fade: Fade::default(),
             action: None,
             preedit: String::new(),
+            smooth: Default::default(),
         };
         // Account for toolbar space and wrapped placeholders on the first frame.
         scene.resize(width, height);
@@ -447,6 +452,9 @@ impl ChatScene {
         use Control::*;
         if self.pointer_event(&event) {
             return true;
+        }
+        if let Event::Wheel(delta) = event {
+            return self.wheel(delta, now_ms);
         }
         if matches!(event, Event::Blur) {
             self.blur_memo();
@@ -732,15 +740,19 @@ impl ChatScene {
                     self.activate(c)
                 }
             }
-            Event::Key(Key::PageUp) => self.scroll_by(-i64::from(self.geometry.viewport.height)),
-            Event::Key(Key::PageDown) => self.scroll_by(i64::from(self.geometry.viewport.height)),
+            Event::Key(Key::PageUp) => {
+                self.key_scroll(-smooth::page_step(self.geometry.viewport.height), now_ms)
+            }
+            Event::Key(Key::PageDown) => {
+                self.key_scroll(smooth::page_step(self.geometry.viewport.height), now_ms)
+            }
             Event::Key(Key::Up) if focused == Some(Input) && self.edit_last_on_up() => {}
             Event::Key(key) if editing => self.edit_key(key, false),
-            Event::Key(Key::Up) => self.scroll_by(-48),
-            Event::Key(Key::Down) => self.scroll_by(48),
+            Event::Key(Key::Up) => self.key_scroll(-smooth::LINE_STEP, now_ms),
+            Event::Key(Key::Down) => self.key_scroll(smooth::LINE_STEP, now_ms),
 
-            Event::Key(Key::Home) => self.scroll_by(i64::MIN),
-            Event::Key(Key::End) => self.scroll_by(i64::MAX),
+            Event::Key(Key::Home) => self.key_scroll(i64::MIN, now_ms),
+            Event::Key(Key::End) => self.key_scroll(i64::MAX, now_ms),
             _ => return false,
         }
         if body_changed && focused == Some(Input) {
@@ -759,6 +771,7 @@ impl ChatScene {
         true
     }
     pub fn tick(&mut self, now_ms: u64) -> bool {
+        let scrolling = self.smooth_tick(now_ms);
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
@@ -778,6 +791,7 @@ impl ChatScene {
             | self.clip_tick(now_ms)
             | self.toolbar_tick(now_ms)
             || busy
+            || scrolling
     }
 }
 
