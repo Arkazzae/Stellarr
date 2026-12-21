@@ -490,7 +490,30 @@ impl ChatScene {
             || self.activity.session.as_ref().is_some_and(|s| s.confirm)
             || matches!(self.activity_mode(), Some(Mode::Room | Mode::Full))
     }
+    /// The call banner and the voice bar are drawn over everything, the
+    /// activity included: the pointer over them is theirs.
+    fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
+        at.is_some_and(|(x, y)| {
+            self.banner().is_some_and(|(r, ..)| r.contains(x, y))
+                || self.voice_overlay().is_some_and(|r| r.contains(x, y))
+        })
+    }
+    /// A surface the app draws over the activity takes the input first.
+    pub(super) fn activity_covered(&self, mode: Mode) -> bool {
+        mode != Mode::Full
+            && (self.tools.is_open()
+                || self.appearance.open
+                || self.gifs.open()
+                || self.emoji.is_open()
+                || self.shell.card.is_some()
+                || self.suggesting()
+                || (self.panel.open && self.geometry.w < 1280)
+                || (mode == Mode::Room && self.shell.drawer))
+    }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
+        if self.under_banner(self.pointer) {
+            return None;
+        }
         if self.activity.picker.is_some() {
             return Some(self.picker_cursor());
         }
@@ -498,6 +521,19 @@ impl ChatScene {
     }
     pub(crate) fn activity_event(&mut self, event: &Event, now: u64) -> bool {
         self.activity.clock = now;
+        let at = match event {
+            Event::Move(x, y) => Some((*x, *y)),
+            Event::Down | Event::Up | Event::Scroll(_) => self.pointer,
+            _ => None,
+        };
+        let dragging = self
+            .activity
+            .session
+            .as_ref()
+            .is_some_and(|s| s.drag.is_some());
+        if !dragging && self.under_banner(at) {
+            return false;
+        }
         if self.activity.picker.is_some() {
             self.picker_event(event);
             return true;

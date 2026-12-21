@@ -182,6 +182,13 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
             }
             assert!(r.x >= 0 && r.x + r.width as i32 <= w as i32, "{w}: {r:?}");
         }
+        // The category wraps with the pills instead of running off the card.
+        for (card, end) in layout.category_ends() {
+            assert!(
+                end <= card.x + card.width as i32 - 14,
+                "{w}: {card:?} {end}"
+            );
+        }
         shot(&c, &format!("picker-{w}"));
         // A web-only card says why and never asks the server.
         let web = c
@@ -541,6 +548,30 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(rx.try_recv(), Ok(Input::Restart(9))));
+}
+
+#[test]
+fn surfaces_over_the_activity_take_the_input_first() {
+    let mut c = scene(1280);
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    let choice = session_target(&c, window::Target::Choice(1)).unwrap();
+    // The appearance settings are drawn over the room: a click and a digit
+    // there are theirs, not answers.
+    c.appearance.open = true;
+    c.event(
+        Event::Move(choice.x + 10, choice.y + choice.height as i32 / 2),
+        0,
+    );
+    assert_eq!(c.activity_cursor(), None);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    c.event(Event::Text("2".into()), 0);
+    assert!(rx.try_recv().is_err());
+    c.appearance.open = false;
+    c.event(Event::Text("2".into()), 0);
+    assert!(matches!(rx.try_recv(), Ok(Input::Answer(3, 1))));
 }
 
 #[test]

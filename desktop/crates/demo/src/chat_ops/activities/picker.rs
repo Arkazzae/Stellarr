@@ -267,6 +267,16 @@ pub(super) struct Layout {
     height: u32,
 }
 impl Layout {
+    /// Each card with where its category word ends.
+    #[cfg(test)]
+    pub(super) fn category_ends(&self) -> Vec<(Rect, i32)> {
+        let cards = self.cards.iter();
+        let ends = cards.filter_map(|c| {
+            c.category
+                .map(|(x, _, w)| (c.rect, x + width(w, 12) as i32))
+        });
+        ends.collect()
+    }
     pub(super) fn max_scroll(&self) -> u32 {
         self.height.saturating_sub(self.body.height)
     }
@@ -644,11 +654,15 @@ impl ChatScene {
             description.truncate(2);
             description[1] = fit(&format!("{}…", description[1]), 13, inner);
         }
-        let pills = self.pills(p, e);
+        // The category flows after the pills and wraps as they do.
+        let widths = self
+            .pills(p, e)
+            .into_iter()
+            .map(|(pill, label)| pill_width(pill, &label))
+            .chain(category_of(e).map(category_width));
         let mut rows = 1;
         let mut x = 0;
-        for (pill, label) in &pills {
-            let pw = pill_width(*pill, label);
+        for pw in widths {
             if x > 0 && x + pw > inner {
                 rows += 1;
                 x = 0;
@@ -723,12 +737,13 @@ impl ChatScene {
             pills.push((pill, Rect::new(x, y, pw, 24)));
             x += pw as i32 + 6;
         }
-        let category = e
-            .categories
-            .as_ref()
-            .and_then(|c| c.first())
-            .map(|c| group_name(c))
-            .map(|c| (x, y, c));
+        let category = category_of(e).map(|c| {
+            if x > rect.x + 14 && x + category_width(c) as i32 > rect.x + 14 + inner as i32 {
+                x = rect.x + 14;
+                y += 30;
+            }
+            (x, y, c)
+        });
         Card {
             index,
             rect,
@@ -1434,6 +1449,15 @@ impl ChatScene {
             );
         }
     }
+}
+fn category_of(e: &Entry) -> Option<&'static str> {
+    e.categories
+        .as_ref()
+        .and_then(|c| c.first())
+        .map(|c| group_name(c))
+}
+fn category_width(name: &str) -> u32 {
+    width(name, 12) + 4
 }
 fn pill_width(pill: Pill, label: &str) -> u32 {
     18 + width(label, 12) + if pill == Pill::Players { 18 } else { 0 }

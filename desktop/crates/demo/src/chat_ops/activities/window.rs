@@ -128,6 +128,25 @@ pub(super) fn quiz_layout(content: Rect, s: &Session) -> Quiz {
     }
 }
 
+/// What inside the content takes the pointer and Tab, and how tall the
+/// content is. The window, the bar and the dock ask only this.
+fn content_targets(content: Rect, s: &Session) -> (Vec<(Target, Rect)>, u32) {
+    match &s.content {
+        Content::Quiz(_) => {
+            let q = quiz_layout(content, s);
+            let targets = q.choices.iter().enumerate();
+            let targets = targets.map(|(i, (r, _))| (Target::Choice(i), *r)).collect();
+            (targets, q.height)
+        }
+    }
+}
+/// Whether the content takes digits and the arrows as its own keys.
+fn content_keys(s: &Session) -> bool {
+    match &s.content {
+        Content::Quiz(_) => true,
+    }
+}
+
 impl ChatScene {
     fn window_area(&self) -> Rect {
         let g = &self.geometry;
@@ -417,6 +436,9 @@ impl ChatScene {
     }
     pub(super) fn session_cursor(&self) -> Option<Cursor> {
         let s = self.activity.session.as_ref()?;
+        if !s.confirm && self.activity_covered(self.activity_mode()?) {
+            return None;
+        }
         if s.drag.is_some() {
             return Some(Cursor::Pointer);
         }
@@ -459,11 +481,11 @@ impl ChatScene {
             return None;
         }
         let s = self.activity.session.as_ref()?;
-        let quiz = quiz_layout(parts.content, s);
-        quiz.choices
-            .iter()
-            .position(|(r, _)| r.contains(x, y))
-            .map(Target::Choice)
+        content_targets(parts.content, s)
+            .0
+            .into_iter()
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(t, _)| t)
     }
     /// Targets in the order Tab visits them.
     fn session_order(&self, parts: &Parts) -> Vec<Target> {
@@ -471,8 +493,10 @@ impl ChatScene {
         let mut order: Vec<_> = if s.mode == Mode::Hidden {
             vec![]
         } else {
-            (0..quiz_layout(parts.content, s).choices.len())
-                .map(Target::Choice)
+            content_targets(parts.content, s)
+                .0
+                .into_iter()
+                .map(|(t, _)| t)
                 .collect()
         };
         order.extend(
@@ -492,8 +516,7 @@ impl ChatScene {
             self.confirm_event(event);
             return true;
         }
-        if mode != Mode::Full && (self.tools.is_open() || self.appearance.open || self.gifs.open())
-        {
+        if self.activity_covered(mode) {
             return false;
         }
         let parts = self.session_parts().unwrap();
@@ -581,8 +604,8 @@ impl ChatScene {
                 if !pointer.is_some_and(|(x, y)| parts.content.contains(x, y)) {
                     return within(pointer);
                 }
-                let quiz = quiz_layout(parts.content, s);
-                let max = quiz.height.saturating_sub(parts.content.height);
+                let height = content_targets(parts.content, s).1;
+                let max = height.saturating_sub(parts.content.height);
                 s.scroll = (i64::from(s.scroll) + d).clamp(0, i64::from(max)) as u32;
                 return true;
             }
@@ -617,7 +640,7 @@ impl ChatScene {
             }
             Event::Key(Key::Enter | Key::Submit) => fire = s.focus,
             Event::Text(t) if t == " " => fire = s.focus,
-            Event::Text(t) => {
+            Event::Text(t) if content_keys(s) => {
                 if let Some(d) = t.chars().next().and_then(|c| c.to_digit(10))
                     && t.chars().count() == 1
                     && d >= 1
@@ -655,7 +678,7 @@ impl ChatScene {
                 );
                 self.activity.frame = Some(s.frame);
             }
-            Event::Key(k @ (Key::Up | Key::Down)) => {
+            Event::Key(k @ (Key::Up | Key::Down)) if content_keys(s) => {
                 let choices = order
                     .iter()
                     .filter(|t| matches!(t, Target::Choice(_)))
