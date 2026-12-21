@@ -10,6 +10,7 @@ use stellarr_ui::icons::draw as icon;
 
 mod access;
 mod body;
+mod page;
 mod picker;
 mod quiz;
 mod rail;

@@ -4481,6 +4481,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "stellarr-client",
+ "stellarr-engine",
  "stellarr-ui",
  "unicode-segmentation",
 ]

@@ -12,6 +12,7 @@ harness = false
 accesskit = "0.25.2"
 stellarr-ui = { path = "../ui" }
 stellarr-client = { path = "../client" }
+stellarr-engine = { path = "../engine" }
 unicode-segmentation = "1"
 
 [dev-dependencies]

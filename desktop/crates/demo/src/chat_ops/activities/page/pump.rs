@@ -1,0 +1,391 @@
+//! The thread that owns one helper. It starts the helper, sends it all the
+//! page is given, takes every picture it paints, answers the bridge, and
+//! closes it when the body lets go. It is the only writer to the helper; the
+//! UI thread only queues messages for it and reads what it shares, so it
+//! never waits for the engine.
+use super::setup::Setup;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use stellarr_client::chat_ops::activities::{Caller, DockAsk, Local, local};
+use stellarr_engine::{Engine, FromHelper, Open, Picture, ToHelper};
+
+/// How long a helper whose body went has to close before it is stopped.
+const ON_DROP: Duration = Duration::from_secs(5);
+/// What a page hears when the app has no room to ask for it.
+const ENDED: &str = r#"{"error":"The activity has ended.","status":410,"code":"unavailable"}"#;
+
+pub(super) type Waker = Arc<dyn Fn() + Send + Sync>;
+/// A picture size in pixels and the scale that keeps the page's own box.
+pub(super) type Size = (u32, u32, f32);
+
+pub(super) enum Msg {
+    /// The helper said something: read all it said.
+    Heard,
+    Resize(Size),
+    Send(ToHelper),
+    /// Close the helper, waiting this long for it.
+    Stop(Duration),
+}
+
+/// Why a page cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Failure {
+    /// The helper did not start or did not say hello in time.
+    Start,
+    /// The helper crashed or went away.
+    Stopped,
+}
+
+/// What the UI hears of once, in order.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Note {
+    /// The page's focus left past its last stop (true) or its first.
+    Left(bool),
+    /// The page asks to see the dock a moment.
+    Peek,
+    /// A download was saved under this name.
+    Saved(String),
+}
+
+/// The page's state as the pump last heard it.
+#[derive(Default)]
+pub(super) struct Status {
+    /// The host page's own document loaded.
+    pub ready: bool,
+    pub failure: Option<Failure>,
+    /// CEF's cursor number.
+    pub cursor: u32,
+    /// The page keeps full screen's bottom edge (`shell.dock.hold`).
+    pub held: bool,
+    pub notes: Vec<Note>,
+    /// Something drawn changed since the UI last looked.
+    pub changed: bool,
+}
+
+/// What the pump and the UI share.
+pub(super) struct Shared {
+    /// Always whole: every frame changes only its dirty part.
+    pub picture: Mutex<Picture>,
+    status: Mutex<Status>,
+    shown: AtomicBool,
+    /// A picture arrived that the UI has not drawn; one wake covers many.
+    pub fresh: AtomicBool,
+    wake: Option<Waker>,
+}
+
+impl Shared {
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake()
+        }
+    }
+    pub(super) fn status(&self) -> MutexGuard<'_, Status> {
+        self.status.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// A change the UI draws; it is woken for it only while it shows the page.
+    fn change(&self, change: impl FnOnce(&mut Status) -> bool) {
+        let changed = {
+            let mut status = self.status();
+            let changed = change(&mut status);
+            status.changed |= changed;
+            changed
+        };
+        if changed && self.shown.load(Ordering::Relaxed) {
+            self.wake()
+        }
+    }
+    pub(super) fn note(&self, note: Note) {
+        self.status().notes.push(note);
+        self.wake()
+    }
+    fn fail(&self, failure: Failure) {
+        {
+            let mut status = self.status();
+            status.failure.get_or_insert(failure);
+            status.changed = true;
+        }
+        self.wake()
+    }
+    fn frame(&self) {
+        if self.shown.load(Ordering::Relaxed) && !self.fresh.swap(true, Ordering::AcqRel) {
+            self.wake()
+        }
+    }
+}
+
+/// One helper start, as the body holds it. Dropping it closes the helper
+/// without waiting.
+pub(super) struct Run {
+    tx: Sender<Msg>,
+    pub shared: Arc<Shared>,
+    done: Receiver<()>,
+}
+
+impl Run {
+    /// Starts a pump thread that starts the helper with `open`, at `size`.
+    pub(super) fn start(
+        setup: Arc<Setup>,
+        open: Open,
+        size: Size,
+        shown: bool,
+        caller: Option<Caller>,
+        wake: Option<Waker>,
+    ) -> Run {
+        let shared = Arc::new(Shared {
+            picture: Mutex::new(Picture::default()),
+            status: Mutex::new(Status::default()),
+            shown: AtomicBool::new(shown),
+            fresh: AtomicBool::new(false),
+            wake,
+        });
+        let (tx, rx) = channel();
+        let (finished, done) = channel();
+        let pump = Pump {
+            setup,
+            shared: shared.clone(),
+            tx: tx.clone(),
+            caller,
+            size: None,
+            stopping: false,
+        };
+        let started = std::thread::Builder::new()
+            .name("activity-page".into())
+            .spawn(move || pump.run(rx, open, size, finished));
+        if started.is_err() {
+            shared.fail(Failure::Start);
+        }
+        Run { tx, shared, done }
+    }
+    pub(super) fn send(&self, message: ToHelper) {
+        let _ = self.tx.send(Msg::Send(message));
+    }
+    pub(super) fn resize(&self, size: Size) {
+        let _ = self.tx.send(Msg::Resize(size));
+    }
+    pub(super) fn show(&self, shown: bool) {
+        self.shared.shown.store(shown, Ordering::Relaxed);
+    }
+    /// Closes the helper and waits for it to be gone and its profile
+    /// removed, up to `patience` and a little more.
+    pub(super) fn stop(self, patience: Duration) {
+        let _ = self.tx.send(Msg::Stop(patience));
+        let _ = self
+            .done
+            .recv_timeout(patience + Duration::from_millis(500));
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Msg::Stop(ON_DROP));
+    }
+}
+
+struct Pump {
+    setup: Arc<Setup>,
+    shared: Arc<Shared>,
+    /// Its own queue, for the helper's wake and the room's replies.
+    tx: Sender<Msg>,
+    caller: Option<Caller>,
+    /// The size the helper was told last.
+    size: Option<Size>,
+    /// The close is ours: the helper going away is no failure.
+    stopping: bool,
+}
+
+impl Pump {
+    fn run(mut self, rx: Receiver<Msg>, open: Open, size: Size, finished: Sender<()>) {
+        #[cfg(test)]
+        self.setup
+            .watch
+            .runs
+            .lock()
+            .unwrap()
+            .push(self.shared.clone());
+        let tx = self.tx.clone();
+        let wake = Box::new(move || {
+            let _ = tx.send(Msg::Heard);
+        });
+        let profile = self.setup.profile().ok();
+        let started = match &profile {
+            Some(profile) => self.setup.spawn(profile, wake).ok(),
+            None => None,
+        };
+        let Some((engine, events)) = started else {
+            self.shared.fail(Failure::Start);
+            // The body still holds this start; it lets go with a stop.
+            for msg in &rx {
+                if matches!(msg, Msg::Stop(_)) {
+                    break;
+                }
+            }
+            finish(profile);
+            let _ = finished.send(());
+            return;
+        };
+        #[cfg(test)]
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let watch = &self.setup.watch;
+            watch.starts.fetch_add(1, Relaxed);
+            *watch.pid.lock().unwrap() = engine.pid();
+        }
+        // The helper makes the browser on `Open`, at the size it was told.
+        self.resize(&engine, size);
+        let downloads = self
+            .setup
+            .downloads()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let _ = engine.send(&ToHelper::Open(Open { downloads, ..open }));
+        self.drain(&engine, &events);
+        let mut patience = ON_DROP;
+        for msg in &rx {
+            match msg {
+                Msg::Heard => self.drain(&engine, &events),
+                Msg::Resize(size) => self.resize(&engine, size),
+                Msg::Send(message) => {
+                    let _ = engine.send(&message);
+                }
+                Msg::Stop(wait) => {
+                    patience = wait;
+                    break;
+                }
+            }
+        }
+        self.stopping = true;
+        engine.close(patience);
+        drop(engine);
+        finish(profile);
+        let _ = finished.send(());
+    }
+
+    fn resize(&mut self, engine: &Engine, size: Size) {
+        if self.size != Some(size) {
+            self.size = Some(size);
+            let (width, height, scale) = size;
+            let _ = engine.send(&ToHelper::Resize {
+                width,
+                height,
+                scale,
+            });
+        }
+    }
+
+    fn drain(&mut self, engine: &Engine, events: &Receiver<FromHelper>) {
+        while let Ok(message) = events.try_recv() {
+            self.hear(engine, message)
+        }
+    }
+
+    fn hear(&mut self, engine: &Engine, message: FromHelper) {
+        match message {
+            FromHelper::Frame {
+                slot,
+                width,
+                height,
+                dirty,
+            } => {
+                // Every frame is taken, shown or not: each changes only its
+                // dirty part of the picture.
+                #[cfg(test)]
+                let started = std::time::Instant::now();
+                let taken = self
+                    .shared
+                    .picture
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take(engine, slot, width, height, dirty);
+                #[cfg(test)]
+                self.watch_frame(started.elapsed(), (width, height));
+                if taken.is_ok() {
+                    self.shared.frame()
+                }
+            }
+            FromHelper::Loaded {
+                main: true, status, ..
+            } => {
+                let ready = (200..300).contains(&status);
+                self.shared
+                    .change(|s| std::mem::replace(&mut s.ready, ready) != ready);
+            }
+            FromHelper::Cursor(kind) => self
+                .shared
+                .change(|s| std::mem::replace(&mut s.cursor, kind) != kind),
+            FromHelper::Bridge { id, body } => self.bridge(engine, id, body),
+            FromHelper::TakeFocus { next } => self.shared.note(Note::Left(next)),
+            FromHelper::Downloaded { name, .. } => self.shared.note(Note::Saved(name)),
+            FromHelper::Crashed { .. } => self.shared.fail(Failure::Stopped),
+            FromHelper::Closed if !self.stopping => self.shared.fail(Failure::Stopped),
+            #[cfg(test)]
+            FromHelper::Console { text, .. } => {
+                let start = self.setup.watch.starts.load(Ordering::Relaxed);
+                self.setup.watch.console.lock().unwrap().push((start, text));
+            }
+            // Sound reaches the call in the next stage; tests count it.
+            #[cfg(test)]
+            FromHelper::Audio { .. } => {
+                self.setup.watch.audio.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    fn watch_frame(&self, took: Duration, size: (u32, u32)) {
+        let watch = &self.setup.watch;
+        watch.frames.fetch_add(1, Ordering::Relaxed);
+        watch.takes.lock().unwrap().push(took);
+        *watch.size.lock().unwrap() = size;
+        watch
+            .first
+            .lock()
+            .unwrap()
+            .get_or_insert_with(std::time::Instant::now);
+    }
+
+    /// The dock is the app's and answered at once; every other request goes
+    /// to the room task, whose answer comes back through this queue.
+    fn bridge(&self, engine: &Engine, id: u64, body: String) {
+        if let Some(Local::Dock(ask)) = local(&body) {
+            match ask {
+                DockAsk::Hold => self
+                    .shared
+                    .change(|s| !std::mem::replace(&mut s.held, true)),
+                DockAsk::Release => self
+                    .shared
+                    .change(|s| std::mem::replace(&mut s.held, false)),
+                DockAsk::Peek => self.shared.note(Note::Peek),
+            }
+            let body = "{}".into();
+            let _ = engine.send(&ToHelper::Reply { id, ok: true, body });
+            return;
+        }
+        let Some(caller) = &self.caller else {
+            let body = ENDED.into();
+            let _ = engine.send(&ToHelper::Reply {
+                id,
+                ok: false,
+                body,
+            });
+            return;
+        };
+        let tx = self.tx.clone();
+        caller.call(
+            body,
+            Box::new(move |ok, body| {
+                let _ = tx.send(Msg::Send(ToHelper::Reply { id, ok, body }));
+            }),
+        );
+    }
+}
+
+/// Removes a profile once its helper is gone.
+fn finish(profile: Option<PathBuf>) {
+    if let Some(profile) = profile {
+        let _ = std::fs::remove_dir_all(profile);
+    }
+}
