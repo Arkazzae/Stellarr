@@ -16,6 +16,19 @@ pub(crate) struct ThreadBox {
     pub touch: bool,
 }
 
+impl ThreadBox {
+    /// Where what stands on the box begins: the bar of scheduled replies
+    /// rests here, and everything over the field stacks from it.
+    pub(crate) fn top(&self) -> i32 {
+        self.frame.y
+    }
+    /// The box as what stands on it sees it: its edges, lifted to `top`.
+    pub(crate) fn base(&self) -> Rect {
+        let f = self.frame;
+        Rect::new(f.x, self.top(), f.width, f.height)
+    }
+}
+
 impl ChatScene {
     pub(crate) fn thread_draft(&self) -> Option<&Draft> {
         let t = self.panel.reader.as_ref()?;
@@ -76,7 +89,7 @@ impl ChatScene {
     /// The top of what stands on the thread's field: the bar of scheduled
     /// replies over it, or the field itself.
     pub(crate) fn thread_field_top(&self, b: &ThreadBox) -> i32 {
-        b.frame.y - self.thread_waiting_reserve()
+        b.top() - self.thread_waiting_reserve()
     }
     /// The transcript between the header and what stands on the field.
     fn thread_body_over(&self, r: Rect, b: &ThreadBox) -> Rect {
@@ -135,7 +148,7 @@ impl ChatScene {
         }
         let laid = self.thread_box(r);
         let b = self.thread_body_over(r, &laid);
-        let show = self.thread_waiting_show(laid.frame);
+        let show = self.thread_waiting_show(laid.base());
         let row_hit = if matches!(e, Event::Down | Event::Up) {
             self.panel
                 .pointer
@@ -511,9 +524,9 @@ impl ChatScene {
             .live
             .as_ref()
             .is_some_and(|l| l.pending[self.active].is_some());
-        if let Some(show) = self.thread_waiting_show(laid.frame) {
+        if let Some(show) = self.thread_waiting_show(laid.base()) {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
-            self.paint_thread_waiting(s, laid.frame, (look(show).hover, ring));
+            self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
         self.paint_box(s, laid.frame, focused);
         self.paint_lead(s, laid.lead, look(laid.lead), focused);

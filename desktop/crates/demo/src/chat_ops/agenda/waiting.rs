@@ -216,9 +216,10 @@ impl ChatScene {
             0
         }
     }
-    /// **Pokaż** over the thread's field.
-    pub(crate) fn thread_waiting_show(&self, field: Rect) -> Option<Rect> {
-        self.thread_waiting().map(|_| show_button(frame(field)))
+    /// **Pokaż** over the thread's field. `base` is the box lifted to where
+    /// what stands on it begins: `ThreadBox::base`.
+    pub(crate) fn thread_waiting_show(&self, base: Rect) -> Option<Rect> {
+        self.thread_waiting().map(|_| show_button(frame(base)))
     }
     /// The thread bar's words now, in the web's words for a thread.
     pub(crate) fn thread_waiting_words(&self) -> Option<(String, String)> {
@@ -229,13 +230,13 @@ impl ChatScene {
     pub(crate) fn paint_thread_waiting(
         &self,
         s: &mut Surface,
-        field: Rect,
+        base: Rect,
         (hover, focus): (bool, bool),
     ) {
         let Some((count, rest)) = self.thread_waiting_words() else {
             return;
         };
-        let bar = frame(field);
+        let bar = frame(base);
         let line = self.role_tint(4, 15);
         paint(
             s,

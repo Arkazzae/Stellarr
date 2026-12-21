@@ -17,7 +17,7 @@ impl ChatScene {
         }
         stops.push(Some(Hit::Close));
         // The bar stands over the field, before the plus, as on the web.
-        if self.thread_waiting_show(laid.frame).is_some() {
+        if self.thread_waiting_show(laid.base()).is_some() {
             stops.push(Some(Hit::ShowScheduled));
         }
         stops.extend([Some(Hit::Extras), None]);
@@ -46,7 +46,7 @@ impl ChatScene {
             Some(Hit::Format) => slot(Control::Format),
             Some(Hit::Emoji) => slot(Control::Emoji),
             Some(Hit::Tool(c)) => slot(c),
-            Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.frame),
+            Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Discard | Hit::Style(_)) => None,
         }
     }
