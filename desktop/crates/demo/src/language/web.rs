@@ -1293,8 +1293,17 @@ macro_rules! web {
     ("voice.inputMode") => { tr!("Tryb mikrofonu", "Input mode", "Eingabemodus") };
     ("voice.mediaSessionChannel") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("voice.microphone") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
+    ("voice.noise.activeBrowser") => { tr!("redukcja przeglądarki", "browser noise reduction", "Browser-Rauschunterdrückung") };
+    ("voice.noise.browser") => { tr!("Przeglądarki", "Browser", "Browser") };
+    ("voice.noise.browserHint") => { tr!("Wbudowana redukcja szumu. Zawsze dostępna.", "Built-in noise reduction. Always available.", "Eingebaute Geräuschreduzierung. Immer verfügbar.") };
+    ("voice.noise.gtcrn") => { tr!("GTCRN", "GTCRN", "GTCRN") };
+    ("voice.noise.gtcrnHint") => { tr!("Nowsza sieć neuronowa. Lepsza na klawiaturę, jedzenie i nagłe dźwięki; zużywa więcej CPU.", "A newer neural network. Better on keyboards, eating and sudden sounds; uses more CPU.", "Ein neueres neuronales Netzwerk. Besser auf Tastaturen, Essen und plötzliche Geräusche; verbraucht mehr CPU.") };
     ("voice.noise.off") => { tr!("Wyłączona", "Off", "Aus") };
     ("voice.noise.offHint") => { tr!("Surowy dźwięk z mikrofonu.", "Raw microphone audio.", "Unverarbeiteter Mikrofonton.") };
+    ("voice.noise.rnnoise") => { tr!("RNNoise", "RNNoise", "RNNoise") };
+    ("voice.noise.rnnoiseHint") => { tr!("Sieć neuronowa działająca lokalnie. Mocniejsza przy szumie tła.", "A local neural network. Stronger against background noise.", "Ein lokales neuronales Netz. Stärker gegen Hintergrundgeräusche.") };
+    ("voice.noise.speex") => { tr!("Speex", "Speex", "Speex") };
+    ("voice.noise.speexHint") => { tr!("Klasyczny filtr DSP. Najlżejszy i najsłabszy.", "A classic DSP filter. The lightest and the weakest.", "Ein klassischer DSP-Filter. Die leichtesten und schwächsten.") };
     ("voice.noise.summaryOff") => { tr!("bez redukcji szumu", "no noise reduction", "keine Rauschunterdrückung") };
     ("voice.noiseReduction") => { tr!("Redukcja szumu", "Noise reduction", "Rauschunterdrückung") };
     ("voice.pictureHeldBack") => { tr!("Obraz wstrzymany: za słabe łącze", "Video paused: your connection is too weak", "Video angehalten: Ihre Verbindung ist zu schwach") };

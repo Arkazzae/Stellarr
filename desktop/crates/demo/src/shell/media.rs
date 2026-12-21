@@ -39,7 +39,7 @@ fn params() -> [&'static str; 17] {
         tr!("Głośność", "Volume", "Lautstärke"),
         tr!("Mówienie", "Input mode", "Sprechen"),
         "Opus",
-        tr!("Odszumianie", "Denoise", "Entrauschen"),
+        web!("voice.noiseReduction"),
         "Echo · AEC3",
         "Auto · AGC2",
         tr!("Bramka", "Gate", "Gate"),
@@ -504,7 +504,11 @@ impl ChatScene {
             } {
                 let id = page * 4 + row;
                 let top = bottom - 198 + row as i32 * 40;
-                let value = v.parameter(id);
+                let value = if id == 4 {
+                    menus::noise_label(v.choice(4)).into()
+                } else {
+                    v.parameter(id)
+                };
                 let vx = end - 42 - width(&value, 13) as i32;
                 label(s, x + 42, top, vx - 3, params()[id as usize], 13, BODY);
                 label(s, vx, top, end - 40, &value, 13, LILAC);

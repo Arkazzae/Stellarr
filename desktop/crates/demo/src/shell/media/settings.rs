@@ -38,7 +38,7 @@ fn names() -> [&'static str; 17] {
         tr!("Głośność", "Volume", "Lautstärke"),
         web!("voice.inputMode"),
         "Opus",
-        tr!("Odszumianie", "Denoise", "Entrauschen"),
+        web!("voice.noiseReduction"),
         web!("voice.echoCancellation"),
         tr!("Auto. poziom", "Auto gain", "Auto-Pegel"),
         tr!("Bramka mowy", "Voice gate", "Sprachfilter"),
@@ -243,7 +243,15 @@ impl Settings {
                             tr!("Otwarty mikrofon", "Open mic", "Offenes Mikrofon").into()
                         }
                     }
-                    4 => value = format!("WebRTC · {value}"),
+                    4 => {
+                        let mode = v.choice(4);
+                        value = super::menus::noise_label(mode).into();
+                        // One line under the name; the menu has room for all of it.
+                        let space = (right - 84 - x).max(0) as u32;
+                        let hint =
+                            super::dock::ellipsize(super::menus::noise_hint(mode), 12, space);
+                        draw(s, x, y + 22, &hint, 12, DIM);
+                    }
                     5 => value = format!("AEC3 · {value}"),
                     6 => value = format!("AGC2 · {value}"),
                     7 if v.push_to_talk() => {

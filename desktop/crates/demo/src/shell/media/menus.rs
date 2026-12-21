@@ -87,16 +87,35 @@ fn opus_label(i: u8) -> &'static str {
         _ => web!("voice.profile.studio"),
     }
 }
-fn noise_label(i: u8) -> &'static str {
+/// The web's names of the noise modes, in its order: the built-in
+/// suppressor first, raw sound last.
+pub(crate) fn noise_label(i: u8) -> &'static str {
     match i {
-        0 => web!("voice.noise.off"),
-        1 => tr!("Łagodna", "Light", "Leicht"),
-        2 => tr!("Średnia", "Medium", "Mittel"),
-        3 => tr!("Mocna", "Strong", "Stark"),
-        _ => tr!("Najmocniejsza", "Strongest", "Am stärksten"),
+        0 => web!("voice.noise.browser"),
+        1 => web!("voice.noise.rnnoise"),
+        2 => web!("voice.noise.gtcrn"),
+        3 => web!("voice.noise.speex"),
+        _ => web!("voice.noise.off"),
     }
 }
-const NOISE: [&str; 5] = ["", "6 dB", "12 dB", "18 dB", "21 dB"];
+/// The line about the chosen mode, under the list and in the settings.
+pub(crate) fn noise_hint(i: u8) -> &'static str {
+    match i {
+        0 => web!("voice.noise.browserHint"),
+        1 => web!("voice.noise.rnnoiseHint"),
+        2 => web!("voice.noise.gtcrnHint"),
+        3 => web!("voice.noise.speexHint"),
+        _ => web!("voice.noise.offHint"),
+    }
+}
+/// How the head names the mode after the quality, as in "Premium, Speex".
+fn noise_summary(i: u8) -> &'static str {
+    match i {
+        0 => web!("voice.noise.activeBrowser"),
+        4 => web!("voice.noise.summaryOff"),
+        _ => noise_label(i),
+    }
+}
 /// Height and frame rate of each preset, in the client's index order.
 const CAMERA: [(u32, u32); 6] = [
     (540, 12),
@@ -206,15 +225,7 @@ impl ChatScene {
                 let (opus, noise) = (v.choice(3).min(5), v.choice(4).min(4));
                 rows.push(Row::Head(
                     web!("voiceBar.micDrawerTitle"),
-                    format!(
-                        "{}, {}",
-                        opus_label(opus),
-                        if noise == 0 {
-                            web!("voice.noise.summaryOff").to_string()
-                        } else {
-                            format!("Sonora {}", NOISE[noise as usize])
-                        }
-                    ),
+                    format!("{}, {}", opus_label(opus), noise_summary(noise)),
                 ));
                 rows.push(Row::Caption(web!("voiceBar.audioQuality")));
                 for i in 0..6 {
@@ -246,20 +257,11 @@ impl ChatScene {
                     rows.push(Row::Pick(
                         10 + i,
                         noise_label(i).into(),
-                        NOISE[i as usize].into(),
+                        String::new(),
                         i == noise,
                     ));
                 }
-                rows.push(Row::Hint(if noise == 0 {
-                    web!("voice.noise.offHint").into()
-                } else {
-                    tr!(
-                        "Sonora tłumi szum tła na tym komputerze. Wyższy poziom tłumi mocniej, ale może zniekształcić głos.",
-                        "Sonora removes background noise on this computer. A higher level removes more but can distort the voice.",
-                        "Sonora entfernt Hintergrundgeräusche auf diesem Computer. Eine höhere Stufe entfernt mehr, kann aber die Stimme verzerren."
-                    )
-                    .into()
-                }));
+                rows.push(Row::Hint(noise_hint(noise).into()));
                 rows.push(Row::Sep);
                 rows.push(Row::Footer(web!("voiceBar.moreSoundSettings")));
             }
