@@ -9,7 +9,7 @@ use crate::chat_ops::agenda::Scheduled;
 pub struct Plan {
     pub content: String,
     pub at: String,
-    pub paths: Vec<std::path::PathBuf>,
+    pub files: Vec<crate::chat_ops::uploads::Waiting>,
 }
 
 fn here(m: &Scheduled, id: &str) -> bool {

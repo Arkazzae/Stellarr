@@ -432,7 +432,7 @@ impl Chat {
     }
     async fn send(&mut self, text: &str) -> ResultWire<View> {
         let op = Op::Sealed {
-            paths: vec![],
+            files: vec![],
             conversation: self.id.clone(),
             peer: self.peer.clone(),
             text: text.into(),

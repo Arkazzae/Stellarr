@@ -19,6 +19,7 @@ mod room;
 use super::*;
 use drafts::Parked;
 use home::{Home, Tab};
+use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use stellarr_ui::text::{centred, centred_in, in_input};
@@ -43,10 +44,7 @@ pub(super) struct Panel {
     parked: std::collections::HashMap<String, Parked>,
     unlocked: bool,
     history: bool,
-    files: Vec<std::path::PathBuf>,
-    /// Files a confirmed send carried, for the app to remove what it wrote
-    /// for them.
-    delivered: Vec<std::path::PathBuf>,
+    files: Vec<Waiting>,
     security: Option<Security>,
     /// What this device keeps about each person's safety code, as the core
     /// last answered. A code said to differ blocks writing and calls until
@@ -1066,7 +1064,7 @@ impl ChatScene {
                 if here == Some(message.channel_id.as_str()) {
                     p.field = Draft::default();
                     p.retry = None;
-                    p.delivered.append(&mut p.files);
+                    p.files.clear();
                     p.scroll = 0;
                 }
                 p.append(message);
@@ -1388,21 +1386,7 @@ impl ChatScene {
                     && !p.home.find
                     && p.home.profile.is_none() =>
             {
-                if p.files.contains(&path) {
-                    p.notice = tr!(
-                        "Ten plik jest już na liście.",
-                        "File already added.",
-                        "Datei bereits hinzugefügt."
-                    );
-                    return;
-                }
-                if p.files.len() >= stellarr_client::social::MAX_ATTACHMENTS {
-                    p.notice = web!("pwa.shareFull");
-                    return;
-                }
-                p.notice = "";
-                p.files.push(path);
-                p.retry = None;
+                p.add_file(Source::Path(path));
                 return;
             }
             Event::Text(text) if p.editable() && !p.pending => {
@@ -1818,7 +1802,7 @@ impl ChatScene {
                         .clone();
                     if p.unlocked {
                         Op::Sealed {
-                            paths: p.files.clone(),
+                            files: p.files.clone(),
                             conversation,
                             peer,
                             text,
@@ -1830,7 +1814,7 @@ impl ChatScene {
                             peer,
                             text,
                             key,
-                            paths: p.files.clone(),
+                            files: p.files.clone(),
                         }
                     } else {
                         Op::Send {
@@ -1853,7 +1837,7 @@ impl ChatScene {
         }
         p.pending = true;
         p.transferring =
-            op.is_transfer() && !matches!(&op,Op::Sealed{paths,..} if paths.is_empty());
+            op.is_transfer() && !matches!(&op,Op::Sealed{files,..} if files.is_empty());
         p.hover = None;
         self.action = Some(Action::Social(op));
     }
@@ -1930,7 +1914,7 @@ impl ChatScene {
                     "Usuń · {}",
                     "Remove · {}",
                     "Entfernen · {}",
-                    p.file_name().unwrap_or_default().to_string_lossy()
+                    p.source.name()
                 )
             }),
             _ if !p.files.is_empty() && p.security.is_none() => Some(tr_fmt!(
@@ -2028,7 +2012,7 @@ impl ChatScene {
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
             if let Button::RemoveFile(i) = button {
                 s.rounded(r, 6, if hovered { LINE } else { FIELD });
-                let file = p.files[i].file_name().unwrap_or_default().to_string_lossy();
+                let file = p.files[i].source.name();
                 let right = r.x + r.width as i32;
                 label(
                     s,
@@ -2550,7 +2534,7 @@ mod tests {
         // The draft waits, out of the locked field, for the next unlock.
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert_eq!(scene.social.field.body, "draft");
-        assert_eq!(scene.social.files, [std::path::PathBuf::from("file")]);
+        assert_eq!(scene.social.file_names(), ["file"]);
         scene.social_result(View::AccountChanged);
         scene.social_result(View::History("dm".into(), page(true)));
         scene.social_result(View::AccountChanged);
@@ -2609,15 +2593,15 @@ mod tests {
                     .1,
             );
             scene.event(Event::Key(Key::Enter), 0);
-            let Some(Action::Social(Op::Sealed { paths, key, .. })) = scene.take_action() else {
+            let Some(Action::Social(Op::Sealed { files, key, .. })) = scene.take_action() else {
                 panic!()
             };
-            assert_eq!(paths.len(), 9);
-            assert!(!paths.contains(&"photo-4.png".into()));
+            assert_eq!(files.len(), 9);
+            assert!(files.iter().all(|f| f.source.name() != "photo-4.png"));
             scene.social_result(View::Error("cancelled"));
             scene.event(Event::Key(Key::Enter), 0);
             assert!(
-                matches!(scene.take_action(),Some(Action::Social(Op::Sealed{key:retry,paths:again,..})) if key == retry && paths==again)
+                matches!(scene.take_action(),Some(Action::Social(Op::Sealed{key:retry,files:again,..})) if key == retry && files==again)
             );
         }
     }
@@ -2633,7 +2617,7 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),
-            Some(Action::Social(Op::Sealed { paths, .. })) if paths.len() == 1
+            Some(Action::Social(Op::Sealed { files, .. })) if files.len() == 1
         ));
         scene.event(Event::Key(Key::Escape), 0);
         assert_eq!(
@@ -3011,7 +2995,7 @@ mod tests {
         press(&mut scene, Button::When(later::Spot::Confirm));
         press(&mut scene, Button::Submit);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content==":wave:test")
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,files,..}))) if files.len()==1 && id=="dm"&&peer=="maja"&&content==":wave:test")
         );
         scene.social_result(View::Error("błąd"));
         assert!(!scene.social.files.is_empty());
@@ -3111,24 +3095,20 @@ mod tests {
             .unwrap()
             .1;
         click(&mut scene, remove);
+        // A pasted picture goes in as a file, under the browser's name.
+        assert!(scene.pastes_files() && scene.paste_picture(1, 1, vec![0; 4]));
+        let names = ["first.png", "second.png", "image.png"];
+        assert_eq!(scene.social.file_names(), names);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,paths,..}))if conversation=="dm"&&peer=="maja"&&paths==[std::path::Path::new("first.png"), std::path::Path::new("second.png")])
+            matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,files,..}))if conversation=="dm"&&peer=="maja"&&files==scene.social.files)
         );
-        // Once the send is confirmed, its files are handed back for the app
-        // to remove what it wrote for them.
-        assert!(scene.take_delivered_files().is_empty());
+        // They wait until the send is confirmed.
+        assert_eq!(scene.social.file_names(), names);
         let mut sent = page(false).messages.remove(0);
         sent.channel_id = "dm".into();
         scene.social_result(View::Sent(sent));
-        assert_eq!(
-            scene.take_delivered_files(),
-            [
-                std::path::PathBuf::from("first.png"),
-                std::path::PathBuf::from("second.png")
-            ]
-        );
-        assert!(scene.take_delivered_files().is_empty());
+        assert!(scene.social.files.is_empty());
     }
     #[test]
     fn escape_in_a_conversation_keeps_it_open_with_its_draft_and_files() {

@@ -1,11 +1,12 @@
 //! A draft per conversation, as the web keeps one: leaving a conversation
 //! puts its words and files aside, and opening it brings them back. A change
 //! of protection, new account keys or a conversation gone from the list
-//! leaves them, as on the web. The app keeps the words between runs, sealed
-//! (`stellarr_client::drafts`); the files stay in memory.
+//! leaves them, as on the web. The app keeps them between runs, sealed
+//! (`stellarr_client::drafts`).
 use super::*;
 use crate::drafts::{Held, Spot};
 use stellarr_client::chat_ops::agenda::clock::Timestamp;
+use stellarr_client::drafts::Draft as Kept;
 
 /// A conversation's draft while another one, or none, is open: its words,
 /// its files, the key its send goes out with again and the time it was given
@@ -13,24 +14,34 @@ use stellarr_client::chat_ops::agenda::clock::Timestamp;
 #[derive(Default)]
 pub(super) struct Parked {
     field: Draft,
-    files: Vec<std::path::PathBuf>,
+    files: Vec<Waiting>,
     retry: Option<String>,
     at: Option<Timestamp>,
+}
+
+/// Puts the files of `kept` that are not among `files` before them.
+fn put_before(files: &mut Vec<Waiting>, kept: Vec<Waiting>) {
+    let new = |f: &Waiting| !files.iter().any(|there| there.id == f.id);
+    let back: Vec<_> = kept.into_iter().filter(new).collect();
+    files.splice(0..0, back);
 }
 
 impl Panel {
     /// Puts the open conversation's draft aside under its id before another
     /// view replaces it. What a security card's field holds is a code or a
-    /// password, never a draft, and is not kept.
+    /// password, never a draft, and is not kept; the files under the card are.
     pub(super) fn park_dm_draft(&mut self) {
         let Some(id) = self.conversation.as_ref().map(|(id, _)| id.clone()) else {
             return;
         };
+        let files = std::mem::take(&mut self.files);
         if self.backup_input() {
+            if !files.is_empty() {
+                put_before(&mut self.parked.entry(id).or_default().files, files);
+            }
             return;
         }
         let field = std::mem::take(&mut self.field);
-        let files = std::mem::take(&mut self.files);
         let retry = self.retry.take();
         let at = self.later.at.take();
         if !field.body.is_empty() || !files.is_empty() || at.is_some() {
@@ -76,59 +87,68 @@ impl Panel {
         self.used_from_parked(conversation, |d| d.at.is_some())
     }
     fn used_from_parked(&mut self, conversation: &str, went: impl Fn(&Parked) -> bool) {
-        if self.parked.get(conversation).is_some_and(went)
-            && let Some(sent) = self.parked.remove(conversation)
-        {
-            self.delivered.extend(sent.files);
+        if self.parked.get(conversation).is_some_and(went) {
+            self.parked.remove(conversation);
         }
     }
 
-    /// The words waiting in every conversation, the open one's field
-    /// included unless it holds a code.
+    /// What waits in every conversation, the open one's field included
+    /// unless it holds a code.
     pub(crate) fn held_drafts<'a>(&'a self, each: &mut impl FnMut(Spot<'a>, Held<'a>)) {
-        let mut tell = |id: &'a str, field: &'a Draft, at| {
-            if !field.body.is_empty() {
+        let open = self.conversation.as_ref().map(|(id, _)| id);
+        let ids = self.parked.keys();
+        for id in ids.chain(open.filter(|id| !self.parked.contains_key(*id))) {
+            let parked = self.parked.get(id);
+            let mut words = parked.map_or(("", None), |p| (p.field.body.as_str(), p.at));
+            let mut files: Vec<_> = parked.iter().flat_map(|p| &p.files).collect();
+            if Some(id) == open {
+                if !self.backup_input() && !self.field.body.is_empty() {
+                    words = (&self.field.body, self.later.at);
+                }
+                files.extend(&self.files);
+            }
+            let (text, at) = words;
+            if !text.is_empty() || !files.is_empty() {
                 let held = Held {
-                    text: &field.body,
+                    text,
                     code: None,
-                    at,
+                    at: at.filter(|_| !text.is_empty()),
+                    files,
                 };
                 each(Spot::Direct(id), held)
             }
-        };
-        let open = self.conversation.as_ref().map(|(id, _)| id.as_str());
-        let open = open.filter(|_| !self.backup_input() && !self.field.body.is_empty());
-        for (id, parked) in &self.parked {
-            if Some(id.as_str()) != open {
-                tell(id, &parked.field, parked.at)
-            }
-        }
-        if let Some(id) = open {
-            tell(id, &self.field, self.later.at)
         }
     }
-    /// Puts a kept draft in its conversation, unless words wait there.
-    pub(crate) fn put_draft(&mut self, id: &str, text: &str, at: Option<Timestamp>) {
+    /// Puts a kept draft in its conversation: its words unless some wait
+    /// there, and its files before those added since.
+    pub(crate) fn put_draft(&mut self, id: &str, kept: &Kept) {
         let open = self
             .conversation
             .as_ref()
             .is_some_and(|(open, _)| open == id);
-        if open && !self.backup_input() {
-            if !self.field.body.is_empty() {
-                return;
-            }
-            if self.security.is_none() && self.editable() {
-                self.field = Draft::kept(text);
-                self.later.at = at.or(self.later.at);
-                self.retry = None;
-                return;
-            }
+        let used = !self.field.body.is_empty() || !self.files.is_empty();
+        let takes = self.security.is_none() && self.editable();
+        let (field, files, retry, at) = if open && !self.backup_input() && (used || takes) {
+            let at = &mut self.later.at;
+            (&mut self.field, &mut self.files, &mut self.retry, at)
+        } else {
+            let Parked {
+                field,
+                files,
+                retry,
+                at,
+            } = self.parked.entry(id.to_owned()).or_default();
+            (field, files, retry, at)
+        };
+        let before = files.len();
+        put_before(files, kept.files.clone());
+        let words = field.body.is_empty() && !kept.text.is_empty();
+        if words {
+            *field = Draft::kept(&kept.text);
+            *at = kept.at.or(*at);
         }
-        let parked = self.parked.entry(id.to_owned()).or_default();
-        if parked.field.body.is_empty() {
-            parked.field = Draft::kept(text);
-            parked.at = at.or(parked.at);
-            parked.retry = None;
+        if words || files.len() > before {
+            *retry = None;
         }
     }
     /// Takes over the drafts of `old`, the scene of the same account that
@@ -136,7 +156,6 @@ impl Panel {
     pub(crate) fn adopt_drafts(&mut self, old: &mut Self) {
         old.park_dm_draft();
         self.parked.extend(old.parked.drain());
-        self.delivered.append(&mut old.delivered);
     }
     /// Says `msg` in the open conversation, if it is `id`.
     pub(crate) fn draft_notice(&mut self, id: &str, msg: &'static str) {
@@ -159,8 +178,27 @@ impl Panel {
 mod tests {
     use super::super::tests::{chat, click, page, person, state};
     use super::*;
-    use std::path::PathBuf;
     use stellarr_client::social::Encryption;
+
+    impl Panel {
+        /// The names of the files in the open field.
+        pub(crate) fn file_names(&self) -> Vec<String> {
+            self.files.iter().map(|f| f.source.name()).collect()
+        }
+    }
+    /// A kept draft of these words, or of a file of this name.
+    fn words(text: &str) -> Kept {
+        Kept {
+            text: text.to_owned().into(),
+            ..Kept::default()
+        }
+    }
+    fn file(name: &str) -> Kept {
+        Kept {
+            files: vec![Source::Path(name.into()).into()],
+            ..Kept::default()
+        }
+    }
 
     fn plain(id: &str, peer: &str) -> Conversation {
         Conversation {
@@ -223,7 +261,7 @@ mod tests {
         scene.event(Event::Text("do Oli".into()), 0);
         open(&mut scene, "a");
         assert_eq!(scene.social.field.body, "do Leona");
-        assert_eq!(scene.social.files, [PathBuf::from("mapa.png")]);
+        assert_eq!(scene.social.file_names(), ["mapa.png"]);
         // The same conversation read again, and a trip through the list,
         // bring it back as it was.
         open(&mut scene, "a");
@@ -342,7 +380,7 @@ mod tests {
                 let mut scene = chat();
                 social(&mut scene);
                 scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
-                scene.put_draft(Spot::Direct("dm"), "tajne", None, None);
+                scene.put_draft(Spot::Direct("dm"), &words("tajne"));
                 scene.social.security = Some(match &security {
                     Security::Unlock => Security::Unlock,
                     Security::Renew => Security::Renew,
@@ -354,7 +392,7 @@ mod tests {
                 let kept = [pair("dm", "tajne")];
                 assert_eq!(held(&scene), kept);
                 // A draft arriving from the disk leaves the code alone.
-                scene.put_draft(Spot::Direct("dm"), "stare", None, None);
+                scene.put_draft(Spot::Direct("dm"), &words("stare"));
                 assert_eq!(scene.social.field.body, typed);
                 match end {
                     0 => drop(scene.social_result(View::AccountChanged)),
@@ -416,8 +454,8 @@ mod tests {
         social(&mut scene);
         open(&mut scene, "a");
         scene.event(Event::Text("nowe".into()), 0);
-        scene.put_draft(Spot::Direct("a"), "stare", None, None);
-        scene.put_draft(Spot::Direct("b"), "do Oli", None, None);
+        scene.put_draft(Spot::Direct("a"), &words("stare"));
+        scene.put_draft(Spot::Direct("b"), &words("do Oli"));
         assert_eq!(scene.social.field.body, "nowe");
         assert_eq!(held(&scene), [pair("a", "nowe"), pair("b", "do Oli")]);
         // An empty open field takes the words at once.
@@ -425,6 +463,57 @@ mod tests {
         assert_eq!(scene.social.field.body, "do Oli");
         scene.event(Event::Text("!".into()), 0);
         assert_eq!(held(&scene)[1], pair("b", "do Oli!"));
+    }
+
+    /// The names of the files held for `id`.
+    fn held_files(scene: &ChatScene, id: &str) -> Vec<String> {
+        let mut names = vec![];
+        scene.held_drafts(|spot, held| {
+            if spot == Spot::Direct(id) {
+                names = held.files.iter().map(|f| f.source.name()).collect()
+            }
+        });
+        names
+    }
+
+    #[test]
+    fn files_are_held_and_come_back_before_those_added_since() {
+        let mut scene = chat();
+        social(&mut scene);
+        open(&mut scene, "a");
+        scene.event(Event::Drop("nowy.png".into()), 0);
+        let kept = file("stary.png");
+        scene.put_draft(Spot::Direct("a"), &kept);
+        scene.put_draft(Spot::Direct("a"), &kept);
+        assert_eq!(scene.social.file_names(), ["stary.png", "nowy.png"]);
+        scene.put_draft(Spot::Direct("b"), &file("dla-oli.png"));
+        assert_eq!(held_files(&scene, "a"), ["stary.png", "nowy.png"]);
+        open(&mut scene, "b");
+        assert_eq!(scene.social.file_names(), ["dla-oli.png"]);
+        assert_eq!(held_files(&scene, "a"), ["stary.png", "nowy.png"]);
+        // The next scene of the account takes them over.
+        let mut next = chat();
+        next.adopt_direct_drafts(&mut scene);
+        assert_eq!(held_files(&next, "a"), ["stary.png", "nowy.png"]);
+        assert_eq!(held_files(&next, "b"), ["dla-oli.png"]);
+    }
+
+    #[test]
+    fn a_code_card_takes_no_files_from_the_draft_under_it() {
+        let mut scene = chat();
+        social(&mut scene);
+        scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.event(Event::Drop("plan.pdf".into()), 0);
+        scene.social.security = Some(Security::Renew);
+        scene.event(Event::Text("KOD".into()), 0);
+        assert_eq!(held_files(&scene, "dm"), ["plan.pdf"]);
+        scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
+        assert_eq!(held_files(&scene, "dm"), ["plan.pdf"]);
+        assert!(held(&scene).iter().all(|(_, text)| text.is_empty()));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert_eq!(scene.social.file_names(), ["plan.pdf"]);
+        assert!(scene.social.field.body.is_empty());
     }
 
     #[test]

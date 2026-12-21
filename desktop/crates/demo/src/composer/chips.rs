@@ -8,7 +8,7 @@ use super::*;
 use std::collections::HashMap;
 use stellarr_client::chat_ops::{
     MAX_ATTACHMENTS, Op, ResultView,
-    uploads::{Refusal, Source},
+    uploads::{Refusal, Source, Waiting},
 };
 use stellarr_ui::text::centred;
 
@@ -32,17 +32,30 @@ pub(crate) enum State {
     /// On the server, under this id.
     Ready(String),
     Failed(Refusal),
+    /// Kept from an earlier run or another server's visit: it goes up once
+    /// the person says so, as on the web.
+    Restored,
 }
 
 pub(crate) struct Chip {
     pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) size: u64,
-    source: Source,
+    /// The file, under the id its draft is kept by.
+    file: Waiting,
     pub(crate) state: State,
 }
 
 impl Chip {
+    fn new(id: u64, file: Waiting, state: State) -> Self {
+        Self {
+            id,
+            name: file.source.name(),
+            size: file.source.size(),
+            file,
+            state,
+        }
+    }
     /// The tile's letters: web `fileExt(name, "?")`.
     fn badge(&self) -> String {
         match self.name.rfind('.') {
@@ -57,16 +70,18 @@ impl Chip {
     /// The line under the name: web `attachment.uploading`, or the failure
     /// in the web's words for its kind. A file on the server shows its size,
     /// which the web leaves out, and a pasted picture says it is being
-    /// prepared until its PNG starts to go.
+    /// prepared until its PNG starts to go. One kept from before says
+    /// nothing, as on the web: its button does.
     pub(crate) fn status(&self) -> String {
         match &self.state {
             State::Uploading { sent: 0, total: 0 }
-                if matches!(self.source, Source::Picture { .. }) =>
+                if matches!(self.file.source, Source::Picture { .. }) =>
             {
                 tr!("Przygotowywanie…", "Preparing…", "Wird vorbereitet…").into()
             }
             State::Uploading { .. } => web!("attachment.uploading").into(),
             State::Failed(refusal) => refused(*refusal).into(),
+            State::Restored => String::new(),
             State::Ready(_) => crate::channel_panel::materials::bytes(self.size),
         }
     }
@@ -82,6 +97,15 @@ impl Chip {
     }
     fn failed(&self) -> bool {
         matches!(self.state, State::Failed(_))
+    }
+    /// What the button that sends it up says, while it waits for a press:
+    /// again after a failure, or for the first time since it was kept.
+    fn press(&self) -> Option<&'static str> {
+        match self.state {
+            State::Failed(_) => Some(web!("attachment.retry")),
+            State::Restored => Some(web!("pwa.prepare")),
+            _ => None,
+        }
     }
 }
 
@@ -160,8 +184,43 @@ impl Chips {
     pub(crate) fn any(&self, place: impl Into<Place>) -> bool {
         !self.list(place).is_empty()
     }
-    pub(crate) fn anywhere(&self) -> bool {
-        self.rooms.values().any(|list| !list.is_empty())
+    /// The files waiting at `place`, in their order.
+    pub(crate) fn files(&self, place: impl Into<Place>) -> Vec<&Waiting> {
+        self.list(place).iter().map(|chip| &chip.file).collect()
+    }
+    /// Every field with files.
+    pub(crate) fn places(&self) -> impl Iterator<Item = &Place> {
+        let filled = self.rooms.iter().filter(|(_, list)| !list.is_empty());
+        filled.map(|(place, _)| place)
+    }
+    /// Puts kept files before those added since, as the web does.
+    pub(crate) fn restore(&mut self, place: impl Into<Place>, files: &[Waiting]) {
+        let list = self.rooms.entry(place.into()).or_default();
+        let mut back = vec![];
+        for file in files {
+            if !list.iter().any(|chip| chip.file.id == file.id) {
+                self.next += 1;
+                back.push(Chip::new(self.next, file.clone(), State::Restored));
+            }
+        }
+        list.splice(0..0, back);
+    }
+    /// Takes over the chips of the scene this one replaces. Files that are
+    /// on the server stay ready; an upload that was under way is not.
+    pub(crate) fn adopt(&mut self, old: Self, at: impl Fn(usize) -> Option<usize>) {
+        for (mut place, list) in old.rooms {
+            let Some(room) = at(place.room) else { continue };
+            place.room = room;
+            let list = list.into_iter().map(|mut chip| {
+                self.next += 1;
+                chip.id = self.next;
+                if matches!(chip.state, State::Uploading { .. }) {
+                    chip.state = State::Restored
+                }
+                chip
+            });
+            self.rooms.insert(place, list.collect());
+        }
     }
     /// Send waits while any chip has no server id: web `attachmentsBlocked`.
     pub(crate) fn blocked(&self, place: impl Into<Place>) -> bool {
@@ -188,17 +247,9 @@ impl Chips {
             return false;
         }
         self.next += 1;
-        let size = source.size();
-        list.push(Chip {
-            id: self.next,
-            name: source.name(),
-            size,
-            source: source.clone(),
-            state: State::Uploading {
-                sent: 0,
-                total: size,
-            },
-        });
+        let total = source.size();
+        let state = State::Uploading { sent: 0, total };
+        list.push(Chip::new(self.next, source.clone().into(), state));
         self.outbox.push((room, Op::Attach(self.next, source)));
         true
     }
@@ -230,14 +281,14 @@ impl Chips {
         list.insert(to, chip);
         true
     }
-    /// Uploads a failed chip's file again.
+    /// Uploads a failed chip's file again, or a kept one's.
     pub(crate) fn retry(&mut self, place: impl Into<Place>, n: usize) -> bool {
         let place = place.into();
         let Some(chip) = self
             .rooms
             .get_mut(&place)
             .and_then(|l| l.get_mut(n))
-            .filter(|c| c.failed())
+            .filter(|c| c.press().is_some())
         else {
             return false;
         };
@@ -246,22 +297,8 @@ impl Chips {
             total: chip.size,
         };
         self.outbox
-            .push((place.room, Op::Attach(chip.id, chip.source.clone())));
+            .push((place.room, Op::Attach(chip.id, chip.file.source.clone())));
         true
-    }
-    /// Drops the chips of channels no longer on the list, and of their
-    /// threads, stopping their uploads, so files out of sight never hold a
-    /// server switch.
-    pub(crate) fn retain(&mut self, allowed: &[usize]) {
-        let gone: Vec<Place> = self
-            .rooms
-            .keys()
-            .filter(|place| !allowed.contains(&place.room))
-            .cloned()
-            .collect();
-        for place in gone {
-            self.clear(&place);
-        }
     }
     /// Drops a field's chips, stopping the uploads still under way.
     pub(crate) fn clear(&mut self, place: &Place) {
@@ -382,11 +419,10 @@ fn measure(chip: &Chip, touch: bool) -> (u32, Vec<String>, u32) {
     let status = chip.status();
     let wide = width(&chip.name, 12).max(width(&status, 11));
     let copy = wide.min(COPY);
-    let lines: Vec<String> = wrap(&status, 11, COPY).map(str::to_owned).collect();
+    let mut lines: Vec<String> = wrap(&status, 11, COPY).map(str::to_owned).collect();
+    lines.retain(|line| !line.is_empty());
     let cross = if touch { 44 } else { 20 };
-    let retry = chip
-        .failed()
-        .then(|| width(web!("attachment.retry"), 11) + if touch { 16 } else { 10 });
+    let retry = (chip.press()).map(|label| width(label, 11) + if touch { 16 } else { 10 });
     let inner = 8 + TILE + 8 + copy + retry.map_or(0, |w| 8 + w) + 8 + cross + 8;
     let copy_height = NAME + STATUS * lines.len() as u32;
     let height = copy_height.max(TILE).max(cross) + 12 + 2;
@@ -467,8 +503,8 @@ pub(crate) fn lay(list: &[Chip], x: i32, bottom: i32, span: u32, limit: u32, tou
                 cross,
                 cross,
             );
-            let retry = list[n].failed().then(|| {
-                let w = width(web!("attachment.retry"), 11) + if touch { 16 } else { 10 };
+            let retry = list[n].press().map(|label| {
+                let w = width(label, 11) + if touch { 16 } else { 10 };
                 let h = if touch { 44 } else { 22 };
                 Rect::new(
                     remove.x - 8 - w as i32,
@@ -506,26 +542,33 @@ pub(crate) enum Part {
     Remove,
 }
 
-/// What a reader hears a chip's button called. Chips are numbered, as the
-/// conversation's are: a file's name could say more than a reader should
-/// hear aloud.
-pub(crate) fn chip_name(n: usize, part: Part) -> String {
-    let n = n + 1;
-    match part {
-        Part::Remove => tr_fmt!(
-            "Usuń załącznik {n}",
-            "Remove attachment {n}",
-            "Anhang {n} entfernen"
-        ),
-        Part::Retry => tr_fmt!(
-            "Ponów przesyłanie załącznika {n}",
-            "Retry uploading attachment {n}",
-            "Hochladen von Anhang {n} wiederholen"
-        ),
-    }
-}
-
 impl ChatScene {
+    /// What a reader hears a chip's button called. Chips are numbered, as the
+    /// conversation's are: a file's name could say more than a reader should
+    /// hear aloud.
+    pub(crate) fn waiting_name(&self, n: usize, part: Part) -> String {
+        let place = self.chip_place();
+        let chip = place.and_then(|place| self.chips.list(place).get(n));
+        let kept = chip.is_some_and(|chip| chip.state == State::Restored);
+        let n = n + 1;
+        match part {
+            Part::Remove => tr_fmt!(
+                "Usuń załącznik {n}",
+                "Remove attachment {n}",
+                "Anhang {n} entfernen"
+            ),
+            Part::Retry if kept => tr_fmt!(
+                "Przygotuj załącznik {n} do wysłania",
+                "Prepare attachment {n} for sending",
+                "Anhang {n} auf den Versand vorbereiten"
+            ),
+            Part::Retry => tr_fmt!(
+                "Ponów przesyłanie załącznika {n}",
+                "Retry uploading attachment {n}",
+                "Hochladen von Anhang {n} wiederholen"
+            ),
+        }
+    }
     /// Whether the channel's composer takes files now: a channel to write
     /// in, with its field on screen and no call covering it, as the web
     /// disarms its drop target during a call.
@@ -653,15 +696,6 @@ impl ChatScene {
     pub fn take_uploads(&mut self) -> Vec<(usize, Op)> {
         self.chips.take()
     }
-    /// Whether anything waits in the channels' chips, which a server
-    /// switch would lose.
-    pub fn chips_waiting(&self) -> bool {
-        self.chips.anywhere()
-    }
-    /// Channels that left the list take their chips along.
-    pub(crate) fn retain_chips(&mut self) {
-        self.chips.retain(&self.shell.order);
-    }
     /// The words a reader hears for a chip's status: its place, the state
     /// and how far its upload has gone.
     pub(crate) fn chip_words(&self, n: usize) -> Option<String> {
@@ -669,6 +703,7 @@ impl ChatScene {
         let place = tr_fmt!("Załącznik {}", "Attachment {}", "Anhang {}", n + 1);
         Some(match chip.progress() {
             Some(done) => format!("{place}: {} {}%", chip.status(), (done * 100.).round()),
+            None if chip.state == State::Restored => place,
             None => format!("{place}: {}", chip.status()),
         })
     }
@@ -881,7 +916,7 @@ impl ChatScene {
             draw(s, copy_x, y, line, 11, tone);
             y += STATUS as i32;
         }
-        if let Some(r) = placed.retry {
+        if let (Some(r), Some(label)) = (placed.retry, chip.press()) {
             let (hover, focus) = look(placed.n, Part::Retry, r);
             if hover {
                 s.rounded(r, 6, OVER)
@@ -889,7 +924,6 @@ impl ChatScene {
             if focus {
                 s.border(r, 6, 2, LILAC)
             }
-            let label = web!("attachment.retry");
             draw(
                 s,
                 r.x + (r.width as i32 - width(label, 11) as i32) / 2,

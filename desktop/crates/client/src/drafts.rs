@@ -14,11 +14,20 @@
 //! the delete for a delivered message. The newest words of a place replace
 //! those still waiting. Edits wait a moment for the next ones; a delete goes
 //! at once and never needs the key.
+//!
+//! Files wait with their words. Their bytes as they were added lie in sealed
+//! files of their own beside the record, which names them in their order, so
+//! an edit never writes them again. The words go first: a large file must not
+//! hold them up. A file no record names goes when the drafts are next read.
 #[cfg(test)]
 mod tests;
 
-use crate::chat_ops::agenda::clock::{self, Timestamp};
+use crate::chat_ops::{
+    agenda::clock::{self, Timestamp},
+    uploads::{Source, Waiting},
+};
 use crate::e2ee::locker::{self, Keystore};
+use ring::aead;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -40,6 +49,11 @@ use zeroize::Zeroizing;
 const PAUSE: Duration = Duration::from_millis(400);
 /// The longest record read back: a full field, escaped and sealed.
 const RECORD: u64 = 1024 * 1024;
+/// The largest file kept. The web keeps whatever the browser has room for;
+/// no server takes a request larger than this, so a larger one never goes out.
+const FILE: u64 = 128 * 1024 * 1024;
+/// What a sealed file is longer by: its tag and its nonce.
+const SEAL: u64 = 16 + 12;
 
 /// Where words are being written, as the web's `draftScope` names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,11 +77,57 @@ pub struct Draft {
     pub code: Option<String>,
     /// When the message is to go out, if a time was chosen.
     pub at: Option<Timestamp>,
+    /// The files to go with it, in their order.
+    pub files: Vec<Waiting>,
 }
 // Never the words.
 impl std::fmt::Debug for Draft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Draft({} B)", self.text.len())
+        write!(
+            f,
+            "Draft({} B, {} files)",
+            self.text.len(),
+            self.files.len()
+        )
+    }
+}
+
+/// A draft's file as it lies sealed on this device, with what opens it.
+#[derive(Clone)]
+pub struct Sealed {
+    name: String,
+    size: u64,
+    path: PathBuf,
+    key: Key,
+    aad: String,
+}
+impl PartialEq for Sealed {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+impl Eq for Sealed {}
+impl Sealed {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+    /// The bytes as they were added; none once the draft is gone, or for a
+    /// file changed since. Blocks.
+    pub(crate) fn open(&self) -> Option<Zeroizing<Vec<u8>>> {
+        let mut bytes = Zeroizing::new(locker::read_limited(&self.path, FILE + SEAL)?);
+        let cut = bytes.len().checked_sub(12)?;
+        let iv = bytes.split_off(cut);
+        let nonce = aead::Nonce::try_assume_unique_for_key(&iv).ok()?;
+        let size = crate::e2ee::aes(&self.key)
+            .ok()?
+            .open_in_place(nonce, aead::Aad::from(&self.aad), &mut bytes)
+            .ok()?
+            .len();
+        bytes.truncate(size);
+        (size as u64 == self.size).then_some(bytes)
     }
 }
 
@@ -79,6 +139,15 @@ struct Record<'a> {
     text: Cow<'a, str>,
     code: Option<Cow<'a, str>>,
     at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<Listed>,
+}
+/// A file of the draft, sealed beside the record.
+#[derive(Clone, Serialize, Deserialize)]
+struct Listed {
+    id: String,
+    name: String,
+    size: u64,
 }
 
 /// What the keeper tells the app.
@@ -91,7 +160,7 @@ pub enum News {
         user: String,
         drafts: Vec<(Place, Draft)>,
     },
-    /// This device could not save the words written here.
+    /// This device could not save what waits here.
     Unsaved(Place),
     /// The person lost their place on this server: its drafts are gone.
     Lost(String),
@@ -231,7 +300,8 @@ fn own(user: &str) -> String {
 fn on_server(user: &str, server: &str) -> String {
     format!("{}-{}", own(user), hash(&["server", server]))
 }
-fn file_name(user: &str, place: &Place) -> String {
+/// What the names of a place's record and its files start with.
+fn stem(user: &str, place: &Place) -> String {
     match place {
         Place::Channel {
             server,
@@ -243,10 +313,17 @@ fn file_name(user: &str, place: &Place) -> String {
                 Some(root) => hash(&["thread", channel, root]),
                 None => hash(&["channel", channel]),
             };
-            format!("{start}-{rest}.draft")
+            format!("{start}-{rest}")
         }
-        Place::Direct(id) => format!("{}-direct-{}.draft", own(user), hash(&["direct", id])),
+        Place::Direct(id) => format!("{}-direct-{}", own(user), hash(&["direct", id])),
     }
+}
+fn file_name(user: &str, place: &Place) -> String {
+    format!("{}.draft", stem(user, place))
+}
+/// The name of the file kept under `id` for the draft at `place`.
+fn kept_name(user: &str, place: &Place, id: &str) -> String {
+    format!("{}-{}.file", stem(user, place), hash(&["file", id]))
 }
 
 /// Deletes a file, or empties one that cannot be deleted. False when the
@@ -263,7 +340,20 @@ fn erase(path: &Path) -> bool {
     }
 }
 
-type Key = Zeroizing<Vec<u8>>;
+/// Deletes what is kept of a draft: its record first, so a stop halfway
+/// leaves only files no record names. False when any of it is still there.
+fn erase_place(folder: &Path, user: &str, place: &Place) -> bool {
+    let start = format!("{}-", stem(user, place));
+    let mut gone = erase(&folder.join(file_name(user, place)));
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&start) {
+            gone &= erase(&entry.path());
+        }
+    }
+    gone
+}
+
+type Key = Arc<Zeroizing<Vec<u8>>>;
 
 /// What seals the records of an open session.
 enum Lock {
@@ -286,6 +376,11 @@ struct Open {
     due: Option<Instant>,
     /// Servers lost since: words still on their way from there are not kept.
     lost: HashSet<String>,
+    /// The files sealed on disk, by their drafts.
+    sealed: HashMap<Place, Vec<Listed>>,
+    /// Files that could not be read when they were to be kept, or are too
+    /// large: told once, and not tried again with every edit.
+    skipped: HashSet<String>,
 }
 
 struct Keeper {
@@ -382,6 +477,15 @@ impl Keeper {
             self.clear(&origin).await;
             (Lock::Memory, HashMap::new())
         };
+        let mut sealed = HashMap::new();
+        for (place, draft) in &found {
+            let list = draft.files.iter().map(|file| Listed {
+                id: file.id.clone(),
+                name: file.source.name(),
+                size: file.source.size(),
+            });
+            sealed.insert(place.clone(), list.collect());
+        }
         for (place, draft) in &waiting {
             match draft {
                 Some(draft) => found.insert(place.clone(), draft.clone()),
@@ -396,6 +500,8 @@ impl Keeper {
             due: (!waiting.is_empty()).then(|| Instant::now() + PAUSE),
             waiting,
             lost: HashSet::new(),
+            sealed,
+            skipped: HashSet::new(),
         });
         found.into_iter().collect()
     }
@@ -405,12 +511,15 @@ impl Keeper {
         let Some(store) = &self.store else {
             return (Lock::Memory, found);
         };
-        let mut names = vec![];
+        let (mut names, mut files) = (vec![], HashSet::new());
         let folder = self.folder(origin);
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             match entry.file_name().into_string() {
                 Ok(name) if name.starts_with(&own(user)) && name.ends_with(".draft") => {
                     names.push(name)
+                }
+                Ok(name) if name.starts_with(&own(user)) && name.ends_with(".file") => {
+                    files.insert(name);
                 }
                 _ => {
                     erase(&entry.path());
@@ -418,14 +527,17 @@ impl Keeper {
             }
         }
         if names.is_empty() {
+            for name in files {
+                erase(&folder.join(name));
+            }
             return (Lock::New, found);
         }
         let item = item(origin);
-        let key = match locker::timed(store.load(&item)).await {
-            Ok(Some(key)) if key.len() == 32 => key,
+        let key: Key = match locker::timed(store.load(&item)).await {
+            Ok(Some(key)) if key.len() == 32 => Arc::new(key),
             // Without their key the records open nothing.
             Ok(_) => {
-                for name in names {
+                for name in names.into_iter().chain(files) {
                     erase(&folder.join(name));
                 }
                 return (Lock::New, found);
@@ -437,15 +549,32 @@ impl Keeper {
             let path = folder.join(&name);
             let kept = locker::read_limited(&path, RECORD)
                 .and_then(|bytes| unseal(&key, &item, &name, &bytes))
-                .filter(|(place, _)| file_name(user, place) == name);
-            match kept {
-                Some((place, draft)) => {
-                    found.insert(place, draft);
-                }
-                None => {
-                    erase(&path);
+                .filter(|(place, ..)| file_name(user, place) == name);
+            let Some((place, mut draft, list)) = kept else {
+                erase(&path);
+                continue;
+            };
+            // A file lost or cut short leaves the draft its words and its
+            // other files.
+            for Listed { id, name, size } in list {
+                let own = kept_name(user, &place, &id);
+                let path = folder.join(&own);
+                let whole = |m: std::fs::Metadata| m.is_file() && m.len() == size + SEAL;
+                if path.symlink_metadata().is_ok_and(whole) && files.remove(&own) {
+                    let source = Source::Kept(Sealed {
+                        name,
+                        size,
+                        path,
+                        key: key.clone(),
+                        aad: aad(&item, &own),
+                    });
+                    draft.files.push(Waiting { id, source });
                 }
             }
+            found.insert(place, draft);
+        }
+        for name in files {
+            erase(&folder.join(name));
         }
         (Lock::Key(key), found)
     }
@@ -477,7 +606,11 @@ impl Keeper {
         }
         let folder = self.root.join(hash(&["origin", &open.origin]));
         open.waiting.retain(|place, draft| {
-            draft.is_some() || !erase(&folder.join(file_name(&open.user, place)))
+            let gone = draft.is_none() && erase_place(&folder, &open.user, place);
+            if gone {
+                open.sealed.remove(place);
+            }
+            !gone
         });
         if open.waiting.values().all(Option::is_none) || matches!(open.lock, Lock::Memory) {
             return;
@@ -497,17 +630,65 @@ impl Keeper {
             };
         }
         let Lock::Key(key) = &open.lock else { return };
-        open.waiting.retain(|place, draft| {
-            let Some(draft) = draft else { return true };
+        // Every record first, with the files that are there already.
+        let record = |place: &Place, draft: &Draft, sealed: &[Listed]| {
             let name = file_name(&open.user, place);
-            let kept = seal(key, &item, &name, place, draft)
+            let listed = |f: &Waiting| sealed.iter().find(|s| s.id == f.id).cloned();
+            let files = draft.files.iter().filter_map(listed).collect();
+            seal(key, &item, &name, place, draft, files)
                 .filter(|bytes| bytes.len() as u64 <= RECORD)
-                .is_some_and(|bytes| locker::store_file(&folder.join(&name), &bytes).is_ok());
-            if !kept {
-                tell(News::Unsaved(place.clone()));
+                .is_some_and(|bytes| locker::store_file(&folder.join(&name), &bytes).is_ok())
+        };
+        let mut failed = HashSet::new();
+        for (place, draft) in &open.waiting {
+            let sealed = open.sealed.get(place).map_or(&[][..], Vec::as_slice);
+            if let Some(draft) = draft
+                && !record(place, draft, sealed)
+            {
+                failed.insert(place.clone());
             }
-            !kept
-        });
+        }
+        for (place, draft) in &open.waiting {
+            let Some(draft) = draft.as_ref().filter(|_| !failed.contains(place)) else {
+                continue;
+            };
+            let sealed = open.sealed.entry(place.clone()).or_default();
+            let before = sealed.len();
+            for file in &draft.files {
+                if sealed.iter().any(|s| s.id == file.id) || open.skipped.contains(&file.id) {
+                    continue;
+                }
+                let name = kept_name(&open.user, place, &file.id);
+                let Some((bytes, size)) = seal_file(key, &aad(&item, &name), &file.source) else {
+                    open.skipped.insert(file.id.clone());
+                    tell(News::Unsaved(place.clone()));
+                    continue;
+                };
+                if locker::store_file(&folder.join(&name), &bytes).is_ok() {
+                    sealed.push(Listed {
+                        id: file.id.clone(),
+                        name: file.source.name(),
+                        size,
+                    });
+                } else {
+                    failed.insert(place.clone());
+                }
+            }
+            if sealed.len() > before && !record(place, draft, sealed) {
+                failed.insert(place.clone());
+                continue;
+            }
+            // Only now does no record name the files taken out of the draft.
+            sealed.retain(|s| {
+                draft.files.iter().any(|f| f.id == s.id)
+                    || !erase(&folder.join(kept_name(&open.user, place, &s.id)))
+            });
+        }
+        open.waiting
+            .retain(|place, draft| draft.is_none() || failed.contains(place));
+        for place in failed {
+            tell(News::Unsaved(place))
+        }
     }
 
     fn lose_server(&mut self, origin: &str, server: &str) {
@@ -515,8 +696,10 @@ impl Keeper {
             return;
         };
         open.lost.insert(server.into());
-        open.waiting
-            .retain(|place, _| !matches!(place, Place::Channel { server: s, .. } if s == server));
+        let there =
+            |place: &Place| matches!(place, Place::Channel { server: s, .. } if s == server);
+        open.waiting.retain(|place, _| !there(place));
+        open.sealed.retain(|place, _| !there(place));
         let start = on_server(&open.user, server);
         let folder = self.folder(origin);
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -558,20 +741,28 @@ async fn new_key(store: Option<&dyn Keystore>, item: &str) -> Option<Key> {
     let mut key = Zeroizing::new(vec![0; 32]);
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key).ok()?;
     locker::timed(store?.save(item, &key)).await.ok()?;
-    Some(key)
+    Some(Arc::new(key))
 }
 
 fn aad(item: &str, name: &str) -> String {
     format!("stellarr/drafts/v1|{item}|{name}")
 }
 
-fn seal(key: &[u8], item: &str, name: &str, place: &Place, draft: &Draft) -> Option<Vec<u8>> {
+fn seal(
+    key: &[u8],
+    item: &str,
+    name: &str,
+    place: &Place,
+    draft: &Draft,
+    files: Vec<Listed>,
+) -> Option<Vec<u8>> {
     let record = Zeroizing::new(
         serde_json::to_vec(&Record {
             place: Cow::Borrowed(place),
             text: Cow::Borrowed(&draft.text),
             code: draft.code.as_deref().map(Cow::Borrowed),
             at: draft.at.map(|at| at.to_string()),
+            files,
         })
         .ok()?,
     );
@@ -579,7 +770,8 @@ fn seal(key: &[u8], item: &str, name: &str, place: &Place, draft: &Draft) -> Opt
     Some(sealed.to_string().into_bytes())
 }
 
-fn unseal(key: &[u8], item: &str, name: &str, bytes: &[u8]) -> Option<(Place, Draft)> {
+/// The draft of a record, its files only listed yet.
+fn unseal(key: &[u8], item: &str, name: &str, bytes: &[u8]) -> Option<(Place, Draft, Vec<Listed>)> {
     let sealed = serde_json::from_slice(bytes).ok()?;
     let plain = crate::e2ee::open(key, &sealed, aad(item, name).as_bytes()).ok()?;
     let record: Record = serde_json::from_slice(&plain).ok()?;
@@ -589,6 +781,24 @@ fn unseal(key: &[u8], item: &str, name: &str, bytes: &[u8]) -> Option<(Place, Dr
             text: Zeroizing::new(record.text.into_owned()),
             code: record.code.map(Cow::into_owned),
             at: record.at.as_deref().and_then(clock::parse),
+            files: vec![],
         },
+        record.files,
     ))
+}
+
+/// A file's bytes sealed as they are, their nonce at the end, and how many
+/// there were. None when they cannot be read or are too many.
+fn seal_file(key: &[u8], aad: &str, source: &Source) -> Option<(Vec<u8>, u64)> {
+    let mut bytes = source.read(FILE)?;
+    let size = bytes.len() as u64;
+    let mut iv = [0; 12];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut iv).ok()?;
+    let nonce = aead::Nonce::assume_unique_for_key(iv);
+    crate::e2ee::aes(key)
+        .ok()?
+        .seal_in_place_append_tag(nonce, aead::Aad::from(aad), &mut *bytes)
+        .ok()?;
+    bytes.extend_from_slice(&iv);
+    Some((std::mem::take(&mut *bytes), size))
 }

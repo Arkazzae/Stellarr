@@ -28,14 +28,32 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
     order
 }
 
-impl ChatScene {
-    /// The files of the conversations' confirmed sends since the last look.
-    pub fn take_delivered_files(&mut self) -> Vec<std::path::PathBuf> {
-        std::mem::take(&mut self.social.delivered)
+impl Panel {
+    /// Adds a file to the open conversation's message, unless it is there
+    /// already or the message is full.
+    pub(crate) fn add_file(&mut self, source: Source) {
+        if self.files.iter().any(|file| file.source == source) {
+            self.notice = tr!(
+                "Ten plik jest już na liście.",
+                "File already added.",
+                "Datei bereits hinzugefügt."
+            );
+            return;
+        }
+        if self.files.len() >= stellarr_client::social::MAX_ATTACHMENTS {
+            self.notice = web!("pwa.shareFull");
+            return;
+        }
+        self.notice = "";
+        self.files.push(source.into());
+        self.retry = None;
     }
+}
+
+impl ChatScene {
     /// Whether a paste in the conversation brings files: the field has the
     /// keyboard and takes them as a drop would.
-    pub fn dm_pastes(&self) -> bool {
+    pub(crate) fn dm_pastes(&self) -> bool {
         let p = &self.social;
         self.dm_composing()
             && !p.pending

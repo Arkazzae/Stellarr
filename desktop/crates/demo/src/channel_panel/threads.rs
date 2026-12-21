@@ -127,6 +127,11 @@ impl Threads {
     pub(crate) fn drafts(&self) -> impl Iterator<Item = (&Target, &Draft)> {
         self.drafts.iter()
     }
+    /// Whether words wait in the thread under `root` of the `room`th channel.
+    pub(crate) fn has_draft(&self, room: usize, root: &str) -> bool {
+        let mut drafts = self.drafts.iter();
+        drafts.any(|((i, id), draft)| *i == room && id == root && !draft.body.is_empty())
+    }
     /// Puts a kept draft back. False when words wait there already.
     pub(crate) fn put_draft(&mut self, key: &Target, text: &str) -> bool {
         let draft = self.drafts.entry(key.clone()).or_default();

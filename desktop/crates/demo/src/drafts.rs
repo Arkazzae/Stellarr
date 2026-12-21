@@ -1,9 +1,11 @@
 //! What waits in the fields, for the app to keep between servers and runs
 //! (`stellarr_client::drafts`): the words of every channel, thread and
-//! conversation, with their code language and their time.
+//! conversation, with their code language and their time, and the files to
+//! go with them.
 use super::*;
 use composer::chips::Place;
-use stellarr_client::chat_ops::agenda::clock::Timestamp;
+use stellarr_client::chat_ops::{agenda::clock::Timestamp, uploads::Waiting};
+use stellarr_client::drafts::Draft as Kept;
 
 /// Where words wait: a channel by its index, a thread by its channel's and
 /// its first message, a direct conversation by its id.
@@ -14,72 +16,101 @@ pub enum Spot<'a> {
     Direct(&'a str),
 }
 
-/// The words waiting there. As on the web, a field without words keeps
-/// neither its language nor its time.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What waits there. As on the web, a field without words keeps neither its
+/// language nor its time, only its files.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Held<'a> {
     pub text: &'a str,
     pub code: Option<&'static str>,
     pub at: Option<Timestamp>,
+    pub files: Vec<&'a Waiting>,
 }
 
 impl ChatScene {
-    /// Tells `each` of every field that holds words. A field that takes a
-    /// recovery code, a PIN or a password holds none.
+    /// Tells `each` of every field that holds words or files. A field that
+    /// takes a recovery code, a PIN or a password holds no words.
     pub fn held_drafts<'a>(&'a self, mut each: impl FnMut(Spot<'a>, Held<'a>)) {
         for (i, room) in self.rooms.iter().enumerate() {
-            if !room.draft.body.is_empty() {
+            let files = self.chips.files(i);
+            let text = room.draft.body.as_str();
+            if !text.is_empty() || !files.is_empty() {
                 let held = Held {
-                    text: &room.draft.body,
-                    code: room.language(),
-                    at: room.send_at,
+                    text,
+                    code: room.language().filter(|_| !text.is_empty()),
+                    at: room.send_at.filter(|_| !text.is_empty()),
+                    files,
                 };
                 each(Spot::Room(i), held)
             }
         }
         for (key, draft) in self.threads.drafts() {
             if !draft.body.is_empty() {
+                let place = Place {
+                    room: key.0,
+                    thread: Some(key.1.clone()),
+                };
                 let held = Held {
                     text: &draft.body,
                     code: None,
                     at: self.timing.threads.get(key).copied(),
+                    files: self.chips.files(place),
                 };
                 each(Spot::Thread(key.0, &key.1), held)
             }
         }
+        // Threads with files and no words.
+        for place in self.chips.places() {
+            if let Some(root) = &place.thread
+                && !self.threads.has_draft(place.room, root)
+            {
+                let held = Held {
+                    text: "",
+                    code: None,
+                    at: None,
+                    files: self.chips.files(place),
+                };
+                each(Spot::Thread(place.room, root), held)
+            }
+        }
         self.social.held_drafts(&mut each)
     }
-    /// Puts a kept draft back, unless words wait there already.
-    pub fn put_draft(&mut self, spot: Spot, text: &str, code: Option<&str>, at: Option<Timestamp>) {
+    /// Puts a kept draft back: its words unless some wait there already, and
+    /// before the files added since those not there.
+    pub fn put_draft(&mut self, spot: Spot, kept: &Kept) {
         match spot {
             Spot::Room(i) => {
                 let Some(room) = self.rooms.get_mut(i) else {
                     return;
                 };
-                if !room.draft.body.is_empty() {
-                    return;
+                if room.draft.body.is_empty() && !kept.text.is_empty() {
+                    room.draft = Draft::kept(&kept.text);
+                    room.code = kept.code.as_deref().map(|lang| {
+                        let known = code::LANGUAGES.iter().position(|l| *l == lang);
+                        known.unwrap_or_default()
+                    });
+                    room.send_at = kept.at.or(room.send_at);
                 }
-                room.draft = Draft::kept(text);
-                room.code = code.map(|lang| {
-                    let known = code::LANGUAGES.iter().position(|l| *l == lang);
-                    known.unwrap_or_default()
-                });
-                room.send_at = at.or(room.send_at);
+                self.chips.restore(i, &kept.files);
                 if i == self.active {
-                    self.relayout()
+                    self.chips_moved()
                 }
             }
-            Spot::Thread(i, root) => {
-                let key = (i, root.to_owned());
-                if !self.threads.put_draft(&key, text) {
-                    return;
-                }
-                if let Some(at) = at {
+            Spot::Thread(room, root) => {
+                let key = (room, root.to_owned());
+                if !kept.text.is_empty()
+                    && self.threads.put_draft(&key, &kept.text)
+                    && let Some(at) = kept.at
+                {
                     self.timing.threads.insert(key, at);
                 }
-                self.fit_thread()
+                let place = Place {
+                    room,
+                    thread: Some(root.to_owned()),
+                };
+                self.chips.restore(place, &kept.files);
+                self.chips_moved()
             }
-            Spot::Direct(id) => self.social.put_draft(id, text, at),
+            Spot::Direct(id) => self.social.put_draft(id, kept),
         }
     }
     /// Takes over the direct drafts of `old`, the scene this one replaces.

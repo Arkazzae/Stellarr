@@ -1,6 +1,7 @@
 //! Account-scoped social data never enters the channel cache.
 mod ago;
 pub(crate) mod plan;
+use crate::chat_ops::uploads::Waiting;
 use crate::{
     INVALID, ResultWire,
     http::{Api, checked, read, valid_id},
@@ -139,7 +140,7 @@ pub enum Op {
         peer: String,
         text: String,
         key: String,
-        paths: Vec<std::path::PathBuf>,
+        files: Vec<Waiting>,
     },
     SaveFile(Box<stellarr_cache::Attachment>),
     /// A file of an encrypted message: the conversation, the author, the
@@ -170,7 +171,7 @@ pub enum Op {
     Safety(String),
     Unlock(String, String, Secret),
     Sealed {
-        paths: Vec<std::path::PathBuf>,
+        files: Vec<Waiting>,
         conversation: String,
         peer: String,
         text: String,
@@ -275,7 +276,7 @@ impl Op {
 // Retain the uploads, and for an encrypted message its files and the
 // payload last posted, only while the result of a final POST is unknown. A
 // retry is always an explicit composer action. The binding avoids retaining
-// another copy of private text or file paths.
+// another copy of private text; it knows the files by their ids.
 #[derive(Clone)]
 pub(crate) struct Retry {
     conversation: String,
@@ -292,7 +293,7 @@ impl Retry {
         peer: &str,
         text: &str,
         key: &str,
-        paths: &[std::path::PathBuf],
+        files: &[Waiting],
     ) -> ring::digest::Digest {
         let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
         for bytes in [
@@ -302,7 +303,7 @@ impl Retry {
             key.as_bytes(),
         ]
         .into_iter()
-        .chain(paths.iter().map(|p| p.as_os_str().as_encoded_bytes()))
+        .chain(files.iter().map(|f| f.id.as_bytes()))
         {
             hash.update(&bytes.len().to_le_bytes());
             hash.update(bytes);
@@ -423,18 +424,18 @@ pub(crate) fn transfer(
             Plan {
                 content: text,
                 at,
-                paths,
+                files: waiting,
             },
         ) => {
-            if paths.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
+            if waiting.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
             let at = crate::chat_ops::agenda::utc(&at)?;
             Ok(Box::pin(vault.guarded(async move {
                 let mut files = vec![];
-                for path in paths {
+                for file in waiting {
                     plain_call(&api, &conversation, &peer).await?;
-                    files.push(crate::chat_ops::upload(&api, &path).await?.id);
+                    files.push(crate::chat_ops::upload(&api, file.source).await?.id);
                 }
                 Ok(Some(Submission::Planned {
                     conversation,
@@ -455,12 +456,12 @@ pub(crate) fn transfer(
             peer,
             text,
             key,
-            paths,
-        } if !paths.is_empty() => {
-            if paths.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
+            files,
+        } if !files.is_empty() => {
+            if files.len() > MAX_ATTACHMENTS || !vault.plain_for(&conversation, &peer) {
                 return Err(INVALID);
             }
-            let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
+            let binding = Retry::binding(&conversation, &peer, &text, &key, &files);
             let retry = vault
                 .retry
                 .as_ref()
@@ -470,10 +471,10 @@ pub(crate) fn transfer(
                 let ids = if let Some(retry) = retry {
                     retry.ids
                 } else {
-                    let mut ids = Vec::with_capacity(paths.len());
-                    for path in paths {
+                    let mut ids = Vec::with_capacity(files.len());
+                    for file in files {
                         plain_call(&api, &conversation, &peer).await?;
-                        ids.push(crate::chat_ops::upload(&api, &path).await?.id);
+                        ids.push(crate::chat_ops::upload(&api, file.source).await?.id);
                     }
                     ids
                 };
@@ -502,10 +503,10 @@ pub(crate) fn transfer(
             peer,
             text,
             key,
-            paths,
+            files,
         } => {
             vault.ready(&conversation, &peer)?;
-            let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
+            let binding = Retry::binding(&conversation, &peer, &text, &key, &files);
             let retry = vault
                 .retry
                 .as_ref()
@@ -516,7 +517,7 @@ pub(crate) fn transfer(
                 // carries those keys is decided when the message is posted.
                 let outgoing = match retry {
                     Some(outgoing) => outgoing,
-                    None => crate::e2ee::Outgoing::upload(&api, paths).await?,
+                    None => crate::e2ee::Outgoing::upload(&api, files).await?,
                 };
                 let ids = outgoing.ids();
                 Ok(Some(Submission::Message {

@@ -336,18 +336,80 @@ fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
 }
 
 #[test]
-fn a_channel_that_leaves_the_list_takes_its_chips() {
+fn kept_files_wait_for_a_press_before_those_added_since() {
+    use crate::accessibility::{Snapshot, Target};
+    use crate::drafts::Spot;
+    use stellarr_client::{chat_ops::uploads::Waiting, drafts::Draft};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["nowy.png"]);
+    scene.chat_result(0, uploaded(ids[0], "f0"));
+    let kept: Vec<Waiting> = ["a.png", "b.txt"]
+        .map(|name| Source::Path(name.into()).into())
+        .into();
+    let draft = Draft {
+        files: kept.clone(),
+        ..Draft::default()
+    };
+    scene.put_draft(Spot::Room(0), &draft);
+    // The same draft again brings nothing twice.
+    scene.put_draft(Spot::Room(0), &draft);
+    let names: Vec<_> = scene.chips.list(0).iter().map(|c| &*c.name).collect();
+    assert_eq!(names, ["a.png", "b.txt", "nowy.png"]);
+    // Nothing goes up by itself, and the message waits for both.
+    assert!(scene.take_uploads().is_empty() && scene.chips.blocked(0));
+    let strip = scene.chip_strip();
+    assert!(strip.chips[0].status.is_empty() && strip.chips[0].retry.is_some());
+    assert!(strip.chips[2].retry.is_none());
+    let tree = Snapshot::new(1., None, Some(&scene));
+    let at = |target| tree.items.iter().find(|i| *i.target() == target).unwrap();
+    let button = at(Target::Shell(Control::Chip(1, Part::Retry)));
+    assert_eq!(
+        button.node.label(),
+        Some("Przygotuj załącznik 2 do wysłania")
+    );
+    scene.draw(&mut Surface::new(1280, 800));
+    for (n, file) in kept.iter().enumerate() {
+        scene.press_chip(n, Part::Retry);
+        let sent = scene.take_uploads();
+        let [(0, Op::Attach(chip, source))] = sent.as_slice() else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(*source, file.source);
+        scene.chat_result(0, uploaded(*chip, &format!("k{n}")));
+    }
+    assert!(!scene.chips.blocked(0));
+    // The files are held under the ids they were kept by, in their order.
+    scene.held_drafts(|spot, held| {
+        assert!(spot == Spot::Room(0) && held.text.is_empty());
+        assert_eq!(held.files[..2], [&kept[0], &kept[1]]);
+        assert_eq!(held.files.len(), 3);
+    });
+}
+
+#[test]
+fn a_scene_rebuilt_on_the_same_server_takes_the_chips_over() {
+    let mut old = scene(1280, 800);
+    let ids = drop_files(&mut old, &["a.png", "b.png"]);
+    old.chat_result(0, uploaded(ids[0], "f0"));
+    let rooms = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let mut new = scene(1280, 800);
+    new.restore_drafts(old, &rooms(&["x", "y"]), &rooms(&["y", "x"]));
+    // The first is on the server already; the other's upload was cut off.
+    let list = new.chips.list(1);
+    assert!(matches!(&list[0].state, State::Ready(id) if id == "f0"));
+    assert_eq!(list[1].state, State::Restored);
+    assert!(new.chips.list(0).is_empty() && new.take_uploads().is_empty());
+}
+
+#[test]
+fn a_channel_that_leaves_the_list_keeps_its_chips_for_its_return() {
     let mut scene = scene(1280, 800);
     scene.chips.add(1, Source::Path("a.png".into()));
-    scene.take_uploads();
-    assert!(scene.has_drafts());
     scene.shell.order = vec![0];
-    scene.retain_chips();
-    assert!(matches!(
-        scene.take_uploads().as_slice(),
-        [(1, Op::Detach(_))]
-    ));
-    assert!(!scene.has_drafts());
+    scene.retain_threads();
+    assert!(scene.has_drafts());
+    assert_eq!(scene.chips.list(1).len(), 1);
 }
 
 #[test]

@@ -1,7 +1,6 @@
 use super::*;
 use crate::images::{Picture, gallery};
 use reqwest::multipart::{Form, Part};
-use std::io::Read;
 use std::path::PathBuf;
 use stellarr_cache::Attachment;
 use zeroize::Zeroize;
@@ -78,21 +77,16 @@ fn transfer(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     request.timeout(crate::chat_ops::TRANSFER_TIMEOUT)
 }
 
-pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
-    let (mut file, data) = tokio::task::spawn_blocking(move || {
-        let meta = path.symlink_metadata().map_err(|_| ERROR)?;
-        if !meta.is_file() || meta.len() == 0 || meta.len() > LIMIT {
-            return Err(ERROR);
-        }
-        let mut data = Zeroizing::new(Vec::with_capacity(meta.len() as usize + 16));
-        std::fs::File::open(&path)
-            .map_err(|_| ERROR)?
-            .take(LIMIT + 1)
-            .read_to_end(&mut data)
-            .map_err(|_| ERROR)?;
-        if data.len() as u64 != meta.len() {
-            return Err(ERROR);
-        }
+pub(super) async fn upload(
+    api: &Api,
+    source: crate::chat_ops::uploads::Source,
+) -> ResultWire<File> {
+    let (mut file, data) = tokio::task::spawn_blocking(move || -> ResultWire<_> {
+        let mut data = source
+            .read(LIMIT)
+            .filter(|data| !data.is_empty())
+            .ok_or(ERROR)?;
+        let (name, size) = (source.name(), data.len() as u64);
         let mut key = Zeroizing::new([0; 32]);
         let mut iv = [0; 12];
         SystemRandom::new()
@@ -108,16 +102,12 @@ pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
             .map_err(|_| INVALID)?;
         let file = File {
             id: String::new(),
-            name: path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or(ERROR)?
-                .to_owned(),
-            mime: mime_guess::from_path(&path)
+            mime: mime_guess::from_path(&name)
                 .first_or_octet_stream()
                 .essence_str()
                 .into(),
-            size: meta.len(),
+            name,
+            size,
             key: BASE64.encode(key.as_ref()),
             iv: BASE64.encode(&iv),
             poster: None,

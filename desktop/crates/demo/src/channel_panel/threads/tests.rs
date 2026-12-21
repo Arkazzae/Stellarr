@@ -417,7 +417,7 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     assert!(c.has_drafts());
     click(&mut c, 100, 110);
     assert!(!c.has_drafts() && !c.panel.open);
-    assert!(!c.chips.anywhere());
+    assert!(c.chips.list(thread_place()).is_empty());
 }
 #[test]
 fn a_connection_that_comes_back_reads_the_open_thread_again() {
@@ -607,10 +607,10 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     assert!(scene.take_action().is_none());
     scene.shell.order = vec![1];
     scene.retain_threads();
-    scene.retain_chips();
     assert!(!scene.tools.is_open() && !scene.panel.open);
-    assert!(!scene.chips.anywhere());
-    // The words wait for the channel to come back, with their time.
+    // The words and the file wait for the channel to come back, with the
+    // time.
+    assert!(scene.chips.any(thread_place()));
     assert_eq!(scene.threads.drafts[&(0, "0".into())].body, "secret");
     assert_eq!(scene.timing.threads.len(), 1);
     scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));

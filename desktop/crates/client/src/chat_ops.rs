@@ -521,7 +521,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                 // the transfer cancels the rest before the message POST.
                 let mut attachments = Vec::with_capacity(paths.len());
                 for path in paths {
-                    let file = upload(&api, &path).await?;
+                    let file = upload(&api, uploads::Source::Path(path)).await?;
                     if attachments.contains(&file.id) {
                         return Err(INVALID);
                     }
@@ -991,37 +991,22 @@ fn valid_batch_ids(ids: &[String]) -> bool {
 }
 const LIMIT: u64 = 64 * 1024 * 1024;
 const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
-fn upload_part(path: &Path) -> ResultWire<(Part, u64)> {
-    let metadata = path.symlink_metadata().map_err(|_| FILE_ERROR)?;
-    if !metadata.is_file() || metadata.len() > LIMIT || metadata.len() == 0 {
-        return Err(FILE_ERROR);
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| FILE_ERROR)?
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| FILE_ERROR)?;
-    if bytes.len() as u64 != metadata.len() {
-        return Err(FILE_ERROR);
-    }
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
+fn upload_part(source: &uploads::Source) -> ResultWire<(Part, u64)> {
+    let mut bytes = source
+        .read(LIMIT)
+        .filter(|bytes| !bytes.is_empty())
         .ok_or(FILE_ERROR)?;
-    let part = Part::bytes(bytes)
-        .file_name(name.to_owned())
-        .mime_str(
-            mime_guess::from_path(path)
-                .first_or_octet_stream()
-                .essence_str(),
-        )
+    let size = bytes.len() as u64;
+    let name = source.name();
+    let kind = mime_guess::from_path(&name).first_or_octet_stream();
+    let part = Part::bytes(std::mem::take(&mut *bytes))
+        .file_name(name)
+        .mime_str(kind.essence_str())
         .map_err(|_| FILE_ERROR)?;
-    Ok((part, metadata.len()))
+    Ok((part, size))
 }
-pub(crate) async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
-    let path = path.to_owned();
-    let (part, size) = tokio::task::spawn_blocking(move || upload_part(&path))
+pub(crate) async fn upload(api: &Api, source: uploads::Source) -> ResultWire<Attachment> {
+    let (part, size) = tokio::task::spawn_blocking(move || upload_part(&source))
         .await
         .map_err(|_| FILE_ERROR)??;
     let req = api

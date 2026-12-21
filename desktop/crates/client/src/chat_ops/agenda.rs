@@ -201,7 +201,7 @@ pub(super) fn transfer(
     Ok(Box::pin(async move {
         let mut attachments = Vec::with_capacity(paths.len());
         for path in paths {
-            let file = upload(&api, &path).await?;
+            let file = upload(&api, uploads::Source::Path(path)).await?;
             if !valid_id(&file.id) || attachments.contains(&file.id) {
                 return Err(INVALID);
             }

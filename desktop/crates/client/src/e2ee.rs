@@ -69,7 +69,7 @@ fn expand(input: &[u8], salt: &[u8], info: &[u8]) -> ResultWire<Bytes> {
         .map_err(|_| INVALID)?;
     Ok(result)
 }
-fn aes(key: &[u8]) -> ResultWire<aead::LessSafeKey> {
+pub(crate) fn aes(key: &[u8]) -> ResultWire<aead::LessSafeKey> {
     Ok(aead::LessSafeKey::new(
         aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| INVALID)?,
     ))
@@ -519,13 +519,16 @@ pub(crate) struct Outgoing {
     sealed: Option<(String, Value)>,
 }
 impl Outgoing {
-    pub(crate) async fn upload(api: &Api, paths: Vec<std::path::PathBuf>) -> ResultWire<Self> {
-        if paths.len() > crate::social::MAX_ATTACHMENTS {
+    pub(crate) async fn upload(
+        api: &Api,
+        waiting: Vec<crate::chat_ops::uploads::Waiting>,
+    ) -> ResultWire<Self> {
+        if waiting.len() > crate::social::MAX_ATTACHMENTS {
             return Err(INVALID);
         }
-        let mut files = Vec::with_capacity(paths.len());
-        for path in paths {
-            files.push(files::upload(api, path).await?);
+        let mut files = Vec::with_capacity(waiting.len());
+        for file in waiting {
+            files.push(files::upload(api, file.source).await?);
         }
         Ok(Self {
             files: std::sync::Arc::new(files),

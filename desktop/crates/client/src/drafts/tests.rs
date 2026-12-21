@@ -99,6 +99,7 @@ async fn words_of_every_place_come_back_sealed_in_private_files() {
         text: "fn main() {}".to_owned().into(),
         code: Some("rust".into()),
         at: clock::parse("2026-12-24T18:00:00Z"),
+        files: vec![],
     };
     assert!(timed.at.is_some());
     run.take(1, channel("s", "ogólny"), Some(timed.clone()));
@@ -434,4 +435,224 @@ async fn the_keeper_writes_after_a_pause_and_before_the_app_closes() {
     assert_eq!(device.kept(ORIGIN, "ja").await[0].1, "raz dwa");
     drop(jobs);
     serving.await.unwrap();
+}
+
+fn waiting(name: &str, data: &[u8]) -> Waiting {
+    Source::Bytes {
+        name: name.into(),
+        data: data.into(),
+    }
+    .into()
+}
+fn with_files(text: &str, files: &[&Waiting]) -> Draft {
+    Draft {
+        files: files.iter().map(|f| (*f).clone()).collect(),
+        ..draft(text)
+    }
+}
+/// The id, name and bytes of a draft's files.
+fn contents(draft: &Draft) -> Vec<(String, String, Option<Vec<u8>>)> {
+    let read = |f: &Waiting| {
+        let bytes = f.source.read(FILE).map(|b| b.to_vec());
+        (f.id.clone(), f.source.name(), bytes)
+    };
+    draft.files.iter().map(read).collect()
+}
+impl Device {
+    /// The only draft a new run finds for "ja".
+    async fn one(&self) -> Draft {
+        let mut kept = self
+            .start()
+            .begin(1, ORIGIN.into(), "ja".into(), true)
+            .await;
+        assert_eq!(kept.len(), 1);
+        kept.remove(0).1
+    }
+    /// The sealed files on disk with their bytes, by name.
+    fn sealed(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut all = self.files(ORIGIN);
+        all.retain(|p| p.extension().is_some_and(|e| e == "file"));
+        all.sort();
+        all.into_iter()
+            .map(|p| (p.clone(), std::fs::read(p).unwrap_or_default()))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn files_come_back_as_they_were_added_and_leave_with_their_draft() {
+    let device = Device::new();
+    let mut run = device.start();
+    run.begin(1, ORIGIN.into(), "ja".into(), true).await;
+    let path = std::env::temp_dir().join(format!("{}.txt", crate::new_message_id()));
+    std::fs::write(&path, "z dysku").unwrap();
+    let disk = Waiting::from(Source::Path(path.clone()));
+    let picture = Waiting::from(Source::Picture {
+        width: 1,
+        height: 1,
+        rgba: [1, 2, 3, 255].into(),
+    });
+    let note = waiting("notatka.md", b"tajna notatka");
+    run.take(
+        1,
+        direct("dm"),
+        Some(with_files("trzy", &[&note, &disk, &picture])),
+    );
+    assert!(write(&mut run).await.is_empty());
+    let sealed = device.sealed();
+    assert_eq!(sealed.len(), 3);
+    for (path, bytes) in &sealed {
+        let seen = format!(
+            "{} {}",
+            path.to_string_lossy(),
+            String::from_utf8_lossy(bytes)
+        );
+        assert!(
+            ["notatka", "z dysku", "PNG"]
+                .iter()
+                .all(|s| !seen.contains(s))
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+    // The original changes and goes: the draft has it as it was added.
+    std::fs::remove_file(&path).unwrap();
+    let kept = device.one().await;
+    let back = contents(&kept);
+    assert_eq!(kept.text.as_str(), "trzy");
+    assert_eq!(back[0].0, note.id);
+    assert_eq!(back[0].1, "notatka.md");
+    assert_eq!(back[0].2.as_deref(), Some(&b"tajna notatka"[..]));
+    assert_eq!(back[1].2.as_deref(), Some(&b"z dysku"[..]));
+    assert_eq!(back[2].1, "image.png");
+    assert!(back[2].2.as_ref().unwrap().starts_with(b"\x89PNG"));
+    assert_eq!(kept.files[1].source.size(), 7);
+    // An edit and another order write no file again.
+    let edited = Draft {
+        files: vec![disk.clone(), picture.clone(), note.clone()],
+        ..draft("trzy pliki")
+    };
+    run.take(1, direct("dm"), Some(edited));
+    write(&mut run).await;
+    assert_eq!(device.sealed(), sealed);
+    let ids: Vec<_> = device.one().await.files.into_iter().map(|f| f.id).collect();
+    assert_eq!(ids, [&disk.id, &picture.id, &note.id].map(String::clone));
+    // One taken out goes, and a draft of files alone stays.
+    run.take(1, direct("dm"), Some(with_files("", &[&note])));
+    write(&mut run).await;
+    assert_eq!(device.sealed().len(), 1);
+    let kept = device.one().await;
+    assert!(kept.text.is_empty() && kept.files.len() == 1);
+    // What a new run holds is saved again without being written again.
+    let mut next = device.start();
+    let (_, held) = next
+        .begin(2, ORIGIN.into(), "ja".into(), true)
+        .await
+        .remove(0);
+    next.take(
+        2,
+        direct("dm"),
+        Some(with_files("dalej", &[&held.files[0]])),
+    );
+    assert!(write(&mut next).await.is_empty());
+    let kept = device.one().await;
+    assert_eq!(contents(&kept)[0].2.as_deref(), Some(&b"tajna notatka"[..]));
+    // Sent: nothing is left, and the file held open reads no more.
+    next.take(2, direct("dm"), None);
+    write(&mut next).await;
+    assert!(device.files(ORIGIN).is_empty());
+    assert!(held.files[0].source.read(FILE).is_none());
+}
+
+#[tokio::test]
+async fn a_damaged_or_stray_file_takes_nothing_else_along() {
+    let device = Device::new();
+    let mut run = device.start();
+    run.begin(1, ORIGIN.into(), "ja".into(), true).await;
+    let (cut, changed, whole) = (
+        waiting("a", b"pierwszy"),
+        waiting("b", b"drugi"),
+        waiting("c", b"trzeci"),
+    );
+    let place = direct("dm");
+    let path = |file: &Waiting| {
+        let folder = device.dir.join(hash(&["origin", ORIGIN]));
+        folder.join(kept_name("ja", &place, &file.id))
+    };
+    let all = with_files("słowa", &[&cut, &changed, &whole]);
+    run.take(1, place.clone(), Some(all));
+    write(&mut run).await;
+    let mut bytes = std::fs::read(path(&cut)).unwrap();
+    bytes.pop();
+    std::fs::write(path(&cut), bytes).unwrap();
+    let mut bytes = std::fs::read(path(&changed)).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(path(&changed), bytes).unwrap();
+    // Left by a run stopped between a file and its record.
+    let stray = path(&waiting("d", b""));
+    std::fs::write(&stray, b"reszta").unwrap();
+    let kept = device.one().await;
+    assert_eq!(kept.text.as_str(), "słowa");
+    let back = contents(&kept);
+    assert_eq!(back.len(), 2);
+    assert_eq!(back[0].2, None);
+    assert_eq!(back[1].2.as_deref(), Some(&b"trzeci"[..]));
+    assert!(!stray.exists() && !path(&cut).exists());
+}
+
+#[tokio::test]
+async fn words_are_kept_when_their_files_cannot_be() {
+    let device = Device::new();
+    let mut run = device.start();
+    run.begin(1, ORIGIN.into(), "ja".into(), true).await;
+    let place = channel("s", "a");
+    let gone = Waiting::from(Source::Path("/nie/ma/takiego".into()));
+    let good = waiting("b", b"dobry");
+    run.take(1, place.clone(), Some(with_files("raz", &[&gone, &good])));
+    assert_eq!(write(&mut run).await, std::slice::from_ref(&place));
+    let kept = device.one().await;
+    assert_eq!((kept.text.as_str(), kept.files.len()), ("raz", 1));
+    // One that cannot be read is not told of again with every edit.
+    run.take(1, place.clone(), Some(with_files("dwa", &[&gone, &good])));
+    assert!(write(&mut run).await.is_empty());
+    // No room for a file: the words are safe and the file is tried again.
+    let late = waiting("c", b"za duzy");
+    let folder = device.dir.join(hash(&["origin", ORIGIN]));
+    let taken = folder.join(kept_name("ja", &place, &late.id));
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("x"), b"").unwrap();
+    let draft = with_files("trzy", &[&good, &late]);
+    run.take(1, place.clone(), Some(draft));
+    assert_eq!(write(&mut run).await, std::slice::from_ref(&place));
+    std::fs::remove_dir_all(&taken).unwrap();
+    let kept = device.one().await;
+    assert_eq!((kept.text.as_str(), kept.files.len()), ("trzy", 1));
+    assert!(write(&mut run).await.is_empty());
+    assert_eq!(device.one().await.files.len(), 2);
+}
+
+#[tokio::test]
+async fn files_of_a_lost_server_and_an_ended_session_go() {
+    let device = Device::new();
+    let mut run = device.start();
+    run.begin(1, ORIGIN.into(), "ja".into(), true).await;
+    let (there, here) = (waiting("a", b"tam"), waiting("b", b"tu"));
+    run.take(1, channel("s", "a"), Some(with_files("", &[&there])));
+    run.take(1, direct("dm"), Some(with_files("", &[&here])));
+    write(&mut run).await;
+    assert_eq!(device.sealed().len(), 2);
+    run.lose_server(ORIGIN, "s");
+    assert_eq!(device.sealed().len(), 1);
+    assert_eq!(device.one().await.files[0].id, here.id);
+    // Another account on this device finds neither, and theirs go.
+    assert!(device.kept(ORIGIN, "ona").await.is_empty());
+    assert!(device.files(ORIGIN).is_empty());
+    run.take(1, direct("dm"), Some(with_files("", &[&here])));
+    write(&mut run).await;
+    run.forget(ORIGIN).await;
+    assert!(device.files(ORIGIN).is_empty() && !device.store.holds(&item(ORIGIN)));
 }

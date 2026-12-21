@@ -730,7 +730,7 @@ impl ChatScene {
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 ShowScheduled => web!("scheduled.bar.show"),
                 Chip(i, part) => {
-                    item = composer::chips::chip_name(i, part);
+                    item = self.waiting_name(i, part);
                     about = self.chip_words(i);
                     &item
                 }

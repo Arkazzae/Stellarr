@@ -39,6 +39,9 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
         });
         let path = std::env::temp_dir().join(format!("{}.webm", crate::new_message_id()));
         std::fs::write(&path, b"fixture").unwrap();
+        let waiting = crate::chat_ops::uploads::Waiting::from(
+            crate::chat_ops::uploads::Source::Path(path.clone()),
+        );
         let key = crate::new_message_id();
         let make = || {
             if encrypted {
@@ -47,7 +50,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                     peer: peer.into(),
                     text: "hello".into(),
                     key: key.clone(),
-                    paths: if file { vec![path.clone()] } else { vec![] },
+                    files: if file { vec![waiting.clone()] } else { vec![] },
                 }
             } else {
                 Op::SendFile {
@@ -55,7 +58,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                     peer: peer.into(),
                     text: "hello".into(),
                     key: key.clone(),
-                    paths: vec![path.clone()],
+                    files: vec![waiting.clone()],
                 }
             }
         };

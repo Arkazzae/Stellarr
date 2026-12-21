@@ -22,19 +22,24 @@ impl ChatScene {
                 || self.tools.plus_menu() && self.tools.in_thread() == place.thread.is_some()
         })
     }
-    /// A picture pasted into the channel's or the thread's field joins its
-    /// chips as `image.png`, the name a browser gives a pasted picture:
-    /// `rgba` holds `width` × `height` pixels, made a PNG as the chip
-    /// uploads, away from the window's thread.
+    /// A picture pasted into a field joins its files as `image.png`, the
+    /// name a browser gives a pasted picture: `rgba` holds `width` ×
+    /// `height` pixels, made a PNG as it uploads, away from the window's
+    /// thread.
     pub fn paste_picture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
-        if self.social.open || !self.pastes_files() || self.chip_place().is_none() {
+        if !self.pastes_files() || !self.social.open && self.chip_place().is_none() {
             return false;
         }
-        self.add_chip(Source::Picture {
+        let picture = Source::Picture {
             width,
             height,
             rgba: rgba.into(),
-        });
+        };
+        if self.social.open {
+            self.social.add_file(picture)
+        } else {
+            self.add_chip(picture)
+        }
         true
     }
     /// Whether a paste now goes to a field that takes files: the channel's,

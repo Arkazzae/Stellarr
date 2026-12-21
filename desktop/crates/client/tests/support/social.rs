@@ -1,5 +1,10 @@
 use super::*;
+use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::social::{Op, View};
+
+fn waiting(path: &std::path::Path) -> Waiting {
+    Source::Path(path.to_owned()).into()
+}
 
 async fn call(client: &Client, notify: &Notify, op: Op) -> View {
     assert!(client.command(Command::Social(op)));
@@ -298,7 +303,7 @@ async fn exercise(encrypted: bool) {
         assert!(!copy.decrypted && copy.content.is_empty());
         let key = new_message_id();
         let sealed = || Op::Sealed {
-            paths: vec![],
+            files: vec![],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "Rust → web".into(),
@@ -358,7 +363,7 @@ async fn exercise(encrypted: bool) {
         image::RgbImage::new(8, 8).save(&photo).unwrap();
         // A queued cancellation takes precedence over posting the message.
         assert!(client.command(Command::Social(Op::Sealed {
-            paths: vec![path.clone(), photo.clone()],
+            files: vec![waiting(&path), waiting(&photo)],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "cancelled".into(),
@@ -369,7 +374,7 @@ async fn exercise(encrypted: bool) {
             View::Error("Transfer przerwany.")
         ));
         let reply = submit(Op::Sealed {
-            paths: vec![path.clone(), photo.clone()],
+            files: vec![waiting(&path), waiting(&photo)],
             conversation: id.clone(),
             peer: peer.clone(),
             text: "rotated".into(),
@@ -470,7 +475,7 @@ async fn exercise(encrypted: bool) {
             peer,
             text: "zdjęcie".into(),
             key: new_message_id(),
-            paths: vec![photo.clone(), photo.clone()],
+            files: vec![waiting(&photo), waiting(&photo)],
         };
         assert!(matches!(
             submit(send_photo("unexpected".into())).await,
@@ -539,7 +544,7 @@ async fn exercise(encrypted: bool) {
                 Plan {
                     content: "później".into(),
                     at: utc_after(120),
-                    paths: vec![photo.clone(), photo.clone()],
+                    files: vec![waiting(&photo), waiting(&photo)],
                 },
             )
         };
@@ -727,7 +732,7 @@ async fn exercise(encrypted: bool) {
                 peer: peer.clone(),
                 text: "first epoch".into(),
                 key: new_message_id(),
-                paths: vec![]
+                files: vec![]
             })
             .await,
             View::Sent(_)
@@ -745,7 +750,7 @@ async fn exercise(encrypted: bool) {
             peer: peer.clone(),
             text: "refused".into(),
             key: new_message_id(),
-            paths: vec![],
+            files: vec![],
         })
         .await;
         assert!(matches!(refused, View::Error(CODE_CHANGED)), "{refused:?}");
@@ -871,7 +876,7 @@ async fn exercise(encrypted: bool) {
             peer: request.user.id.clone(),
             text: "after a new device".into(),
             key: new_message_id(),
-            paths: vec![],
+            files: vec![],
         })));
         let sent = |e: &Event| matches!(e, Event::Social(View::Sent(_)));
         heard(&client, &wake, &id, sent).await;
@@ -894,7 +899,7 @@ async fn exercise(encrypted: bool) {
                 peer: guest_id.clone(),
                 text: "from the owner".into(),
                 key: new_message_id(),
-                paths: vec![],
+                files: vec![],
             })
             .await,
             View::Sent(_)

@@ -1,6 +1,7 @@
 //! Keeps what waits in the fields between servers and runs, as the web does:
-//! after each turn the scene's words are compared with those kept on this
-//! device (`stellarr_client::drafts`), and what changed is saved or deleted.
+//! after each turn the scene's words and files are compared with those kept on
+//! this device (`stellarr_client::drafts`), and what changed is saved or
+//! deleted.
 //! A new scene of the same account gets back what was written there before.
 use std::collections::{HashMap, HashSet};
 use stellarr_client::drafts::{self, Draft, News, Place};
@@ -45,7 +46,7 @@ impl Rooms<'_> {
     }
 }
 
-/// Words to save, or none to delete what is kept there.
+/// What to save, or none to delete what is kept there.
 pub type Change = (Place, Option<Draft>);
 
 /// A sign-in's ticket, its account and the drafts kept for it.
@@ -63,7 +64,7 @@ pub struct Mirror {
     /// What saves are sent under. Without one they wait in `known`.
     ticket: Option<u64>,
     known: HashMap<Place, Draft>,
-    /// The places the scene held words at when last compared. Only these
+    /// The places the scene held a draft at when last compared. Only these
     /// can lose theirs: another server's are not on screen to be missed.
     here: HashSet<Place>,
 }
@@ -80,7 +81,7 @@ impl Mirror {
         self.ticket
     }
 
-    /// Takes the keeper's word, and returns the place whose words it could
+    /// Takes the keeper's word, and returns the place whose draft it could
     /// not save, if that is what it says.
     pub fn hear(&mut self, news: News) -> Option<Place> {
         match news {
@@ -115,14 +116,19 @@ impl Mirror {
     }
 
     /// Puts what is kept for places the scene has just got in their fields,
-    /// unless something was written there meanwhile, and says what to save.
+    /// where words written meanwhile stay, and says what to save.
     pub fn fill(&mut self, chat: &mut ChatScene, rooms: Rooms) -> Vec<Change> {
         let mut early = vec![];
         if let Some((ticket, _, drafts)) = self.kept.take_if(|(_, user, _)| *user == self.user) {
-            // Written before the device answered: newer than what it kept.
-            early.extend(self.known.iter().map(|(p, d)| (p.clone(), Some(d.clone()))));
-            for (place, draft) in drafts {
-                self.known.entry(place).or_insert(draft);
+            // The scene is looked at again with what was kept: what was
+            // written before the device answered is newer and stays.
+            let written = std::mem::replace(&mut self.known, drafts.into_iter().collect());
+            self.here.clear();
+            for (place, draft) in written {
+                if rooms.spot(&place).is_none() {
+                    early.push((place.clone(), Some(draft.clone())));
+                    self.known.insert(place, draft);
+                }
             }
             self.ticket = Some(ticket);
         }
@@ -130,7 +136,7 @@ impl Mirror {
             if !self.here.contains(place)
                 && let Some(spot) = rooms.spot(place)
             {
-                chat.put_draft(spot, &draft.text, draft.code.as_deref(), draft.at);
+                chat.put_draft(spot, draft);
                 self.here.insert(place.clone());
             }
         }
@@ -150,12 +156,14 @@ impl Mirror {
                 *kept.text == words.text
                     && kept.code.as_deref() == words.code
                     && kept.at == words.at
+                    && (kept.files.iter().map(|f| &f.id)).eq(words.files.iter().map(|f| &f.id))
             });
             if !same {
                 let draft = Draft {
                     text: words.text.to_owned().into(),
                     code: words.code.map(str::to_owned),
                     at: words.at,
+                    files: words.files.into_iter().cloned().collect(),
                 };
                 self.known.insert(place.clone(), draft.clone());
                 changes.push((place.clone(), Some(draft)));
@@ -238,6 +246,82 @@ mod tests {
         }
         assert_eq!(mirror.compare(&chat, rooms), [(channel("s", "a"), None)]);
         assert!(mirror.compare(&chat, rooms).is_empty());
+    }
+
+    #[test]
+    fn files_are_saved_once_and_wait_on_another_server() {
+        let (s, t) = (ids(&["a"]), ids(&["x"]));
+        let first = Rooms {
+            server: "s",
+            ids: &s,
+        };
+        let other = Rooms {
+            server: "t",
+            ids: &t,
+        };
+        let mut chat = scene(&s);
+        let mut mirror = mirror("ja");
+        mirror.hear(kept(1, "ja", &[]));
+        mirror.fill(&mut chat, first);
+        chat.event(Event::Drop("a.png".into()), 0);
+        chat.event(Event::Drop("b.png".into()), 0);
+        let saved = mirror.compare(&chat, first);
+        let [(place, Some(draft))] = saved.as_slice() else {
+            panic!("{saved:?}")
+        };
+        assert_eq!(*place, channel("s", "a"));
+        assert!(draft.text.is_empty() && draft.files.len() == 2);
+        assert!(mirror.compare(&chat, first).is_empty());
+        // Elsewhere nothing asks to clear them first, and they stay kept.
+        let mut next = scene(&t);
+        mirror.replaced("ja");
+        assert!(mirror.fill(&mut next, other).is_empty());
+        assert!(held(&next).is_empty());
+        let mut back = scene(&s);
+        mirror.replaced("ja");
+        assert!(mirror.fill(&mut back, first).is_empty());
+        back.held_drafts(|_, waiting| {
+            let ids = |files: &[&stellarr_client::chat_ops::uploads::Waiting]| {
+                files.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                ids(&waiting.files),
+                ids(&draft.files.iter().collect::<Vec<_>>())
+            );
+        });
+        assert_eq!(held(&back), ["Room(0) "]);
+        // They go up only when asked to.
+        assert!(back.take_uploads().is_empty());
+    }
+
+    #[test]
+    fn kept_files_join_words_written_before_the_device_answers() {
+        let ids = ids(&["a"]);
+        let rooms = Rooms {
+            server: "s",
+            ids: &ids,
+        };
+        let mut chat = scene(&ids);
+        let mut mirror = mirror("ja");
+        mirror.fill(&mut chat, rooms);
+        chat.event(Event::Text("nowe".into()), 0);
+        mirror.compare(&chat, rooms);
+        let source = stellarr_client::chat_ops::uploads::Source::Path("a.png".into());
+        let old = Draft {
+            files: vec![source.into()],
+            ..draft("stare")
+        };
+        mirror.hear(News::Kept {
+            ticket: 1,
+            user: "ja".into(),
+            drafts: vec![(channel("s", "a"), old.clone())],
+        });
+        let both = Draft {
+            files: old.files,
+            ..draft("nowe")
+        };
+        let saved = [(channel("s", "a"), Some(both))];
+        assert_eq!(mirror.fill(&mut chat, rooms), saved);
     }
 
     #[test]

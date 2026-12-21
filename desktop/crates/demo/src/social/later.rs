@@ -222,7 +222,7 @@ impl ChatScene {
             Plan {
                 content,
                 at: clock::utc_minute(at),
-                paths: p.files.clone(),
+                files: p.files.clone(),
             },
         );
         p.notice = "";

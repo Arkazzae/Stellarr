@@ -16,6 +16,7 @@ use std::{
     task::{Context, Poll},
 };
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use zeroize::Zeroizing;
 
 /// How much of a file one frame carries.
 const CHUNK: usize = 64 * 1024;
@@ -38,6 +39,23 @@ pub enum Source {
         height: u32,
         rgba: Arc<[u8]>,
     },
+    /// A draft's file as this device keeps it, opened when it is sent.
+    Kept(crate::drafts::Sealed),
+}
+
+/// A file waiting in a field, under an id its draft is kept by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    pub source: Source,
+}
+impl From<Source> for Waiting {
+    fn from(source: Source) -> Self {
+        Self {
+            id: crate::new_message_id(),
+            source,
+        }
+    }
 }
 
 impl std::fmt::Debug for Source {
@@ -46,6 +64,7 @@ impl std::fmt::Debug for Source {
             Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
             Self::Bytes { name, data } => write!(f, "Bytes({name:?}, {} B)", data.len()),
             Self::Picture { width, height, .. } => write!(f, "Picture({width}x{height})"),
+            Self::Kept(file) => write!(f, "Kept({} B)", file.size()),
         }
     }
 }
@@ -61,6 +80,7 @@ impl Source {
                 .into_owned(),
             Self::Bytes { name, .. } => name.clone(),
             Self::Picture { .. } => PICTURE.into(),
+            Self::Kept(file) => file.name().into(),
         }
     }
     /// The size known before sending: a file's as it is now. A picture has
@@ -70,7 +90,32 @@ impl Source {
             Self::Path(path) => path.symlink_metadata().map_or(0, |m| m.len()),
             Self::Bytes { data, .. } => data.len() as u64,
             Self::Picture { .. } => 0,
+            Self::Kept(file) => file.size(),
         }
+    }
+    /// All its bytes, if they can be read and are no more than `limit`, with
+    /// room for a seal after them. Blocks.
+    pub(crate) fn read(&self, limit: u64) -> Option<Zeroizing<Vec<u8>>> {
+        let data = match self {
+            Self::Path(path) => {
+                let (.., size, file) = open(path.clone()).ok().filter(|f| f.2 <= limit)?;
+                let mut data = Zeroizing::new(Vec::with_capacity(size as usize + 16));
+                file.take(size + 1).read_to_end(&mut data).ok()?;
+                // A file that changed while it was read is not the one added.
+                if data.len() as u64 != size {
+                    return None;
+                }
+                data
+            }
+            Self::Bytes { data, .. } => Zeroizing::new(data.to_vec()),
+            Self::Picture {
+                width,
+                height,
+                rgba,
+            } => Zeroizing::new(png(*width, *height, rgba)?),
+            Self::Kept(file) => file.open()?,
+        };
+        (data.len() as u64 <= limit).then_some(data)
     }
 }
 
@@ -279,6 +324,18 @@ pub(crate) async fn send_file(
                 size,
                 Reader::Memory(Bytes::from(data)),
             )
+        }
+        Source::Kept(file) => {
+            let name = file.name().to_owned();
+            let mut data = tokio::task::spawn_blocking(move || file.open())
+                .await
+                .ok()
+                .flatten()
+                .ok_or(Refusal::Unreadable)?;
+            let size = data.len() as u64;
+            let mime = mime_of(Path::new(&name));
+            let data = Bytes::from(std::mem::take(&mut *data));
+            (name, mime, size, Reader::Memory(data))
         }
     };
     total.store(size, Ordering::Relaxed);

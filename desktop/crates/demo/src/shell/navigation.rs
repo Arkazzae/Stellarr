@@ -57,6 +57,10 @@ impl ChatScene {
                 self.timing.threads.insert((j, root), at);
             }
         }
+        self.chips.adopt(old.chips, |i| {
+            let id = old_ids.get(i)?;
+            ids.iter().position(|v| v == id)
+        });
         for (mut room, id) in old.rooms.into_iter().zip(old_ids) {
             if let Some(i) = ids.iter().position(|v| v == id)
                 && let Some(new) = self.rooms.get_mut(i)
@@ -173,7 +177,6 @@ impl ChatScene {
             .filter(|i| !self.shell.order.contains(i))
             .collect();
         self.forget_lost_rooms(&lost);
-        self.retain_chips();
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));

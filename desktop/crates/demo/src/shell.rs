@@ -413,7 +413,7 @@ impl ChatScene {
     }
     #[cfg(test)]
     pub(crate) fn has_drafts(&self) -> bool {
-        self.chips_waiting()
+        self.chips.places().next().is_some()
             || self.threads.has_drafts()
             || self.rooms.iter().any(|room| !room.draft.body.is_empty())
     }

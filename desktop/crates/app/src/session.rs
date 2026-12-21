@@ -932,14 +932,12 @@ impl Session {
                     && task.restarts_session()
                 {
                     // Security changes rebuild the scene and may rotate the session.
-                    // Never reset a pending draft or show secrets during capture.
-                    let reason = if chat.chips_waiting()
-                        || self.attempts.iter().flatten().any(|a| a.pending)
-                    {
+                    // Never cut a message off or show secrets during capture.
+                    let reason = if self.attempts.iter().flatten().any(|a| a.pending) {
                         Some(tr!(
-                            "Przed zmianą zabezpieczeń zakończ wysyłanie i zapisz szkice.",
-                            "Finish sending and save drafts before changing security.",
-                            "Vor Sicherheitsänderungen Versand abschließen und Entwürfe speichern."
+                            "Przed zmianą zabezpieczeń poczekaj, aż wiadomość się wyśle.",
+                            "Wait for your message to send before changing security.",
+                            "Warte vor Sicherheitsänderungen, bis deine Nachricht gesendet ist."
                         ))
                     } else if chat
                         .voice
@@ -964,8 +962,7 @@ impl Session {
                     stellarr_client::chat_ops::Op::Admin(
                         stellarr_client::chat_ops::admin::Request::Ownership(Some(_))
                     )
-                ) && (chat.chips_waiting()
-                    || self.attempts.iter().flatten().any(|a| a.pending)
+                ) && (self.attempts.iter().flatten().any(|a| a.pending)
                     || chat
                         .voice
                         .as_ref()
@@ -974,9 +971,9 @@ impl Session {
                     chat.chat_result(
                         i,
                         stellarr_client::chat_ops::ResultView::Error(tr!(
-                            "Zakończ połączenie i wysyłanie, zapisz szkice.",
-                            "End the call, finish sending and save drafts.",
-                            "Auflegen, Versand abschließen und Entwürfe speichern."
+                            "Zakończ połączenie i poczekaj, aż wiadomość się wyśle.",
+                            "End the call and wait for your message to send.",
+                            "Lege auf und warte, bis deine Nachricht gesendet ist."
                         )),
                     );
                     return true;
@@ -986,14 +983,14 @@ impl Session {
                     stellarr_client::chat_ops::Op::Moderate(
                         stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)
                     )
-                ) && (chat.chips_waiting() || self.attempts.iter().flatten().any(|a| a.pending))
+                ) && self.attempts.iter().flatten().any(|a| a.pending)
                 {
                     chat.chat_result(
                         i,
                         stellarr_client::chat_ops::ResultView::Error(tr!(
-                            "Przed usunięciem kanału zakończ wysyłanie i zapisz szkice.",
-                            "Finish sending and save drafts before deleting the channel.",
-                            "Vor dem Löschen des Kanals Versand abschließen und Entwürfe speichern."
+                            "Przed usunięciem kanału poczekaj, aż wiadomość się wyśle.",
+                            "Wait for your message to send before deleting the channel.",
+                            "Warte vor dem Löschen des Kanals, bis deine Nachricht gesendet ist."
                         )),
                     );
                     return true;
@@ -1036,12 +1033,6 @@ impl Session {
                         "Poczekaj na zakończenie wysyłania.",
                         "Wait for sending to finish.",
                         "Warte auf Versandabschluss."
-                    ));
-                } else if chat.chips_waiting() {
-                    chat.notice(tr!(
-                        "Przed zmianą serwera wyślij lub usuń szkice wiadomości.",
-                        "Send or discard drafts before switching servers.",
-                        "Vor Serverwechsel Entwürfe senden oder verwerfen."
                     ));
                 } else {
                     leave(

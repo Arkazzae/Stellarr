@@ -187,7 +187,7 @@ impl ChatScene {
                 Some(Hit::DropTime) => web!("composer.schedule.remove"),
                 Some(Hit::ShowScheduled) => web!("scheduled.bar.show"),
                 Some(Hit::Chip(n, part)) => {
-                    item = crate::composer::chips::chip_name(n, part);
+                    item = self.waiting_name(n, part);
                     about = self.chip_words(n);
                     &item
                 }
