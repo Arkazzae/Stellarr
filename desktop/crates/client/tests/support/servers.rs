@@ -1,7 +1,7 @@
 use super::*;
 use stellarr_client::chat_ops::{
     Op, ResultView,
-    servers::{Request, View},
+    servers::{self, Request, View},
 };
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "uses a disposable loopback API"]
@@ -44,7 +44,7 @@ async fn discover_join_and_create() {
     for (name, public) in [("Public", true), ("Private", false)] {
         let dto: Value = writer
             .post(format!("{origin}/api/servers"))
-            .json(&json!({"name":name,"isPublic":public}))
+            .json(&json!({"name":name,"isPublic":public,"description":format!("{name} room")}))
             .send()
             .await
             .unwrap()
@@ -68,12 +68,21 @@ async fn discover_join_and_create() {
         .await
         .unwrap();
     agenda::notification(&mut reader, &writer, origin, &ids[1], &invite).await;
-    let code = invite["url"].as_str().unwrap().rsplit('/').next().unwrap();
-    reader.operation(Op::Servers(Request::Discover),|v| matches!(v,ResultView::Servers(View::Public(rows)) if rows.iter().any(|r|r.id==ids[0]) && !rows.iter().any(|r|r.id==ids[1]))).await;
+    let link = invite["url"].as_str().unwrap();
+    reader.operation(Op::Servers(Request::Discover),|v| matches!(v,ResultView::Servers(View::Public(rows)) if rows.iter().any(|r|r.id==ids[0] && r.description.as_deref()==Some("Public room")) && !rows.iter().any(|r|r.id==ids[1]))).await;
+    // A pasted link joins by its code; an unknown code says so.
+    let unknown = format!("{origin}/invite/0123456789abcdef");
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Servers(Request::Invite(unknown))
+    )));
+    reader
+        .wait(|e, _| matches!(e, Event::Chat(_, ResultView::Error(e)) if *e == servers::INVITE_INVALID))
+        .await;
     let crew = std::cell::RefCell::new(None);
     for (op, name) in [
         (Request::Join(ids[0].clone()), "Public"),
-        (Request::Invite(code.into()), "Private"),
+        (Request::Invite(format!("  {link}  ")), "Private"),
         (Request::Create("Crew".into()), "Crew"),
     ] {
         reader
