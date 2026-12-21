@@ -1,0 +1,11 @@
+{
+  "protocol": 1,
+  "id": "motion",
+  "name": "Motion",
+  "version": "1.0.0",
+  "description": "Moves pixels for the desktop engine's measurements.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1
+}

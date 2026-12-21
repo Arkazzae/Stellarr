@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Motion</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #101020 }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100% }
+  #box { position: fixed; left: 0; top: 0; width: 32px; height: 32px; background: #e0e040; will-change: transform }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="box"></div>
+<script>
+  // A click in the left third repaints the whole view every frame, in the
+  // middle third moves one small box, in the right third stops.
+  const canvas = document.getElementById("c");
+  const g = canvas.getContext("2d");
+  const box = document.getElementById("box");
+  let mode = "idle";
+  let frame = 0;
+  addEventListener("pointerdown", e => {
+    mode = ["full", "small", "idle"][Math.min(2, Math.floor(3 * e.clientX / innerWidth))];
+    console.log("motion " + mode);
+  });
+  function size() {
+    canvas.width = Math.round(innerWidth * devicePixelRatio);
+    canvas.height = Math.round(innerHeight * devicePixelRatio);
+  }
+  addEventListener("resize", size);
+  size();
+  function tick() {
+    frame++;
+    if (mode === "full") {
+      g.fillStyle = `hsl(${(frame * 3) % 360} 60% 40%)`;
+      g.fillRect(0, 0, canvas.width, canvas.height);
+    } else if (mode === "small") {
+      box.style.transform = `translate(${(frame * 4) % (innerWidth - 32)}px, ${innerHeight / 2}px)`;
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  console.log("motion ready");
+</script>
+</body>
+</html>

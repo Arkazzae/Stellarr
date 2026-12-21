@@ -204,3 +204,97 @@ impl<'a> Run<'a> {
         self.picture.rgba[i..i + 4].try_into().unwrap()
     }
 }
+
+/// A process of the helper's family: its id and CEF's `--type` (empty for
+/// the browser process itself).
+pub struct Process {
+    pub pid: u32,
+    pub kind: String,
+}
+
+fn stat(pid: u32) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name in parentheses may hold spaces; fields follow the last ')'.
+    let rest = &text[text.rfind(')')? + 2..];
+    Some(rest.split(' ').map(String::from).collect())
+}
+
+/// The helper and every process below it.
+pub fn family(root: u32) -> Vec<Process> {
+    let mut parents = Vec::new();
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if let Some(fields) = stat(pid) {
+            parents.push((pid, fields[1].parse::<u32>().unwrap_or(0)));
+        }
+    }
+    let mut members = vec![root];
+    let mut i = 0;
+    while i < members.len() {
+        let parent = members[i];
+        members.extend(
+            parents
+                .iter()
+                .filter(|(_, p)| *p == parent)
+                .map(|(c, _)| *c),
+        );
+        i += 1;
+    }
+    members
+        .into_iter()
+        .map(|pid| {
+            let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let kind = String::from_utf8_lossy(&line)
+                .split('\0')
+                .find_map(|a| a.strip_prefix("--type=").map(String::from))
+                .unwrap_or_default();
+            // Processes the zygote forks keep its command line; their
+            // threads tell them apart.
+            let threads: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/task"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+                .map(|c| c.trim().to_owned())
+                .collect();
+            let has = |name: &str| threads.iter().any(|t| t == name);
+            let kind = if pid == root {
+                kind
+            } else if has("VizCompositorTh") || has("GpuWatchdog") {
+                "gpu".into()
+            } else if has("Compositor") {
+                "renderer".into()
+            } else if kind == "zygote" && threads.len() > 1 {
+                "zygote child".into()
+            } else {
+                kind
+            };
+            Process { pid, kind }
+        })
+        .collect()
+}
+
+/// User plus system CPU time of a process, in clock ticks (1/100 s).
+pub fn cpu_ticks(pid: u32) -> u64 {
+    stat(pid)
+        .map(|f| f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// A `kB` line of `/proc/<pid>/<file>`.
+pub fn kilobytes(pid: u32, file: &str, key: &str) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/{file}"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix(key)?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or(0)
+}
