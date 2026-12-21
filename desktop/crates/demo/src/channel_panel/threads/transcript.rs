@@ -11,6 +11,8 @@ pub(crate) enum Target {
     Text(inline::Hit),
     Card(usize),
     CardAction(cards::Hit),
+    /// A part of the poll's card.
+    Poll(chat_ops::PollPart),
     /// The root's own text, which shows the root in the channel.
     Root,
     /// The toolbar hanging over the message.
@@ -82,6 +84,19 @@ impl ChannelPanel {
         self.reader
             .iter()
             .flat_map(|t| t.timeline.visible().map(|n| &t.rows[n]))
+    }
+    pub(crate) fn shown_thread_rows_mut(&mut self) -> impl Iterator<Item = &mut Row> {
+        self.reader.iter_mut().flat_map(|t| {
+            let shown = t.timeline.visible();
+            t.rows[shown].iter_mut()
+        })
+    }
+    /// The open thread's message `id`, while the thread is channel `room`'s.
+    pub(crate) fn thread_row_mut(&mut self, room: usize, id: &str) -> Option<&mut Row> {
+        let t = self.reader.as_mut().filter(|t| t.target.0 == room)?;
+        t.rows
+            .iter_mut()
+            .find(|row| row.wire().is_some_and(|m| m.id == id))
     }
     pub(crate) fn thread_contains(&self, message: &Wire) -> bool {
         self.reader.as_ref().is_some_and(|t| {
@@ -246,17 +261,10 @@ impl ChatScene {
                 .then_some(Target::CardAction(cards::Hit::Download(i)))
                 .and_then(hit);
         }
-        if let Some(p) = &m.poll {
-            let top = area.y + row.files_height(area.width, style) as i32;
-            let end = area.x + area.width.min(420) as i32;
-            if (top..top + cards::poll_height(p) as i32).contains(&y) && x < end {
-                return hit(Target::CardAction(cards::poll_hit(
-                    p,
-                    row.own(),
-                    end - x,
-                    y - top,
-                )));
-            }
+        let top = area.y + row.files_height(area.width, style) as i32;
+        let parts = row.poll_parts((area.x, top), area.width);
+        if let Some((part, _)) = parts.into_iter().find(|(_, r)| r.contains(x, y)) {
+            return hit(Target::Poll(part));
         }
         None
     }
@@ -293,6 +301,7 @@ impl ChatScene {
             Target::CardAction(cards::Hit::Clip(i, part, along)) => {
                 self.clip_use(&m, i, part, Some(along))
             }
+            Target::Poll(part) => self.poll_press(true, &m.id, part),
             Target::Entry(Part::Button(button)) => self.press_thread_button(n, button, b),
             Target::Entry(Part::Chip(k)) => {
                 let emoji = row

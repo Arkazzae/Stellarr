@@ -118,6 +118,8 @@ pub(super) enum Control {
     Picture(usize, usize),
     /// The button that saves a row's file.
     Fetch(usize, usize),
+    /// A part of the card of the poll a row holds.
+    Poll(usize, chat_ops::PollPart),
     Reply(usize),
     Edit(usize),
     Delete(usize),
@@ -894,6 +896,11 @@ impl ChatScene {
             if let Some(c) = self.file_at(i, x, y) {
                 return Some(c);
             }
+            if let Some((c, _)) =
+                (self.poll_controls(i).into_iter()).find(|(_, r)| r.contains(x, y))
+            {
+                return Some(c);
+            }
             return Some(RowAt(i));
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
@@ -1118,6 +1125,7 @@ impl ChatScene {
                     self.save_file(&m, n)
                 }
             }
+            Poll(i, part) => return self.poll_activate(i, part),
             // The call carries on as it was, as the web's messages rail
             // leaves it: the rail holds the call's dock.
             Social => self.open_social(),
@@ -1298,11 +1306,7 @@ impl ChatScene {
                 }
             }
             RowAt(i) => {
-                if !self.follow_reply(i)
-                    && !self.author_card(i)
-                    && !self.activate_text(i)
-                    && !self.activate_channel_card(i)
-                {
+                if !self.follow_reply(i) && !self.author_card(i) && !self.activate_text(i) {
                     self.focus.focused = None;
                 }
             }
@@ -1344,6 +1348,7 @@ impl ChatScene {
                         grouped: false,
                         edit: None,
                         measured: vec![],
+                        poll_card: None,
                         band: false,
                     };
                     row.group(room.messages.last());

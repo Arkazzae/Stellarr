@@ -675,6 +675,11 @@ impl Row {
 
     pub(super) fn body_height(&self, column: u32, style: Type) -> u32 {
         if self.rich.is_none() {
+            // A message that is a poll, a file or an event alone has no line
+            // of text, as on the web.
+            if self.body.is_empty() && self.wire().is_some() {
+                return 0;
+            }
             return style.leading * style.face().line_count(&self.body, column);
         }
         let mut c = Canvas {

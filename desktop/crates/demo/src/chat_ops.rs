@@ -18,6 +18,8 @@ mod live;
 mod memo;
 mod moderation;
 pub(crate) mod person;
+mod poll;
+pub(crate) use poll::{Card as PollCard, Part as PollPart, Polls};
 mod rail;
 mod servers;
 mod settings;
@@ -38,7 +40,7 @@ impl Row {
     /// The previews, the files and the poll under the message's text.
     pub(super) fn material_height(&self, column: u32, style: Type) -> u32 {
         let Some(m) = self.wire() else { return 0 };
-        self.files_height(column, style) + m.poll.as_ref().map_or(0, cards::poll_height)
+        self.files_height(column, style) + self.poll_height(column)
     }
     /// Everything under the message's text in the channel: its material,
     /// then the reaction chips.
@@ -488,18 +490,9 @@ impl ChatScene {
             Pick::Run(Op::Listen(..)) => self.voice.as_ref().is_some_and(|v| v.current.is_none()),
             _ => true,
         });
-        let mut votes = 0;
         let index = self.tools.choices.iter().position(|(_, pick)| {
-            if matches!(target, CardAction(cards::Hit::End)) && matches!(pick, Pick::ConfirmEnd(_))
-            {
-                return true;
-            }
             let Pick::Run(op) = pick else { return false };
             match (&target, op) {
-                (CardAction(cards::Hit::Vote(n)), Op::Vote(..)) => {
-                    votes += 1;
-                    votes == n + 1
-                }
                 (CardAction(cards::Hit::Listen(n)), Op::Listen(_, file))
                 | (CardAction(cards::Hit::Download(n)), Op::Download(_, file)) => {
                     file == &m.attachments[*n].id
@@ -703,11 +696,13 @@ impl ChatScene {
         self.tools.watch == Some(stellarr_client::live::Target::Events)
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
-        // A message for later and a move in the rail are settled by their own
-        // answers and no other.
+        // A move in the rail, a vote, a list of voters and a message for
+        // later are each settled by their own answer and no other.
         if let ResultView::Tagged(tag, view) = result {
-            if !self.rail_move_answer(tag, &view) {
-                self.channel_later_answer(tag, *view);
+            if !self.rail_move_answer(tag, &view)
+                && let Some(view) = self.poll_answer(tag, *view)
+            {
+                self.channel_later_answer(tag, view)
             }
             return;
         }
@@ -1738,9 +1733,8 @@ impl ChatScene {
                     }
                 }
             }
-            if let Some(p) = &m.poll {
-                cards::poll(s, p, row.own(), x, y + row.files_height(w, style) as i32, w);
-            }
+            y += row.files_height(w, style) as i32;
+            self.draw_poll(s, row, channel_index, Rect { y, ..area });
         })
     }
 }

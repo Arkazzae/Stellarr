@@ -93,6 +93,8 @@ struct Row {
     /// What its pictures turned out to be, by file, where the message does
     /// not say or says wrong.
     measured: Vec<(String, chat_ops::parts::Shape)>,
+    /// What the card of the poll it holds remembers.
+    poll_card: Option<Box<chat_ops::PollCard>>,
     /// The first row while older history exists: the older-history button
     /// sits over it (`.tr-older`).
     band: bool,
@@ -270,6 +272,7 @@ pub struct ChatScene {
     images: images::Images,
     /// The videos and sound files that play in messages.
     clips: chat_ops::Clips,
+    polls: chat_ops::Polls,
     rooms: Vec<Room>,
     live: Option<live::Session>,
     active: usize,
@@ -341,6 +344,7 @@ impl ChatScene {
             timing: Default::default(),
             images: Default::default(),
             clips: Default::default(),
+            polls: Default::default(),
             rooms,
             geometry,
             active: 1,
@@ -872,6 +876,7 @@ impl ChatScene {
             | self.activity_tick(now_ms)
             | self.stage_tick(now_ms)
             | self.clip_tick(now_ms)
+            | self.poll_tick(now_ms)
             | self.toolbar_tick(now_ms)
             || scrolling
     }

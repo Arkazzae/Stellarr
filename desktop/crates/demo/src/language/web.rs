@@ -768,6 +768,17 @@ macro_rules! web {
     ("notifications.stage.title") => { tr!("Co do Ciebie dociera", "What reaches you", "Ihre Benachrichtigungen") };
     ("notifications.stage.yes") => { tr!("Tak", "Yes", "Ja") };
     ("notifications.title") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
+    ("poll.changeVote") => { tr!("Zmień głos", "Change vote", "Stimme ändern") };
+    ("poll.end") => { tr!("Zakończ", "End", "Beenden") };
+    ("poll.endDescription") => { tr!("Nikt już nie zagłosuje, a wyniki zostaną takie jak teraz.", "Nobody can vote after this, and the results stay as they are now.", "Danach kann niemand mehr abstimmen, und die Ergebnisse bleiben, wie sie jetzt sind.") };
+    ("poll.endTitle") => { tr!("Zakończyć ankietę?", "End the poll?", "Umfrage beenden?") };
+    ("poll.kind.ended") => { tr!("Ankieta · zakończona", "Poll · ended", "Umfrage · beendet") };
+    ("poll.kind.multiple") => { tr!("Ankieta · kilka odpowiedzi", "Poll · several answers", "Umfrage · mehrere Antworten") };
+    ("poll.kind.single") => { tr!("Ankieta · jedna odpowiedź", "Poll · one answer", "Umfrage · eine Antwort") };
+    ("poll.mine") => { tr!("Twój wybór", "Your choice", "Deine Wahl") };
+    ("poll.showResults") => { tr!("Pokaż wyniki", "Show results", "Ergebnisse zeigen") };
+    ("poll.vote") => { tr!("Zagłosuj", "Vote", "Abstimmen") };
+    ("poll.voters.loading") => { tr!("Wczytywanie…", "Loading…", "Wird geladen …") };
     ("preference.advanced") => { tr!("Zaawansowane", "Advanced", "Erweitert") };
     ("preference.blocked") => { tr!("Zablokowani", "Blocked", "Blockiert") };
     ("preference.blockedEmpty") => { tr!("Nikogo nie blokujesz. Zablokować kogoś możesz z jego karty profilu albo menu.", "You have not blocked anyone. You can block someone from their profile card or menu.", "Sie haben niemanden blockiert. Personen können Sie über deren Profilkarte oder Menü blockieren.") };

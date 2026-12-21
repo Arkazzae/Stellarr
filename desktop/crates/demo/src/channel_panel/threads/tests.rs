@@ -1,5 +1,6 @@
 use super::reader::ThreadBox;
 use super::*;
+use crate::chat_ops::PollPart;
 fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(
         w,
@@ -858,6 +859,20 @@ fn clicking_the_root_shows_it_in_the_channel() {
     }
 }
 
+/// Clicks a part of the poll the thread's first message holds, where it
+/// lies now.
+fn click_poll(c: &mut ChatScene, part: PollPart) {
+    let r = poll_part(c, part);
+    click(c, r.x + 10, r.y + 10);
+}
+fn poll_part(c: &ChatScene, part: PollPart) -> Rect {
+    let t = c.panel.reader.as_ref().unwrap();
+    let at = t.extra(c.thread_body(), 0, c.appearance.style);
+    let parts = t.rows[0].poll_parts((at.x, at.y), at.width);
+    let part = |(p, _): &&(PollPart, Rect)| *p == part;
+    parts.iter().find(part).expect("the part is there").1
+}
+
 #[test]
 fn detached_targets_follow_painted_geometry_and_current_permissions() {
     for w in [320, 680, 1440] {
@@ -866,16 +881,18 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
         let b = c.thread_body();
         let t = c.panel.reader.as_ref().unwrap();
-        let poll = t.extra(b, 0, c.appearance.style);
         let file = t.extra(b, 1, c.appearance.style);
         let card = t.extra(b, 2, c.appearance.style);
         let avatar = t.at(b, 1) + 20;
         assert!(c.room().messages.is_empty());
-        click(&mut c, poll.x + 8, poll.y + 110);
-        assert!(
-            matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="0" && v==vec![2])
-        );
-        c.chat_result(0, ResultView::Done);
+        click_poll(&mut c, PollPart::Change);
+        click_poll(&mut c, PollPart::Answer(1));
+        click_poll(&mut c, PollPart::Vote);
+        let Some(Action::Chat(0, Op::Tagged(tag, op))) = c.take_action() else {
+            panic!("the vote goes out")
+        };
+        assert_eq!(*op, Op::Vote("0".into(), vec![2]));
+        c.chat_result(0, ResultView::Tagged(tag, Box::new(ResultView::Done)));
         click(&mut c, file.x + 8, file.y + 80);
         assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,_,false))) if id=="1"));
         c.chat_result(0, ResultView::Done);
@@ -1034,10 +1051,18 @@ fn response_controls_match_in_channel_and_thread() {
     let g = &c.geometry;
     let x = g.viewport.x + g.padding() + 52;
     let w = g.column().min(420);
-    let (poll, file) = (c.material(0).y, c.material(1).y);
-    click(&mut c, x + 30, poll + 110);
-    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="0"&&v==vec![2]));
-    c.chat_result(0, ResultView::Done);
+    let file = c.material(1).y;
+    for part in [PollPart::Change, PollPart::Answer(1), PollPart::Vote] {
+        let parts = c.poll_controls(0).into_iter();
+        let (_, r) = { parts }
+            .find(|(c, _)| *c == Control::Poll(0, part))
+            .unwrap();
+        click(&mut c, r.x + 10, r.y + 10);
+    }
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Tagged(_, op))) if *op == Op::Vote("0".into(), vec![2])
+    ));
     click(&mut c, x + w as i32 - 24, file + 38);
     assert!(
         matches!(c.take_action(),Some(Action::Chat(0,Op::Download(id,f))) if id=="1"&&f=="plan")
@@ -1058,9 +1083,12 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     let b = c.thread_body();
     let poll = t.extra(b, 0, c.appearance.style);
     let audio = t.extra(b, 1, c.appearance.style);
+    // Nothing is left to press on a poll that is over.
+    let row = &c.panel.reader.as_ref().unwrap().rows[0];
+    let parts = row.poll_parts((poll.x, poll.y), poll.width);
+    assert!(parts.iter().all(|(p, _)| matches!(p, PollPart::Answer(_))));
     click(&mut c, poll.x + 16, poll.y + 75);
-    assert!(c.tools.is_open() && c.take_action().is_none());
-    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.tools.is_open() && c.take_action().is_none());
     // The voice note's own play button asks for the file.
     click(&mut c, audio.x + 16, audio.y + 25);
     assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Play(id,f))) if id=="1"&&f=="plan"));
@@ -1072,26 +1100,21 @@ fn poll_end_requires_the_author_and_confirmation() {
     load(&mut c, true, 1);
     let mut list = rich_rows(1);
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let a = c
-        .panel
-        .reader
-        .as_ref()
-        .unwrap()
-        .extra(c.thread_body(), 0, c.appearance.style);
-    let (x, y) = (a.x + a.width as i32 - 25, a.y + 190);
-    click(&mut c, x, y);
+    let (b, style) = (c.thread_body(), c.appearance.style);
+    let a = c.panel.reader.as_ref().unwrap().extra(b, 0, style);
+    click_poll(&mut c, PollPart::End);
     assert!(c.tools.is_open() && c.take_action().is_none());
     select(&mut c, 0);
     assert!(!c.tools.is_open() && c.take_action().is_none());
-    click(&mut c, x, y);
+    click_poll(&mut c, PollPart::End);
     select(&mut c, 1);
     assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::End(id))) if id=="0"));
     c.chat_result(0, ResultView::Done);
     list[0].author.id = "viewer".into();
     c.thread_result(ResultView::Thread("0".into(), list));
-    click(&mut c, x, y);
-    select(&mut c, 1);
-    assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,_))) if id=="0"));
+    let row = &c.panel.reader.as_ref().unwrap().rows[0];
+    let parts = row.poll_parts((a.x, a.y), a.width);
+    assert!(parts.iter().all(|(p, _)| *p != PollPart::End));
 }
 
 #[test]

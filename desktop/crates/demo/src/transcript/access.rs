@@ -44,12 +44,12 @@ impl Row {
         }
     }
     /// The words with what hangs under them: a poll with its answers and the
-    /// files by name. `apart` leaves out the pictures and the players, which
-    /// have nodes of their own in the channel.
+    /// files by name. `apart` leaves out what has nodes of its own in the
+    /// channel: the poll, the pictures and the players.
     fn whole(&self, apart: bool) -> String {
         let mut body = self.spoken_body();
         if let Some(m) = self.wire() {
-            let poll = m.poll.iter().flat_map(|p| {
+            let poll = m.poll.iter().filter(|_| !apart).flat_map(|p| {
                 let answers = p.answers.iter().map(|a| a.text.clone());
                 std::iter::once(p.question.clone()).chain(answers)
             });

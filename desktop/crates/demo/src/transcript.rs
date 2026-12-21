@@ -134,7 +134,8 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
         | Control::ReactionChip(i, _)
         | Control::EditField(i)
         | Control::EditCancel(i)
-        | Control::EditSave(i) => Some(i),
+        | Control::EditSave(i)
+        | Control::Poll(i, _) => Some(i),
         _ => None,
     }
 }
@@ -155,6 +156,7 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         EditField(_) => EditField(j),
         EditCancel(_) => EditCancel(j),
         EditSave(_) => EditSave(j),
+        Poll(_, part) => Poll(j, part),
         other => other,
     }
 }
@@ -605,6 +607,7 @@ impl ChatScene {
             list.extend(self.preview_rects(i).filter(|(_, r)| seen(r)));
             list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.file_buttons(i).into_iter().filter(|(_, r)| seen(r)));
+            list.extend(self.poll_controls(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
         }
     }
@@ -624,6 +627,7 @@ impl ChatScene {
     }
     /// Everything that hangs over the transcript's rows.
     pub(crate) fn paint_entries_over(&self, s: &mut Surface) {
+        self.paint_poll_tips(s);
         self.paint_toolbar(s);
     }
     /// Everything that lies over the whole scene: the picker, the menu and

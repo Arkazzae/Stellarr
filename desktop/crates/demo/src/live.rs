@@ -79,7 +79,9 @@ impl Row {
                 != msg.raw.map_or(&[][..], |m| m.embeds.as_slice());
         if rich_changed {
             meta.raw = msg.raw.cloned();
+            self.follow_poll();
         }
+        let meta = self.remote.as_mut()?;
         if meta.name != msg.name {
             meta.name = msg.name.into();
         }
@@ -111,7 +113,7 @@ impl Row {
         emoji: &stellarr_client::images::emoji::Catalog,
     ) -> Self {
         let time = stellarr_client::chat_ops::agenda::clock::stamp(m.created_at);
-        Self {
+        let mut row = Self {
             remote: Some(Box::new(Meta {
                 day_start: false,
                 unread: false,
@@ -134,8 +136,11 @@ impl Row {
             grouped: false,
             edit: None,
             measured: vec![],
+            poll_card: None,
             band: false,
-        }
+        };
+        row.follow_poll();
+        row
     }
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -330,6 +335,9 @@ impl ChatScene {
                 return Some(Action::Select(self.active));
             }
             self.flush_sheet();
+        }
+        if self.action.is_none() {
+            self.flush_polls();
         }
         self.action.take()
     }

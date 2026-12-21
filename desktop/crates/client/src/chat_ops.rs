@@ -6,6 +6,7 @@ pub mod agenda;
 pub mod appearance;
 pub mod integration;
 pub mod moderation;
+pub mod polls;
 pub mod security;
 pub mod servers;
 pub mod uploads;
@@ -126,9 +127,10 @@ pub enum Op {
     Attach(u64, uploads::Source),
     /// Stops a chip's upload, when the chip is removed.
     Detach(u64),
-    /// A message for later, or a move in the rail, under the scene's number.
-    /// Its answer, a refusal included, comes back under the same number, as a
-    /// post's answer carries its message id, so no other answer settles it.
+    /// A request under the scene's number, one of those [`Op::numbered`]
+    /// names. Its answer, a refusal included, comes back under the same
+    /// number, as a post's answer carries its message id, so no other answer
+    /// settles it.
     Tagged(u64, Box<Op>),
 }
 
@@ -413,8 +415,8 @@ pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
 impl Op {
     /// What a scene may number: a message saved for later, in a channel or
-    /// one of its threads, and a move in the rail. Their answers come
-    /// straight back.
+    /// one of its threads, a move in the rail, and what a poll's card asks
+    /// beside any dialog. Their answers come straight back.
     pub fn numbered(&self) -> bool {
         let op = if let Self::ThreadPost(_, inner) = self {
             inner.as_ref()
@@ -423,7 +425,12 @@ impl Op {
         };
         matches!(
             op,
-            Self::Agenda(agenda::Request::Save(..) | agenda::Request::Attached(..))
+            Self::Agenda(
+                agenda::Request::Save(..)
+                    | agenda::Request::Attached(..)
+                    | agenda::Request::Voters(..)
+            ) | Self::Vote(..)
+                | Self::End(_)
                 | Self::Admin(
                     admin::Request::Order(Some(_)) | admin::Request::VoiceMembers(Some(_))
                 )
@@ -865,7 +872,7 @@ pub(crate) async fn run(
             } else {
                 api.client.post(format!("{url}/end"))
             };
-            m.poll = Some(read::<Poll>(api.session(req)).await?);
+            m.poll = Some(polls::send(api.session(req)).await?);
             cache.metadata(m);
             return Ok(ResultView::Done);
         }

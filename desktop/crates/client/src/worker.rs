@@ -1470,9 +1470,8 @@ impl Chat<'_> {
                     self.out.emit(Event::Lookup(id, token, view)).await;
                 }
                 Some(Command::Chat(id, op)) => {
-                    // A message for later and a move in the rail answer under
-                    // the scene's number, a refusal included, as a post does
-                    // under its id.
+                    // A numbered request answers under the scene's number, a
+                    // refusal included, as a post answers under its id.
                     let (tag, op) = match op {
                         Op::Tagged(tag, op) if op.numbered() => (Some(tag), *op),
                         Op::Tagged(tag, _) => {
@@ -1577,13 +1576,13 @@ impl Chat<'_> {
                         Err(error) => ResultView::Error(error),
                     };
                     let refused = matches!(view, ResultView::Error(_));
+                    if matches!(view, ResultView::Done) {
+                        self.changed().await;
+                    }
                     let view = match tag {
                         Some(tag) => ResultView::Tagged(tag, Box::new(view)),
                         None => view,
                     };
-                    if matches!(view, ResultView::Done) {
-                        self.changed().await;
-                    }
                     if let ResultView::Servers(response) = &view
                         && let Some(server) = response.joined()
                         && !self.servers.contains(&server.id)

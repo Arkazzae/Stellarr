@@ -177,13 +177,12 @@ fn a_reader_finds_what_a_message_carries_by_name() {
     sync(&mut c, &[files, poll]);
     let words = read(&c);
     let has = |end: &str| words.iter().any(|w| w.ends_with(end));
-    // The picture and the recording's player have nodes with their names, so
-    // the words leave them out.
+    // The picture, the recording's player and the poll have nodes with their
+    // names, so the words leave them out.
     let carried = ": Z wczoraj\nZałącznik plan.pdf";
     assert!(has(carried), "{words:?}");
-    assert!(has(": Kiedy gramy?\nDziś\nJutro"), "{words:?}");
     let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
-    for name in ["niebo.png", "koncert.ogg"] {
+    for name in ["niebo.png", "koncert.ogg", "Kiedy gramy?", "Jutro"] {
         let named =
             |i: &crate::accessibility::Item| i.node.label().is_some_and(|l| l.contains(name));
         assert!(tree.items.iter().any(named), "{name}");

@@ -189,6 +189,10 @@ impl ChatScene {
             fade(self.appearance.tones.elev_pop, level),
         );
     }
+    /// Whether the keyboard moved the focus last, as `:focus-visible` reads.
+    pub(crate) fn focus_visible(&self) -> bool {
+        self.shell.motion.keyboard
+    }
     /// A focus outline while focus is visible: two pixels `offset` outside
     /// the shape, inside it when negative, following its radius. `accent`
     /// takes the accent itself instead of `--accent-quiet`. The messages

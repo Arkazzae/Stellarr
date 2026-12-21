@@ -171,14 +171,18 @@ fn first_frame_reserves_space_for_actions_and_wrapped_hints() {
 /// Cardinal numbers in Polish distinguish 2–4 (except 12–14) from other plurals.
 pub(super) fn counted(n: impl Into<u64>, pl: [&str; 3], en: [&str; 2], de: [&str; 2]) -> String {
     let n = n.into();
-    let word = match current() {
+    format!("{n} {}", plural(n, pl, en, de))
+}
+/// The form of a word that goes with `n`: one, two to four and the rest in
+/// Polish, one and more in the others.
+pub(super) fn plural<'a>(n: u64, pl: [&'a str; 3], en: [&'a str; 2], de: [&'a str; 2]) -> &'a str {
+    match current() {
         Locale::Pl if n == 1 => pl[0],
         Locale::Pl if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => pl[1],
         Locale::Pl => pl[2],
         Locale::En => en[usize::from(n != 1)],
         Locale::De => de[usize::from(n != 1)],
-    };
-    format!("{n} {word}")
+    }
 }
 #[test]
 fn cardinal_forms() {

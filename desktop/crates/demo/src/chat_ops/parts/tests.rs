@@ -150,14 +150,14 @@ fn a_file_is_saved_from_its_button_without_a_dialog() {
 fn a_picture_nobody_measured_gets_its_room_and_the_view_stays() {
     let mut c = scene(1280, 700);
     let bare = |n: usize| vec![upload(&format!("p{n}"), "image/png", false)];
-    let mut files = vec![vec![]; 60];
+    let mut files = vec![vec![]; 100];
     files[30] = bare(30);
-    files[59] = bare(59);
+    files[99] = bare(99);
     post(&mut c, files);
     let (wants, _kept) = Wants::new();
     c.picture_wants(wants.clone());
     c.tick(1);
-    assert_eq!(wants.list(), ["/assets/p59"]);
+    assert_eq!(wants.list(), ["/assets/p99"]);
     // Up to where row 30 lies just over the view.
     while c.room().timeline.visible().start > 31 {
         c.scroll_by(-40);
@@ -173,10 +173,10 @@ fn a_picture_nobody_measured_gets_its_room_and_the_view_stays() {
     assert!(wants.list().is_empty());
     // One that cannot be read shows its name instead, on one line.
     c.scroll_by(i64::MAX);
-    let height = c.room().timeline.height(59);
-    c.still("/assets/p59".into(), None);
+    let height = c.room().timeline.height(99);
+    c.still("/assets/p99".into(), None);
     c.tick(4);
-    assert_eq!(c.room().timeline.height(59), height + 26);
+    assert_eq!(c.room().timeline.height(99), height + 26);
 }
 
 #[test]
