@@ -40,9 +40,7 @@ const STALL: Duration = Duration::from_secs(8);
 const CHOICE: Duration = Duration::from_secs(110);
 /// The largest encoded picture taken from an encoder.
 const PACKET: usize = 8 * 1024 * 1024;
-/// How often the preview is refreshed while it is shown.
-const PREVIEW_GAP: Duration = Duration::from_millis(66);
-/// A preview nobody asked for in this long is no longer copied.
+/// A preview nobody asked for in this long is no longer kept.
 const PREVIEW_IDLE: u64 = 1_000;
 
 /// One of a source's encodings. Without simulcast only the main one is
@@ -168,9 +166,8 @@ struct Shared {
     pictures: AtomicU64,
     /// When the preview was last asked for, in ms from the start.
     asked: AtomicU64,
-    /// The newest picture as the call screen shows previews: RGBA fitted
-    /// in 960 by 540.
-    preview: Mutex<Option<Vec<u8>>>,
+    /// The newest picture, as captured, for the local preview.
+    preview: Mutex<Option<Arc<Picture>>>,
     /// The generation of each layer's encoder; packets of an older one are
     /// dropped.
     live: [AtomicU64; 2],
@@ -244,6 +241,7 @@ impl Capture {
             tx,
             shared: shared.clone(),
             epoch,
+            stream: Picture::stream_id(),
         };
         thread::Builder::new()
             .name("video-capture".into())
@@ -303,10 +301,10 @@ impl Capture {
         }
         out
     }
-    /// The newest picture captured since the last call, as RGBA fitted in
-    /// 960 by 540, the form preview updates carry. It is made on the
-    /// capture's thread, and only while previews are asked for.
-    pub fn preview(&mut self) -> Option<Vec<u8>> {
+    /// The newest picture captured since the last call, at the capture's
+    /// own size. It shares the captured bytes, and is kept only while
+    /// previews are asked for.
+    pub fn preview(&mut self) -> Option<Arc<Picture>> {
         let now = self.epoch.elapsed().as_millis() as u64;
         self.shared.asked.store(now.max(1), Ordering::Relaxed);
         self.shared.preview.lock().unwrap().take()
@@ -534,6 +532,8 @@ struct Job {
     tx: SyncSender<Tagged>,
     shared: Arc<Shared>,
     epoch: Instant,
+    /// The preview's pictures, one stream for the capture.
+    stream: u64,
 }
 
 impl Job {
@@ -541,7 +541,6 @@ impl Job {
         let mut encoders: [Option<Encoder>; 2] = [None, None];
         let mut limits = [Limit::default(); 2];
         let mut generation = 0;
-        let mut stored = Instant::now() - PREVIEW_GAP;
         let mut last_tick = 0;
         let cores = thread::available_parallelism().map_or(2, |n| n.get());
         #[cfg(target_os = "linux")]
@@ -602,13 +601,9 @@ impl Job {
             let at = Instant::now();
             let ms = self.epoch.elapsed().as_millis() as u64;
             let asked = self.shared.asked.load(Ordering::Relaxed);
-            if asked > 0
-                && ms.saturating_sub(asked) < PREVIEW_IDLE
-                && stored.elapsed() >= PREVIEW_GAP
-            {
-                let picture = boxed(frames.width, frames.height, &data);
-                *self.shared.preview.lock().unwrap() = Some(picture);
-                stored = Instant::now();
+            if asked > 0 && ms.saturating_sub(asked) < PREVIEW_IDLE {
+                let picture = Picture::new(frames.width, frames.height, data.clone(), self.stream);
+                *self.shared.preview.lock().unwrap() = picture.map(Arc::new);
             }
             if self.permit.local {
                 continue;
@@ -849,41 +844,6 @@ fn admit(due: &mut Instant, at: Instant, fps: u32) -> bool {
     }
     *due = (*due + gap).max(at + gap - early);
     true
-}
-
-/// An I420 picture as RGBA fitted in the middle of 960 by 540 on black,
-/// read as BT.601 studio range, nearest pixel.
-fn boxed(width: u32, height: u32, data: &[u8]) -> Vec<u8> {
-    const W: usize = 960;
-    const H: usize = 540;
-    let (pw, ph) = (width as usize, height as usize);
-    let mut out = vec![0u8; W * H * 4];
-    for px in out.as_chunks_mut::<4>().0 {
-        px[3] = 255;
-    }
-    let (dw, dh) = if pw * H > ph * W {
-        (W, (ph * W / pw).clamp(1, H))
-    } else {
-        ((pw * H / ph).clamp(1, W), H)
-    };
-    let (x0, y0) = ((W - dw) / 2, (H - dh) / 2);
-    let cw = pw.div_ceil(2);
-    let (luma, chroma) = data.split_at(pw * ph);
-    let (cb, cr) = chroma.split_at(cw * ph.div_ceil(2));
-    let columns: Vec<usize> = (0..dw).map(|dx| dx * pw / dw).collect();
-    for dy in 0..dh {
-        let sy = dy * ph / dh;
-        let row = &mut out[((y0 + dy) * W + x0) * 4..][..dw * 4];
-        for (px, &sx) in row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-            let y = (i32::from(luma[sy * pw + sx]) - 16) * 298;
-            let u = i32::from(cb[sy / 2 * cw + sx / 2]) - 128;
-            let v = i32::from(cr[sy / 2 * cw + sx / 2]) - 128;
-            px[0] = ((y + 409 * v + 128) >> 8).clamp(0, 255) as u8;
-            px[1] = ((y - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
-            px[2] = ((y + 516 * u + 128) >> 8).clamp(0, 255) as u8;
-        }
-    }
-    out
 }
 
 /// The height a layer is encoded at: its preset's cap, the bandwidth's
@@ -1208,6 +1168,7 @@ mod tests {
             tx,
             shared: Arc::default(),
             epoch: Instant::now(),
+            stream: 0,
         };
         (job, orders, packets)
     }
@@ -1409,7 +1370,7 @@ mod tests {
             capture.preview()
         });
         let picture = picture.expect("a preview while asked for");
-        assert_eq!(picture.len(), 960 * 540 * 4);
+        assert_eq!((picture.width(), picture.height()), (1280, 720));
         let asked = Instant::now();
         capture.request_keyframe(Some(Layer::Main));
         let seen = follow(&mut capture, Duration::from_secs(2), |e| {
@@ -1542,7 +1503,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        assert_eq!(picture.len(), 960 * 540 * 4);
+        assert_eq!((picture.width(), picture.height()), (640, 360));
         thread::sleep(Duration::from_millis(300));
         assert!(capture.packets().is_empty());
         assert!(permit.children.lock().unwrap().encoders.is_empty());
