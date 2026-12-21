@@ -35,6 +35,8 @@ pub enum Report {
         legacy: bool,
         reset: bool,
     },
+    /// The task failed, already worded.
+    Error(&'static str),
 }
 
 /// Where this device keeps the account key.

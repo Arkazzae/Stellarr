@@ -836,15 +836,15 @@ async fn settings(
     notify: &Notify,
     task: stellarr_client::encryption::Task,
 ) -> Result<stellarr_client::encryption::Report, &'static str> {
-    use stellarr_client::chat_ops::{Op, ResultView};
-    assert!(client.command(Command::Chat("settings".into(), Op::Encryption(task))));
+    use stellarr_client::encryption::Report;
+    assert!(client.command(Command::Social(Op::Encryption(task))));
     tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             notify.notified().await;
             while let Some(event) = client.try_recv() {
                 match event {
-                    Event::Chat(_, ResultView::Encryption(report)) => return Ok(report),
-                    Event::Chat(_, ResultView::Error(error)) => return Err(error),
+                    Event::Social(View::Encryption(Report::Error(error))) => return Err(error),
+                    Event::Social(View::Encryption(report)) => return Ok(report),
                     Event::Ended(e) => panic!("{e}"),
                     _ => {}
                 }
@@ -894,7 +894,7 @@ async fn encryption_settings() {
     let status = |report: Report| -> Status {
         match report {
             Report::Status(status) => *status,
-            Report::Code { .. } => panic!("expected a status"),
+            other => panic!("expected a status: {other:?}"),
         }
     };
 

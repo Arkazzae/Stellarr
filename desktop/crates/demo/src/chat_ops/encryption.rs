@@ -22,6 +22,8 @@ pub(super) enum Ask {
 
 #[derive(Clone)]
 pub(super) enum Step {
+    /// Sends a task to the worker.
+    Run(Task),
     Ask(Ask),
     Submit(Ask),
     Forgot,
@@ -75,11 +77,11 @@ pub(super) fn changes_keys(task: &Task) -> bool {
 
 /// The entry from the security settings.
 pub(super) fn entry() -> Choice {
-    run(web!("e2ee.settings.section"), Op::Encryption(Task::Status))
+    pick(web!("e2ee.settings.section"), Step::Run(Task::Status))
 }
 
 fn back() -> Choice {
-    run(web!("friends.cancel"), Op::Encryption(Task::Status))
+    pick(web!("friends.cancel"), Step::Run(Task::Status))
 }
 
 fn pick(label: impl Into<String>, step: Step) -> Choice {
@@ -143,10 +145,7 @@ fn recovery(rows: &mut Vec<Choice>, status: &Status, w: u32) {
         w,
     );
     if !status.has_key {
-        rows.push(run(
-            web!("e2ee.settings.set"),
-            Op::Encryption(Task::Prepare),
-        ));
+        rows.push(pick(web!("e2ee.settings.set"), Step::Run(Task::Prepare)));
         return;
     }
     if status.migration {
@@ -205,6 +204,7 @@ fn device(rows: &mut Vec<Choice>, d: Device) {
 pub(super) fn show(t: &mut Tools, report: Report, w: u32, names: Vec<String>) {
     let status = match report {
         Report::Status(status) => *status,
+        Report::Error(_) => return,
         Report::Code {
             code,
             ticket,
@@ -341,6 +341,7 @@ fn form(t: &mut Tools, ask: Ask, w: u32) {
 /// A row of the pane. Some rows start a worker task.
 pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
     match step {
+        Step::Run(task) => return Some(task),
         Step::Ask(ask) => form(t, ask, w),
         Step::Submit(ask) => {
             let value = Secret::new(
@@ -368,9 +369,9 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
             let mut rows = vec![back()];
             admin::bots::info(&mut rows, web!("e2ee.forgot.detail"), w);
             admin::bots::info(&mut rows, web!("e2ee.forgot.note"), w);
-            rows.push(run(
+            rows.push(pick(
                 web!("e2ee.forgot.submit"),
-                Op::Encryption(Task::PrepareReset),
+                Step::Run(Task::PrepareReset),
             ));
             t.show(web!("e2ee.forgot.title"), "", rows);
         }
@@ -385,9 +386,9 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
                 ),
                 w,
             );
-            rows.push(run(
+            rows.push(pick(
                 web!("e2ee.settings.remove"),
-                Op::Encryption(Task::RemoveDevice(id)),
+                Step::Run(Task::RemoveDevice(id)),
             ));
             t.show(web!("e2ee.settings.removeTitle"), "", rows);
         }
@@ -402,6 +403,72 @@ pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Task> {
         }
     }
     None
+}
+
+impl ChatScene {
+    /// Sends a task unless it would change keys during a call.
+    pub(super) fn encryption_task(&mut self, task: Task) {
+        if changes_keys(&task)
+            && self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.current.is_some() || v.source().is_some())
+        {
+            self.tools.error = tr!(
+                "Zakończ połączenie przed zmianą kodu.",
+                "End the call before changing the code.",
+                "Vor dem Codewechsel auflegen."
+            )
+            .into();
+            return;
+        }
+        self.tools.busy = true;
+        self.tools.error.clear();
+        self.action = Some(Action::Social(stellarr_client::social::Op::Encryption(
+            task,
+        )));
+    }
+
+    /// A worker answer for the page, if it is still open and waiting.
+    pub(crate) fn encryption_report(&mut self, report: Report) {
+        let open = self
+            .tools
+            .choices
+            .iter()
+            .any(|(_, p)| matches!(p, Pick::Encryption(_)));
+        if !open || !self.tools.busy {
+            return;
+        }
+        self.tools.busy = false;
+        // A new recovery code is never shown on a shared screen.
+        let sharing = self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen));
+        match report {
+            Report::Error(error) => self.tools.error = language::worker_message(error).into(),
+            Report::Code { .. } if sharing => self.tools.show(
+                tr!(
+                    "Zakończ udostępnianie ekranu",
+                    "Stop screen sharing",
+                    "Bildschirmfreigabe beenden"
+                ),
+                "",
+                vec![entry()],
+            ),
+            report => {
+                let names = self
+                    .social
+                    .list
+                    .conversations
+                    .iter()
+                    .filter(|c| c.encryption.as_ref().is_some_and(|e| e.state == "on"))
+                    .map(|c| c.peer.display_name.clone())
+                    .collect();
+                show(&mut self.tools, report, self.geometry.w, names)
+            }
+        }
+    }
 }
 
 #[cfg(test)]

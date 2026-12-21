@@ -141,6 +141,8 @@ pub enum Op {
     Prepare,
     RenewBackup(Secret),
     ReplaceBackup(String, Secret),
+    /// The encryption settings page. Answers with `View::Encryption`.
+    Encryption(crate::encryption::Task),
     Setup(Secret),
     Enable(String, bool),
     Disable(String, String, Option<Encryption>),
@@ -210,6 +212,7 @@ pub enum View {
     Older(String, Page),
     Sent(Message),
     Marked(String),
+    Encryption(crate::encryption::Report),
     Error(&'static str),
 }
 
@@ -606,6 +609,14 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::BackupSaved);
         }
         Op::Prepare => return Ok(View::Prepared(crate::e2ee::prepare(vault, api).await?)),
+        // Failures stay on the settings page, apart from an ended session.
+        Op::Encryption(task) => {
+            return Ok(View::Encryption(match vault.settings(api, task).await {
+                Ok(report) => report,
+                Err(crate::SESSION) => return Err(crate::SESSION),
+                Err(error) => crate::encryption::Report::Error(error),
+            }));
+        }
         Op::Setup(code) => {
             crate::e2ee::setup(vault, api, &code.0).await?;
             return Ok(View::Prepared(None));

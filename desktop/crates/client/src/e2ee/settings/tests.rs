@@ -99,7 +99,7 @@ async fn kept(store: &Arc<locker::Memory>, dir: &std::path::Path) -> Vault {
 fn status(report: Report) -> Status {
     match report {
         Report::Status(status) => *status,
-        Report::Code { .. } => panic!("expected a status"),
+        other => panic!("expected a status: {other:?}"),
     }
 }
 

@@ -377,6 +377,10 @@ impl ChatScene {
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
+        if let View::Encryption(report) = view {
+            self.encryption_report(report);
+            return None;
+        }
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
             return None;
@@ -598,7 +602,11 @@ impl ChatScene {
         p.transferring = false;
         p.notice = "";
         match view {
-            View::AccountChanged | View::Changed(..) | View::Sync(_) | View::Profile(..) => {
+            View::AccountChanged
+            | View::Changed(..)
+            | View::Sync(_)
+            | View::Profile(..)
+            | View::Encryption(_) => {
                 unreachable!()
             }
             View::Invited(name, answer, list) => {

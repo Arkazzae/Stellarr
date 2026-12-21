@@ -792,35 +792,6 @@ impl ChatScene {
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
-            ResultView::Encryption(report) => {
-                // A new recovery code is never shown on a shared screen.
-                if matches!(report, stellarr_client::encryption::Report::Code { .. })
-                    && self
-                        .voice
-                        .as_ref()
-                        .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
-                {
-                    self.tools.show(
-                        tr!(
-                            "Zakończ udostępnianie ekranu",
-                            "Stop screen sharing",
-                            "Bildschirmfreigabe beenden"
-                        ),
-                        "",
-                        vec![encryption::entry()],
-                    );
-                    return;
-                }
-                let names = self
-                    .social
-                    .list
-                    .conversations
-                    .iter()
-                    .filter(|c| c.encryption.as_ref().is_some_and(|e| e.state == "on"))
-                    .map(|c| c.peer.display_name.clone())
-                    .collect();
-                encryption::show(&mut self.tools, report, self.geometry.w, names)
-            }
             ResultView::Security(view) => {
                 if self
                     .voice
@@ -1091,10 +1062,10 @@ impl ChatScene {
                 op
             }
             Pick::Encryption(step) => {
-                let Some(task) = encryption::choose(&mut self.tools, *step, self.geometry.w) else {
-                    return;
-                };
-                Op::Encryption(task)
+                if let Some(task) = encryption::choose(&mut self.tools, *step, self.geometry.w) {
+                    self.encryption_task(task);
+                }
+                return;
             }
             Pick::IntegrationLink(url) => {
                 self.confirm_link(url);
@@ -1482,21 +1453,6 @@ impl ChatScene {
         } else {
             op
         };
-        if let Op::Encryption(task) = &op
-            && encryption::changes_keys(task)
-            && self
-                .voice
-                .as_ref()
-                .is_some_and(|v| v.current.is_some() || v.source().is_some())
-        {
-            self.tools.error = tr!(
-                "Zakończ połączenie przed zmianą kodu.",
-                "End the call before changing the code.",
-                "Vor dem Codewechsel auflegen."
-            )
-            .into();
-            return;
-        }
         self.tools.transferring = op.transferring();
         self.tools.busy = true;
         self.tools.error.clear();

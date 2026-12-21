@@ -1,4 +1,5 @@
 use super::*;
+use stellarr_client::social::{Op as Social, View};
 
 const CODE: &str = "00112233-44556677-8899AABB-CCDDEEFF-00112233-44556677-8899AABB-CCDDEEFF";
 
@@ -37,9 +38,9 @@ fn open(s: &mut ChatScene, report: Report) {
     s.choose(0);
     assert_eq!(
         s.take_action(),
-        Some(Action::Chat(0, Op::Encryption(Task::Status)))
+        Some(Action::Social(Social::Encryption(Task::Status)))
     );
-    s.chat_result(0, ResultView::Encryption(report));
+    s.social_result(View::Encryption(report));
 }
 
 fn row(s: &ChatScene, find: impl Fn(&Pick) -> bool) -> usize {
@@ -88,17 +89,16 @@ fn removing_another_device_needs_its_own_confirmation() {
     s.choose(remove);
     assert!(s.take_action().is_none());
     assert_eq!(s.tools.title, web!("e2ee.settings.removeTitle"));
-    let confirm = row(
+    let confirm = step(
         &s,
-        |p| matches!(p, Pick::Run(Op::Encryption(Task::RemoveDevice(id))) if id == "old-laptop"),
+        |p| matches!(p, Step::Run(Task::RemoveDevice(id)) if id == "old-laptop"),
     );
     s.choose(confirm);
     assert_eq!(
         s.take_action(),
-        Some(Action::Chat(
-            0,
-            Op::Encryption(Task::RemoveDevice("old-laptop".into()))
-        ))
+        Some(Action::Social(Social::Encryption(Task::RemoveDevice(
+            "old-laptop".into()
+        ))))
     );
 }
 
@@ -119,7 +119,7 @@ fn unlocking_takes_a_masked_code_and_refuses_a_blank_one() {
     assert!(!format!("{action:?}").contains("8899AABB"));
     assert_eq!(
         action,
-        Action::Chat(0, Op::Encryption(Task::Unlock(Secret::new(CODE.into()))))
+        Action::Social(Social::Encryption(Task::Unlock(Secret::new(CODE.into()))))
     );
     assert!(s.tools.form.fields[0].body.is_empty());
 }
@@ -135,10 +135,9 @@ fn a_kept_key_changes_the_code_without_typing_it() {
     s.choose(step(&s, |p| matches!(p, Step::Submit(_))));
     assert_eq!(
         s.take_action(),
-        Some(Action::Chat(
-            0,
-            Op::Encryption(Task::Change(Secret::new(String::new())))
-        ))
+        Some(Action::Social(Social::Encryption(Task::Change(
+            Secret::new(String::new())
+        ))))
     );
 }
 
@@ -146,9 +145,7 @@ fn a_kept_key_changes_the_code_without_typing_it() {
 fn an_account_without_keys_offers_a_recovery_code_only() {
     let mut s = scene();
     open(&mut s, Report::Status(Box::new(status(false, false))));
-    row(&s, |p| {
-        matches!(p, Pick::Run(Op::Encryption(Task::Prepare)))
-    });
+    step(&s, |p| matches!(p, Step::Run(Task::Prepare)));
     assert!(!labels(&s).contains(web!("e2ee.settings.devices")));
     assert!(shows(
         &s,
@@ -188,10 +185,9 @@ fn a_new_code_is_drawn_from_the_secret_and_never_becomes_a_label() {
         match ticket {
             None => assert_eq!(
                 s.take_action(),
-                Some(Action::Chat(
-                    0,
-                    Op::Encryption(Task::Setup(Secret::new(CODE.into())))
-                ))
+                Some(Action::Social(Social::Encryption(Task::Setup(
+                    Secret::new(CODE.into())
+                ))))
             ),
             Some(ticket) => {
                 // A reset confirms with the account password, blank if none.
@@ -202,10 +198,10 @@ fn a_new_code_is_drawn_from_the_secret_and_never_becomes_a_label() {
                 }));
                 assert_eq!(
                     s.take_action(),
-                    Some(Action::Chat(
-                        0,
-                        Op::Encryption(Task::Reset(ticket, Secret::new(String::new())))
-                    ))
+                    Some(Action::Social(Social::Encryption(Task::Reset(
+                        ticket,
+                        Secret::new(String::new())
+                    ))))
                 );
             }
         }
@@ -220,12 +216,10 @@ fn forgetting_the_code_explains_the_loss_before_new_keys() {
     assert!(s.take_action().is_none());
     assert_eq!(s.tools.title, web!("e2ee.forgot.title"));
     assert!(shows(&s, web!("e2ee.forgot.note")));
-    s.choose(row(&s, |p| {
-        matches!(p, Pick::Run(Op::Encryption(Task::PrepareReset)))
-    }));
+    s.choose(step(&s, |p| matches!(p, Step::Run(Task::PrepareReset))));
     assert_eq!(
         s.take_action(),
-        Some(Action::Chat(0, Op::Encryption(Task::PrepareReset)))
+        Some(Action::Social(Social::Encryption(Task::PrepareReset)))
     );
 }
 
@@ -245,6 +239,6 @@ fn codes_and_key_changes_wait_for_the_call_to_end() {
     s.choose(step(&s, |p| matches!(p, Step::Submit(_))));
     assert!(matches!(
         s.take_action(),
-        Some(Action::Chat(0, Op::Encryption(Task::Change(_))))
+        Some(Action::Social(Social::Encryption(Task::Change(_))))
     ));
 }
