@@ -29,6 +29,17 @@ fn manage_label(b: &Board) -> &'static str {
         web!("voice.manageSounds")
     }
 }
+/// `.sb-empty`: the sentence in place of the pads, 13 px at 1.45 with 4 px
+/// over it and 10 under it.
+const NOTE_LEADING: u32 = 19;
+/// The sentence a board without pads to show says instead.
+fn note(b: &Board) -> &'static str {
+    if b.sounds.is_empty() {
+        web!("voice.soundboardEmpty")
+    } else {
+        web!("voice.soundboardNoMatch")
+    }
+}
 #[derive(Default)]
 pub(super) struct Pads {
     focus: Hit,
@@ -49,8 +60,11 @@ impl Pads {
 }
 struct Layout {
     r: Rect,
-    /// The foot of the pads' own controls, over the manage row if any.
-    bottom: i32,
+    /// Where the sentence goes when there are no pads to show, and its
+    /// lines.
+    note: Option<(Rect, Vec<String>)>,
+    /// The line under the pads.
+    status: Rect,
     /// Hung over the dock as a popover rather than a sheet over the window.
     popover: bool,
     volume: Rect,
@@ -82,6 +96,36 @@ impl Layout {
         let top = if search { 118 } else { 78 };
         // Managers get the web's row to the server's sounds under the rest.
         let manage = if b.can_manage { MANAGE } else { 0 };
+        let query = p.search.body.trim().to_lowercase();
+        let indices = b
+            .sounds
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                query.is_empty()
+                    || s.name.to_lowercase().contains(&query)
+                    || s.glyph.contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        // Without pads to show, the web's sentence takes their place, wrapped
+        // to the board, and the board is tall enough for it.
+        let board_w = match anchor {
+            Some((_, w, _)) => w,
+            None => scene.geometry.w.saturating_sub(16).clamp(280, 564),
+        };
+        let lines: Vec<String> = if indices.is_empty() {
+            stellarr_ui::text::wrap(note(b), 13, board_w.saturating_sub(32).max(1))
+                .map(str::to_owned)
+                .collect()
+        } else {
+            vec![]
+        };
+        let noted = if lines.is_empty() {
+            0
+        } else {
+            4 + lines.len() as u32 * NOTE_LEADING + 10
+        };
         let (r, cols, rows, pitch) = if let Some((x, w, bottom)) = anchor {
             // Two columns of one-line pads, as many lines as fit over the dock.
             let fixed = top + 63 + manage;
@@ -89,14 +133,14 @@ impl Layout {
             let rows = lines
                 .min(((bottom - 8).max(0) as u32).saturating_sub(fixed) / 44)
                 .max(1);
-            let h = fixed + rows * 44;
+            let h = fixed + (rows * 44).max(noted);
             (Rect::new(x, bottom - h as i32, w, h), 2, rows as usize, 44)
         } else {
-            let w = scene.geometry.w.saturating_sub(16).clamp(280, 564);
+            let w = board_w;
             let cols = ((w - 16) / 122).clamp(2, 4) as usize;
             let visible = b.sounds.len().div_ceil(cols).clamp(1, 4);
             let h = scene.geometry.h.saturating_sub(inset + 12).clamp(
-                224 + manage,
+                181 + manage + noted.max(43),
                 (181 + manage + visible as u32 * 88).min(512 + manage),
             );
             let room = h.saturating_sub(181 + manage);
@@ -127,18 +171,12 @@ impl Layout {
         if search {
             items.insert(0, (Find, Rect::new(x, y + 47, w - 24, 34)));
         }
-        let query = p.search.body.trim().to_lowercase();
-        let indices = b
-            .sounds
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| {
-                query.is_empty()
-                    || s.name.to_lowercase().contains(&query)
-                    || s.glyph.contains(&query)
-            })
-            .map(|(i, _)| i)
-            .collect::<Vec<_>>();
+        let note = (!lines.is_empty()).then(|| {
+            let height = lines.len() as u32 * NOTE_LEADING;
+            (Rect::new(x + 4, y + top as i32 + 4, w - 32, height), lines)
+        });
+        // The line under the pads, at the foot of their own controls.
+        let status = Rect::new(x, bottom - 65, w - 24, 18);
         let col = (w - 16) / cols as u32;
         let last = indices.len().div_ceil(cols).saturating_sub(rows);
         let first = p.row.min(last);
@@ -172,7 +210,8 @@ impl Layout {
         }
         Self {
             r,
-            bottom,
+            note,
+            status,
             popover: anchor.is_some(),
             items,
             volume,
@@ -363,7 +402,6 @@ impl ChatScene {
         let r = l.r;
         let x = r.x + 12;
         let right = r.x + r.width as i32 - 12;
-        let bottom = l.bottom;
         let can = v.connected && v.direct().is_none() && b.can_play;
         if !l.popover {
             s.fill(
@@ -527,24 +565,11 @@ impl ChatScene {
                 s.border(rect, 8, 1, LILAC)
             }
         }
-        if l.indices.is_empty() {
-            label(
-                s,
-                x + 5,
-                r.y + 127,
-                right,
-                if b.sounds.is_empty() {
-                    tr!(
-                        "Brak dźwięków na serwerze.",
-                        "No sounds on server.",
-                        "Keine Töne auf dem Server."
-                    )
-                } else {
-                    tr!("Brak wyników.", "No results.", "Keine Treffer.")
-                },
-                14,
-                DIM,
-            );
+        if let Some((r, lines)) = &l.note {
+            for (i, line) in lines.iter().enumerate() {
+                let y = r.y + (i as u32 * NOTE_LEADING) as i32;
+                label(s, r.x, y, r.x + r.width as i32, line, 13, BODY);
+            }
         }
         let status = if self.tools.busy {
             web!("common.saving").to_string()
@@ -556,6 +581,9 @@ impl ChatScene {
                 "Next sound in {cooldown} s",
                 "Nächster Ton in {cooldown} s"
             )
+        } else if b.sounds.is_empty() {
+            // Both hints are about pads; the web's empty board says neither.
+            String::new()
         } else if can {
             tr!(
                 "Graj na kanale · ⋯ opcje",
@@ -573,9 +601,9 @@ impl ChatScene {
         };
         label(
             s,
-            x,
-            bottom - 65,
-            right,
+            l.status.x,
+            l.status.y,
+            l.status.x + l.status.width as i32,
             &status,
             13,
             if self.tools.error.is_empty() {
@@ -692,21 +720,94 @@ mod tests {
         assert_eq!(manage_label(&board(1)), web!("voice.manageSounds"));
     }
     #[test]
+    fn an_empty_board_says_so_clear_of_the_line_under_it() {
+        let apart = |a: Rect, b: Rect| {
+            a.y + a.height as i32 <= b.y
+                || b.y + b.height as i32 <= a.y
+                || a.x + a.width as i32 <= b.x
+                || b.x + b.width as i32 <= a.x
+        };
+        for (w, h) in [(1280, 800), (360, 680)] {
+            // From the server rail's dock and the messages rail's.
+            for dm in [false, true] {
+                for manage in [false, true] {
+                    let mut s = call();
+                    if dm {
+                        s.open_social();
+                        s.take_action();
+                    }
+                    s.resize(w, h);
+                    s.call_action(crate::shell::Call::Board);
+                    let mut b = board(0);
+                    b.can_manage = manage;
+                    s.chat_result(
+                        s.active,
+                        ResultView::Board(Box::new(View::Board(b.clone()))),
+                    );
+                    // An error keeps the line under the pads in use.
+                    s.tools.error = "Nie udało się.".into();
+                    let l = Layout::new(&s, &b, &s.tools.board.pads);
+                    let case = format!("{w} px, messages rail {dm}, manager {manage}");
+                    assert_eq!(l.popover, w >= 768, "{case}");
+                    let (note, lines) = l.note.clone().unwrap();
+                    assert_eq!(lines.join(" "), web!("voice.soundboardEmpty"), "{case}");
+                    assert!(apart(note, l.status), "{case}: {note:?} {:?}", l.status);
+                    assert!(note.y + note.height as i32 <= l.status.y, "{case}");
+                    assert!(
+                        l.items.iter().all(|(_, r)| apart(*r, note)),
+                        "{case}: a control sits on the sentence"
+                    );
+                    assert!(l.r.contains(note.x, note.y), "{case}");
+                    let foot = l.status.y + l.status.height as i32;
+                    assert!(l.r.contains(l.status.x, foot), "{case}");
+                }
+            }
+        }
+        // A search that finds nothing says so in the same place.
+        let mut s = call();
+        s.call_action(crate::shell::Call::Board);
+        s.chat_result(
+            s.active,
+            ResultView::Board(Box::new(View::Board(board(13)))),
+        );
+        s.tools.board.pads.search.body = "zzz".into();
+        let b = s.tools.board.board.clone().unwrap();
+        let l = Layout::new(&s, &b, &s.tools.board.pads);
+        let (note, lines) = l.note.unwrap();
+        assert_eq!(lines.join(" "), web!("voice.soundboardNoMatch"));
+        assert!(apart(note, l.status));
+    }
+    #[test]
     #[ignore = "writes the dock's soundboard as an image"]
     fn voice_board_dock_preview() {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-        for n in [5, 14] {
+        // Sounds, a manager, the width and the messages rail's dock.
+        for (n, manage, w, h, dm) in [
+            (0, false, 1280, 800, false),
+            (0, true, 1280, 800, false),
+            (0, true, 1280, 800, true),
+            (0, true, 360, 680, false),
+            (5, true, 1280, 800, false),
+            (14, false, 1280, 800, false),
+        ] {
             let mut s = call();
+            if dm {
+                s.open_social();
+                s.take_action();
+            }
+            s.resize(w, h);
             s.call_action(crate::shell::Call::Board);
             let mut b = board(n);
-            b.can_manage = n == 5;
+            b.can_manage = manage;
             s.chat_result(s.active, ResultView::Board(Box::new(View::Board(b))));
-            let mut surface = Surface::new(1280, 800);
+            let mut surface = Surface::new(w, h);
             s.draw(&mut surface);
-            let path = dir.join(format!("dock-board-{n}.ppm"));
+            let who = if manage { "-manager" } else { "" };
+            let side = if dm { "-messages" } else { "" };
+            let path = dir.join(format!("dock-board-{n}{who}{side}-{w}.ppm"));
             let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
-            write!(file, "P6\n1280 800\n255\n").unwrap();
+            write!(file, "P6\n{w} {h}\n255\n").unwrap();
             for p in surface.pixels().as_chunks::<4>().0 {
                 file.write_all(&p[..3]).unwrap()
             }
