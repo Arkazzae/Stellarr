@@ -321,7 +321,8 @@ impl ChatScene {
     /// web's `useJumpTo` does: the channel opens first when another is on
     /// screen, then the message's block is centred and washed in the accent
     /// for 1.2 s. A message older than the loaded history loads up to five
-    /// older pages first. Opening another channel drops the jump.
+    /// older pages first. Opening another channel drops the jump. A docked
+    /// panel stays open, the drawer below 1280 px closes, as on the web.
     ///
     /// Call it while handling an event. A channel switch or an older page
     /// leaves through the action slot, which the app reads after `event`
@@ -850,6 +851,38 @@ mod tests {
         c.lookup_result(0, old, ResultView::Rows(vec![hit("wrong", "Nie")], None));
         assert!(!c.panel.open);
         assert!(c.panel.rows.is_empty());
+    }
+    #[test]
+    fn jumps_keep_the_docked_panel_open_and_close_the_drawer() {
+        for (width, docked) in [(1280, true), (1440, true), (1279, false), (980, false)] {
+            let mut c = scene(width, 720);
+            c.snapshot(
+                0,
+                [Message {
+                    raw: None,
+                    id: "a",
+                    name: "Jan",
+                    author_id: "jan",
+                    created_at: "12:00",
+                    content: "Tak",
+                    edited: false,
+                    own: false,
+                    reply: None,
+                    likes: 0,
+                    liked: false,
+                }],
+                false,
+            );
+            c.open_channel_panel(1);
+            let t = token(&mut c);
+            c.lookup_result(0, t, ResultView::Rows(vec![hit("a", "Tak")], None));
+            c.panel_hit(Hit::Entry(0));
+            // As on the web: the docked panel stays beside the transcript, the
+            // drawer gets out of the way of the message it found.
+            assert!(c.flash(0).is_some());
+            assert_eq!(c.panel.open, docked);
+            assert!(c.take_action().is_none());
+        }
     }
     #[test]
     #[ignore = "writes synthetic panel previews to STELLARR_PREVIEW_DIR"]
