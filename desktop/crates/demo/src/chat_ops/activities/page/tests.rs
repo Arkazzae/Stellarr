@@ -239,6 +239,22 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
         ..lookup()
     };
     assert!(Setup::at(named).is_none());
+    // An installed package takes only its own helper and pack, and its word
+    // on the sandbox; without one the sandbox stays off.
+    let packaged = setup::Lookup {
+        helper: Some(dir.join("other").join(helper)),
+        engine: Some(dir.join("other")),
+        packaged: Some(setup::Packaged::read("format=deb\nsandbox=required\n")),
+        ..lookup()
+    };
+    let found = Setup::at(packaged).unwrap();
+    assert!(found.sandboxed());
+    assert_eq!(found.engine(), exe.join("engine"));
+    assert!(!Setup::at(lookup()).unwrap().sandboxed());
+    assert_eq!(
+        setup::Packaged::read("format=rpm\nsandbox=optional\n"),
+        setup::Packaged::default()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

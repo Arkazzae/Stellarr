@@ -25,10 +25,10 @@ const LIBRARY: &str = if cfg!(windows) {
     "libcef.so"
 };
 
-/// Whether the engine's own sandbox runs. This is the one switch the
-/// packaging stage changes: the deb and rpm packages ship an AppArmor
-/// profile and require the sandbox, and the AppImage tries the namespace
-/// sandbox first.
+/// Whether the engine's own sandbox runs where no package says otherwise:
+/// the AppImage, the Windows packages and a build run from its folder. The
+/// deb and rpm packages ship an AppArmor profile for the helper and require
+/// the sandbox in their `packaged` file.
 pub(super) fn sandbox() -> bool {
     false
 }
@@ -47,6 +47,35 @@ pub(super) fn engine_switches() -> Vec<String> {
     }
     switches.extend(["disable-gpu-compositing", "enable-unsafe-swiftshader"]);
     switches.into_iter().map(String::from).collect()
+}
+
+/// What the deb and rpm packages say of themselves in `packaged` beside
+/// the app: `key=value` lines, of which the app reads `sandbox=required`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Packaged {
+    pub sandbox_required: bool,
+}
+
+impl Packaged {
+    /// The `packaged` file in the app's folder, if there is one.
+    fn beside(dir: &Path) -> Option<Packaged> {
+        let file = dir.join("packaged");
+        if std::fs::metadata(&file).ok()?.len() > 4096 {
+            return None;
+        }
+        Some(Packaged::read(&std::fs::read_to_string(file).ok()?))
+    }
+
+    pub(super) fn read(text: &str) -> Packaged {
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))
+                .map(str::trim)
+        };
+        Packaged {
+            sandbox_required: value("sandbox") == Some("required"),
+        }
+    }
 }
 
 /// What starting a helper takes. Shared by every page of a scene; a private
@@ -87,13 +116,15 @@ pub(super) struct Lookup {
     pub engine: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
+    /// The package's own word, from beside the app.
+    pub packaged: Option<Packaged>,
 }
 
 impl Setup {
     /// The engine beside the app, if it is installed: the helper from
     /// `STELLARR_ENGINE_HELPER`, else next to the app's executable, and the
     /// engine pack from `STELLARR_ENGINE_DIR`, else `engine` next to it,
-    /// holding libcef.
+    /// holding libcef. An installed package takes only its own.
     pub(crate) fn find() -> Option<Setup> {
         let var = |name: &str| {
             std::env::var_os(name)
@@ -101,8 +132,10 @@ impl Setup {
                 .filter(|p| p.is_absolute())
         };
         let exe = std::env::current_exe().ok();
+        let exe = exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         Setup::at(Lookup {
-            exe: exe.as_deref().and_then(Path::parent).map(Path::to_path_buf),
+            packaged: exe.as_deref().and_then(Packaged::beside),
+            exe,
             helper: var("STELLARR_ENGINE_HELPER"),
             engine: var("STELLARR_ENGINE_DIR"),
             runtime: var("XDG_RUNTIME_DIR"),
@@ -112,12 +145,14 @@ impl Setup {
     }
 
     pub(super) fn at(lookup: Lookup) -> Option<Setup> {
-        let helper = lookup
-            .helper
-            .or_else(|| lookup.exe.as_ref().map(|d| d.join(HELPER)))?;
-        let engine = lookup
-            .engine
-            .or_else(|| lookup.exe.as_ref().map(|d| d.join("engine")))?;
+        // A package's AppArmor profile is for the helper at its real path:
+        // no variable moves the helper or the pack of an installed package.
+        let (helper, engine) = match lookup.packaged {
+            Some(_) => (None, None),
+            None => (lookup.helper, lookup.engine),
+        };
+        let helper = helper.or_else(|| lookup.exe.as_ref().map(|d| d.join(HELPER)))?;
+        let engine = engine.or_else(|| lookup.exe.as_ref().map(|d| d.join("engine")))?;
         if !helper.is_file() || !engine.join(LIBRARY).is_file() {
             return None;
         }
@@ -127,7 +162,7 @@ impl Setup {
             base: lookup.runtime.map(|r| r.join("stellarr")),
             runtime: OnceLock::new(),
             downloads: lookup.downloads,
-            sandbox: sandbox(),
+            sandbox: lookup.packaged.map_or_else(sandbox, |p| p.sandbox_required),
             switches: engine_switches(),
             patience: PATIENCE,
             #[cfg(test)]
@@ -329,5 +364,11 @@ impl Setup {
     #[cfg(target_os = "linux")]
     pub(super) fn switches(&mut self, switches: Vec<String>) {
         self.switches = switches;
+    }
+    pub(super) fn sandboxed(&self) -> bool {
+        self.sandbox
+    }
+    pub(super) fn engine(&self) -> &Path {
+        &self.engine
     }
 }
