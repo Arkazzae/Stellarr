@@ -179,6 +179,9 @@ impl Role {
 enum Cause {
     /// New pictures for the stage.
     Pictures,
+    /// What only the main window shows: the rooms, their messages and the
+    /// rail.
+    Room,
     /// Anything else the worker sent.
     Update,
     /// The pointer moved over or left one window.
@@ -191,9 +194,29 @@ enum Cause {
 fn redraws(cause: Cause, popped: bool) -> [bool; 3] {
     match cause {
         Cause::Pictures => [!popped, popped, true],
+        Cause::Room => [true, false, false],
         Cause::Update => [true, true, false],
         Cause::Hover(role) => [role == Role::Main, role == Role::Popout, role == Role::Pip],
         Cause::Input => [true, true, true],
+    }
+}
+
+impl Cause {
+    /// A cause that draws the windows of both, or more.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Cause::Room, Cause::Update) | (Cause::Update, Cause::Room) => Cause::Update,
+            _ => Cause::Input,
+        }
+    }
+}
+
+/// Both causes, when there are any.
+fn both(a: Option<Cause>, b: Option<Cause>) -> Option<Cause> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.and(b)),
+        (a, b) => a.or(b),
     }
 }
 
@@ -1609,16 +1632,11 @@ impl ApplicationHandler<Wake> for App {
         match event {
             Wake::Client => {
                 // A confirmed send's pasted pictures are no longer needed.
-                let received = s.scene.receive(now);
+                let changed = s.scene.receive(now);
                 if let Some(chat) = s.scene.shortcut_scene() {
                     s.pasted.forget(&chat.take_delivered_files());
                 }
-                if received {
-                    let cause = if s.scene.take_stage_only() {
-                        Cause::Pictures
-                    } else {
-                        Cause::Update
-                    };
+                if let Some(cause) = changed {
                     s.redraw(cause);
                 }
             }
@@ -1852,6 +1870,29 @@ mod tests {
         );
         assert_eq!(redraws(Cause::Hover(Role::Pip), true), [false, false, true]);
         assert_eq!(redraws(Cause::Input, false), [true, true, true]);
+    }
+
+    #[test]
+    fn what_only_the_room_shows_leaves_the_stage_be() {
+        // The stage in its own window and a screen pinned: a message
+        // draws the main window alone.
+        assert_eq!(redraws(Cause::Room, true), [true, false, false]);
+        assert_eq!(redraws(Cause::Room, false), [true, false, false]);
+        // Two causes draw every window either draws.
+        for popped in [false, true] {
+            for a in [Cause::Pictures, Cause::Room, Cause::Update, Cause::Input] {
+                for b in [Cause::Pictures, Cause::Room, Cause::Update, Cause::Input] {
+                    let (x, y) = (redraws(a, popped), redraws(b, popped));
+                    let drawn = redraws(a.and(b), popped);
+                    for ((drawn, x), y) in drawn.into_iter().zip(x).zip(y) {
+                        assert!(drawn || !(x || y), "{a:?} and {b:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(Cause::Room.and(Cause::Update), Cause::Update);
+        assert_eq!(both(None, Some(Cause::Room)), Some(Cause::Room));
+        assert_eq!(both(None, None), None);
     }
 
     /// The libraries a 64-bit PE image imports, lower-cased, as its import

@@ -1,3 +1,4 @@
+use crate::{Cause, both};
 use std::env;
 use stellarr_client::tr;
 use stellarr_client::{
@@ -42,6 +43,69 @@ fn leave(
 
 /// Counts for the rail. The channel on screen shows none, as on the web: it
 /// is marked read when it is left.
+/// The windows an update can change before it is taken in. The stage's
+/// own window paints the call: its people with their names and avatars,
+/// its bar and the palette, so an update reaching any of those, or one
+/// not looked into, draws both windows. What only the rooms, their
+/// messages and the rail show draws the main window alone.
+fn reach(update: &Update) -> Option<Cause> {
+    use stellarr_client::voice::Update as Call;
+    Some(match update {
+        Update::Voice(Call::Picture(..) | Call::Preview(..) | Call::SharePreview(..)) => {
+            Cause::Pictures
+        }
+        // The counts sent with it carry what a read changes.
+        Update::Read(_) => return None,
+        Update::Snapshot { .. }
+        | Update::Unread(..)
+        | Update::Typing(_)
+        | Update::Sent(_)
+        | Update::SendFailed(..)
+        | Update::Lookup(..)
+        | Update::ThreadMetadata(..)
+        | Update::ThreadChanged(..)
+        | Update::Scheduled(_)
+        | Update::Post(_)
+        | Update::Gif(_)
+        | Update::Presence(..)
+        | Update::Direct(_)
+        | Update::Error(_) => Cause::Room,
+        Update::Voice(_)
+        | Update::Alerts(_)
+        | Update::Changed(_)
+        | Update::Refreshed(_)
+        | Update::Language(..)
+        | Update::Recovery(_)
+        | Update::Founded(_)
+        | Update::Enrollment(_)
+        | Update::EnrollmentCancelled
+        | Update::PasswordProof(_)
+        | Update::ProviderProof(_)
+        | Update::ReducedMotion(_)
+        | Update::DeveloperMode(_)
+        | Update::Wallpaper(_)
+        | Update::Photo(..)
+        | Update::Social(_)
+        | Update::EmojiImages(_)
+        | Update::Image(..)
+        | Update::Browser(_)
+        | Update::Challenge(_)
+        | Update::ChallengeWithKey(_)
+        | Update::TrustedDevice { .. }
+        | Update::ChallengeMessage(_)
+        | Update::Chat(..)
+        | Update::Bootstrap { .. }
+        | Update::ChannelLayout { .. }
+        | Update::ServerUpdated(_)
+        | Update::SwitchFailed
+        | Update::Profile(_)
+        | Update::Removed(_)
+        | Update::Status(_)
+        | Update::Ended(_)
+        | Update::Certificate(_) => Cause::Update,
+    })
+}
+
 fn shown(unread: &[u32], open: usize) -> Vec<u32> {
     let mut counts = unread.to_vec();
     if let Some(n) = counts.get_mut(open) {
@@ -203,8 +267,6 @@ pub struct Session {
     // The channel on screen, which is marked read when it is left.
     open: usize,
     clipboard: Option<arboard::Clipboard>,
-    /// The last update received changed only the stage's pictures.
-    stage_only: bool,
     /// Updates the benchmark queued, read before the worker's.
     #[cfg(feature = "stage-bench")]
     bench: std::collections::VecDeque<Update>,
@@ -258,11 +320,6 @@ impl Session {
         };
         let redraw = chat.popout_event(event, now);
         self.perform(now, redraw)
-    }
-    /// Whether the last update received changed only the stage's pictures,
-    /// so only the windows showing them need drawing.
-    pub fn take_stage_only(&mut self) -> bool {
-        std::mem::take(&mut self.stage_only)
     }
     /// A detached channel call for the stage benchmark: the stage in the
     /// main window, in its own (`out`), or with its screen pinned (`pin`).
@@ -339,7 +396,6 @@ impl Session {
             read: vec![],
             open: 0,
             clipboard: None,
-            stage_only: false,
             #[cfg(feature = "stage-bench")]
             bench: Default::default(),
         };
@@ -650,22 +706,25 @@ impl Session {
     /// Sends the scene's next request. Input and worker answers both call
     /// it, so a request queued while an answer is handled goes out with
     /// that answer's wake instead of waiting for the next input.
+    /// True when the scene is to be drawn: `redraw`, or anything sent.
     fn perform(&mut self, now: u64, redraw: bool) -> bool {
-        self.send_uploads();
+        let sent = self.send_uploads();
         let redraw = self.perform_action(now, redraw);
         // Files the action itself added, such as the chosen ones.
-        self.send_uploads();
-        redraw
+        let added = self.send_uploads();
+        redraw || sent || added
     }
     /// Starts and stops the uploads the channels' chips asked for. They run
     /// beside the scene's one request, so each file goes up as soon as it
-    /// is added, as on the web.
-    fn send_uploads(&mut self) {
+    /// is added, as on the web. True when there were any.
+    fn send_uploads(&mut self) -> bool {
         use stellarr_client::chat_ops::{Op, ResultView, uploads::Refusal};
         let Some(chat) = &mut self.chat else {
-            return;
+            return false;
         };
-        for (i, op) in chat.take_uploads() {
+        let uploads = chat.take_uploads();
+        let any = !uploads.is_empty();
+        for (i, op) in uploads {
             let chip = match &op {
                 Op::Attach(chip, _) => Some(*chip),
                 _ => None,
@@ -685,6 +744,7 @@ impl Session {
                 );
             }
         }
+        any
     }
     fn perform_action(&mut self, now: u64, redraw: bool) -> bool {
         let Some(chat) = &mut self.chat else {
@@ -1157,21 +1217,33 @@ impl Session {
             chat.stop_activities(patience)
         }
     }
-    pub fn receive(&mut self, now: u64) -> bool {
-        self.stage_only = false;
-        // What the chat's own workers finished: a theme file, an activity page.
-        let own = self
-            .chat
-            .as_mut()
-            .is_some_and(|chat| chat.receive_theme_file() | chat.receive_activity(now));
+    /// Takes in what the workers finished and says which windows it
+    /// changed, None when nothing any window shows did.
+    pub fn receive(&mut self, now: u64) -> Option<Cause> {
+        // What the chat's own workers finished: a theme file, which colours
+        // every window, and an activity page, drawn in the main one.
+        let (theme, page) = self.chat.as_mut().map_or((false, false), |chat| {
+            (chat.receive_theme_file(), chat.receive_activity(now))
+        });
+        let own = if theme {
+            Some(Cause::Update)
+        } else {
+            page.then_some(Cause::Room)
+        };
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
         let Some(update) = self.next_update() else {
             // What those raised, such as a page's copy, goes out at once.
-            if own && !self.switching && !self.signing_out && self.login.is_none() {
-                return self.perform(now, true);
+            if own.is_some()
+                && !self.switching
+                && !self.signing_out
+                && self.login.is_none()
+                && self.perform(now, false)
+            {
+                return both(own, Some(Cause::Update));
             }
             return own;
         };
+        let mut changed = reach(&update);
         match update {
             Update::Alerts(settings) => {
                 if let Some(chat) = &mut self.chat {
@@ -1319,12 +1391,6 @@ impl Session {
             }
             _ if self.signing_out => {}
             Update::Voice(update) => {
-                use stellarr_client::voice::Update as Call;
-                self.stage_only = !own
-                    && matches!(
-                        update,
-                        Call::Picture(..) | Call::Preview(..) | Call::SharePreview(..)
-                    );
                 if let Some(chat) = &mut self.chat {
                     chat.voice_update(update)
                 }
@@ -1434,7 +1500,7 @@ impl Session {
                         .as_mut()
                         .is_some_and(|chat| chat.channel_emoji(values))
                 {
-                    return true;
+                    return both(own, changed);
                 }
                 if let Some(chat) = &mut self.chat
                     && let Some(id) = chat.social_result(result)
@@ -1629,7 +1695,7 @@ impl Session {
                     .until
                     .saturating_duration_since(std::time::Instant::now())
                     .as_millis() as u64;
-                return self.live
+                let typed = self.live
                     && !self.switching
                     && ttl > 0
                     && self
@@ -1641,6 +1707,7 @@ impl Session {
                                 chat.on_typing(i, n.user_id, n.display_name, now + ttl)
                             })
                         });
+                return both(own, changed.filter(|_| typed));
             }
             Update::Removed(id) => {
                 if let Some(c) = &mut self.chat {
@@ -1670,9 +1737,13 @@ impl Session {
             Update::Unread(id, count) => {
                 if let Some(i) = self.ids.iter().position(|c| c == &id)
                     && let Some(chat) = &mut self.chat
+                    && self.unread[i] != count
                 {
                     self.unread[i] = count;
                     chat.unread(shown(&self.unread, self.open));
+                } else {
+                    // The rail shows that count already, or has no such room.
+                    changed = None;
                 }
             }
             Update::Snapshot {
@@ -1750,10 +1821,12 @@ impl Session {
             }
             chat.refresh_open_views(client, &self.me, server, &self.ids);
         }
-        if !self.switching && !self.signing_out && self.login.is_none() {
-            self.perform(now, true);
+        // A request the scene had waiting may change what it shows.
+        if !self.switching && !self.signing_out && self.login.is_none() && self.perform(now, false)
+        {
+            changed = both(changed, Some(Cause::Update));
         }
-        true
+        both(own, changed)
     }
     /// The next update: the benchmark's, then the worker's.
     fn next_update(&mut self) -> Option<Update> {
@@ -1802,6 +1875,34 @@ fn a_made_server_waits_for_the_switch_that_lands_on_it() {
     assert_eq!(created_for(None, kept, &servers, 0), None);
     assert_eq!(created_for(made(), None, &servers, 0), None);
     assert_eq!(created_for(made(), None, &servers, 5), None);
+}
+
+#[test]
+fn what_only_the_rooms_show_leaves_the_stage_window_be() {
+    use stellarr_client::voice::Update as Call;
+    // A read changes nothing on screen; counts, presence and messages show
+    // in the main window only.
+    assert_eq!(reach(&Update::Read("c".into())), None);
+    for update in [
+        Update::Unread("c".into(), 2),
+        Update::Presence("u".into(), "idle".into()),
+        Update::Sent("m".into()),
+        Update::ThreadMetadata("c".into(), "m".into()),
+        Update::Error("busy"),
+    ] {
+        assert_eq!(reach(&update), Some(Cause::Room), "{update:?}");
+    }
+    // A person leaving, a picture that may be an avatar on the stage, the
+    // call itself and a result not looked into reach both windows.
+    for update in [
+        Update::Removed("u".into()),
+        Update::Image("u".into(), 1, 1, vec![0; 4]),
+        Update::Voice(Call::Connected(1)),
+        Update::ReducedMotion(true),
+        Update::SwitchFailed,
+    ] {
+        assert_eq!(reach(&update), Some(Cause::Update), "{update:?}");
+    }
 }
 
 #[test]

@@ -758,3 +758,60 @@ fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
     scene.event(Event::Tab { reverse: false }, 0);
     assert_eq!(scene.room().draft.body, "    x        ");
 }
+
+/// What a busy server sends that only the rooms show leaves the stage's
+/// own window as it was, so the app draws the main window alone for it.
+#[test]
+fn updates_only_the_rooms_show_leave_the_stage_window_as_it_was() {
+    let mut c = ChatScene::call_fixture(1280, 800, 8, true, false);
+    let rooms = c.rooms.len();
+    c.live = Some(live::Session {
+        server: "Klub".into(),
+        me: "Ja".into(),
+        names: (0..rooms).map(|i| format!("kanał-{i}")).collect(),
+        status: "Połączono".into(),
+        notice: String::new(),
+        older: false,
+        pending: vec![None; rooms],
+        edits: vec![false; rooms],
+        reading: Default::default(),
+    });
+    let stage = |c: &mut ChatScene| {
+        let mut s = Surface::new(POPOUT_SIZE.0, POPOUT_SIZE.1);
+        c.draw_popout(&mut s);
+        s.pixels().to_vec()
+    };
+    let main = |c: &ChatScene| {
+        let mut s = Surface::new(1280, 800);
+        c.draw(&mut s);
+        s.pixels().to_vec()
+    };
+    let (window, room) = (stage(&mut c), main(&c));
+    let m = std::sync::Arc::new(stellarr_client::Message::default());
+    c.snapshot(
+        0,
+        [Message {
+            raw: Some(&m),
+            id: "1",
+            name: "Ola",
+            created_at: "2026-12-21 18:02",
+            content: "Kto gra wieczorem?",
+            edited: false,
+            own: false,
+            author_id: "u1",
+            reply: None,
+            likes: 0,
+            liked: false,
+        }],
+        false,
+    );
+    c.unread((0..rooms as u32).collect());
+    c.notice("Spróbuj ponownie.");
+    c.social_presence("u1", "idle");
+    c.on_typing(0, "u2".into(), "Ela".into(), 5_000);
+    assert!(main(&c) != room, "the main window shows them");
+    assert!(stage(&mut c) == window, "the stage's window does not");
+    // The call's new pictures do reach it.
+    c.fixture_pictures(1);
+    assert!(stage(&mut c) != window);
+}
