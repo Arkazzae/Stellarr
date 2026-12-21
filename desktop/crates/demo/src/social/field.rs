@@ -26,6 +26,21 @@ impl ChatScene {
             && !p.code()
             && p.editable()
     }
+    /// The conversation whose field can schedule: a plain one, outside its
+    /// history. An encrypted one cannot hold a message for later.
+    pub(crate) fn dm_schedule_place(&self) -> Option<&str> {
+        let p = &self.social;
+        let c = p.current().filter(|c| c.plain() && !p.history)?;
+        self.dm_composing().then_some(c.id.as_str())
+    }
+    /// **Pokaż** on the bar over the field: the conversation's scheduled
+    /// messages in the dialog the channels use.
+    pub(super) fn show_dm_scheduled(&mut self) {
+        if let Some(id) = self.dm_schedule_place().map(str::to_owned) {
+            self.social.hover = None;
+            self.open_conversation_scheduled(id)
+        }
+    }
     /// The row for an area starting at `x`, `width` wide, resting on the
     /// window's lower edge.
     pub(super) fn dm_row(&self, x: i32, width: u32) -> Row {
@@ -84,6 +99,8 @@ impl ChatScene {
             .focus
             .as_ref()
             .is_none_or(|b| matches!(b, Button::Input | Button::Submit));
+        let bar = Button::ShowScheduled;
+        self.paint_dm_waiting(s, row.frame, look(&bar).hover, look(&bar).focus);
         self.paint_box(s, row.frame, within);
         self.paint_lead(s, row.lead, look(&Button::Browse), within);
         for (button, r) in &row.slots {

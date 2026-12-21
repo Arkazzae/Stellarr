@@ -351,7 +351,8 @@ impl ChatScene {
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);
         }
-        if self.social.open {
+        // The scheduled list over a conversation covers it.
+        if self.social.open && !self.tools.is_open() {
             return self.accessible_social(tree);
         }
         if self.stage_panel()

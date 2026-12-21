@@ -101,6 +101,9 @@ pub(in crate::chat_ops) struct Queue {
     pub copied: Option<String>,
     /// The row a request is out for; it means nothing once tools are idle.
     working: Option<String>,
+    /// The conversation the author's list is narrowed to, when the bar over
+    /// its field opened it, as the web's dialog filters to its place.
+    pub only: Option<String>,
     /// Tests hold the clock and the zone still.
     pub now: Option<Timestamp>,
     pub zone: Option<TimeZone>,
@@ -241,6 +244,7 @@ impl Queue {
             asking: None,
             copied: None,
             working: None,
+            only: None,
             now: None,
             zone: None,
         }
@@ -263,6 +267,9 @@ impl Queue {
     /// Takes fresh rows, soonest first and failed last; what is open on a
     /// row stays with it, and goes when the row does.
     pub(in crate::chat_ops) fn take(&mut self, mut rows: Vec<Scheduled>) {
+        if let Some(id) = &self.only {
+            rows.retain(|r| r.target.conversation_id.as_ref() == Some(id));
+        }
         rows.sort_by_key(|r| (r.state == "failed", clock::parse(&r.send_at)));
         let focused = self.focus.and_then(|f| {
             let i = f.row()?;
@@ -1483,9 +1490,29 @@ impl ChatScene {
                 .get_or_insert_with(|| Box::new(Queue::new(Source::Account, true)))
                 .take(rows.clone())
         }
+        // A conversation's list follows the author's, as the web's does.
+        if !busy && let Some(q) = self.queue_mut().filter(|q| q.only.is_some() && !q.loading) {
+            q.take(rows.clone())
+        }
         let before = self.waiting_here();
         self.scheduled = Some(rows);
         self.waiting_changed(before);
+    }
+    /// Opens one conversation's scheduled messages over its view, from the
+    /// author's list the scene keeps; until that is read, the list is.
+    pub(crate) fn open_conversation_scheduled(&mut self, id: String) {
+        let mut queue = Queue::new(Source::Account, false);
+        queue.only = Some(id);
+        let rows = self.scheduled.clone();
+        queue.loading = rows.is_none();
+        if let Some(rows) = rows {
+            queue.take(rows)
+        }
+        self.tools.show(web!("scheduled.title"), "", vec![]);
+        self.tools.agenda = Some(Box::new(Sheet::queue(queue)));
+        if self.queue().is_some_and(|q| q.loading) {
+            self.queue_run(Request::AccountQueue, None)
+        }
     }
     /// Opens the channel's scheduled messages, as the bar over the web's
     /// field does.
@@ -1529,5 +1556,14 @@ pub(super) fn show_rows(t: &mut Tools, source: Source, rows: Vec<Scheduled>) {
     t.agenda = Some(Box::new(Sheet::queue(queue)));
 }
 
+#[cfg(test)]
+impl ChatScene {
+    /// The open list's conversation and rows, for tests outside the agenda.
+    pub(crate) fn scheduled_list(&self) -> Option<(Option<&str>, Vec<&str>)> {
+        let q = self.queue()?;
+        let ids = q.rows.iter().map(|r| r.id.as_str()).collect();
+        Some((q.only.as_deref(), ids))
+    }
+}
 #[cfg(test)]
 mod tests;

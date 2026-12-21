@@ -204,6 +204,7 @@ impl ChatScene {
             Button::Submit => web!("composer.send").into(),
             Button::Emoji => "Emoji".into(),
             Button::Queue => web!("composer.schedule.menu").into(),
+            Button::ShowScheduled => web!("scheduled.bar.show").into(),
             Button::Browse => web!("composer.addAttachment").into(),
             Button::Drawer => web!("dm.showConversations").into(),
             Button::Who => peer(),

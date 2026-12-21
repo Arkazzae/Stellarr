@@ -356,6 +356,12 @@ impl ChatScene {
             return true;
         }
         if self.social.open {
+            // The scheduled list the bar over a conversation's field opens
+            // lies over the conversation.
+            if self.tools.is_open() {
+                self.tools_event(&event);
+                return true;
+            }
             // A profile card opened from the friends lists takes the input
             // until it closes.
             if !self.card_event(&event) {

@@ -738,6 +738,7 @@ macro_rules! web {
     ("roster.empty") => { tr!("Nikogo tu nie ma.", "Nobody is here.", "Niemand ist hier.") };
     ("roster.people") => { tr!("Osoby", "People", "Personen") };
     ("scheduled.bar.place.channel") => { tr!("na tym kanale", "in this channel", "in diesem Kanal") };
+    ("scheduled.bar.place.conversation") => { tr!("w tej rozmowie", "in this conversation", "in dieser Unterhaltung") };
     ("scheduled.bar.place.thread") => { tr!("w tym wątku", "in this thread", "in diesem Thread") };
     ("scheduled.bar.show") => { tr!("Pokaż", "Show", "Anzeigen") };
     ("scheduled.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
@@ -761,7 +762,6 @@ macro_rules! web {
     ("scheduled.onWeekday.6") => { tr!("w sobotę", "on Saturday", "am Samstag") };
     ("scheduled.onWeekday.7") => { tr!("w niedzielę", "on Sunday", "am Sonntag") };
     ("scheduled.onlyFiles") => { tr!("(tylko załączniki)", "(attachments only)", "(nur Anhänge)") };
-    ("scheduled.sendNow") => { tr!("Wyślij teraz", "Send now", "Jetzt senden") };
     ("scheduled.target.conversation") => { tr!("wiadomość prywatna", "private message", "private Nachricht") };
     ("scheduled.target.goneChannel") => { tr!("usunięty kanał", "a deleted channel", "ein gelöschter Kanal") };
     ("scheduled.title") => { tr!("Zaplanowane", "Scheduled", "Geplant") };

@@ -98,9 +98,9 @@ enum Button {
     Emoji,
     Category(usize),
     Queue,
-    New,
+    /// **Pokaż** on the bar of scheduled messages over the field.
+    ShowScheduled,
     Cancel,
-    Deliver,
     Time,
     Item(usize),
     Rotate,
@@ -666,13 +666,9 @@ impl ChatScene {
             }
             // Answers the direct message dialogs ask for; nothing sends them yet.
             View::BackupState(_) | View::Verification(..) => {}
-            View::Schedule(id, rows) => {
-                if p.current()
-                    .is_some_and(|c| c.id == id && c.plain() && !p.history)
-                {
-                    p.extra.list(rows);
-                }
-            }
+            // What waits is listed in the scheduled dialog, read from the
+            // author's list; nothing here asks for a conversation's own.
+            View::Schedule(..) => {}
             View::Queued(id) => {
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
                     p.extra = Default::default();
@@ -883,7 +879,7 @@ impl ChatScene {
             .saturating_sub((x + 14 + self.profile_width()) as u32);
         // A taller message row lifts the transcript, file list and status.
         let lift = if self.dm_composing() {
-            self.dm_row(x, w).frame.height as i32 - 42
+            self.dm_row(x, w).frame.height as i32 - 42 + self.dm_waiting_reserve()
         } else {
             0
         };
@@ -944,6 +940,9 @@ impl ChatScene {
         }
         if self.dm_composing() {
             let row = self.dm_row(x, width);
+            if let Some(r) = self.dm_waiting_show(row.frame) {
+                controls.push((Button::ShowScheduled, r, web!("scheduled.bar.show")));
+            }
             controls.push((Button::Browse, row.lead, "plus"));
             for (button, r) in row.slots {
                 if let Some(button) = button {
@@ -1202,6 +1201,10 @@ impl ChatScene {
                 p.transferring = false;
                 self.action = Some(Action::Social(Op::CancelTransfer));
             }
+            return;
+        }
+        if action == Button::ShowScheduled {
+            self.show_dm_scheduled();
             return;
         }
         if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
@@ -1765,7 +1768,12 @@ impl ChatScene {
             let row = composing
                 && matches!(
                     button,
-                    Button::Browse | Button::Emoji | Button::Queue | Button::Submit | Button::Input
+                    Button::Browse
+                        | Button::Emoji
+                        | Button::Queue
+                        | Button::Submit
+                        | Button::Input
+                        | Button::ShowScheduled
                 );
             if head && r.y < room::HEAD && r.x >= self.side_width()
                 || off == Some(r)
@@ -2594,17 +2602,9 @@ mod tests {
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
+        // The clock takes the draft to the calendar; nothing is read.
         press(&mut scene, Button::Queue);
-        assert_eq!(
-            scene.take_action(),
-            Some(Action::Social(Op::Plan(
-                "dm".into(),
-                "maja".into(),
-                Plan::List
-            )))
-        );
-        scene.social_result(View::Schedule("dm".into(), vec![]));
-        press(&mut scene, Button::New);
+        assert!(scene.take_action().is_none());
         press(&mut scene, Button::Submit);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan::New{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
@@ -2812,8 +2812,7 @@ mod tests {
                         scene.social_result(View::Emoji(vec![]));
                     } else {
                         scene.event(Event::Text("Spotkamy się w sobotę?".into()), 0);
-                        scene.social_result(View::Schedule("dm".into(), vec![]));
-                        scene.composer_action(Button::New);
+                        scene.composer_action(Button::Queue);
                     }
                 } else if name == "empty" {
                     scene.social_result(View::List(State::default()));

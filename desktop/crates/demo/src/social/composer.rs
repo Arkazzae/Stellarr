@@ -3,10 +3,7 @@ use super::emoji::EMOJI;
 use super::*;
 use crate::chat_ops::agenda::picker::{self, Hit, Part, Picker};
 use grid::Grid;
-use stellarr_client::{
-    chat_ops::agenda::{Scheduled, clock},
-    social::Plan,
-};
+use stellarr_client::{chat_ops::agenda::clock, social::Plan};
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍔", "⚽", "✈️", "💡", "💠", "🏳️"];
 fn fold(s: &str) -> String {
     s.trim()
@@ -32,7 +29,6 @@ pub(super) struct Composer {
     mode: Mode,
 
     emoji: Vec<String>,
-    rows: Vec<Scheduled>,
     scroll: usize,
     text: Draft,
     /// The day and time, from the calendar the channel's schedule uses.
@@ -40,15 +36,15 @@ pub(super) struct Composer {
     time_focus: bool,
     /// The calendar under the time field is open.
     calendar: bool,
-    confirm: Option<Button>,
 }
+/// The emoji grid, or the time for the draft. What waits is listed in the
+/// scheduled dialog the bar over the field opens, as on the web.
 #[derive(Default)]
 enum Mode {
     #[default]
     Closed,
     Emoji,
-    List,
-    Edit(Option<usize>),
+    Edit,
 }
 fn draft(value: String) -> Draft {
     Draft {
@@ -67,26 +63,14 @@ impl Composer {
         self.mode = Mode::Emoji;
         self.scroll = 0;
     }
-    pub fn list(&mut self, rows: Vec<Scheduled>) {
-        *self = Self {
-            mode: Mode::List,
-            nonce: stellarr_client::new_message_id(),
-            rows,
-            ..Default::default()
-        };
-    }
-    fn edit(&mut self, index: Option<usize>, message: &str) {
-        let m = index.map(|i| &self.rows[i]);
-        self.text = draft(
-            m.map_or(message, |m| m.content.as_deref().unwrap_or_default())
-                .into(),
-        );
-        let at = m.and_then(|m| clock::parse(&m.send_at));
-        self.time = Some(Picker::schedule(clock::zone(), None, at));
+    /// The draft's words and the calendar's time, as the web's clock opens
+    /// its picker for the message being written.
+    fn edit(&mut self, message: &str) {
+        self.text = draft(message.into());
+        self.time = Some(Picker::schedule(clock::zone(), None, None));
         self.time_focus = true;
         self.calendar = false;
-        self.confirm = None;
-        self.mode = Mode::Edit(index)
+        self.mode = Mode::Edit
     }
     /// Typing into the time opens the calendar. Up and Down move the time
     /// by 15 minutes, Page Up and Page Down move the day.
@@ -164,26 +148,6 @@ impl Composer {
                 hits.sort_by_key(|r| r.0);
                 hits.into_iter().take(120).map(|(_, i, v)| (i, v)).collect()
             }
-            Mode::List => self
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let at = clock::stamp(&m.send_at);
-                    (
-                        i,
-                        format!(
-                            "{}{at}  ·  {}",
-                            if m.failure.is_some() {
-                                tr!("Błąd · ", "Error · ", "Fehler · ")
-                            } else {
-                                ""
-                            },
-                            m.content.as_deref().unwrap_or(web!("dm.attachment"))
-                        ),
-                    )
-                })
-                .collect(),
             _ => vec![],
         }
     }
@@ -200,51 +164,14 @@ impl Composer {
             web!("activities.back"),
         )];
         match self.mode {
-            Mode::Edit(i) => {
+            Mode::Edit => {
                 list.push((Button::Input, Rect::new(a.x, 76, a.width, 34), ""));
                 list.push((Button::Time, Rect::new(a.x, 128, a.width, 34), ""));
-                let y = a.bottom + 5;
                 list.push((
                     Button::Submit,
-                    Rect::new(a.x, y, 88, 34),
+                    Rect::new(a.x, a.bottom + 5, 88, 34),
                     web!("settings.save"),
                 ));
-                if i.is_some() {
-                    list.push((
-                        Button::Deliver,
-                        Rect::new(a.x + 94, y, 107, 34),
-                        web!("scheduled.sendNow"),
-                    ));
-                    list.push((
-                        Button::Cancel,
-                        Rect::new(a.x + 207, y, 76, 34),
-                        web!("common.remove"),
-                    ));
-                }
-            }
-            Mode::List => {
-                list.push((
-                    Button::New,
-                    Rect::new(a.x, 56, a.width, 34),
-                    tr!(
-                        "+ Zaplanuj bieżący szkic",
-                        "+ Schedule current draft",
-                        "+ Aktuellen Entwurf planen"
-                    ),
-                ));
-                for (n, (i, _)) in self
-                    .items()
-                    .into_iter()
-                    .skip(self.scroll)
-                    .take(self.rows_fit(a))
-                    .enumerate()
-                {
-                    list.push((
-                        Button::Item(i),
-                        Rect::new(a.x, 99 + n as i32 * 38, a.width.saturating_sub(2), 34),
-                        "",
-                    ))
-                }
             }
             Mode::Emoji => unreachable!(),
             Mode::Closed => {}
@@ -311,9 +238,6 @@ impl ChatScene {
             Event::Text(_) | Event::Key(_)
                 if !p.pending && !matches!(e, Event::Key(Key::Escape | Key::Enter)) =>
             {
-                if matches!(tool.mode, Mode::List) {
-                    return None;
-                }
                 match e {
                     e if tool.time_focus => tool.time_key(e),
                     Event::Text(t) => tool.text.insert(&t.replace(['\n', '\r'], " ")),
@@ -323,7 +247,6 @@ impl ChatScene {
                 p.notice = "";
                 p.home.focus = None;
                 tool.scroll = 0;
-                tool.confirm = None;
                 None
             }
             Event::Key(Key::Escape) if tool.calendar => {
@@ -352,7 +275,6 @@ impl ChatScene {
                     }
                 }
                 p.notice = "";
-                tool.confirm = None;
                 None
             }
             Event::Drop(_) => None,
@@ -393,34 +315,19 @@ impl ChatScene {
                 return;
             }
             Button::Emoji if allowed => Op::Emoji,
-            Button::Queue if plain => plan(Plan::List),
+            // The clock takes the draft to the calendar, as the web's opens
+            // its picker for the message being written.
+            Button::Queue if plain => {
+                tool.edit(&p.field.body);
+                return;
+            }
             Button::Back => {
-                if tool.confirm.take().is_none() {
-                    if matches!(tool.mode, Mode::Edit(_)) {
-                        tool.mode = Mode::List;
-                        self.pending_changes.queue = true;
-                    } else {
-                        *tool = Composer::default()
-                    }
-                }
+                *tool = Composer::default();
                 return;
             }
             Button::Input | Button::Time => {
                 tool.time_focus = b == Button::Time;
                 tool.calendar = b == Button::Time;
-                tool.confirm = None;
-                return;
-            }
-            Button::New if plain => {
-                if p.field.body.trim().is_empty() && p.files.is_empty() {
-                    p.notice = tr!(
-                        "Najpierw wpisz wiadomość lub dodaj plik.",
-                        "Enter a message or attach a file first.",
-                        "Erst Nachricht schreiben oder Datei anhängen."
-                    );
-                    return;
-                }
-                tool.edit(None, &p.field.body);
                 return;
             }
             Button::Item(i) if matches!(tool.mode, Mode::Emoji) && allowed => {
@@ -435,11 +342,15 @@ impl ChatScene {
                 }
                 return;
             }
-            Button::Item(i) if plain && i < tool.rows.len() => {
-                tool.edit(Some(i), "");
-                return;
-            }
-            Button::Submit if plain && matches!(tool.mode, Mode::Edit(_)) => {
+            Button::Submit if plain && matches!(tool.mode, Mode::Edit) => {
+                if tool.text.body.trim().is_empty() && p.files.is_empty() {
+                    p.notice = tr!(
+                        "Najpierw wpisz wiadomość lub dodaj plik.",
+                        "Enter a message or attach a file first.",
+                        "Erst Nachricht schreiben oder Datei anhängen."
+                    );
+                    return;
+                }
                 let at = match tool.time.as_ref().map(Picker::checked) {
                     Some(Ok(at)) => clock::utc_minute(at),
                     Some(Err(problem)) => {
@@ -449,39 +360,10 @@ impl ChatScene {
                     }
                     None => return,
                 };
-                match tool.mode {
-                    Mode::Edit(Some(i)) => plan(Plan::Edit(
-                        tool.rows[i].id.clone(),
-                        tool.text.body.clone(),
-                        at,
-                    )),
-                    Mode::Edit(None) => plan(Plan::New {
-                        content: tool.text.body.clone(),
-                        at,
-                        paths: p.files.clone(),
-                    }),
-                    _ => return,
-                }
-            }
-            Button::Cancel | Button::Deliver if plain => {
-                let Mode::Edit(Some(i)) = tool.mode else {
-                    return;
-                };
-                if tool.confirm.as_ref() != Some(&b) {
-                    tool.confirm = Some(b);
-                    p.notice = tr!(
-                        "Potwierdź ponownie dla zapisanej wersji.",
-                        "Confirm again for the saved version.",
-                        "Gespeicherte Version erneut bestätigen."
-                    );
-                    return;
-                }
-                let key = tool.rows[i].id.clone();
-                tool.confirm = None;
-                plan(if b == Button::Cancel {
-                    Plan::Cancel(key)
-                } else {
-                    Plan::Deliver(key)
+                plan(Plan::New {
+                    content: tool.text.body.clone(),
+                    at,
+                    paths: p.files.clone(),
                 })
             }
             _ => return,
@@ -501,37 +383,20 @@ impl ChatScene {
 }
 fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
     let tool = &p.extra;
-    let items = tool.items();
     let title = match tool.mode {
         Mode::Emoji => unreachable!(),
-        Mode::Edit(_) => tr_fmt!("Termin · {}", "Time · {}", "Zeit · {}", clock::name()),
-        Mode::List => tr_fmt!(
-            "Kolejka · {}",
-            "Queue · {}",
-            "Warteschlange · {}",
-            clock::name()
-        ),
+        Mode::Edit => tr_fmt!("Termin · {}", "Time · {}", "Zeit · {}", clock::name()),
         Mode::Closed => return,
     };
     label(s, a.x + 78, 18, a.end, &title, 14, INK);
-    if let Mode::Edit(i) = tool.mode {
-        let file = i
-            .map(|i| {
-                tool.rows[i]
-                    .attachments
-                    .iter()
-                    .map(|f| f.name.clone())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_else(|| {
-                p.files
-                    .iter()
-                    .filter_map(|path| path.file_name())
-                    .map(|n| n.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            });
+    {
+        let file = p
+            .files
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|n| n.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(", ");
         label(
             s,
             a.x,
@@ -556,27 +421,10 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
                 LILAC,
             );
         }
-    } else if items.is_empty() {
-        draw(
-            s,
-            a.x,
-            136,
-            tr!("Brak pozycji", "No items", "Keine Einträge"),
-            14,
-            DIM,
-        )
     }
     for (b, r, t) in tool.buttons(&a) {
         let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
-        s.rounded(
-            r,
-            8,
-            if b == Button::Submit || b == Button::New {
-                BRAND
-            } else {
-                FIELD
-            },
-        );
+        s.rounded(r, 8, if b == Button::Submit { BRAND } else { FIELD });
         if hot {
             s.border(r, 8, 1, LILAC)
         }
@@ -600,10 +448,6 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
                     s.fill(Rect::new(x + caret, r.y + 7, 1, 20), INK)
                 }
             });
-        } else if let Button::Item(i) = b {
-            if let Some((_, name)) = items.iter().find(|(k, _)| *k == i) {
-                label(s, r.x + 6, r.y + 7, r.x + r.width as i32 - 4, name, 14, INK)
-            }
         } else {
             draw(
                 s,
@@ -611,7 +455,7 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
                 r.y + 8,
                 t,
                 13,
-                if b == Button::Cancel { RED } else { INK },
+                INK,
             );
         }
     }
@@ -650,9 +494,9 @@ fn dm_press(scene: &mut ChatScene, b: Button) {
         .1;
     super::tests::click(scene, rect);
 }
-/// A plain conversation with a draft and its schedule editor open.
+/// A plain conversation, open.
 #[cfg(test)]
-fn dm_editor(w: u32, h: u32) -> ChatScene {
+fn dm_plain(w: u32, h: u32) -> ChatScene {
     use super::tests::{chat, page, state};
     use stellarr_client::social::Encryption;
     let mut scene = chat();
@@ -667,11 +511,16 @@ fn dm_editor(w: u32, h: u32) -> ChatScene {
         current_epoch_id: None,
     });
     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+    scene
+}
+/// A plain conversation with a draft and its schedule editor open.
+#[cfg(test)]
+fn dm_editor(w: u32, h: u32) -> ChatScene {
+    let mut scene = dm_plain(w, h);
     scene.event(Event::Text("Do jutra".into()), 0);
+    // The clock takes the draft straight to the calendar.
     dm_press(&mut scene, Button::Queue);
-    scene.take_action();
-    scene.social_result(View::Schedule("dm".into(), vec![]));
-    dm_press(&mut scene, Button::New);
+    assert!(scene.take_action().is_none());
     scene
 }
 #[test]
@@ -731,6 +580,151 @@ fn a_direct_message_takes_its_time_from_the_calendar() {
     assert!(scene.take_action().is_none());
     assert_eq!(scene.social.notice, web!("composer.schedule.noTime"));
     assert!(scene.social.extra.calendar);
+}
+/// The author's messages: two waiting for "dm", one failed there, one
+/// for another conversation and one for a channel.
+#[cfg(test)]
+fn dm_rows() -> Vec<stellarr_client::chat_ops::agenda::Scheduled> {
+    use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+    let row = |id: &str, to: Option<&str>, state: &str, days: i64| {
+        let now = clock::Timestamp::now().as_millisecond();
+        Scheduled {
+            reply_to_message_id: None,
+            attachments: vec![],
+            failure: None,
+            id: id.into(),
+            content: Some(format!("Słowa {id}")),
+            send_at: clock::Timestamp::from_millisecond(now + days * 86_400_000)
+                .unwrap()
+                .to_string(),
+            state: state.into(),
+            target: Destination {
+                kind: if to.is_some() {
+                    "conversation"
+                } else {
+                    "channel"
+                }
+                .into(),
+                channel_name: to.is_none().then(|| "ogólny".into()),
+                server_name: None,
+                conversation_id: to.map(Into::into),
+                channel_id: to.is_none().then(|| "c0".into()),
+                server_id: to.is_none().then(|| "s".into()),
+                elsewhere: false,
+                channel_index: to.is_none().then_some(0),
+            },
+        }
+    };
+    vec![
+        row("a", Some("dm"), "pending", 2),
+        row("b", Some("dm"), "pending", 1),
+        row("f", Some("dm"), "failed", -1),
+        row("o", Some("other"), "pending", 1),
+        row("c", None, "pending", 1),
+    ]
+}
+#[test]
+fn a_conversation_bar_opens_its_scheduled_messages_in_the_shared_list() {
+    use stellarr_client::live::{Page as Read, Read as Ask};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut scene = dm_plain(960, 640);
+    let shown = |scene: &ChatScene| {
+        scene
+            .social_buttons()
+            .into_iter()
+            .find(|b| b.0 == Button::ShowScheduled)
+            .map(|b| b.1)
+    };
+    let bottom = scene.social_area().bottom;
+    assert!(shown(&scene).is_none());
+    let account = |scene: &mut ChatScene, rows| {
+        let read = Ask {
+            target: Target::AccountQueue,
+            nonce: String::new(),
+            user: "Leon".into(),
+            server: "Klub".into(),
+            channel: "ogólny".into(),
+        };
+        let channels = ["ogólny".to_string(), "podróże".to_string()];
+        let view = stellarr_client::chat_ops::agenda::View::AccountQueue(rows);
+        scene.refreshed(&channels, read, Ok(Read::Agenda(view)));
+    };
+    account(&mut scene, dm_rows());
+    // Pending ones for this conversation; the bar lifts the conversation.
+    assert_eq!(scene.dm_waiting().map(|w| w.count), Some(2));
+    assert_eq!(scene.social_area().bottom, bottom - 35);
+    let show = shown(&scene).expect("the bar's button");
+    let field = scene.dm_probe().0;
+    assert!(show.y < field.y && show.y + show.height as i32 > field.y - 35);
+    // Tab reaches it before the field's plus, as the web's order has it.
+    let order: Vec<_> = scene.social_buttons().into_iter().map(|b| b.0).collect();
+    let at = |b: Button| order.iter().position(|o| *o == b).unwrap();
+    assert!(at(Button::ShowScheduled) < at(Button::Browse));
+    super::tests::click(&mut scene, show);
+    // The channels' dialog, narrowed to this conversation, failed included;
+    // nothing is read, the author's list is at hand.
+    assert!(scene.take_action().is_none());
+    let rows = |scene: &ChatScene| {
+        let (only, ids) = scene.scheduled_list().unwrap();
+        assert_eq!(only, Some("dm"));
+        ids.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&scene), ["b", "a", "f"]);
+    let mut surface = Surface::new(960, 640);
+    scene.draw(&mut surface);
+    // A change elsewhere reaches the open list.
+    let mut fewer = dm_rows();
+    fewer.retain(|r| r.id != "a");
+    account(&mut scene, fewer);
+    assert_eq!(rows(&scene), ["b", "f"]);
+    // Escape closes it over the conversation, which stays.
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(!scene.tools.is_open());
+    assert!(scene.social.open);
+    // An encrypted conversation holds nothing for later: no bar.
+    use super::tests::{page, state};
+    scene.social_result(View::Conversation(state(), "dm".into(), page(true)));
+    assert_eq!(scene.dm_waiting(), None);
+    assert!(shown(&scene).is_none());
+}
+#[test]
+fn the_clock_schedules_the_draft_or_asks_for_one() {
+    let mut scene = dm_plain(960, 640);
+    dm_press(&mut scene, Button::Queue);
+    assert!(scene.social.extra.open());
+    dm_press(&mut scene, Button::Submit);
+    assert!(scene.take_action().is_none());
+    assert_eq!(
+        scene.social.notice,
+        "Najpierw wpisz wiadomość lub dodaj plik."
+    );
+    // Back leaves the draft as it was.
+    dm_press(&mut scene, Button::Back);
+    assert!(!scene.social.extra.open());
+}
+#[test]
+#[ignore = "writes direct message bar previews to STELLARR_PREVIEW_DIR"]
+fn preview_direct_message_bar() {
+    use stellarr_client::live::{Page as Read, Read as Ask};
+    for (w, h) in [(960, 640), (420, 760)] {
+        let mut scene = dm_plain(w, h);
+        let read = Ask {
+            target: Target::AccountQueue,
+            nonce: String::new(),
+            user: "Leon".into(),
+            server: "Klub".into(),
+            channel: "ogólny".into(),
+        };
+        let view = stellarr_client::chat_ops::agenda::View::AccountQueue(dm_rows());
+        scene.refreshed(&["ogólny".into()], read, Ok(Read::Agenda(view)));
+        let mut surface = Surface::new(w, h);
+        scene.draw(&mut surface);
+        crate::room_header::preview(&surface, &format!("dm-bar-{w}"));
+        scene.show_dm_scheduled();
+        let mut surface = Surface::new(w, h);
+        scene.draw(&mut surface);
+        crate::room_header::preview(&surface, &format!("dm-bar-list-{w}"));
+    }
 }
 #[test]
 #[ignore = "writes direct message calendar previews to STELLARR_PREVIEW_DIR"]
@@ -854,21 +848,10 @@ impl Panel {
         }
         let c = self.current()?;
         let target = match self.extra.mode {
-            Mode::List if c.plain() && !self.history => Target::Direct(c.id.clone()),
             Mode::Emoji if self.can_call(c) => Target::Emoji,
             _ => return None,
         };
         Some((target, &self.extra.nonce))
-    }
-    pub(crate) fn refresh_list(&mut self, id: &str, nonce: &str, rows: Vec<Scheduled>) {
-        if self.watch() == Some((Target::Direct(id.into()), nonce)) {
-            self.pressed = None;
-            self.extra.rows = rows;
-            self.extra.scroll = self
-                .extra
-                .scroll
-                .min(self.extra.rows.len().saturating_sub(1));
-        }
     }
     pub(crate) fn refresh_emoji(&mut self, nonce: &str, names: Vec<String>) {
         if self.watch() == Some((Target::Emoji, nonce)) {

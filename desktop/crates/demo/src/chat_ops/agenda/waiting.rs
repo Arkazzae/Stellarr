@@ -161,6 +161,44 @@ impl ChatScene {
             self.role_tint(4, 15),
         );
     }
+    /// What the author has waiting for the conversation on screen, while
+    /// its field can schedule.
+    pub(crate) fn dm_waiting(&self) -> Option<Waiting> {
+        let id = self.dm_schedule_place()?;
+        Waiting::among(self.scheduled.as_deref()?, |r| {
+            r.target.conversation_id.as_deref() == Some(id)
+        })
+    }
+    /// How much the bar lifts the conversation above its field.
+    pub(crate) fn dm_waiting_reserve(&self) -> i32 {
+        if self.dm_waiting().is_some() {
+            RESERVE
+        } else {
+            0
+        }
+    }
+    /// **Pokaż** over a conversation's field.
+    pub(crate) fn dm_waiting_show(&self, field: Rect) -> Option<Rect> {
+        self.dm_waiting().map(|_| show_button(frame(field)))
+    }
+    pub(crate) fn paint_dm_waiting(&self, s: &mut Surface, field: Rect, hover: bool, focus: bool) {
+        let Some(w) = self.dm_waiting() else {
+            return;
+        };
+        let place = web!("scheduled.bar.place.conversation");
+        let (count, rest) = w.words(place, Timestamp::now(), &clock::zone());
+        let bar = frame(field);
+        let line = self.role_tint(4, 15);
+        paint(
+            s,
+            bar,
+            show_button(bar),
+            (&count, &rest),
+            hover,
+            focus,
+            line,
+        );
+    }
     /// The bar comes and goes with what waits on the channel on screen;
     /// the conversation above makes room for it.
     pub(super) fn waiting_changed(&mut self, before: Option<Waiting>) {

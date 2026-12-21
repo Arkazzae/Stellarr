@@ -144,9 +144,6 @@ impl ChatScene {
             (Target::Inbox(None), Ok(Page::Agenda(View::Inbox(page)))) if read.nonce.is_empty() => {
                 self.inbox_behind(page)
             }
-            (Target::Direct(id), Ok(Page::Direct(rows))) => {
-                self.social.refresh_list(id, &read.nonce, rows)
-            }
             (Target::Emoji, Ok(Page::Emoji(names))) => {
                 if read.nonce.is_empty() {
                     self.emoji.refresh(names)
