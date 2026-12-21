@@ -421,7 +421,10 @@ mod tests {
         assert_eq!(wrap(&oversized, 15, 0).count(), 2);
     }
 
-    /// Arabic and Hebrew prose, `bytes` long, in one paragraph.
+    /// Arabic and Hebrew prose, `bytes` long, in one paragraph. The words
+    /// come in a fixed order that does not repeat, as a real paste's do
+    /// not, so no line can borrow the answer of an earlier one that
+    /// happens to read the same.
     fn prose(bytes: usize) -> String {
         let words = [
             "مرحباً",
@@ -443,7 +446,10 @@ mod tests {
             "19:30",
         ];
         let mut text = String::new();
-        for word in words.iter().cycle() {
+        let mut seed = 0x2545_f491_u32;
+        loop {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let word = words[(seed >> 16) as usize % words.len()];
             if text.len() + word.len() + 1 > bytes {
                 break;
             }
@@ -583,14 +589,17 @@ mod tests {
                 let composer = || composer_lines(text, width);
                 let (_, composer_first) = time(&composer);
                 let composer_repeat = again(&composer);
-                // One more letter typed at the end: new text, as after a
-                // keystroke in the composer.
+                // One more letter typed at the end, then one in the middle:
+                // new text, as after a keystroke in the composer.
                 let typed = format!("{text}ש");
                 let (_, keystroke) = time(&|| composer_lines(&typed, width));
+                let middle = text.floor_char_boundary(text.len() / 2);
+                let typed = format!("{}ש{}", &text[..middle], &text[middle..]);
+                let (_, inside) = time(&|| composer_lines(&typed, width));
                 println!(
                     "{name} at {width} px, {lines} lines: chat wrap first {first:.2?}, again \
                      {repeat:.2?}; composer first {composer_first:.2?}, again {composer_repeat:.2?}, \
-                     after a keystroke {keystroke:.2?}"
+                     after a keystroke at the end {keystroke:.2?}, in the middle {inside:.2?}"
                 );
             }
         }
