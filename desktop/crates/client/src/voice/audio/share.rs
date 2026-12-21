@@ -73,8 +73,10 @@ fn run(permit: &Permit, samples: Samples, failed: Flag) -> ResultWire<()> {
         return Err(DEVICE);
     }
     // The microphone's source, on the render endpoint: what plays, mixed
-    // down to one channel at 48 kHz.
-    let mut source = super::source::Source::open(output, config, failed.clone())?;
+    // down to one channel at 48 kHz. Its stream stays on this thread, which
+    // closes it as it ends.
+    let held = super::opener::Held::none();
+    let (_stream, mut source) = super::source::Source::open(output, config, failed.clone(), held)?;
     while !permit.revoked() {
         if failed.load(Ordering::Acquire) {
             return Err(DEVICE);

@@ -104,6 +104,15 @@ pub(in crate::voice) struct Held {
     close: Option<Box<dyn FnOnce(u64) + Send>>,
 }
 
+impl Held {
+    /// For a stream its opener keeps on a thread of its own, as a shared
+    /// screen's sound on Windows: dropping this closes nothing.
+    #[cfg(windows)]
+    pub fn none() -> Self {
+        Self { id: 0, close: None }
+    }
+}
+
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(close) = self.close.take() {
