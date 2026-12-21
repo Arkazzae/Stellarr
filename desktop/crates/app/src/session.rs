@@ -70,13 +70,22 @@ fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     options.open(path)?.write_all(text.as_bytes())
 }
 /// Says where each notice's channel and server stand in the reader's lists,
-/// so a row can open them.
-fn place_notices(
+/// so a row can open them, and which scheduled messages go to another
+/// server than `here`, the one on screen.
+fn place_rows(
     view: &mut stellarr_client::chat_ops::agenda::View,
     ids: &[String],
     servers: &[String],
+    here: Option<&String>,
 ) {
     use stellarr_client::chat_ops::agenda::View;
+    if let View::Schedule(rows) | View::AccountQueue(rows) = view {
+        for row in rows {
+            let t = &mut row.target;
+            t.elsewhere = t.server_id.is_some() && t.server_id.as_ref() != here;
+        }
+        return;
+    }
     let notices = match view {
         View::Notification(n) => std::slice::from_mut(&mut **n),
         View::Inbox(page) => &mut page.items[..],
@@ -1065,7 +1074,8 @@ impl Session {
                 {
                     use stellarr_client::chat_ops::ResultView;
                     if let ResultView::Agenda(view) = &mut result {
-                        place_notices(view, &self.ids, &self.servers);
+                        let here = self.servers.get(chat.active_server());
+                        place_rows(view, &self.ids, &self.servers, here);
                     }
                     if let ResultView::Servers(response) = &result
                         && chat.accepts_server_reply(i, response, now)
@@ -1090,7 +1100,9 @@ impl Session {
             Update::Refreshed(response) => {
                 let (read, mut result) = *response;
                 if let Ok(stellarr_client::live::Page::Agenda(view)) = &mut result {
-                    place_notices(view, &self.ids, &self.servers);
+                    let here =
+                        (self.chat.as_ref()).and_then(|c| self.servers.get(c.active_server()));
+                    place_rows(view, &self.ids, &self.servers, here);
                 }
                 if let Some(chat) = &mut self.chat
                     && self.me == read.user
@@ -1303,7 +1315,7 @@ fn the_channel_on_screen_shows_no_unread_count() {
 
 #[cfg(test)]
 mod tests {
-    use super::place_notices;
+    use super::place_rows;
     use stellarr_client::chat_ops::agenda::{Inbox, Notification, Target, View};
 
     fn notice(channel: Option<&str>, server: Option<&str>) -> Notification {
@@ -1342,7 +1354,7 @@ mod tests {
             unread_count: 0,
             next_before_sequence: None,
         });
-        place_notices(&mut view, &ids, &servers);
+        place_rows(&mut view, &ids, &servers, None);
         let View::Inbox(page) = &view else {
             unreachable!()
         };
@@ -1353,11 +1365,42 @@ mod tests {
             .collect();
         assert_eq!(placed, [(Some(1), Some(1)), (None, None), (None, None)]);
         let mut one = View::Notification(Box::new(notice(Some("c1"), Some("s1"))));
-        place_notices(&mut one, &ids, &servers);
+        place_rows(&mut one, &ids, &servers, None);
         let View::Notification(n) = &one else {
             unreachable!()
         };
         assert_eq!(n.channel_index, Some(0));
         assert_eq!(n.target.as_ref().unwrap().server_index, Some(0));
+    }
+
+    #[test]
+    fn scheduled_rows_know_another_server() {
+        use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+        let row = |server: Option<&str>| Scheduled {
+            reply_to_message_id: None,
+            attachments: vec![],
+            failure: None,
+            id: "m".into(),
+            content: Some("Hi".into()),
+            send_at: "2026-12-01T09:00:00Z".into(),
+            state: "pending".into(),
+            target: Destination {
+                kind: "channel".into(),
+                channel_name: Some("general".into()),
+                server_name: Some("Second".into()),
+                conversation_id: None,
+                channel_id: Some("c1".into()),
+                server_id: server.map(Into::into),
+                elsewhere: false,
+            },
+        };
+        let here = "s1".to_string();
+        let mut view = View::AccountQueue(vec![row(Some("s1")), row(Some("s2")), row(None)]);
+        place_rows(&mut view, &[], &[], Some(&here));
+        let View::AccountQueue(rows) = &view else {
+            unreachable!()
+        };
+        let away: Vec<bool> = rows.iter().map(|r| r.target.elsewhere).collect();
+        assert_eq!(away, [false, true, false]);
     }
 }

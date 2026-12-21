@@ -45,9 +45,15 @@ impl Scheduled {
     }
 }
 
+/// What can be done to a waiting message. A new text and a new time go
+/// separately, as the web sends them: a text kept with its old time would
+/// be refused once that time is less than a minute away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    Edit(String, String),
+    /// New words, the time kept.
+    Edit(String),
+    /// A new time as a UTC minute, "YYYY-MM-DD HH:MM", the words kept.
+    Move(String),
     Cancel,
     Deliver,
 }
@@ -86,16 +92,17 @@ pub(crate) async fn apply(
         return Err("Nie można wysłać zaplanowanej wiadomości do zabezpieczonej rozmowy.");
     }
     let url = format!("{}/api/scheduled/{}", api.origin, expected.id);
-    let title = match change {
-        Change::Edit(content, at) => {
+    let edit = match &change {
+        Change::Edit(content) => Some(json!({ "content": content })),
+        Change::Move(at) => Some(json!({ "sendAt": utc(at)? })),
+        Change::Cancel | Change::Deliver => None,
+    };
+    let title = match (change, edit) {
+        (_, Some(body)) => {
             if expected.state != "pending" {
                 return Err(INVALID);
             }
-            let saved: Scheduled = read(
-                api.session(api.client.patch(url))
-                    .json(&json!({"content":content,"sendAt":utc(&at)?})),
-            )
-            .await?;
+            let saved: Scheduled = read(api.session(api.client.patch(url)).json(&body)).await?;
             if !saved.valid()
                 || saved.id != expected.id
                 || saved.target.server_id != expected.server
@@ -106,11 +113,11 @@ pub(crate) async fn apply(
             }
             "Zapisano wiadomość"
         }
-        Change::Cancel => {
+        (Change::Cancel, _) => {
             checked(api.session(api.client.delete(url))).await?;
             "Usunięto z kolejki"
         }
-        Change::Deliver => {
+        _ => {
             checked(api.session(api.client.post(format!("{url}/send")))).await?;
             "Wysłano wiadomość"
         }

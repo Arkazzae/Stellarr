@@ -91,7 +91,7 @@ fn minutes(value: &str) -> Option<i32> {
     read_time(value).map(|(h, m)| i32::from(h) * 60 + i32::from(m))
 }
 /// Typing that keeps a field within its limit, counted in characters.
-fn put(d: &mut Draft, text: &str, limit: usize) {
+pub(super) fn put(d: &mut Draft, text: &str, limit: usize) {
     let range = d.selection();
     let kept = d.body.chars().count() - d.body[range].chars().count();
     if kept + text.chars().count() <= limit {
@@ -528,7 +528,7 @@ fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &s
     });
 }
 /// A field of several rows: wrapped text, scrolled to keep the caret in view.
-fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
+pub(super) fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
     s.rounded(r, 10, FIELD);
     s.border(r, 10, 1, if focused { LILAC } else { LINE });
     let inner = Rect::new(
@@ -1481,7 +1481,7 @@ mod tests {
                     vec!["general".into()],
                 );
                 if kind == "schedule" {
-                    super::super::choose(&mut c.tools, super::super::Step::Message(None), w);
+                    super::super::choose(&mut c.tools, super::super::Step::Message, w);
                     c.event(Event::Text("Przegląd nieba o zmierzchu".into()), 0);
                     c.tools.agenda.as_deref_mut().unwrap().picker =
                         Some(Picker::schedule(warsaw(), now, None));

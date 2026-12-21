@@ -6,6 +6,7 @@ use event_card::{Card, List};
 use event_sheet::EventSheet;
 use inbox::Inbox;
 use picker::{Hit, Part, Picker};
+use queue::Queue;
 use stellarr_client::chat_ops::agenda::clock::Date;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(in crate::chat_ops) struct Sheet {
     pub card: Option<Box<Card>>,
     /// The list of coming events.
     pub list: Option<Box<List>>,
+    /// The channel's scheduled messages as a dialog.
+    pub queue: Option<Box<Queue>>,
 }
 const PAD: u32 = 14;
 const BUTTON: u32 = 36;
@@ -66,6 +69,7 @@ impl Sheet {
             inbox: None,
             card: None,
             list: None,
+            queue: None,
         }
     }
     pub(in crate::chat_ops) fn inbox(inbox: Inbox) -> Self {
@@ -86,6 +90,12 @@ impl Sheet {
     pub(in crate::chat_ops) fn list(list: List) -> Self {
         Self {
             list: Some(Box::new(list)),
+            ..Self::new(vec![], None, None, false)
+        }
+    }
+    pub(in crate::chat_ops) fn queue(queue: Queue) -> Self {
+        Self {
+            queue: Some(Box::new(queue)),
             ..Self::new(vec![], None, None, false)
         }
     }
@@ -183,6 +193,7 @@ impl ChatScene {
             || sheet.inbox.is_some()
             || sheet.card.is_some()
             || sheet.list.is_some()
+            || sheet.queue.is_some()
         {
             return None;
         }
@@ -288,7 +299,8 @@ impl ChatScene {
             return self.draw_event_sheet(s)
                 || self.draw_inbox(s)
                 || self.draw_event_card(s)
-                || self.draw_events_list(s);
+                || self.draw_events_list(s)
+                || self.draw_queue(s);
         };
         let t = &self.tools;
         let sheet = t.agenda.as_deref().unwrap();
@@ -422,7 +434,11 @@ impl ChatScene {
         if sheet.card.is_some() {
             return self.event_card_event(e);
         }
-        if sheet.inbox.is_none() && sheet.list.is_none() && sheet.event.is_none() {
+        if sheet.inbox.is_none()
+            && sheet.list.is_none()
+            && sheet.event.is_none()
+            && sheet.queue.is_none()
+        {
             return false;
         }
         match e {
@@ -440,7 +456,8 @@ impl ChatScene {
             return self.event_sheet_event(e)
                 || self.inbox_event(e)
                 || self.event_card_event(e)
-                || self.events_list_event(e);
+                || self.events_list_event(e)
+                || self.queue_event(e);
         };
         let t = &mut self.tools;
         let sheet = t.agenda.as_deref_mut().unwrap();
@@ -599,7 +616,7 @@ mod tests {
     fn scheduled_sheet_refuses_empty_or_past_and_picks_by_pointer() {
         use stellarr_client::chat_ops::agenda::clock::{Date, TimeZone};
         let mut c = ChatScene::connected(320, 700, "S".into(), "Me".into(), vec!["general".into()]);
-        super::choose(&mut c.tools, Step::Message(None), 320);
+        super::choose(&mut c.tools, Step::Message, 320);
         c.choose(0);
         assert!(c.take_action().is_none());
         assert_eq!(c.tools.error, web!("composer.schedule.refused.content"));

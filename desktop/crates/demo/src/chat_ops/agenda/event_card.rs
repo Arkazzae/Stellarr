@@ -235,7 +235,7 @@ fn place_link(e: &Meeting) -> Option<String> {
         .flatten()
 }
 /// `text` cut to `limit` pixels with an ellipsis.
-fn elide(text: &str, size: u32, limit: u32) -> String {
+pub(super) fn elide(text: &str, size: u32, limit: u32) -> String {
     if width(text, size) <= limit {
         return text.into();
     }

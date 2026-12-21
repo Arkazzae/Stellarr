@@ -1,10 +1,10 @@
 # Live updates and scheduled messages
 
-The bell displays the server's unread inbox count, capped at 99. Invitations can appear on every server. Open **Wszystkie serwery i rozmowy** from a channel queue to see your pending and failed messages across servers and direct conversations. The channel queue and DM clock still show only messages for that destination.
+The bell displays the server's unread inbox count, capped at 99+. Invitations can appear on every server. The inbox's **Zaplanowane** tab counts your scheduled messages, failed ones included, as the web does, and lists them across servers and direct conversations. The count is read in the background, so it is there before the tab opens. The channel list shows only the messages for that channel, and the DM clock only those for that conversation.
 
-Select an item to see its destination, attachments and delivery time. Missing names fall back to identifiers. Save edits before sending immediately. A failed message can be retried or removed. If a conversation now requires encryption, remove its scheduled message and compose a new one in the secured conversation.
+Rows name their channel, with its server when that is not the server on screen, or the person of a direct conversation. Missing names fall back to the web's wording for a conversation or a deleted channel. If a conversation now requires encryption, delete its scheduled message and compose a new one in the secured conversation.
 
-The account queue checks the saved destination, text, state and time again before editing, sending or removing a message. The API can still accept a concurrent change between the check and the write. If a request fails or its reply is lost, reopen the list before trying again.
+Each change to a row sends the version the list shows. Text and time go in separate requests, as on the web, so a new text can be saved even within a minute of the send time. The client checks the saved destination, text, state and time again before editing, sending or deleting a message, and refuses the change if the message changed elsewhere. Live updates then bring the row up to date. The API can still accept a concurrent change between the check and the write. If a request fails or its reply is lost, check the list before trying again.
 
 ## What refreshes
 
@@ -22,4 +22,4 @@ cargo test --locked -p stellarr-client -p stellarr-demo --lib live::
 STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --locked -p stellarr-client --test real_api -- --ignored live_agenda discover_join_and_create
 ```
 
-The two-session test creates, changes and cancels scheduled messages, switches one session to a second server, rejects sending an outdated version and checks event creation. The invitation test covers the global inbox exception. The wire test uses scripted HTTP and WebSocket responses to check coalescing, account and channel boundaries, direct queue filtering, emoji and bot results. Scene tests cover drafts and late replies. These tests do not measure delivery timing on production networks.
+The two-session test creates scheduled messages, changes their text, moves their time and cancels them, switches one session to a second server, rejects sending an outdated version and checks event creation. The invitation test covers the global inbox exception. The wire test uses scripted HTTP and WebSocket responses to check coalescing, account and channel boundaries, direct queue filtering, emoji and bot results. Scene tests cover drafts and late replies. These tests do not measure delivery timing on production networks.

@@ -87,6 +87,10 @@ impl ChatScene {
         if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
             add(Target::Inbox(None), "");
         }
+        // Nor has the count on the inbox's second tab.
+        if !self.tools.busy && self.counts_scheduled() {
+            add(Target::AccountQueue, "");
+        }
         reads
     }
 
@@ -122,6 +126,14 @@ impl ChatScene {
             (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
                 self.receive_commands(*token, list)
             }
+            (Target::AccountQueue, Ok(Page::Agenda(View::AccountQueue(rows))))
+                if read.nonce.is_empty() =>
+            {
+                self.count_scheduled(rows)
+            }
+            (Target::Inbox(None), Ok(Page::Agenda(View::Inbox(page)))) if read.nonce.is_empty() => {
+                self.inbox_behind(page)
+            }
             (Target::Direct(id), Ok(Page::Direct(rows))) => {
                 self.social.refresh_list(id, &read.nonce, rows)
             }
@@ -141,7 +153,7 @@ impl ChatScene {
                 let first = self.tools.first;
                 match result {
                     Ok(Page::Agenda(view)) => {
-                        agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
+                        agenda::show(&mut self.tools, view, self.geometry.w);
                         self.tools.watch = Some(read.target);
                     }
                     Ok(Page::Soundboard(board)) if read.target == Target::Soundboard => {
@@ -214,7 +226,13 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.take_action();
     assert!(c.reads("me", "server", &channels, true).is_empty());
     c.chat_result(0, ResultView::Agenda(page(4)));
-    let menu = c.reads("me", "server", &channels, false).pop().unwrap();
+    // The open inbox's own read; the scheduled count is read beside it.
+    let reads = c.reads("me", "server", &channels, false);
+    assert!(reads.iter().any(|r| r.target == Target::AccountQueue));
+    let menu = reads
+        .into_iter()
+        .find(|r| matches!(r.target, Target::Inbox(_)))
+        .unwrap();
     c.refreshed(&channels, menu.clone(), Ok(Page::Agenda(page(3))));
     let unread = |c: &ChatScene| c.tools.agenda.as_ref()?.inbox.as_ref().map(|i| i.unread);
     assert_eq!(unread(&c), Some(3));
@@ -231,7 +249,7 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     assert!(c.tools.busy);
     assert!(c.take_action().is_none());
     c.tools = Default::default();
-    agenda::choose(&mut c.tools, agenda::Step::Message(None), 980);
+    agenda::choose(&mut c.tools, agenda::Step::Message, 980);
     c.tools.edit.body = "draft".into();
     c.refreshed(&channels, menu, Ok(Page::Agenda(page(0))));
     assert_eq!(c.tools.edit.body, "draft");

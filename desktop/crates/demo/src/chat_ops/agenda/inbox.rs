@@ -2,13 +2,18 @@
 //! count and "mark all read", rows that open their channel, event or
 //! invitation, a tick and a bin beside each row, and older pages below.
 //! Rows change in place, so scroll and loaded pages survive every reply.
+//! A second tab holds the author's scheduled messages, counted as soon as
+//! the inbox opens.
 use super::*;
+use queue::{Queue, Source};
 use stellarr_client::chat_ops::agenda::{Inbox as Page, Notification, clock::Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Spot {
     MarkAll,
     Close,
+    /// Notices, or the scheduled messages.
+    Tab(bool),
     Row(usize),
     Tick(usize),
     Trash(usize),
@@ -35,9 +40,15 @@ pub(in crate::chat_ops) struct Inbox {
     pub now: Option<Timestamp>,
     /// Until the first page arrives.
     pub loading: bool,
+    /// The scheduled messages' tab is open.
+    pub scheduled: bool,
+    /// The account's scheduled messages, once read.
+    pub queue: Option<Box<Queue>>,
 }
 const WIDTH: u32 = 390;
-const HEAD: u32 = 48;
+pub(super) const HEAD: u32 = 48;
+/// The row of tabs under the header.
+pub(super) const TABS: u32 = 42;
 const TOOL: u32 = 26;
 const OLDER: u32 = 42;
 const EMPTY: u32 = 148;
@@ -113,6 +124,21 @@ pub(in crate::chat_ops) fn ago(at: &str, now: Timestamp) -> String {
     let day = clock::wall(then, &clock::zone()).date;
     let date = clock::day_month(day, language::current());
     format!("{date} {}", day.year())
+}
+/// The two tabs under the header, with how many scheduled messages there
+/// are once that is known.
+pub(super) fn tabs(inbox: &Inbox, x: i32, y: i32) -> [(Rect, &'static str, Option<usize>); 2] {
+    let count = inbox
+        .queue
+        .as_ref()
+        .map(|q| q.rows.len())
+        .filter(|n| *n > 0);
+    let (first, second) = (web!("notifications.title"), web!("scheduled.title"));
+    let w0 = width(first, 13) + 20;
+    let w1 = width(second, 13) + 20 + count.map_or(0, |n| width(&n.to_string(), 13) + 6);
+    let a = Rect::new(x + 10, y + 6, w0, 30);
+    let b = Rect::new(a.x + w0 as i32 + 4, y + 6, w1, 30);
+    [(a, first, None), (b, second, count)]
 }
 /// The header's count, as the web caps it.
 fn badge(count: u64) -> String {
@@ -200,7 +226,7 @@ impl Inbox {
         if self.unread > 0 {
             list.push(Spot::MarkAll)
         }
-        list.push(Spot::Close);
+        list.extend([Spot::Close, Spot::Tab(false), Spot::Tab(true)]);
         for (i, n) in self.items.iter().enumerate() {
             if self.opens(i) {
                 list.push(Spot::Row(i))
@@ -253,7 +279,7 @@ impl Layout {
             .map(|(s, _)| *s)
     }
     fn visible(&self, spot: Spot, r: Rect) -> bool {
-        matches!(spot, Spot::MarkAll | Spot::Close)
+        matches!(spot, Spot::MarkAll | Spot::Close | Spot::Tab(_))
             || self.list.contains(r.x, r.y + r.height as i32 / 2)
     }
     fn rect(&self, spot: Spot) -> Option<Rect> {
@@ -261,21 +287,44 @@ impl Layout {
     }
 }
 impl ChatScene {
+    /// Where the inbox card stands under the bell: its left, top, width and
+    /// tallest height.
+    pub(super) fn inbox_box(&self) -> (i32, i32, u32, u32) {
+        let g = &self.geometry;
+        let w = g.w.saturating_sub(24).min(WIDTH);
+        let x = (g.w - w - 12) as i32;
+        let top = crate::TOP + 6;
+        let max_h = (g.h as i32 - top - 12).max(160) as u32;
+        (x, top, w, max_h)
+    }
     fn inbox_layout(&self) -> Option<Layout> {
         let t = &self.tools;
         let inbox = t.agenda.as_deref()?.inbox.as_deref()?;
         if !t.is_open() {
             return None;
         }
-        let g = &self.geometry;
-        let w = g.w.saturating_sub(24).min(WIDTH);
-        let x = (g.w - w - 12) as i32;
-        let top = crate::TOP + 6;
-        let max_h = (g.h as i32 - top - 12).max(160) as u32;
+        let (x, top, w, max_h) = self.inbox_box();
         let mut spots = vec![];
         // The header: count on the left, actions on the right.
         let close = Rect::new(x + w as i32 - 42, top + 8, 32, 32);
         spots.push((Spot::Close, close));
+        for (i, (r, ..)) in tabs(inbox, x, top + HEAD as i32).into_iter().enumerate() {
+            spots.push((Spot::Tab(i == 1), r));
+        }
+        if inbox.scheduled {
+            // The list below the tabs is the scheduled messages' own.
+            let q = self.queue_layout()?;
+            return Some(Layout {
+                frame: q.frame,
+                list: q.list,
+                spots,
+                rows: vec![],
+                error: vec![],
+                empty: None,
+                skeleton: None,
+                limit: 0,
+            });
+        }
         if inbox.unread > 0 {
             let label = web!("notifications.markAllRead");
             let bw = if w < 360 { 32 } else { width(label, 13) + 42 };
@@ -381,9 +430,9 @@ impl ChatScene {
             r
         });
         let content = y.max(0) as u32;
-        let list_h = content.min(max_h.saturating_sub(HEAD));
-        let frame = Rect::new(x, top, w, HEAD + list_h);
-        let list = Rect::new(x, top + HEAD as i32, w, list_h);
+        let list_h = content.min(max_h.saturating_sub(HEAD + TABS));
+        let frame = Rect::new(x, top, w, HEAD + TABS + list_h);
+        let list = Rect::new(x, top + (HEAD + TABS) as i32, w, list_h);
         let limit = content.saturating_sub(list_h);
         let dy = list.y - inbox.scroll.min(limit) as i32;
         let shift = |r: Rect| Rect::new(r.x, r.y + dy, r.width, r.height);
@@ -442,8 +491,15 @@ impl ChatScene {
             draw(s, badge.x + 5, badge.y + 1, &count, 12, ON_BRAND);
         }
         let focus = inbox.focus;
+        // Over the scheduled tab, the list holds the focus, the head's too.
+        let listed = self.queue().and_then(|q| q.focus);
         for (spot, r) in &l.spots {
-            let focused = focus == Some(*spot);
+            let focused = match (inbox.scheduled, spot) {
+                (false, _) => focus == Some(*spot),
+                (true, Spot::Close) => listed == Some(queue::Spot::Close),
+                (true, Spot::Tab(on)) => listed == Some(queue::Spot::Tab(*on)),
+                _ => false,
+            };
             match spot {
                 Spot::Close => {
                     if focused {
@@ -469,10 +525,46 @@ impl ChatScene {
                         );
                     }
                 }
+                Spot::Tab(on) => {
+                    let label = if *on {
+                        web!("scheduled.title")
+                    } else {
+                        web!("notifications.title")
+                    };
+                    let selected = *on == inbox.scheduled;
+                    if selected {
+                        s.rounded(*r, 8, OVER);
+                    }
+                    if focused {
+                        s.border(*r, 8, 1, LILAC);
+                    }
+                    draw(
+                        s,
+                        r.x + 10,
+                        r.y + 6,
+                        label,
+                        13,
+                        if selected { INK } else { BODY },
+                    );
+                    let count = inbox.queue.as_ref().map_or(0, |q| q.rows.len());
+                    if *on && count > 0 {
+                        let lx = r.x + 10 + width(label, 13) as i32 + 6;
+                        draw(s, lx, r.y + 6, &count.to_string(), 13, DIM);
+                    }
+                }
                 _ => {}
             }
         }
-        s.fill(Rect::new(f.x, l.list.y - 1, f.width, 1), LINE);
+        s.fill(
+            Rect::new(f.x, f.y + (HEAD + TABS) as i32 - 1, f.width, 1),
+            LINE,
+        );
+        if inbox.scheduled {
+            if let Some(q) = self.queue_layout() {
+                self.paint_queue(s, &q);
+            }
+            return true;
+        }
         s.with_clip(l.list, |s| {
             for (y, line) in &l.error {
                 draw(s, f.x + 15, *y, line, 12, RED);
@@ -640,6 +732,7 @@ impl ChatScene {
         let Some(inbox) = self.inbox() else { return };
         match spot {
             Spot::Close => self.tools = Tools::default(),
+            Spot::Tab(scheduled) => self.inbox_tab(scheduled),
             Spot::MarkAll => self.inbox_run(Op::Agenda(Request::ReadAll), Pending::ReadAll),
             Spot::Row(i) => self.open_notice(i, true),
             Spot::Tick(i) => {
@@ -677,7 +770,7 @@ impl ChatScene {
             s => l.rect(s),
         };
         if let Some(r) = r
-            && !matches!(spot, Spot::Close | Spot::MarkAll)
+            && !matches!(spot, Spot::Close | Spot::MarkAll | Spot::Tab(_))
         {
             let top = r.y - l.list.y;
             let bottom = top + r.height as i32 - l.list.height as i32;
@@ -691,6 +784,9 @@ impl ChatScene {
     }
     /// Keys and pointer for the open inbox card.
     pub(in crate::chat_ops) fn inbox_event(&mut self, e: &Event) -> bool {
+        if self.inbox().is_some_and(|i| i.scheduled) {
+            return self.queue_event(e);
+        }
         let Some(layout) = self.inbox_layout() else {
             return false;
         };
@@ -841,6 +937,40 @@ impl ChatScene {
                 None
             }
             view => Some(view),
+        }
+    }
+}
+impl ChatScene {
+    /// Switches between the notices and the scheduled messages. The list
+    /// loads the first time its tab opens, unless its count brought it.
+    pub(super) fn inbox_tab(&mut self, scheduled: bool) {
+        use stellarr_client::live::Target;
+        let Some(inbox) = self.inbox() else { return };
+        if inbox.scheduled == scheduled {
+            return;
+        }
+        inbox.scheduled = scheduled;
+        if !scheduled {
+            inbox.focus = Some(Spot::Tab(false));
+            self.tools.watch = Some(Target::Inbox(None));
+            return;
+        }
+        let queue = inbox
+            .queue
+            .get_or_insert_with(|| Box::new(Queue::loading(Source::Account, true)));
+        queue.focus = Some(queue::Spot::Tab(true));
+        let load = queue.loading;
+        self.tools.watch = Some(Target::AccountQueue);
+        if load {
+            self.queue_run(Request::AccountQueue, None)
+        }
+    }
+    /// A first page read for the bell while the inbox shows its other tab.
+    pub(in crate::chat_ops) fn inbox_behind(&mut self, page: Page) {
+        if let Some(inbox) = self.inbox() {
+            let scroll = inbox.scroll;
+            inbox.merge(page);
+            inbox.scroll = scroll;
         }
     }
 }

@@ -528,7 +528,7 @@ impl ChatScene {
             ),
             (
                 tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen").into(),
-                Pick::Agenda(Box::new(agenda::Step::Message(None))),
+                Pick::Agenda(Box::new(agenda::Step::Message)),
             ),
             (
                 tr!("Blok kodu", "Code block", "Codeblock").into(),
@@ -657,11 +657,7 @@ impl ChatScene {
                 return;
             }
             Schedule => {
-                agenda::choose(
-                    &mut self.tools,
-                    agenda::Step::Message(None),
-                    self.geometry.w,
-                );
+                agenda::choose(&mut self.tools, agenda::Step::Message, self.geometry.w);
                 return;
             }
             Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),
@@ -819,6 +815,9 @@ impl ChatScene {
                 let Some(view) = self.event_card_result(view) else {
                     return;
                 };
+                let Some(view) = self.queue_result(view) else {
+                    return;
+                };
                 use stellarr_client::{chat_ops::agenda::View, live::Target};
                 let watch = match &view {
                     View::Inbox(page) => {
@@ -833,9 +832,10 @@ impl ChatScene {
                     _ => None,
                 };
                 let refresh = matches!(view, View::Changed(..));
-                agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
+                agenda::show(&mut self.tools, view, self.geometry.w);
                 // A saved event closes its sheet; nothing is left to watch.
                 self.tools.watch = watch.filter(|_| self.tools.is_open());
+                self.want_scheduled_count();
                 if refresh {
                     self.choose(0);
                 }
@@ -1155,7 +1155,7 @@ impl ChatScene {
                     return;
                 }
                 let new_thread_schedule =
-                    self.tools.thread.is_some() && matches!(*step, agenda::Step::Message(None));
+                    self.tools.thread.is_some() && matches!(*step, agenda::Step::Message);
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
                     if new_thread_schedule {
                         let text = self.thread_caption().to_owned();

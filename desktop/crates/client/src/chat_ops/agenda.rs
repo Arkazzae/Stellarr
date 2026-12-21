@@ -123,6 +123,10 @@ pub struct Destination {
     pub conversation_id: Option<String>,
     pub channel_id: Option<String>,
     pub server_id: Option<String>,
+    /// Set by the app: the channel is on another server than the one on
+    /// screen, so a list names that server beside it.
+    #[serde(skip)]
+    pub elsewhere: bool,
 }
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]

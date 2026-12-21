@@ -3,16 +3,13 @@ mod event_sheet;
 mod events;
 mod inbox;
 mod picker;
+mod queue;
 mod sheet;
 use super::*;
 use picker::Picker;
 pub(super) use sheet::Sheet;
 use stellarr_client::chat_ops::agenda::events::Action as Calendar;
-use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, clock};
-use stellarr_client::{
-    chat_ops::agenda::account::{Change, Version},
-    social::State,
-};
+use stellarr_client::chat_ops::agenda::{Request, View, clock};
 
 #[derive(Clone)]
 pub(super) enum Step {
@@ -20,17 +17,16 @@ pub(super) enum Step {
     /// The list of coming events, which shows itself while it loads, beside
     /// the row it opens from when one is given.
     Events(Option<(i32, i32)>),
+    /// The channel's scheduled messages, which show themselves while they load.
+    Scheduled,
     Channel(usize),
     Delete(String),
     Invite(String, String),
-    Message(Option<Scheduled>),
-    Manage(Box<Scheduled>, String),
-    EditAccount(Box<Version>),
-    Submit(Option<String>),
+    /// A new scheduled message: its words, a day and a time.
+    Message,
+    Submit,
     Files(usize),
     Upload(usize, Vec<PathBuf>),
-
-    Confirm(String, Request),
 }
 fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Agenda(Box::new(step)))
@@ -41,13 +37,13 @@ fn request(label: impl Into<String>, req: Request) -> Choice {
 pub(super) fn menu() -> [Choice; 3] {
     [
         request(web!("channel.notifications"), Request::Inbox(None)),
-        request(
+        local(
             tr!(
                 "Zaplanowane wiadomości",
                 "Scheduled messages",
                 "Geplante Nachrichten"
             ),
-            Request::Schedule,
+            Step::Scheduled,
         ),
         local(web!("event.list"), Step::Events(None)),
     ]
@@ -139,39 +135,7 @@ fn copy(text: &str, width: u32) -> Vec<Choice> {
         .map(|line| (line.into(), Pick::Copy(line.into())))
         .collect()
 }
-fn stamp(value: &str) -> String {
-    clock::stamp(value)
-}
-fn place(row: &Scheduled, social: &State) -> String {
-    let t = &row.target;
-    let label = if let Some(id) = &t.conversation_id {
-        social
-            .conversations
-            .iter()
-            .find(|c| c.id == *id)
-            .map(|c| format!("DM · {} (@{})", c.peer.display_name, c.peer.username))
-            .unwrap_or_else(|| format!("DM · {id}"))
-    } else {
-        format!(
-            "{} · #{}",
-            t.server_name
-                .as_deref()
-                .or(t.server_id.as_deref())
-                .unwrap_or(web!("srv.audit.kind.server")),
-            t.channel_name
-                .as_deref()
-                .or(t.channel_id.as_deref())
-                .unwrap_or(web!("srv.audit.f.channel"))
-        )
-    };
-    label
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-        })
-        .collect()
-}
-pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
+pub(super) fn show(t: &mut Tools, view: View, width: u32) {
     let inbox = request(
         tr!(
             "Wróć do powiadomień",
@@ -248,87 +212,12 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
             tr!("Głosujący", "Voters", "Abstimmende").into()
         }
         View::AccountQueue(rows) => {
-            if rows.is_empty() {
-                items.push((
-                    tr!(
-                        "Brak zaplanowanych wiadomości",
-                        "No scheduled messages",
-                        "Keine geplanten Nachrichten"
-                    )
-                    .into(),
-                    Pick::Info,
-                ));
-            }
-            for row in rows {
-                let target = place(&row, social);
-                let failed = if row.state == "failed" {
-                    tr!("Błąd · ", "Error · ", "Fehler · ")
-                } else {
-                    ""
-                };
-                items.push(local(
-                    format!(
-                        "{failed}{} · {} · {}",
-                        stamp(&row.send_at),
-                        target,
-                        row.content.as_deref().unwrap_or(web!("dm.attachment"))
-                    ),
-                    Step::Manage(Box::new(row), target),
-                ));
-            }
-            items.push(request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::AccountQueue,
-            ));
-            tr_fmt!(
-                "Zaplanowane na koncie · {}",
-                "Scheduled on account · {}",
-                "Im Konto geplant · {}",
-                clock::name()
-            )
+            queue::show_rows(t, queue::Source::Account, rows);
+            return;
         }
         View::Schedule(rows) => {
-            items.push(local(
-                tr!(
-                    "+ Zaplanuj wiadomość",
-                    "+ Schedule message",
-                    "+ Nachricht planen"
-                ),
-                Step::Message(None),
-            ));
-            items.push(request(
-                tr!(
-                    "Wszystkie serwery i rozmowy",
-                    "All servers and chats",
-                    "Alle Server und Chats"
-                ),
-                Request::AccountQueue,
-            ));
-            for row in rows {
-                let status = if row.state == "failed" {
-                    tr!("Błąd · ", "Error · ", "Fehler · ")
-                } else {
-                    ""
-                };
-                items.push(local(
-                    format!(
-                        "{status}{} · {}",
-                        stamp(&row.send_at),
-                        row.content.as_deref().unwrap_or(web!("dm.attachment"))
-                    ),
-                    Step::Message(Some(row)),
-                ));
-            }
-            items.push(request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Schedule,
-            ));
-            tr_fmt!(
-                "Na tym kanale · {}",
-                "In this channel · {}",
-                "In diesem Kanal · {}",
-                clock::name()
-            )
+            queue::show_rows(t, queue::Source::Channel, rows);
+            return;
         }
         View::Events(rows) => {
             event_card::show_list(t, rows);
@@ -364,8 +253,8 @@ fn compose(
     t.show(title, "", choices);
     t.agenda = Some(Box::new(Sheet::new(notes, text, picker, primary)));
 }
-fn schedule_picker(initial: Option<&str>) -> Picker {
-    Picker::schedule(clock::zone(), None, initial.and_then(clock::parse))
+fn schedule_picker() -> Picker {
+    Picker::schedule(clock::zone(), None, None)
 }
 /// The sheet's text and its UTC minute, or why it cannot be scheduled yet.
 fn composed(t: &mut Tools, files: bool) -> Option<(String, String)> {
@@ -386,12 +275,6 @@ fn composed(t: &mut Tools, files: bool) -> Option<(String, String)> {
             None
         }
     }
-}
-fn attachments(row: &Scheduled) -> Vec<String> {
-    row.attachments
-        .iter()
-        .map(|f| format!("{} · {} B", f.name, f.size))
-        .collect()
 }
 pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
     match step {
@@ -454,7 +337,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 ),
                 notes,
                 Some(caption),
-                Some(schedule_picker(None)),
+                Some(schedule_picker()),
                 vec![upload],
             );
             None
@@ -463,134 +346,14 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             let (text, at) = composed(t, true)?;
             Some(Op::Agenda(Request::Upload(files, text, at)))
         }
-        Step::Manage(row, target) => {
-            let version = row.version();
-            let pending = row.state == "pending";
-            let mut notes = vec![target.clone()];
-            if !pending {
-                notes.push(tr_fmt!(
-                    "Błąd wysyłki · {}",
-                    "Send failed · {}",
-                    "Versandfehler · {}",
-                    stamp(&row.send_at)
-                ));
-                notes.extend(row.content.clone());
-            }
-            notes.extend(row.failure.as_ref().map(|f| f.code.clone()));
-            notes.extend(attachments(&row));
-            let mut actions = vec![];
-            if pending {
-                actions.push(local(
-                    web!("common.save"),
-                    Step::EditAccount(version.clone()),
-                ));
-            }
-            for (title, action) in [
-                (
-                    tr!(
-                        "Wyślij zapisaną wersję teraz",
-                        "Send saved version now",
-                        "Gespeicherte Version jetzt senden"
-                    ),
-                    Change::Deliver,
-                ),
-                (
-                    tr!(
-                        "Usuń z kolejki",
-                        "Remove from queue",
-                        "Aus Warteschlange entfernen"
-                    ),
-                    Change::Cancel,
-                ),
-            ] {
-                actions.push(local(
-                    title,
-                    Step::Confirm(
-                        format!("{title} · {target}"),
-                        Request::Manage(version.clone(), action),
-                    ),
-                ));
-            }
-            actions.push(request(
-                tr!("Powrót", "Back", "Zurück"),
-                Request::AccountQueue,
-            ));
+        Step::Message => {
             compose(
                 t,
-                tr!(
-                    "Zaplanowane na koncie",
-                    "Scheduled on account",
-                    "Im Konto geplant"
-                ),
-                notes,
-                pending.then(|| row.content.clone().unwrap_or_default()),
-                pending.then(|| schedule_picker(Some(&row.send_at))),
-                actions,
-            );
-            None
-        }
-        Step::EditAccount(version) => {
-            let (text, at) = composed(t, false)?;
-            Some(Op::Agenda(Request::Manage(version, Change::Edit(text, at))))
-        }
-        Step::Message(row) => {
-            let content = row
-                .as_ref()
-                .and_then(|m| m.content.clone())
-                .unwrap_or_default();
-            let mut notes = vec![];
-            let mut actions = vec![local(
-                if row.is_some() {
-                    web!("common.save")
-                } else {
-                    web!("composer.schedule.confirm")
-                },
-                Step::Submit(row.as_ref().map(|m| m.id.clone())),
-            )];
-            let initial = row.as_ref().map(|m| m.send_at.clone());
-            if let Some(m) = row {
-                if let Some(failure) = &m.failure {
-                    notes.push(tr_fmt!(
-                        "Błąd wysyłki · {}",
-                        "Send failed · {}",
-                        "Versandfehler · {}",
-                        failure.code
-                    ));
-                }
-                notes.extend(attachments(&m));
-                for (title, action) in [
-                    (
-                        tr!(
-                            "Wyślij zapisaną wersję teraz",
-                            "Send saved version now",
-                            "Gespeicherte Version jetzt senden"
-                        ),
-                        Request::SendNow(m.id.clone()),
-                    ),
-                    (
-                        tr!(
-                            "Usuń z kolejki",
-                            "Remove from queue",
-                            "Aus Warteschlange entfernen"
-                        ),
-                        Request::Cancel(m.id),
-                    ),
-                ] {
-                    actions.push(local(title, Step::Confirm(title.into(), action)));
-                }
-                actions.push(request(tr!("Powrót", "Back", "Zurück"), Request::Schedule));
-            }
-            compose(
-                t,
-                if initial.is_some() {
-                    web!("scheduled.reschedule")
-                } else {
-                    tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen")
-                },
-                notes,
-                Some(content),
-                Some(schedule_picker(initial.as_deref())),
-                actions,
+                tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen"),
+                vec![],
+                Some(String::new()),
+                Some(schedule_picker()),
+                vec![local(web!("composer.schedule.confirm"), Step::Submit)],
             );
             None
         }
@@ -599,27 +362,13 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             event_card::loading_list(t, anchor);
             Some(Op::Agenda(Request::Events))
         }
-        Step::Confirm(label, req) => {
-            t.show(
-                format!("{label}?"),
-                "",
-                vec![
-                    request(
-                        web!("friends.cancel"),
-                        if matches!(req, Request::Manage(..)) {
-                            Request::AccountQueue
-                        } else {
-                            Request::Schedule
-                        },
-                    ),
-                    request(web!("e2ee.card.confirm"), req),
-                ],
-            );
-            None
+        Step::Scheduled => {
+            queue::loading(t, queue::Source::Channel);
+            Some(Op::Agenda(Request::Schedule))
         }
-        Step::Submit(id) => {
+        Step::Submit => {
             let (text, at) = composed(t, false)?;
-            Some(Op::Agenda(Request::Save(id, text, at)))
+            Some(Op::Agenda(Request::Save(None, text, at)))
         }
     }
 }
@@ -627,7 +376,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
 fn scheduled_editor_submits_and_refreshes() {
     let mut scene = ChatScene::new(420, 640, 8);
     let t = &mut scene.tools;
-    assert!(choose(t, Step::Message(None), 420).is_none());
+    assert!(choose(t, Step::Message, 420).is_none());
     let sheet = t.agenda.as_deref_mut().unwrap();
     sheet.text.as_mut().unwrap().insert("Lunch");
     let at = clock::utc_minute(sheet.picker.as_ref().unwrap().checked().unwrap());
@@ -639,7 +388,8 @@ fn scheduled_editor_submits_and_refreshes() {
         scene.active,
         ResultView::Agenda(View::Changed("OK", Request::Schedule)),
     );
-    assert!(scene.tools.agenda.is_none());
+    // The channel's list opens to show the new row.
+    assert!(scene.queue().is_some_and(|q| q.loading));
     assert!(matches!(
         scene.take_action(),
         Some(Action::Chat(_, Op::Agenda(Request::Schedule)))

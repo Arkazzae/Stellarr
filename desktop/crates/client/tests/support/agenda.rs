@@ -504,10 +504,7 @@ async fn live_agenda() {
     let old = version.take().unwrap();
     viewer
         .operation(
-            op(Manage(
-                old.clone(),
-                Change::Edit("Changed".into(), utc_after(170)),
-            )),
+            op(Manage(old.clone(), Change::Edit("Changed".into()))),
             |v| matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue))),
         )
         .await;
@@ -523,6 +520,24 @@ async fn live_agenda() {
             };
             version.replace(Some(rows[0].version()));
             rows[0].content.as_deref() == Some("Changed")
+        })
+        .await;
+    // A new time keeps the words.
+    let later = utc_after(170);
+    viewer
+        .operation(
+            op(Manage(version.take().unwrap(), Change::Move(later.clone()))),
+            |v| matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue))),
+        )
+        .await;
+    writer
+        .operation(op(Schedule), |v| {
+            let ResultView::Agenda(View::Schedule(rows)) = v else {
+                return false;
+            };
+            version.replace(Some(rows[0].version()));
+            rows[0].content.as_deref() == Some("Changed")
+                && rows[0].send_at.starts_with(&later.replace(' ', "T"))
         })
         .await;
     viewer
