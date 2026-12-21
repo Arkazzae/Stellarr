@@ -114,6 +114,7 @@ struct Handlers {
     dialog: Ref<cef::cef_dialog_handler_t>,
     jsdialog: Ref<cef::cef_jsdialog_handler_t>,
     drag: Ref<cef::cef_drag_handler_t>,
+    focus: Ref<cef::cef_focus_handler_t>,
 }
 
 macro_rules! getter {
@@ -147,6 +148,7 @@ getter!(
 getter!(dialog_handler, dialog, cef::cef_dialog_handler_t);
 getter!(jsdialog_handler, jsdialog, cef::cef_jsdialog_handler_t);
 getter!(drag_handler, drag, cef::cef_drag_handler_t);
+getter!(focus_handler, focus, cef::cef_focus_handler_t);
 
 fn client() -> Ref<cef::cef_client_t> {
     let handlers = Handlers {
@@ -162,6 +164,7 @@ fn client() -> Ref<cef::cef_client_t> {
         dialog: dialog(),
         jsdialog: jsdialog(),
         drag: drag(),
+        focus: focus(),
     };
     let mut cef: cef::cef_client_t = zeroed();
     cef.get_render_handler = Some(render_handler);
@@ -176,6 +179,7 @@ fn client() -> Ref<cef::cef_client_t> {
     cef.get_dialog_handler = Some(dialog_handler);
     cef.get_jsdialog_handler = Some(jsdialog_handler);
     cef.get_drag_handler = Some(drag_handler);
+    cef.get_focus_handler = Some(focus_handler);
     Object::create(cef, handlers)
 }
 
@@ -915,6 +919,25 @@ unsafe extern "C" fn drag_enter(
 fn drag() -> Ref<cef::cef_drag_handler_t> {
     let mut cef: cef::cef_drag_handler_t = zeroed();
     cef.on_drag_enter = Some(drag_enter);
+    Object::create(cef, ())
+}
+
+// Focus: Tab past the page's last control, or Shift+Tab past its first,
+// hands focus back to the app.
+
+unsafe extern "C" fn take_focus(
+    _this: *mut cef::cef_focus_handler_t,
+    browser: *mut cef::cef_browser_t,
+    next: c_int,
+) {
+    // SAFETY: the reference is ours.
+    let _browser = unsafe { Ref::adopt(browser) };
+    tell(FromHelper::TakeFocus { next: next != 0 });
+}
+
+fn focus() -> Ref<cef::cef_focus_handler_t> {
+    let mut cef: cef::cef_focus_handler_t = zeroed();
+    cef.on_take_focus = Some(take_focus);
     Object::create(cef, ())
 }
 

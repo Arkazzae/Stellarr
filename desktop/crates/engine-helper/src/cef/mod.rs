@@ -156,6 +156,7 @@ counted!(
     cef_drag_data_t,
     cef_drag_handler_t,
     cef_file_dialog_callback_t,
+    cef_focus_handler_t,
     cef_frame_t,
     cef_jsdialog_callback_t,
     cef_jsdialog_handler_t,
