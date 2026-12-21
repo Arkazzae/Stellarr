@@ -394,6 +394,15 @@ fn keyboard_demo_and_password_visibility() {
 }
 
 #[test]
+fn the_field_keeps_the_keyboard_across_a_window_blur() {
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    type_in(&mut login, Field::Identifier, "q");
+    login.event(Event::Blur);
+    login.event(Event::Text("a".into()));
+    assert_eq!(login.value(Field::Identifier), "qa");
+}
+
+#[test]
 fn register_from_an_invite_checks_fields_in_web_order() {
     let mut login = Login::new(320, 640, "https://example.test".into());
     click(&mut login, Id::Invite);

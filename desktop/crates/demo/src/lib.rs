@@ -553,9 +553,14 @@ impl ChatScene {
                     self.activate(c);
                 }
             }
+            // As in a browser, the window losing focus ends a press and a
+            // hover and an unfinished composition, but the field or control
+            // that had the keyboard has it again on return.
             Event::Blur => {
-                self.focus = Focus::default();
+                self.focus.hovered = None;
+                self.focus.pressed = None;
                 self.pointer = None;
+                self.preedit.clear();
             }
             Event::Tab { reverse } => {
                 self.focus.pressed = None;

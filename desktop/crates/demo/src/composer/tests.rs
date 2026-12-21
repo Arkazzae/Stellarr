@@ -162,9 +162,7 @@ fn preview_composer() {
                 _ => channel(w, h),
             };
             match name {
-                "channel-idle" => {
-                    c.event(Event::Blur, 0);
-                }
+                "channel-idle" => c.focus.focused = None,
                 "channel-typed" => c.activate(Control::Reply(1)),
                 "channel-edit" => c.activate(Control::Edit(2)),
                 "channel-coarse" => c.pointer_coarse(true),

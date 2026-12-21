@@ -82,8 +82,24 @@ fn hover_interruption_and_drag_cancel() {
     assert_eq!(scene.active, 1);
     assert!(scene.tick(120));
     assert!(!scene.tick(230));
+    let held = scene.focus.focused;
     scene.event(Event::Blur, 240);
-    assert!(scene.focus.focused.is_none());
+    assert!(scene.focus.hovered.is_none() && scene.focus.pressed.is_none());
+    assert_eq!(scene.focus.focused, held);
+}
+
+#[test]
+fn leaving_the_window_and_coming_back_keeps_typing_in_the_field() {
+    let mut scene = ChatScene::new(1280, 800, 4);
+    scene.focus.focused = Some(Control::Input);
+    scene.event(Event::Text("ab".into()), 0);
+    scene.event(Event::Preedit("ś".into()), 1);
+    scene.event(Event::Blur, 2);
+    assert!(scene.preedit.is_empty());
+    assert_eq!(scene.focus.focused, Some(Control::Input));
+    scene.event(Event::Text("cd".into()), 3);
+    scene.event(Event::Key(Key::Backspace), 4);
+    assert_eq!(scene.room().draft.body, "abc");
 }
 
 #[test]

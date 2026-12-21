@@ -739,7 +739,9 @@ impl Login {
     pub fn event(&mut self, event: Event) -> Option<LoginAction> {
         self.fresh = false;
         if matches!(event, Event::Blur) {
-            self.focus = Focus::default();
+            // The focused field keeps the keyboard for the return.
+            self.focus.hovered = None;
+            self.focus.pressed = None;
             if self.shown {
                 self.shown = false;
                 stellarr_ui::text::clear_cache();
