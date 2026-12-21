@@ -1,5 +1,5 @@
 art/*.bin binary
 art/*.rgba binary
-art/names.txt text eol=lf
+art/*.txt text eol=lf
 text/*.bin binary
 text/characters.txt text eol=lf

@@ -81,8 +81,17 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
 /// An icon's strokes, None for the brand's pictures.
 fn outline(id: usize) -> Option<&'static str> {
     static LINES: OnceLock<Vec<&str>> = OnceLock::new();
-    let lines = LINES.get_or_init(|| PATHS.split('\n').collect());
+    let lines = LINES.get_or_init(|| lines(PATHS));
     lines.get(id).copied().filter(|line| !line.is_empty())
+}
+
+/// paths.txt one icon a line, the empty last ones included. A checkout
+/// that ends its lines with CR LF reads the same: a stray CR would make
+/// the brand's empty line an outline that strokes nothing.
+fn lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
 }
 
 /// Strokes an icon into a coverage mask `side` pixels square as
@@ -175,11 +184,7 @@ mod tests {
     #[test]
     fn strokes_at_baked_sizes_match_the_bakes() {
         let names: Vec<_> = include_str!("art/names.txt").lines().collect();
-        assert_eq!(
-            PATHS.split('\n').count(),
-            names.len(),
-            "paths.txt is out of date"
-        );
+        assert_eq!(lines(PATHS).len(), names.len(), "paths.txt is out of date");
         let count = names.len();
         let ink = |m: &[u8]| m.iter().map(|&v| f64::from(v)).sum::<f64>();
         // The worst icon at each baked size: its difference from the bake
@@ -220,6 +225,18 @@ mod tests {
             worst.iter().filter(|w| w.0 > 16).all(|w| w.1 < 0.25),
             "worst by size: {worst:.3?}"
         );
+    }
+
+    #[test]
+    fn paths_read_the_same_from_a_checkout_with_crlf_endings() {
+        // Whichever endings this checkout has, both read as the file does.
+        let lf = PATHS.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(lines(&crlf), lines(&lf));
+        assert_eq!(lines(PATHS), lines(&lf));
+        let names: Vec<_> = include_str!("art/names.txt").lines().collect();
+        let brand = names.iter().position(|name| *name == "brand").unwrap();
+        assert_eq!(outline(brand), None);
     }
 
     #[test]
