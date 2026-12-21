@@ -843,8 +843,13 @@ impl ChatScene {
             }
             webhooks::View::Saved => {
                 s.renaming = None;
-                self.refresh_hooks();
+                return self.refresh_hooks();
             }
+        }
+        // A form that cannot be used now keeps no caret.
+        let locked = s.hooks.as_ref().is_some_and(|h| !h.creatable());
+        if locked && s.focus == Some(Hit::Field(LOOSE)) {
+            s.focus = None;
         }
     }
     /// Reads the sheet again when the rail no longer holds the channel or

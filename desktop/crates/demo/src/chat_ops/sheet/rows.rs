@@ -1,11 +1,11 @@
 //! The rows of the lists of people, bans and links, the web's `.sec-row`:
 //! who or what at the start, its name over a line of detail, and what can
 //! be done with it at the end.
-use super::frame::{Frame, Paint, sized};
+use super::frame::{Frame, Paint, sized, typing};
 use super::panes::{Block, Button};
 use super::piece::{Drawn, Piece, Said};
 use super::*;
-use crate::controls::{Place, State};
+use crate::controls::{Place, State, Well};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred_in, mono};
@@ -36,6 +36,9 @@ pub(super) struct Row {
     pub title: String,
     /// The title is a code, in the monospaced face.
     pub code: bool,
+    /// The slot of a field that stands in place of the name, and its own
+    /// name for a reader. The detail then says what is wrong in it.
+    pub field: Option<(usize, String)>,
     pub detail: String,
     pub ends: Vec<End>,
     /// On a phone what stands at the end goes under the name, this far in.
@@ -83,13 +86,15 @@ struct Body {
     face: Option<(String, bool)>,
     title: String,
     code: bool,
-    detail: String,
+    detail: (String, Color),
     at: Rect,
 }
 impl Row {
     /// The name's height in tenths of a pixel: 1.6 of its size a line.
     fn title_height(&self, w: u32) -> u32 {
-        if self.code {
+        if self.field.is_some() {
+            420
+        } else if self.code {
             208 * mono::wrap(&self.title, 13, w).count() as u32
         } else {
             224 * NAME.line_count(&self.title, w)
@@ -132,10 +137,15 @@ impl Piece for Row {
                 face: self.face,
                 title: self.title,
                 code: self.code,
-                detail: self.detail,
+                detail: (self.detail, if self.field.is_some() { RED } else { DIM }),
                 at: text,
             }),
         ));
+        if let Some((slot, name)) = self.field {
+            let r = Rect::new(text.x, text.y, copy_w, 42);
+            f.targets.push((r, Hit::Field(slot), true));
+            f.paint.push(Paint::Own(r, Box::new(Typed { slot, name })));
+        }
         for (end, (w, h)) in self.ends.into_iter().zip(sizes) {
             let y = match fold {
                 Some(_) => under + (tall - h) as i32 / 2,
@@ -167,7 +177,10 @@ impl Drawn for Body {
         }
         // Lines are set in tenths of a pixel, as their pitch is.
         let mut y = at.y * 10;
-        if self.code {
+        let (detail, ink) = &self.detail;
+        if self.title.is_empty() {
+            y += 420;
+        } else if self.code {
             for line in mono::wrap(&self.title, 13, w) {
                 let lead = centred_in(13, 13 * 160, 21);
                 mono::draw(s, at.x, (y + 5) / 10 + lead, line, 13, INK);
@@ -181,10 +194,33 @@ impl Drawn for Body {
             }
         }
         y += 20;
-        for line in DETAIL.wrap(&self.detail, w) {
+        for line in DETAIL.wrap(detail, w) {
             let lead = centred_in(12, 12 * 145, 17);
-            DETAIL.draw(s, at.x, (y + 5) / 10 + lead, line, DIM);
+            DETAIL.draw(s, at.x, (y + 5) / 10 + lead, line, *ink);
             y += 174;
+        }
+    }
+}
+/// A field with what is typed in it, in a row.
+struct Typed {
+    slot: usize,
+    name: String,
+}
+impl Drawn for Typed {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        let focus = c.sheet.focus == Some(Hit::Field(self.slot));
+        let state = State { focus, ..at };
+        c.kit(Place::Sheet, PANEL)
+            .field(s, r, Well::Set, state, false);
+        let draft = c.sheet.field(self.slot);
+        let typed = draft.map_or(("", 0), |d| (d.body.as_str(), d.caret));
+        let face = Face::regular(14);
+        typing(s, r, typed, focus, false, "", (face, face));
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.name.clone(),
+            ..Said::default()
         }
     }
 }

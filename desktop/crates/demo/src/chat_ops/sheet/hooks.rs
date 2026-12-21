@@ -1,178 +1,156 @@
-//! The server's webhooks: their addresses, names and channels.
-use super::panes::{Block, Control, Mark, Tone, button, date};
+//! The server's webhooks, the web's `WebhooksPane`: their names, channels and
+//! dates, a new address the one time it is given, and the form of a new one.
+use super::frame::{Frame, Paint};
+use super::panes::{Block, Control, Tone, button};
+use super::piece::{Drawn, Piece};
+use super::rows::{End, Row, Words};
 use super::*;
+use crate::controls::{Place, State, Well};
+use stellarr_client::chat_ops::agenda::clock;
+use stellarr_ui::text::{Face, in_input, mono};
 
 /// The longest webhook name the server takes, in bytes.
 const HOOK_NAME_BYTES: usize = 64;
 /// The picked-value slot of a new webhook's channel.
 pub(super) const HOOK_ROOM: usize = 10;
 
+fn name_bytes(form: &str) -> String {
+    language::filled(form, &[("bytes", &HOOK_NAME_BYTES.to_string())])
+}
+
+impl HookList {
+    /// The channel it posts to, by its name.
+    fn room(&self, id: &str) -> String {
+        let room = self.rooms.iter().find(|r| r.id == id);
+        let name = room.map_or(web!("srv.webhooks.channelUnknown"), |r| r.name.as_str());
+        format!("#{name}")
+    }
+    /// Whether another one can be made.
+    pub(super) fn creatable(&self) -> bool {
+        self.enabled && self.list.len() < self.limit && !self.rooms.is_empty()
+    }
+}
+
 impl ChatScene {
     pub(super) fn webhooks_pane(&self, b: &mut Vec<Block>) {
         let s = &self.sheet;
+        let title = web!("srv.webhooks.title");
         let Some(h) = &s.hooks else {
-            return s.unread(web!("srv.webhooks.title"), b);
+            return s.unread(title, b);
         };
-        let channel = |id: &str| {
-            h.rooms.iter().find(|r| r.id == id).map_or_else(
-                || format!("#{}", web!("srv.webhooks.channelUnknown")),
-                |r| format!("#{}", r.name),
-            )
-        };
+        let busy = s.busy();
         if !h.enabled {
             b.push(Block::Note(web!("srv.webhooks.off").into()));
         }
         if let Some(i) = &s.issued {
-            let name = &i.hook.name;
-            b.push(Block::Section(if i.rotated {
-                tr_fmt!(
-                    "Nowy adres webhooka {name}",
-                    "New URL for {name}",
-                    "Neue URL für {name}"
-                )
+            let name = ("name", i.hook.name.as_str());
+            let heading = if i.rotated {
+                web_form!("srv.webhooks.issued.rotated")
             } else {
-                tr_fmt!(
-                    "Webhook {name} jest gotowy",
-                    "{name} is ready",
-                    "{name} ist bereit"
-                )
-            }));
-            b.push(Block::Row(
-                web!("srv.webhooks.issued.url").into(),
-                String::new(),
-                Control::Value(masked(i.secret.reveal())),
-            ));
-            let room = channel(&i.hook.channel_id);
-            b.push(Block::Note(tr_fmt!(
-                "Ten adres pokazujemy tylko raz i nie pokażemy go ponownie, więc skopiuj go teraz. Każdy, kto go ma, może pisać na kanale {room} jako {name}.",
-                "This is the only time the URL is shown: it will not be shown again, so copy it now. Anyone who has it can post to {room} as {name}.",
-                "Die URL wird nur dieses eine Mal gezeigt, kopiere sie jetzt. Wer sie hat, kann in {room} als {name} posten."
-            )));
-            b.push(Block::Head(vec![
-                button(
-                    if i.copied {
-                        web!("invite.copied")
-                    } else {
-                        web!("srv.webhooks.issued.copy")
-                    },
-                    Act::CopyHook,
-                    Tone::Plain,
+                web_form!("srv.webhooks.issued.created")
+            };
+            b.push(Block::Section(language::filled(heading, &[name])));
+            let room = h.room(&i.hook.channel_id);
+            b.push(Block::Own(Box::new(Address {
+                url: masked(i.secret.reveal()),
+                note: language::filled(
+                    web_form!("srv.webhooks.issued.once"),
+                    &[name, ("channel", &room)],
                 ),
-                button(web!("common.close"), Act::CloseIssued, Tone::Plain),
-            ]));
+            })));
+            let (label, mark) = if i.copied {
+                (web!("invite.copied"), "tick")
+            } else {
+                (web!("srv.webhooks.issued.copy"), "copy")
+            };
+            b.push(Block::Foot(
+                String::new(),
+                vec![
+                    button(label, Act::CopyHook, Tone::Plain).icon(mark, 14),
+                    button(web!("common.close"), Act::CloseIssued, Tone::Plain),
+                ],
+            ));
         }
-        b.push(Block::Section(format!(
-            "{} · {}",
-            web!("srv.webhooks.title"),
-            tr_fmt!("{} z {}", "{} of {}", "{} von {}", h.list.len(), h.limit)
-        )));
+        let count = language::filled(
+            web_form!("srv.webhooks.count"),
+            &[
+                ("count", &h.list.len().to_string()),
+                ("limit", &h.limit.to_string()),
+            ],
+        );
+        b.push(Block::Section(format!("{title} · {count}")));
         if h.list.is_empty() {
-            b.push(Block::Note(web!("srv.webhooks.empty").into()));
+            b.push(Words::empty(web!("srv.webhooks.empty")));
         }
         for hook in &h.list {
-            if s.renaming.as_deref() == Some(hook.id.as_str()) {
-                b.push(Block::Row(
-                    hook.name.clone(),
-                    tr_fmt!(
-                        "Nowa nazwa dla: {}",
-                        "New name for {}",
-                        "Neuer Name für {}",
-                        hook.name
-                    ),
-                    Control::Input(LOOSE + 1, ""),
-                ));
-                b.push(Block::Row(
-                    String::new(),
-                    String::new(),
-                    Control::Buttons(vec![
-                        button(web!("common.cancel"), Act::CancelRename, Tone::Plain),
-                        button(web!("common.save"), Act::SaveRename, Tone::Plain),
-                    ]),
-                ));
-                continue;
-            }
-            let room = channel(&hook.channel_id);
-            let made = date(&hook.created_at);
-            b.push(Block::Item {
-                mark: Mark::Icon("plug"),
-                title: hook.name.clone(),
-                detail: match &hook.rotated_at {
-                    None => tr_fmt!(
-                        "{room} · utworzony {made}",
-                        "{room} · made {made}",
-                        "{room} · erstellt {made}"
-                    ),
-                    Some(at) => {
-                        let at = date(at);
-                        tr_fmt!(
-                            "{room} · utworzony {made} · adres wymieniony {at}",
-                            "{room} · made {made} · URL replaced {at}",
-                            "{room} · erstellt {made} · URL ersetzt {at}"
-                        )
-                    }
-                },
-                tag: None,
-                buttons: vec![
-                    button(
-                        web!("srv.webhooks.rename"),
-                        Act::RenameHook(hook.id.clone()),
-                        Tone::Plain,
-                    ),
-                    button(
-                        web!("srv.webhooks.rotate"),
-                        Act::RotateHook(hook.id.clone()),
-                        Tone::Plain,
-                    ),
-                    button(
-                        web!("common.remove"),
-                        Act::DeleteHook(hook.id.clone()),
-                        Tone::Danger,
-                    ),
-                ],
-            });
+            let row = if s.renaming.as_deref() == Some(hook.id.as_str()) {
+                self.hook_renamed(hook, busy)
+            } else {
+                hook_row(hook, h.room(&hook.channel_id), busy)
+            };
+            b.push(Block::Own(Box::new(row)));
         }
-        b.push(Block::Note(web!("srv.webhooks.note").into()));
+        b.push(Block::Foot(web!("srv.webhooks.note").into(), vec![]));
+
         b.push(Block::Section(web!("srv.webhooks.new").into()));
-        let full = h.list.len() >= h.limit;
-        if full {
-            b.push(Block::Note(tr_fmt!(
-                "Ten serwer osiągnął limit {} webhooków. Usuń jeden, aby utworzyć kolejny.",
-                "This server has reached its limit of {} webhooks. Delete one to make another.",
-                "Dieser Server hat sein Limit von {} Webhooks erreicht. Lösche einen, um einen neuen zu erstellen.",
-                h.limit
+        if h.list.len() >= h.limit {
+            b.push(Block::Note(language::filled(
+                web_form!("srv.webhooks.limitReached"),
+                &[("limit", &h.limit.to_string())],
             )));
         }
         if h.rooms.is_empty() {
             b.push(Block::Note(web!("srv.webhooks.noChannels").into()));
         }
-        if !h.enabled || full || h.rooms.is_empty() {
-            return;
-        }
+        let ready = h.creatable();
         b.push(Block::Row(
             web!("srv.webhooks.name").into(),
-            tr_fmt!(
-                "Widoczna jako autor wysyłanych wiadomości. Do {} bajtów.",
-                "Shown as the author of what it posts. Up to {} bytes.",
-                "Wird als Absender angezeigt. Bis zu {} Bytes.",
-                HOOK_NAME_BYTES
-            ),
-            Control::Input(LOOSE, ""),
+            name_bytes(web_form!("srv.webhooks.nameHelp")),
+            if ready {
+                Control::Input(LOOSE, "")
+            } else {
+                Control::Locked(LOOSE)
+            },
         ));
+        if self.hook_name_wrong(0) {
+            b.push(Block::Alert(name_bytes(web_form!("srv.webhooks.err.name"))));
+        }
+        let room = h.rooms.get(s.hook_room);
         b.push(Block::Row(
             web!("srv.webhooks.channel").into(),
             String::new(),
             Control::Choice(
                 HOOK_ROOM,
-                h.rooms
-                    .get(s.hook_room)
-                    .map_or_else(String::new, |r| format!("#{}", r.name)),
+                room.map_or_else(String::new, |r| format!("#{}", r.name)),
             ),
         ));
-        b.push(Block::Head(vec![button(
-            web!("srv.webhooks.create"),
-            Act::CreateHook,
-            Tone::Plain,
-        )]));
+        let create = button(web!("srv.webhooks.create"), Act::CreateHook, Tone::Plain)
+            .icon("plus", 15)
+            .off(busy || !ready || self.hook_name(0).is_none());
+        b.push(Block::Foot(String::new(), vec![create]));
+    }
+    /// The row of the webhook being renamed.
+    fn hook_renamed(&self, hook: &webhooks::Hook, busy: bool) -> Row {
+        let name = language::filled(
+            web_form!("srv.webhooks.renameField"),
+            &[("name", &hook.name)],
+        );
+        let save = button(web!("common.save"), Act::SaveRename, Tone::Plain);
+        let cancel = button(web!("common.cancel"), Act::CancelRename, Tone::Plain);
+        Row {
+            field: Some((LOOSE + 1, name)),
+            detail: if self.hook_name_wrong(1) {
+                name_bytes(web_form!("srv.webhooks.err.name"))
+            } else {
+                String::new()
+            },
+            ends: vec![
+                End::Button(save.off(busy || self.hook_name(1).is_none())),
+                End::Button(cancel.off(busy)),
+            ],
+            fold: Some(0),
+            ..Row::default()
+        }
     }
     /// The webhook name the server takes: 1 to 64 bytes, no control
     /// characters.
@@ -181,30 +159,23 @@ impl ChatScene {
         (!name.is_empty() && name.len() <= HOOK_NAME_BYTES && !name.chars().any(char::is_control))
             .then(|| name.to_owned())
     }
+    /// What is typed is a name, but not one the server takes.
+    fn hook_name_wrong(&self, slot: usize) -> bool {
+        let typed = self.sheet.loose.get(slot);
+        typed.is_some_and(|d| !d.body.trim().is_empty()) && self.hook_name(slot).is_none()
+    }
     pub(super) fn hook(&self, id: &str) -> Option<webhooks::Hook> {
         let h = self.sheet.hooks.as_ref()?;
         h.list.iter().find(|x| x.id == id).cloned()
     }
     pub(super) fn hook_acts(&mut self, act: Act) {
         let busy = self.sheet.busy();
-        let name_error = || {
-            tr_fmt!(
-                "Podaj nazwę do {} bajtów, bez znaków sterujących.",
-                "Give it a name of at most {} bytes, without control characters.",
-                "Gib einen Namen mit höchstens {} Bytes ohne Steuerzeichen an.",
-                HOOK_NAME_BYTES
-            )
-        };
         match act {
             Act::CreateHook if !busy => {
-                let Some(h) = &self.sheet.hooks else { return };
-                let Some(room) = h.rooms.get(self.sheet.hook_room).map(|r| r.id.clone()) else {
-                    self.sheet.error = web!("srv.webhooks.err.channel").into();
-                    return;
-                };
-                let Some(name) = self.hook_name(0) else {
-                    self.sheet.error = name_error();
-                    self.sheet.focus = Some(Hit::Field(LOOSE));
+                let hooks = self.sheet.hooks.as_ref().filter(|h| h.creatable());
+                let room = hooks.and_then(|h| h.rooms.get(self.sheet.hook_room));
+                let (Some(room), Some(name)) = (room.map(|r| r.id.clone()), self.hook_name(0))
+                else {
                     return;
                 };
                 self.sheet.issued = None;
@@ -213,7 +184,7 @@ impl ChatScene {
                     Op::Admin(Request::Webhooks(webhooks::Action::Create(room, name))),
                 );
             }
-            Act::RenameHook(id) => {
+            Act::RenameHook(id) if !busy => {
                 let Some(hook) = self.hook(&id) else { return };
                 let s = &mut self.sheet;
                 s.loose.resize_with(2, Draft::default);
@@ -222,7 +193,7 @@ impl ChatScene {
                 s.renaming = Some(id);
                 s.focus = Some(Hit::Field(LOOSE + 1));
             }
-            Act::CancelRename => {
+            Act::CancelRename if !busy => {
                 self.sheet.renaming = None;
                 self.sheet.focus = None;
             }
@@ -231,7 +202,6 @@ impl ChatScene {
                     return;
                 };
                 let Some(name) = self.hook_name(1) else {
-                    self.sheet.error = name_error();
                     return;
                 };
                 if name == hook.name {
@@ -296,9 +266,95 @@ impl ChatScene {
         }
     }
 }
+/// A webhook with what can be done with it.
+fn hook_row(hook: &webhooks::Hook, room: String, busy: bool) -> Row {
+    let name = [("name", hook.name.as_str())];
+    let made = clock::short_date(&hook.created_at);
+    let act = |label: &'static str, act: Act, tone: Tone, said: &str| {
+        End::Button(
+            button(label, act, tone)
+                .said(language::filled(said, &name))
+                .off(busy),
+        )
+    };
+    Row {
+        title: hook.name.clone(),
+        detail: match &hook.rotated_at {
+            None => language::filled(
+                web_form!("srv.webhooks.meta"),
+                &[("channel", &room), ("date", &made)],
+            ),
+            Some(at) => language::filled(
+                web_form!("srv.webhooks.metaRotated"),
+                &[
+                    ("channel", &room),
+                    ("date", &made),
+                    ("rotated", &clock::short_date(at)),
+                ],
+            ),
+        },
+        ends: vec![
+            act(
+                web!("srv.webhooks.rename"),
+                Act::RenameHook(hook.id.clone()),
+                Tone::Plain,
+                web_form!("srv.webhooks.renameLabel"),
+            ),
+            act(
+                web!("srv.webhooks.rotate"),
+                Act::RotateHook(hook.id.clone()),
+                Tone::Plain,
+                web_form!("srv.webhooks.rotateLabel"),
+            ),
+            act(
+                web!("common.remove"),
+                Act::DeleteHook(hook.id.clone()),
+                Tone::Danger,
+                web_form!("srv.webhooks.deleteLabel"),
+            ),
+        ],
+        fold: Some(0),
+        ..Row::default()
+    }
+}
 /// The issued address with its secret part hidden: it is copied, not shown,
 /// so it stays out of screenshots and the accessibility tree.
 fn masked(url: &str) -> String {
     let keep = url.rfind('/').map_or(0, |i| i + 1);
     format!("{}{}", &url[..keep], "•".repeat(12))
 }
+/// The new address in a field that cannot be typed in, over what it means.
+struct Address {
+    url: String,
+    note: String,
+}
+impl Piece for Address {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let field = Rect::new(at.x, at.y + 16, at.width, 42);
+        f.paint
+            .push(Paint::Own(field, Box::new(Url(self.url.clone()))));
+        // `.fld-note`: 13 px at 1.5, 10 px over what follows.
+        let face = Face::regular(13);
+        let high = 20 * face.line_count(&self.note, at.width.max(1));
+        let note = Rect::new(at.x, field.y + 42 + 16, at.width, high);
+        f.paint.push(Paint::Faced(note, self.note, face, 20, DIM));
+        16 + 42 + 16 + high + 10
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        format!("{} | {}", self.url, self.note)
+    }
+}
+struct Url(String);
+impl Drawn for Url {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        c.kit(Place::Sheet, PANEL).field(s, r, Well::Set, at, false);
+        let inner = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
+        s.with_clip(inner, |s| {
+            mono::draw(s, inner.x, r.y + in_input(13, r.height), &self.0, 13, INK);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1041,6 +1041,11 @@ impl ChatScene {
                             f.targets.push((r, Hit::Field(*i), true));
                             42
                         }
+                        Control::Locked(i) => {
+                            let r = Rect::new(cx, cy, cw, 42);
+                            f.paint.push(Paint::Field(r, *i, false, "", None));
+                            42
+                        }
                         Control::Area(i, hint) => {
                             let r = Rect::new(cx, cy, cw, 96);
                             f.paint.push(Paint::Field(r, *i, true, hint, None));
@@ -2326,7 +2331,7 @@ impl ChatScene {
 /// A `.set-input`; `faces` sets the one-line text and the hint where the
 /// web types a field as the row it stands for.
 /// What stands in the box of a text field, and its caret while `on`.
-fn typing(
+pub(super) fn typing(
     s: &mut Surface,
     r: Rect,
     (body, caret): (&str, usize),

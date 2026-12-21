@@ -1568,9 +1568,7 @@ macro_rules! web {
     ("srv.webhooks.delete.description") => { tr!("Jego adres przestaje działać od razu. Wiadomości, które już wysłał, zostają na kanale.", "Its URL stops working at once. Messages it already posted stay in the channel.", "Seine URL funktioniert sofort nicht mehr. Nachrichten, die er schon gepostet hat, bleiben im Kanal.") };
     ("srv.webhooks.delete.title") => { tr!("Usunąć ten webhook?", "Delete this webhook?", "Diesen Webhook löschen?") };
     ("srv.webhooks.empty") => { tr!("Brak webhooków. Utwórz jeden, aby usługa mogła pisać na kanale.", "No webhooks yet. Make one so that a service can post to a channel.", "Noch keine Webhooks. Erstellen Sie einen, damit ein Dienst in einen Kanal schreiben kann.") };
-    ("srv.webhooks.err.channel") => { tr!("Wybierz kanał tekstowy tego serwera.", "Choose a text channel of this server.", "Wählen Sie einen Textkanal dieses Servers.") };
     ("srv.webhooks.issued.copy") => { tr!("Kopiuj adres", "Copy URL", "URL kopieren") };
-    ("srv.webhooks.issued.url") => { tr!("Adres webhooka", "Webhook URL", "Webhook-URL") };
     ("srv.webhooks.loadFailed") => { tr!("Nie udało się wczytać webhooków.", "The webhooks could not be loaded.", "Die Webhooks konnten nicht geladen werden.") };
     ("srv.webhooks.loading") => { tr!("Wczytywanie webhooków…", "Loading webhooks…", "Webhooks werden geladen …") };
     ("srv.webhooks.name") => { tr!("Nazwa", "Name", "Name") };
@@ -1852,4 +1850,17 @@ macro_rules! web_form {
     ("srv.roles.deleteFallback") => { tr!("Osoby z tą rolą ({people}) dostaną rolę domyślną.", "The {people} with it get the default role.", "Die {people} mit ihr erhält die Standardrolle.") };
     ("srv.roles.edit") => { tr!("Edytuj rolę {name}", "Edit role {name}", "Rolle {name} bearbeiten") };
     ("srv.roles.holders") => { tr!("{people} z tą rolą.", "{people} with this role.", "{people} mit dieser Rolle.") };
+    ("srv.webhooks.count") => { tr!("{count} z {limit}", "{count} of {limit}", "{count} von {limit}") };
+    ("srv.webhooks.deleteLabel") => { tr!("Usuń webhook {name}", "Delete {name}", "{name} löschen") };
+    ("srv.webhooks.err.name") => { tr!("Podaj nazwę do {bytes} bajtów, bez znaków sterujących.", "Give it a name of at most {bytes} bytes, without control characters.", "Geben Sie einen Namen mit höchstens {bytes} Bytes ohne Steuerzeichen ein.") };
+    ("srv.webhooks.issued.created") => { tr!("Webhook {name} jest gotowy", "{name} is ready", "{name} ist bereit") };
+    ("srv.webhooks.issued.once") => { tr!("Ten adres pokazujemy tylko raz i nie pokażemy go ponownie, więc skopiuj go teraz. Każdy, kto go ma, może pisać na kanale {channel} jako {name}.", "This is the only time the URL is shown: it will not be shown again, so copy it now. Anyone who has it can post to {channel} as {name}.", "Diese URL wird nur dieses eine Mal angezeigt und danach nicht wieder, kopieren Sie sie deshalb jetzt. Wer sie hat, kann in {channel} als {name} schreiben.") };
+    ("srv.webhooks.issued.rotated") => { tr!("Nowy adres webhooka {name}", "New URL for {name}", "Neue URL für {name}") };
+    ("srv.webhooks.limitReached") => { tr!("Ten serwer osiągnął limit {limit} webhooków. Usuń jeden, aby utworzyć kolejny.", "This server has reached its limit of {limit} webhooks. Delete one to make another.", "Dieser Server hat sein Limit von {limit} Webhooks erreicht. Löschen Sie einen, um einen weiteren zu erstellen.") };
+    ("srv.webhooks.meta") => { tr!("{channel} · utworzony {date}", "{channel} · made {date}", "{channel} · erstellt am {date}") };
+    ("srv.webhooks.metaRotated") => { tr!("{channel} · utworzony {date} · adres wymieniony {rotated}", "{channel} · made {date} · URL replaced {rotated}", "{channel} · erstellt am {date} · URL erneuert am {rotated}") };
+    ("srv.webhooks.nameHelp") => { tr!("Widoczna jako autor wysyłanych wiadomości. Do {bytes} bajtów.", "Shown as the author of what it posts. Up to {bytes} bytes.", "Wird als Absender der Nachrichten angezeigt. Bis zu {bytes} Bytes.") };
+    ("srv.webhooks.renameField") => { tr!("Nowa nazwa dla: {name}", "New name for {name}", "Neuer Name für {name}") };
+    ("srv.webhooks.renameLabel") => { tr!("Zmień nazwę: {name}", "Rename {name}", "{name} umbenennen") };
+    ("srv.webhooks.rotateLabel") => { tr!("Wymień adres webhooka {name}", "Replace the URL of {name}", "URL von {name} erneuern") };
 }

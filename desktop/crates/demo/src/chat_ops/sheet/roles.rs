@@ -102,7 +102,7 @@ impl ChatScene {
             web!("settings.roleName").into(),
             web!("srv.roles.nameDetail").into(),
             if locked {
-                Control::Value(f.value(0).into())
+                Control::Locked(0)
             } else {
                 Control::Input(0, "")
             },

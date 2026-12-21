@@ -32,7 +32,10 @@ pub enum View {
     Issued(Hook, Secret),
     Saved,
 }
-const STALE: &str = "Webhook zmienił się. Odśwież listę.";
+const GONE: &str = "Tego webhooka już nie ma. Lista została wczytana ponownie.";
+const FULL: &str = "Serwer osiągnął limit webhooków. Najpierw usuń któryś.";
+const OFF: &str =
+    "Webhooki przychodzące nie są włączone na tej instancji, więc nie można tworzyć nowych.";
 fn issued(origin: &str, hook: &Hook, url: String) -> ResultWire<Secret> {
     let secret = Secret::new(url);
     let prefix = format!("{origin}/api/webhooks/{}/", id(&hook.id)?);
@@ -71,19 +74,18 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
         return Err(INVALID);
     }
     let path = |h: &Hook| {
-        if current.webhooks.contains(h) {
+        if current.webhooks.iter().any(|x| x.id == h.id) {
             Ok(format!("{base}/{}", h.id))
         } else {
-            Err(STALE)
+            Err(GONE)
         }
     };
     let (req, channel, existing) = match action {
         Action::List => return Ok(View::List(current, rooms)),
+        Action::Create(..) if !current.enabled => return Err(OFF),
+        Action::Create(..) if current.webhooks.len() >= current.limit => return Err(FULL),
         Action::Create(channel, name)
-            if current.enabled
-                && current.webhooks.len() < current.limit
-                && rooms.iter().any(|r| r.id == channel)
-                && !name.trim().is_empty() =>
+            if rooms.iter().any(|r| r.id == channel) && !name.trim().is_empty() =>
         {
             (
                 api.client
@@ -113,7 +115,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
             checked(api.session(api.client.delete(path(&h)?))).await?;
             return Ok(View::Saved);
         }
-        _ => return Err("Sprawdź nazwę, kanał, limit i dostępność webhooków."),
+        _ => return Err("Wybierz kanał tekstowy tego serwera."),
     };
     #[derive(Deserialize)]
     struct Issued {

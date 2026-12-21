@@ -190,6 +190,8 @@ pub(super) enum Mark {
 }
 pub(super) enum Control {
     Input(usize, &'static str),
+    /// A field that cannot be typed in now.
+    Locked(usize),
     Area(usize, &'static str),
     Switch(bool, Option<Act>),
     Buttons(Vec<Button>),
@@ -262,9 +264,6 @@ pub(super) fn hex(value: &str) -> Option<Color> {
     let v = value.strip_prefix('#')?;
     let n = u32::from_str_radix(v, 16).ok().filter(|_| v.len() == 6)?;
     Some(rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
-}
-pub(super) fn date(at: &str) -> &str {
-    at.get(..10).unwrap_or(at)
 }
 pub(super) fn edit() -> &'static str {
     web!("settings.permission.edit")
