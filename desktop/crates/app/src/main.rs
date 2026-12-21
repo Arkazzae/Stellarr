@@ -284,6 +284,19 @@ struct Win {
     resizes: Vec<Duration>,
 }
 
+/// A panic while a frame is out leaves its swapchain image acquired: wgpu
+/// does not give an unpresented frame back while the thread unwinds, and
+/// destroying the surface then panics again, which aborts the process
+/// before the panic is reported. Unwinding, the window lets its GPU
+/// objects go undestroyed instead; the process is ending anyway.
+impl Drop for Win {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            std::mem::forget(self.gpu.take());
+        }
+    }
+}
+
 impl Win {
     /// Opens a window. Its reader adapter comes before it shows. The main
     /// window makes the device; the others draw with `first`, the main
@@ -1195,6 +1208,11 @@ impl State {
         let started = Instant::now();
         if role == Role::Main {
             if mode == Mode::Smoke {
+                // `STELLARR_SMOKE_PANIC=n` panics while frame n is out, so
+                // the run shows a panic is reported, not aborted.
+                if std::env::var("STELLARR_SMOKE_PANIC").ok() == Some(win.frames.to_string()) {
+                    panic!("panicking with frame {} acquired", win.frames);
+                }
                 smoke_input(
                     scene,
                     win.frames,

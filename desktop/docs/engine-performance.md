@@ -6,7 +6,7 @@ From the desktop workspace on a machine with the native build dependencies insta
 STELLARR_JSON=1 cargo bench --locked -p stellarr-demo --bench engine > engine.jsonl
 ```
 
-Each JSON line gives times in ns per operation. The harness warms up for 20 batches and reports the 50th, 95th and 99th percentiles of 201 batch means. A batch of 120 recorded frames yields a mean CPU cost per frame. Its p99 describes batches, so it cannot identify individual dropped frames. Use `cargo run --release --locked -p stellarr-desktop -- --smoke-test` to compare GPU readback with CPU pixels on supported hardware.
+Each JSON line gives times in ns per operation. The harness warms up for 20 batches and reports the 50th, 95th and 99th percentiles of 201 batch means. A batch of 120 recorded frames yields a mean CPU cost per frame. Its p99 describes batches, so it cannot identify individual dropped frames. Use `cargo run --release --locked -p stellarr-desktop -- --smoke-test` to compare GPU readback with CPU pixels on supported hardware. With `STELLARR_SMOKE_PANIC=n` it panics while frame n is acquired, and the run must report the panic and exit with code 1, not abort.
 
 ## Workloads
 
