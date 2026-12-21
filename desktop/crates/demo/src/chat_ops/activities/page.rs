@@ -6,6 +6,7 @@
 //! account's session never enters the engine. Where no engine is installed
 //! a page says it cannot run here.
 
+mod keys;
 mod pump;
 mod setup;
 
