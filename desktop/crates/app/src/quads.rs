@@ -167,14 +167,24 @@ impl Quads {
             (atlas, sprites, group, u64::MAX)
         });
         if *revision != list.atlas_revision() {
+            // Holding the revision this frame started from, the texture
+            // needs only the rows the frame wrote.
+            let (clean, rows) = list.atlas_rows();
+            let rows = if *revision == clean { rows } else { 0..height };
+            let mut dest = atlas.as_image_copy();
+            dest.origin.y = rows.start;
             queue.write_texture(
-                atlas.as_image_copy(),
-                data,
+                dest,
+                &data[(rows.start * width) as usize..(rows.end * width) as usize],
                 w::TexelCopyBufferLayout {
                     bytes_per_row: Some(width),
                     ..Default::default()
                 },
-                atlas.size(),
+                w::Extent3d {
+                    width,
+                    height: rows.len() as u32,
+                    depth_or_array_layers: 1,
+                },
             );
             *revision = list.atlas_revision();
         }

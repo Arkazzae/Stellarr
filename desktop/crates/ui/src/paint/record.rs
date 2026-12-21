@@ -1,7 +1,7 @@
 //! Painter's-order draw list for an opaque target. Mask coordinates are in
 //! a persistent, tightly packed R8 texture. Reset only clears the command list.
 use super::{Color, Rect, Surface};
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Command {
@@ -14,7 +14,10 @@ pub struct Command {
     pub mask: Option<(u32, u32)>,
 }
 
-const SIDE: u32 = 1024;
+/// Room for every baked glyph phase and icon at once, see
+/// `every_baked_mask_fits_the_atlas_at_once`, with the rest left to masks
+/// a frame packs for itself.
+pub(crate) const SIDE: u32 = 2048;
 /// Every baked mask has its own hot slot, numbered by its source and its
 /// place there: the font cuts come first and the eight icon sizes after
 /// them. Hits then follow from what is drawn, not from where the binary
@@ -43,6 +46,9 @@ pub(super) struct Recorder {
     y: u32,
     bottom: u32,
     revision: u64,
+    /// Rows written since the last reset, over the revision it left.
+    dirty: Range<u32>,
+    clean: u64,
     has_custom_masks: bool,
     lookups: usize,
 }
@@ -60,6 +66,8 @@ impl Recorder {
             y: 0,
             bottom: 0,
             revision: 0,
+            dirty: 0..0,
+            clean: 0,
             has_custom_masks: false,
             lookups: 0,
         }
@@ -116,6 +124,12 @@ impl Recorder {
             let start = (self.y as usize + dy) * SIDE as usize + self.x as usize;
             self.atlas[start..start + line.len()].copy_from_slice(line);
         }
+        let rows = self.y..self.y + height;
+        self.dirty = if self.dirty.is_empty() {
+            rows
+        } else {
+            self.dirty.start.min(rows.start)..self.dirty.end.max(rows.end)
+        };
         self.x += width;
         self.bottom = self.bottom.max(self.y + height);
         self.revision += 1;
@@ -125,8 +139,9 @@ impl Recorder {
 
 impl Surface {
     /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
-    /// Supports the entire bundled text repertoire. Additional custom masks
-    /// use frame-local space and panic if masks exceed the atlas within one frame.
+    /// Every baked glyph and icon fits the atlas at once. Additional custom
+    /// masks use frame-local space and panic if masks exceed the atlas within
+    /// one frame.
     pub fn recorder(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -143,6 +158,8 @@ impl Surface {
         let rec = self.recording.as_mut().expect("requires recorder");
         rec.commands.clear();
         rec.images.clear();
+        rec.dirty = 0..0;
+        rec.clean = rec.revision;
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
         // Repack after these frames to avoid accumulating stale custom masks.
         if rec.has_custom_masks {
@@ -171,6 +188,13 @@ impl Surface {
 
     pub fn atlas_revision(&self) -> u64 {
         self.recording.as_ref().expect("requires recorder").revision
+    }
+
+    /// The atlas rows this frame wrote and the revision they were written
+    /// over. A copy that holds that revision needs only these rows.
+    pub fn atlas_rows(&self) -> (u64, Range<u32>) {
+        let rec = self.recording.as_ref().expect("requires recorder");
+        (rec.clean, rec.dirty.clone())
     }
 
     /// Glyphs that missed their hot slot and asked the map, counted since

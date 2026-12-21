@@ -43,6 +43,20 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     }
 }
 
+/// Size and bytes of every icon mask at every baked size.
+#[cfg(test)]
+pub(crate) fn every_mask() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
+    let names = include_str!("art/names.txt").lines().count();
+    let sides = SIZES
+        .into_iter()
+        .flat_map(move |side| std::iter::repeat_n(side, names));
+    sides.scan(0, |start, side| {
+        let count = (side * side) as usize;
+        *start += count;
+        Some((side, side, &MASKS[*start - count..*start]))
+    })
+}
+
 /// Matches web/src/stellarr/design/identity.ts including JS UTF-16 code units.
 pub fn avatar_index(id: &str) -> usize {
     let mut h = "avatar:"

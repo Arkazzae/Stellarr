@@ -131,6 +131,27 @@ const fn advance_at(atlas: &[u8], i: usize) -> u16 {
 fn advance(atlas: &[u8], ch: char) -> u64 {
     advance_at(atlas, index(ch)).into()
 }
+/// Size and bytes of every baked mask, all cuts and phases.
+#[cfg(test)]
+pub(crate) fn every_mask() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
+    let cuts = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28].map(atlas);
+    let heavy = [SEMIBOLD.1, heavy(11).1, heavy(13).1, heavy(14).1];
+    let other = [
+        (10, 700),
+        (11, 500),
+        (13, 550),
+        (14, 500),
+        (14, 600),
+        (16, 550),
+    ];
+    let other = other.map(|(size, weight)| weighted(size, weight).1);
+    cuts.into_iter().chain(heavy).chain(other).flat_map(|data| {
+        (0..GLYPHS * PHASES).map(move |k| {
+            let (offset, _, _, w, h) = placement(data, k / PHASES, k % PHASES);
+            (w, h, &data[offset..offset + (w * h) as usize])
+        })
+    })
+}
 /// Mask offset, left, top, width and height of one character at a phase.
 fn placement(atlas: &[u8], i: usize, phase: usize) -> (usize, i32, i32, u32, u32) {
     let g = &atlas[RECORDS + (i * PHASES + phase) * 8..][..8];

@@ -241,6 +241,43 @@ fn a_repack_empties_every_slot_filled_before_it() {
 }
 
 #[test]
+fn every_baked_mask_fits_the_atlas_at_once() {
+    let masks: Vec<_> = crate::text::every_mask()
+        .chain(crate::icons::every_mask())
+        .filter(|m| m.0 > 0)
+        .collect();
+    // A shelf closes only when the next mask does not fit, so every closed
+    // shelf is fuller than the side less the widest mask, in any order.
+    let side = u64::from(super::record::SIDE);
+    let widest = u64::from(masks.iter().map(|m| m.0).max().unwrap());
+    let tallest = u64::from(masks.iter().map(|m| m.1).max().unwrap());
+    let columns: u64 = masks.iter().map(|m| u64::from(m.0)).sum();
+    let rows = (columns / (side - widest) + 1) * tallest;
+    assert!(rows <= side, "{rows} rows for {} masks", masks.len());
+    let mut s = Surface::recorder(64, 64);
+    for (i, &(w, h, alpha)) in masks.iter().enumerate() {
+        s.glyph(Rect::new(0, 0, w, h), i as u32, alpha, WHITE);
+    }
+    assert_eq!(s.atlas_revision(), masks.len() as u64);
+}
+
+#[test]
+fn a_frame_names_only_the_atlas_rows_it_wrote() {
+    let mut s = Surface::recorder(64, 64);
+    crate::text::draw(&mut s, 0, 0, "Ab", 16, WHITE);
+    let first = s.atlas_rows();
+    assert_eq!(first.0, 0);
+    assert!(first.1.start == 0 && !first.1.is_empty());
+    s.reset();
+    crate::text::draw(&mut s, 0, 0, "Ab", 16, WHITE);
+    assert!(s.atlas_rows().1.is_empty());
+    let revision = s.atlas_revision();
+    s.reset();
+    s.mask(Rect::new(0, 0, 2048, 3), &[9; 2048 * 3], WHITE);
+    assert_eq!(s.atlas_rows(), (revision, first.1.end..first.1.end + 3));
+}
+
+#[test]
 fn reset_reclaims_custom_mask_space() {
     let mut surface = Surface::recorder(512, 512);
     let alpha = vec![200; 512 * 512];
