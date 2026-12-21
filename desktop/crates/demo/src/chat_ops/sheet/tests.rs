@@ -1030,3 +1030,51 @@ fn preview_channel_dialogs() {
         }
     }
 }
+
+#[test]
+fn invite_entry_point_creates_a_link_for_those_who_may() {
+    let mut s = scene(1280, 800, MEMBER, "kuba");
+    assert!(s.open_invite());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Moderate(Task::CreateInvite)))
+    ));
+    let mut s = scene(1280, 800, &["viewChannel"], "kuba");
+    assert!(!s.open_invite());
+    assert!(s.take_action().is_none());
+}
+
+#[test]
+fn bans_share_the_member_menu_path_and_its_menu_stays_shut() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Members);
+    click(&mut s, Hit::Act(Act::Ban("kuba".into(), "Kuba".into())));
+    click(&mut s, Hit::Typed);
+    s.event(Event::Text(format!("  {}", "x".repeat(300))), 0);
+    click(&mut s, Hit::Yes);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Moderate(Task::Ban(id, reason)))) if id == "kuba" && reason == "x".repeat(198)
+    ));
+
+    let mut s = scene(1280, 800, ADMIN, "me");
+    s.roster_members(&[crate::roster::demo_member(
+        "kuba".into(),
+        "Kuba".into(),
+        true,
+    )]);
+    assert!(s.member_menu(
+        "kuba",
+        crate::roster::Origin::Author,
+        Rect::new(10, 10, 40, 20)
+    ));
+    assert!(s.open_server_settings(Pane::Members));
+    assert!(s.shell.menu.is_none());
+    for e in [
+        Event::Move(640, 400),
+        Event::Secondary,
+        Event::Key(Key::Menu),
+    ] {
+        s.event(e, 0);
+    }
+    assert!(s.shell.menu.is_none() && s.sheet.open);
+}

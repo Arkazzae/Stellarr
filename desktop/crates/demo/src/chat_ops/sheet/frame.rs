@@ -1383,7 +1383,7 @@ impl ChatScene {
             (Some(Hit::Field(_)), Pane::Emoji) => 34,
             (Some(Hit::Field(1)), Pane::Room) => 1024,
             (Some(Hit::Field(_)), Pane::Room) => 60,
-            (Some(Hit::Typed), _) => 512,
+            (Some(Hit::Typed), _) => 200,
             _ => 100,
         };
         let area = matches!(self.sheet.focus, Some(Hit::Field(i)) if self.sheet_area(i));

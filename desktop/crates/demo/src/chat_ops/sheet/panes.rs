@@ -1,5 +1,6 @@
 //! What each pane shows, as blocks the frame lays out, and what its controls do.
 use super::*;
+use crate::chat_ops::person::Moderation;
 use stellarr_client::chat_ops::admin::{bots, webhooks};
 use stellarr_client::voice::board::Request as Board;
 
@@ -1013,8 +1014,15 @@ impl ChatScene {
                 self.sheet.form = Form::default();
                 (Wait::Write, Op::Moderate(Task::DeleteRole(id)))
             }
-            Act::Kick(id, _) => (Wait::Write, Op::Moderate(Task::Kick(id))),
-            Act::Ban(id, _) => (Wait::Write, Op::Moderate(Task::Ban(id, reason))),
+            // The member menu's path, which trims the reason as the web does.
+            Act::Kick(id, _) => match self.moderation_op(&id, Moderation::Kick) {
+                Some(op) => (Wait::Write, op),
+                None => return,
+            },
+            Act::Ban(id, _) => match self.moderation_op(&id, Moderation::Ban(reason)) {
+                Some(op) => (Wait::Write, op),
+                None => return,
+            },
             Act::Revoke(id) => (Wait::Write, Op::Moderate(Task::Revoke(id))),
             Act::Assign(user, role) => (Wait::Write, Op::Moderate(Task::Assign(user, role))),
             Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),

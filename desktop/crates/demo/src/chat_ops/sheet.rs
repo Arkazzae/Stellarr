@@ -372,6 +372,28 @@ impl ChatScene {
         }
         self.open_scope(Scope::Server, pane)
     }
+    /// The rail header's invite: a new link to copy, for anyone who may
+    /// invite. False without that right.
+    #[allow(dead_code, reason = "raised by the rail header's invite button")]
+    pub(crate) fn open_invite(&mut self) -> bool {
+        if self.live.is_none() || !self.can("createInvite") {
+            return false;
+        }
+        if self.tools.busy {
+            self.notice(wait_first());
+            return true;
+        }
+        self.tools.show(
+            web!("common.inviteFriends"),
+            "",
+            vec![super::moderation::task(
+                web!("room.retry"),
+                Task::CreateInvite,
+            )],
+        );
+        self.choose(0);
+        true
+    }
     /// Starts the sheet on `scope`. The caller checked that something on it
     /// is offered.
     fn open_scope(&mut self, scope: Scope, pane: Pane) -> bool {
@@ -405,6 +427,7 @@ impl ChatScene {
         self.tools = Tools::default();
         self.appearance.open = false;
         self.shell.drawer = false;
+        self.shell.menu = None;
         let offered = self.offered();
         self.sheet.pane = if offered.contains(&pane) {
             pane
