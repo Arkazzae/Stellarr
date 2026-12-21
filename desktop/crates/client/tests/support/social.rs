@@ -398,6 +398,25 @@ async fn exercise(encrypted: bool) {
             .unwrap()
             .error_for_status()
             .unwrap();
+        // The client hears the switch before it is asked to send. A send
+        // that comes first finds encryption off itself and answers with the
+        // changed conversation, as the app takes it (epoch_tests,
+        // encryption_switched_off_meanwhile_is_said_as_on_the_web), and
+        // `call` passes that over as a key event.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                wake.notified().await;
+                while let Some(event) = client.try_recv() {
+                    if let Event::Social(View::Changed(changed, None)) = event
+                        && changed == id
+                    {
+                        return;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("encryption switched off");
         assert!(matches!(submit(sealed()).await, View::Error(_)));
         assert!(matches!(submit(preview.clone()).await, View::Error(_)));
         // A newly authorized history reader may open an old image, but
