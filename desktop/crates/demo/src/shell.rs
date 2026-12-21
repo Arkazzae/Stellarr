@@ -1502,6 +1502,8 @@ impl ChatScene {
     }
 }
 mod media;
-pub(crate) use media::{ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize};
+pub(crate) use media::{
+    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face,
+};
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

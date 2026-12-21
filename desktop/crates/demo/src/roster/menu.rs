@@ -743,22 +743,22 @@ impl ChatScene {
                     let level = self.menu_volume(&menu.id).unwrap_or(100);
                     let end = row.x + row.width as i32 - 9;
                     icon(s, "speaker", row.x + 9, row.y + 8, 16, DIM);
-                    label(
+                    label_face(
                         s,
                         row.x + 35,
                         row.y + 8,
                         end - 44,
                         web!("voice.volume"),
-                        13,
+                        Face::new(13, 550),
                         INK,
                     );
                     let value = format!("{level}%");
-                    draw(
+                    let figures = Face::new(12, 500).tabular();
+                    figures.draw(
                         s,
-                        end - width(&value, 12) as i32,
+                        end - figures.width(&value) as i32,
                         row.y + 9,
                         &value,
-                        12,
                         BODY,
                     );
                     if let Some(t) = l.track {

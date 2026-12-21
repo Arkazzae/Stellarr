@@ -1,7 +1,8 @@
 use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
-use view::{avatar, label};
+use stellarr_ui::text::Face;
+use view::{avatar, label, label_face};
 
 pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Member {
     Member {
@@ -233,7 +234,10 @@ impl ChatScene {
                 }
                 self.roster_layout(|i, row, title| {
                     let Some(i) = i else {
-                        draw(s, row.x, row.y + 3, title, 11, DIM);
+                        // `.group-caption`: 11 px at 600, 0.08 em apart.
+                        Face::new(11, 600)
+                            .tracking(80)
+                            .draw(s, row.x, row.y + 3, title, DIM);
                         return;
                     };
                     let m = &self.shell.members[i];
@@ -255,7 +259,8 @@ impl ChatScene {
                         .filter(|_| lit || self.coarse_roster());
                     let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
                     let ink = if seated || online(m) { INK } else { DIM };
-                    label(s, row.x + 56, row.y + 12, right, &m.display_name, 14, ink);
+                    let name = Face::new(14, 500);
+                    label_face(s, row.x + 56, row.y + 12, right, &m.display_name, name, ink);
                     if let Some(b) = more {
                         let hot = self.focus.hovered == keys[1]
                             || self.focus.focused == keys[1]

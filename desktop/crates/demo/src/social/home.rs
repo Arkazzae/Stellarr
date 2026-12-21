@@ -1,6 +1,7 @@
 use super::*;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 mod rail;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -148,9 +149,11 @@ fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
         return;
     }
     let t = if n > 99 { "99+".into() } else { n.to_string() };
-    let w = width(&t, 12).max(10) + 10;
+    // `.ch-unread`: 11 px figures at 600.
+    let face = Face::new(11, 600).tabular();
+    let w = face.width(&t).max(10) + 10;
     s.rounded(Rect::new(right - w as i32, y, w, 20), 10, BRAND);
-    draw(s, right - w as i32 + 5, y + 2, &t, 12, ON_BRAND);
+    face.draw(s, right - w as i32 + 5, y + 2, &t, ON_BRAND);
 }
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
@@ -187,10 +190,12 @@ impl ChatScene {
         s.rounded(Rect::new(x, y, 14, 14), 7, PANEL);
         s.rounded(Rect::new(x + 2, y + 2, 10, 10), 5, color);
     }
-    fn person_row(&self, s: &mut Surface, r: Rect, u: &User, detail: &str) {
+    /// The name is 500, 600 on a conversation with unread messages.
+    fn person_row(&self, s: &mut Surface, r: Rect, u: &User, detail: &str, weight: u16) {
         self.social_avatar(s, r.x + 6, r.y + 6, 32, u);
         let right = r.x + r.width as i32 - 5;
-        label(s, r.x + 49, r.y + 3, right, &u.display_name, 14, INK);
+        let name = Face::new(14, weight);
+        view::label_face(s, r.x + 49, r.y + 3, right, &u.display_name, name, INK);
         label(s, r.x + 49, r.y + 23, right, detail, 12, DIM);
     }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
@@ -305,7 +310,10 @@ impl ChatScene {
                 let x = r.x + if search { 33 } else { 10 };
                 let y = r.y + if search { 6 } else { 10 };
                 let focused = p.home.find == (*b == Button::Find);
-                let at = width(&field.body[..field.caret], 14) as i32;
+                // `.dm-find input` and `.fr-find input` are 13 px, the add
+                // form's 14.
+                let size = if search { 13 } else { 14 };
+                let at = width(&field.body[..field.caret], size) as i32;
                 let start = x - (x + at + 12 - right).max(0);
                 s.with_clip(Rect::new(x, r.y, (right - x - 6) as u32, r.height), |s| {
                     if field.body.is_empty() {
@@ -320,11 +328,11 @@ impl ChatScene {
                             } else {
                                 web!("friends.username")
                             },
-                            14,
+                            size,
                             DIM,
                         )
                     } else {
-                        draw(s, start, y, &field.body, 14, INK)
+                        draw(s, start, y, &field.body, size, INK)
                     }
                     if focused {
                         s.fill(Rect::new(start + at, y, 1, 19), LILAC)
@@ -352,6 +360,7 @@ impl ChatScene {
                         } else {
                             tr!("Rozmowa E2EE", "E2EE chat", "E2EE-Chat")
                         },
+                        if c.unread > 0 { 600 } else { 500 },
                     );
                     if c.unread > 0 {
                         badge(s, right - 6, r.y + 12, c.unread)
@@ -381,13 +390,13 @@ impl ChatScene {
                         }
                         _ => status(u),
                     };
-                    self.person_row(s, r, u, detail);
+                    self.person_row(s, r, u, detail, 500);
                     s.fill(Rect::new(r.x, r.y + 47, r.width, 1), LINE);
                 }
             }
             _ if t == "users" => {
                 icon(s, "users", r.x + 10, r.y + 9, 20, color);
-                draw(s, r.x + 42, r.y + 8, web!("friends.title"), 15, INK);
+                draw(s, r.x + 42, r.y + 9, web!("friends.title"), 13, INK);
                 badge(s, right - 8, r.y + 9, p.badge() as u64);
             }
             _ if matches!(

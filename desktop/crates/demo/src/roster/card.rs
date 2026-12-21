@@ -412,7 +412,8 @@ impl ChatScene {
                         self.draw_preview_image(s, path, banner, false)
                     }
                     self.member_avatar(s, x, top + 56, 64, m);
-                    label(s, x, top + 132, end, &m.display_name, 20, INK);
+                    let name = Face::new(20, 700);
+                    label_face(s, x, top + 132, end, &m.display_name, name, INK);
                     let mut handle = if m.username.is_empty() {
                         if m.id == self.shell.me_id {
                             own_state(m)
@@ -433,25 +434,28 @@ impl ChatScene {
                     if let Some(facts) = &c.facts {
                         let date = &facts.joined_at;
                         let mid = x + (end - x) / 2;
+                        // `.mp-cap` and `.mp-role`, uppercase and spaced.
+                        let cap = Face::new(11, 600).tracking(80);
+                        let tag = Face::new(10, 650).tracking(40);
                         s.rounded(
                             Rect::new(x, y + 5, r.width.saturating_sub(32), 69),
                             10,
                             CANVAS,
                         );
-                        label(
+                        label_face(
                             s,
                             x + 12,
                             y + 16,
                             mid - 3,
                             tr!("ROLE", "ROLES", "ROLLEN"),
-                            11,
+                            cap,
                             DIM,
                         );
                         let role = facts.role.to_uppercase();
                         let badge = Rect::new(
                             x + 12,
                             y + 36,
-                            (width(&role, 11) + 12).min((mid - x - 15).max(0) as u32),
+                            (tag.width(&role) + 12).min((mid - x - 15).max(0) as u32),
                             18,
                         );
                         s.rounded(badge, 9, PANEL);
@@ -461,14 +465,14 @@ impl ChatScene {
                             .filter(|v| v.len() == 6)
                             .and_then(|v| u32::from_str_radix(v, 16).ok())
                             .map_or(LILAC, |v| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
-                        label(s, x + 18, y + 37, mid - 8, &role, 11, ink);
-                        label(
+                        label_face(s, x + 18, y + 37, mid - 8, &role, tag, ink);
+                        label_face(
                             s,
                             mid,
                             y + 16,
                             end - 5,
                             tr!("NA SERWERZE OD", "MEMBER SINCE", "MITGLIED SEIT"),
-                            11,
+                            cap,
                             DIM,
                         );
                         label(
@@ -477,7 +481,7 @@ impl ChatScene {
                             y + 36,
                             end - 5,
                             &profile_date(date).unwrap_or_else(|| date.clone()),
-                            14,
+                            13,
                             INK,
                         );
                         y += 80;

@@ -5,6 +5,7 @@
 //! encrypted one already unlocked. Otherwise it opens the conversation, which
 //! asks for what is missing, even when the OS activates our window.
 use super::*;
+use stellarr_ui::text::Face;
 
 const ANSWER: Color = BRAND;
 const ANSWER_HOT: Color = rgb(128, 118, 224);
@@ -63,8 +64,10 @@ impl ChatScene {
         let left = r.x + 12 + 40 + 11;
         let end = answer.x - 11;
         let room = (end - left).max(0) as u32;
-        let name = crate::shell::ellipsize(&c.peer.display_name, 14, room);
-        label(s, left, r.y + 15, end, &name, 14, INK);
+        // `.dm-call-copy b`: a bare `<b>` at the body's 15 px, so 700.
+        let face = Face::new(15, 700);
+        let name = crate::shell::ellipsize_face(&c.peer.display_name, face, room);
+        view::label_face(s, left, r.y + 15, end, &name, face, INK);
         let line = if c.plain() {
             web!("dm.callingYou").to_owned()
         } else {

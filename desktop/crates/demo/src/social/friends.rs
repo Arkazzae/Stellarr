@@ -4,6 +4,7 @@ use super::*;
 use home::{Kind, Tab};
 use stellarr_client::social::{Invite, Moment, User};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 #[cfg(test)]
 mod tests;
@@ -58,24 +59,44 @@ pub(super) fn custom(u: &User) -> Option<&str> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
 }
+/// `.badge`: 11 px figures at 600.
+fn count_face() -> Face {
+    Face::new(11, 600).tabular()
+}
 fn count_width(n: u64) -> i32 {
-    width(&n.min(99).to_string(), 12).max(8) as i32 + 10
+    count_face().width(&n.min(99).to_string()).max(8) as i32 + 10
 }
 pub(super) fn pill(s: &mut Surface, x: i32, y: i32, n: u64) {
     let t = if n > 99 { "99+".into() } else { n.to_string() };
     let w = count_width(n) as u32 + if n > 99 { 8 } else { 0 };
     s.rounded(Rect::new(x, y, w, 18), 9, BRAND);
-    draw(
+    let face = count_face();
+    face.draw(
         s,
-        x + (w as i32 - width(&t, 12) as i32) / 2,
+        x + (w as i32 - face.width(&t) as i32) / 2,
         y + 1,
         &t,
-        12,
         ON_BRAND,
     );
 }
+/// `.fr-tab`, at 600 while it is the one shown.
+fn tab_face(on: bool) -> Face {
+    Face::new(13, if on { 600 } else { 400 })
+}
 /// A `Button` from `@stellarr/ui`: primary, secondary or danger.
 pub(super) fn button(s: &mut Surface, r: Rect, text: &str, look: Color, hot: bool) {
+    button_face(s, r, text, look, hot, Face::regular(13))
+}
+/// `button` in the web's type: the `Button`'s own 13/600, `.dlg-foot`'s
+/// 14/600 or the confirm dialog's 14/550.
+pub(super) fn button_face(
+    s: &mut Surface,
+    r: Rect,
+    text: &str,
+    look: Color,
+    hot: bool,
+    face: Face,
+) {
     let (bg, ink) = match look {
         BRAND => (if hot { LILAC } else { BRAND }, ON_BRAND),
         DANGER => (DANGER, ON_BRAND),
@@ -85,19 +106,28 @@ pub(super) fn button(s: &mut Surface, r: Rect, text: &str, look: Color, hot: boo
     if look == OVER {
         s.border(r, 8, 1, LINE)
     }
-    let w = width(text, 13) as i32;
+    let w = face.width(text) as i32;
     let x = r.x + (r.width as i32 - w) / 2;
-    label(
+    view::label_face(
         s,
         x.max(r.x + 6),
         r.y + (r.height as i32 - 18) / 2,
         r.x + r.width as i32 - 6,
         text,
-        13,
+        face,
         ink,
     );
 }
-pub(super) fn field(s: &mut Surface, r: Rect, d: &Draft, hint: &str, glyph: bool, focused: bool) {
+/// The search field is 13 px, the add form's 14.
+pub(super) fn field(
+    s: &mut Surface,
+    r: Rect,
+    d: &Draft,
+    hint: &str,
+    glyph: bool,
+    focused: bool,
+    size: u32,
+) {
     s.rounded(r, 7, FIELD);
     s.border(r, 7, 1, if focused { BRAND } else { LINE });
     if glyph {
@@ -113,15 +143,15 @@ pub(super) fn field(s: &mut Surface, r: Rect, d: &Draft, hint: &str, glyph: bool
     let x = r.x + if glyph { 32 } else { 12 };
     let y = r.y + (r.height as i32 - 19) / 2;
     let right = r.x + r.width as i32 - 8;
-    let at = width(&d.body[..d.caret], 14) as i32;
+    let at = width(&d.body[..d.caret], size) as i32;
     let start = x - (x + at + 4 - right).max(0);
     s.with_clip(
         Rect::new(x, r.y, (right - x).max(0) as u32, r.height),
         |s| {
             if d.body.is_empty() {
-                draw(s, x, y, hint, 14, DIM)
+                draw(s, x, y, hint, size, DIM)
             } else {
-                draw(s, start, y, &d.body, 14, INK)
+                draw(s, start, y, &d.body, size, INK)
             }
             if focused {
                 s.fill(Rect::new(start + at, y, 1, 19), LILAC)
@@ -143,7 +173,7 @@ impl ChatScene {
     }
     fn tab_width(&self, tab: Tab) -> i32 {
         let n = self.social.badge() as u64;
-        width(tab_name(tab), 13) as i32
+        tab_face(self.social.home.tab == tab).width(tab_name(tab)) as i32
             + 24
             + if tab == Tab::Pending && n > 0 {
                 8 + count_width(n)
@@ -152,12 +182,12 @@ impl ChatScene {
             }
     }
     fn add_width(&self) -> i32 {
-        width(web!("friends.addFriend"), 13) as i32 + 24 + 15 + 8
+        Face::new(13, 600).width(web!("friends.addFriend")) as i32 + 24 + 15 + 8
     }
     fn title_end(&self, x: i32) -> i32 {
         let pad = if self.phone() { 12 } else { 20 };
         let burger = if self.side_width() == 0 { 44 } else { 0 };
-        x + pad + burger + 30 + width(web!("friends.title"), 16) as i32
+        x + pad + burger + 30 + Face::new(16, 550).width(web!("friends.title")) as i32
     }
     pub(super) fn head(&self) -> Head {
         let (x, end) = self.room_span();
@@ -255,7 +285,7 @@ impl ChatScene {
         let iw = iend - ix;
         let help = wrap(web!("friends.addHelp"), 14, iw.min(620) as u32).count() as i32;
         let y = self.body_top() + 30 + help * 21 + 16;
-        let bw = width(web!("friends.sendInvite"), 13) as i32 + 32;
+        let bw = Face::new(13, 600).width(web!("friends.sendInvite")) as i32 + 32;
         if iw >= 440 {
             (
                 Rect::new(ix, y, (iw - bw - 8) as u32, 40),
@@ -316,7 +346,8 @@ impl ChatScene {
         if rows.is_empty() {
             if let Some((b, t, _)) = self.empty_action() {
                 let (r, ..) = self.empty_layout();
-                let w = width(t, 13) as i32 + if b == Button::Invite { 55 } else { 32 };
+                let w =
+                    Face::new(13, 600).width(t) as i32 + if b == Button::Invite { 55 } else { 32 };
                 out.push((b, Rect::new((ix + iend - w) / 2, r, w as u32, 32), t));
             }
             return;
@@ -355,7 +386,7 @@ impl ChatScene {
                     let t = web!("friends.cancel");
                     push(
                         Button::Run(Op::Dismiss(r.into())),
-                        width(t, 13) as i32 + 24,
+                        Face::new(13, 600).width(t) as i32 + 24,
                         t,
                     )
                 }
@@ -363,7 +394,7 @@ impl ChatScene {
                     let t = web!("common.unblock");
                     push(
                         Button::Run(Op::Unblock(id.clone())),
-                        width(t, 13) as i32 + 24,
+                        Face::new(13, 600).width(t) as i32 + 24,
                         t,
                     )
                 }
@@ -445,13 +476,13 @@ impl ChatScene {
             x + if head.rows { 12 } else { 20 } + if self.side_width() == 0 { 44 } else { 0 };
         let y = if head.rows { 16 } else { 17 };
         icon(s, "users", left, y, 18, DIM);
-        label(
+        view::label_face(
             s,
             left + 30,
             y - 3,
             end - 64,
             web!("friends.title"),
-            16,
+            Face::new(16, 550),
             INK,
         );
         let (ix, iend) = self.inner();
@@ -481,7 +512,9 @@ impl ChatScene {
         let count = p.people().len();
         let caption = tab_name(p.home.tab).to_uppercase();
         let cy = self.list_top() - 20;
-        draw(s, ix + 8, cy, &format!("{caption}  ·  {count}"), 12, DIM);
+        // `.group-caption`: 11 px at 600, 0.08 em apart.
+        let face = Face::new(11, 600).tracking(80);
+        face.draw(s, ix + 8, cy, &format!("{caption}  ·  {count}"), DIM);
         if count > 0 || p.pending {
             return;
         }
@@ -556,7 +589,7 @@ impl ChatScene {
                     ON_BRAND,
                 );
                 if wide {
-                    draw(s, x + 23, r.y + 7, t, 13, ON_BRAND)
+                    Face::new(13, 600).draw(s, x + 23, r.y + 7, t, ON_BRAND)
                 }
             }
             Button::Tab(tab) => {
@@ -577,12 +610,13 @@ impl ChatScene {
                 };
                 s.with_clip(r, |s| {
                     let ty = r.y + (r.height as i32 - 18) / 2;
-                    draw(s, x + 12, ty, t, 13, if on || hot { INK } else { BODY });
+                    let face = tab_face(on);
+                    face.draw(s, x + 12, ty, t, if on || hot { INK } else { BODY });
                     let n = p.badge() as u64;
                     if *tab == Tab::Pending && n > 0 {
                         pill(
                             s,
-                            x + 20 + width(t, 13) as i32,
+                            x + 20 + face.width(t) as i32,
                             r.y + (r.height as i32 - 18) / 2,
                             n,
                         )
@@ -606,6 +640,7 @@ impl ChatScene {
                         web!("friends.usernameExample"),
                         false,
                         focused,
+                        14,
                     );
                     if bad {
                         s.border(r, 7, 1, DANGER)
@@ -618,19 +653,21 @@ impl ChatScene {
                         web!("friends.searchPlaceholder"),
                         true,
                         focused,
+                        13,
                     )
                 }
             }
             Button::Submit => {
                 let ready = !p.friends.add.body.trim().is_empty() && !p.pending;
-                button(s, r, t, if ready { BRAND } else { OVER }, hot && ready)
+                let look = if ready { BRAND } else { OVER };
+                button_face(s, r, t, look, hot && ready, Face::new(13, 600))
             }
             Button::Invite => {
                 s.rounded(r, 8, if hot { LILAC } else { BRAND });
                 icon(s, "userAdd", r.x + 12, r.y + 8, 15, ON_BRAND);
-                draw(s, r.x + 35, r.y + 7, t, 13, ON_BRAND);
+                Face::new(13, 600).draw(s, r.x + 35, r.y + 7, t, ON_BRAND);
             }
-            Button::ClearSearch => button(s, r, t, OVER, hot),
+            Button::ClearSearch => button_face(s, r, t, OVER, hot, Face::new(13, 600)),
             Button::Profile(id) => {
                 let rows = p.people();
                 let Some(row) = rows.iter().find(|row| &row.user.id == id) else {
@@ -692,7 +729,7 @@ impl ChatScene {
                         color,
                     );
                 } else {
-                    button(s, r, t, OVER, hot);
+                    button_face(s, r, t, OVER, hot, Face::new(13, 600));
                 }
             }
             _ => return false,
@@ -726,9 +763,10 @@ impl ChatScene {
             self.social_avatar(s, r.x + 8, r.y + 6, 32, u);
         }
         let x = r.x + 52;
-        let name_w = (width(&u.display_name, 14) as i32).min((right - x) * 3 / 5);
+        let name = Face::new(14, 500);
+        let name_w = (name.width(&u.display_name) as i32).min((right - x) * 3 / 5);
         let ink = if offline { BODY } else { INK };
-        label(s, x, r.y + 3, x + name_w, &u.display_name, 14, ink);
+        view::label_face(s, x, r.y + 3, x + name_w, &u.display_name, name, ink);
         label(
             s,
             x + name_w + 8,

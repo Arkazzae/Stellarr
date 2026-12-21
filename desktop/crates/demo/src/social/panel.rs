@@ -2,12 +2,21 @@
 //! `DmProfilePanel` draws it. Below its breakpoint the profile is a drawer.
 //! Row menus and confirmation cards sit above everything else.
 use super::*;
-use friends::{DANGER, button, custom, presence};
+use friends::{DANGER, button_face, custom, presence};
 use home::Tab;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 type Controls = Vec<(Button, Rect, &'static str)>;
+/// The confirm dialog: the title at the web's 700 but 16 px, as its 20 px
+/// would need taller lines, and the foot buttons, `.foot` at 14 px 550.
+fn ask_title() -> Face {
+    Face::new(16, 700)
+}
+fn ask_button() -> Face {
+    Face::new(14, 550)
+}
 /// `--roster-w`, the profile's and the activity column's width.
 pub(super) const COLUMN: i32 = 264;
 const SCRIM: Color = Color::rgba(0, 0, 0, 140);
@@ -277,14 +286,17 @@ impl ChatScene {
         let h = self.geometry.h as i32;
         let cw = (w - 32).min(420);
         let (title, detail) = self.ask_copy();
-        let lines = wrap(title, 16, (cw - 40) as u32).count() as i32
-            + wrap(detail, 13, (cw - 40) as u32).count() as i32;
+        let lines = ask_title().line_count(title, (cw - 40) as u32) as i32
+            + wrap(detail, 14, (cw - 40) as u32).count() as i32;
         let ch = 20 + lines * 22 + 12 + 56 + 20 + 36 + 20;
         let card = Rect::new((w - cw) / 2, ((h - ch) / 2).max(8), cw as u32, ch as u32);
         let bottom = card.y + ch - 20 - 36;
-        let agree_w =
-            width(web!("common.block"), 13).max(width(web!("common.remove"), 13)) as i32 + 32;
-        let cancel_w = width(web!("common.cancel"), 13) as i32 + 32;
+        let face = ask_button();
+        let agree_w = face
+            .width(web!("common.block"))
+            .max(face.width(web!("common.remove"))) as i32
+            + 32;
+        let cancel_w = face.width(web!("common.cancel")) as i32 + 32;
         let right = card.x + cw - 20;
         (
             card,
@@ -324,11 +336,11 @@ impl ChatScene {
         } else {
             r.x + 16
         };
-        label(s, tx, 15, right - 48, title, 15, INK);
+        label(s, tx, 14, right - 48, title, 18, INK);
         if let Some(u) = person {
             let status_top = if self.compact() {
                 self.social_avatar(s, r.x + 16, 64, 48, u);
-                label(s, r.x + 76, 66, right - 16, &u.display_name, 18, INK);
+                label(s, r.x + 76, 66, right - 16, &u.display_name, 20, INK);
                 let handle = format!("@{}", u.username);
                 label(s, r.x + 76, 92, right - 16, &handle, 13, DIM);
                 132
@@ -400,13 +412,13 @@ impl ChatScene {
                     s.border(row, 8, 1, LILAC)
                 }
                 self.social_avatar(s, r.x + 8, r.y + 6, 32, u);
-                label(
+                view::label_face(
                     s,
                     r.x + 52,
                     r.y + 3,
                     r.x + r.width as i32,
                     &u.display_name,
-                    14,
+                    Face::new(14, 500),
                     INK,
                 );
                 label(
@@ -477,7 +489,8 @@ impl ChatScene {
                 };
                 icon(s, glyph, r.x + 8, r.y + 10, 16, if hot { ink } else { DIM });
                 let end = right - if row.switch.is_some() { 44 } else { 0 };
-                label(s, r.x + 32, r.y + 8, end, t, 13, ink);
+                // `.pp-row.two .pp-row-label` is 500.
+                view::label_face(s, r.x + 32, r.y + 8, end, t, Face::new(13, 500), ink);
                 let w = (end - r.x - 32).max(40) as u32;
                 for (i, line) in wrap(&row.detail, 12, w).enumerate() {
                     draw(s, r.x + 32, r.y + 28 + 17 * i as i32, line, 12, row.tone);
@@ -513,12 +526,13 @@ impl ChatScene {
             let (title, detail) = self.ask_copy();
             let (x, end) = (card.x + 20, card.x + card.width as i32 - 20);
             let mut y = card.y + 20;
-            for line in wrap(title, 16, (end - x) as u32) {
-                draw(s, x, y, line, 16, INK);
+            let head = ask_title();
+            for line in head.wrap(title, (end - x) as u32) {
+                head.draw(s, x, y, line, INK);
                 y += 22;
             }
-            for line in wrap(detail, 13, (end - x) as u32) {
-                draw(s, x, y, line, 13, BODY);
+            for line in wrap(detail, 14, (end - x) as u32) {
+                draw(s, x, y, line, 14, BODY);
                 y += 22;
             }
             y += 12;
@@ -529,14 +543,15 @@ impl ChatScene {
             };
             if let Some(u) = p.user(id) {
                 view::avatar(self, s, x + 12, y + 12, 32, &u.id, None);
-                label(s, x + 56, y + 9, end - 12, &u.display_name, 14, INK);
+                let name = Face::new(14, 600);
+                view::label_face(s, x + 56, y + 9, end - 12, &u.display_name, name, INK);
                 label(
                     s,
                     x + 56,
                     y + 29,
                     end - 12,
                     &format!("@{}", u.username),
-                    12,
+                    13,
                     DIM,
                 );
             }
@@ -551,8 +566,8 @@ impl ChatScene {
             let hot = p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
             match b {
                 Button::Scrim => {}
-                Button::Agree => button(s, *r, t, DANGER, hot),
-                Button::Dismiss => button(s, *r, t, OVER, hot),
+                Button::Agree => button_face(s, *r, t, DANGER, hot, ask_button()),
+                Button::Dismiss => button_face(s, *r, t, OVER, hot, ask_button()),
                 _ => {
                     let danger = matches!(b, Button::Ask(Op::Block(_)));
                     if hot {
