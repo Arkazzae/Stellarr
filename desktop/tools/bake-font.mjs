@@ -64,14 +64,17 @@ const browser = await launch();
 try {
   const page = await browser.newPage();
   // Transcript authors and messages share a 15px line box in the web client.
-  // The heavier small cuts serve rail captions, badges and server marks.
+  // The heavier small cuts serve rail captions, badges and server marks, and
+  // cuts named by their weight serve the rest of the rail and room header.
   // Names given on the command line bake only those masks.
-  const all = [12, 13, 14, 15, "15-semibold", 16, 18, 19, 20, 25, 28, "11-semibold", "13-semibold", "14-bold"];
+  const all = [12, 13, 14, 15, "15-semibold", 16, 18, 19, 20, 25, 28, "11-semibold", "13-semibold", "14-bold",
+    "10-700", "11-500", "13-550", "14-500", "14-600", "16-550"];
   const asked = process.argv.slice(2);
   for (const name of asked.length ? all.filter((n) => asked.includes(String(n))) : all) {
     const size = parseInt(name, 10);
     const cut = String(name).split("-")[1];
-    const weight = cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : size === 15 ? 400 : 450;
+    const weight = /^\d+$/.test(cut ?? "") ? Number(cut)
+      : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : size === 15 ? 400 : 450;
     const glyphs = await page.call(rasterize, fonts, chars, size, weight);
     const records = Buffer.alloc(glyphs.length * 8);
     const masks = [];

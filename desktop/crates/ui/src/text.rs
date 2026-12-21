@@ -42,6 +42,37 @@ const fn heavy(size: u32) -> Atlas {
     }
 }
 
+/// The web's other weights where the rail and room header use them: 10 px
+/// at 700 for the bell's count, 11 px at 500 for voice counts, 13 and 16 px
+/// at 550 for the account name and the channel title, and 14 px at 500 and
+/// 600 for conversation names. Other pairs take the regular or heavier cut.
+pub fn weighted_width(value: &str, size: u32, weight: u16) -> u32 {
+    measured(value, size, weighted(size, weight).1)
+}
+pub fn draw_weighted(
+    surface: &mut Surface,
+    x: i32,
+    y: i32,
+    value: &str,
+    size: u32,
+    weight: u16,
+    color: Color,
+) {
+    draw_with_atlas(surface, x, y, value, size, color, weighted(size, weight))
+}
+const fn weighted(size: u32, weight: u16) -> Atlas {
+    match (size, weight) {
+        (10, 700) => (14, include_bytes!("text/10-700.bin")),
+        (11, 500) => (15, include_bytes!("text/11-500.bin")),
+        (13, 550) => (16, include_bytes!("text/13-550.bin")),
+        (14, 500) => (17, include_bytes!("text/14-500.bin")),
+        (14, 600) => (18, include_bytes!("text/14-600.bin")),
+        (16, 550) => (19, include_bytes!("text/16-550.bin")),
+        (_, 600..) => heavy(size),
+        _ => (source(size), atlas(size)),
+    }
+}
+
 const fn atlas(size: u32) -> &'static [u8] {
     match size {
         13 => include_bytes!("text/13.bin"),
@@ -73,8 +104,9 @@ const fn source(size: u32) -> u32 {
     }
 }
 /// Every baked cut above is one glyph cache source: the regular sizes 0 to
-/// 9 and the heavier cuts 10 to 13. Icons take the sources after them.
-pub(crate) const FONT_CUTS: u32 = 14;
+/// 9, the heavier cuts 10 to 13 and the other weights 14 to 19. Icons take
+/// the sources after them.
+pub(crate) const FONT_CUTS: u32 = 20;
 
 // Eight bytes per character followed by tightly packed 8-bit coverage masks.
 // Keeping the advance in 1/64 pixels avoids accumulating rounding errors.
@@ -409,6 +441,16 @@ pub fn caret_at(value: &str, size: u32, x: u32) -> usize {
 mod tests {
     use super::*;
 
+    /// The weight cuts by size and weight.
+    const WEIGHTED: [(u32, u16); 6] = [
+        (10, 700),
+        (11, 500),
+        (13, 550),
+        (14, 500),
+        (14, 600),
+        (16, 550),
+    ];
+
     #[test]
     fn extended_indices_match_the_atlas() {
         for (i, c) in CHARACTERS.chars().enumerate().skip(95) {
@@ -502,6 +544,7 @@ mod tests {
         let sizes = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28];
         let mut sources: Vec<_> = sizes.map(source).into();
         sources.extend([11, 13, 14, 15].map(|size| heavy(size).0));
+        sources.extend(WEIGHTED.map(|(size, weight)| weighted(size, weight).0));
         sources.sort();
         sources.dedup();
         assert_eq!(sources, (0..FONT_CUTS).collect::<Vec<_>>());
@@ -517,6 +560,9 @@ mod tests {
                 draw_author(&mut s, 0, 0, &c, white);
                 for size in [11, 13, 14] {
                     draw_heavy(&mut s, 0, 0, &c, size, white);
+                }
+                for (size, weight) in WEIGHTED {
+                    draw_weighted(&mut s, 0, 0, &c, size, weight, white);
                 }
             }
             s.reset();
@@ -538,6 +584,12 @@ mod tests {
                 (11, heavy(11).1),
                 (13, heavy(13).1),
                 (14, heavy(14).1),
+                (10, weighted(10, 700).1),
+                (11, weighted(11, 500).1),
+                (13, weighted(13, 550).1),
+                (14, weighted(14, 500).1),
+                (14, weighted(14, 600).1),
+                (16, weighted(16, 550).1),
             ])
         {
             let mut next = CHARACTERS.chars().count() * 8;
@@ -556,6 +608,13 @@ mod tests {
         }
         assert!(heavy_width("Kanał", 13) > width("Kanał", 13));
         assert_eq!(heavy_width("Kanał", 18), width("Kanał", 18));
+        // Each weight sits between its neighbours.
+        let line = "Sprawy klubowe i spotkania";
+        let w = |weight| weighted_width(line, 13, weight);
+        assert!(width(line, 13) < w(550) && w(550) < heavy_width(line, 13));
+        let w = |weight| weighted_width("Maja Nowak", 14, weight);
+        assert!(w(500) < w(600) && w(600) < heavy_width("Maja Nowak", 14));
+        assert!(weighted_width("Ogólny", 16, 550) < width("Ogólny", 16));
     }
 
     #[test]
