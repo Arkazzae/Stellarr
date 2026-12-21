@@ -24,11 +24,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pin = JSON.parse(fs.readFileSync(path.join(here, "engine", "cef.json"), "utf8"));
 const SERVER = "https://cef-builds.spotifycdn.com/";
+// No other host serves these archives. The waits, in seconds, between tries of
+// the download: a fault of three minutes must not end a build that has already
+// run for twenty. One try may take ten minutes.
+const WAITS = [10, 30, 60, 90];
+const TRY_LIMIT_MS = 600_000;
 
 // The runtime files each platform needs; the pack fails without one.
 const REQUIRED = {
@@ -79,9 +85,10 @@ async function archive(platform, given, cache) {
   const url = SERVER + encodeURIComponent(want.name);
   console.log(`engine-pack: downloading ${url}`);
   let lastError;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 0; attempt <= WAITS.length; attempt++) {
+    if (attempt > 0) await sleep(WAITS[attempt - 1] * 1000);
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(TRY_LIMIT_MS) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(`${file}.part`));
       fs.renameSync(`${file}.part`, file);
@@ -89,7 +96,8 @@ async function archive(platform, given, cache) {
       throw new Error("size or SHA-256 differs from cef.json");
     } catch (error) {
       lastError = error;
-      console.warn(`engine-pack: attempt ${attempt} of 3 failed: ${error.message}`);
+      const cause = error.cause?.code ?? error.cause?.message;
+      console.warn(`engine-pack: try ${attempt + 1} of ${WAITS.length + 1} failed: ${error.message}${cause ? ` (${cause})` : ""}`);
       fs.rmSync(file, { force: true });
       fs.rmSync(`${file}.part`, { force: true });
     }
