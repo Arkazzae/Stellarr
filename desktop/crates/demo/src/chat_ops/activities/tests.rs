@@ -1193,6 +1193,12 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     click(&mut c, voice);
     assert!(c.shell.sound_page.is_some() && !c.activity.session.as_ref().unwrap().settings);
     assert!(c.activity_slot().unwrap().hidden && c.activity.session.is_some());
+    // The dock's line leads back from there too.
+    assert_eq!(c.activity_away(), Some("Orbita"));
+    c.activate(Control::Call(crate::shell::Call::Status));
+    c.sync_body();
+    assert!(c.stage_panel() && c.shell.sound_page.is_none());
+    assert!(!c.activity_slot().unwrap().hidden);
     // Your own window has no call: only the game's sound and the rest.
     let mut c = scene(1280);
     c.voice = Some(stellarr_client::voice::fixture());
@@ -1562,9 +1568,10 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     assert!(named(&c, "Zawsze wysuwaj dok przy krawędzi"));
     assert!(named(&c, "Ustawienia głosu i wideo"));
     assert!(named(&c, "Głośność rozmowy"));
-    // Out of view it is not read.
+    // Out of view it is not read; the dock's line names the way back.
     stage(&mut c, Control::Media);
     assert!(!named(&c, "Wyjdź z aktywności"));
+    assert!(named(&c, "Wróć do Orbita"));
 }
 
 #[test]
@@ -1715,13 +1722,16 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
     assert_eq!(log.last("shown"), Some("shown false".into()));
     c.stage_visibility(false, 2.);
     assert_eq!(log.last("shown"), Some("shown true".into()));
-    // Off the call's view it goes on.
+    // Off the call's view it goes on, and the dock's line leads back.
     stage(&mut c, Control::Media);
     assert!(!c.stage_panel() && c.activity.session.is_some());
     assert_eq!(log.last("shown"), Some("shown false".into()));
+    assert_eq!(c.activity_away(), Some("Orbita"));
+    assert!(named(&c, "Wróć do Orbita"));
+    shot(&c, "stage-away-1280");
     c.activate(Control::Call(crate::shell::Call::Status));
     c.sync_body();
-    assert!(c.stage_panel());
+    assert!(c.stage_panel() && c.activity_away().is_none());
     assert_eq!(log.last("shown"), Some("shown true".into()));
     // Leaving the call leaves its activity.
     c.event(Event::Key(Key::VoiceLeave), 0);

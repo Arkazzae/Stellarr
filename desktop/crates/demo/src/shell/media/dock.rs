@@ -265,6 +265,10 @@ impl ChatScene {
             Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop | Call::Fix(_) => {}
             Call::Hang => self.leave_voice(),
             Call::Status => {
+                if self.activity_away().is_some() {
+                    self.shell.sound_page = None;
+                    self.shell.devices_open = false;
+                }
                 if !self.shell.media_open {
                     self.media_action(Media)
                 }
@@ -399,7 +403,10 @@ impl ChatScene {
     fn paint_status(&self, s: &mut Surface, v: &Controller, r: Rect) {
         let control = Control::Call(Call::Status);
         let status = headline(v);
-        let live = v.sharing();
+        // The call's activity running on out of view makes the line a way
+        // back to it, as your screen does.
+        let away = self.activity_away();
+        let live = v.sharing() || away.is_some();
         if live || self.focus.hovered == Some(control) {
             s.rounded(r, 10, if live { OVER } else { ROOM });
         }
@@ -424,7 +431,18 @@ impl ChatScene {
                     Tone::Acc => LILAC,
                 },
             ),
-            None => (clock(self.shell.clock.seconds), DIM),
+            None => match away {
+                Some(name) => (
+                    tr_fmt!(
+                        "{} w tle",
+                        "{} in the background",
+                        "{} im Hintergrund",
+                        name
+                    ),
+                    LILAC,
+                ),
+                None => (clock(self.shell.clock.seconds), DIM),
+            },
         };
         let tw = width(&words, 12) as i32;
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());

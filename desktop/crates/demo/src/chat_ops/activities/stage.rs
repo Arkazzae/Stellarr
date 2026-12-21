@@ -257,6 +257,13 @@ impl ChatScene {
         }
     }
 
+    /// The call's activity runs on out of view: its name, for the dock's
+    /// way back to it.
+    pub(crate) fn activity_away(&self) -> Option<&str> {
+        let s = self.activity.session.as_ref()?;
+        (self.activity.staged && !self.stage_panel()).then_some(s.handle.title.as_str())
+    }
+
     /// What of the activity is under the pointer among its own controls,
     /// unless an open call panel covers it there.
     fn stage_hover(&self, parts: &Parts) -> Option<Target> {

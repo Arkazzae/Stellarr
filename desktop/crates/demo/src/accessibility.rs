@@ -390,6 +390,10 @@ impl ChatScene {
         let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
         let hint = self.drag_hint();
         let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        // The dock's line leads back to the call's activity out of view.
+        let back = self
+            .activity_away()
+            .map(|name| tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name));
         // An activity in the room column lies over the room's own controls.
         let under = self.activity_room();
         for &(c, mut r) in list {
@@ -533,6 +537,7 @@ impl ChatScene {
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 Confirm => web!("common.remove"),
                 ShowScheduled => web!("scheduled.bar.show"),
+                Call(shell::Call::Status) if back.is_some() => back.as_deref().unwrap_or_default(),
                 Call(call) => match &self.voice {
                     Some(v) => call.label(v),
                     None => continue,
