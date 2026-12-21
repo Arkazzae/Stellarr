@@ -310,9 +310,22 @@ jobs:
         if: runner.os == 'Windows' && env.ENGINE == 'true'
         timeout-minutes: 30
         run: |
-          # What the helper's library loads before the sandbox locks it down.
-          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-          if ($dumpbin) { & $dumpbin /nologo /dependents target/dist/stellarr-engine-helper.dll }
+          # Every process of the engine loads the helper's library before the
+          # sandbox locks it down, so it too must not need the Visual C++
+          # runtime.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' |
+            Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe was not found.' }
+          $dependents = & $dumpbin /nologo /dependents target/dist/stellarr-engine-helper.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dependents
+          if (-not ($dependents -match '(?i)^\s*kernel32\.dll\s*$')) {
+            throw 'dumpbin listed no imports to check.'
+          }
+          if ($dependents -match '(?i)\b(vcruntime|msvcp)[0-9_]*\.dll') {
+            throw 'The helper library imports the Visual C++ runtime.'
+          }
           $setup = Start-Process target/dist/Stellarr-Setup-x64.exe -ArgumentList '/S' -Wait -PassThru
           if ($setup.ExitCode) { throw "The silent install failed with $($setup.ExitCode)" }
           $portable = Join-Path $env:RUNNER_TEMP 'Stellarr Portable'
