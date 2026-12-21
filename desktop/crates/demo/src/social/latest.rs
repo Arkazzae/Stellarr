@@ -165,6 +165,20 @@ mod tests {
     }
 
     #[test]
+    fn what_arrives_under_a_layer_is_read_as_on_the_web() {
+        let mut scene = open();
+        scene.social.home.drawer = true;
+        assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
+        scene.social.home.drawer = false;
+        scene.social.security = Some(Security::Enable);
+        assert_eq!(scene.incoming(arrival("m31")), Some("dm".into()));
+        scene.social.security = None;
+        scene.gallery(vec![("/a.png".into(), "a".into())], "/a.png");
+        assert!(scene.images.gallery.is_some());
+        assert_eq!(scene.incoming(arrival("m32")), Some("dm".into()));
+    }
+
+    #[test]
     fn what_arrives_unseen_stays_unread() {
         // Another conversation's message raises its count instead.
         let mut scene = open();
