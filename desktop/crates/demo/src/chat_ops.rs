@@ -1620,7 +1620,7 @@ impl ChatScene {
                 if t.edit.body.is_empty() {
                     draw(s, x + 10, r.y + 65, &t.hint, 14, DIM)
                 } else {
-                    let caret = width(&t.edit.body[..t.edit.caret], 15);
+                    let caret = caret_x(&t.edit.body, 15, t.edit.caret);
                     let left = x + 10 - caret.saturating_sub(w.saturating_sub(26)) as i32;
                     draw(s, left, r.y + 65, &t.edit.body, 15, INK);
                     s.fill(Rect::new(left + caret as i32, r.y + 64, 1, 20), LILAC)

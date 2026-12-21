@@ -2079,7 +2079,7 @@ impl ChatScene {
                 } else {
                     (field.body.clone(), field.caret)
                 };
-                let offset = width(&value[..at], 15) as i32;
+                let offset = caret_x(&value, 15, at) as i32;
                 let start = r.x + 9 - (offset + 22 - r.width as i32).max(0);
                 s.with_clip(r, |s| {
                     if field.body.is_empty() {

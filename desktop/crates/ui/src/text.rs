@@ -112,6 +112,10 @@ impl Face {
     pub fn caret_at(self, value: &str, x: u32) -> usize {
         caret(value, self.font(), x)
     }
+    /// See [caret_x].
+    pub fn caret_x(self, value: &str, at: usize) -> u32 {
+        offset(value, self.font(), at)
+    }
 }
 
 /// The offset of the baseline from the top of the line box [draw] takes,
@@ -893,6 +897,22 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
 pub fn caret_at(value: &str, size: u32, x: u32) -> usize {
     Face::regular(size).caret_at(value, x)
 }
+/// Where the caret before byte `at` of one line stands, in pixels from
+/// its start: the width of the text before it with the kerning of the
+/// pair it splits, where the browser draws it. [caret_at] is the way back.
+pub fn caret_x(value: &str, size: u32, at: usize) -> u32 {
+    Face::regular(size).caret_x(value, at)
+}
+fn offset(value: &str, font: Font, at: usize) -> u32 {
+    let at = at.min(value.len());
+    let next = value[at..].graphemes(true).next().map_or(0, str::len);
+    if next == 0 || bidi::directional(value) {
+        return measured(&value[..at], font);
+    }
+    let pair = advance_of(&value[..at + next], font);
+    let start = pair.saturating_sub(advance_of(&value[at..at + next], font));
+    ((start + 32) / 64).min(u32::MAX.into()) as u32
+}
 fn caret(value: &str, font: Font, x: u32) -> usize {
     if bidi::directional(value) {
         return bidi::hit(value, font.size, x);
@@ -1026,8 +1046,10 @@ mod tests {
             s.reset();
             draw_with(&mut s, 640 + start as i64, 0, &one, face.font(), white);
             assert_eq!(s.commands()[0].rect, drawn[k], "{c} in {text}");
-            assert_eq!(face.caret_at(text, ((start + 32) / 64) as u32), i);
+            let x = ((start + 32) / 64) as u32;
+            assert_eq!((face.caret_x(text, i), face.caret_at(text, x)), (x, i));
         }
+        assert_eq!(face.caret_x(text, text.len()), face.width(text));
     }
 
     #[test]

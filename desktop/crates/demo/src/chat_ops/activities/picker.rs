@@ -1087,7 +1087,7 @@ impl ChatScene {
                 } else {
                     let before = &p.query.body[..p.query.caret];
                     let after = &p.query.body[p.query.caret..];
-                    let caret = width(before, 14);
+                    let caret = caret_x(&p.query.body, 14, p.query.caret);
                     let x = inner.x - (caret + 2).saturating_sub(inner.width) as i32;
                     draw(s, x, y, &format!("{before}{}{after}", p.preedit), 14, INK);
                     if p.focus == Some(Target::Search) {

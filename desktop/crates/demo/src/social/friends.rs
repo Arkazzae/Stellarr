@@ -143,7 +143,7 @@ pub(super) fn field(
     let x = r.x + if glyph { 32 } else { 12 };
     let y = r.y + (r.height as i32 - 19) / 2;
     let right = r.x + r.width as i32 - 8;
-    let at = width(&d.body[..d.caret], size) as i32;
+    let at = caret_x(&d.body, size, d.caret) as i32;
     let start = x - (x + at + 4 - right).max(0);
     s.with_clip(
         Rect::new(x, r.y, (right - x).max(0) as u32, r.height),

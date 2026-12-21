@@ -138,7 +138,6 @@ impl Draft {
         lines
     }
     fn layout(&self, r: Rect, multi: bool, code: bool) -> Lines {
-        let width = if code { mono::width } else { width };
         let lines = if multi {
             self.lines(r, code)
         } else {
@@ -147,10 +146,12 @@ impl Draft {
         let current = lines.partition_point(|range| range.start <= self.caret) - 1;
         let text = &self.body[lines[current].clone()];
         let at = self.caret - lines[current].start;
-        let x = if !code && bidi::directional(text) {
+        let x = if code {
+            mono::width(&text[..at], 15)
+        } else if bidi::directional(text) {
             bidi::caret_x(text, 15, at)
         } else {
-            width(&text[..at], 15)
+            caret_x(text, 15, at)
         } as i32;
         let first = (current + 1).saturating_sub((r.height / 22).max(1) as usize);
         Lines {

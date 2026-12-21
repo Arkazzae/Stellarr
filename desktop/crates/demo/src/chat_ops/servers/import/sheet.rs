@@ -2,8 +2,8 @@
 use super::*;
 mod details;
 use crate::{
-    BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, draw, width,
-    wrap,
+    BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, caret_x,
+    draw, wrap,
 };
 use stellarr_ui::text::Face;
 
@@ -604,7 +604,7 @@ impl Item {
                 } else {
                     &self.text
                 };
-                let caret = width(&field.body[..field.caret], 14);
+                let caret = caret_x(&field.body, 14, field.caret);
                 let start = r.x + 14
                     - if focused {
                         caret.saturating_sub(r.width.saturating_sub(30)) as i32
@@ -617,8 +617,8 @@ impl Item {
                         if focused {
                             let sel = field.selection();
                             if !sel.is_empty() {
-                                let a = width(&field.body[..sel.start], 14);
-                                let b = width(&field.body[..sel.end], 14);
+                                let a = caret_x(&field.body, 14, sel.start);
+                                let b = caret_x(&field.body, 14, sel.end);
                                 s.fill(
                                     Rect::new(start + a as i32, r.y + 12, b.saturating_sub(a), 20),
                                     BRAND,

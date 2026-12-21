@@ -313,7 +313,7 @@ impl ChatScene {
                 // `.dm-find input` and `.fr-find input` are 13 px, the add
                 // form's 14.
                 let size = if search { 13 } else { 14 };
-                let at = width(&field.body[..field.caret], size) as i32;
+                let at = caret_x(&field.body, size, field.caret) as i32;
                 let start = x - (x + at + 12 - right).max(0);
                 s.with_clip(Rect::new(x, r.y, (right - x - 6) as u32, r.height), |s| {
                     if field.body.is_empty() {

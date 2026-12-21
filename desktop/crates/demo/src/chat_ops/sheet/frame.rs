@@ -2306,7 +2306,7 @@ fn field(
             }
             return;
         }
-        let at = face.width(&body[..caret.min(body.len())]);
+        let at = face.caret_x(body, caret);
         let left = inner.x - at.saturating_sub(inner.width.saturating_sub(4)) as i32;
         face.draw(s, left, r.y + (r.height as i32 - 18) / 2, body, INK);
         if on {

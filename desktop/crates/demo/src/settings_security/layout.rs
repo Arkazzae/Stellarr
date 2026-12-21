@@ -275,7 +275,7 @@ impl ChatScene {
                     } else {
                         (draft.body.as_str(), draft.caret)
                     };
-                    let caret = width(&body[..at], 15);
+                    let caret = caret_x(body, 15, at);
                     let start =
                         inner.x - caret.saturating_sub(inner.width.saturating_sub(4)) as i32;
                     if focused && draft.anchor.is_some() {

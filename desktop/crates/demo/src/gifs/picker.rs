@@ -313,7 +313,7 @@ impl ChatScene {
                 p.focus = Target::Search;
                 if let Some((x, _)) = self.pointer {
                     let left = g.input.x + 33;
-                    let shift = (width(&p.query.body[..p.query.caret], 15) + 2)
+                    let shift = (caret_x(&p.query.body, 15, p.query.caret) + 2)
                         .saturating_sub(g.input.width.saturating_sub(41));
                     p.query.caret = caret_at(&p.query.body, 15, (x - left).max(0) as u32 + shift);
                     p.query.anchor = None;
@@ -437,19 +437,13 @@ impl ChatScene {
             } else {
                 let before = &p.query.body[..p.query.caret];
                 let after = &p.query.body[p.query.caret..];
-                let caret = width(before, 15);
+                let caret = caret_x(&p.query.body, 15, p.query.caret);
                 let x = input.x - (caret + 2).saturating_sub(input.width) as i32;
                 if p.query.anchor.is_some() {
                     let sel = p.query.selection();
-                    s.fill(
-                        Rect::new(
-                            x + width(&p.query.body[..sel.start], 15) as i32,
-                            y,
-                            width(&p.query.body[sel], 15),
-                            18,
-                        ),
-                        BRAND,
-                    )
+                    let a = caret_x(&p.query.body, 15, sel.start);
+                    let b = caret_x(&p.query.body, 15, sel.end);
+                    s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), 18), BRAND)
                 }
                 draw(s, x, y, &format!("{before}{}{after}", p.preedit), 15, INK);
                 if p.focus == Target::Search {

@@ -481,7 +481,7 @@ impl ChatScene {
                         // The value is drawn as dots whatever it holds.
                         let dots = "•".repeat(p.field.body.chars().count());
                         let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
-                        let offset = width(&dots[..caret], 14) as i32;
+                        let offset = caret_x(&dots, 14, caret) as i32;
                         let start = r.x + 12 - (offset + 24 - r.width as i32).max(0);
                         // `.set-input`, 14/400.
                         s.with_clip(r, |s| {

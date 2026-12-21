@@ -43,7 +43,7 @@ pub(super) fn inner(r: Rect, lead: Option<&str>, toggle: Option<&str>) -> Rect {
 
 /// How far the text scrolls left so the caret stays inside the box.
 pub(super) fn shift(value: &str, caret: usize, room: u32) -> i32 {
-    (width(&value[..caret.min(value.len())], 15) as i32 + 2 - room as i32).max(0)
+    (caret_x(value, 15, caret.min(value.len())) as i32 + 2 - room as i32).max(0)
 }
 
 pub(super) struct Pen<'a> {
@@ -197,7 +197,7 @@ impl<'a> Pen<'a> {
                 }
                 draw(s, text.x - offset, text.y, f.value, 15, INK);
                 if let Some(c) = f.caret {
-                    let at = text.x - offset + width(&f.value[..c.min(f.value.len())], 15) as i32;
+                    let at = text.x - offset + caret_x(f.value, 15, c.min(f.value.len())) as i32;
                     s.fill(Rect::new(at, text.y, 1, 20), INK);
                 }
             });

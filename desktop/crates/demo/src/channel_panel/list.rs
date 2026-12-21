@@ -1033,7 +1033,7 @@ fn query_left(field: Rect) -> i32 {
 /// Horizontal scroll of the search field that keeps the caret in view.
 fn query_shift(q: &Draft, field: Rect) -> i32 {
     let room = right(field) - 10 - query_left(field);
-    (width(&q.body[..q.caret], 13) as i32 - room + 2).max(0)
+    (caret_x(&q.body, 13, q.caret) as i32 - room + 2).max(0)
 }
 
 impl ChatScene {
@@ -1150,15 +1150,15 @@ impl ChatScene {
                 let origin = left - query_shift(&p.query, field);
                 let sel = p.query.selection();
                 if !sel.is_empty() {
-                    let a = width(&p.query.body[..sel.start], 13) as i32;
-                    let b = width(&p.query.body[..sel.end], 13) as i32;
+                    let a = caret_x(&p.query.body, 13, sel.start) as i32;
+                    let b = caret_x(&p.query.body, 13, sel.end) as i32;
                     s.fill(Rect::new(origin + a, y, (b - a) as u32, 18), SOFT)
                 }
                 draw(s, origin, y, &p.query.body, 13, INK)
             }
             if active {
                 let x = left - query_shift(&p.query, field)
-                    + width(&p.query.body[..p.query.caret], 13) as i32;
+                    + caret_x(&p.query.body, 13, p.query.caret) as i32;
                 s.fill(Rect::new(x, y, 1, 18), LILAC)
             }
         });

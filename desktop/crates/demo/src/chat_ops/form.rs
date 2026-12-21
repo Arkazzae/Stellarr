@@ -163,7 +163,7 @@ impl Tools {
             } else {
                 (f.body.as_str(), f.caret)
             };
-            let caret = width(&body[..at], 15);
+            let caret = caret_x(body, 15, at);
             let start = if active {
                 x - caret.saturating_sub(w.saturating_sub(4)) as i32
             } else {

@@ -775,7 +775,7 @@ impl Login {
         let input = self.input(f, &shown, "");
         let inner = pen::inner(r, input.lead, input.toggle);
         let x = inner.x - pen::shift(&shown.0, shown.1, inner.width)
-            + width(&shown.0[..shown.1], 15) as i32;
+            + caret_x(&shown.0, 15, shown.1) as i32;
         Some((x, inner.y + 22))
     }
 

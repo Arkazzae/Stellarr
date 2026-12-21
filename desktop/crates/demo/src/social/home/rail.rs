@@ -379,7 +379,7 @@ impl ChatScene {
         icon(s, "search", r.x + 8, r.y + 8, 15, DIM);
         let x = r.x + 32;
         let right = r.x + r.width as i32 - 8;
-        let at = width(&field.body[..field.caret], 14) as i32;
+        let at = caret_x(&field.body, 14, field.caret) as i32;
         let start = x - (x + at + 4 - right).max(0);
         s.with_clip(
             Rect::new(x, r.y, (right - x).max(0) as u32, r.height),

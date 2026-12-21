@@ -501,7 +501,7 @@ fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &s
     let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
     s.with_clip(inner, |s| {
         let y = r.y + (r.height as i32 - 18) / 2;
-        let caret = width(&d.body[..d.caret], 14);
+        let caret = caret_x(&d.body, 14, d.caret);
         let left = inner.x
             - if focused {
                 caret.saturating_sub(inner.width.saturating_sub(4)) as i32
@@ -510,8 +510,8 @@ fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &s
             };
         if focused && d.anchor.is_some() {
             let sel = d.selection();
-            let a = width(&d.body[..sel.start], 14);
-            let b = width(&d.body[..sel.end], 14);
+            let a = caret_x(&d.body, 14, sel.start);
+            let b = caret_x(&d.body, 14, sel.end);
             s.fill(
                 Rect::new(left + a as i32, y - 1, b.saturating_sub(a), 20),
                 BRAND,
@@ -553,7 +553,7 @@ pub(super) fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
             draw(s, inner.x, y + 1, line, 14, INK);
             if focused && i == at {
                 let end = (d.caret - start).min(line.len());
-                let x = inner.x + width(&line[..end], 14) as i32;
+                let x = inner.x + caret_x(line, 14, end) as i32;
                 s.fill(Rect::new(x, y, 1, 20), LILAC);
             }
         }

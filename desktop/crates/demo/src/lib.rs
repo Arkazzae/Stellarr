@@ -3,7 +3,7 @@
 use stellarr_client::tr;
 use stellarr_ui::{
     paint::{Color, Rect, Surface},
-    text::{draw, width, wrap},
+    text::{caret_x, draw, width, wrap},
     timeline::Timeline,
 };
 

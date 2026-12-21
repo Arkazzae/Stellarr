@@ -464,7 +464,7 @@ impl Picker {
             }
             draw(s, field.x + 12, field.y + 10, &time.body, 14, INK);
             if focused {
-                let caret = width(&time.body[..time.caret], 14) as i32;
+                let caret = caret_x(&time.body, 14, time.caret) as i32;
                 s.fill(Rect::new(field.x + 12 + caret, field.y + 9, 1, 20), LILAC);
             }
         });

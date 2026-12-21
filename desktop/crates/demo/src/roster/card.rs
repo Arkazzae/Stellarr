@@ -244,7 +244,7 @@ impl ChatScene {
         let m = self.card_person(c)?;
         let r = self.profile_layout(c, m).input()?;
         (c.active == Button::Input).then_some((
-            r.x + width(&c.draft.body[..c.draft.caret], 15).min(r.width) as i32,
+            r.x + caret_x(&c.draft.body, 15, c.draft.caret).min(r.width) as i32,
             r.y + 22,
         ))
     }

@@ -342,7 +342,7 @@ impl Grid {
         let x = f.x + 32;
         let area = Rect::new(x, f.y, f.width.saturating_sub(66), f.height);
         s.with_clip(area, |s| {
-            let caret = width(&t.text.body[..t.text.caret], 14);
+            let caret = caret_x(&t.text.body, 14, t.text.caret);
             let start = x - caret.saturating_sub(area.width.saturating_sub(2)) as i32;
             if t.text.body.is_empty() {
                 draw(s, x, f.y + 8, web!("emoji.search"), 14, DIM)

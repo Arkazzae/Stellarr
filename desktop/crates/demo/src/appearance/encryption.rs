@@ -986,7 +986,7 @@ impl ChatScene {
         s.rounded(r, 8, FIELD);
         let dots = "•".repeat(d.body.chars().count());
         let at = d.body[..d.caret].chars().count() * '•'.len_utf8();
-        let caret = width(&dots[..at], 14) as i32;
+        let caret = caret_x(&dots, 14, at) as i32;
         let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
         let x = inner.x - (caret + 2 - inner.width as i32).max(0);
         let y = r.y + (r.height as i32 - 18) / 2;
