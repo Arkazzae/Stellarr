@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 
 /// Bumped whenever a message changes shape; the helper says which it speaks.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 /// The longest message either side accepts: room for a 16 MiB shared file in
 /// base64 inside one bridge request or reply.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -65,7 +65,14 @@ pub mod modifiers {
     pub const MIDDLE_BUTTON: u32 = 1 << 5;
     pub const RIGHT_BUTTON: u32 = 1 << 6;
     pub const COMMAND: u32 = 1 << 7;
+    /// The key is on the numeric keypad.
+    pub const IS_KEY_PAD: u32 = 1 << 9;
+    /// The left or the right one of a pair, such as Shift.
+    pub const IS_LEFT: u32 = 1 << 10;
+    pub const IS_RIGHT: u32 = 1 << 11;
     pub const ALT_GR: u32 = 1 << 12;
+    /// The system repeats a key held down.
+    pub const IS_REPEAT: u32 = 1 << 13;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +207,17 @@ pub enum ToHelper {
         slot: u32,
     },
     Close,
+    /// The answer to the page's `PointerLock(true)`: the app holds the
+    /// pointer for it (true), or it refused or let go (false), as Esc does.
+    PointerLock(bool),
+    /// How far the pointer moved while the page holds it, in the page's
+    /// own pixels (the app's logical pixels).
+    Motion {
+        dx: f32,
+        dy: f32,
+    },
+    /// The app left the page's full screen, so the page leaves it too.
+    LeaveFullscreen,
 }
 
 /// What the helper tells the app.
@@ -290,6 +308,12 @@ pub enum FromHelper {
         status: i32,
     },
     Closed,
+    /// The page asks to hold the pointer (true) or gave it back (false).
+    PointerLock(bool),
+    /// Text the page copied, for the system's clipboard.
+    Clipboard {
+        text: String,
+    },
 }
 
 #[derive(Default)]
@@ -516,6 +540,15 @@ impl Message for ToHelper {
             ToHelper::Close => {
                 o.u8(13);
             }
+            ToHelper::PointerLock(on) => {
+                o.u8(14).bool(*on);
+            }
+            ToHelper::Motion { dx, dy } => {
+                o.u8(15).f32(*dx).f32(*dy);
+            }
+            ToHelper::LeaveFullscreen => {
+                o.u8(16);
+            }
         }
         o.0
     }
@@ -610,6 +643,12 @@ impl Message for ToHelper {
             11 => ToHelper::Push { body: i.str()? },
             12 => ToHelper::Release { slot: i.u32()? },
             13 => ToHelper::Close,
+            14 => ToHelper::PointerLock(i.bool()?),
+            15 => ToHelper::Motion {
+                dx: i.f32()?,
+                dy: i.f32()?,
+            },
+            16 => ToHelper::LeaveFullscreen,
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -705,6 +744,12 @@ impl Message for FromHelper {
             }
             FromHelper::TakeFocus { next } => {
                 o.u8(19).bool(*next);
+            }
+            FromHelper::PointerLock(on) => {
+                o.u8(20).bool(*on);
+            }
+            FromHelper::Clipboard { text } => {
+                o.u8(21).str(text);
             }
         }
         o.0
@@ -804,6 +849,8 @@ impl Message for FromHelper {
                 path: i.str()?,
             },
             19 => FromHelper::TakeFocus { next: i.bool()? },
+            20 => FromHelper::PointerLock(i.bool()?),
+            21 => FromHelper::Clipboard { text: i.str()? },
             _ => return Err(invalid("tag")),
         };
         i.end()?;
@@ -923,6 +970,9 @@ mod tests {
         });
         round(ToHelper::Release { slot: 2 });
         round(ToHelper::Close);
+        round(ToHelper::PointerLock(true));
+        round(ToHelper::Motion { dx: -3.5, dy: 12.0 });
+        round(ToHelper::LeaveFullscreen);
         round(FromHelper::Hello {
             protocol: PROTOCOL,
             engine: "158".into(),
@@ -991,6 +1041,10 @@ mod tests {
         });
         round(FromHelper::Crashed { status: 1 });
         round(FromHelper::Closed);
+        round(FromHelper::PointerLock(false));
+        round(FromHelper::Clipboard {
+            text: "kopia ą".into(),
+        });
     }
 
     #[test]

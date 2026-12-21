@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Input</title>
+<style>
+  body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
+  .c { position: absolute; box-sizing: border-box }
+  #pad { left: 20px; top: 20px; width: 360px; height: 200px; background: #334455 }
+  #pick { left: 420px; top: 20px; width: 200px; height: 30px }
+  #pick option { background: rgb(12, 200, 34); color: #000 }
+  #text { left: 20px; top: 260px; width: 360px; height: 30px }
+  #write { left: 420px; top: 260px; width: 200px; height: 30px }
+</style>
+</head>
+<body>
+<div class="c" id="pad"></div>
+<select class="c" id="pick">
+  <option>one</option><option>two</option><option>three</option><option>four</option>
+</select>
+<input class="c" id="text" value="kopia ą" autocomplete="off">
+<button class="c" id="write">write</button>
+<script>
+  // Every finding goes to the console as one line: "input <what> <json>".
+  const log = (what, value = "") => console.log("input " + what + " " + JSON.stringify(value));
+  const el = id => document.getElementById(id);
+  const pad = el("pad");
+
+  pad.addEventListener("mousedown", () => {
+    pad.requestPointerLock().then(() => log("locked", true), e => log("lockfailed", e.name));
+  });
+  document.addEventListener("pointerlockchange", () => log("lockchange", document.pointerLockElement?.id ?? null));
+  document.addEventListener("pointerlockerror", () => log("lockerror", true));
+  const moved = [0, 0];
+  let pointermoves = 0;
+  pad.addEventListener("mousemove", e => {
+    if (document.pointerLockElement !== pad) return;
+    moved[0] += e.movementX;
+    moved[1] += e.movementY;
+    log("moved", moved);
+  });
+  pad.addEventListener("pointermove", e => {
+    if (document.pointerLockElement === pad) log("pointermoves", ++pointermoves);
+  });
+  pad.addEventListener("click", () => log("padclick", document.pointerLockElement?.id ?? null));
+
+  document.addEventListener("keydown", e => {
+    log("keydown", [e.key, e.code, e.repeat]);
+    if (e.code === "KeyU") document.exitPointerLock();
+  });
+  document.addEventListener("keyup", e => log("keyup", [e.key, e.code]));
+  el("text").addEventListener("input", () => log("input", el("text").value));
+
+  el("pick").addEventListener("change", () => log("pick", el("pick").value));
+  el("write").addEventListener("click", () => {
+    navigator.clipboard.writeText("napisane ż").then(() => log("written", true), e => log("written", e.name));
+  });
+  document.addEventListener("copy", e => log("copyevent", e.isTrusted));
+  log("early", typeof window.__stellarrInput === "object");
+  log("ready", true);
+</script>
+</body>
+</html>

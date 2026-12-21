@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "id": "input",
+  "name": "Input",
+  "version": "1.0.0",
+  "description": "Checks pointer lock, copying, select lists and held keys in the desktop engine.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1,
+  "permissions": ["input.pointerLock", "clipboard.write"]
+}

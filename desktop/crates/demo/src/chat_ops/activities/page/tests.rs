@@ -478,6 +478,189 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn raw(code: &str, key: Option<&str>, down: bool, repeat: bool) -> Event {
+    Event::Raw(RawKey {
+        code: code.into(),
+        key: key.map(String::from),
+        down,
+        repeat,
+        modifiers: 0,
+    })
+}
+
+#[test]
+fn held_keys_reach_a_page_as_they_are_and_come_up_when_it_loses_them() {
+    let dir = folder("raw");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let keys = |w: &setup::Watch| -> Vec<String> {
+        w.lines(1)
+            .into_iter()
+            .filter(|l| l.starts_with("key "))
+            .collect()
+    };
+    assert!(!c.wants_raw_keys());
+    let area = content(&c);
+    click(&mut c, Rect::new(area.x + 50, area.y + 50, 1, 1));
+    until(&mut c, "the focus", |_| watch.said(1, "focus true"));
+    assert!(c.wants_raw_keys());
+    // W held: down with what it types, the system's repeat, no up yet.
+    c.event(raw("KeyW", Some("w"), true, false), 0);
+    c.event(Event::Text("w".into()), 0);
+    c.event(raw("KeyW", Some("w"), true, true), 0);
+    c.event(Event::Text("w".into()), 0);
+    let repeat = modifiers::IS_REPEAT;
+    until(&mut c, "the repeat", |_| {
+        watch.said(1, &format!("key Down 87 119 {repeat}"))
+    });
+    until(&mut c, "its characters", |_| keys(&watch).len() == 4);
+    assert_eq!(
+        keys(&watch),
+        [
+            "key Down 87 119 0",
+            "key Char 119 119 0",
+            format!("key Down 87 119 {repeat}").as_str(),
+            "key Char 119 119 0",
+        ]
+    );
+    // What a press means besides goes nowhere; Enter still types its line.
+    c.event(raw("Enter", None, true, false), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    c.event(raw("Enter", None, false, false), 0);
+    until(&mut c, "Enter", |_| watch.said(1, "key Up 13 0 0"));
+    let enter: Vec<_> = keys(&watch).into_iter().skip(4).collect();
+    assert_eq!(
+        enter,
+        ["key Down 13 0 0", "key Char 13 13 0", "key Up 13 0 0"]
+    );
+    // An up for a key that went down elsewhere is not passed on.
+    c.event(raw("KeyQ", Some("q"), false, false), 0);
+    // Esc takes the keyboard back: W comes up before the page loses it.
+    c.event(Event::Key(Key::Escape), 0);
+    until(&mut c, "the blur", |_| watch.said(1, "focus false"));
+    let lines = watch.lines(1);
+    let up = lines.iter().position(|l| l == "key Up 87 119 0").unwrap();
+    let blur = lines.iter().position(|l| l == "focus false").unwrap();
+    assert!(up < blur);
+    assert!(!lines.iter().any(|l| l.starts_with("key Up 81")));
+    assert!(!c.wants_raw_keys());
+    // Its own release later finds nothing down.
+    c.event(raw("KeyW", Some("w"), false, false), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    c.receive_activity(0);
+    assert_eq!(
+        watch
+            .lines(1)
+            .iter()
+            .filter(|l| *l == "key Up 87 119 0")
+            .count(),
+        1
+    );
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_page_holds_the_pointer_goes_full_screen_and_copies() {
+    let dir = folder("lock");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    own(&mut c, handle, page(0));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let area = content(&c);
+    let inside = Rect::new(area.x + 50, area.y + 50, 1, 1);
+    let ask = |c: &mut ChatScene, what: &str| c.event(Event::Text(format!("fake:{what}")), 0);
+    // Asked before the page has the keyboard: refused.
+    shared(&c).note(Note::PointerLock(true));
+    c.receive_activity(0);
+    assert!(!c.pointer_lock());
+    until(&mut c, "the refusal", |_| watch.said(1, "lock false"));
+    // The page asks after a press; the app holds the pointer and says so.
+    click(&mut c, inside);
+    ask(&mut c, "lock");
+    until(&mut c, "the request", |c| c.pointer_lock());
+    c.pointer_held(true);
+    until(&mut c, "the answer", |_| watch.said(1, "lock true"));
+    c.pointer_motion(2.0, -1.5);
+    until(&mut c, "the motion", |_| watch.said(1, "motion 2 -1.5"));
+    // The pointer stays where it was for the page.
+    let moves = |w: &setup::Watch| {
+        w.lines(1)
+            .iter()
+            .filter(|l| l.starts_with("pointer"))
+            .count()
+    };
+    let before = moves(&watch);
+    c.event(Event::Move(area.x + 300, area.y + 200), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(moves(&watch), before);
+    // Esc gives the pointer back and does nothing else.
+    assert!(c.event(Event::Key(Key::Escape), 0));
+    assert!(!c.pointer_lock());
+    until(&mut c, "the release", |_| {
+        watch.lines(1).iter().filter(|l| *l == "lock false").count() == 2
+    });
+    assert!(session(&c).body.focused());
+    // The page lets go itself.
+    ask(&mut c, "lock");
+    until(&mut c, "the request", |c| c.pointer_lock());
+    c.pointer_held(true);
+    ask(&mut c, "unlock");
+    until(&mut c, "the page letting go", |c| !c.pointer_lock());
+    // The window losing the focus gives it back too.
+    ask(&mut c, "lock");
+    until(&mut c, "the request", |c| c.pointer_lock());
+    c.pointer_held(true);
+    c.event(Event::Blur, 0);
+    assert!(!c.pointer_lock());
+
+    // The page's own full screen takes the activity's along, and back.
+    ask(&mut c, "full");
+    until(&mut c, "full screen", |c| {
+        c.activity_mode() == Some(Mode::Full)
+    });
+    ask(&mut c, "windowed");
+    until(&mut c, "back", |c| c.activity_mode() == Some(Mode::Room));
+    // Leaving the activity's full screen takes the page out of its own.
+    ask(&mut c, "full");
+    until(&mut c, "full screen", |c| {
+        c.activity_mode() == Some(Mode::Full)
+    });
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    until(&mut c, "the page told", |_| {
+        watch.said(1, "leave-fullscreen")
+    });
+    // Full screen the person chose stays when the page leaves its own.
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    click(&mut c, Rect::new(400, 300, 1, 1));
+    shared(&c).note(Note::Fullscreen(true));
+    shared(&c).note(Note::Fullscreen(false));
+    c.receive_activity(0);
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
+
+    // What the page copies right after a press reaches the clipboard.
+    let _ = c.take_action();
+    ask(&mut c, "copy kopia ą");
+    until(&mut c, "the copy", |c| {
+        c.take_action() == Some(Action::Copy("kopia ą".into()))
+    });
+    // Not once the page has lost the keyboard.
+    c.event(Event::Key(Key::Escape), 0);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!session(&c).body.focused());
+    shared(&c).note(Note::Copied("później".into()));
+    c.receive_activity(0);
+    assert_eq!(c.take_action(), None);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
     let dir = folder("stage");

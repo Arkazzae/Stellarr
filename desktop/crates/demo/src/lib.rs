@@ -66,7 +66,7 @@ mod login;
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
 pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
-pub use stellarr_ui::input::{Cursor, Event, Key};
+pub use stellarr_ui::input::{Cursor, Event, Key, RawKey};
 use stellarr_ui::{animation::Fade, input::Focus, text::caret_at};
 
 const CHANNELS: [&str; 4] = ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"];
@@ -437,6 +437,9 @@ impl ChatScene {
     }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
+        if self.pointer_event(&event) {
+            return true;
+        }
         if matches!(event, Event::Blur) {
             self.blur_memo();
         }

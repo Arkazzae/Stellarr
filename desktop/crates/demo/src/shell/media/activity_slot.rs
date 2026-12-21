@@ -39,6 +39,7 @@
 //! in this module's own tests, the slot shows the activity's mark and name.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::input::RawKey;
 
 /// The activity's part of the stage, as the activity needs it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -105,6 +106,8 @@ pub(crate) enum SlotInput {
     /// Text an input method is still composing.
     Preedit(String),
     Key(SlotKey),
+    /// A key as it is, for an activity that takes keys so.
+    Raw(RawKey),
     /// The activity answers true when it moved within itself.
     Tab {
         reverse: bool,
@@ -404,6 +407,10 @@ impl ChatScene {
             }
             Event::Preedit(t) => {
                 self.stage_activity_input(SlotInput::Preedit(t.clone()));
+                true
+            }
+            Event::Raw(key) => {
+                self.stage_activity_input(SlotInput::Raw(key.clone()));
                 true
             }
             Event::Key(k) => match SlotKey::of(*k) {

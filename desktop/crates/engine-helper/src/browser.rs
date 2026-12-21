@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 use stellarr_engine::wire::{self, FromHelper, KeyKind, Pointer, Rect, ToHelper};
 
+mod inject;
+mod popup;
+
 type Job = Box<dyn FnOnce() + Send>;
 
 unsafe extern "C" fn execute(this: *mut cef::cef_task_t) {
@@ -242,11 +245,6 @@ unsafe extern "C" fn paint(
     // for the duration of the call.
     unsafe {
         let _browser = Ref::adopt(browser);
-        if kind != cef::PET_VIEW {
-            // A `<select>` list or similar: drawn by the page in a real window.
-            note(2, format!("popup painted {width}x{height}"));
-            return;
-        }
         let (width, height) = (width.max(0) as u32, height.max(0) as u32);
         let dirty = std::slice::from_raw_parts(rects, count)
             .iter()
@@ -259,23 +257,45 @@ unsafe extern "C" fn paint(
                 )
             })
             .fold(Rect::default(), Rect::union);
-        let painted = state().publisher.lock().unwrap().paint(
+        // A `<select>` list or the like goes over the view's picture.
+        let list = kind == cef::PET_POPUP;
+        let scale = state().view.lock().unwrap().scale;
+        let composed = popup::paint(
+            list,
             buffer.cast(),
-            width as usize * 4,
+            (width, height),
+            dirty,
+            scale,
+            |pixels, width, height, dirty| publish(pixels.as_ptr(), width, height, dirty),
+        );
+        if composed.is_none() && !list {
+            publish(buffer.cast(), width, height, dirty)
+        }
+    }
+}
+
+/// Shares a whole BGRA picture whose `dirty` part changed with the app.
+///
+/// # Safety
+/// `source` must be valid for reads of `width * 4 * height` bytes.
+unsafe fn publish(source: *const u8, width: u32, height: u32, dirty: Rect) {
+    // SAFETY: forwarded from the caller.
+    let painted = unsafe {
+        state()
+            .publisher
+            .lock()
+            .unwrap()
+            .paint(source, width as usize * 4, width, height, dirty)
+    };
+    match painted {
+        Ok(Some((slot, dirty))) => tell(FromHelper::Frame {
+            slot,
             width,
             height,
             dirty,
-        );
-        match painted {
-            Ok(Some((slot, dirty))) => tell(FromHelper::Frame {
-                slot,
-                width,
-                height,
-                dirty,
-            }),
-            Ok(None) => {}
-            Err(e) => note(4, format!("picture not shared: {e}")),
-        }
+        }),
+        Ok(None) => {}
+        Err(e) => note(4, format!("picture not shared: {e}")),
     }
 }
 
@@ -286,7 +306,22 @@ unsafe extern "C" fn popup_show(
 ) {
     // SAFETY: the browser's reference is ours.
     let _browser = unsafe { Ref::adopt(browser) };
-    note(2, format!("popup shown: {}", show != 0));
+    popup::show(show != 0);
+    invalidate();
+}
+
+unsafe extern "C" fn popup_size(
+    _this: *mut cef::cef_render_handler_t,
+    browser: *mut cef::cef_browser_t,
+    rect: *const cef::cef_rect_t,
+) {
+    // SAFETY: the browser's reference is ours; CEF lends the rect.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        if let Some(rect) = rect.as_ref() {
+            popup::size(rect)
+        }
+    }
 }
 
 unsafe extern "C" fn start_dragging(
@@ -312,6 +347,7 @@ fn render() -> Ref<cef::cef_render_handler_t> {
     cef.get_screen_info = Some(screen_info);
     cef.on_paint = Some(paint);
     cef.on_popup_show = Some(popup_show);
+    cef.on_popup_size = Some(popup_size);
     cef.start_dragging = Some(start_dragging);
     Object::create(cef, ())
 }
@@ -352,6 +388,7 @@ unsafe extern "C" fn after_created(
 ) {
     // SAFETY: the reference is ours and is kept until the browser closes.
     *state().browser.lock().unwrap() = unsafe { Ref::adopt(browser) };
+    inject::attach();
 }
 
 unsafe extern "C" fn before_close(
@@ -360,6 +397,7 @@ unsafe extern "C" fn before_close(
 ) {
     // SAFETY: the reference is ours.
     let _browser = unsafe { Ref::adopt(browser) };
+    inject::detach();
     state().browser.lock().unwrap().take();
     // SAFETY: on the UI thread, inside the message loop.
     unsafe { (lib().cef_quit_message_loop)() };
@@ -1008,6 +1046,7 @@ fn create(open: wire::Open) {
 
 fn mouse(x: i32, y: i32, modifiers: u32) -> cef::cef_mouse_event_t {
     let scale = state().view.lock().unwrap().scale;
+    let (x, y) = popup::aim(x, y, scale);
     cef::cef_mouse_event_t {
         x: (x as f32 / scale).round() as c_int,
         y: (y as f32 / scale).round() as c_int,
@@ -1142,6 +1181,10 @@ pub(crate) fn handle(message: ToHelper) {
             }
             ToHelper::CancelComposition => call!(host.ime_cancel_composition()),
             ToHelper::Focus(focus) => call!(host.set_focus(focus as c_int)),
+            ToHelper::PointerLock(granted) => inject::grant(granted),
+            ToHelper::Motion { dx, dy } => inject::motion(dx, dy),
+            // The app resizes the view itself.
+            ToHelper::LeaveFullscreen => call!(host.exit_fullscreen(0)),
             _ => {}
         }
     }

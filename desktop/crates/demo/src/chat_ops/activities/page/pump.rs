@@ -89,6 +89,12 @@ pub(super) enum Note {
     Peek,
     /// A download was saved under this name.
     Saved(String),
+    /// The page asks for the pointer (true) or let it go.
+    PointerLock(bool),
+    /// The page went into its own full screen, or left it.
+    Fullscreen(bool),
+    /// The page copied this text.
+    Copied(String),
 }
 
 /// The page's state as the pump last heard it.
@@ -391,6 +397,9 @@ impl Pump {
             FromHelper::Bridge { id, body } => self.bridge(engine, id, body),
             FromHelper::TakeFocus { next } => self.shared.note(Note::Left(next)),
             FromHelper::Downloaded { name, .. } => self.shared.note(Note::Saved(name)),
+            FromHelper::PointerLock(on) => self.shared.note(Note::PointerLock(on)),
+            FromHelper::Fullscreen(on) => self.shared.note(Note::Fullscreen(on)),
+            FromHelper::Clipboard { text } => self.shared.note(Note::Copied(text)),
             FromHelper::Crashed { .. } => self.shared.fail(Failure::Stopped),
             FromHelper::Closed if !self.stopping => self.shared.fail(Failure::Stopped),
             #[cfg(test)]

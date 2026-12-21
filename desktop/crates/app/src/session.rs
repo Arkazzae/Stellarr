@@ -1116,6 +1116,10 @@ impl Session {
             .is_some_and(|chat| chat.receive_theme_file() | chat.receive_activity(now));
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
         let Some(update) = self.client.as_ref().and_then(Client::try_recv) else {
+            // What those raised, such as a page's copy, goes out at once.
+            if own && !self.switching && !self.signing_out && self.login.is_none() {
+                return self.perform(now, true);
+            }
             return own;
         };
         match update {

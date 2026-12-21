@@ -321,7 +321,10 @@ impl ChatScene {
     /// call's controls, as the main window's reach them.
     pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
         self.with_popout(|c| {
-            c.menu_event(&event) || c.stage_event(&event, now) || c.voice_event(&event)
+            c.pointer_event(&event)
+                || c.menu_event(&event)
+                || c.stage_event(&event, now)
+                || c.voice_event(&event)
         })
         .unwrap_or(false)
     }

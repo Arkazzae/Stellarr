@@ -353,6 +353,7 @@ impl ChatScene {
             SlotInput::Text(t) => (Event::Text(t.clone()), pointer),
             SlotInput::Preedit(t) => (Event::Preedit(t.clone()), pointer),
             SlotInput::Key(k) => (Event::Key(key(*k)), pointer),
+            SlotInput::Raw(k) => (Event::Raw(k.clone()), pointer),
             SlotInput::Tab { reverse } => {
                 return Some(s.body.tab(area, *reverse) == Tab::Took);
             }

@@ -1,9 +1,13 @@
 //! A stand-in for the activity helper that needs no browser engine, for tests
 //! of the app's side. It speaks the same protocol: it paints a test pattern,
 //! marks where the pointer went, asks the app one bridge question after
-//! `Open`, repeats every reply, push, key, wheel, text and focus it gets as
-//! a console line, and plays one second of a 440 Hz tone. The `stellarr-engine-fake` executable runs it
-//! as a process; [`crate::Engine::spawn_fake`] runs it on a thread.
+//! `Open`, repeats every reply, push, key, wheel, text, focus, pointer lock,
+//! motion and full-screen exit it gets as a console line, and plays one
+//! second of a 440 Hz tone. Text committed as `fake:<what>` makes it ask
+//! what a page asks: `fake:lock` and `fake:unlock` the pointer,
+//! `fake:full` and `fake:windowed` full screen, `fake:copy <text>` the
+//! clipboard. The `stellarr-engine-fake` executable runs it as a process;
+//! [`crate::Engine::spawn_fake`] runs it on a thread.
 
 use crate::frames::{Frames, Publisher};
 use crate::link::Link;
@@ -195,9 +199,29 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
             )))?,
             ToHelper::Wheel { x, y, dx, dy, .. } => send(echo(format!("wheel {x} {y} {dx} {dy}")))?,
             ToHelper::Compose { text, cursor } => send(echo(format!("compose {text} {cursor}")))?,
-            ToHelper::Commit { text } => send(echo(format!("commit {text}")))?,
+            ToHelper::Commit { text } => {
+                let asked = match text.strip_prefix("fake:") {
+                    Some("lock") => Some(FromHelper::PointerLock(true)),
+                    Some("unlock") => Some(FromHelper::PointerLock(false)),
+                    Some("full") => Some(FromHelper::Fullscreen(true)),
+                    Some("windowed") => Some(FromHelper::Fullscreen(false)),
+                    Some(rest) => rest
+                        .strip_prefix("copy ")
+                        .map(|copied| FromHelper::Clipboard {
+                            text: copied.into(),
+                        }),
+                    None => None,
+                };
+                send(echo(format!("commit {text}")))?;
+                if let Some(asked) = asked {
+                    send(asked)?;
+                }
+            }
             ToHelper::CancelComposition => send(echo("cancel".into()))?,
             ToHelper::Focus(on) => send(echo(format!("focus {on}")))?,
+            ToHelper::PointerLock(on) => send(echo(format!("lock {on}")))?,
+            ToHelper::Motion { dx, dy } => send(echo(format!("motion {dx} {dy}")))?,
+            ToHelper::LeaveFullscreen => send(echo("leave-fullscreen".into()))?,
             ToHelper::Close => {
                 send(FromHelper::Closed)?;
                 break;

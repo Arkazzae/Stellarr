@@ -18,11 +18,17 @@
 //! - `dock` is the dock state the host pushes to `session.shell.dock`;
 //! - `trouble` is the frame's own error, which offers the same reload;
 //! - `asks` is what the frame tells the host after the fact: a new picture,
-//!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved.
+//!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved,
+//!   the page's own full screen and what it copied;
+//! - `pointer_lock` is the browser holding the pointer for the frame's
+//!   `requestPointerLock`, which the app does with the system's pointer.
 //!
 //! Leaving, ending and the lease stay with the app and the room task. The
 //! keyboard rule is fixed: Esc is always the app's, and a body sees Tab only
 //! through `tab`, which keeps the focus inside or gives it back at an edge.
+//! A body that asks for keys as they are (`raw_keys`) gets each going down
+//! and coming up before what a press means, but never Esc, Tab, a paste or
+//! the call's shortcuts.
 use super::*;
 
 /// Where the focus went after a Tab inside a body.
@@ -47,6 +53,11 @@ pub(crate) enum Ask {
     Peek,
     /// A line for the app's notice.
     Notice(String),
+    /// The page went into its own full screen (true) and the activity's
+    /// follows, or it left it and the activity goes back.
+    Full(bool),
+    /// Text the page copied, for the system's clipboard.
+    Copy(String),
 }
 
 /// The full-screen dock as the app shows it.
@@ -92,6 +103,11 @@ pub(crate) trait Body: Send {
     fn blur(&mut self);
     /// Whether one of its stops has the focus.
     fn focused(&self) -> bool;
+    /// It has the keyboard and takes every key as it is, going down and
+    /// coming up (`Event::Raw`), as a game in a page does.
+    fn raw_keys(&self) -> bool {
+        false
+    }
     /// The app gave the activity its keyboard without a press or a Tab, as
     /// Enter on the stage's stop does. A body that hears keys only while it
     /// has the focus takes it here. Called again while the keyboard stays.
@@ -135,6 +151,16 @@ pub(crate) trait Body: Send {
     }
     /// The full-screen dock changed, or may have.
     fn dock(&mut self, _dock: Dock) {}
+    /// It holds the pointer or asks to: the app keeps the system's pointer
+    /// hidden in the window and hands on how it moves (`motion`).
+    fn pointer_lock(&self) -> bool {
+        false
+    }
+    /// The app's answer: it keeps the pointer (true), could not, or lets
+    /// it go, as Esc does.
+    fn hold_pointer(&mut self, _held: bool) {}
+    /// The held pointer moved by this much, in logical pixels.
+    fn motion(&mut self, _dx: f32, _dy: f32) {}
     /// It showed something from GIPHY, whose mark the app then shows.
     fn giphy(&self) -> bool {
         false

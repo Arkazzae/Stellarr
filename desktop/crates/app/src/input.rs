@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 use stellarr_client::voice::keys::{Bindings, Chord, TALK};
 use stellarr_demo::{ChatScene, Event, Key};
+use stellarr_ui::input::{RawKey, modifiers};
 use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
-    keyboard::{Key as WKey, ModifiersState, NamedKey},
+    keyboard::{Key as WKey, ModifiersState, NamedKey, PhysicalKey},
 };
 
 #[derive(Default)]
@@ -19,6 +20,11 @@ pub struct Input {
     /// A picture the last paste brought, as PNG, for the scene to take.
     pub picture: Option<Vec<u8>>,
     drops: Drops,
+    /// The last key press was the app's own: a shortcut, the talk key or a
+    /// chord being recorded.
+    claimed: bool,
+    /// Keys sent down raw and not yet up, by code.
+    held: Vec<String>,
 }
 
 /// Web `DropOverlay` `MAX_FILES`: a drop adds its first five files.
@@ -44,6 +50,25 @@ impl Drops {
         self.last = Some(at);
         self.count += 1;
         self.count <= DROP_FILES
+    }
+}
+
+/// A key event as the raw path needs it, taken before the event is used.
+struct Press {
+    code: Option<String>,
+    key: WKey,
+    down: bool,
+    repeat: bool,
+    synthetic: bool,
+}
+
+/// What a key types with the layout, as the web's `KeyboardEvent.key` has
+/// it for keys that type; None for the rest.
+fn typed(key: &WKey) -> Option<String> {
+    match key {
+        WKey::Character(text) => Some(text.to_string()),
+        WKey::Named(NamedKey::Space) => Some(" ".into()),
+        _ => None,
     }
 }
 
@@ -122,7 +147,107 @@ impl Input {
     pub fn hold_files(&mut self) {
         self.drops = Drops::default();
     }
+    /// What the window's event means for the scene, in order. A target
+    /// that wants keys as they are (`ChatScene::wants_raw_keys`) also gets
+    /// each key going down and coming up as `Event::Raw`, before what the
+    /// press means; never Esc, Tab, a paste, the call's shortcuts or keys
+    /// while an input method composes. Every key sent down comes up again,
+    /// at the latest when the window loses the focus.
     pub fn route(
+        &mut self,
+        event: WindowEvent,
+        scale: f64,
+        chat: Option<&mut ChatScene>,
+    ) -> Vec<Event> {
+        let press = match &event {
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic,
+                ..
+            } => Some(Press {
+                code: match key.physical_key {
+                    PhysicalKey::Code(code) => Some(web_code(code)),
+                    _ => None,
+                },
+                key: key.logical_key.clone(),
+                down: key.state.is_pressed(),
+                repeat: key.repeat,
+                synthetic: *is_synthetic,
+            }),
+            _ => None,
+        };
+        if matches!(event, WindowEvent::Focused(false)) {
+            let mut out = self.release_all();
+            out.extend(self.translate(event, scale));
+            return out;
+        }
+        let wants = press.is_some() && chat.as_deref().is_some_and(|chat| chat.wants_raw_keys());
+        let composing = self.composing;
+        self.claimed = false;
+        let meaning = self.route_one(event, scale, chat);
+        let Some(press) = press else {
+            return meaning.into_iter().collect();
+        };
+        let raw = self.raw(&press, wants && !composing);
+        raw.into_iter().chain(meaning).collect()
+    }
+
+    /// A key as it is, when it goes raw: a press the target wants that is
+    /// not the app's, or the release of one that went down raw.
+    fn raw(&mut self, press: &Press, wants: bool) -> Option<Event> {
+        let code = press.code.clone()?;
+        if !press.down {
+            let at = self.held.iter().position(|c| *c == code)?;
+            self.held.remove(at);
+            return Some(self.raw_event(code, &press.key, false, false));
+        }
+        let command = if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key()
+        };
+        let paste = matches!(&press.key, WKey::Character(k) if k.eq_ignore_ascii_case("v"))
+            && command
+            && !self.modifiers.alt_key();
+        let app = matches!(press.key, WKey::Named(NamedKey::Escape | NamedKey::Tab));
+        if !wants || press.synthetic || self.claimed || paste || app {
+            return None;
+        }
+        if !self.held.contains(&code) {
+            self.held.push(code.clone());
+        }
+        Some(self.raw_event(code, &press.key, true, press.repeat))
+    }
+
+    fn raw_event(&self, code: String, key: &WKey, down: bool, repeat: bool) -> Event {
+        let m = self.modifiers;
+        let bits = [
+            (m.shift_key(), modifiers::SHIFT),
+            (m.control_key(), modifiers::CONTROL),
+            (m.alt_key(), modifiers::ALT),
+            (m.super_key(), modifiers::META),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .fold(0, |all, (_, bit)| all | bit);
+        Event::Raw(RawKey {
+            code,
+            key: typed(key),
+            down,
+            repeat,
+            modifiers: bits,
+        })
+    }
+
+    /// Every key still down raw comes up.
+    fn release_all(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.held)
+            .into_iter()
+            .map(|code| self.raw_event(code, &WKey::Dead(None), false, false))
+            .collect()
+    }
+
+    fn route_one(
         &mut self,
         event: WindowEvent,
         scale: f64,
@@ -214,6 +339,7 @@ impl Input {
                     meta: m.super_key(),
                 };
                 if !key.repeat && chat.record_key(&chord) {
+                    self.claimed = true;
                     return Some(Event::Key(Key::Talk(false)));
                 }
                 if chat.rail_key_focus() && !m.control_key() && !m.alt_key() && !m.super_key() {
@@ -234,6 +360,7 @@ impl Input {
                 }
                 // The held talk key repeating: still its own, and nothing new.
                 if self.talk.as_ref().is_some_and(|t| t.code == chord.code) {
+                    self.claimed = true;
                     return None;
                 }
                 if let Some(v) = chat.voice.as_ref()
@@ -243,6 +370,7 @@ impl Input {
                     // A talk key that may not act now, or a single key in a text
                     // field, is an ordinary key: typing is never swallowed.
                     if action != Key::Talk(true) {
+                        self.claimed = true;
                         return Some(Event::Key(action));
                     }
                     if v.connected
@@ -252,6 +380,7 @@ impl Input {
                         && !(chord.single() && chat.typing())
                     {
                         self.talk = Some(chord);
+                        self.claimed = true;
                         return Some(Event::Key(action));
                     }
                 }
@@ -521,6 +650,108 @@ mod tests {
             Some(Event::Blur)
         ));
         assert!(!input.composing);
+    }
+
+    fn press(code: &str, key: WKey, down: bool) -> Press {
+        Press {
+            code: Some(code.into()),
+            key,
+            down,
+            repeat: false,
+            synthetic: false,
+        }
+    }
+
+    fn raw(event: Option<Event>) -> Option<RawKey> {
+        match event {
+            Some(Event::Raw(key)) => Some(key),
+            None => None,
+            other => panic!("not a raw key: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn held_keys_go_raw_and_come_up_once() {
+        let mut input = Input::default();
+        let w = || WKey::Character("w".into());
+        let down = raw(input.raw(&press("KeyW", w(), true), true)).unwrap();
+        assert_eq!(
+            down,
+            RawKey {
+                code: "KeyW".into(),
+                key: Some("w".into()),
+                down: true,
+                repeat: false,
+                modifiers: 0,
+            }
+        );
+        let again = Press {
+            repeat: true,
+            ..press("KeyW", w(), true)
+        };
+        assert!(raw(input.raw(&again, true)).unwrap().repeat);
+        assert_eq!(input.held, ["KeyW"]);
+        // The release goes raw even when the target no longer wants keys,
+        // and only once.
+        let up = raw(input.raw(&press("KeyW", w(), false), false)).unwrap();
+        assert!(!up.down && up.code == "KeyW");
+        assert!(input.raw(&press("KeyW", w(), false), true).is_none());
+        // A key that went down elsewhere does not come up raw.
+        assert!(input.raw(&press("KeyQ", w(), false), true).is_none());
+    }
+
+    #[test]
+    fn the_app_keeps_its_own_keys() {
+        let mut input = Input::default();
+        let a = || WKey::Character("a".into());
+        assert!(input.raw(&press("KeyA", a(), true), false).is_none());
+        for named in [NamedKey::Escape, NamedKey::Tab] {
+            assert!(
+                input
+                    .raw(&press("Escape", WKey::Named(named), true), true)
+                    .is_none()
+            );
+        }
+        let synthetic = Press {
+            synthetic: true,
+            ..press("KeyA", a(), true)
+        };
+        assert!(input.raw(&synthetic, true).is_none());
+        input.claimed = true;
+        assert!(input.raw(&press("KeyA", a(), true), true).is_none());
+        input.claimed = false;
+        // Paste stays the app's: it hands the page the system's text.
+        input.modifiers = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+        let paste = press("KeyV", WKey::Character("v".into()), true);
+        assert!(input.raw(&paste, true).is_none());
+        assert!(input.held.is_empty());
+        // Other chords go raw with their modifiers.
+        input.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        let chord = raw(input.raw(&press("KeyS", a(), true), true)).unwrap();
+        assert_eq!(chord.modifiers, modifiers::CONTROL | modifiers::SHIFT);
+    }
+
+    #[test]
+    fn losing_the_window_lets_every_held_key_go() {
+        let mut input = Input::default();
+        for code in ["KeyW", "ShiftLeft"] {
+            input.raw(&press(code, WKey::Character("w".into()), true), true);
+        }
+        let out = input.route(WindowEvent::Focused(false), 1., None);
+        let ups: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e {
+                Event::Raw(k) if !k.down => Some(k.code.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ups, ["KeyW", "ShiftLeft"]);
+        assert!(matches!(out.last(), Some(Event::Blur)));
+        assert!(input.held.is_empty());
     }
 }
 

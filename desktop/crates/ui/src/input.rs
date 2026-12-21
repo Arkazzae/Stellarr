@@ -17,6 +17,35 @@ pub enum Event {
     Blur,
     Drop(std::path::PathBuf),
     Extend(Key),
+    /// A physical key going down or up, for a target that wants every key
+    /// as it is, as a game does. Only sent while the scene asks for it; a
+    /// press is followed by its usual events.
+    Raw(RawKey),
+}
+
+/// A key as the keyboard has it: where it is, what it types with the
+/// layout, and whether it went down or came up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawKey {
+    /// The web's `KeyboardEvent.code` of the physical key, such as `KeyW`,
+    /// `ArrowUp`, `Space` or `ShiftLeft`.
+    pub code: String,
+    /// What it types with the layout, `KeyboardEvent.key`; None for keys
+    /// that type nothing.
+    pub key: Option<String>,
+    pub down: bool,
+    /// The system repeats a key held down.
+    pub repeat: bool,
+    /// [`modifiers`] held with it.
+    pub modifiers: u8,
+}
+
+/// The modifier bits of a [`RawKey`].
+pub mod modifiers {
+    pub const SHIFT: u8 = 1;
+    pub const CONTROL: u8 = 1 << 1;
+    pub const ALT: u8 = 1 << 2;
+    pub const META: u8 = 1 << 3;
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum Key {

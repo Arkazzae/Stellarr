@@ -7,6 +7,7 @@ mod input;
 mod instance;
 mod journal;
 mod notices;
+mod pointer;
 mod quads;
 mod session;
 use session::Session;
@@ -22,7 +23,7 @@ use stellarr_ui::paint::Surface;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
-    event::WindowEvent,
+    event::{DeviceEvent, DeviceId, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{
         CursorIcon, ResizeDirection, UserAttentionType, Window, WindowAttributes, WindowId,
@@ -467,6 +468,10 @@ struct State {
     /// When the next attempt to replace a lost GPU device is due, and how
     /// many have failed so far.
     recovery: Option<(Instant, u32)>,
+    /// The window with the keyboard focus, and the one holding the pointer
+    /// for an activity page.
+    focused: Option<Role>,
+    holding: Option<Role>,
 }
 
 impl State {
@@ -506,6 +511,8 @@ impl State {
             stage_bench,
             probe: None,
             recovery: None,
+            focused: None,
+            holding: None,
         };
         state
             .scene
@@ -663,6 +670,20 @@ impl State {
         let Some(role) = self.role(id) else {
             return Ok(());
         };
+        match event {
+            WindowEvent::Focused(true) => self.focused = Some(role),
+            WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
+            // A held pointer stays where it was for the scene; only its
+            // motion counts.
+            WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::CursorEntered { .. }
+                if self.holding == Some(role) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
         let now = self.start.elapsed().as_millis() as u64;
         if role == Role::Main {
             return self.handle_main(events, event, mode, now);
@@ -718,7 +739,7 @@ impl State {
                 }
             }
             _ if mode == Mode::Interactive => {
-                let action = main.input.route(
+                let actions = main.input.route(
                     event,
                     main.window.scale_factor(),
                     self.scene.shortcut_scene(),
@@ -737,7 +758,7 @@ impl State {
                 if pasted {
                     self.redraw(Cause::Input);
                 }
-                if let Some(action) = action {
+                for action in actions {
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.event(action, now) {
                         self.redraw(if hover {
@@ -792,24 +813,23 @@ impl State {
                 let scale = win.window.scale_factor();
                 let input = &mut win.input;
                 // The talk key and the call's shortcuts work here as well.
-                let action = self
+                let actions = self
                     .scene
                     .shortcut_scene()
                     .and_then(|chat| chat.with_popout(|c| input.route(event, scale, Some(c))))
-                    .flatten();
+                    .unwrap_or_default();
                 // The stage's window has no field to take pasted files.
                 input.pasted.clear();
                 input.picture = None;
-                let Some(action) = action else {
-                    return Ok(());
-                };
-                let hover = matches!(action, Event::Move(..) | Event::Leave);
-                if self.scene.popout_event(action, now) {
-                    self.redraw(if hover {
-                        Cause::Hover(Role::Popout)
-                    } else {
-                        Cause::Input
-                    });
+                for action in actions {
+                    let hover = matches!(action, Event::Move(..) | Event::Leave);
+                    if self.scene.popout_event(action, now) {
+                        self.redraw(if hover {
+                            Cause::Hover(Role::Popout)
+                        } else {
+                            Cause::Input
+                        });
+                    }
                 }
                 if let (Some(chat), Some(win)) = (self.scene.shortcut_scene(), &self.popout) {
                     win.window.set_cursor(cursor_icon(chat.popout_cursor()));
@@ -841,6 +861,49 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    fn window(&self, role: Role) -> Option<&Window> {
+        match role {
+            Role::Main => Some(&*self.main.window),
+            Role::Popout => self.popout.as_ref().map(|w| &*w.window),
+            Role::Pip => self.pip.as_ref().map(|w| &*w.window),
+        }
+    }
+
+    /// Keeps the system's pointer for an activity page that holds it, in
+    /// the window with the focus, and tells the page whether it could. Once
+    /// per turn.
+    fn sync_pointer(&mut self) {
+        let want = self
+            .scene
+            .shortcut_scene()
+            .is_some_and(|chat| chat.pointer_lock());
+        let target = self.focused.filter(|r| want && *r != Role::Pip);
+        if target == self.holding {
+            return;
+        }
+        if let Some(window) = self.holding.take().and_then(|r| self.window(r)) {
+            pointer::free(window);
+        }
+        let held = target.is_some_and(|r| self.window(r).is_some_and(pointer::hold));
+        if held {
+            self.holding = target;
+        }
+        if let Some(chat) = self.scene.shortcut_scene() {
+            chat.pointer_held(held)
+        }
+    }
+
+    /// The held pointer moved.
+    fn pointer_motion(&mut self, events: &ActiveEventLoop, delta: (f64, f64)) {
+        let Some(window) = self.holding.and_then(|r| self.window(r)) else {
+            return;
+        };
+        let (dx, dy) = pointer::motion(delta, window.scale_factor(), wayland(events));
+        if let Some(chat) = self.scene.shortcut_scene() {
+            chat.pointer_motion(dx, dy)
+        }
     }
 
     /// Opens and closes the windows besides the main one to match what the
@@ -1435,6 +1498,11 @@ impl ApplicationHandler<Wake> for App {
             s.scene.stop_activities(Duration::from_millis(1500));
         }
     }
+    fn device_event(&mut self, events: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let (Some(s), DeviceEvent::MouseMotion { delta }) = (&mut self.state, event) {
+            s.pointer_motion(events, delta)
+        }
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if let Some(state) = &mut self.state
             && let Err(err) = state.handle(events, id, event, self.mode)
@@ -1453,6 +1521,9 @@ impl ApplicationHandler<Wake> for App {
                     .notifications(&s.main.window, s.main.hidden || !s.main.drawable);
             }
             s.sync_windows(events, &self.wake, self.mode);
+            if interactive {
+                s.sync_pointer();
+            }
             if self.mode.live() {
                 s.sync_stage();
                 s.schedule(events);

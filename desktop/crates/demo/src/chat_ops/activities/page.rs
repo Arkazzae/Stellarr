@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{Caller, DockState, Page, dock_push, volume_push};
 use stellarr_engine::wire::{Button, Pointer, modifiers};
 use stellarr_engine::{Open, ToHelper};
+use stellarr_ui::input::RawKey;
 
 mod keys;
 mod pump;
@@ -38,6 +39,20 @@ const CLICK_PX: i32 = 4;
 /// The box a page starts in when the app has not given it one.
 const FIRST: (u32, u32) = (960, 540);
 const BACKDROP: Color = rgb(12, 12, 16);
+/// What a page copies reaches the system's clipboard only this soon after
+/// the person last used it.
+const COPY_AFTER_INPUT: Duration = Duration::from_secs(5);
+
+/// The system's pointer for the page's `requestPointerLock`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Lock {
+    #[default]
+    Free,
+    /// The page asked; the app has not answered.
+    Asked,
+    /// The app keeps the pointer and hands its motion on.
+    Held,
+}
 
 /// What the pages of a scene share: the engine beside the app, if it is
 /// installed, and how a page wakes the app's loop.
@@ -91,6 +106,11 @@ pub(super) struct PageBody {
     loaded: bool,
     focused: bool,
     composing: bool,
+    /// Keys come raw since the page took the keyboard: what a press means
+    /// is only what it types.
+    raw: bool,
+    /// Keys the page was sent down and not yet up.
+    down: Vec<RawKey>,
     /// The helper was told the pointer is over the page.
     inside: bool,
     /// The press the page holds, by its click count.
@@ -101,6 +121,14 @@ pub(super) struct PageBody {
     last: (i32, i32),
     /// When the page last brought the dock up.
     peeked: Option<Instant>,
+    lock: Lock,
+    /// The page is in its own full screen; the app was asked to put the
+    /// activity in full screen for it, and did.
+    page_full: bool,
+    asked_full: bool,
+    made_full: bool,
+    /// When the person last pressed, scrolled or typed in the page.
+    used: Option<Instant>,
     asks: Vec<Ask>,
 }
 
@@ -122,11 +150,18 @@ impl PageBody {
             loaded: false,
             focused: false,
             composing: false,
+            raw: false,
+            down: vec![],
             inside: false,
             pressed: None,
             click: None,
             last: (0, 0),
             peeked: None,
+            lock: Lock::Free,
+            page_full: false,
+            asked_full: false,
+            made_full: false,
+            used: None,
             asks: vec![],
         }
     }
@@ -142,9 +177,16 @@ impl PageBody {
         self.pushed = None;
         self.focused = false;
         self.composing = false;
+        self.raw = false;
+        self.down.clear();
         self.inside = false;
         self.pressed = None;
         self.peeked = None;
+        self.lock = Lock::Free;
+        self.page_full = false;
+        self.asked_full = false;
+        self.made_full = false;
+        self.used = None;
         let open = Open {
             origin: self.page.origin.clone(),
             src: self.page.src.clone(),
@@ -250,6 +292,47 @@ impl PageBody {
         }
     }
 
+    /// A key as it is. A key comes up only if it went down here, and with
+    /// what it typed going down.
+    fn raw_key(&mut self, key: &RawKey) {
+        self.raw = true;
+        let key = if key.down {
+            if !self.down.iter().any(|d| d.code == key.code) {
+                self.down.push(key.clone());
+            }
+            key.clone()
+        } else {
+            let Some(at) = self.down.iter().position(|d| d.code == key.code) else {
+                return;
+            };
+            RawKey {
+                down: false,
+                repeat: false,
+                ..self.down.remove(at)
+            }
+        };
+        if let Some(message) = keys::raw(&key) {
+            self.send(message)
+        }
+    }
+
+    /// Every key still down comes up and a held pointer goes, before the
+    /// page loses the keyboard.
+    fn let_go(&mut self) {
+        self.hold_pointer(false);
+        for key in std::mem::take(&mut self.down) {
+            let up = RawKey {
+                down: false,
+                repeat: false,
+                ..key
+            };
+            if let Some(message) = keys::raw(&up) {
+                self.send(message)
+            }
+        }
+        self.raw = false;
+    }
+
     fn keys(&self, keys: Option<Vec<ToHelper>>) -> bool {
         let Some(keys) = keys else {
             return false;
@@ -312,6 +395,9 @@ impl Body for PageBody {
         self.want()
     }
     fn shown(&mut self, shown: bool) {
+        if !shown {
+            self.let_go();
+        }
         self.shown = shown;
         if let Some(run) = &self.run {
             run.show(shown)
@@ -361,6 +447,7 @@ impl Body for PageBody {
         Tab::Took
     }
     fn blur(&mut self) {
+        self.let_go();
         if std::mem::take(&mut self.composing) {
             self.send(ToHelper::CancelComposition)
         }
@@ -370,6 +457,9 @@ impl Body for PageBody {
     }
     fn focused(&self) -> bool {
         self.focused
+    }
+    fn raw_keys(&self) -> bool {
+        self.focused && self.live().is_some()
     }
     fn take_keys(&mut self) {
         if self.live().is_some() {
@@ -387,7 +477,16 @@ impl Body for PageBody {
             return false;
         }
         let over = pointer.filter(|&(x, y)| area.contains(x, y));
+        if matches!(
+            event,
+            Event::Down | Event::Secondary | Event::Scroll(_) | Event::Raw(_) | Event::Text(_)
+        ) || matches!(event, Event::Key(_) if self.focused)
+        {
+            self.used = Some(Instant::now());
+        }
         match event {
+            // A held pointer stays where it was; the page hears `motion`.
+            Event::Move(..) | Event::Leave if self.lock == Lock::Held => true,
             Event::Move(..) => {
                 // A held press follows the pointer off the page.
                 let Some(at) = over.or(pointer.filter(|_| self.pressed.is_some())) else {
@@ -452,6 +551,21 @@ impl Body for PageBody {
             }
             // Keys reach the page only while it has the focus.
             _ if !self.focused => false,
+            Event::Raw(key) => {
+                self.raw_key(key);
+                true
+            }
+            // A raw key went down already: Enter still types its line, and
+            // nothing else a press means goes on.
+            Event::Key(Key::Enter) if self.raw => {
+                self.send(keys::character(13, 0));
+                true
+            }
+            Event::Key(_) | Event::Extend(_) if self.raw => true,
+            Event::Text(text) if self.raw => {
+                let composing = std::mem::take(&mut self.composing);
+                self.keys(Some(keys::typed(text, composing)))
+            }
             Event::Key(key) => self.keys(keys::key(*key, false)),
             Event::Extend(key) => self.keys(keys::key(*key, true)),
             Event::Text(text) => {
@@ -555,6 +669,7 @@ impl Body for PageBody {
         for note in notes {
             match note {
                 Note::Left(next) if self.focused => {
+                    self.let_go();
                     self.focused = false;
                     self.send(ToHelper::Focus(false));
                     asks.push(Ask::Left { next });
@@ -573,6 +688,37 @@ impl Body for PageBody {
                     "{} wurde unter Downloads gespeichert.",
                     name
                 ))),
+                // Only the page with the keyboard, in sight, gets the
+                // pointer; asked again while it holds it, it hears so.
+                Note::PointerLock(true) if self.focused && self.shown => match self.lock {
+                    Lock::Free => self.lock = Lock::Asked,
+                    Lock::Asked => {}
+                    Lock::Held => self.send(ToHelper::PointerLock(true)),
+                },
+                Note::PointerLock(true) => self.send(ToHelper::PointerLock(false)),
+                Note::PointerLock(false) => self.lock = Lock::Free,
+                Note::Fullscreen(true) if !self.shown => self.send(ToHelper::LeaveFullscreen),
+                Note::Fullscreen(true) => {
+                    self.page_full = true;
+                    if !self.dock.full && !self.asked_full {
+                        self.asked_full = true;
+                        asks.push(Ask::Full(true));
+                    }
+                }
+                // Full screen the person chose stays.
+                Note::Fullscreen(false) => {
+                    self.page_full = false;
+                    self.asked_full = false;
+                    if std::mem::take(&mut self.made_full) {
+                        asks.push(Ask::Full(false));
+                    }
+                }
+                Note::Copied(text) => {
+                    let used = self.used.is_some_and(|t| t.elapsed() < COPY_AFTER_INPUT);
+                    if self.focused && used {
+                        asks.push(Ask::Copy(text));
+                    }
+                }
             }
         }
         // The page's hold may have changed.
@@ -583,8 +729,39 @@ impl Body for PageBody {
         asks
     }
     fn dock(&mut self, dock: Dock) {
+        // The first word after the page asked is the app's answer. Out of
+        // full screen, or never let in, the page leaves its own.
+        if std::mem::take(&mut self.asked_full) && dock.full {
+            self.made_full = true;
+        } else if !dock.full {
+            self.made_full = false;
+            if std::mem::take(&mut self.page_full) {
+                self.send(ToHelper::LeaveFullscreen)
+            }
+        }
         self.dock = dock;
         self.push_dock();
+    }
+    fn pointer_lock(&self) -> bool {
+        self.lock != Lock::Free && self.live().is_some()
+    }
+    fn hold_pointer(&mut self, held: bool) {
+        match (self.lock, held) {
+            (Lock::Asked, true) => {
+                self.lock = Lock::Held;
+                self.send(ToHelper::PointerLock(true))
+            }
+            (Lock::Free, _) | (Lock::Held, true) => {}
+            (Lock::Asked | Lock::Held, false) => {
+                self.lock = Lock::Free;
+                self.send(ToHelper::PointerLock(false))
+            }
+        }
+    }
+    fn motion(&mut self, dx: f32, dy: f32) {
+        if self.lock == Lock::Held {
+            self.send(ToHelper::Motion { dx, dy })
+        }
     }
     fn giphy(&self) -> bool {
         self.page.giphy
