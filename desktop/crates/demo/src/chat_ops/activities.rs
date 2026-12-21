@@ -515,7 +515,7 @@ impl ChatScene {
                 || self.shell.menu.is_some()
                 || self.suggesting()
                 || self.shell.media_open
-                || (self.panel.open && self.geometry.w < 1280)
+                || (self.panel.open && !self.panel.docked(self.geometry.w))
                 || (mode == Mode::Room && (self.shell.drawer || self.overlay())))
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {

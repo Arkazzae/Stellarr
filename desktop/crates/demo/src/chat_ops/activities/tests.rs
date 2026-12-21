@@ -589,6 +589,25 @@ fn surfaces_over_the_activity_take_the_input_first() {
 }
 
 #[test]
+fn a_docked_channel_panel_sits_beside_a_room_activity() {
+    for (w, docked) in [(1280, true), (1000, false)] {
+        let mut c = scene(w);
+        let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+        deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+        assert_eq!(c.activity_mode(), Some(Mode::Room));
+        c.open_channel_panel(1);
+        // The dock takes its own column beside the room; the drawer covers
+        // the room and takes the input first.
+        assert!(c.panel.open);
+        assert_eq!(c.activity_covered(Mode::Room), !docked);
+        let choice = session_target(&c, window::Target::Choice(1)).unwrap();
+        click(&mut c, choice);
+        c.event(Event::Text("2".into()), 0);
+        assert_eq!(rx.try_recv().is_ok(), docked);
+    }
+}
+
+#[test]
 fn the_open_voice_picker_follows_the_hub() {
     let mut c = scene(1280);
     c.open_activities(VOICE.into(), "Głośny".into());
