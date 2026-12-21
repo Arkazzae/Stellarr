@@ -1090,6 +1090,11 @@ impl Vault {
         peer: &str,
     ) -> ResultWire<std::sync::Arc<Epoch>> {
         self.ready(id, peer)?;
+        // As the web's send (client.ts 1176): a conversation this device
+        // bound to someone else refuses as a changed code and locks nothing.
+        if !self.locker.trust.bind(id, peer) {
+            return Err(CHANGED);
+        }
         let Some(open) = self.open_for(id) else {
             return Err(LOCKED);
         };
@@ -1104,7 +1109,6 @@ impl Vault {
                 || keys["peer"]["userId"] != peer
                 || keys["self"]["accountKey"] != own
                 || keys["encryption"]["state"] != "on"
-                || !self.locker.trust.bind(id, peer)
             {
                 self.revoke(id);
                 return Err(LOCKED);

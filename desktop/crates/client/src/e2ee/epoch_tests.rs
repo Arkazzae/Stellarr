@@ -724,3 +724,16 @@ async fn a_changed_safety_code_still_locks_on_the_key_event() {
     assert!(matches!(changed.await, Some(View::Changed(..))));
     assert!(chat.vault.safety(&chat.id).is_err() && !chat.vault.plain(&chat.id));
 }
+
+#[tokio::test]
+async fn a_conversation_bound_to_someone_else_refuses_without_locking() {
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.vault.locker.trust.rebind(&chat.id, "someone-else");
+    let reads = chat.stand.lock().unwrap().reads;
+    // As the web's send: a changed code, before the keys are read.
+    assert_eq!(chat.send("refused").await.unwrap_err(), CHANGED);
+    assert_eq!(chat.stand.lock().unwrap().reads, reads);
+    assert!(chat.messages().is_empty() && chat.epochs().is_empty());
+    assert!(!chat.vault.revoked(&chat.id) && chat.vault.safety(&chat.id).is_ok());
+}

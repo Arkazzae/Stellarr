@@ -544,6 +544,13 @@ impl Trust {
         true
     }
 
+    // The conversation bound to someone else, as another device's state
+    // could leave it.
+    #[cfg(test)]
+    pub(super) fn rebind(&mut self, conversation: &str, peer: &str) {
+        self.peers.insert(conversation.into(), peer.into());
+    }
+
     /// A confirmed code that no longer matches must be compared again. Codes
     /// said to differ never match.
     pub(super) fn changed(&self, peer: &str, code: &str) -> bool {
