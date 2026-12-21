@@ -51,7 +51,7 @@
   let moves = 0;
   el("pad").addEventListener("pointermove", e => {
     if (document.pointerLockElement) log("lockedmove", [e.movementX, e.movementY]);
-    else if (moves++ < 3) log("pointermove", [e.clientX, e.clientY]);
+    else if (moves++ < 20) log("pointermove", [e.clientX, e.clientY]);
   });
   el("pad").addEventListener("pointerdown", e => {
     log("pointerdown", [e.clientX, e.clientY, e.button]);

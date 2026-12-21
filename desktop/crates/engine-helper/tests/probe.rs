@@ -138,11 +138,9 @@ fn what_reaches_an_activity_through_the_engine() {
         });
     }
     let end = Instant::now() + Duration::from_secs(5);
-    while findings(&run)
+    while !findings(&run)
         .iter()
-        .filter(|(w, _)| w == "pointermove")
-        .count()
-        < 3
+        .any(|(w, v)| w == "pointermove" && v == "[540,220]")
         && Instant::now() < end
     {
         run.idle(Duration::from_millis(50));
