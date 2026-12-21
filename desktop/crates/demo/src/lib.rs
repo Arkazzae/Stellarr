@@ -141,11 +141,15 @@ struct Room {
 pub struct ChatScene {
     pending_changes: stellarr_client::live::Changes,
     inbox_unread: u64,
-    /// The author's scheduled messages, read once and again whenever the
-    /// hub reports a change, for the bars over the fields and the inbox.
+    /// The author's scheduled messages, read at connect and after a
+    /// reconnect and kept current by the rows the hub sends, for the bars
+    /// over the fields, the inbox's tab and the scheduled lists.
     scheduled: Option<Vec<stellarr_client::chat_ops::agenda::Scheduled>>,
-    /// The author's list changed since it was last asked for.
+    /// The author's list is to be read.
     scheduled_stale: bool,
+    /// While the author's list is wanted or being read, what the hub said
+    /// meanwhile, applied again over the answer so the read cannot undo it.
+    scheduled_heard: Option<Vec<stellarr_client::live::Queued>>,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
     account: settings_security::Pane,
@@ -198,6 +202,7 @@ impl ChatScene {
             inbox_unread: 0,
             scheduled: None,
             scheduled_stale: false,
+            scheduled_heard: None,
             locale_choice: None,
             appearance: Appearance::initial(),
             account: Default::default(),

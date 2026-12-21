@@ -330,7 +330,7 @@ async fn waitlist(reader: &mut Reader, host: &Http, origin: &str) {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "uses a disposable loopback API and two desktop sessions"]
 async fn live_agenda() {
-    use stellarr_client::live::{Page, Read as LiveRead, Target};
+    use stellarr_client::live::{Page, Queued, Read as LiveRead, Target};
     let (server, code) = server();
     let password = format!("Qa7!{}", new_message_id());
     http(&server.origin,None).post(format!("{}/api/auth/register",server.origin))
@@ -381,8 +381,12 @@ async fn live_agenda() {
             matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
         })
         .await;
+    // The hub brings the row itself, as the API's list has it.
     viewer
-        .wait(|e, _| matches!(e,Event::Changed(c) if c.queue))
+        .wait(|e, _| {
+            matches!(e, Event::Scheduled(Queued::Changed(row))
+                if row.content.as_deref() == Some("Other device") && row.state == "pending")
+        })
         .await;
     let request = read(Target::Queue);
     assert!(
@@ -406,13 +410,14 @@ async fn live_agenda() {
             true
         })
         .await;
+    let removed = item.into_inner().unwrap();
     writer
-        .operation(op(Cancel(item.into_inner().unwrap())), |v| {
+        .operation(op(Cancel(removed.clone())), |v| {
             matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
         })
         .await;
     viewer
-        .wait(|e, _| matches!(e,Event::Changed(c) if c.queue))
+        .wait(|e, _| matches!(e, Event::Scheduled(Queued::Removed(id)) if *id == removed))
         .await;
     assert!(viewer.client.command(Command::Refresh(vec![request])));
     viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Schedule(rows))) if rows.is_empty()))).await;
@@ -471,8 +476,13 @@ async fn live_agenda() {
             matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
         })
         .await;
+    // A row for another server reaches this session too, naming that server.
     viewer
-        .wait(|e, _| matches!(e,Event::Changed(c) if c.account_queue && !c.queue))
+        .wait(|e, _| {
+            matches!(e, Event::Scheduled(Queued::Changed(row))
+                if row.content.as_deref() == Some("Private plan")
+                    && row.target.server_name.as_deref() == Some("Second"))
+        })
         .await;
     viewer
         .operation(

@@ -132,6 +132,8 @@ pub enum Event {
     Alerts(attention::Settings),
     Post(attention::Post),
     Changed(live::Changes),
+    /// One of the author's scheduled messages, in the order the hub sent it.
+    Scheduled(live::Queued),
     Refreshed(Box<(live::Read, ResultWire<live::Page>)>),
     Typing(Typing),
     Language(

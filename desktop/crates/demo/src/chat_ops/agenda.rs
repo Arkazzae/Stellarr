@@ -18,8 +18,6 @@ pub(super) enum Step {
     /// The list of coming events, which shows itself while it loads, beside
     /// the row it opens from when one is given.
     Events(Option<(i32, i32)>),
-    /// The channel's scheduled messages, which show themselves while they load.
-    Scheduled,
     Channel(usize),
     Delete(String),
     Invite(String, String),
@@ -207,14 +205,8 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
             }
             tr!("Głosujący", "Voters", "Abstimmende").into()
         }
-        View::AccountQueue(rows) => {
-            queue::show_rows(t, queue::Source::Account, rows);
-            return;
-        }
-        View::Schedule(rows) => {
-            queue::show_rows(t, queue::Source::Channel, rows);
-            return;
-        }
+        // The author's list goes to the scene's store; no dialog reads it.
+        View::AccountQueue(_) | View::Schedule(_) => return,
         View::Events(rows) => {
             event_card::show_list(t, rows);
             return;
@@ -358,10 +350,6 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             event_card::loading_list(t, anchor);
             Some(Op::Agenda(Request::Events))
         }
-        Step::Scheduled => {
-            queue::loading(t, queue::Source::Channel);
-            Some(Op::Agenda(Request::Schedule))
-        }
         Step::Submit => {
             let (text, at) = composed(t, false)?;
             Some(Op::Agenda(Request::Save(None, text, at)))
@@ -369,7 +357,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
     }
 }
 #[test]
-fn scheduled_editor_submits_and_refreshes() {
+fn scheduled_editor_submits_and_closes() {
     let mut scene = ChatScene::new(420, 640, 8);
     let t = &mut scene.tools;
     assert!(choose(t, Step::Message, 420).is_none());
@@ -384,12 +372,12 @@ fn scheduled_editor_submits_and_refreshes() {
         scene.active,
         ResultView::Agenda(View::Changed("OK", Request::Schedule)),
     );
-    // As on the web, the sheet goes and no list opens; the author's list is
-    // read again for the bar over the field.
+    // As on the web, the sheet goes and no list opens; the hub's row
+    // brings the message to the bar over the field, with nothing read.
     assert!(!scene.tools.is_open());
     assert!(scene.queue().is_none());
     assert!(scene.take_action().is_none());
-    assert!(scene.scheduled_stale);
+    assert!(!scene.scheduled_stale);
 }
 
 #[test]

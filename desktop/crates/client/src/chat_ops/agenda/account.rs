@@ -25,7 +25,7 @@ impl Scheduled {
             state: self.state.clone(),
         })
     }
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let t = &self.target;
         valid_id(&self.id)
             && matches!(self.state.as_str(), "pending" | "failed")
@@ -44,6 +44,9 @@ impl Scheduled {
             }
     }
 }
+
+/// The refusal of a change to a row that is no longer as it was seen.
+pub const CHANGED: &str = "Wiadomość zmieniono lub usunięto. Otwórz ponownie kolejkę.";
 
 /// What can be done to a waiting message. A new text and a new time go
 /// separately, as the web sends them: a text kept with its old time would
@@ -78,7 +81,7 @@ pub(crate) async fn apply(
         .iter()
         .any(|m| m.id == expected.id && *m.version() == *expected)
     {
-        return Err("Wiadomość zmieniono lub usunięto. Otwórz ponownie kolejkę.");
+        return Err(CHANGED);
     }
     if let Some(id) = &expected.conversation
         && !matches!(change, Change::Cancel)

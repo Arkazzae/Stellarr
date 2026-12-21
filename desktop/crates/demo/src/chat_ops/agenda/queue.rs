@@ -2,10 +2,11 @@
 //! out, soonest first, and the ones that did not go out last. A row says
 //! when, what and where, and offers sending now, new words, a new time and
 //! deleting; one that failed offers its words to copy. One list serves the
-//! channel's dialog and the inbox's second tab. Every change goes through
-//! the account's queue with the row as it was seen, so a row changed
-//! elsewhere is refused instead of overwritten, and replies change the list
-//! in place, keeping scroll, focus and an open edit.
+//! channel's and the conversation's dialogs and the inbox's second tab, and
+//! each shows its part of the author's list the scene keeps. Every change
+//! goes through the account's queue with the row as it was seen, so a row
+//! changed elsewhere is refused instead of overwritten. The rows the hub
+//! sends change the lists in place, keeping scroll, focus and an open edit.
 use super::*;
 use event_card::elide;
 use event_sheet::{area_box, put};
@@ -15,22 +16,37 @@ use stellarr_client::chat_ops::agenda::{
     account::Change,
     clock::{Date, TimeZone, Timestamp},
 };
+use stellarr_client::live::Queued;
 use stellarr_client::social::State;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which of the author's messages a list shows, as the web's dialog keeps
+/// to the place it opened from.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Source {
-    /// The messages going to the channel on screen, its threads included.
-    Channel,
+    /// The messages going to a channel of the server on screen, by its
+    /// place in the reader's list, its threads included.
+    Channel(usize),
+    /// The messages going to one conversation.
+    Conversation(String),
     /// Every message the author has waiting, on every server and in every
     /// conversation.
     Account,
 }
 impl Source {
-    fn request(self) -> Request {
+    fn holds(&self, row: &Scheduled) -> bool {
         match self {
-            Self::Channel => Request::Schedule,
-            Self::Account => Request::AccountQueue,
+            Self::Channel(i) => row.target.channel_index == Some(*i),
+            Self::Conversation(id) => row.target.conversation_id.as_ref() == Some(id),
+            Self::Account => true,
         }
+    }
+}
+/// Applies what the hub said to the author's list, as the web's upsert and
+/// drop do.
+fn apply(rows: &mut Vec<Scheduled>, change: Queued) {
+    rows.retain(|r| r.id != change.id());
+    if let Queued::Changed(row) = change {
+        rows.push(*row);
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,9 +117,6 @@ pub(in crate::chat_ops) struct Queue {
     pub copied: Option<String>,
     /// The row a request is out for; it means nothing once tools are idle.
     working: Option<String>,
-    /// The conversation the author's list is narrowed to, when the bar over
-    /// its field opened it, as the web's dialog filters to its place.
-    pub only: Option<String>,
     /// Tests hold the clock and the zone still.
     pub now: Option<Timestamp>,
     pub zone: Option<TimeZone>,
@@ -244,7 +257,6 @@ impl Queue {
             asking: None,
             copied: None,
             working: None,
-            only: None,
             now: None,
             zone: None,
         }
@@ -264,12 +276,10 @@ impl Queue {
     fn index(&self, id: &str) -> Option<usize> {
         self.rows.iter().position(|r| r.id == id)
     }
-    /// Takes fresh rows, soonest first and failed last; what is open on a
-    /// row stays with it, and goes when the row does.
+    /// Takes the author's rows that belong here, soonest first and failed
+    /// last; what is open on a row stays with it, and goes when the row does.
     pub(in crate::chat_ops) fn take(&mut self, mut rows: Vec<Scheduled>) {
-        if let Some(id) = &self.only {
-            rows.retain(|r| r.target.conversation_id.as_ref() == Some(id));
-        }
+        rows.retain(|r| self.source.holds(r));
         rows.sort_by_key(|r| (r.state == "failed", clock::parse(&r.send_at)));
         let focused = self.focus.and_then(|f| {
             let i = f.row()?;
@@ -277,7 +287,6 @@ impl Queue {
         });
         self.rows = rows;
         self.loading = false;
-        self.working = None;
         let ids: Vec<String> = self.rows.iter().map(|r| r.id.clone()).collect();
         let alive = |id: &String| ids.contains(id);
         if self.editing.as_ref().is_some_and(|(id, _)| !alive(id)) {
@@ -1067,24 +1076,17 @@ impl ChatScene {
             }
         }
     }
-    /// Sends a change to a row as it was seen, or asks for the list again.
-    pub(super) fn queue_run(&mut self, op: Request, row: Option<String>) {
-        if let Some(q) = self.queue_mut()
-            && row.is_some()
-        {
-            q.working = row;
-        }
+    /// Sends a change to a row as it was seen.
+    fn queue_change(&mut self, i: usize, change: Change) {
+        let Some(q) = self.queue_mut() else { return };
+        let Some(row) = q.rows.get(i) else { return };
+        let version = row.version();
+        q.working = Some(row.id.clone());
         self.tools.page = None;
         self.tools.busy = true;
         self.tools.error.clear();
-        self.action = Some(Action::Chat(self.active, Op::Agenda(op)));
-    }
-    fn queue_change(&mut self, i: usize, change: Change) {
-        let Some(row) = self.queue().and_then(|q| q.rows.get(i)) else {
-            return;
-        };
-        let (version, id) = (row.version(), row.id.clone());
-        self.queue_run(Request::Manage(version, change), Some(id));
+        let op = Op::Agenda(Request::Manage(version, change));
+        self.action = Some(Action::Chat(self.active, op));
     }
     fn press_queue(&mut self, spot: Spot) {
         let Some(q) = self.queue_mut() else { return };
@@ -1423,18 +1425,17 @@ impl ChatScene {
         }
         true
     }
-    /// A change went through: the list asks for itself again, so every row
-    /// shows what the server holds. After scheduling from the sheet, the
-    /// sheet closes and the bar over the field counts the new message.
+    /// A change went through. Nothing is read again: the hub sends the row
+    /// as it now is, here and in the author's other windows, and every list
+    /// takes it from there. After scheduling from the sheet, the sheet
+    /// closes and the bar over the field counts the new message.
     pub(in crate::chat_ops) fn queue_result(&mut self, view: View) -> Option<View> {
-        if !matches!(
-            view,
-            View::Changed(_, Request::Schedule | Request::AccountQueue)
-        ) {
-            return Some(view);
+        match view {
+            // The author's list goes to the scene, never through a dialog.
+            View::Schedule(_) | View::AccountQueue(_) => return None,
+            View::Changed(_, Request::Schedule | Request::AccountQueue) => {}
+            view => return Some(view),
         }
-        // The author's list hears of it from the hub too; this is sooner.
-        self.scheduled_stale = true;
         let Some(q) = self.queue_mut() else {
             // A message saved from the sheet: as on the web, the sheet goes
             // and the bar over the field shows what waits, with no list.
@@ -1450,12 +1451,10 @@ impl ChatScene {
             q.focus = q.asking_row().map(Spot::Delete);
             q.asking = None;
         }
-        let source = q.source;
-        self.queue_run(source.request(), None);
+        q.working = None;
         None
     }
-    /// The inbox's second tab shows how many wait as soon as the inbox
-    /// opens, from the author's list the scene keeps.
+    /// The inbox's tab counts the author's list as soon as the inbox opens.
     pub(in crate::chat_ops) fn want_scheduled_count(&mut self) {
         let rows = self.scheduled.clone();
         let inbox = self
@@ -1464,35 +1463,81 @@ impl ChatScene {
             .as_deref_mut()
             .and_then(|s| s.inbox.as_deref_mut())
             .filter(|i| i.queue.is_none() && !i.loading);
-        match (inbox, rows) {
-            (Some(inbox), Some(rows)) => {
-                let mut queue = Queue::new(Source::Account, true);
-                queue.take(rows);
-                inbox.queue = Some(Box::new(queue));
-            }
-            (Some(_), None) => self.scheduled_stale = true,
-            _ => {}
+        let Some(inbox) = inbox else { return };
+        if let Some(rows) = rows {
+            let mut queue = Queue::new(Source::Account, true);
+            queue.take(rows);
+            inbox.queue = Some(Box::new(queue));
+        } else {
+            self.need_scheduled()
         }
     }
-    /// The author's list as the hub's last change left it. An open inbox
-    /// takes it for its tab unless a change of its own is on the way.
-    pub(in crate::chat_ops) fn take_scheduled(&mut self, rows: Vec<Scheduled>) {
-        let busy = self.tools.busy;
-        let inbox = self
-            .tools
-            .agenda
-            .as_deref_mut()
-            .and_then(|s| s.inbox.as_deref_mut())
-            .filter(|i| !i.loading && !busy);
-        if let Some(inbox) = inbox {
-            inbox
-                .queue
-                .get_or_insert_with(|| Box::new(Queue::new(Source::Account, true)))
-                .take(rows.clone())
+    /// Asks for the author's list in the background. What the hub says from
+    /// now on is kept, to be applied again over the answer.
+    pub(in crate::chat_ops) fn want_scheduled(&mut self) {
+        self.scheduled_stale = true;
+        self.scheduled_heard = Some(vec![]);
+    }
+    /// A list opened before the author's list was read: it is asked for,
+    /// unless a read is already on its way.
+    pub(super) fn need_scheduled(&mut self) {
+        if self.scheduled.is_none() && self.scheduled_heard.is_none() {
+            self.want_scheduled()
         }
-        // A conversation's list follows the author's, as the web's does.
-        if !busy && let Some(q) = self.queue_mut().filter(|q| q.only.is_some() && !q.loading) {
-            q.take(rows.clone())
+    }
+    /// The author's list as read, with what the hub said meanwhile applied
+    /// over it, as the web's adapter does.
+    pub(in crate::chat_ops) fn take_scheduled(&mut self, mut rows: Vec<Scheduled>) {
+        // A newer read is still to come: it needs the same changes.
+        let heard = if self.scheduled_stale {
+            self.scheduled_heard.clone()
+        } else {
+            self.scheduled_heard.take()
+        };
+        for change in heard.into_iter().flatten() {
+            apply(&mut rows, change)
+        }
+        self.show_scheduled(rows);
+    }
+    /// One row as the hub sent it: made, changed, failed, deleted or sent,
+    /// here or in another of the author's windows.
+    pub fn hear_scheduled(&mut self, change: Queued) {
+        if let Some(heard) = &mut self.scheduled_heard {
+            heard.push(change.clone());
+        }
+        // Before the first read there is nothing to change; the read will
+        // bring it.
+        let Some(mut rows) = self.scheduled.clone() else {
+            return;
+        };
+        apply(&mut rows, change);
+        self.show_scheduled(rows);
+    }
+    /// The author's list could not be read. A list waiting for it says why,
+    /// and the next list to open asks again.
+    pub(in crate::chat_ops) fn scheduled_unread(&mut self, error: &'static str) {
+        if !self.scheduled_stale {
+            self.scheduled_heard = None;
+        }
+        if let Some(q) = self.queue_mut().filter(|q| q.loading) {
+            q.loading = false;
+            self.tools.error = language::worker_message(error).into();
+        }
+    }
+    /// Every open list and the bars over the fields show the author's list
+    /// as it now is; what is open on a row stays with it.
+    fn show_scheduled(&mut self, rows: Vec<Scheduled>) {
+        let sheet = self.tools.agenda.as_deref_mut();
+        if let Some(sheet) = sheet {
+            if let Some(inbox) = sheet.inbox.as_deref_mut().filter(|i| !i.loading) {
+                inbox
+                    .queue
+                    .get_or_insert_with(|| Box::new(Queue::new(Source::Account, true)))
+                    .take(rows.clone())
+            }
+            if let Some(q) = sheet.queue.as_deref_mut() {
+                q.take(rows.clone())
+            }
         }
         let before = self.waiting_here();
         self.scheduled = Some(rows);
@@ -1501,64 +1546,35 @@ impl ChatScene {
     /// The scheduled list a conversation's bar opened: the one dialog that
     /// lies over the conversations and takes their input.
     pub(crate) fn conversation_list_open(&self) -> bool {
-        self.tools.is_open() && self.queue().is_some_and(|q| q.only.is_some())
+        self.tools.is_open()
+            && self
+                .queue()
+                .is_some_and(|q| matches!(q.source, Source::Conversation(_)))
     }
-    /// Opens one conversation's scheduled messages over its view, from the
-    /// author's list the scene keeps; until that is read, the list is.
+    /// Opens a conversation's scheduled messages, as the bar over the web's
+    /// field does.
     pub(crate) fn open_conversation_scheduled(&mut self, id: String) {
-        let mut queue = Queue::new(Source::Account, false);
-        queue.only = Some(id);
-        let rows = self.scheduled.clone();
-        queue.loading = rows.is_none();
-        if let Some(rows) = rows {
-            queue.take(rows)
-        }
-        self.tools.show(web!("scheduled.title"), "", vec![]);
-        self.tools.agenda = Some(Box::new(Sheet::queue(queue)));
-        if self.queue().is_some_and(|q| q.loading) {
-            self.queue_run(Request::AccountQueue, None)
-        }
+        self.open_scheduled_list(Source::Conversation(id))
     }
     /// Opens the channel's scheduled messages, as the bar over the web's
     /// field does.
     pub fn open_scheduled(&mut self) {
-        self.tools.show(
-            web!("scheduled.title"),
-            "",
-            vec![local("", super::Step::Scheduled)],
-        );
-        self.choose(0);
+        self.open_scheduled_list(Source::Channel(self.active))
     }
-}
-/// Shows the channel's dialog while its rows load.
-pub(super) fn loading(t: &mut Tools, source: Source) {
-    t.show(web!("scheduled.title"), "", vec![]);
-    t.agenda = Some(Box::new(Sheet::queue(Queue::loading(source, false))));
-}
-/// Shows rows in the list that asked for them, keeping what it has open.
-/// The account's rows go to the inbox's tab when the inbox is open.
-pub(super) fn show_rows(t: &mut Tools, source: Source, rows: Vec<Scheduled>) {
-    if source == Source::Account
-        && let Some(inbox) = t.agenda.as_deref_mut().and_then(|s| s.inbox.as_deref_mut())
-    {
-        inbox
-            .queue
-            .get_or_insert_with(|| Box::new(Queue::new(source, true)))
-            .take(rows);
-        return;
+    /// A list of the author's messages for one place, from the list at
+    /// hand, or waiting for it while it is read.
+    fn open_scheduled_list(&mut self, source: Source) {
+        let mut queue = Queue::new(source, false);
+        match self.scheduled.clone() {
+            Some(rows) => queue.take(rows),
+            None => {
+                queue.loading = true;
+                self.need_scheduled()
+            }
+        }
+        self.tools.show(web!("scheduled.title"), "", vec![]);
+        self.tools.agenda = Some(Box::new(Sheet::queue(queue)));
     }
-    let mut queue = t
-        .agenda
-        .take()
-        .and_then(|s| s.queue)
-        .map(|b| *b)
-        .filter(|q| q.source == source)
-        .unwrap_or_else(|| Queue::new(source, false));
-    queue.take(rows);
-    let error = std::mem::take(&mut t.error);
-    t.show(web!("scheduled.title"), "", vec![]);
-    t.error = error;
-    t.agenda = Some(Box::new(Sheet::queue(queue)));
 }
 
 #[cfg(test)]
@@ -1567,7 +1583,11 @@ impl ChatScene {
     pub(crate) fn scheduled_list(&self) -> Option<(Option<&str>, Vec<&str>)> {
         let q = self.queue()?;
         let ids = q.rows.iter().map(|r| r.id.as_str()).collect();
-        Some((q.only.as_deref(), ids))
+        let only = match &q.source {
+            Source::Conversation(id) => Some(id.as_str()),
+            _ => None,
+        };
+        Some((only, ids))
     }
 }
 #[cfg(test)]

@@ -464,11 +464,6 @@ impl ChatScene {
             self.encryption_report(report);
             return None;
         }
-        // A message scheduled here: the bar over the field counts it as soon
-        // as the author's list is read again, before the hub says so.
-        if matches!(view, View::Queued(_)) {
-            self.scheduled_stale = true;
-        }
         let read = self.social_view(view);
         // A security step that opens takes over from a person's card.
         if self.social.open && self.social.security.is_some() {

@@ -9,7 +9,10 @@ const SEATS: &str = "seats";
 
 impl ChatScene {
     pub fn invalidate(&mut self, c: Changes) {
-        self.scheduled_stale |= c.account_queue;
+        // At connect and after a reconnect, when events may have been missed.
+        if c.account_queue {
+            self.want_scheduled();
+        }
         let p = &mut self.pending_changes;
         p.queue |= c.queue;
         p.account_queue |= c.account_queue;
@@ -113,8 +116,9 @@ impl ChatScene {
             });
         }
         // The author's scheduled messages, everywhere, feed the bars over
-        // the fields and the inbox's tab. The hub reports each change, so
-        // they are read at connect and then only after one; never on a timer.
+        // the fields and every scheduled list. The hub sends each changed
+        // row, so they are read at connect and after a reconnect, or when a
+        // list opens before they were; never on a timer.
         if self.scheduled_stale {
             reads.push(Read {
                 target: Target::AccountQueue,
@@ -138,8 +142,10 @@ impl ChatScene {
         }
         // The author's own list holds for every channel and conversation.
         if read.target == Target::AccountQueue && read.nonce.is_empty() {
-            if let Ok(Page::Agenda(View::AccountQueue(rows))) = result {
-                self.take_scheduled(rows);
+            match result {
+                Ok(Page::Agenda(View::AccountQueue(rows))) => self.take_scheduled(rows),
+                Err(error) => self.scheduled_unread(error),
+                Ok(_) => {}
             }
             return;
         }

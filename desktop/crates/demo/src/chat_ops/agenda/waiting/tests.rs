@@ -174,18 +174,18 @@ fn show_opens_the_channels_list() {
         c.event(e, 0);
     }
     assert!(c.tools.is_open());
-    assert!(c.queue().is_some_and(|q| q.loading));
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
-    ));
-    // The list is read and shown; the bar stays under it.
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::Schedule(vec![row("a", TOMORROW, Some(0))])),
+    // The list shows the author's list at hand, read from nowhere; the bar
+    // stays under it.
+    assert!(c.take_action().is_none());
+    assert_eq!(
+        c.queue().map(|q| (q.loading, q.rows.len())),
+        Some((false, 1))
     );
-    assert_eq!(c.queue().map(|q| q.rows.len()), Some(1));
     assert!(c.waiting_here().is_some());
+    // The hub's rows reach both.
+    c.hear_scheduled(stellarr_client::live::Queued::Removed("a".into()));
+    assert_eq!(c.queue().map(|q| q.rows.len()), Some(0));
+    assert_eq!(c.waiting_here(), None);
 }
 
 #[test]

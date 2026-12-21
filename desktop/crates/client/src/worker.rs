@@ -929,6 +929,14 @@ impl Chat<'_> {
                             }
                         }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
+                        // A scheduled message's row goes on at once and in
+                        // order: the author's list takes it instead of being
+                        // read again.
+                        Update::Event(name,data) if crate::live::QUEUED.contains(&name.as_str())=>{
+                            if let Some(change)=crate::live::Queued::heard(&name,&data){
+                                self.out.emit(Event::Scheduled(change)).await;
+                            }
+                        }
                         Update::Event(name,data) if changes.record(self.cache.scope(),&name,&data)=>{
                             notify_at.get_or_insert_with(||Instant::now()+Duration::from_millis(120));
                         }

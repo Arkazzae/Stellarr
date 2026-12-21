@@ -81,11 +81,7 @@ fn place_rows(
     use stellarr_client::chat_ops::agenda::View;
     if let View::Schedule(rows) | View::AccountQueue(rows) = view {
         for row in rows {
-            let t = &mut row.target;
-            t.elsewhere = t.server_id.is_some() && t.server_id.as_ref() != here;
-            t.channel_index = (t.channel_id.as_ref())
-                .filter(|_| !t.elsewhere)
-                .and_then(|id| ids.iter().position(|k| k == id));
+            place_scheduled(row, ids, here);
         }
         return;
     }
@@ -107,6 +103,19 @@ fn place_rows(
             .as_ref()
             .and_then(|id| servers.iter().position(|k| k == id));
     }
+}
+/// Whether a scheduled message goes to another server than `here`, and
+/// where its channel stands in the reader's list when it does not.
+fn place_scheduled(
+    row: &mut stellarr_client::chat_ops::agenda::Scheduled,
+    ids: &[String],
+    here: Option<&String>,
+) {
+    let t = &mut row.target;
+    t.elsewhere = t.server_id.is_some() && t.server_id.as_ref() != here;
+    t.channel_index = (t.channel_id.as_ref())
+        .filter(|_| !t.elsewhere)
+        .and_then(|id| ids.iter().position(|k| k == id));
 }
 struct Attempt {
     id: String,
@@ -1196,6 +1205,15 @@ impl Session {
                     chat.invalidate(changes);
                 }
             }
+            Update::Scheduled(mut change) => {
+                if let Some(chat) = &mut self.chat {
+                    if let stellarr_client::live::Queued::Changed(row) = &mut change {
+                        let here = self.servers.get(chat.active_server());
+                        place_scheduled(row, &self.ids, here);
+                    }
+                    chat.hear_scheduled(change);
+                }
+            }
             Update::Refreshed(response) => {
                 let (read, mut result) = *response;
                 if let Ok(stellarr_client::live::Page::Agenda(view)) = &mut result {
@@ -1470,6 +1488,41 @@ mod tests {
         };
         assert_eq!(n.channel_index, Some(0));
         assert_eq!(n.target.as_ref().unwrap().server_index, Some(0));
+    }
+
+    #[test]
+    fn a_heard_scheduled_row_is_placed_like_a_read_one() {
+        use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+        let mut row = Scheduled {
+            reply_to_message_id: None,
+            attachments: vec![],
+            failure: None,
+            id: "m".into(),
+            content: None,
+            send_at: "2026-12-01T09:00:00Z".into(),
+            state: "pending".into(),
+            target: Destination {
+                kind: "channel".into(),
+                channel_name: None,
+                server_name: None,
+                conversation_id: None,
+                channel_id: Some("c1".into()),
+                server_id: Some("s1".into()),
+                elsewhere: true,
+                channel_index: None,
+            },
+        };
+        let (here, ids) = ("s1".to_string(), ["c0".to_string(), "c1".to_string()]);
+        super::place_scheduled(&mut row, &ids, Some(&here));
+        assert_eq!(
+            (row.target.elsewhere, row.target.channel_index),
+            (false, Some(1))
+        );
+        super::place_scheduled(&mut row, &ids, Some(&"s2".to_string()));
+        assert_eq!(
+            (row.target.elsewhere, row.target.channel_index),
+            (true, None)
+        );
     }
 
     #[test]

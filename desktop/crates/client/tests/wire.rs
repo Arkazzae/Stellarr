@@ -1062,7 +1062,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
             ),
             (
                 "ScheduledMessageChanged",
-                json!({"id":"m","target":{"kind":"conversation","conversationId":"dm"}}),
+                json!({"id":"m","content":"private","state":"pending","sendAt":"2030-01-01T10:00:00Z","target":{"kind":"conversation","conversationId":"dm"}}),
             ),
             ("ScheduledMessageRemoved", json!({"id":"old","sent":false})),
             ("ChannelCommandsChanged", json!({"serverId":"srv"})),
@@ -1113,6 +1113,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     let deadline = Instant::now() + LIMIT;
     let mut count = 0;
     let mut changes = 0;
+    let mut heard = vec![];
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Changed(c) => {
@@ -1146,7 +1147,9 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                     Target::Events,
                     Target::Emoji,
                 ] {
-                    assert!(t.affected(c));
+                    // Scheduled messages came with their rows: no queue
+                    // is marked, though it can still be read.
+                    assert_eq!(t.affected(c), !matches!(t, Target::Direct(_)), "{t:?}");
                     batch.extend([read(t.clone()), read(t)]);
                 }
                 assert!(client.command(Command::Refresh(batch)));
@@ -1172,6 +1175,7 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                 }
                 count += 1;
             }
+            Event::Scheduled(change) => heard.push(change),
             Event::Ended(_) => break,
             Event::Status(_) | Event::Bootstrap { .. } | Event::Snapshot { .. } => {}
             other => panic!("unexpected event {other:?}"),
@@ -1179,6 +1183,28 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
     }
     worker.join().unwrap();
     assert_eq!((changes, count), (1, 6));
+    // Every scheduled event reaches the app at once and in order, its row
+    // with it; none is merged away.
+    let heard: Vec<_> = heard
+        .iter()
+        .map(|q| {
+            (
+                matches!(q, stellarr_client::live::Queued::Changed(_)),
+                q.id(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (true, "m"),
+            (true, "m"),
+            (true, "m"),
+            (false, "old"),
+            (false, "old"),
+            (false, "old")
+        ]
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@ use stellarr_client::chat_ops::{
     ResultView,
     agenda::{Destination, Failure, Inbox as Page},
 };
-use stellarr_client::live::{Changes, Page as Read, Target};
+use stellarr_client::live::{Changes, Page as Read, Queued, Target};
 
 const NOW: &str = "2026-11-26T12:00:00Z";
 const TODAY: &str = "2026-11-26T18:00:00Z";
@@ -54,14 +54,19 @@ fn still(q: &mut Queue) {
     q.now = Some(at(NOW));
     q.zone = Some(warsaw());
 }
+/// The channel's list over the author's list at hand: nothing is read.
 fn opened(c: &mut ChatScene, rows: Vec<Scheduled>) {
+    c.take_scheduled(rows);
     c.open_scheduled();
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
-    ));
+    assert!(c.take_action().is_none());
     still(c.queue_mut().unwrap());
-    c.chat_result(0, ResultView::Agenda(View::Schedule(rows)));
+}
+fn heard(c: &mut ChatScene, row: Scheduled) {
+    c.hear_scheduled(Queued::Changed(Box::new(row)))
+}
+fn ids(c: &ChatScene) -> Vec<String> {
+    let q = c.queue().unwrap();
+    q.rows.iter().map(|r| r.id.clone()).collect()
 }
 fn press(c: &mut ChatScene, spot: Spot) {
     if let Some(i) = spot.row() {
@@ -171,10 +176,14 @@ fn it_says_what_the_web_list_says() {
     sign_in(Locale::Pl);
 }
 #[test]
-fn the_channel_list_sends_a_row_and_reads_itself_again() {
+fn the_channel_list_sends_a_row_and_takes_the_hubs_answer() {
     let mut c = sized(1280, 800);
-    opened(&mut c, vec![row("b", TOMORROW), row("a", TODAY)]);
-    assert_eq!(c.tools.watch, Some(Target::Queue));
+    let mut away = row("x", TODAY);
+    away.target.channel_index = Some(1);
+    opened(&mut c, vec![row("b", TOMORROW), row("a", TODAY), away]);
+    // Its own channel's rows only, read from nowhere.
+    assert_eq!(ids(&c), ["a", "b"]);
+    assert_eq!(c.tools.watch, None);
     let l = c.queue_layout().unwrap();
     assert!(
         l.rect(Spot::Send(0)).is_none() && l.rows[0].dots.is_some(),
@@ -185,17 +194,12 @@ fn the_channel_list_sends_a_row_and_reads_itself_again() {
     assert_eq!(managed(&mut c), (version, Change::Deliver));
     c.draw(&mut Surface::new(1280, 800));
     changed(&mut c);
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
-    ));
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::Schedule(vec![row("b", TOMORROW)])),
-    );
-    let q = c.queue().unwrap();
-    assert_eq!(q.rows.len(), 1);
-    assert!(q.working.is_none());
+    // Nothing is read again: the hub says it went.
+    assert!(c.take_action().is_none());
+    assert!(!c.scheduled_stale);
+    assert!(c.queue().unwrap().working.is_none());
+    c.hear_scheduled(Queued::Removed("a".into()));
+    assert_eq!(ids(&c), ["b"]);
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.tools.is_open());
 }
@@ -215,11 +219,13 @@ fn new_words_and_a_new_time_go_one_at_a_time() {
     assert_eq!(change, Change::Edit("Nowe\nsłowa".into()));
     changed(&mut c);
     assert!(c.queue().unwrap().editing.is_none());
-    c.take_action();
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::Schedule(vec![row("a", TOMORROW)])),
-    );
+    assert!(c.take_action().is_none());
+    // The hub brings the row with its new words.
+    let mut edited = row("a", TOMORROW);
+    edited.content = Some("Nowe\nsłowa".into());
+    heard(&mut c, edited);
+    let words = c.queue().unwrap().rows[0].content.clone();
+    assert_eq!(words.as_deref(), Some("Nowe\nsłowa"));
     // Empty words with no files are not sent.
     press(&mut c, Spot::Edit(0));
     c.event(Event::Key(Key::SelectAll), 0);
@@ -279,22 +285,18 @@ fn a_row_changed_elsewhere_is_refused_and_the_list_catches_up() {
     let stale = "Wiadomość zmieniono lub usunięto. Otwórz ponownie kolejkę.";
     c.chat_result(0, ResultView::Error(stale));
     assert!(!c.queue_layout().unwrap().error.is_empty());
-    // The live refresh brings the row as it stands now.
+    // As on the web, the author's list is read again at once.
     let mut now = row("a", TOMORROW);
     now.content = Some("Changed elsewhere".into());
-    c.invalidate(Changes {
-        queue: true,
-        ..Default::default()
-    });
     let read = c
         .reads("me", "S", &channels, false)
         .into_iter()
-        .find(|r| r.target == Target::Queue)
-        .unwrap();
+        .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+        .expect("the author's list is read again");
     c.refreshed(
         &channels,
         read,
-        Ok(Read::Agenda(View::Schedule(vec![now.clone()]))),
+        Ok(Read::Agenda(View::AccountQueue(vec![now.clone()]))),
     );
     assert_eq!(
         c.queue().unwrap().rows[0].content.as_deref(),
@@ -342,13 +344,19 @@ fn a_narrow_list_is_a_sheet_with_buttons_under_the_words() {
     c.draw(&mut Surface::new(420, 700));
 }
 #[test]
-fn the_authors_list_is_read_once_then_after_each_change() {
+fn the_authors_list_is_read_at_connect_then_takes_each_row_the_hub_sends() {
     let mut c = sized(1280, 800);
     let channels = ["c0".to_string()];
-    let account = |c: &ChatScene, busy| {
-        c.reads("me", "S", &channels, busy)
+    let account = |c: &ChatScene| {
+        c.reads("me", "S", &channels, false)
             .into_iter()
             .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+    };
+    let store = |c: &ChatScene| {
+        let rows = c.scheduled.as_deref().unwrap_or_default();
+        rows.iter()
+            .map(|r| format!("{}:{}", r.id, r.content.as_deref().unwrap_or_default()))
+            .collect::<Vec<_>>()
     };
     // The session asks for it at connect, with no list open.
     c.invalidate(Changes {
@@ -356,44 +364,62 @@ fn the_authors_list_is_read_once_then_after_each_change() {
         account_queue: true,
         ..Default::default()
     });
-    let read = account(&c, false).expect("the first read");
+    let read = account(&c).expect("the first read");
+    c.refresh_sent(c.pending_changes, false, false);
+    assert!(account(&c).is_none(), "sent once, never on a timer");
+    // What the hub says while the read is out is applied over its answer,
+    // so the read cannot undo it.
+    heard(&mut c, row("b", MONDAY));
+    let mut gone = row("g", MONDAY);
+    gone.content = None;
     c.refreshed(
         &channels,
         read,
         Ok(Read::Agenda(View::AccountQueue(vec![row("a", TOMORROW)]))),
     );
-    assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(1));
-    c.refresh_sent(c.pending_changes, false, false);
-    assert!(account(&c, false).is_none(), "no timer reads it again");
-    // The hub reports a change while a dialog waits for its answer, and the
-    // reader has gone to another channel by the time the list comes back.
-    c.tools.busy = true;
+    assert_eq!(store(&c), ["a:Words a", "b:Words b"]);
+    // From then on each row is taken as it comes, with nothing read.
+    let mut edited = row("a", TOMORROW);
+    edited.content = Some("Edited".into());
+    heard(&mut c, edited);
+    c.hear_scheduled(Queued::Removed("b".into()));
+    assert_eq!(store(&c), ["a:Edited"]);
+    assert!(account(&c).is_none());
+    // An open list follows the hub even while a change of the reader's own
+    // is out, and the answer to that change reads nothing.
+    c.open_scheduled();
+    press(&mut c, Spot::Delete(0));
+    press(&mut c, Spot::Confirm);
+    managed(&mut c);
+    assert!(c.tools.busy);
+    c.hear_scheduled(Queued::Removed("a".into()));
+    assert!(ids(&c).is_empty());
+    changed(&mut c);
+    assert!(c.take_action().is_none());
+    assert!(account(&c).is_none());
+    assert!(store(&c).is_empty());
+    // A read lost to a dropped connection leaves nothing to replay: the
+    // read after the reconnect holds what is there.
+    c.tools = Default::default();
     c.invalidate(Changes {
         account_queue: true,
         ..Default::default()
     });
-    let read = account(&c, true).expect("a read despite the busy dialog");
-    // Sent once: the next pass, still busy, does not send it again, and
-    // the change stays for the lists the dialog holds back.
-    c.refresh_sent(c.pending_changes, false, true);
-    assert!(account(&c, true).is_none(), "no second read while busy");
-    assert!(c.pending_changes.account_queue);
+    c.refresh_sent(c.pending_changes, false, false);
+    heard(&mut c, gone);
+    c.invalidate(Changes {
+        account_queue: true,
+        ..Default::default()
+    });
+    let read = account(&c).expect("read again after a reconnect");
+    c.refresh_sent(c.pending_changes, false, false);
     c.refreshed(
-        &["c1".to_string()],
+        &channels,
         read,
         Ok(Read::Agenda(View::AccountQueue(vec![]))),
     );
-    assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(0));
-    // A change of the reader's own asks for it again at once.
-    c.tools.busy = false;
-    c.refresh_sent(c.pending_changes, false, false);
-    opened(&mut c, vec![row("a", TOMORROW)]);
-    press(&mut c, Spot::Delete(0));
-    press(&mut c, Spot::Confirm);
-    managed(&mut c);
-    changed(&mut c);
-    assert!(c.scheduled_stale);
-    assert!(account(&c, true).is_some());
+    assert!(store(&c).is_empty());
+    assert!(c.scheduled_heard.is_none());
 }
 #[test]
 fn a_conversations_list_keeps_to_it_through_a_change() {
@@ -413,11 +439,8 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
             row("c", TOMORROW),
         ]
     };
-    let ids = |c: &ChatScene| {
-        let q = c.queue().unwrap();
-        q.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
-    };
     let mut c = sized(1280, 800);
+    let channels = ["general".to_string()];
     c.take_scheduled(all());
     // Opened from the author's list at hand: nothing is read.
     c.open_conversation_scheduled("dm".into());
@@ -430,25 +453,24 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
     let (_, change) = managed(&mut c);
     assert!(matches!(change, Change::Cancel));
     changed(&mut c);
-    // The list asks for the author's list again and keeps to its place.
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
-    ));
-    let mut after = all();
-    after.remove(0);
-    c.chat_result(0, ResultView::Agenda(View::AccountQueue(after)));
+    // The hub's answer reaches the list, which keeps to its place; a row
+    // for another place leaves it alone.
+    assert!(c.take_action().is_none());
+    c.hear_scheduled(Queued::Removed("a".into()));
+    heard(&mut c, to("y", "other"));
     assert_eq!(ids(&c), ["b"]);
     assert!(c.conversation_list_open());
-    // Before the author's list is read, the dialog reads it.
+    // Before the author's list is read, the dialog waits for it.
     let mut c = sized(1280, 800);
     c.open_conversation_scheduled("dm".into());
     assert!(c.queue().is_some_and(|q| q.loading));
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
-    ));
-    c.chat_result(0, ResultView::Agenda(View::AccountQueue(all())));
+    assert!(c.take_action().is_none());
+    let read = c
+        .reads("me", "S", &channels, false)
+        .into_iter()
+        .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+        .expect("the author's list is read");
+    c.refreshed(&channels, read, Ok(Read::Agenda(View::AccountQueue(all()))));
     assert_eq!(ids(&c), ["a", "b"]);
     // Other dialogs are not this one.
     c.tools = Default::default();
@@ -504,7 +526,7 @@ fn the_inbox_counts_and_lists_what_waits() {
         c.take_action().is_none(),
         "the count already brought the rows"
     );
-    assert_eq!(c.tools.watch, Some(Target::AccountQueue));
+    assert_eq!(c.tools.watch, None, "the hub keeps it current");
     let q = c.queue().unwrap();
     assert!(q.compact);
     still(c.queue_mut().unwrap());
@@ -515,17 +537,8 @@ fn the_inbox_counts_and_lists_what_waits() {
     press(&mut c, Spot::Send(1));
     managed(&mut c);
     changed(&mut c);
-    assert!(
-        matches!(
-            c.take_action(),
-            Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
-        ),
-        "the tab reads the account's list again"
-    );
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::AccountQueue(vec![row("a", TODAY)])),
-    );
+    assert!(c.take_action().is_none(), "nothing is read again");
+    c.hear_scheduled(Queued::Removed("x".into()));
     assert_eq!(inbox(&c), Some((true, Some(1))));
     press(&mut c, Spot::Tab(false));
     assert_eq!(inbox(&c), Some((false, Some(1))));
@@ -546,16 +559,36 @@ fn the_tab_loads_its_list_when_no_count_came() {
         c.event(Event::Tab { reverse: false }, 0);
     }
     c.event(Event::Key(Key::Enter), 0);
-    assert!(matches!(
-        c.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
-    ));
+    assert!(c.take_action().is_none(), "read in the background");
     assert!(c.queue().unwrap().loading);
     c.draw(&mut Surface::new(1280, 800));
-    c.chat_result(0, ResultView::Agenda(View::AccountQueue(vec![])));
+    let channels = ["general".to_string()];
+    let account = |c: &ChatScene| {
+        c.reads("me", "S", &channels, false)
+            .into_iter()
+            .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+    };
+    // A read that fails says so in the list that waited for it...
+    let read = account(&c).expect("the author's list is read");
+    c.refresh_sent(c.pending_changes, false, false);
+    c.refreshed(&channels, read, Err("Brak połączenia z serwerem."));
+    assert!(!c.queue().unwrap().loading);
+    assert!(!c.tools.error.is_empty());
+    assert!(account(&c).is_none(), "not again on its own");
+    // ...and the next list to open asks again.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.tools.is_open());
+    c.open_scheduled();
+    assert!(c.queue().unwrap().loading);
+    let read = account(&c).expect("asked again");
+    c.refreshed(
+        &channels,
+        read,
+        Ok(Read::Agenda(View::AccountQueue(vec![]))),
+    );
     let q = c.queue().unwrap();
-    assert!(!q.loading && q.compact);
-    assert_eq!(c.tools.watch, Some(Target::AccountQueue));
+    assert!(!q.loading && !q.compact);
+    assert_eq!(c.tools.watch, None);
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.tools.is_open());
 }

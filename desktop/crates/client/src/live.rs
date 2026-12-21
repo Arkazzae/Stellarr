@@ -1,5 +1,7 @@
-//! Hub payloads are invalidations only. Fetch the viewer's own snapshot,
-//! including private signup state and account-wide invitation counts.
+//! Hub payloads are invalidations, so the viewer's own snapshot is fetched,
+//! including private signup state and account-wide invitation counts. The
+//! one exception is the author's scheduled messages: their events carry the
+//! row as the list has it, and the row is taken as it comes.
 use crate::{
     INVALID, ResultWire,
     chat_ops::{admin, agenda},
@@ -44,17 +46,6 @@ impl Changes {
             {
                 self.inbox = true
             }
-            "ScheduledMessageChanged" if id("id") => {
-                self.account_queue = true;
-                let target = &data["target"];
-                self.queue |= target["kind"] == "conversation"
-                    || target["channelId"] == scope.channel_id
-                        && (target["serverId"].is_null() || target["serverId"] == scope.server_id);
-            }
-            "ScheduledMessageRemoved" if id("id") => {
-                self.account_queue = true;
-                self.queue = true;
-            }
             "SoundboardChanged" if server() => self.board = true,
             "VoiceActivityChanged"
                 if id("channelId")
@@ -76,6 +67,39 @@ impl Changes {
             _ => return false,
         }
         true
+    }
+}
+
+/// The names of the hub's events about the author's scheduled messages.
+pub(crate) const QUEUED: [&str; 2] = ["ScheduledMessageChanged", "ScheduledMessageRemoved"];
+/// One of the author's scheduled messages as the hub reports it: there as it
+/// now is (made, changed or failed), or gone (deleted or sent).
+#[derive(Clone, Debug)]
+pub enum Queued {
+    Changed(Box<agenda::Scheduled>),
+    Removed(String),
+}
+impl Queued {
+    /// What a scheduled message's event says, or None for another event
+    /// or a row that does not hold together, which the list never takes.
+    pub(crate) fn heard(name: &str, data: &Value) -> Option<Self> {
+        match name {
+            "ScheduledMessageChanged" => {
+                let row: agenda::Scheduled = serde_json::from_value(data.clone()).ok()?;
+                row.valid().then(|| Self::Changed(Box::new(row)))
+            }
+            "ScheduledMessageRemoved" => data["id"]
+                .as_str()
+                .filter(|id| valid_id(id))
+                .map(|id| Self::Removed(id.into())),
+            _ => None,
+        }
+    }
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Changed(row) => &row.id,
+            Self::Removed(id) => id,
+        }
     }
 }
 
@@ -179,7 +203,7 @@ pub enum Page {
 }
 
 #[test]
-fn every_scheduled_change_reaches_the_account_list() {
+fn every_scheduled_event_carries_its_row() {
     use serde_json::json;
     let s = Scope {
         origin: "http://localhost".into(),
@@ -187,30 +211,48 @@ fn every_scheduled_change_reaches_the_account_list() {
         server_id: "here".into(),
         channel_id: "room".into(),
     };
-    let row = |state: &str, channel: &str| json!({"id":"m","state":state,"target":{"kind":"channel","channelId":channel,"serverId":"here"}});
-    // Created or edited elsewhere, failed here, deleted, and sent: the
-    // author's list hears each one; a channel's own list only its own.
-    for (name, data, here) in [
-        ("ScheduledMessageChanged", row("pending", "other"), false),
-        ("ScheduledMessageChanged", row("failed", "room"), true),
-        (
-            "ScheduledMessageRemoved",
-            json!({"id":"m","sent":false}),
-            true,
-        ),
-        (
-            "ScheduledMessageRemoved",
-            json!({"id":"m","sent":true}),
-            true,
-        ),
+    // The row as the API's list has it, with what the client does not use.
+    let row = json!({
+        "id":"m","content":"Hi","attachments":[],"replyToMessageId":null,
+        "sendAt":"2030-01-01T10:00:00Z","createdAt":"2029-12-31T10:00:00Z",
+        "state":"failed","failure":{"code":"no_access"},
+        "target":{"kind":"channel","serverId":"other","serverName":"Other",
+                  "channelId":"c","channelName":"general"}
+    });
+    let Some(Queued::Changed(heard)) = Queued::heard("ScheduledMessageChanged", &row) else {
+        panic!("the row is taken")
+    };
+    assert_eq!((heard.id.as_str(), heard.state.as_str()), ("m", "failed"));
+    assert_eq!(heard.target.server_name.as_deref(), Some("Other"));
+    assert_eq!(
+        heard.failure.as_ref().map(|f| f.code.as_str()),
+        Some("no_access")
+    );
+    let gone = Queued::heard("ScheduledMessageRemoved", &json!({"id":"m","sent":true}));
+    assert!(matches!(gone, Some(Queued::Removed(id)) if id == "m"));
+    // A row that does not hold together, or a bad id, is not taken.
+    for (name, data) in [
+        ("ScheduledMessageChanged", json!({"id":"m"})),
+        ("ScheduledMessageChanged", {
+            let mut r = row.clone();
+            r["state"] = json!("sent");
+            r
+        }),
+        ("ScheduledMessageChanged", {
+            let mut r = row.clone();
+            r["target"]["conversationId"] = json!("dm");
+            r
+        }),
+        ("ScheduledMessageRemoved", json!({"id":"","sent":false})),
+        ("EventChanged", row.clone()),
     ] {
-        let mut c = Changes::default();
-        assert!(c.record(&s, name, &data));
-        assert!(c.account_queue, "{name} {data}");
-        assert_eq!(c.queue, here, "{name} {data}");
+        assert!(Queued::heard(name, &data).is_none(), "{name} {data}");
     }
+    // Neither event marks a list to be read again.
     let mut c = Changes::default();
-    assert!(!c.record(&s, "ScheduledMessageChanged", &json!({"id":""})));
+    for name in QUEUED {
+        assert!(!c.record(&s, name, &row));
+    }
     assert_eq!(c, Changes::default());
 }
 #[test]
@@ -244,7 +286,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             "NotificationInboxChanged",
             json!({"serverId":"other","global":true}),
         ),
-        ("ScheduledMessageRemoved", json!({"id":"m","sent":false})),
         (
             "EventSignupChanged",
             json!({"eventId":"e","occurrenceId":"o"}),
@@ -265,7 +306,15 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
             assert!(c.record(&s, name, &data));
         }
     }
-    assert_eq!(c, Changes::all());
+    // Only a reconnect marks the scheduled lists; their events carry rows.
+    assert_eq!(
+        c,
+        Changes {
+            queue: false,
+            account_queue: false,
+            ..Changes::all()
+        }
+    );
     let mut read = Read {
         user: "me".into(),
         server: "here".into(),

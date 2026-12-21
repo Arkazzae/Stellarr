@@ -760,9 +760,6 @@ impl ChatScene {
                     | ResultView::Agenda(stellarr_client::chat_ops::agenda::View::Changed(..))
             )
         {
-            if matches!(result, ResultView::Agenda(..)) {
-                self.scheduled_stale = true;
-            }
             let sent = self.tools.submitted.take();
             self.confirm_thread_post(key, sent.as_deref());
             self.tools = Tools::default();
@@ -811,8 +808,6 @@ impl ChatScene {
                         self.inbox_unread = page.unread_count;
                         self.tools.page.take().or(Some(Target::Inbox(None)))
                     }
-                    View::Schedule(_) => Some(Target::Queue),
-                    View::AccountQueue(_) => Some(Target::AccountQueue),
                     View::Events(_) => Some(Target::Events),
                     View::Meeting(e) => Some(Target::Meeting(e.id.clone())),
                     View::People(_) => self.tools.page.take(),
@@ -853,7 +848,14 @@ impl ChatScene {
             }
             ResultView::Board(view) => self.board_view(*view),
             ResultView::Memo(clip) => self.receive_memo(clip),
-            ResultView::Error(e) => self.tools.error = language::worker_message(e).into(),
+            ResultView::Error(e) => {
+                // A row changed elsewhere: as the web does, the author's
+                // list is read again, so what shows next is what is there.
+                if e == stellarr_client::chat_ops::agenda::account::CHANGED {
+                    self.want_scheduled()
+                }
+                self.tools.error = language::worker_message(e).into()
+            }
             ResultView::Done => {
                 if let Some((_, m)) = self.tools.thread_row.clone() {
                     self.thread_metadata(i, &m.id)

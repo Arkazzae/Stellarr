@@ -672,11 +672,10 @@ fn a_conversation_bar_opens_its_scheduled_messages_in_the_shared_list() {
     assert_eq!(rows(&scene), ["b", "a", "f"]);
     let mut surface = Surface::new(960, 640);
     scene.draw(&mut surface);
-    // A change elsewhere reaches the open list.
-    let mut fewer = dm_rows();
-    fewer.retain(|r| r.id != "a");
-    account(&mut scene, fewer);
+    // A change elsewhere reaches the open list and the bar from the hub.
+    scene.hear_scheduled(stellarr_client::live::Queued::Removed("a".into()));
     assert_eq!(rows(&scene), ["b", "f"]);
+    assert_eq!(scene.dm_waiting().map(|w| w.count), Some(1));
     // Escape closes it over the conversation, which stays.
     scene.event(Event::Key(Key::Escape), 0);
     assert!(!scene.tools.is_open());

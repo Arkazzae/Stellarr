@@ -941,10 +941,12 @@ impl ChatScene {
     }
 }
 impl ChatScene {
-    /// Switches between the notices and the scheduled messages. The list
-    /// loads the first time its tab opens, unless its count brought it.
+    /// Switches between the notices and the scheduled messages. The tab
+    /// shows the author's list the scene keeps, which is read first if it
+    /// was not yet.
     pub(super) fn inbox_tab(&mut self, scheduled: bool) {
         use stellarr_client::live::Target;
+        let rows = self.scheduled.clone();
         let Some(inbox) = self.inbox() else { return };
         if inbox.scheduled == scheduled {
             return;
@@ -955,14 +957,19 @@ impl ChatScene {
             self.tools.watch = Some(Target::Inbox(None));
             return;
         }
-        let queue = inbox
-            .queue
-            .get_or_insert_with(|| Box::new(Queue::loading(Source::Account, true)));
+        let queue = inbox.queue.get_or_insert_with(|| {
+            let mut queue = Queue::loading(Source::Account, true);
+            if let Some(rows) = rows {
+                queue.take(rows)
+            }
+            Box::new(queue)
+        });
         queue.focus = Some(queue::Spot::Tab(true));
         let load = queue.loading;
-        self.tools.watch = Some(Target::AccountQueue);
+        // The hub keeps the tab current; the notices are read behind it.
+        self.tools.watch = None;
         if load {
-            self.queue_run(Request::AccountQueue, None)
+            self.need_scheduled()
         }
     }
     /// A first page read for the bell while the inbox shows its other tab.
