@@ -842,6 +842,52 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
 }
 
 #[test]
+fn rail_marks_known_text_channels_read_and_drops_other_ids() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        let (history, hub) = bootstrap(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        // The voice room and the unknown ID never reach the API.
+        server.reply(
+            server.accept(),
+            "PUT /api/channels/general/read",
+            json!({"channelId":"general","lastReadAt":"2025-01-01T11:00:00Z"}),
+        );
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap()
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut cleared = false;
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Status("Live") => {
+                for id in ["v", "elsewhere", "general"] {
+                    assert!(client.command(Command::MarkRead(id.into())))
+                }
+            }
+            Event::Unread(id, 0) if id == "general" => cleared = true,
+            Event::Ended(_) => break,
+            _ => {}
+        }
+    }
+    worker.join().unwrap();
+    assert!(cleared);
+}
+
+#[test]
 fn preview_events_update_only_the_visible_row_and_reconnect_repairs_a_missed_clear() {
     let server = Server::new();
     let (client, rx) = server.client(None);

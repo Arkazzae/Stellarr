@@ -1,6 +1,8 @@
 //! Server order is separate from stable transcript, draft and voice indices.
 mod drag;
+mod menu;
 use super::*;
+pub(super) use menu::ChannelMenu;
 use std::sync::Arc;
 use stellarr_client::{Channel as RoomInfo, chat_ops::admin::order::Layout};
 
@@ -160,7 +162,27 @@ impl ChatScene {
         if let Some(c @ (Channel(_) | Voice(_) | Group(_))) = self.focus.focused {
             self.reveal_rail(c);
         }
+        self.close_stale_channel_menu();
         self.refresh();
+    }
+    /// The layout room behind a channel or voice row.
+    pub(in crate::shell) fn rail_room(
+        &self,
+        c: Control,
+    ) -> Option<stellarr_client::chat_ops::admin::Room> {
+        let nav = self.shell.navigation.as_ref()?;
+        nav.room(c).map(|j| nav.layout.rooms[j].clone())
+    }
+    pub(in crate::shell) fn rail_room_id(&self, c: Control) -> Option<&str> {
+        let nav = self.shell.navigation.as_ref()?;
+        nav.room(c).map(|j| nav.layout.rooms[j].id.as_str())
+    }
+    pub(in crate::shell) fn occupant_movable(&self, user: &str) -> bool {
+        user == self.shell.me_id || self.suggestions.allowed("moderateMembers")
+    }
+    /// Account mutes for the rail's bell marks.
+    pub fn muted_channels<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) {
+        self.shell.muted = ids.into_iter().cloned().collect();
     }
 
     pub(crate) fn empty_section(&self, i: usize) -> bool {

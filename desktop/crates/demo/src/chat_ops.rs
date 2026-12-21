@@ -704,6 +704,9 @@ impl ChatScene {
         {
             return;
         }
+        if self.rail_quiet_result(i, &result) {
+            return;
+        }
         let Some(result) = self.settings_result(i, result) else {
             return;
         };

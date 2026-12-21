@@ -147,6 +147,8 @@ pub enum Action {
     Chat(usize, stellarr_client::chat_ops::Op),
     Lookup(usize, u64, Option<stellarr_client::chat_ops::Op>),
     Select(usize),
+    /// Marks a text channel read without opening it.
+    MarkRead(usize),
     Logout,
     Copy(String),
     OpenWeb(String),

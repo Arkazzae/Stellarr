@@ -306,6 +306,7 @@ macro_rules! web {
     ("channel.topicDetail") => { tr!("Jedna linijka obok nazwy w nagłówku pokoju.", "One line next to the name in the room header.", "Eine Zeile neben dem Namen im Raumkopf.") };
     ("channel.topicPlaceholder") => { tr!("O czym jest ten kanał?", "What is this channel about?", "Worüber geht es in diesem Kanal?") };
     ("channel.unlimited") => { tr!("Bez limitu", "No limit", "Keine Begrenzung") };
+    ("channel.unmuteNotifications") => { tr!("Włącz powiadomienia kanału", "Enable channel notifications", "Kanalbenachrichtigungen aktivieren") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
     ("common.ban") => { tr!("Zbanuj", "Ban", "Sperren") };
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
@@ -591,6 +592,7 @@ macro_rules! web {
     ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
     ("message.loadOlder") => { tr!("Wczytaj starsze wiadomości", "Load older messages", "Ältere Nachrichten laden") };
     ("message.loadingOlder") => { tr!("Wczytywanie starszych wiadomości…", "Loading older messages…", "Ältere Nachrichten werden geladen…") };
+    ("message.markRead") => { tr!("Oznacz jako przeczytane", "Mark as read", "Als gelesen markieren") };
     ("message.pinFailed") => { tr!("Nie udało się zmienić przypięcia. Spróbuj ponownie.", "The pin could not be changed. Try again.", "Die angeheftete Nachricht konnte nicht geändert werden. Versuchen Sie es erneut.") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
@@ -748,6 +750,7 @@ macro_rules! web {
     ("section.permissionsDetail") => { tr!("Role, które mają dostęp do kanałów w tej sekcji", "Roles that have access to the channels in this section", "Rollen, die Zugriff auf die Kanäle in diesem Abschnitt haben") };
     ("section.permissionsDetailText") => { tr!("Kanały w tej sekcji dziedziczą to ustawienie, chyba że kanał ma własny wyjątek. Wyjątek kanału zawsze wygrywa.", "Channels in this section inherit this setting unless the channel has its own exception. The channel's exception always wins.", "Kanäle in diesem Abschnitt erben diese Einstellung, es sei denn, der Kanal hat eine eigene Ausnahme. Die Ausnahme des Kanals gewinnt immer.") };
     ("section.previewDetail") => { tr!("Kanały przenosisz z menu kanału albo przeciągając je w szynie. Usunąć można tylko pustą sekcję.", "Move channels from a channel's menu, or by dragging them in the rail. Only an empty section can be deleted.", "Verschieben Sie Kanäle aus dem Menü eines Kanals oder ziehen Sie sie in die Schiene. Nur ein leerer Abschnitt kann gelöscht werden.") };
+    ("section.removeFromSection") => { tr!("Usuń z sekcji", "Remove from section", "Aus dem Bereich entfernen") };
     ("section.settings") => { tr!("Ustawienia sekcji", "Section settings", "Bereichseinstellungen") };
     ("section.title") => { tr!("Sekcja", "Section", "Bereich") };
     ("server.general") => { tr!("Ogólne", "General", "Allgemein") };
@@ -832,9 +835,11 @@ macro_rules! web {
     ("shell.browsePublic") => { tr!("Przeglądaj publiczne serwery", "Browse public servers", "Durchsuchen Sie öffentliche Server") };
     ("shell.createServer") => { tr!("Utwórz serwer", "Create a server", "Server erstellen") };
     ("shell.createServerNext") => { tr!("Dalej", "Next", "Weiter") };
+    ("shell.editServer") => { tr!("Edytuj serwer", "Edit server", "Server bearbeiten") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };
     ("shell.friendsAndMessages") => { tr!("Znajomi i wiadomości prywatne", "Friends and direct messages", "Freunde und direkte Nachrichten") };
+    ("shell.inviteToServer") => { tr!("Zaproś na serwer", "Invite to server", "Zum Server einladen") };
     ("shell.joinServer") => { tr!("Dołącz", "Join", "Beitreten") };
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
     ("shell.muteSound") => { tr!("Wycisz dźwięk", "Mute sound", "Ton stummschalten") };
@@ -1027,6 +1032,7 @@ macro_rules! web {
     ("voiceBar.cameraQualityMenu") => { tr!("Jakość i ustawienia kamery", "Camera quality and settings", "Kameraqualität und Einstellungen") };
     ("voiceBar.cameraStart") => { tr!("Włącz kamerę", "Turn camera on", "Kamera einschalten") };
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
+    ("voiceBar.channelSettings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
     ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.fullscreenExit") => { tr!("Wyjdź z pełnego ekranu (Esc)", "Exit fullscreen (Esc)", "Vollbild beenden (Esc)") };

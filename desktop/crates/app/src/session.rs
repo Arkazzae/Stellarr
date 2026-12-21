@@ -683,6 +683,11 @@ impl Session {
             Action::Send(i, content) => self.compose(i, content, Compose::Post),
             Action::Edit(i, target, content) => self.compose(i, content, Compose::Edit(target)),
             Action::Reply(i, target, content) => self.compose(i, content, Compose::Reply(target)),
+            Action::MarkRead(i) => {
+                if let Some(id) = self.ids.get(i) {
+                    client.command(Command::MarkRead(id.clone()));
+                }
+            }
             Action::Select(i) => {
                 self.live = false;
                 leave(client, &self.ids, &self.latest, &mut self.read, self.open);
@@ -837,7 +842,12 @@ impl Session {
             return theme;
         };
         match update {
-            Update::Alerts(settings) => self.notices.settings = settings,
+            Update::Alerts(settings) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.muted_channels(settings.muted_channel_ids.iter().flatten().flatten());
+                }
+                self.notices.settings = settings
+            }
             Update::Post(post) => {
                 if self.live
                     && !self.switching

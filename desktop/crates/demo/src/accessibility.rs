@@ -371,9 +371,8 @@ impl ChatScene {
         let under = self.activity_room();
         for &(c, mut r) in list {
             let clip = match c {
-                Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_) => {
-                    g.rail
-                }
+                Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_)
+                | ChannelCog(_) | VoiceCog(_) => g.rail,
                 Server(_) => self.server_clip(),
                 Person(_) | PersonMore(_) => Rect::new(
                     g.roster.x,
@@ -386,6 +385,7 @@ impl ChatScene {
             let mut identity = None;
             let more;
             let bell;
+            let item: String;
             let name = match c {
                 Group(i) => self.group(i),
                 VoiceGroup => web!("shell.voiceChannels"),
@@ -433,7 +433,18 @@ impl ChatScene {
                 ThreadList(_) => tr!("Wątki", "Threads", "Threads"),
                 Menu => web!("room.showChannels"),
                 Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
-                Manage => tr!("Serwer", "Server", "Server"),
+                Manage => web!("shell.editServer"),
+                Invite => web!("shell.inviteToServer"),
+                RailSettings(None) => web!("channel.create"),
+                ChannelCog(_) | VoiceCog(_) => web!("voiceBar.channelSettings"),
+                RailMenu(k) => {
+                    let Some(Some(entry)) = self.channel_entries().get(usize::from(k)).copied()
+                    else {
+                        continue;
+                    };
+                    item = self.channel_item_label(entry);
+                    &item
+                }
                 AccountMenu => tr!("Konto", "Account", "Konto"),
                 Social => web!("shell.friendsAndMessages"),
                 Directory => web!("shell.addServerMore"),

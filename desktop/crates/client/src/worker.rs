@@ -1417,6 +1417,11 @@ impl Chat<'_> {
                     }
                     receipts.push_back(id);
                 }
+                // The rail's mark read for a listed text channel that is not
+                // open: the same receipt, without a loaded history to mark.
+                Some(Command::MarkRead(id)) if self.authorized && self.ids.contains(&id) => {
+                    receipts.push_back(id);
+                }
                 Some(Command::Delete(channel, id)) if self.own(&channel, &id) => {
                     let result = self.api.delete(&id).await.map(|_| self.cache.delete(&id));
                     self.aux(result).await?;

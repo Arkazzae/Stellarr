@@ -105,6 +105,8 @@ pub enum Command {
     Lookup(String, u64, Option<chat_ops::Op>),
     Server(String),
     Read(String),
+    /// Marks any text channel of this server read, as the rail's menu does.
+    MarkRead(String),
     Typing(String, std::time::Instant),
     Delete(String, String),
     Like(String, String, bool),

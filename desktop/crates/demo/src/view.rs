@@ -311,21 +311,7 @@ impl ChatScene {
             ),
             |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
         );
-        label(
-            s,
-            x + 10,
-            13,
-            end - if self.create_in_header() {
-                84
-            } else if self.live.is_some() {
-                50
-            } else {
-                12
-            },
-            server,
-            20,
-            INK,
-        );
+        label(s, x + 10, 13, self.header_name_end(), server, 20, INK);
         s.fill(Rect::new(x, 51, rail.width, 1), LINE);
         s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
         let member = self.shell.members.iter().find(|m| m.id == self.shell.me_id);
@@ -374,7 +360,7 @@ impl ChatScene {
             }
             match c {
                 Server(i) => self.paint_server(s, c, r, i),
-                RailSettings(None) => self.button(s, c, r, "plus"),
+                RailSettings(None) | Manage | Invite => self.paint_header_button(s, c, r),
                 RailSettings(Some(i)) => s.with_clip(rail, |s| {
                     if self.focus.hovered == Some(c)
                         || self.focus.hovered == Some(Group(i))
@@ -397,167 +383,13 @@ impl ChatScene {
                         );
                     }
                 }),
-                Group(_) | VoiceGroup => s.with_clip(rail, |s| {
-                    if let Group(i) = c
-                        && self.empty_section(i)
-                    {
-                        label(
-                            s,
-                            r.x + 8,
-                            r.y + 30,
-                            end - 16,
-                            web!("section.empty"),
-                            12,
-                            DIM,
-                        );
-                    }
-                    let (title, folded) = if let Group(i) = c {
-                        (self.group(i), self.shell.collapsed.contains(&i))
-                    } else {
-                        (web!("shell.voiceChannels"), self.shell.voice_folded)
-                    };
-                    icon(
-                        s,
-                        if folded { "caretR" } else { "caret" },
-                        end - 28,
-                        r.y + 5,
-                        12,
-                        DIM,
-                    );
-                    label(
-                        s,
-                        r.x + 8,
-                        r.y + 2,
-                        end - if self.suggestions.allowed("manageChannels") {
-                            66
-                        } else {
-                            39
-                        },
-                        &title.to_uppercase(),
-                        12,
-                        DIM,
-                    );
-                }),
-                ThreadList(i) => s.with_clip(rail, |s| {
-                    let open = self.threads.count(i) > 0;
-                    icon(
-                        s,
-                        if open { "caretUp" } else { "thread" },
-                        r.x + 7,
-                        r.y + 9,
-                        14,
-                        if self.focus.hovered == Some(c) || open {
-                            LILAC
-                        } else {
-                            DIM
-                        },
-                    )
-                }),
+                Group(_) | VoiceGroup => s.with_clip(rail, |s| self.paint_caption(s, c, r)),
+                ThreadList(i) => s.with_clip(rail, |s| self.paint_thread_toggle(s, c, r, i)),
                 ThreadRow(i, n) => s.with_clip(rail, |s| self.paint_thread_row(s, r, i, n)),
-                Channel(i) => s.with_clip(rail, |s| {
-                    let end = end - if self.thread_controls() { 28 } else { 0 };
-                    let on = i == self.active;
-                    if on || self.focus.hovered == Some(c) {
-                        s.rounded(r, 6, if on { ROOM } else { OVER })
-                    }
-                    let unread = if on {
-                        0
-                    } else {
-                        self.shell.unread.get(i).copied().unwrap_or(0)
-                    };
-                    let color = if on || unread > 0 { INK } else { BODY };
-                    icon(
-                        s,
-                        "hash",
-                        r.x + 10,
-                        r.y + 10,
-                        12,
-                        if on { INK } else { DIM },
-                    );
-                    label(
-                        s,
-                        r.x + 32,
-                        r.y + 7,
-                        end - if unread > 0 { 48 } else { 18 },
-                        self.channel(i),
-                        13,
-                        color,
-                    );
-                    if unread > 0 {
-                        let n = unread.min(99).to_string();
-                        s.rounded(Rect::new(end - 40, r.y + 7, 24, 18), 9, BRAND);
-                        draw(
-                            s,
-                            end - 28 - width(&n, 12) as i32 / 2,
-                            r.y + 8,
-                            &n,
-                            12,
-                            ON_BRAND,
-                        )
-                    }
-                }),
-                Voice(i) => s.with_clip(rail, |s| {
-                    let Some(v) = &self.voice else { return };
-                    let room = &v.rooms[i];
-                    let on = v.current == Some(i);
-                    let color = if on { MINT } else { BODY };
-                    if on || self.focus.hovered == Some(c) {
-                        s.rounded(
-                            Rect::new(r.x, r.y, r.width, 32),
-                            6,
-                            if on { ROOM } else { OVER },
-                        );
-                    }
-                    icon(s, "speaker", r.x + 9, r.y + 9, 14, color);
-                    let members = v.members.get(&room.id).filter(|m| !m.is_empty());
-                    let right = end - if members.is_some() { 48 } else { 16 };
-                    label(s, r.x + 32, r.y + 7, right, &room.name, 13, color);
-                    if let Some(members) = members {
-                        let count = members.len().to_string();
-                        draw(
-                            s,
-                            end - 24 - width(&count, 12) as i32,
-                            r.y + 8,
-                            &count,
-                            12,
-                            DIM,
-                        );
-                        for (n, m) in members.iter().enumerate() {
-                            let y = r.y + 37 + 30 * n as i32;
-                            if y + 24 < rail.y || y > rail.y + rail.height as i32 {
-                                continue;
-                            }
-                            avatar(self, s, r.x + 32, y, 24, &m.user_id, None);
-                            if m.muted {
-                                s.mask(Rect::new(r.x + 32, y, 24, 24), &[89; 24 * 24], PANEL);
-                            }
-                            let right = end
-                                - if on && m.user_id != self.shell.me_id {
-                                    64
-                                } else {
-                                    10
-                                };
-                            label(
-                                s,
-                                r.x + 64,
-                                y + 3,
-                                right - if m.muted { 20 } else { 4 },
-                                &m.display_name,
-                                13,
-                                if m.muted {
-                                    DIM
-                                } else if m.user_id == self.shell.me_id {
-                                    INK
-                                } else {
-                                    BODY
-                                },
-                            );
-                            if m.muted {
-                                icon(s, "micSlash", right - 18, y + 5, 14, RED);
-                            }
-                        }
-                    }
-                }),
+                Channel(i) => s.with_clip(rail, |s| self.paint_channel(s, c, r, i)),
+                Voice(i) => s.with_clip(rail, |s| self.paint_voice(s, c, r, i)),
+                ChannelCog(_) | VoiceCog(_) => s.with_clip(rail, |s| self.paint_cog(s, c, r)),
+                RailMenu(_) => {}
                 Occupant(..) => {}
                 Level(n) => s.with_clip(rail, |s| {
                     let Some(v) = &self.voice else { return };
@@ -594,7 +426,6 @@ impl ChatScene {
                     draw(s, r.x + 16, r.y + 2, &format!("{level}%"), 12, color)
                 }),
                 Admin => self.button(s, c, r, "gear"),
-                Manage => self.button(s, c, r, "edit"),
                 Social | Directory | Launch(_) => self.paint_column_tile(s, c, r),
                 AccountMenu => {
                     if self.focus.hovered == Some(c) {
@@ -614,13 +445,20 @@ impl ChatScene {
                 focus.height = focus.height.min(32);
                 s.with_clip(rail, |s| s.border(focus, 6, 2, LILAC));
             }
-            if self.focus.focused == Some(c) && !self.dragging_rail() && !matches!(c, Launch(_)) {
+            if self.focus.focused == Some(c)
+                && !self.dragging_rail()
+                && !matches!(
+                    c,
+                    Launch(_) | Invite | Manage | RailSettings(None) | RailMenu(_)
+                )
+            {
                 s.border(r, 6, 1, LILAC)
             }
         }
         self.paint_dock(s);
         self.paint_column_tip(s, list);
         self.paint_rail_drag(s);
+        self.paint_channel_menu(s);
     }
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {

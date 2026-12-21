@@ -1,4 +1,5 @@
 mod navigation;
+mod rows;
 mod servers;
 use super::*;
 use Control::*;
@@ -72,6 +73,10 @@ pub(super) enum Control {
     Directory,
     Launch(u8),
     Manage,
+    Invite,
+    ChannelCog(usize),
+    VoiceCog(usize),
+    RailMenu(u8),
     Query,
     Prev,
     Next,
@@ -135,6 +140,10 @@ pub(super) struct Shell {
     pub drag_result: Option<&'static str>,
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
+    channel_menu: Option<navigation::ChannelMenu>,
+    pub muted: std::collections::HashSet<String>,
+    /// The rail's mute in flight: server, channel and its mark before.
+    pub rail_quiet: Option<(usize, String, bool)>,
     pub media_open: bool,
     pub clock: media::Clock,
     pub pop: media::Pop,
@@ -519,18 +528,18 @@ impl ChatScene {
         if self.shell.navigation.is_some()
             && let Some(members) = voice.members.get(&c.id)
         {
-            for (n, m) in members.iter().enumerate() {
-                if m.user_id == self.shell.me_id || self.suggestions.allowed("moderateMembers") {
-                    visit(
-                        Occupant(i, n),
-                        Rect::new(
-                            r.x + 36,
-                            r.y + y + 34 + 30 * n as i32 - self.shell.rail_y,
-                            r.width.saturating_sub(44),
-                            30,
-                        ),
-                    );
-                }
+            // Every seat is a control so its person menu can open; dragging
+            // stays limited to yourself and moderators.
+            for n in 0..members.len() {
+                visit(
+                    Occupant(i, n),
+                    Rect::new(
+                        r.x + 36,
+                        r.y + y + 34 + 30 * n as i32 - self.shell.rail_y,
+                        r.width.saturating_sub(44),
+                        30,
+                    ),
+                );
             }
         }
         if voice.current == Some(i)
@@ -607,10 +616,13 @@ impl ChatScene {
                     .iter()
                     .any(|key| self.suggestions.allowed(key))
                 {
-                    list.push((Manage, Rect::new(end - 46, 10, 32, 32)));
+                    list.push((Manage, self.header_button(1)));
                     if self.create_in_header() {
-                        list.push((RailSettings(None), Rect::new(end - 80, 10, 32, 32)));
+                        list.push((RailSettings(None), self.header_button(2)));
                     }
+                }
+                if self.suggestions.allowed("manageServer") {
+                    list.push((Invite, self.header_button(0)));
                 }
                 list.push((Admin, Rect::new(end - 46, bottom - 55, 32, 32)));
                 list.push((
@@ -623,6 +635,7 @@ impl ChatScene {
             self.nav(|c, r| {
                 if dragging || r.intersection(g.rail).is_some() {
                     list.push((c, r));
+                    list.extend(self.row_cog(c, r));
                     if let Group(i) = c
                         && self.shell.navigation.is_some()
                         && self.suggestions.allowed("manageChannels")
@@ -679,6 +692,7 @@ impl ChatScene {
                 list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
             }
         }
+        self.channel_menu_controls(|c, r| list.push((c, r)));
         if !self.shell.media_open {
             // The dock's panel lies over everything; its background goes first,
             // as the last control pushed takes the pointer.
@@ -727,6 +741,8 @@ impl ChatScene {
                 | VoiceGroup
                 | Occupant(..)
                 | Level(_)
+                | ChannelCog(_)
+                | VoiceCog(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
                 Person(_) | PersonMore(_) => y >= self.roster_top(),
@@ -995,6 +1011,9 @@ impl ChatScene {
                 self.shell.drawer = false;
                 self.open_admin();
             }
+            Invite => self.open_server_invites(),
+            ChannelCog(_) | VoiceCog(_) => self.rail_cog(c),
+            RailMenu(k) => self.run_channel_item(k),
             Admin => {
                 self.shell.drawer = false;
                 self.open_user_settings();

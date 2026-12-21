@@ -74,6 +74,9 @@ fn merged_sections_collapse_and_reorder_by_id() {
             Channel(0),
             ThreadList(0),
             Voice(0),
+            Occupant(0, 0),
+            Occupant(0, 1),
+            Occupant(0, 2),
             Group(1),
             Channel(1),
             ThreadList(1),
@@ -415,6 +418,9 @@ fn rail_preview() {
             s.tick(2000);
             shot(&s, &dir, name);
         }
+        s.shell.muted.insert("one".into());
+        open_menu(&mut s, Channel(1));
+        shot(&s, &dir, "menu");
     }
 }
 
@@ -475,4 +481,226 @@ fn accessibility_announces_keyboard_drag() {
     carry(&mut scene, Channel(0));
     scene.event(Event::Key(Key::Enter), 3);
     assert_ne!(status(&scene).unwrap(), cancel);
+}
+
+fn open_menu(s: &mut ChatScene, c: Control) {
+    s.event(point(s, c, 10), 0);
+    s.event(Event::Secondary, 0);
+}
+fn entries(s: &ChatScene) -> Vec<Option<menu::Item>> {
+    s.channel_entries()
+}
+fn index_of(s: &ChatScene, item: menu::Item) -> u8 {
+    entries(s).iter().position(|e| *e == Some(item)).unwrap() as u8
+}
+
+#[test]
+fn channel_menu_items_follow_kind_unread_and_permissions() {
+    use menu::Item::*;
+    let mut s = scene();
+    s.unread(vec![0, 4]);
+    open_menu(&mut s, Channel(1));
+    assert_eq!(
+        entries(&s),
+        [Some(Read), Some(Mute(false)), None, Some(Settings)]
+    );
+    s.event(Event::Key(Key::Escape), 0);
+    open_menu(&mut s, Voice(0));
+    assert!(
+        s.shell.channel_menu.is_none(),
+        "members have nothing to do on a voice room"
+    );
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    open_menu(&mut s, Voice(0));
+    assert_eq!(
+        entries(&s),
+        [
+            Some(Invite),
+            None,
+            Some(Move(1)),
+            Some(Move(2)),
+            Some(Unfile),
+            None,
+            Some(Settings),
+            Some(Delete)
+        ]
+    );
+    s.event(Event::Key(Key::Escape), 0);
+    s.shell.muted.insert("one".into());
+    open_menu(&mut s, Channel(0));
+    assert_eq!(
+        entries(&s)[0],
+        Some(Mute(true)),
+        "the active channel has nothing to mark read"
+    );
+}
+
+#[test]
+fn channel_menu_runs_existing_operations() {
+    use menu::Item::*;
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    s.unread(vec![0, 4]);
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Read)));
+    assert_eq!(s.take_action(), Some(Action::MarkRead(1)));
+    assert!(s.shell.channel_menu.is_none());
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Mute(false))));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Notices(admin::notices::Source::Personal, Some(admin::notices::Edit::Mute(id, true)))))) if id == "two"
+    ));
+    assert!(s.shell.muted.contains("two"), "the bell shows at once");
+    assert!(!s.tools.is_open(), "muting opens no dialog");
+    let view = admin::notices::View {
+        defaults: None,
+        channels: vec![(
+            s.shell.navigation.as_ref().unwrap().layout.rooms[2].clone(),
+            true,
+        )],
+    };
+    s.chat_result(
+        0,
+        stellarr_client::chat_ops::ResultView::Admin(admin::Panel::Notices(view)),
+    );
+    assert!(s.shell.muted.contains("two"));
+    assert!(!s.tools.is_open(), "a quiet mute leaves no dialog");
+    assert!(s.shell.rail_quiet.is_none());
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Mute(true))));
+    assert!(!s.shell.muted.contains("two"));
+    s.chat_result(0, stellarr_client::chat_ops::ResultView::Error("offline"));
+    assert!(
+        s.shell.muted.contains("two"),
+        "a failed unmute puts the bell back"
+    );
+    let _ = s.take_action();
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Move(0))));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Order(Some(Change { index: 2, target: Target::Section(Some(id)), .. }))))) if id == "a"
+    ));
+    s.tools = Default::default();
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Delete)));
+    assert!(s.tools.is_open(), "deleting asks first");
+    assert!(s.take_action().is_none());
+}
+
+#[test]
+fn channel_menu_drops_items_that_lost_their_permission() {
+    use menu::Item::*;
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    open_menu(&mut s, Channel(0));
+    let invite = index_of(&s, Invite);
+    let delete = index_of(&s, Delete);
+    s.composer_permissions(vec![]);
+    s.activate(RailMenu(delete));
+    assert!(!s.tools.is_open());
+    open_menu(&mut s, Channel(0));
+    s.composer_permissions(vec!["manageServer".into()]);
+    // The same position now holds a different entry, so nothing runs.
+    s.activate(RailMenu(invite));
+    assert!(s.take_action().is_none() && !s.tools.is_open());
+}
+
+#[test]
+fn channel_menu_keyboard_and_removed_channel() {
+    use menu::Item::*;
+    let mut s = scene();
+    s.focus.focused = Some(Channel(1));
+    s.event(Event::Key(Key::Menu), 0);
+    let first = entries(&s).iter().position(Option::is_some).unwrap();
+    assert_eq!(s.shell.channel_menu.as_ref().unwrap().cursor, Some(first));
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.shell.channel_menu.is_none());
+    assert_eq!(s.focus.focused, Some(Channel(1)));
+    s.event(Event::Key(Key::Menu), 0);
+    assert!(entries(&s).contains(&Some(Mute(false))));
+    let mut next = (*s.shell.navigation.as_ref().unwrap().layout).clone();
+    next.rooms.retain(|r| r.id != "two");
+    s.navigation(Arc::new(next), &["one".into(), "two".into()]);
+    assert!(
+        s.shell.channel_menu.is_none(),
+        "the channel left while its menu was open"
+    );
+    assert!(s.controls().iter().all(|(c, _)| !matches!(c, RailMenu(_))));
+}
+
+#[test]
+fn channel_menu_closes_on_a_press_outside_and_leaves_occupants_alone() {
+    let mut s = scene();
+    open_menu(&mut s, Channel(0));
+    assert!(s.shell.channel_menu.is_some());
+    s.event(Event::Move(900, 500), 0);
+    assert!(s.event(Event::Down, 0));
+    assert!(s.shell.channel_menu.is_none());
+    s.event(Event::Up, 0);
+    // A seat's own menu belongs to the member list.
+    s.event(point(&s, Voice(0), 44), 0);
+    assert!(matches!(s.focus.hovered, Some(Occupant(0, 0))));
+    s.event(Event::Secondary, 0);
+    assert!(s.shell.channel_menu.is_none());
+}
+
+#[test]
+fn row_cog_and_header_invite_follow_permissions() {
+    let mut s = scene();
+    s.event(point(&s, Channel(0), 10), 0);
+    assert!(
+        s.controls()
+            .iter()
+            .all(|(c, _)| !matches!(c, ChannelCog(_) | Invite))
+    );
+    let toggle_at = |s: &ChatScene| {
+        s.controls()
+            .into_iter()
+            .find(|(c, _)| *c == ThreadList(0))
+            .unwrap()
+            .1
+    };
+    let before = toggle_at(&s);
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    s.event(Event::Move(0, 0), 0);
+    s.event(point(&s, Channel(0), 10), 0);
+    let cog = s
+        .controls()
+        .into_iter()
+        .find(|(c, _)| *c == ChannelCog(0))
+        .unwrap()
+        .1;
+    let toggle = toggle_at(&s);
+    assert_eq!(toggle, before, "the thread toggle keeps its place");
+    assert!(
+        cog.x + cog.width as i32 <= toggle.x,
+        "the cog sits before the toggle"
+    );
+    s.activate(ChannelCog(0));
+    assert!(s.tools.is_open());
+    s.tools = Default::default();
+    let invite = s
+        .controls()
+        .into_iter()
+        .find(|(c, _)| *c == Invite)
+        .unwrap()
+        .1;
+    let edit = s
+        .controls()
+        .into_iter()
+        .find(|(c, _)| *c == Manage)
+        .unwrap()
+        .1;
+    assert_eq!(invite.x - edit.x, 36);
+    s.activate(Invite);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Moderate(stellarr_client::chat_ops::moderation::Task::Invites)
+        ))
+    ));
 }

@@ -1,0 +1,343 @@
+//! Rail rows as the web draws them: the header buttons, spaced captions with
+//! their carets, channel rows with unread weight, mute mark and the managers'
+//! cog, and voice rooms with who is speaking, muted, on camera or live.
+use super::*;
+use stellarr_client::voice::Source;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{draw_heavy, heavy_width};
+
+impl ChatScene {
+    /// Header buttons from the right: invite, edit, create, 32 px round with
+    /// 4 px between them and 12 px to the rail's edge.
+    pub(super) fn header_button(&self, slot: u8) -> Rect {
+        let end = self.geometry.rail.x + self.geometry.rail.width as i32;
+        let edit = ["manageChannels", "manageServer", "administrator"]
+            .iter()
+            .any(|key| self.suggestions.allowed(key));
+        let shown = [
+            self.suggestions.allowed("manageServer"),
+            edit,
+            edit && self.create_in_header(),
+        ];
+        let before = shown[..usize::from(slot)].iter().filter(|&&b| b).count() as i32;
+        Rect::new(end - 44 - 36 * before, 10, 32, 32)
+    }
+    /// Where the server name stops: before the leftmost header button.
+    pub(crate) fn header_name_end(&self) -> i32 {
+        let g = &self.geometry;
+        let end = g.rail.x + g.rail.width as i32;
+        if self.live.is_none() {
+            return end - 12;
+        }
+        self.controls()
+            .iter()
+            .filter(|(c, _)| matches!(c, Invite | Manage | RailSettings(None)))
+            .map(|(_, r)| r.x - 4)
+            .min()
+            .unwrap_or(end - 12)
+    }
+    fn rail_row_hot(&self, row: Control) -> bool {
+        let hot = |c: Option<Control>| match (c, row) {
+            (Some(Channel(i) | ThreadList(i) | ChannelCog(i)), Channel(j)) => i == j,
+            (Some(Voice(i) | VoiceCog(i)), Voice(j)) => i == j,
+            _ => false,
+        };
+        hot(self.focus.hovered) || hot(self.focus.focused)
+    }
+    /// The managers' cog on a hovered or focused row, at its right edge, or
+    /// just before a text channel's thread toggle. The toggle keeps its place
+    /// so nothing moves under a pointer that lands on it.
+    pub(super) fn row_cog(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
+        if !self.suggestions.allowed("manageChannels") || !self.rail_row_hot(c) {
+            return None;
+        }
+        let (cog, end) = match c {
+            Channel(i) if self.shell.navigation.is_some() => (ChannelCog(i), 50),
+            Channel(i) => (ChannelCog(i), 22),
+            Voice(i) => (VoiceCog(i), 22),
+            _ => return None,
+        };
+        Some((cog, Rect::new(r.x + r.width as i32 - end, r.y + 6, 20, 20)))
+    }
+    pub(super) fn rail_cog(&mut self, c: Control) {
+        let row = match c {
+            ChannelCog(i) => Channel(i),
+            VoiceCog(i) => Voice(i),
+            _ => return,
+        };
+        if let Some(room) = self.rail_room(row) {
+            self.open_channel_settings(room);
+        }
+    }
+
+    pub(crate) fn paint_header_button(&self, s: &mut Surface, c: Control, r: Rect) {
+        let hover = self.focus.hovered == Some(c);
+        if hover {
+            s.rounded(r, 16, OVER);
+        }
+        let (name, size) = match c {
+            Invite => ("userAdd", 17),
+            Manage => ("edit", 16),
+            _ => ("plus", 16),
+        };
+        let ink = match (hover, c) {
+            (true, Invite) => LILAC,
+            (true, _) => INK,
+            _ => DIM,
+        };
+        let at = (32 - size) / 2;
+        icon(s, name, r.x + at, r.y + at, size as u32, ink);
+        if self.focus.focused == Some(c) {
+            s.border(Rect::new(r.x - 2, r.y - 2, 36, 36), 18, 2, BRAND);
+        }
+    }
+    /// Uppercase 11 px at 600 with the web's 0.08 em letter spacing.
+    fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {
+        let mut pen = x * 100;
+        s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, 19), |s| {
+            let mut buf = [0; 4];
+            for ch in value.chars() {
+                let ch = ch.encode_utf8(&mut buf);
+                draw_heavy(s, pen / 100, y, ch, 11, color);
+                pen += heavy_width(ch, 11) as i32 * 100 + 88;
+            }
+        });
+    }
+    pub(crate) fn paint_caption(&self, s: &mut Surface, c: Control, r: Rect) {
+        let end = r.x + r.width as i32;
+        let (title, folded, i) = match c {
+            Group(i) => (self.group(i), self.shell.collapsed.contains(&i), Some(i)),
+            _ => (web!("shell.voiceChannels"), self.shell.voice_folded, None),
+        };
+        if let Some(i) = i
+            && self.empty_section(i)
+        {
+            view::label(
+                s,
+                r.x + 8,
+                r.y + 30,
+                end - 8,
+                web!("section.empty"),
+                12,
+                DIM,
+            );
+        }
+        let hover = self.focus.hovered == Some(c)
+            || i.is_some_and(|i| self.focus.hovered == Some(RailSettings(Some(i))));
+        let ink = if hover { BODY } else { DIM };
+        icon(
+            s,
+            if folded { "caretR" } else { "caret" },
+            end - 18,
+            r.y + 6,
+            10,
+            ink,
+        );
+        let room = if i.is_some() && self.suggestions.allowed("manageChannels") {
+            54
+        } else {
+            22
+        };
+        Self::spaced(s, r.x + 8, r.y + 4, end - room, &title.to_uppercase(), ink);
+    }
+    pub(crate) fn paint_thread_toggle(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
+        let open = self.threads.count(i) > 0;
+        if !open && !self.rail_row_hot(Channel(i)) {
+            return;
+        }
+        let hover = self.focus.hovered == Some(c);
+        let b = Rect::new(r.x + 5, r.y + 6, 20, 20);
+        if hover {
+            s.rounded(b, 6, ROOM);
+        }
+        let ink = if hover || i == self.active { INK } else { DIM };
+        icon(
+            s,
+            if open { "caret" } else { "caretR" },
+            b.x + 5,
+            b.y + 5,
+            10,
+            ink,
+        );
+    }
+    pub(crate) fn paint_cog(&self, s: &mut Surface, c: Control, r: Rect) {
+        let hover = self.focus.hovered == Some(c);
+        if hover {
+            s.rounded(r, 6, ROOM);
+        }
+        let active = matches!(c, ChannelCog(i) if i == self.active);
+        let ink = if hover || active { INK } else { DIM };
+        icon(s, "gear", r.x + 4, r.y + 4, 13, ink);
+    }
+    pub(crate) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
+        let on = i == self.active;
+        let hot = self.rail_row_hot(c);
+        let hover = self.focus.hovered == Some(c);
+        if on || hover {
+            s.rounded(r, 6, if on { ROOM } else { OVER });
+        }
+        let unread = if on {
+            0
+        } else {
+            self.shell.unread.get(i).copied().unwrap_or(0)
+        };
+        let muted = self
+            .rail_room_id(c)
+            .is_some_and(|id| self.shell.muted.contains(id));
+        let glyph = if on {
+            INK
+        } else if unread > 0 {
+            BODY
+        } else {
+            DIM
+        };
+        draw(
+            s,
+            r.x + 8 + (16 - width("#", 13) as i32) / 2,
+            r.y + 7,
+            "#",
+            13,
+            glyph,
+        );
+        let right = r.x + r.width as i32;
+        let cog = self.row_cog(c, r).is_some();
+        let mut end = if self.thread_controls() && (self.threads.count(i) > 0 || hot) {
+            right - if cog { 52 } else { 29 }
+        } else if cog {
+            right - 26
+        } else {
+            right - 8
+        };
+        let ink = if on || hover || unread > 0 { INK } else { BODY };
+        if unread > 0 && !hot {
+            let n = if unread > 99 {
+                "99+".to_string()
+            } else {
+                unread.to_string()
+            };
+            let w = heavy_width(&n, 11).max(8) + 10;
+            end -= w as i32;
+            s.rounded(Rect::new(end, r.y + 7, w, 18), 9, BRAND);
+            draw_heavy(
+                s,
+                end + (w - heavy_width(&n, 11)) as i32 / 2,
+                r.y + 8,
+                &n,
+                11,
+                ON_BRAND,
+            );
+            end -= 8;
+        }
+        if muted {
+            end -= 13;
+            icon(s, "bellSlash", end, r.y + 10, 13, DIM);
+            end -= 8;
+        }
+        let name = self.channel(i);
+        if unread > 0 {
+            s.with_clip(
+                Rect::new(r.x + 32, r.y, (end - r.x - 32).max(0) as u32, 32),
+                |s| draw_heavy(s, r.x + 32, r.y + 7, name, 13, ink),
+            );
+        } else {
+            view::label(s, r.x + 32, r.y + 7, end, name, 13, ink);
+        }
+    }
+    /// A voice room and its occupants. Speaking, camera and live marks are
+    /// known only for the room this client is in.
+    pub(crate) fn paint_voice(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
+        let Some(v) = &self.voice else { return };
+        let rail = self.geometry.rail;
+        let room = &v.rooms[i];
+        let here = v.current == Some(i);
+        let hot = self.rail_row_hot(c);
+        let hover = self.focus.hovered == Some(c);
+        let head = Rect::new(r.x, r.y, r.width, 32);
+        if here || hover {
+            s.rounded(head, 6, if here { ROOM } else { OVER });
+        }
+        let ink = if here {
+            MINT
+        } else if hover {
+            INK
+        } else {
+            BODY
+        };
+        icon(
+            s,
+            "speaker",
+            r.x + 9,
+            r.y + 9,
+            14,
+            if here { MINT } else { DIM },
+        );
+        let members = v.members.get(&room.id).filter(|m| !m.is_empty());
+        let mut end = r.x + r.width as i32 - 8;
+        if self.row_cog(c, head).is_some() {
+            end -= 20;
+        } else if let Some(members) = members
+            && !hot
+        {
+            let count = members.len().to_string();
+            end -= width(&count, 12) as i32;
+            draw(s, end, r.y + 8, &count, 12, if here { INK } else { DIM });
+            end -= 8;
+        }
+        view::label(s, r.x + 32, r.y + 7, end, &room.name, 13, ink);
+        let Some(members) = members else { return };
+        let row_end = r.x + r.width as i32;
+        for (n, m) in members.iter().enumerate() {
+            let y = r.y + 34 + 30 * n as i32;
+            if y + 30 < rail.y || y > rail.y + rail.height as i32 {
+                continue;
+            }
+            let me = m.user_id == self.shell.me_id;
+            let seat = Occupant(i, n);
+            if self.focus.hovered == Some(seat) && self.occupant_movable(&m.user_id) {
+                s.rounded(Rect::new(r.x + 28, y, r.width - 28, 30), 6, OVER);
+            }
+            let face = Rect::new(r.x + 32, y + 3, 24, 24);
+            if here && v.speaking(&m.user_id) {
+                s.border(Rect::new(face.x - 3, face.y - 3, 30, 30), 15, 2, BRAND);
+            }
+            view::avatar(self, s, face.x, face.y, 24, &m.user_id, None);
+            if m.muted {
+                s.mask(face, &[89; 24 * 24], PANEL);
+            }
+            let mut end = row_end - 8 - if here && !me { 56 } else { 0 };
+            if m.muted {
+                end -= 13;
+                icon(s, "micSlash", end, y + 8, 13, RED);
+                end -= 6;
+            }
+            let shows = |kind: Source| {
+                here && (v
+                    .sources
+                    .iter()
+                    .any(|t| t.user == m.user_id && t.source == kind)
+                    || me && v.source() == Some(kind))
+            };
+            if shows(Source::Screen) {
+                let label = web!("share.live").to_uppercase();
+                let w = heavy_width(&label, 11) + 10;
+                end -= w as i32;
+                s.rounded(Rect::new(end, y + 7, w, 16), 4, MINT);
+                draw_heavy(s, end + 5, y + 7, &label, 11, CANVAS);
+                end -= 6;
+            }
+            if shows(Source::Camera) {
+                end -= 13;
+                icon(s, "camera", end, y + 8, 13, DIM);
+                end -= 6;
+            }
+            let ink = if m.muted {
+                DIM
+            } else if me || self.focus.hovered == Some(seat) {
+                INK
+            } else {
+                BODY
+            };
+            view::label(s, r.x + 64, y + 6, end, &m.display_name, 13, ink);
+        }
+    }
+}
