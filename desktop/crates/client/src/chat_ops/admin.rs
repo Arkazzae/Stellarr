@@ -44,6 +44,7 @@ pub enum Request {
     Server(String, String),
     CreateChannel(String, &'static str),
     EditChannel(String, String, String),
+    Channel(Box<ChannelChange>),
     Role(Option<String>, String, String, Vec<String>),
     Invoke {
         installation: String,
@@ -124,6 +125,7 @@ pub struct Context {
     pub audit: Option<Vec<access::Entry>>,
     pub emoji: Option<Vec<assets::Emoji>>,
     pub board: Option<crate::voice::board::Board>,
+    pub paces: Vec<Pace>,
 }
 impl Context {
     /// The member holding the owner role, if the member list was readable.
@@ -142,6 +144,31 @@ pub struct Room {
     #[serde(default, rename = "userLimit")]
     pub user_limit: usize,
     pub kind: String,
+}
+/// How a channel paces its messages and how long it stays in the rail once
+/// quiet, read beside the layout for the channel settings dialog.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pace {
+    pub id: String,
+    #[serde(default)]
+    pub slow_mode_seconds: u32,
+    #[serde(default)]
+    pub hide_after_inactivity_hours: u32,
+}
+/// A channel to create, or every setting of one to save, as the channel
+/// settings dialog edits it. A new channel takes only its name, kind and
+/// section; the rest is saved from its settings afterwards.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelChange {
+    pub id: Option<String>,
+    pub name: String,
+    pub kind: &'static str,
+    pub section: Option<String>,
+    pub topic: String,
+    pub slow_mode_seconds: u32,
+    pub hide_after_inactivity_hours: u32,
+    pub user_limit: u32,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -429,7 +456,10 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Sheet=>{
             use super::moderation::{Task,View as Moderated};
-            let menu:self::Menu=read(get("bootstrap")).await?;
+            let raw:Value=read(get("bootstrap")).await?;
+            #[derive(Deserialize)]struct Paces{#[serde(default)]channels:Vec<Pace>}
+            let paces=serde_json::from_value::<Paces>(raw.clone()).map_err(|_|INVALID)?.channels;
+            let menu:self::Menu=serde_json::from_value(raw).map_err(|_|INVALID)?;
             if !menu.matches(scope) || menu.server.id!=api.server{return Err(INVALID)}
             let can=|keys:&[&str]|menu.permissions.iter().any(|k|k=="administrator"||keys.contains(&k.as_str()));
             let (people,server,bans,audit)=(can(&["manageServer","manageRoles","manageMembers","moderateMembers","manageBans"]),can(&["manageServer"]),can(&["manageBans"]),can(&["viewAuditLog"]));
@@ -451,6 +481,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
                 audit:match entries{Some(access::View::Audit(rows))=>Some(rows),_=>None},
                 emoji:emoji.map(|v|v.emoji),
                 board,
+                paces,
             }))
         }
         Visibility(public)=>{
@@ -473,6 +504,21 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             Panel::UpdatedServer(s)
         }
         CreateChannel(name,kind)=>Panel::UpdatedChannel(read(post("admin/channels",json!({"name":name,"kind":kind}))).await?),
+        Channel(c)=>{
+            if !matches!(c.kind,"text"|"voice") || c.section.as_deref().is_some_and(|s|!valid_id(s)) || c.name.trim().is_empty(){return Err(INVALID)}
+            let r:Room=match &c.id{
+                None=>read(post("admin/channels",json!({"name":c.name,"kind":c.kind,"sectionId":c.section}))).await?,
+                // The API refuses a text setting on a voice channel and the
+                // other way round, so each kind sends only its own.
+                Some(room)=>read(patch(&format!("admin/channels/{}",id(room)?),if c.kind=="voice"{
+                    json!({"name":c.name,"hideAfterInactivityHours":c.hide_after_inactivity_hours,"userLimit":c.user_limit})
+                }else{
+                    json!({"name":c.name,"topic":c.topic,"slowModeSeconds":c.slow_mode_seconds,"hideAfterInactivityHours":c.hide_after_inactivity_hours})
+                })).await?,
+            };
+            if !valid_id(&r.id) || c.id.as_ref().is_some_and(|room|room!=&r.id) || r.kind!=c.kind{return Err(INVALID)}
+            Panel::UpdatedChannel(r)
+        }
         EditChannel(room,name,topic)=>{
             let r:Room=read(patch(&format!("admin/channels/{}",id(&room)?),json!({"name":name,"topic":topic}))).await?;
             if r.id!=room{return Err(INVALID)}

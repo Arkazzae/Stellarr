@@ -1,18 +1,21 @@
-//! Server settings as the web's pane sheet. The navigation offers only the
+//! Server, channel and section settings as the web's pane sheet, plus the
+//! dialogs that create a channel or a section. The navigation offers only the
 //! panes the viewer's permissions can use. Every write goes through the same
 //! client operations as the member menu and the list dialogs, and the API
 //! checks permissions and role hierarchy again.
 use super::*;
 mod frame;
 mod panes;
+mod scope;
 #[cfg(test)]
 mod tests;
 use frame::Hit;
 use panes::Act;
 use stellarr_client::chat_ops::admin::{
     Context, Panel, Request,
-    access::{Action as Access, Entry},
+    access::{Action as Access, Entry, Rule, Subject, Target, View as Rules},
     assets::{self, Action as Assets, Emoji, Image},
+    notices::{Edit as Notice, Source},
 };
 use stellarr_client::chat_ops::moderation::{Ban, Invite, View as Moderated};
 
@@ -30,6 +33,37 @@ pub(crate) enum Pane {
     Audit,
     Webhooks,
     Bots,
+    /// A channel's or section's name and behaviour.
+    Room,
+    /// The viewer's own notifications for a text channel.
+    Alerts,
+    /// Per-role exceptions on a channel or section.
+    Access,
+}
+/// What the sheet is open on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    #[default]
+    Server,
+    Channel(String),
+    Section(String),
+    /// The dialog that names a new channel where it will sit.
+    NewChannel,
+    NewSection,
+}
+impl Scope {
+    /// The create dialogs, which have one form and no navigation.
+    fn creates(&self) -> bool {
+        matches!(self, Self::NewChannel | Self::NewSection)
+    }
+    /// What role exceptions are read and saved for.
+    fn target(&self) -> Option<Target> {
+        match self {
+            Self::Channel(id) => Some(Target::Channel(id.clone())),
+            Self::Section(id) => Some(Target::Section(id.clone())),
+            _ => None,
+        }
+    }
 }
 impl Pane {
     pub(crate) const ALL: [Self; 11] = [
@@ -49,6 +83,8 @@ impl Pane {
         match self {
             Self::Overview | Self::Channels | Self::Emoji | Self::Sounds => 0,
             Self::Webhooks | Self::Bots => 2,
+            Self::Room | Self::Alerts => 3,
+            Self::Access => 4,
             _ => 1,
         }
     }
@@ -57,6 +93,8 @@ impl Pane {
             web!("srv.group.server"),
             web!("srv.group.people"),
             web!("srv.group.integrations"),
+            web!("server.general"),
+            web!("server.management"),
         ][group]
     }
     pub(crate) fn label(self) -> &'static str {
@@ -72,6 +110,9 @@ impl Pane {
             Self::Audit => web!("srv.nav.audit"),
             Self::Webhooks => web!("srv.nav.webhooks"),
             Self::Bots => web!("srv.nav.bots"),
+            Self::Room => web!("server.overview"),
+            Self::Alerts => web!("channel.notifications"),
+            Self::Access => web!("channel.permissions"),
         }
     }
     fn detail(self) -> &'static str {
@@ -87,6 +128,9 @@ impl Pane {
             Self::Audit => web!("srv.detail.audit"),
             Self::Webhooks => web!("srv.detail.webhooks"),
             Self::Bots => web!("srv.detail.bots"),
+            Self::Room => web!("channel.nameTopicVisibility"),
+            Self::Alerts => web!("channel.notificationsDetail"),
+            Self::Access => web!("channel.permissionsDetail"),
         }
     }
     fn icon(self) -> &'static str {
@@ -102,6 +146,9 @@ impl Pane {
             Self::Audit => "clipboard",
             Self::Webhooks => "plug",
             Self::Bots => "bot",
+            Self::Room => "hash2",
+            Self::Alerts => "bell",
+            Self::Access => "shield",
         }
     }
 }
@@ -127,6 +174,11 @@ pub(super) struct Form {
     base_perms: Vec<String>,
     color: String,
     base_color: String,
+    /// Picked values, such as slow mode seconds, and an override's denials.
+    numbers: Vec<u32>,
+    base_numbers: Vec<u32>,
+    deny: Vec<String>,
+    base_deny: Vec<String>,
 }
 impl Form {
     fn new(values: Vec<String>, perms: Vec<String>, color: String) -> Self {
@@ -151,6 +203,15 @@ impl Form {
             .collect();
         self.perms.clone_from(&self.base_perms);
         self.color.clone_from(&self.base_color);
+        self.numbers.clone_from(&self.base_numbers);
+        self.deny.clone_from(&self.base_deny);
+    }
+    /// A form whose picked values or denials start from what is saved.
+    fn with(mut self, numbers: Vec<u32>, deny: Vec<String>) -> Self {
+        self.base_numbers = numbers;
+        self.base_deny = deny;
+        self.reset();
+        self
     }
     fn dirty(&self) -> bool {
         let sorted = |v: &[String]| {
@@ -164,6 +225,8 @@ impl Form {
             .ne(self.base.iter().map(String::as_str))
             || self.color != self.base_color
             || sorted(&self.perms) != sorted(&self.base_perms)
+            || self.numbers != self.base_numbers
+            || sorted(&self.deny) != sorted(&self.base_deny)
     }
     fn value(&self, i: usize) -> &str {
         self.fields.get(i).map_or("", |f| f.body.trim())
@@ -184,6 +247,9 @@ pub(super) struct Confirm {
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) open: bool,
+    scope: Scope,
+    /// The server sheet to return to once a channel or section closes.
+    parent: bool,
     pane: Pane,
     /// The connection the sheet's requests went to.
     chat: usize,
@@ -196,7 +262,15 @@ pub(crate) struct Sheet {
     audit_more: bool,
     emoji: Option<Vec<Emoji>>,
     board: Option<Arc<stellarr_client::voice::board::Board>>,
-    /// The role editor: `Some(None)` makes a new role.
+    /// The roles and their exceptions on the open channel or section.
+    rules: Option<(Vec<stellarr_client::chat_ops::admin::Role>, Vec<Rule>)>,
+    /// Whether the viewer muted the open channel.
+    muted: Option<bool>,
+    /// The kind and section of the channel being created.
+    kind: &'static str,
+    place: Option<String>,
+    /// The role editor, or the role whose exception is edited: `Some(None)`
+    /// makes a new role.
     role: Option<Option<String>>,
     form: Form,
     blocked: bool,
@@ -250,9 +324,9 @@ impl ChatScene {
             .and_then(|c| c.owner())
             .is_some_and(|m| !self.shell.me_id.is_empty() && m.user.id == self.shell.me_id)
     }
-    /// Whether the viewer can use anything on a pane. Integrations are the
-    /// owner's, as on the web.
-    pub(crate) fn pane_offered(&self, pane: Pane) -> bool {
+    /// Whether the viewer can use anything on a server pane. Integrations are
+    /// the owner's, as on the web.
+    fn server_pane(&self, pane: Pane) -> bool {
         use Pane::*;
         match pane {
             Overview | Emoji | Sounds | Invites => self.can("manageServer"),
@@ -264,16 +338,30 @@ impl ChatScene {
             Bans => self.can("manageBans"),
             Audit => self.can("viewAuditLog"),
             Webhooks | Bots => self.can("manageServer") && self.owner(),
+            Room | Alerts | Access => false,
         }
     }
-    pub(crate) fn can_open_server_settings(&self) -> bool {
-        Pane::ALL.into_iter().any(|p| self.pane_offered(p))
+    pub(crate) fn pane_offered(&self, pane: Pane) -> bool {
+        self.offered().contains(&pane)
     }
+    pub(crate) fn can_open_server_settings(&self) -> bool {
+        Pane::ALL.into_iter().any(|p| self.server_pane(p))
+    }
+    /// The panes of what the sheet is open on, in the web's order.
     fn offered(&self) -> Vec<Pane> {
-        Pane::ALL
-            .into_iter()
-            .filter(|p| self.pane_offered(*p))
-            .collect()
+        self.scope_panes(&self.sheet.scope)
+    }
+    fn scope_panes(&self, scope: &Scope) -> Vec<Pane> {
+        match scope {
+            Scope::Server => Pane::ALL
+                .into_iter()
+                .filter(|p| self.server_pane(*p))
+                .collect(),
+            Scope::Channel(id) => self.channel_panes(id),
+            _ if !self.can("manageChannels") => vec![],
+            Scope::Section(_) => vec![Pane::Room, Pane::Access],
+            Scope::NewChannel | Scope::NewSection => vec![Pane::Room],
+        }
     }
     /// Opens server settings on a pane, or on the first pane the viewer can
     /// use. A member with nothing to manage gets no dialog, and the answer is
@@ -282,6 +370,11 @@ impl ChatScene {
         if self.live.is_none() || !self.can_open_server_settings() {
             return false;
         }
+        self.open_scope(Scope::Server, pane)
+    }
+    /// Starts the sheet on `scope`. The caller checked that something on it
+    /// is offered.
+    fn open_scope(&mut self, scope: Scope, pane: Pane) -> bool {
         if self.tools.busy {
             self.notice(wait_first());
             return true;
@@ -290,33 +383,53 @@ impl ChatScene {
         if self.sheet.chat != self.active {
             queue.clear();
         }
+        let parent = self.sheet.open && self.sheet.scope == Scope::Server && scope != Scope::Server;
+        // What the open sheet read stays on screen until the new read lands.
+        let old = std::mem::take(&mut self.sheet);
+        let keep = old.open && old.chat == self.active;
         self.sheet = Sheet {
             open: true,
+            scope,
+            parent: parent || (keep && old.parent),
             chat: self.active,
             queue,
+            kind: "text",
             ..Sheet::default()
         };
+        if keep {
+            let s = &mut self.sheet;
+            (s.context, s.invites, s.bans) = (old.context, old.invites, old.bans);
+            (s.audit, s.audit_more, s.emoji, s.board) =
+                (old.audit, old.audit_more, old.emoji, old.board);
+        }
         self.tools = Tools::default();
         self.appearance.open = false;
         self.shell.drawer = false;
-        self.sheet.pane = if self.pane_offered(pane) {
+        let offered = self.offered();
+        self.sheet.pane = if offered.contains(&pane) {
             pane
         } else {
             self.sheet.wanted = Some(pane);
-            self.offered()[0]
+            offered.first().copied().unwrap_or(pane)
         };
         self.sheet_send(Wait::Load, Op::Admin(Request::Sheet));
         self.load_form();
         self.flush_sheet();
         true
     }
+    /// Closes the sheet. A channel or section opened from server settings
+    /// goes back to the channels pane.
     pub(crate) fn close_server_settings(&mut self) {
+        let back = self.sheet.parent && self.live.is_some();
         let queue = std::mem::take(&mut self.sheet.queue);
         self.sheet = Sheet {
             chat: self.sheet.chat,
             queue,
             ..Sheet::default()
         };
+        if back {
+            self.open_server_settings(Pane::Channels);
+        }
     }
     fn sheet_send(&mut self, wait: Wait, op: Op) {
         if matches!(wait, Wait::Save | Wait::Write) {
@@ -343,7 +456,7 @@ impl ChatScene {
     /// Asks again for a list the pane shows when the sheet's own read left
     /// it out, such as one that failed to load.
     fn request_list(&mut self) {
-        use Pane::*;
+        use Pane::{Alerts, Audit, Bans, Emoji, Invites, Sounds};
         let s = &self.sheet;
         if s.context.is_none() || s.waiting(Wait::Load) {
             return;
@@ -362,6 +475,17 @@ impl ChatScene {
                 Wait::List(Sounds),
                 Op::Board(Box::new(stellarr_client::voice::board::Request::Load)),
             ),
+            Alerts if s.muted.is_none() => (
+                Wait::List(Alerts),
+                Op::Admin(Request::Notices(Source::Personal, None)),
+            ),
+            Pane::Access if s.rules.is_none() => match s.scope.target() {
+                Some(target) => (
+                    Wait::List(Pane::Access),
+                    Op::Admin(Request::Access(Access::List(target))),
+                ),
+                None => return,
+            },
             _ => return,
         };
         if !s.waiting(wait) {
@@ -396,6 +520,7 @@ impl ChatScene {
                 None => Form::default(),
             },
             (Pane::Emoji, ..) => Form::new(vec![String::new()], vec![], String::new()),
+            (Pane::Room, ..) | (Pane::Access, ..) => scope::form(s),
             _ => Form::default(),
         };
         s.blocked = false;
@@ -439,12 +564,25 @@ impl ChatScene {
         }
         let offered = self.offered();
         let Some(first) = offered.first() else {
+            let message = match self.sheet.scope {
+                Scope::Server => tr!(
+                    "Nie masz już dostępu do ustawień serwera.",
+                    "You no longer have access to server settings.",
+                    "Kein Zugriff mehr auf die Servereinstellungen."
+                ),
+                Scope::Channel(_) => tr!(
+                    "Nie masz już dostępu do ustawień tego kanału.",
+                    "You no longer have access to this channel's settings.",
+                    "Kein Zugriff mehr auf die Einstellungen dieses Kanals."
+                ),
+                _ => tr!(
+                    "Nie możesz już zarządzać kanałami.",
+                    "You can no longer manage channels.",
+                    "Du kannst keine Kanäle mehr verwalten."
+                ),
+            };
             self.close_server_settings();
-            self.notice(tr!(
-                "Nie masz już dostępu do ustawień serwera.",
-                "You no longer have access to server settings.",
-                "Kein Zugriff mehr auf die Servereinstellungen."
-            ));
+            self.notice(message);
             return;
         };
         let s = &mut self.sheet;
@@ -506,6 +644,15 @@ impl ChatScene {
                 s.emoji = context.emoji.take();
                 s.board = context.board.take().map(Arc::new);
                 s.context = Some(context);
+                if let Some(gone) = scope::gone(s) {
+                    self.close_server_settings();
+                    self.notice(gone);
+                    return None;
+                }
+                if s.pane == Pane::Access && !s.form.dirty() {
+                    // Exceptions are read with their own request.
+                    s.rules = None;
+                }
                 if let Some(Some(id)) = editing
                     && s.role(&id).is_none()
                 {
@@ -577,6 +724,30 @@ impl ChatScene {
             (_, ResultView::Moderated(Moderated::Created(invite))) => {
                 s.invites.get_or_insert_with(Vec::new).insert(0, invite)
             }
+            (_, ResultView::Moderated(Moderated::ChannelDeleted))
+            | (_, ResultView::Admin(Panel::Access(Rules::Deleted))) => {
+                if self.sheet.scope.target().is_some() {
+                    self.close_server_settings();
+                    self.notice(tr!("Usunięto.", "Deleted.", "Gelöscht."));
+                } else {
+                    self.reload_sheet();
+                }
+            }
+            (_, ResultView::Admin(Panel::UpdatedChannel(room))) => self.channel_saved(room),
+            (_, ResultView::Admin(Panel::Access(Rules::Section(section)))) => {
+                self.section_saved(section)
+            }
+            (_, ResultView::Admin(Panel::Access(Rules::Rules(target, _, roles, rules)))) => {
+                self.rules_read(target, roles, rules)
+            }
+            (_, ResultView::Admin(Panel::Access(Rules::Saved(target, subject)))) => {
+                self.rule_saved(target, subject)
+            }
+            (_, ResultView::Admin(Panel::Notices(view))) => {
+                if let Scope::Channel(id) = &s.scope {
+                    s.muted = view.channels.iter().find(|r| &r.0.id == id).map(|r| r.1);
+                }
+            }
             (_, ResultView::Moderated(Moderated::Friends(invite, server, people))) => {
                 self.tools.moderation(
                     Moderated::Friends(invite, server, people),
@@ -627,7 +798,11 @@ impl ChatScene {
     }
     pub(crate) fn sheet_close_requested(&mut self) {
         if self.sheet.confirm.take().is_some() {
+            self.sheet.choices.clear();
             return;
+        }
+        if self.sheet.scope.creates() {
+            return self.close_server_settings();
         }
         if self.sheet.role.is_some() {
             self.guarded(|c| {
@@ -666,6 +841,13 @@ impl ChatScene {
                     f.perms.clone(),
                 )
             }
+            (Pane::Room | Pane::Access, _) => match self.scope_request() {
+                Ok(request) => request,
+                Err(e) => {
+                    self.sheet.error = e.into();
+                    return;
+                }
+            },
             _ => return,
         };
         self.sheet.blocked = false;

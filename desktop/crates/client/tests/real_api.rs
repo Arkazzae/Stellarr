@@ -1226,6 +1226,72 @@ async fn native_settings() {
             })
             .await;
     }
+    // Channels are created where they sit and saved with their own kind's
+    // settings; the API refuses the other kind's.
+    use stellarr_client::chat_ops::admin::{
+        ChannelChange,
+        access::{Action as Access, View as Layout},
+    };
+    let section = std::cell::RefCell::new(String::new());
+    reader
+        .operation(
+            Op::Admin(Request::Access(Access::Section(None, "Gry".into()))),
+            |r| match r {
+                ResultView::Admin(Panel::Access(Layout::Section(s))) if s.name == "Gry" => {
+                    *section.borrow_mut() = s.id.clone();
+                    true
+                }
+                _ => false,
+            },
+        )
+        .await;
+    let section = section.into_inner();
+    for (kind, name) in [("text", "plany"), ("voice", "rozmowy")] {
+        let made = std::cell::RefCell::new(String::new());
+        let create = ChannelChange {
+            name: name.into(),
+            kind,
+            section: Some(section.clone()),
+            ..ChannelChange::default()
+        };
+        reader
+            .operation(Op::Admin(Request::Channel(Box::new(create))), |r| match r {
+                ResultView::Admin(Panel::UpdatedChannel(room))
+                    if room.kind == kind && room.section_id.as_deref() == Some(&section) =>
+                {
+                    *made.borrow_mut() = room.id.clone();
+                    true
+                }
+                _ => false,
+            })
+            .await;
+        let change = ChannelChange {
+            id: Some(made.into_inner()),
+            name: format!("{name}-2"),
+            kind,
+            topic: "Na wieczór".into(),
+            slow_mode_seconds: 30,
+            hide_after_inactivity_hours: 24,
+            user_limit: 8,
+            ..ChannelChange::default()
+        };
+        reader
+            .operation(Op::Admin(Request::Channel(Box::new(change))), |r| {
+                matches!(r, ResultView::Admin(Panel::UpdatedChannel(room))
+                    if room.name == format!("{name}-2")
+                        && (kind == "voice") == (room.user_limit == 8)
+                        && (kind == "text") == (room.topic == "Na wieczór"))
+            })
+            .await;
+    }
+    // The bundled read carries each channel's pace.
+    reader
+        .operation(Op::Admin(Request::Sheet), |r| {
+            matches!(r, ResultView::Admin(Panel::Sheet(c))
+                if c.paces.iter().any(|p| p.slow_mode_seconds == 30 && p.hide_after_inactivity_hours == 24)
+                    && c.paces.iter().filter(|p| p.hide_after_inactivity_hours == 24).count() == 2)
+        })
+        .await;
     let user = |name: &str| {
         members
             .iter()

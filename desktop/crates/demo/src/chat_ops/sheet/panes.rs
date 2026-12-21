@@ -36,6 +36,20 @@ pub(super) enum Act {
     RemoveSound(String, String),
     Sounds,
     DeleteServer,
+    DeleteChannel(String),
+    DeleteSection(String),
+    /// Opens the options of a picked value, such as slow mode.
+    Pick(usize),
+    /// The picked value's slot while its options are open.
+    Number(usize),
+    Mute(bool),
+    /// A permission's exception: inherit, allow or deny.
+    Grant(&'static str, u8),
+    /// Switches the new channel between text and voice.
+    Kind,
+    /// Moves the new channel to a section, or out of sections for a kind.
+    Move(Option<String>, &'static str),
+    ServerRoles,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tone {
@@ -49,7 +63,7 @@ pub(super) struct Button {
     pub act: Act,
     pub tone: Tone,
 }
-fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
+pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
     Button {
         label: label.into(),
         act,
@@ -71,6 +85,10 @@ pub(super) enum Control {
     Buttons(Vec<Button>),
     Swatches(Vec<(Color, Act, bool)>),
     Value(String),
+    /// A picked value shown as a field that opens its options.
+    Choice(usize, String),
+    /// Inherit, allow or deny for one permission.
+    Tri(&'static str, u8),
 }
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.
@@ -89,6 +107,14 @@ pub(super) enum Block {
     Search,
     Note(String),
     Alert(String),
+    /// The rail slice of the create dialogs: the server's name, a caption
+    /// with the "+" that moves the new row there, an existing row, the new
+    /// channel's row and the new section's caption.
+    Server(String),
+    Caption(String, Option<Act>),
+    Rail(bool, String),
+    Fresh(bool),
+    FreshCaption,
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
@@ -136,7 +162,7 @@ fn groups() -> [(&'static str, &'static [&'static str]); 7] {
         (web!("srv.roles.groupAdvanced"), &["administrator"]),
     ]
 }
-fn permission(key: &str) -> (&'static str, &'static str) {
+pub(super) fn permission(key: &str) -> (&'static str, &'static str) {
     match key {
         "manageServer" => (
             web!("settings.permission.manageServer"),
@@ -215,10 +241,10 @@ fn permission(key: &str) -> (&'static str, &'static str) {
 fn date(at: &str) -> &str {
     at.get(..10).unwrap_or(at)
 }
-fn loading() -> Block {
+pub(super) fn loading() -> Block {
     Block::Note(web!("common.loading").into())
 }
-fn edit() -> &'static str {
+pub(super) fn edit() -> &'static str {
     web!("settings.permission.edit")
 }
 
@@ -302,6 +328,7 @@ impl ChatScene {
                     }
                 }
             },
+            Pane::Room | Pane::Alerts | Pane::Access => self.scope_blocks(c, &mut b),
             Pane::Webhooks => {
                 b.push(Block::Section(web!("srv.nav.webhooks").into()));
                 b.push(Block::Row(
@@ -903,35 +930,54 @@ impl ChatScene {
                 self.sound_menu(false)
             }
             Act::NewChannel(kind) => {
-                self.sheet.stale = true;
-                self.create_rail_room(kind)
+                self.open_channel_create(kind, None);
             }
             Act::NewSection => {
-                self.sheet.stale = true;
-                self.tools.editor_form(Box::new(admin::Edit::Section(None)))
+                self.open_section_create();
             }
             Act::EditSection(id) => {
-                let section = self
-                    .sheet
-                    .context
-                    .as_ref()
-                    .and_then(|c| c.menu.sections.iter().find(|s| s.id == id).cloned());
-                if let Some(section) = section {
-                    self.sheet.stale = true;
-                    self.open_rail_section(section)
-                }
+                self.open_section_settings(&id);
             }
             Act::EditChannel(id) => {
-                let room = self
-                    .sheet
-                    .context
-                    .as_ref()
-                    .and_then(|c| c.menu.channels.iter().find(|r| r.id == id).cloned());
-                if let Some(room) = room {
-                    self.sheet.stale = true;
-                    self.tools.editor_form(Box::new(admin::Edit::Room(room)))
+                self.open_channel_settings(&id);
+            }
+            Act::DeleteChannel(id) => self.sheet_ask(
+                web!("confirm.deleteChannelTitle"),
+                web!("confirm.deleteChannelDescription"),
+                web!("channel.delete"),
+                Act::DeleteChannel(id),
+            ),
+            Act::DeleteSection(id) => self.ask_section_delete(id),
+            Act::Pick(slot) => self.pick(slot),
+            Act::Mute(muted) if !busy => self.mute(muted),
+            Act::Grant(key, grant) => {
+                let f = &mut self.sheet.form;
+                f.perms.retain(|p| p != key);
+                f.deny.retain(|p| p != key);
+                match grant {
+                    1 => f.perms.push(key.into()),
+                    2 => f.deny.push(key.into()),
+                    _ => {}
                 }
             }
+            Act::Kind => {
+                self.sheet.kind = if self.sheet.kind == "voice" {
+                    "text"
+                } else {
+                    "voice"
+                };
+            }
+            Act::Move(section, kind) => {
+                if section.is_none() {
+                    self.sheet.kind = kind;
+                }
+                self.sheet.place = section;
+                self.sheet.focus = Some(Hit::Field(0));
+            }
+            Act::ServerRoles => self.guarded(|c| {
+                c.sheet.parent = false;
+                c.open_server_settings(Pane::Roles);
+            }),
             _ => {}
         }
     }
@@ -972,6 +1018,21 @@ impl ChatScene {
             Act::Revoke(id) => (Wait::Write, Op::Moderate(Task::Revoke(id))),
             Act::Assign(user, role) => (Wait::Write, Op::Moderate(Task::Assign(user, role))),
             Act::RemoveSound(id, _) => (Wait::Write, Op::Board(Box::new(Board::Remove(id)))),
+            Act::DeleteChannel(id) => (Wait::Write, Op::Moderate(Task::DeleteChannel(id))),
+            Act::DeleteSection(id) => {
+                let Some(section) = self
+                    .sheet
+                    .context
+                    .as_ref()
+                    .and_then(|c| c.menu.sections.iter().find(|s| s.id == id).cloned())
+                else {
+                    return;
+                };
+                (
+                    Wait::Write,
+                    Op::Admin(Request::Access(Access::Delete(section))),
+                )
+            }
             _ => return,
         };
         self.sheet_send(wait, op)

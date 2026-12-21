@@ -35,6 +35,15 @@ pub(super) enum Paint {
     Rule(Rect),
     Swatch(Rect, Color, bool),
     Tag(Rect, String),
+    Choice(Rect, String),
+    /// One of inherit, allow or deny; the number is which, the flag whether
+    /// it is picked.
+    Segment(Rect, String, u8, bool),
+    Caption(Rect, String),
+    Plus(Rect),
+    Rail(Rect, bool, String),
+    Glyph(Rect, bool),
+    Fresh(Rect),
 }
 pub(super) struct Frame {
     pub dialog: Rect,
@@ -114,8 +123,21 @@ impl ChatScene {
         let g = &self.geometry;
         let inset = self.voice_inset();
         let (w, h) = (g.w, g.h.saturating_sub(inset));
-        let full = w < 768;
-        let (dialog, side, pad) = if full {
+        let create = self.sheet.scope.creates();
+        let full = w < if create { 560 } else { 768 };
+        let (dialog, side, pad) = if create && !full {
+            let (dw, dh) = (520.min(w - 32), h.saturating_sub(48).min(680));
+            (
+                Rect::new(
+                    ((w - dw) / 2) as i32,
+                    inset as i32 + ((h - dh) / 2) as i32,
+                    dw,
+                    dh,
+                ),
+                0,
+                28,
+            )
+        } else if full {
             (Rect::new(0, inset as i32, w, h), 0, 16)
         } else if w < 1024 {
             (
@@ -142,13 +164,16 @@ impl ChatScene {
         } else {
             Rect::new(dialog.x + side as i32, dialog.y, dialog.width - side, 90)
         };
-        let strip = if full {
+        let strip = if full && !create {
             Rect::new(dialog.x, bar.y + 68, dialog.width, 57)
         } else {
             Rect::default()
         };
-        let main = if full {
+        let main = if full && !create {
             let top = strip.y + 57;
+            Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32)
+        } else if full {
+            let top = bar.y + 68;
             Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32)
         } else {
             let top = bar.y + 90;
@@ -177,9 +202,11 @@ impl ChatScene {
             Rect::new(bar.x + bar.width as i32 - 54, bar.y + 16, 36, 36)
         };
         f.targets.push((close, Hit::Close, false));
-        self.place_nav(&mut f);
+        if !create {
+            self.place_nav(&mut f);
+        }
         let s = &self.sheet;
-        if s.form.dirty() || s.saved {
+        if s.form.dirty() || s.saved || create {
             f.save = Some(if full {
                 Rect::new(
                     main.x + 12,
@@ -200,7 +227,7 @@ impl ChatScene {
         if let Some(r) = f.save
             && !s.saved
         {
-            let (save, reset) = (web!("common.saveChanges"), web!("common.reset"));
+            let (reset, save) = self.bar_labels();
             if full {
                 let half = (r.width.saturating_sub(32)) / 2;
                 f.targets
@@ -229,9 +256,17 @@ impl ChatScene {
         self.place_card(&mut f);
         f
     }
+    /// The save bar's two buttons; a create dialog cancels and creates.
+    fn bar_labels(&self) -> (&'static str, &'static str) {
+        if self.sheet.scope.creates() {
+            (web!("common.cancel"), self.create_footer().1)
+        } else {
+            (web!("common.reset"), web!("common.saveChanges"))
+        }
+    }
     fn place_nav(&self, f: &mut Frame) {
         let offered = self.offered();
-        let owner = self.owner() && self.can("manageServer");
+        let owner = self.sheet_delete().is_some();
         let d = f.dialog;
         if f.full {
             let right = d.x + d.width as i32 - if owner { 60 } else { 8 };
@@ -347,6 +382,45 @@ impl ChatScene {
                     f.targets.push((r, Hit::Back, true));
                     y += 46;
                 }
+                Block::Server(name) => {
+                    f.paint
+                        .push(Paint::Text(Rect::new(x0, y, w, 20), name, 15, INK));
+                    y += 34;
+                }
+                Block::Caption(text, act) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    f.paint
+                        .push(Paint::Caption(Rect::new(x0, y, w, 28), text.to_uppercase()));
+                    if let Some(act) = act {
+                        let r = Rect::new(x0 + w as i32 - 30, y, 28, 28);
+                        f.paint.push(Paint::Plus(r));
+                        f.targets.push((r, Hit::Act(act), true));
+                    }
+                    y += 32;
+                }
+                Block::Rail(voice, name) => {
+                    f.paint
+                        .push(Paint::Rail(Rect::new(x0, y, w, 32), voice, name));
+                    y += 34;
+                }
+                Block::Fresh(voice) => {
+                    f.paint.push(Paint::Fresh(Rect::new(x0, y, w, 44)));
+                    let glyph = Rect::new(x0 + 6, y + 6, 32, 32);
+                    f.paint.push(Paint::Glyph(glyph, voice));
+                    f.targets.push((glyph, Hit::Act(Act::Kind), true));
+                    let r = Rect::new(x0 + 44, y + 3, w.saturating_sub(50), 38);
+                    f.paint
+                        .push(Paint::Field(r, 0, false, web!("channel.newPlaceholder")));
+                    f.targets.push((r, Hit::Field(0), true));
+                    y += 50;
+                }
+                Block::FreshCaption => {
+                    let r = Rect::new(x0, y, w, 38);
+                    f.paint
+                        .push(Paint::Field(r, 0, false, web!("section.name")));
+                    f.targets.push((r, Hit::Field(0), true));
+                    y += 46;
+                }
                 Block::Search => {
                     close(&mut f.paint, &mut card, &mut y);
                     let r = Rect::new(x0, y, w, 40);
@@ -449,6 +523,33 @@ impl ChatScene {
                                 f.targets.push((r, Hit::Act(act.clone()), true));
                             }
                             list.len().div_ceil(per) as u32 * 36 - 8
+                        }
+                        Control::Choice(slot, label) => {
+                            let r = Rect::new(cx, cy, cw.min(320), 42);
+                            f.paint.push(Paint::Choice(r, label.clone()));
+                            f.targets.push((r, Hit::Act(Act::Pick(*slot)), true));
+                            42
+                        }
+                        Control::Tri(key, grant) => {
+                            let labels = [
+                                web!("settings.permission.inherit"),
+                                web!("settings.permission.allow"),
+                                web!("settings.permission.deny"),
+                            ];
+                            let mut x = cx;
+                            for (n, label) in labels.into_iter().enumerate() {
+                                let r = Rect::new(x, cy, width(label, 13) + 24, 32);
+                                f.paint.push(Paint::Segment(
+                                    r,
+                                    label.into(),
+                                    n as u8,
+                                    *grant == n as u8,
+                                ));
+                                f.targets
+                                    .push((r, Hit::Act(Act::Grant(key, n as u8)), true));
+                                x += r.width as i32 + 4;
+                            }
+                            32
                         }
                         Control::Value(text) => {
                             let h = text_height(text, 14, cw, 20);
@@ -619,17 +720,17 @@ impl ChatScene {
             });
             s.fill(Rect::new(d.x + f.side as i32 - 1, d.y, 1, d.height), LINE);
             let mark = Rect::new(d.x + 20, d.y + 20, 36, 36);
-            self.server_mark(s, mark);
+            let (name, caption, glyph) = self.sheet_heading();
+            match glyph {
+                Some(glyph) => {
+                    s.rounded(mark, 12, OVER);
+                    icon(s, glyph, mark.x + 9, mark.y + 9, 18, BODY);
+                }
+                None => self.server_mark(s, mark),
+            }
             s.with_clip(Rect::new(d.x + 66, d.y, f.side - 80, 64), |s| {
-                draw(
-                    s,
-                    d.x + 66,
-                    d.y + 20,
-                    self.live.as_ref().map_or("", |l| l.server.as_str()),
-                    15,
-                    INK,
-                );
-                draw(s, d.x + 66, d.y + 41, web!("server.settings"), 12, DIM);
+                draw(s, d.x + 66, d.y + 20, &name, 15, INK);
+                draw(s, d.x + 66, d.y + 41, caption, 12, DIM);
             });
             let mut group = None;
             for (r, p) in &f.tabs {
@@ -644,7 +745,8 @@ impl ChatScene {
                     s.rounded(r, 8, mix(side_bg, c[12], 14));
                 }
                 icon(s, "trash", r.x + 10, r.y + 8, 18, RED);
-                draw(s, r.x + 39, r.y + 8, web!("srv.delete.button"), 14, RED);
+                let label = self.sheet_delete().map_or("", |d| d.0);
+                draw(s, r.x + 39, r.y + 8, label, 14, RED);
             }
         } else if let Some(r) = target(&Hit::Delete) {
             s.fill(Rect::new(r.x - 8, r.y, 1, r.height), LINE);
@@ -653,7 +755,7 @@ impl ChatScene {
             }
             icon(s, "trash", r.x + 13, r.y + 13, 18, RED);
         }
-        let strip_clip = if f.full {
+        let strip_clip = if f.full && f.strip.height > 0 {
             let right = target(&Hit::Delete).map_or(d.x + d.width as i32 - 8, |r| r.x - 8);
             s.fill(Rect::new(d.x, f.strip.y + 56, d.width, 1), LINE);
             Rect::new(d.x, f.strip.y, (right - d.x).max(0) as u32, 57)
@@ -704,15 +806,9 @@ impl ChatScene {
                 b.height,
             ),
             |s| {
-                draw(s, tx, ty, sheet.pane.label(), title_size, INK);
-                draw(
-                    s,
-                    tx,
-                    ty + title_size as i32 + 6,
-                    sheet.pane.detail(),
-                    detail_size,
-                    DIM,
-                );
+                let (title, detail) = self.bar_text();
+                draw(s, tx, ty, title, title_size, INK);
+                draw(s, tx, ty + title_size as i32 + 6, detail, detail_size, DIM);
             },
         );
         if let Some(r) = target(&Hit::Close) {
@@ -818,6 +914,78 @@ impl ChatScene {
                         s.rounded(*r, 10, SOFT);
                         draw(s, r.x + 7, r.y + 3, text, 12, LILAC);
                     }
+                    Paint::Choice(r, label) => {
+                        let on = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
+                        s.rounded(*r, 10, FIELD);
+                        s.border(*r, 10, 1, if on { LILAC } else { LINE });
+                        s.with_clip(
+                            Rect::new(r.x, r.y, r.width.saturating_sub(36), r.height),
+                            |s| draw(s, r.x + 14, r.y + 11, label, 14, INK),
+                        );
+                        icon(s, "caret", r.x + r.width as i32 - 30, r.y + 12, 18, DIM);
+                    }
+                    Paint::Segment(r, label, n, on) => {
+                        let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
+                        let (bg, fg) = match (on, n) {
+                            (true, 1) => (mix(c[1], c[9], 24), INK),
+                            (true, 2) => (mix(c[1], c[12], 24), INK),
+                            (true, _) => (tint(c[1], 16), INK),
+                            _ => (tint(c[1], if hot { 10 } else { 5 }), BODY),
+                        };
+                        s.rounded(*r, 8, bg);
+                        if *on {
+                            let edge = match n {
+                                1 => MINT,
+                                2 => RED,
+                                _ => LINE,
+                            };
+                            s.border(*r, 8, 1, edge);
+                        }
+                        let tw = width(label, 13) as i32;
+                        draw(
+                            s,
+                            r.x + (r.width as i32 - tw) / 2,
+                            r.y + (r.height as i32 - 17) / 2,
+                            label,
+                            13,
+                            fg,
+                        );
+                    }
+                    Paint::Caption(r, text) => {
+                        s.with_clip(
+                            Rect::new(r.x, r.y, r.width.saturating_sub(36), r.height),
+                            |s| draw(s, r.x + 8, r.y + 7, text, 12, DIM),
+                        );
+                    }
+                    Paint::Plus(r) => {
+                        if hover_at(*r) {
+                            s.rounded(*r, 8, OVER);
+                        }
+                        icon(s, "plus", r.x + 5, r.y + 5, 18, DIM);
+                    }
+                    Paint::Rail(r, voice, name) => {
+                        if *voice {
+                            icon(s, "speaker", r.x + 10, r.y + 7, 16, DIM);
+                        } else {
+                            draw(s, r.x + 13, r.y + 7, "#", 15, DIM);
+                        }
+                        s.with_clip(
+                            Rect::new(r.x + 36, r.y, r.width.saturating_sub(40), r.height),
+                            |s| draw(s, r.x + 36, r.y + 7, name, 14, BODY),
+                        );
+                    }
+                    Paint::Fresh(r) => {
+                        s.rounded(*r, 10, SOFT);
+                    }
+                    Paint::Glyph(r, voice) => {
+                        let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
+                        s.rounded(*r, 8, if hot { OVER } else { FIELD });
+                        if *voice {
+                            icon(s, "speaker", r.x + 7, r.y + 7, 18, LILAC);
+                        } else {
+                            draw(s, r.x + 11, r.y + 6, "#", 16, LILAC);
+                        }
+                    }
                 }
             }
         });
@@ -825,7 +993,10 @@ impl ChatScene {
         if let Some(r) = f.save {
             s.rounded(r, 12, OVER);
             s.border(r, 12, 1, if sheet.blocked { RED } else { LINE });
-            let (title, detail, color) = if sheet.saved {
+            let hint = sheet.scope.creates().then(|| self.create_footer().0);
+            let (title, detail, color) = if let Some(hint) = &hint {
+                (hint.as_str(), "", BODY)
+            } else if sheet.saved {
                 (web!("common.saved"), "", MINT)
             } else if sheet.blocked {
                 (
@@ -849,22 +1020,29 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + 18,
-                    r.y + if sheet.saved { 19 } else { 10 },
+                    r.y + if sheet.saved || hint.is_some() {
+                        19
+                    } else {
+                        10
+                    },
                     title,
-                    14,
+                    if hint.is_some() { 13 } else { 14 },
                     color,
                 );
                 draw(s, r.x + 18, r.y + 30, detail, 13, DIM);
             });
             let saving = sheet.waiting(Wait::Save);
+            let (reset, save) = self.bar_labels();
             for (hit, label, primary) in [
-                (Hit::Reset, web!("common.reset"), false),
+                (Hit::Reset, reset, false),
                 (
                     Hit::Save,
-                    if saving {
+                    if saving && hint.is_some() {
+                        web!("channel.creating")
+                    } else if saving {
                         web!("common.saving")
                     } else {
-                        web!("common.saveChanges")
+                        save
                     },
                     true,
                 ),
@@ -972,6 +1150,8 @@ impl ChatScene {
                                 | Act::DeleteEmoji(_)
                                 | Act::RemoveSound(..)
                                 | Act::RemoveIcon(_)
+                                | Act::DeleteChannel(_)
+                                | Act::DeleteSection(_)
                         );
                     let bg = if yes {
                         if danger { c[12] } else { c[7] }
@@ -1201,6 +1381,8 @@ impl ChatScene {
             (Some(Hit::Field(0)), Pane::Overview) => 80,
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 34,
+            (Some(Hit::Field(1)), Pane::Room) => 1024,
+            (Some(Hit::Field(_)), Pane::Room) => 60,
             (Some(Hit::Typed), _) => 512,
             _ => 100,
         };
@@ -1231,12 +1413,17 @@ impl ChatScene {
             }
             Hit::Close => self.sheet_close_requested(),
             Hit::Save => self.save_sheet(),
+            Hit::Reset if self.sheet.scope.creates() => self.close_server_settings(),
             Hit::Reset => {
                 self.sheet.form.reset();
                 self.sheet.blocked = false;
                 self.sheet.error.clear();
             }
-            Hit::Delete => self.sheet_act(Act::DeleteServer),
+            Hit::Delete => {
+                if let Some((_, act)) = self.sheet_delete() {
+                    self.sheet_act(act)
+                }
+            }
             Hit::Back => self.sheet_close_requested(),
             Hit::Field(_) | Hit::Query | Hit::Typed => {}
             Hit::Act(act) => self.sheet_act(act),
@@ -1250,6 +1437,14 @@ impl ChatScene {
                 let Some((_, role)) = self.sheet.choices.get(i).cloned() else {
                     return;
                 };
+                if let Some(Act::Number(slot)) = self.sheet.confirm.as_ref().map(|q| q.act.clone())
+                {
+                    self.picked(slot, &role);
+                    self.sheet.confirm = None;
+                    self.sheet.choices.clear();
+                    self.sheet.focus = Some(Hit::Act(Act::Pick(slot)));
+                    return;
+                }
                 if let Some(q) = &mut self.sheet.confirm
                     && let Act::Assign(user, _) = &q.act
                 {

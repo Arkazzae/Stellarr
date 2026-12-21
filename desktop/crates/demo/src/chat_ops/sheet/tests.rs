@@ -1,4 +1,5 @@
 use super::*;
+use panes::Block;
 use stellarr_client::chat_ops::admin::Server;
 use stellarr_client::from_json;
 
@@ -59,6 +60,7 @@ fn context(perms: &[&str], roles: &[&str]) -> Box<Context> {
             r#"{"sounds":[{"id":"b1","name":"Brawa","glyph":"👏","url":"/assets/a","durationSeconds":2.0,"trimStartSeconds":0.0,"trimEndSeconds":1.5}],
                 "settings":{"everyoneCanPlay":true,"rateLimited":false},"canManage":true,"canPlay":true}"#,
         )),
+        paces: from_json(r#"[{"id":"c1","slowModeSeconds":30}]"#),
     })
 }
 fn full(perms: &[&str]) -> Box<Context> {
@@ -565,6 +567,460 @@ fn preview_server_settings() {
             let mut surface = Surface::new(w, h);
             s.draw(&mut surface);
             let path = dir.join(format!("server-{w}-{pane:?}.ppm").to_lowercase());
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
+        }
+    }
+}
+
+/// Opens a channel, section or create scope and answers its read.
+fn scoped(perms: &[&str], open: impl FnOnce(&mut ChatScene) -> bool) -> ChatScene {
+    let mut s = scene(1280, 800, perms, "me");
+    assert!(open(&mut s));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(perms))));
+    s
+}
+/// The request the next input hands the app.
+fn next(s: &mut ChatScene) -> Option<Op> {
+    s.event(Event::Move(2, 2), 0);
+    match s.take_action() {
+        Some(Action::Chat(0, op)) => Some(op),
+        _ => None,
+    }
+}
+fn rules() -> Vec<Rule> {
+    from_json(r#"[{"roleId":"r-mod","allow":["sendMessages"],"deny":["attachFiles"]}]"#)
+}
+
+#[test]
+fn channel_and_section_settings_follow_each_role() {
+    use Pane::*;
+    for perms in [MEMBER, MODERATOR] {
+        let mut s = scoped(perms, |s| s.open_channel_settings("c1"));
+        assert_eq!(s.offered(), vec![Alerts], "{perms:?}");
+        assert!(s.sheet_frame().rect(&Hit::Delete).is_none());
+        // A voice channel has nothing for them, and sections are for
+        // people who manage channels.
+        assert!(!s.open_channel_settings("c2"));
+        assert!(!s.open_section_settings("g1"));
+        assert!(!s.open_channel_create("text", None));
+        assert!(!s.open_section_create());
+        assert_eq!(s.sheet.scope, Scope::Channel("c1".into()));
+    }
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    assert_eq!(s.offered(), vec![Room, Alerts, Access]);
+    assert_eq!(s.sheet.pane, Room);
+    assert!(s.sheet_frame().rect(&Hit::Delete).is_some());
+    assert!(s.open_channel_settings("c2"));
+    assert_eq!(s.offered(), vec![Room, Access]);
+    assert!(s.open_section_settings("g1"));
+    assert_eq!(s.offered(), vec![Room, Access]);
+    assert!(!s.open_channel_settings("../x"));
+    let only = scoped(&["manageChannels"], |s| s.open_channel_settings("c1"));
+    assert_eq!(only.offered(), vec![Room, Alerts, Access]);
+}
+
+#[test]
+fn channel_overview_saves_its_kind_of_settings() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    assert_eq!(s.sheet.form.value(0), "ogólny");
+    assert_eq!(s.sheet.form.value(1), "Rozmowy");
+    assert_eq!(s.sheet.form.numbers, vec![30, 0, 0]);
+    typed(&mut s, Hit::Field(1), "Wieczorne rozmowy");
+    click(&mut s, Hit::Act(Act::Pick(0)));
+    let minute = s.sheet.choices.iter().position(|c| c.1 == "60").unwrap();
+    click(&mut s, Hit::Choice(minute));
+    assert!(s.sheet.confirm.is_none());
+    assert_eq!(s.sheet.form.numbers[0], 60);
+    // A text channel has no person limit.
+    assert!(s.sheet_frame().rect(&Hit::Act(Act::Pick(1))).is_none());
+    click(&mut s, Hit::Save);
+    let Some(Action::Chat(0, Op::Admin(Request::Channel(change)))) = s.take_action() else {
+        panic!("no channel write")
+    };
+    assert_eq!(change.id.as_deref(), Some("c1"));
+    assert_eq!((change.kind, change.slow_mode_seconds), ("text", 60));
+    assert_eq!(change.topic, "Wieczorne rozmowy");
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::UpdatedChannel(from_json(
+            r#"{"id":"c1","name":"ogólny","topic":"Wieczorne rozmowy","kind":"text"}"#,
+        ))),
+    );
+    assert!(s.sheet.saved && !s.sheet.dirty());
+    assert_eq!(s.sheet.form.numbers[0], 60);
+
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c2"));
+    assert!(s.sheet_frame().rect(&Hit::Field(1)).is_none());
+    click(&mut s, Hit::Act(Act::Pick(1)));
+    let ten = s.sheet.choices.iter().position(|c| c.1 == "10").unwrap();
+    click(&mut s, Hit::Choice(ten));
+    click(&mut s, Hit::Save);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Channel(c)))) if c.kind == "voice" && c.user_limit == 10
+    ));
+}
+
+#[test]
+fn channel_deleted_elsewhere_closes_its_settings() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    typed(&mut s, Hit::Field(0), "nowa-nazwa");
+    s.sheet.queue.push_back(Wait::Load);
+    let mut gone = full(ADMIN);
+    gone.menu.channels.retain(|r| r.id != "c1");
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(gone)));
+    assert!(!s.sheet.open);
+
+    // Opened from the channels pane, it goes back there.
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Channels);
+    press(&mut s, |a| matches!(a, Act::EditChannel(id) if id == "c1"));
+    assert_eq!(s.sheet.scope, Scope::Channel("c1".into()));
+    assert!(s.sheet.parent);
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    let mut gone = full(ADMIN);
+    gone.menu.channels.retain(|r| r.id != "c1");
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(gone)));
+    assert!(s.sheet.open);
+    assert_eq!(
+        (&s.sheet.scope, s.sheet.pane),
+        (&Scope::Server, Pane::Channels)
+    );
+}
+
+#[test]
+fn deleting_asks_first_and_sections_must_be_empty() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    click(&mut s, Hit::Delete);
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Yes);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Moderate(Task::DeleteChannel(id)))) if id == "c1"
+    ));
+    s.chat_result(0, ResultView::Moderated(Moderated::ChannelDeleted));
+    assert!(!s.sheet.open);
+
+    let mut s = scoped(ADMIN, |s| s.open_section_settings("g1"));
+    click(&mut s, Hit::Delete);
+    assert!(s.sheet.confirm.is_none());
+    assert!(!s.sheet.error.is_empty());
+    let mut empty = full(ADMIN);
+    empty.menu.channels.retain(|r| r.id != "c2");
+    s.sheet.queue.push_back(Wait::Load);
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(empty)));
+    click(&mut s, Hit::Delete);
+    click(&mut s, Hit::Yes);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Access(Access::Delete(x))))) if x.id == "g1" && x.name == "Głosowe"
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Access(Rules::Deleted)));
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn role_exceptions_save_inherit_allow_or_deny() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    click(&mut s, Hit::Nav(Pane::Access));
+    let target = Target::Channel("c1".into());
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Access(Access::List(t)))) if t == target
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            target.clone(),
+            "ogólny".into(),
+            full(ADMIN).roles,
+            rules(),
+        ))),
+    );
+    // The owner's role takes no exceptions.
+    let (roles, _) = s.sheet.rules.as_ref().unwrap();
+    assert!(roles.iter().all(|r| !r.is_owner));
+    press(
+        &mut s,
+        |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"),
+    );
+    assert_eq!(s.sheet.form.perms, vec!["sendMessages".to_owned()]);
+    assert_eq!(s.sheet.form.deny, vec!["attachFiles".to_owned()]);
+    click(&mut s, Hit::Act(Act::Grant("attachFiles", 0)));
+    click(&mut s, Hit::Act(Act::Grant("viewChannel", 2)));
+    assert!(s.sheet.dirty());
+    click(&mut s, Hit::Save);
+    let Some(Action::Chat(0, Op::Admin(Request::Access(Access::Save(t, rule))))) = s.take_action()
+    else {
+        panic!("no exception write")
+    };
+    assert_eq!(t, target);
+    assert_eq!(
+        rule.subject,
+        Subject::Role {
+            role_id: "r-mod".into()
+        }
+    );
+    assert_eq!(
+        (rule.allow.clone(), rule.deny.clone()),
+        (
+            vec!["sendMessages".to_owned()],
+            vec!["viewChannel".to_owned()]
+        )
+    );
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Saved(target.clone(), rule.subject))),
+    );
+    assert!(s.sheet.saved && !s.sheet.dirty());
+    // The role is deleted elsewhere while its exceptions are edited.
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    s.sheet.queue.push_back(Wait::List(Pane::Access));
+    let mut roles = full(ADMIN).roles;
+    roles.retain(|r| r.id != "r-mod");
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            target,
+            "ogólny".into(),
+            roles,
+            vec![],
+        ))),
+    );
+    assert_eq!(s.sheet.role, None);
+    assert!(!s.sheet.dirty() && !s.sheet.error.is_empty());
+}
+
+#[test]
+fn muting_a_channel_saves_at_once() {
+    let mut s = scoped(MEMBER, |s| s.open_channel_settings("c1"));
+    assert_eq!(s.sheet.pane, Pane::Alerts);
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Notices(Source::Personal, None)))
+    ));
+    let room = full(MEMBER).menu.channels[0].clone();
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Notices(
+            stellarr_client::chat_ops::admin::notices::View {
+                defaults: None,
+                channels: vec![(room, false)],
+            },
+        )),
+    );
+    assert_eq!(s.sheet.muted, Some(false));
+    click(&mut s, Hit::Act(Act::Mute(true)));
+    assert_eq!(s.sheet.muted, Some(true));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Notices(Source::Personal, Some(Notice::Mute(id, true)))))) if id == "c1"
+    ));
+}
+
+#[test]
+fn losing_channel_management_keeps_what_is_left() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Channels);
+    press(&mut s, |a| matches!(a, Act::EditChannel(id) if id == "c1"));
+    typed(&mut s, Hit::Field(0), "inna");
+    s.composer_permissions(MEMBER.iter().map(|p| (*p).to_owned()).collect());
+    s.event(Event::Move(3, 3), 0);
+    assert!(s.sheet.open);
+    assert_eq!(s.sheet.pane, Pane::Alerts);
+    assert!(!s.sheet.dirty() && !s.sheet.error.is_empty());
+
+    // A voice channel has nothing left; the server sheet is gone too.
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Channels);
+    press(&mut s, |a| matches!(a, Act::EditChannel(id) if id == "c2"));
+    s.composer_permissions(MEMBER.iter().map(|p| (*p).to_owned()).collect());
+    s.event(Event::Move(3, 3), 0);
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn create_channel_dialog_names_it_where_it_sits() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_create("text", None));
+    assert_eq!(s.sheet.scope, Scope::NewChannel);
+    assert_eq!(s.sheet.focus, Some(Hit::Field(0)));
+    let fresh = |s: &ChatScene| {
+        let b = s.blocks();
+        let at = b.iter().position(|x| matches!(x, Block::Fresh(_))).unwrap();
+        let caption = b[..at]
+            .iter()
+            .rev()
+            .find_map(|x| match x {
+                Block::Caption(c, None) => Some(c.clone()),
+                _ => None,
+            })
+            .unwrap();
+        (caption, matches!(b[at], Block::Fresh(true)))
+    };
+    assert_eq!(fresh(&s), (web!("shell.textChannels").into(), false));
+    s.event(Event::Text("Nowy Kanał  2!".into()), 0);
+    assert_eq!(scope::slug(s.sheet.form.value(0)), "nowy-kanał-2");
+    click(&mut s, Hit::Act(Act::Kind));
+    assert_eq!(fresh(&s), (web!("shell.voiceChannels").into(), true));
+    press(
+        &mut s,
+        |a| matches!(a, Act::Move(Some(id), _) if id == "g1"),
+    );
+    assert_eq!(fresh(&s), ("Głosowe".into(), true));
+    assert_eq!(s.sheet.focus, Some(Hit::Field(0)));
+    s.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Chat(0, Op::Admin(Request::Channel(c)))) = s.take_action() else {
+        panic!("no create")
+    };
+    assert_eq!(c.id, None);
+    assert_eq!((c.name.as_str(), c.kind), ("nowy-kanał-2", "voice"));
+    assert_eq!(c.section.as_deref(), Some("g1"));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::UpdatedChannel(from_json(
+            r#"{"id":"c3","name":"nowy-kanał-2","topic":"","kind":"voice","sectionId":"g1"}"#,
+        ))),
+    );
+    assert!(!s.sheet.open);
+    // An empty name sends nothing and Cancel closes.
+    let mut s = scoped(ADMIN, |s| s.open_channel_create("voice", Some("g1".into())));
+    click(&mut s, Hit::Save);
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Reset);
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn create_section_dialog_adds_it_under_the_others() {
+    let mut s = scoped(ADMIN, |s| s.open_section_create());
+    assert!(matches!(s.blocks().last(), Some(Block::Note(_))));
+    s.event(Event::Text("Gry".into()), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Access(Access::Section(None, name))))) if name == "Gry"
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Section(
+            stellarr_client::chat_ops::admin::access::Section {
+                id: "g2".into(),
+                name: "Gry".into(),
+            },
+        ))),
+    );
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn entry_points_open_on_what_they_name() {
+    let mut s = scene(1280, 800, ADMIN, "me");
+    assert!(s.open_channel_create("voice", Some("g1".into())));
+    assert_eq!(
+        (
+            s.sheet.scope.clone(),
+            s.sheet.kind,
+            s.sheet.place.as_deref()
+        ),
+        (Scope::NewChannel, "voice", Some("g1"))
+    );
+    s.close_server_settings();
+    assert!(s.open_section_settings("g1"));
+    assert_eq!(s.sheet.scope, Scope::Section("g1".into()));
+    s.close_server_settings();
+    assert!(s.open_server_settings(Pane::Invites));
+    assert_eq!(s.sheet.pane, Pane::Invites);
+}
+
+#[test]
+fn channel_dialogs_fit_narrow_and_wide_windows() {
+    for (w, h) in [(320, 640), (680, 760), (1280, 800)] {
+        let opens: [&dyn Fn(&mut ChatScene) -> bool; 4] = [
+            &|s| s.open_channel_settings("c1"),
+            &|s| s.open_section_settings("g1"),
+            &|s| s.open_channel_create("text", None),
+            &|s| s.open_section_create(),
+        ];
+        for open in opens {
+            let mut s = scene(w, h, ADMIN, "me");
+            assert!(open(&mut s));
+            s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+            for pane in s.offered() {
+                s.sheet.pane = pane;
+                let f = s.sheet_frame();
+                assert!(f.dialog.x >= 0 && f.dialog.x + f.dialog.width as i32 <= w as i32);
+                for (r, hit, scrolls) in &f.targets {
+                    assert!(
+                        !*scrolls
+                            || (r.x >= f.main.x
+                                && r.x + r.width as i32 <= f.main.x + f.main.width as i32),
+                        "{w} {pane:?} {hit:?}"
+                    );
+                }
+                let mut surface = Surface::new(w, h);
+                s.draw(&mut surface);
+            }
+        }
+    }
+}
+
+type Shot<'a> = (&'a str, &'a dyn Fn(&mut ChatScene));
+#[test]
+#[ignore = "writes channel dialog previews to STELLARR_PREVIEW_DIR"]
+fn preview_channel_dialogs() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 680), (680, 760), (1280, 800)] {
+        let shots: [Shot; 6] = [
+            ("room", &|s| {
+                s.open_channel_settings("c1");
+            }),
+            ("voice", &|s| {
+                s.open_channel_settings("c2");
+            }),
+            ("access", &|s| {
+                s.open_channel_settings("c1");
+            }),
+            ("section", &|s| {
+                s.open_section_settings("g1");
+            }),
+            ("new-channel", &|s| {
+                s.open_channel_create("text", None);
+            }),
+            ("new-section", &|s| {
+                s.open_section_create();
+            }),
+        ];
+        for (name, open) in shots {
+            let mut s = scene(w, h, ADMIN, "me");
+            open(&mut s);
+            s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+            if name == "access" {
+                s.sheet_activate(Hit::Nav(Pane::Access));
+                s.sheet.queue.push_back(Wait::List(Pane::Access));
+                s.chat_result(
+                    0,
+                    ResultView::Admin(Panel::Access(Rules::Rules(
+                        Target::Channel("c1".into()),
+                        "ogólny".into(),
+                        full(ADMIN).roles,
+                        rules(),
+                    ))),
+                );
+                s.sheet_act(Act::Role(Some("r-mod".into())));
+            }
+            if name == "new-channel" {
+                s.event(Event::Text("Nowy kanał".into()), 0);
+            }
+            let mut surface = Surface::new(w, h);
+            s.draw(&mut surface);
+            let path = dir.join(format!("channel-{w}-{name}.ppm"));
             let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
             write!(out, "P6\n{w} {h}\n255\n").unwrap();
             for p in surface.pixels().as_chunks::<4>().0 {
