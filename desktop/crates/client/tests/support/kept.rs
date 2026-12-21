@@ -1,8 +1,9 @@
 //! The web's "keep me signed in" against a disposable API: a kept session
 //! signs the next run in, one not kept asks again, and signing out or the
-//! server ending the session deletes what this device kept.
+//! server ending the session deletes what this device kept. A device the
+//! second step was asked to remember answers it after signing out.
 use super::*;
-use stellarr_client::{Access, Recovery};
+use stellarr_client::{Access, Enroll, Recovery};
 
 /// One run of the app: a sign-in, or the start that restores a kept session.
 fn run(origin: &str, password: &str, access: Access, keep: bool) -> (Client, Arc<Notify>) {
@@ -190,4 +191,130 @@ async fn a_kept_session_signs_the_next_run_in_until_it_ends() {
     revoke().await;
     assert!(!restart(origin).await);
     assert!(!restart(origin).await);
+}
+
+/// The second step of a password sign-in, answered by `answer` once the step
+/// has said what it offers for this device; then the run is live.
+async fn second_step(
+    origin: &str,
+    password: &str,
+    mut answer: impl FnMut(&Client, u32, bool),
+) -> (Client, Arc<Notify>) {
+    let (client, wake) = run(origin, password, Access::Password, false);
+    let mut offered = false;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            while let Some(event) = client.try_recv() {
+                match event {
+                    Event::Challenge(ways) => assert_eq!(ways.len(), 2),
+                    Event::TrustedDevice { days, known } => {
+                        assert!(!offered);
+                        offered = true;
+                        answer(&client, days, known);
+                    }
+                    Event::Status("Live") => return,
+                    Event::ChallengeMessage(e) | Event::Ended(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+            wake.notified().await;
+        }
+    })
+    .await
+    .expect("timed out in the second step");
+    assert!(offered);
+    (client, wake)
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires a local STELLARR_API_BIN and loopback sockets"]
+async fn a_remembered_device_skips_the_code_after_signing_out() {
+    let (server, code) = server();
+    let origin = server.origin.as_str();
+    let password = format!("Qa7!{}", new_message_id());
+    let cookie = |response: &reqwest::Response, name: &str| -> String {
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|line| line.to_str().ok()?.split(';').next())
+            .find(|pair| pair.starts_with(name))
+            .expect("cookie")
+            .to_string()
+    };
+    let registration = http(origin, None)
+        .post(format!("{origin}/api/auth/register"))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session = cookie(&registration, "stellarr-dev-session=");
+    let start = http(origin, Some(session.parse().unwrap()))
+        .post(format!("{origin}/api/me/security/mfa/enroll/start"))
+        .json(&json!({"password":password}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let preauth = cookie(&start, "stellarr-dev-preauth=");
+    let id = start.json::<Value>().await.unwrap()["challengeId"].clone();
+    let both = http(
+        origin,
+        Some(format!("{session}; {preauth}").parse().unwrap()),
+    );
+    let enroll = |step: &str| both.post(format!("{origin}/api/auth/mfa/enroll/totp/{step}"));
+    let setup = enroll("start")
+        .json(&json!({"challengeId":id,"name":"Phone"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let secret = setup["secret"].as_str().unwrap().to_owned();
+    enroll("confirm")
+        .json(
+            &json!({"challengeId":id,"methodId":setup["methodId"],"code":authenticator(&secret,0)}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // The box is offered for the instance's 14 days; ticked, the code
+    // remembers this device.
+    let (client, wake) = second_step(origin, &password, |client, days, known| {
+        assert_eq!((days, known), (14, false));
+        assert!(client.command(Command::Enroll(Enroll::Remember(true))));
+        assert!(client.command(Command::Verify(0, authenticator(&secret, 1))));
+    })
+    .await;
+    // Signing out leaves the device remembered, as a browser's mark stays.
+    assert!(client.command(Command::Logout));
+    assert_eq!(ended(&client, &wake).await, "Wylogowano.");
+    drop(client);
+
+    // The next sign-in answers the step with the device, without a code.
+    let (client, wake) = second_step(origin, &password, |client, days, known| {
+        assert_eq!((days, known), (14, true));
+        assert!(client.command(Command::Enroll(Enroll::Trusted)));
+    })
+    .await;
+    assert!(client.command(Command::Logout));
+    assert_eq!(ended(&client, &wake).await, "Wylogowano.");
+    drop(client);
+    // Answering with it leaves it as it was, for the sign-in after.
+    drop(
+        second_step(origin, &password, |client, _, known| {
+            assert!(known);
+            assert!(client.command(Command::Enroll(Enroll::Trusted)));
+        })
+        .await,
+    );
 }

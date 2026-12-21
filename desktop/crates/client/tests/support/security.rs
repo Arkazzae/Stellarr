@@ -77,6 +77,12 @@ async fn exercise(required: bool) {
     let first = std::cell::OnceCell::new();
     reader
         .wait(|event, r| match event {
+            // Setting a step up may remember this device, as the web's form.
+            Event::TrustedDevice { days, known } => {
+                assert_eq!((*days, *known), (14, false));
+                assert!(r.client.command(Command::Enroll(Enroll::Remember(true))));
+                false
+            }
             Event::Enrollment(Enrollment::Choose { .. }) => {
                 assert!(
                     r.client
@@ -116,6 +122,7 @@ async fn exercise(required: bool) {
             };
             assert_eq!(v.account.methods.len(), 1);
             assert_eq!(v.account.methods[0].kind, "totp");
+            assert_eq!(v.account.trusted_devices.len(), 1);
             method.set(v.account.methods[0].id.clone()).unwrap();
             v.account.remaining_recovery_codes == 10
         })
