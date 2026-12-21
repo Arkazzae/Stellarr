@@ -1,7 +1,6 @@
 //! What each pane shows, as blocks the frame lays out, and what its controls do.
 use super::*;
 use crate::chat_ops::person::Moderation;
-use stellarr_client::chat_ops::admin::bots;
 use stellarr_client::voice::board::Request as Board;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +21,14 @@ pub(super) enum Act {
     DeleteHook(String),
     CopyHook,
     CloseIssued,
+    BotOpen(String),
+    BotBack,
+    BotRoom(String),
+    BotInstall,
+    BotChannels,
+    BotAcceptVersion,
+    BotAcceptOperator,
+    BotUninstall,
     Bots,
     NewChannel(&'static str),
     EditChannel(String),
@@ -341,19 +348,7 @@ impl ChatScene {
             },
             Pane::Room | Pane::Alerts | Pane::Access => self.scope_blocks(c, &mut b),
             Pane::Webhooks => self.webhooks_pane(&mut b),
-            Pane::Bots => {
-                b.push(Block::Section(web!("srv.nav.bots").into()));
-                b.push(Block::Row(
-                    tr!("Boty serwera", "Server bots", "Server-Bots").into(),
-                    tr!(
-                        "Instaluj boty z katalogu instancji, zmieniaj ich kanały i przyjmuj nowe wersje.",
-                        "Install bots from the instance catalogue, change their channels and accept new versions.",
-                        "Bots aus dem Katalog der Instanz installieren, Kanäle ändern und neue Versionen annehmen."
-                    )
-                    .into(),
-                    Control::Buttons(vec![button(edit(), Act::Bots, Tone::Plain)]),
-                ));
-            }
+            Pane::Bots => self.bots_pane(&mut b),
         }
         b
     }
@@ -1245,7 +1240,15 @@ impl ChatScene {
             | Act::CopyHook
             | Act::CloseIssued => self.hook_acts(act),
             Act::RotateHook(_) | Act::DeleteHook(_) if !busy => self.hook_acts(act),
-            Act::Bots => self.hand_off(Request::Bots(bots::Action::List)),
+            Act::Bots
+            | Act::BotOpen(_)
+            | Act::BotBack
+            | Act::BotRoom(_)
+            | Act::BotInstall
+            | Act::BotChannels
+            | Act::BotAcceptVersion
+            | Act::BotAcceptOperator
+            | Act::BotUninstall => self.bot_acts(act),
             Act::Order => self.hand_off(Request::Order(None)),
             Act::Sounds => {
                 self.sheet.stale = true;
@@ -1314,6 +1317,9 @@ impl ChatScene {
             return;
         }
         self.sheet.choices.clear();
+        if q.act == Act::BotUninstall {
+            return self.bot_uninstall();
+        }
         self.apply_locally(&q.act);
         let (wait, op) = match q.act {
             Act::Upload(Image::Icon(Some(url)), path) if path.as_os_str().is_empty() => (

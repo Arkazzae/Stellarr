@@ -1,6 +1,6 @@
 use super::*;
 use panes::{Block, Control};
-use stellarr_client::chat_ops::admin::Server;
+use stellarr_client::chat_ops::admin::{Server, bots};
 use stellarr_client::from_json;
 
 const MEMBER: &[&str] = &["viewChannel", "sendMessages", "createInvite"];
@@ -91,8 +91,54 @@ fn opened(w: u32, h: u32, perms: &[&str], me: &str, pane: Pane) -> ChatScene {
         ));
         s.chat_result(0, hooks_listed(1));
     }
+    if s.sheet.pane == Pane::Bots {
+        assert!(bot_sent(&mut s).is_some());
+        s.chat_result(0, catalogue(false, false));
+    }
     assert!(s.take_action().is_none());
     s
+}
+fn bot_sent(s: &mut ChatScene) -> Option<bots::Action> {
+    match s.take_action() {
+        Some(Action::Chat(0, Op::Admin(Request::Bots(a)))) => Some(a),
+        _ => None,
+    }
+}
+/// Two bots: one to install, and one installed on #ogólny whose newer
+/// revision and new operator wait to be accepted.
+fn catalogue(kostka: bool, pogoda: bool) -> ResultView {
+    let app = |id: &str, name: &str, operator: &str, version: &str| {
+        format!(
+            r#"{{"id":"{id}","slug":"{id}","name":"{name}","description":"Opis {name}","author":{{"name":"Ola","url":"https://ola.test"}},
+                "operator":{{"name":"{operator}","url":"https://op.test"}},"version":"{version}","enabled":true,"online":true,
+                "commands":[{{"name":"rzuc","description":"Rzuca kostką","options":[{{"name":"scianki","description":"Ile ścianek","type":"integer","required":false}}]}}]}}"#
+        )
+    };
+    let kostka = format!(
+        r#"{{"app":{},"installation":{}}}"#,
+        app("kostka", "Kostka", "Ola", "1.0"),
+        if kostka {
+            r#"{"id":"i1","channelIds":["c1"],"version":"1.0","operator":{"name":"Ola","url":"https://op.test"},"state":"active","pending":null}"#
+        } else {
+            "null"
+        }
+    );
+    let pogoda = format!(
+        r#"{{"app":{},"installation":{}}}"#,
+        app("pogoda", "Pogoda", "Nowy", "2.0"),
+        if pogoda {
+            r#"{"id":"i2","channelIds":["c1"],"version":"1.0","operator":{"name":"Stary","url":"https://op.test"},"state":"active",
+               "pending":{"version":"2.0","difference":{"kind":"revision","changes":[{"what":"command.added","command":"prognoza","option":null}]},"expiresAt":"2027-01-01T00:00:00Z"}}"#
+        } else {
+            "null"
+        }
+    );
+    ResultView::Admin(Panel::Bots(Arc::new(bots::Catalogue {
+        server: "s".into(),
+        name: "Ognisko".into(),
+        channels: vec![("c1".into(), "ogólny".into())],
+        bots: from_json(&format!("[{kostka},{pogoda}]")),
+    })))
 }
 const HOOK_URL: &str = "https://stellarr.test/api/webhooks/h2/sekretny-token";
 fn hook(id: &str, name: &str) -> Hook {
@@ -1534,4 +1580,127 @@ fn webhooks_channel_is_picked_from_text_channels() {
             .iter()
             .any(|b| matches!(b, Block::Row(_, _, Control::Input(..))))
     );
+}
+
+#[test]
+fn a_bot_view_closes_when_the_bot_or_the_ownership_goes() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+    // Pogoda leaves the catalogue while its review is open: the refusal
+    // reads the list again and the review closes.
+    press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(bot_sent(&mut s).is_some());
+    s.chat_result(0, ResultView::Error("Dane bota lub kanałów zmieniły się."));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    let ResultView::Admin(Panel::Bots(list)) = catalogue(false, false) else {
+        unreachable!()
+    };
+    let mut list = Arc::into_inner(list).unwrap();
+    list.bots.retain(|e| e.app.id != "pogoda");
+    s.chat_result(0, ResultView::Admin(Panel::Bots(Arc::new(list))));
+    assert!(s.sheet.bots.open.is_none() && !shown(&s).contains("Pogoda"));
+
+    // The server is handed to Kuba elsewhere while a review is open.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    s.reload_sheet();
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(handed_to_kuba())));
+    assert_eq!(s.sheet.pane, Pane::Overview);
+    assert!(s.sheet.bots.open.is_none() && !s.sheet.error.is_empty());
+}
+
+#[test]
+fn bots_install_after_review_and_manage_what_waits() {
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    assert!(!s.pane_offered(Pane::Bots));
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Nav(Pane::Bots));
+    assert!(shown(&s).contains(web!("srv.bots.loading")));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, catalogue(false, true));
+    assert!(shown(&s).contains("Kostka") && shown(&s).contains(web!("srv.bots.state.none")));
+
+    // The review starts with no channel ticked and needs one.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains("Instalacja") && text.contains("rzuc") && text.contains("Ile ścianek"));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(!s.sheet.error.is_empty() && s.take_action().is_none());
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { app, change: bots::ChangeSet::Install(rooms), .. })
+            if app == "kostka" && rooms == ["c1"]
+    ));
+    s.chat_result(0, catalogue(true, true));
+    assert!(s.sheet.bots.open.is_none());
+    assert!(shown(&s).contains("zainstalowany"));
+
+    // What waits on an installed bot: the operator and the revision.
+    press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
+    assert_eq!(s.sheet.bots.rooms, ["c1"]);
+    let text = shown(&s);
+    assert!(text.contains(web!("srv.bots.operator.title")) && text.contains("/prognoza"));
+    press(&mut s, |a| *a == Act::BotAcceptVersion);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply {
+            change: bots::ChangeSet::AcceptVersion,
+            ..
+        })
+    ));
+    // The bot changed meanwhile: nothing is accepted and the list is read
+    // again.
+    s.chat_result(0, ResultView::Error("Dane bota lub kanałów zmieniły się."));
+    assert!(!s.sheet.error.is_empty());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, catalogue(true, true));
+    assert!(
+        s.sheet.bots.done.is_none(),
+        "nothing said done after a refusal"
+    );
+
+    // Unticking every channel is allowed and saved as is.
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    assert!(shown(&s).contains(web!("srv.bots.manage.channelsEmpty")));
+    press(&mut s, |a| *a == Act::BotChannels);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(rooms), .. }) if rooms.is_empty()
+    ));
+    s.chat_result(0, catalogue(true, true));
+
+    // Uninstalling asks first.
+    press(&mut s, |a| *a == Act::BotUninstall);
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Yes);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply {
+            change: bots::ChangeSet::Remove,
+            ..
+        })
+    ));
+    s.chat_result(0, catalogue(true, false));
+    assert!(s.sheet.bots.open.is_none() && shown(&s).contains("odinstalowany"));
+
+    // Escape leaves a bot's view, not the sheet.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.open && s.sheet.bots.open.is_none());
 }

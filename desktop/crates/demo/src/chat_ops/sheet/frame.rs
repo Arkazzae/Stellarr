@@ -1168,6 +1168,7 @@ impl ChatScene {
                                 | Act::DeleteServer
                                 | Act::RotateHook(_)
                                 | Act::DeleteHook(_)
+                                | Act::BotUninstall
                         );
                     let bg = if yes {
                         if danger { c[12] } else { c[7] }

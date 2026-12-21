@@ -4,6 +4,7 @@
 //! client operations as the member menu and the list dialogs, and the API
 //! checks permissions and role hierarchy again.
 use super::*;
+mod bot_pane;
 mod frame;
 mod panes;
 mod scope;
@@ -337,6 +338,7 @@ pub(crate) struct Sheet {
     renaming: Option<String>,
     /// The text channel a new webhook posts to, as an index into the rooms.
     hook_room: usize,
+    bots: bot_pane::BotView,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -539,6 +541,12 @@ impl ChatScene {
             return;
         }
         let (wait, op) = match s.pane {
+            Pane::Bots if s.bots.list.is_none() => (
+                Wait::List(Pane::Bots),
+                Op::Admin(Request::Bots(
+                    stellarr_client::chat_ops::admin::bots::Action::List,
+                )),
+            ),
             Pane::Webhooks if s.hooks.is_none() => (
                 Wait::List(Pane::Webhooks),
                 Op::Admin(Request::Webhooks(webhooks::Action::List)),
@@ -631,6 +639,8 @@ impl ChatScene {
             c.sheet.loose.clear();
             c.sheet.issued = None;
             c.sheet.renaming = None;
+            c.sheet.bots.open = None;
+            c.sheet.bots.done = None;
             c.enter_pane();
         })
     }
@@ -775,9 +785,13 @@ impl ChatScene {
                     if self.sheet.pane == Pane::Webhooks {
                         self.refresh_hooks();
                     }
+                    if self.sheet.bots.sent.take().is_some() {
+                        self.refresh_bots();
+                    }
                 }
             }
             (_, ResultView::Admin(Panel::Webhooks(view))) => self.hooks_read(view),
+            (_, ResultView::Admin(Panel::Bots(list))) => self.bots_read(list),
             (_, ResultView::Admin(Panel::Sheet(mut context))) => {
                 let editing = s.role.clone();
                 s.invites = context.invites.take();
@@ -972,6 +986,11 @@ impl ChatScene {
         }
         if self.sheet.scope.creates() {
             return self.close_server_settings();
+        }
+        if self.sheet.bots.open.is_some() {
+            self.sheet.bots.open = None;
+            self.sheet.bots.done = None;
+            return;
         }
         if self.sheet.role.is_some() {
             self.guarded(|c| {
