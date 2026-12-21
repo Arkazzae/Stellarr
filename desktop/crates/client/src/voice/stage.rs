@@ -722,7 +722,7 @@ fn a_watched_screen_follows_a_new_session_onto_its_new_section() {
     let at = c.tiles().iter().position(|t| *t == theirs).unwrap();
     c.focus_tile(at);
     c.pin(Some(theirs.clone()));
-    c.picture(track(Source::Screen, "4"), vec![1; 960 * 540 * 4]);
+    c.picture(track(Source::Screen, "4"), solid(960, 540));
     // The same two pictures, on the sections the next session gives them.
     c.update(Update::Sources(
         1,
