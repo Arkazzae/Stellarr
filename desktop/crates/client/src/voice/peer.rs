@@ -380,46 +380,26 @@ fn connection(
 }
 
 // A stalled or unsupported camera must not interrupt a different publisher.
+// Its decoder outlives subscription and layout changes; only a key frame at
+// another size or of another codec starts a new one.
 struct Remote {
     track: Track,
-    decoder: Option<video::Decoder>,
-    retry: Instant,
-    last: Instant,
+    viewer: video::Viewer,
 }
 impl Remote {
     fn new(track: Track) -> Self {
         Self {
             track,
-            decoder: None,
-            retry: Instant::now(),
-            last: Instant::now(),
+            viewer: video::Viewer::new(),
         }
     }
-    fn push(&mut self, codec: Codec, packet: &[u8]) {
-        if self.decoder.is_none() && Instant::now() >= self.retry {
-            self.decoder = video::Decoder::start(codec).ok();
-            self.retry = Instant::now() + Duration::from_secs(10);
-        }
-        if let Some(d) = &self.decoder {
-            d.push(codec, packet)
-        }
+    /// True when the sender should be asked for a key frame.
+    fn push(&mut self, codec: Codec, packet: &[u8]) -> bool {
+        self.viewer.push(codec, packet)
     }
-    fn read(&mut self, large: bool) -> Option<Vec<u8>> {
-        let d = self.decoder.as_mut()?;
-        match d.picture() {
-            Ok(Some(frame))
-                if self.last.elapsed() >= Duration::from_millis(if large { 66 } else { 150 }) =>
-            {
-                self.last = Instant::now();
-                Some(frame)
-            }
-            Ok(_) => None,
-            Err(_) => {
-                self.decoder = None;
-                self.retry = Instant::now() + Duration::from_secs(2);
-                Some(vec![])
-            }
-        }
+    /// The newest picture, once, at the stream's own size and rate.
+    fn picture(&mut self) -> Option<Arc<video::Picture>> {
+        self.viewer.picture()
     }
 }
 
@@ -1115,9 +1095,8 @@ pub(super) async fn run(
                         }
                     }
                     for remote in &mut decoders{
-                        let large=peer.large || [&peer.watching,&peer.focus].into_iter().any(|t|t.as_ref()==Some(&remote.track));
-                        if let Some(frame)=remote.read(large){
-                            out.emit(Event::Voice(Update::Picture(target.generation,remote.track.clone(),frame))).await;
+                        if let Some(picture)=remote.picture(){
+                            out.emit(Event::Voice(Update::Picture(target.generation,remote.track.clone(),picture))).await;
                         }
                     }
                     media_ms+=20;

@@ -99,6 +99,44 @@ impl Picture {
     pub fn stream_id() -> u64 {
         STREAMS.fetch_add(1, Ordering::Relaxed)
     }
+
+    /// Straight RGBA, `width` × `height`, converted as a camera's would
+    /// be: BT.601 studio range, chroma averaged over each 2 × 2 block.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn from_rgba(width: u32, height: u32, rgba: &[u8], stream: u64) -> Option<Self> {
+        let (w, h) = (width as usize, height as usize);
+        if rgba.len() != w.checked_mul(h)?.checked_mul(4)? {
+            return None;
+        }
+        let at = |x: usize, y: usize| {
+            let i = 4 * (y.min(h - 1) * w + x.min(w - 1));
+            [rgba[i], rgba[i + 1], rgba[i + 2]].map(f32::from)
+        };
+        let byte = |v: f32| v.round().clamp(0., 255.) as u8;
+        let mut data = Vec::with_capacity(Self::size(width, height));
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b] = at(x, y);
+                data.push(byte(16. + (65.481 * r + 128.553 * g + 24.966 * b) / 255.));
+            }
+        }
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut v = Vec::with_capacity(cw * ch);
+        for y in 0..ch {
+            for x in 0..cw {
+                let mut sum = [0.; 3];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let c = at(2 * x + dx, 2 * y + dy);
+                    sum = std::array::from_fn(|i| sum[i] + c[i] / 4.);
+                }
+                let [r, g, b] = sum;
+                data.push(byte(128. + (-37.797 * r - 74.203 * g + 112. * b) / 255.));
+                v.push(byte(128. + (112. * r - 93.786 * g - 18.214 * b) / 255.));
+            }
+        }
+        data.extend(v);
+        Self::new(width, height, data, stream)
+    }
 }
 
 #[cfg(test)]
@@ -131,6 +169,17 @@ mod tests {
         let side = SIDE + 2;
         assert!(Picture::new(side, 2, vec![0; Picture::size(side, 2)], 1).is_none());
         assert!(Picture::new(4, 4, vec![0; 24], 1).is_some());
+    }
+
+    #[test]
+    fn rgba_converts_to_studio_range() {
+        let rgba = [[255, 0, 0, 255], [255, 255, 255, 255]].repeat(2).concat();
+        let p = Picture::from_rgba(2, 2, &rgba, 1).unwrap();
+        let [y, u, v] = p.planes();
+        // Red and white: Y 81 and 235, the chroma their average.
+        assert_eq!(y, [81, 235, 81, 235]);
+        assert_eq!((u[0], v[0]), (109, 184));
+        assert!(Picture::from_rgba(2, 2, &rgba[4..], 1).is_none());
     }
 
     #[test]

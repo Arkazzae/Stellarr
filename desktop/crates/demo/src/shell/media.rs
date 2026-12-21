@@ -16,8 +16,37 @@ pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face};
 pub(crate) use menus::{Menu, Pop};
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
+use stellarr_client::voice::Picture;
 use stellarr_client::voice::{DeviceKind, Source};
+use stellarr_ui::paint::{Fit, Yuv};
 pub(crate) use tiles::{StageActivity, StageView};
+
+/// Draws a call's picture at its own size, straight from the decoder's
+/// planes: the renderer keeps them until it uploads them, once.
+pub(crate) fn video(s: &mut Surface, r: Rect, picture: &Picture, fit: Fit, radius: u32) {
+    let frame = Yuv {
+        width: picture.width(),
+        height: picture.height(),
+        stream: picture.stream(),
+        serial: picture.serial(),
+        data: picture.data().clone(),
+    };
+    s.video(r, &frame, fit, radius);
+}
+
+/// A picture drawn by `paint` on a `width` × `height` canvas, as a
+/// camera would send it, for tests and the stage benchmark.
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) fn fixture_picture(
+    width: u32,
+    height: u32,
+    paint: impl FnOnce(&mut Surface),
+) -> std::sync::Arc<Picture> {
+    let mut frame = Surface::new(width, height);
+    paint(&mut frame);
+    let stream = Picture::stream_id();
+    std::sync::Arc::new(Picture::from_rgba(width, height, frame.pixels(), stream).unwrap())
+}
 
 fn pages() -> [&'static str; 6] {
     [
@@ -755,7 +784,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Camera);
-        scene.voice.as_mut().unwrap().preview = Some(vec![0; 960 * 540 * 4]);
+        scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
         enter(&mut scene, PublishCamera);
         assert!(!scene.voice.as_ref().unwrap().preview_only());
         assert!(scene.voice.as_ref().unwrap().preview.is_none());

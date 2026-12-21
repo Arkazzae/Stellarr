@@ -397,11 +397,9 @@ impl ChatScene {
             let (w, h) = (s.width(), s.height());
             let Some(v) = self.voice.as_ref() else { return };
             let Some(t) = v.pinned() else { return };
-            if let Some(pixels) = v.frame(t) {
-                let fw = w.min(h * 16 / 9);
-                let fh = fw * 9 / 16;
-                let at = Rect::new(((w - fw) / 2) as i32, ((h - fh) / 2) as i32, fw, fh);
-                s.cover(at, 960, 540, pixels, 0);
+            if let Some(p) = v.frame(t) {
+                let all = Rect::new(0, 0, w, h);
+                super::video(s, all, p, stellarr_ui::paint::Fit::Contain, 0);
             } else {
                 icon(
                     s,
@@ -522,20 +520,42 @@ impl ChatScene {
         }
         scene
     }
-    /// Gives every picture of the call a new frame; `n` moves its shape.
+    /// Gives every picture of the call a new 1080p frame, as a full-size
+    /// camera or screen would: each a picture of its own, to be uploaded,
+    /// one of four patterns that `n` turns through.
     pub fn fixture_pictures(&mut self, n: u64) {
-        let mut frame = Surface::new(960, 540);
-        frame.clear(rgb(22, 31, 53));
-        let x = 120 + (n % 240) as i32;
-        frame.rounded(Rect::new(x, 90, 480, 360), 24, LILAC);
+        use std::sync::{Arc, OnceLock};
+        use stellarr_client::voice::Picture;
+        static MADE: OnceLock<Vec<Arc<Picture>>> = OnceLock::new();
+        let made = MADE.get_or_init(|| {
+            (0..4)
+                .map(|k| {
+                    super::fixture_picture(1920, 1080, |frame| {
+                        frame.clear(rgb(22, 31, 53));
+                        frame.rounded(Rect::new(240 + k * 160, 180, 960, 720), 48, LILAC);
+                        // Lines a pixel wide, as the text of a shared screen.
+                        for i in 0..48 {
+                            frame.fill(Rect::new(80 + i * 3, 120, 1, 840), rgb(240, 240, 240));
+                        }
+                    })
+                })
+                .collect()
+        });
         let Some(tracks) = self.voice.as_ref().map(|v| v.sources.clone()) else {
             return;
         };
-        for track in tracks {
+        for (i, track) in tracks.into_iter().enumerate() {
+            let base = &made[(n as usize + i) % made.len()];
+            let data = base.data().clone();
+            // One stream for each track, as each has its decoder.
+            let stream = u64::MAX - i as u64;
+            let Some(picture) = Picture::new(base.width(), base.height(), data, stream) else {
+                continue;
+            };
             self.voice_update(stellarr_client::voice::Update::Picture(
                 1,
                 track,
-                frame.pixels().to_vec(),
+                Arc::new(picture),
             ));
         }
     }
@@ -744,12 +764,8 @@ mod tests {
         scene.pip_resize(w, h);
         let mut rec = Surface::recorder(w, h);
         scene.draw_pip(&mut rec);
-        let pictures = rec
-            .commands()
-            .iter()
-            .filter(|c| c.picture.is_some())
-            .count();
-        assert_eq!(pictures, 1);
+        let all = Rect::new(0, 0, w, h);
+        assert!(matches!(rec.videos(), [v] if v.rect == all && v.radius == 0));
         // With the main window hidden, the pinned screen still plays.
         scene.stage_visibility(true, 1.);
         assert!(scene.voice.as_ref().unwrap().listening());

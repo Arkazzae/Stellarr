@@ -174,11 +174,8 @@ fn chromium_stage() {
                         if !decoders.iter().any(|d| d.track == *t) {
                             decoders.push(Remote::new(t.clone()))
                         }
-                        decoders
-                            .iter_mut()
-                            .find(|d| d.track == *t)
-                            .unwrap()
-                            .push(data.params.spec().codec, &data.data);
+                        let remote = decoders.iter_mut().find(|d| d.track == *t).unwrap();
+                        remote.push(data.params.spec().codec, &data.data);
                     }
                 }
                 _ => {}
@@ -194,12 +191,19 @@ fn chromium_stage() {
             }
         }
         for d in &mut decoders {
-            if let Some(frame) = d.read(true)
-                && !frame.is_empty()
-            {
-                let index = usize::from(d.track.source == Source::Screen);
-                assert!(frame[(270 * 960 + 480) * 4 + index] > 180);
-                decoded[index] = true;
+            if let Some(picture) = d.picture() {
+                // The camera is red and the screen green, in the middle of
+                // a picture at the stream's own size.
+                let [y, _, v] = picture.planes();
+                let (w, h) = (picture.width() as usize, picture.height() as usize);
+                let (luma, chroma) = (y[h / 2 * w + w / 2], v[h / 4 * w.div_ceil(2) + w / 4]);
+                let screen = d.track.source == Source::Screen;
+                if screen {
+                    assert!(luma > 120 && chroma < 80, "{luma} {chroma}");
+                } else {
+                    assert!(chroma > 180, "{chroma}");
+                }
+                decoded[usize::from(screen)] = true;
             }
         }
         if stopping.is_some_and(|p| ms > p + 800) && camera_continued {

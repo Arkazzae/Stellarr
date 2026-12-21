@@ -10,7 +10,27 @@ use super::*;
 use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::paint::Fit;
 use stellarr_ui::text::Face;
+
+/// The largest rectangle of a `w` × `h` picture's shape inside `r`,
+/// centred in it.
+pub(super) fn contained(r: Rect, w: u32, h: u32) -> Rect {
+    let (w, h) = (u64::from(w.max(1)), u64::from(h.max(1)));
+    let (rw, rh) = (u64::from(r.width), u64::from(r.height));
+    let (cw, ch) = if w * rh > h * rw {
+        (rw, (h * rw / w).max(1))
+    } else {
+        ((w * rh / h).max(1), rh)
+    };
+    let (cw, ch) = (cw.min(rw) as u32, ch.min(rh) as u32);
+    Rect::new(
+        r.x + ((r.width - cw) / 2) as i32,
+        r.y + ((r.height - ch) / 2) as i32,
+        cw,
+        ch,
+    )
+}
 
 const GAP: f32 = 12.;
 const STRIP_GAP: f32 = 10.;
@@ -965,17 +985,15 @@ impl ChatScene {
             .is_some_and(|a| a.participants.contains(&t.user));
         let marks: u32 = if muted { 20 } else { 0 } + if playing { 20 } else { 0 };
         let narrow = look == Look::Corner && r.width < 150;
-        if let Some(pixels) = picture {
+        if let Some(p) = picture {
             if frame {
-                // The middle of a direct call holds the whole picture.
-                let w = r.width.min(r.height * 16 / 9);
-                let ph = w * 9 / 16;
-                let x = r.x + (r.width - w) as i32 / 2;
-                let at = Rect::new(x, r.y + (r.height - ph) as i32 / 2, w, ph);
-                s.cover(at, 960, 540, pixels, radius);
+                // The middle of a direct call holds the whole picture, in
+                // corners of its own.
+                let at = contained(r, p.width(), p.height());
+                super::video(s, at, p, Fit::Cover, radius);
             } else {
                 // A camera covers its tile, in its rounded corners.
-                s.cover(r, 960, 540, pixels, radius);
+                super::video(s, r, p, Fit::Cover, radius);
             }
         } else if matches!(look, Look::Corner | Look::Frame) {
             let side = if narrow { 32 } else { 48 };
@@ -1091,14 +1109,10 @@ impl ChatScene {
                 DIM,
             );
         };
-        if let Some(pixels) = picture {
+        if let Some(p) = picture {
             // A screen is contained, never cropped. Its corners round with
             // the tile's where they meet them.
-            let w = r.width.min(r.height * 16 / 9);
-            let h = w * 9 / 16;
-            let at = Rect::new(x - (w / 2) as i32, y - (h / 2) as i32, w, h);
-            let meets = (at.x - r.x).max(at.y - r.y) < radius as i32;
-            s.cover(at, 960, 540, pixels, if meets { radius } else { 0 });
+            super::video(s, r, p, Fit::Contain, radius);
         } else if ended {
             note(s, "screencast", web!("share.ended"))
         } else if me && v.share_preview_hidden() {
@@ -1421,6 +1435,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use stellarr_client::voice::{Roster, Streams, Track, Update, fixture};
 
     const SIZES: [(u32, u32); 4] = [(320, 600), (680, 680), (1280, 800), (1920, 1080)];
@@ -1434,15 +1449,25 @@ mod tests {
         scene.media_action(Media);
         scene
     }
-    fn picture(seed: u8) -> Vec<u8> {
-        let mut frame = Surface::new(960, 540);
-        frame.clear(rgb(22, 31 + seed * 9, 53));
-        for j in 0..12 {
-            let size = 140 + 260 * ((j + seed as u32 * 3) % 8) / 8;
-            let r = Rect::new(24 + j as i32 * 77, 450 - size as i32, 64, size);
-            frame.rounded(r, 9, if seed.is_multiple_of(2) { LILAC } else { MINT });
-        }
-        frame.pixels().to_vec()
+    /// One of four synthetic pictures, made once.
+    fn picture(seed: u8) -> Arc<Picture> {
+        static MADE: std::sync::OnceLock<Vec<Arc<Picture>>> = std::sync::OnceLock::new();
+        let made = MADE.get_or_init(|| {
+            (0..4u8)
+                .map(|seed| {
+                    fixture_picture(960, 540, |frame| {
+                        frame.clear(rgb(22, 31 + seed * 9, 53));
+                        for j in 0..12 {
+                            let size = 140 + 260 * ((j + seed as u32 * 3) % 8) / 8;
+                            let r = Rect::new(24 + j as i32 * 77, 450 - size as i32, 64, size);
+                            let color = if seed.is_multiple_of(2) { LILAC } else { MINT };
+                            frame.rounded(r, 9, color);
+                        }
+                    })
+                })
+                .collect()
+        });
+        made[usize::from(seed % 4)].clone()
     }
     fn sources(scene: &ChatScene) -> Vec<Track> {
         scene.voice.as_ref().unwrap().sources.clone()
@@ -1795,26 +1820,34 @@ mod tests {
         let v = scene.voice.as_mut().unwrap();
         v.capture(Some(Source::Screen));
         v.preview_camera();
-        v.fixture_camera_preview(picture(3));
-        v.fixture_share_preview(picture(2));
+        // At full size, eight pictures hold far more than the 16 MiB of
+        // sprites a frame may upload; none goes through them.
+        let full = fixture_picture(1920, 1080, |frame| frame.clear(rgb(22, 31, 53)));
+        v.fixture_camera_preview(full.clone());
+        v.fixture_share_preview(full.clone());
         let mine = index(&scene, &me, true);
         scene.media_action(Tile(mine));
-        feed(&mut scene);
+        for track in sources(&scene) {
+            scene.voice_update(Update::Picture(1, track, full.clone()));
+        }
         let v = scene.voice.as_ref().unwrap();
         let framed = v.tiles().iter().filter(|t| v.frame(t).is_some()).count();
         assert_eq!(framed, 8);
         let mut rec = Surface::recorder(1920, 1080);
         scene.draw(&mut rec);
-        let pictures = rec
-            .commands()
-            .iter()
-            .filter(|c| c.picture.is_some_and(|p| p.width >= 400))
-            .count();
-        assert_eq!(pictures, 8);
+        let videos = rec.videos();
+        assert_eq!(videos.len(), 8);
+        assert!(videos.iter().all(|v| v.frame.width == 1920));
+        assert_eq!(rec.refused_images(), 0);
+        assert!(
+            rec.commands()
+                .iter()
+                .all(|c| c.picture.is_none_or(|p| p.width < 400))
+        );
     }
 
-    /// A picture that stalls, or whose decoder restarts with an empty
-    /// picture, keeps its last frame on the tile, with no note over it.
+    /// A picture that stalls, or whose decoder restarts, keeps its last
+    /// frame on the tile, with no note over it.
     #[test]
     fn voice_stalled_picture_keeps_its_last_frame() {
         let mut scene = crowd(1280, 800, 2, 2);
@@ -1822,15 +1855,11 @@ mod tests {
         let person = index(&scene, "Osoba 0", false);
         let frame = |scene: &ChatScene| {
             let v = scene.voice.as_ref().unwrap();
-            v.frame(&v.tiles()[person]).map(<[u8]>::to_vec)
+            v.frame(&v.tiles()[person]).map(|p| p.serial())
         };
         let before = frame(&scene);
         assert!(before.is_some());
-        let track = sources(&scene)
-            .into_iter()
-            .find(|t| t.user == "Osoba 0" && t.source == Source::Camera)
-            .unwrap();
-        scene.voice_update(Update::Picture(1, track, vec![]));
+        scene.voice_update(Update::Speakers(1, vec![]));
         scene.tick(60_000);
         assert_eq!(frame(&scene), before);
         let mut s = Surface::new(1280, 800);
@@ -1841,12 +1870,10 @@ mod tests {
     #[test]
     fn voice_cameras_cover_their_tiles_in_rounded_corners() {
         let mut scene = crowd(1280, 800, 2, 2);
-        let mut frame = Surface::new(960, 540);
-        frame.clear(rgb(250, 120, 30));
-        let orange = [250, 120, 30, 255];
+        // A 4:3 camera, its colour through the studio range and back.
+        let picture = fixture_picture(640, 480, |frame| frame.clear(rgb(250, 120, 30)));
         for track in sources(&scene) {
-            let picture = frame.pixels().to_vec();
-            scene.voice_update(Update::Picture(1, track, picture));
+            scene.voice_update(Update::Picture(1, track, picture.clone()));
         }
         let person = index(&scene, "Osoba 0", false);
         let r = layout(&scene)
@@ -1857,20 +1884,27 @@ mod tests {
             .1;
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
-        let at = |x: i32, y: i32| s.pixels().as_chunks::<4>().0[y as usize * 1280 + x as usize];
+        let orange = |x: i32, y: i32| {
+            let p = s.pixels().as_chunks::<4>().0[y as usize * 1280 + x as usize];
+            p.iter()
+                .zip([250, 120, 30, 255])
+                .all(|(a, b)| a.abs_diff(b) <= 3)
+        };
         let (mid, bottom) = (r.x + r.width as i32 / 2, r.y + r.height as i32);
-        assert_eq!(at(mid, r.y + 3), orange);
-        assert_eq!(at(r.x + 3, r.y + r.height as i32 / 2), orange);
-        assert_ne!(at(r.x, r.y), orange);
-        assert_ne!(at(r.x + 1, bottom - 2), orange);
+        assert!(orange(mid, r.y + 3));
+        assert!(orange(r.x + 3, r.y + r.height as i32 / 2));
+        assert!(!orange(r.x, r.y));
+        assert!(!orange(r.x + 1, bottom - 2));
         let mut rec = Surface::recorder(1280, 800);
         scene.draw(&mut rec);
-        let rounded = rec
-            .commands()
-            .iter()
-            .filter(|c| c.picture.is_some() && c.rect == r)
-            .map(|c| c.stroke);
-        assert_eq!(rounded.collect::<Vec<_>>(), [Some(14)]);
+        let rounded = rec.videos().iter().filter(|v| v.rect == r);
+        let covered = rounded.map(|v| {
+            (
+                v.radius,
+                v.dest.width >= r.width && v.dest.height >= r.height,
+            )
+        });
+        assert_eq!(covered.collect::<Vec<_>>(), [(14, true)]);
     }
 
     #[test]

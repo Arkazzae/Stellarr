@@ -97,10 +97,11 @@ pub enum Update {
     Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
     Streams(u64, Streams),
-    Picture(u64, Track, Vec<u8>),
-    Preview(u64, u64, Vec<u8>),
+    /// A track's newest picture, at the stream's own size.
+    Picture(u64, Track, Arc<Picture>),
+    Preview(u64, u64, Arc<Picture>),
     /// Your own shared screen as the others see it, for its tile.
-    SharePreview(u64, u64, Vec<u8>),
+    SharePreview(u64, u64, Arc<Picture>),
     VideoError(u64, u64, Source),
     /// The system ended a capture, as a cancelled screen picker does.
     VideoEnded(u64, u64, Source),
@@ -191,9 +192,9 @@ pub struct Controller {
     stage: stage::Stage,
     /// The strip of people under a focus is hidden, on this device.
     strip_hidden: bool,
-    pub preview: Option<Vec<u8>>,
+    pub preview: Option<Arc<Picture>>,
     /// Your own share's latest picture, and whether you hid it.
-    share_picture: Option<Vec<u8>>,
+    share_picture: Option<Arc<Picture>>,
     share_hidden: bool,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
@@ -753,8 +754,7 @@ impl Controller {
                     && epoch == self.video_epoch
                     && self.routes.monitor
                     && !self.stage.hidden
-                    && self.camera()
-                    && p.len() == 960 * 540 * 4 =>
+                    && self.camera() =>
             {
                 self.preview = Some(p)
             }
@@ -764,8 +764,7 @@ impl Controller {
                     && self.sharing()
                     && !self.share_hidden
                     && self.routes.monitor
-                    && (!self.stage.hidden || self.pinned_own())
-                    && p.len() == 960 * 540 * 4 =>
+                    && (!self.stage.hidden || self.pinned_own()) =>
             {
                 self.share_picture = Some(p)
             }

@@ -730,7 +730,7 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
         .clone();
     assert!(permit.local);
     let epoch = ui.video_epoch;
-    ui.update(Update::Preview(1, epoch, vec![42; 960 * 540 * 4]));
+    ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
     ui.publish_camera();
     let next = rx
         .borrow()
@@ -741,14 +741,14 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
         .unwrap()
         .clone();
     assert!(!Arc::ptr_eq(&permit, &next) && !next.local);
-    ui.update(Update::Preview(1, epoch, vec![43; 960 * 540 * 4]));
+    ui.update(Update::Preview(1, epoch, stage::solid(640, 360)));
     assert!(ui.preview.is_none());
-    ui.update(Update::Preview(1, ui.video_epoch, vec![44; 960 * 540 * 4]));
+    ui.update(Update::Preview(1, ui.video_epoch, stage::solid(640, 360)));
     assert!(ui.preview.is_some());
     ui.monitor(false);
     assert!(ui.preview.is_none() && ui.source() == Some(Source::Camera));
     ui.select(None);
-    ui.update(Update::Preview(1, ui.video_epoch, vec![45; 960 * 540 * 4]));
+    ui.update(Update::Preview(1, ui.video_epoch, stage::solid(640, 360)));
     assert!(ui.preview.is_none());
 }
 

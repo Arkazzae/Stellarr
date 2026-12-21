@@ -27,7 +27,7 @@ pub(super) struct Stage {
     /// Owners of remote shares that ended, with the time their tile goes.
     /// Zero until the next tick stamps it.
     ended: Vec<(String, u64)>,
-    pictures: Vec<(Track, Vec<u8>)>,
+    pictures: Vec<(Track, Arc<Picture>)>,
     pub speakers: Vec<String>,
     /// The screen kept in a window of its own, over the others.
     pip: Option<Tile>,
@@ -297,26 +297,27 @@ impl Controller {
         self.stage.pictures.retain(|(t, _)| wanted.contains(t));
         self.send()
     }
-    pub fn frame(&self, tile: &Tile) -> Option<&[u8]> {
+    /// The tile's newest picture, at its stream's own size.
+    pub fn frame(&self, tile: &Tile) -> Option<&Arc<Picture>> {
         if tile.user == self.stage.me {
             let own = if tile.screen {
                 &self.share_picture
             } else {
                 &self.preview
             };
-            return own.as_deref();
+            return own.as_ref();
         }
         let track = self.track(tile)?;
         self.stage
             .pictures
             .iter()
             .find(|(t, _)| t == track)
-            .map(|(_, p)| p.as_slice())
+            .map(|(_, p)| p)
     }
-    /// A decoder that restarts sends an empty picture. The last frame stays
-    /// until the next one, or until the track is no longer received.
-    pub(super) fn picture(&mut self, t: Track, p: Vec<u8>) {
-        if p.len() != 960 * 540 * 4 || !self.wanted().contains(&t) {
+    /// The last picture stays while its decoder restarts or stalls, until
+    /// the next one, or until the track is no longer received.
+    pub(super) fn picture(&mut self, t: Track, p: Arc<Picture>) {
+        if !self.wanted().contains(&t) {
             return;
         }
         self.stage.pictures.retain(|(old, _)| old != &t);
@@ -384,6 +385,13 @@ impl Controller {
             let _ = preferences::replace(&path, &memory(hidden));
         }
     }
+}
+
+/// A grey picture of that size.
+#[cfg(test)]
+pub(super) fn solid(width: u32, height: u32) -> Arc<Picture> {
+    let data = vec![128; Picture::size(width, height)];
+    Arc::new(Picture::new(width, height, data, Picture::stream_id()).unwrap())
 }
 
 #[test]
@@ -500,15 +508,17 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     assert!(c.focused().is_none() && c.listening());
     c.show_tiles(0, 3);
     assert_eq!(c.wanted(), [tracks[9].clone(), tracks[0].clone()]);
-    let picture = vec![1; 960 * 540 * 4];
+    let picture = solid(1280, 720);
     c.picture(tracks[5].clone(), picture.clone());
+    c.picture(tracks[0].clone(), solid(320, 180));
+    // A layer switch brings another size: the newest picture shows.
     c.picture(tracks[0].clone(), picture.clone());
-    c.picture(tracks[0].clone(), vec![]);
     let one = Tile {
         user: "1".into(),
         screen: false,
     };
-    assert!(c.frame(&one).is_some() && c.stage.pictures.len() == 1);
+    assert_eq!(c.frame(&one).map(|p| p.serial()), Some(picture.serial()));
+    assert_eq!(c.stage.pictures.len(), 1);
     // A person who leaves while focused gives the stage back to the grid.
     c.focus_tile(3);
     assert_eq!(c.focused().map(|t| t.user.as_str()), Some("2"));
@@ -564,14 +574,13 @@ fn own_screen_preview_shows_until_hidden_and_stops_with_the_share() {
         user: "0".into(),
         screen: true,
     };
-    let picture = vec![7; 960 * 540 * 4];
+    let picture = solid(2560, 1440);
     let epoch = c.share_epoch;
-    // Another share's picture, or a broken one, never shows.
+    // Another share's picture never shows.
     c.update(Update::SharePreview(1, epoch - 1, picture.clone()));
-    c.update(Update::SharePreview(1, epoch, vec![1; 4]));
     assert!(c.frame(&mine).is_none());
     c.update(Update::SharePreview(1, epoch, picture.clone()));
-    assert_eq!(c.frame(&mine), Some(picture.as_slice()));
+    assert_eq!(c.frame(&mine).map(|p| p.serial()), Some(picture.serial()));
     // Hidden: the picture goes, and the decoder with it.
     c.hide_share_preview(true);
     assert!(c.share_preview_hidden() && c.frame(&mine).is_none() && !monitor(&rx));
@@ -642,7 +651,7 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
         sent(&rx),
         Some((Some(screen.clone()), Some(screen.clone())))
     );
-    c.picture(screen.clone(), vec![1; 960 * 540 * 4]);
+    c.picture(screen.clone(), solid(1920, 1080));
     assert!(c.frame(&theirs).is_some());
     c.pin(None);
     assert!(c.wanted().is_empty() && !c.listening());
@@ -663,11 +672,7 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     c.stage_hidden(true);
     let monitor = |rx: &Receiver| rx.borrow().as_ref().is_some_and(|t| t.share_monitor);
     assert!(monitor(&rx) && c.wanted().is_empty() && !c.listening());
-    c.update(Update::SharePreview(
-        1,
-        c.share_epoch,
-        vec![7; 960 * 540 * 4],
-    ));
+    c.update(Update::SharePreview(1, c.share_epoch, solid(1920, 1080)));
     assert!(c.frame(&mine).is_some());
     c.hide_share_preview(true);
     assert!(c.pinned().is_none() && !monitor(&rx));
@@ -753,11 +758,11 @@ impl Controller {
         self.fixture_sources(tracks);
     }
     /// A picture of your own camera, as its preview decoder would give it.
-    pub fn fixture_camera_preview(&mut self, picture: Vec<u8>) {
+    pub fn fixture_camera_preview(&mut self, picture: Arc<Picture>) {
         self.update(Update::Preview(self.generation, self.video_epoch, picture));
     }
     /// A picture of your own share, as its decoder would give it.
-    pub fn fixture_share_preview(&mut self, picture: Vec<u8>) {
+    pub fn fixture_share_preview(&mut self, picture: Arc<Picture>) {
         self.update(Update::SharePreview(
             self.generation,
             self.share_epoch,

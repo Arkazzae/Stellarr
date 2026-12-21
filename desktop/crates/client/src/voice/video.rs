@@ -5,12 +5,14 @@ use super::*;
 pub(super) mod allocator;
 mod capture;
 pub mod clip;
+mod decode;
 mod picture;
 #[cfg(target_os = "linux")]
 mod portal;
 pub mod profile;
 mod screen;
 pub(super) use capture::{Capture, Encoded, Layer, Plan};
+pub(super) use decode::Viewer;
 pub use picture::Picture;
 pub(super) use screen::Screen;
 use std::{
@@ -20,7 +22,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Mutex,
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread,
 };
@@ -28,7 +30,6 @@ use str0m::format::Codec;
 
 pub(super) const ERROR: &str = "Wideo niedostępne. Sprawdź FFmpeg, urządzenie i uprawnienia.";
 const LIMIT: usize = 2 * 1024 * 1024;
-const SCALE: &str = "scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -280,108 +281,6 @@ impl Drop for Process {
         self.0.stop();
     }
 }
-pub(super) struct Decoder {
-    _process: Process,
-    codec: Codec,
-    input: SyncSender<Vec<u8>>,
-    frames: Receiver<Vec<u8>>,
-    last: Instant,
-}
-impl Decoder {
-    pub fn start(codec: Codec) -> ResultWire<Self> {
-        let fourcc = match codec {
-            Codec::Vp8 => b"VP80",
-            Codec::Vp9 => b"VP90",
-            _ => return Err(ERROR),
-        };
-        let mut cmd = command()?;
-        cmd.stdin(Stdio::piped()).args([
-            "-max_alloc",
-            "67108864",
-            "-max_pixels",
-            "8847360",
-            "-probesize",
-            "32",
-            "-analyzeduration",
-            "1",
-            "-threads",
-            "2",
-            "-f",
-            "ivf",
-            "-i",
-            "pipe:0",
-            "-an",
-            "-vf",
-            SCALE,
-            "-pix_fmt",
-            "rgba",
-            "-threads",
-            "1",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-        ]);
-        let process = Process(Default::default());
-        let (mut reader, writer) = process.0.launch(cmd, false)?;
-        let mut writer = writer.unwrap();
-        let (input, rx) = mpsc::sync_channel::<Vec<u8>>(3);
-        let (tx, frames) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .spawn(move || -> std::io::Result<()> {
-                let mut header = [0; 32];
-                header[..8].copy_from_slice(b"DKIF\0\0\x20\0");
-                header[8..12].copy_from_slice(fourcc);
-                header[12..14].copy_from_slice(&960u16.to_le_bytes());
-                header[14..16].copy_from_slice(&540u16.to_le_bytes());
-                header[16] = 30;
-                header[20] = 1;
-                writer.write_all(&header)?;
-                for (i, p) in rx.into_iter().enumerate() {
-                    writer.write_all(&(p.len() as u32).to_le_bytes())?;
-                    writer.write_all(&(i as u64).to_le_bytes())?;
-                    writer.write_all(&p)?;
-                }
-                Ok(())
-            })
-            .map_err(|_| ERROR)?;
-        thread::Builder::new()
-            .spawn(move || {
-                loop {
-                    let mut frame = vec![0; 960 * 540 * 4];
-                    if reader.read_exact(&mut frame).is_err() {
-                        break;
-                    }
-                    if matches!(tx.try_send(frame), Err(mpsc::TrySendError::Disconnected(_))) {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| ERROR)?;
-        Ok(Self {
-            _process: process,
-            codec,
-            input,
-            frames,
-            last: Instant::now(),
-        })
-    }
-    pub fn push(&self, codec: Codec, data: &[u8]) {
-        if codec == self.codec && data.len() <= LIMIT {
-            let _ = self.input.try_send(data.to_vec());
-        }
-    }
-    pub fn picture(&mut self) -> ResultWire<Option<Vec<u8>>> {
-        match self.frames.try_recv() {
-            Ok(frame) => {
-                self.last = Instant::now();
-                Ok(Some(frame))
-            }
-            Err(TryRecvError::Empty) if self.last.elapsed() < Duration::from_secs(10) => Ok(None),
-            _ => Err(ERROR),
-        }
-    }
-}
-
 /// Pictures of an FFmpeg test source encoded as VP8 or VP9, in order.
 #[cfg(test)]
 pub(super) fn encoded(codec: Codec, source: &str, count: usize) -> Vec<Vec<u8>> {
@@ -412,24 +311,37 @@ fn synthetic_video_round_trip() {
     let frames = encoded(Codec::Vp8, "color=red:s=320x240:r=12", 40);
     let start = Instant::now();
     let mut decoded = 0;
-    let dec = Decoder::start(Codec::Vp8).unwrap();
+    let size = decode::Sizer::default()
+        .read(Codec::Vp8, &frames[0])
+        .and_then(|h| h.size)
+        .unwrap();
+    assert_eq!(size, (320, 240));
+    let mut dec = decode::Decoder::start(Codec::Vp8, size, Picture::stream_id()).unwrap();
     for data in &frames {
-        dec.push(Codec::Vp8, data);
-        if let Ok(frame) = dec.frames.recv_timeout(Duration::from_millis(50)) {
-            let center = 4 * (270 * 960 + 480);
-            assert!(frame[center] > 240 && frame[center + 1] < 10);
-            decoded += 1;
-            if decoded < 24 {
+        assert!(dec.push(data));
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_millis(50) {
+            let Some(picture) = dec.picture().unwrap() else {
+                thread::sleep(Duration::from_millis(1));
                 continue;
-            }
-            eprintln!(
-                "synthetic VP8 960x540, {decoded} frames including process startup and pipe transfers in {:?}",
-                start.elapsed()
-            );
-            return;
+            };
+            let [y, u, v] = picture.planes();
+            let (w, h) = (picture.width() as usize, picture.height() as usize);
+            let c = (h / 4) * w.div_ceil(2) + w / 4;
+            assert!(y[(h / 2) * w + w / 2].abs_diff(81) < 8 && u[c] < 100 && v[c] > 230);
+            decoded += 1;
+            break;
         }
+        if decoded < 24 {
+            continue;
+        }
+        eprintln!(
+            "synthetic VP8 320x240, {decoded} pictures including process startup and pipe transfers in {:?}",
+            start.elapsed()
+        );
+        return;
     }
-    panic!("{decoded} decoded frames")
+    panic!("{decoded} decoded pictures")
 }
 
 #[cfg(test)]

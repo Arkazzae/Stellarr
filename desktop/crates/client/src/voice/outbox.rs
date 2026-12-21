@@ -68,7 +68,7 @@ fn replaces(new: &Event, old: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::voice::{Source, Track};
+    use crate::voice::{Picture, Source, Track};
 
     fn track(user: &str) -> Track {
         Track {
@@ -80,8 +80,8 @@ mod tests {
     }
 
     // A picture as the call sends it; what it holds does not matter here.
-    fn picture() -> Vec<u8> {
-        Vec::new()
+    fn picture() -> Arc<Picture> {
+        Arc::new(Picture::new(2, 2, vec![0; Picture::size(2, 2)], 0).unwrap())
     }
 
     // The window took nothing for a while: each stream keeps its latest

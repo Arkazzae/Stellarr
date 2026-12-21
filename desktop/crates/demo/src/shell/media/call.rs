@@ -265,10 +265,8 @@ mod tests {
             }],
         }));
     }
-    fn picture() -> Vec<u8> {
-        let mut frame = Surface::new(960, 540);
-        frame.clear(rgb(16, 54, 70));
-        frame.pixels().to_vec()
+    fn picture() -> std::sync::Arc<stellarr_client::voice::Picture> {
+        fixture_picture(1280, 720, |frame| frame.clear(rgb(16, 54, 70)))
     }
     fn feed(scene: &mut ChatScene) {
         for track in scene.voice.as_ref().unwrap().sources.clone() {

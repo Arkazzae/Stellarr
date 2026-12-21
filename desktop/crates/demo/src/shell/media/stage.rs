@@ -387,10 +387,10 @@ mod tests {
     #[ignore = "records stage layout and paint costs"]
     fn voice_stage_bench() {
         use std::time::Instant;
-        let mut frame = Surface::new(960, 540);
-        frame.clear(rgb(22, 31, 53));
-        frame.rounded(Rect::new(120, 90, 720, 360), 24, LILAC);
-        let frame = frame.pixels().to_vec();
+        let frame = fixture_picture(1920, 1080, |frame| {
+            frame.clear(rgb(22, 31, 53));
+            frame.rounded(Rect::new(240, 180, 1440, 720), 48, LILAC);
+        });
         let p = |v: &[u128], q: usize| v[q * v.len() / 100];
         for (w, h) in [(320, 600), (680, 680), (1280, 800), (1920, 1080)] {
             for people in [1, 2, 4, 7, 12, 16] {
