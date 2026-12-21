@@ -205,6 +205,9 @@ pub struct Session {
     clipboard: Option<arboard::Clipboard>,
     /// The last update received changed only the stage's pictures.
     stage_only: bool,
+    /// Updates the benchmark queued, read before the worker's.
+    #[cfg(feature = "stage-bench")]
+    bench: std::collections::VecDeque<Update>,
 }
 
 impl Session {
@@ -267,6 +270,33 @@ impl Session {
     pub fn stage_bench(&mut self, out: bool, pin: bool) {
         self.login = None;
         self.chat = Some(ChatScene::call_fixture(self.w, self.h, 8, out, pin));
+        // Its channels are known as a server's are, so that a busy server's
+        // updates find them.
+        let channels = 4;
+        self.ids = (0..channels).map(|i| format!("bench-{i}")).collect();
+        self.unread = vec![0; channels];
+        self.latest = vec![None; channels];
+        self.read = vec![None; channels];
+        self.attempts = (0..channels).map(|_| None).collect();
+    }
+    /// Queues the `n`th update of a busy server as its worker sends them
+    /// during a call: a message in another channel, the count of a second
+    /// one that leaves it as it was, that channel read elsewhere, and a
+    /// person's presence.
+    #[cfg(feature = "stage-bench")]
+    pub fn bench_update(&mut self, n: u64) {
+        let other = self.ids.get(1).cloned().unwrap_or_default();
+        let count = (n / 4 % 9 + 1) as u32;
+        let presence = if (n / 4).is_multiple_of(2) {
+            "idle"
+        } else {
+            "online"
+        };
+        self.bench.push_back(match n % 4 {
+            0 | 1 => Update::Unread(other, count),
+            2 => Update::Read(other),
+            _ => Update::Presence("bench-person".into(), presence.into()),
+        });
     }
     /// New frames for every picture of the benchmark's call.
     #[cfg(feature = "stage-bench")]
@@ -310,6 +340,8 @@ impl Session {
             open: 0,
             clipboard: None,
             stage_only: false,
+            #[cfg(feature = "stage-bench")]
+            bench: Default::default(),
         };
         session.start_form();
         session
@@ -1133,7 +1165,7 @@ impl Session {
             .as_mut()
             .is_some_and(|chat| chat.receive_theme_file() | chat.receive_activity(now));
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
-        let Some(update) = self.client.as_ref().and_then(Client::try_recv) else {
+        let Some(update) = self.next_update() else {
             // What those raised, such as a page's copy, goes out at once.
             if own && !self.switching && !self.signing_out && self.login.is_none() {
                 return self.perform(now, true);
@@ -1722,6 +1754,14 @@ impl Session {
             self.perform(now, true);
         }
         true
+    }
+    /// The next update: the benchmark's, then the worker's.
+    fn next_update(&mut self) -> Option<Update> {
+        #[cfg(feature = "stage-bench")]
+        if let Some(update) = self.bench.pop_front() {
+            return Some(update);
+        }
+        self.client.as_ref().and_then(Client::try_recv)
     }
     fn finish(&mut self, id: String, error: Option<&str>) {
         if let Some(chat) = &mut self.chat

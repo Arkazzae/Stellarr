@@ -59,13 +59,15 @@ struct Probe {
     seconds: u64,
     wakeups: u64,
     frames: usize,
+    /// Frames of the stage's own window, when there is one.
+    stage: usize,
     cpu: Option<u64>,
 }
 
 impl Probe {
     const PHASES: [&str; 3] = ["unfocused", "focused", "hidden"];
 
-    fn new(frames: usize) -> Self {
+    fn new(frames: usize, stage: usize) -> Self {
         let seconds = std::env::var("STELLARR_IDLE_SECONDS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -76,6 +78,7 @@ impl Probe {
             seconds,
             wakeups: 0,
             frames,
+            stage,
             cpu: cpu_ms(),
         }
     }
@@ -85,7 +88,7 @@ impl Probe {
     }
 
     /// Reports the phase that ended and starts the next; false after the last.
-    fn advance(&mut self, frames: usize) -> bool {
+    fn advance(&mut self, frames: usize, stage: Option<usize>) -> bool {
         let minutes = self.started.elapsed().as_secs_f64() / 60.;
         let cpu = match (self.cpu, cpu_ms()) {
             (Some(a), Some(b)) => {
@@ -93,8 +96,12 @@ impl Probe {
             }
             _ => "CPU unknown".into(),
         };
+        let stage_window = stage.map_or(String::new(), |stage| {
+            let drawn = stage.saturating_sub(self.stage) as f64 / minutes;
+            format!(" and {drawn:.0} in the stage's window")
+        });
         println!(
-            "idle {}: {:.0} wakeups a minute, {:.0} frames a minute, {cpu}",
+            "idle {}: {:.0} wakeups a minute, {:.0} frames a minute{stage_window}, {cpu}",
             Self::PHASES[self.phase],
             self.wakeups as f64 / minutes,
             (frames - self.frames) as f64 / minutes,
@@ -103,6 +110,7 @@ impl Probe {
         self.started = Instant::now();
         self.wakeups = 0;
         self.frames = frames;
+        self.stage = stage.unwrap_or(0);
         self.cpu = cpu_ms();
         self.phase < Self::PHASES.len()
     }
@@ -241,6 +249,15 @@ mod stage_bench {
     pub fn feed(scene: &mut Session, frame: usize) {
         scene.stage_pictures(frame as u64)
     }
+    /// How often the idle run's busy server sends an update:
+    /// `STELLARR_BENCH_TRAFFIC` milliseconds apart.
+    pub fn traffic() -> Option<std::time::Duration> {
+        let ms = std::env::var("STELLARR_BENCH_TRAFFIC").ok()?.parse().ok()?;
+        (ms > 0).then(|| std::time::Duration::from_millis(ms))
+    }
+    pub fn update(scene: &mut Session, n: u64) {
+        scene.bench_update(n)
+    }
 }
 #[cfg(not(feature = "stage-bench"))]
 mod stage_bench {
@@ -249,6 +266,10 @@ mod stage_bench {
         false
     }
     pub fn feed(_: &mut Session, _: usize) {}
+    pub fn traffic() -> Option<std::time::Duration> {
+        None
+    }
+    pub fn update(_: &mut Session, _: u64) {}
 }
 
 struct App {
@@ -498,6 +519,9 @@ struct State {
     ticked: Option<(u64, bool)>,
     stage_bench: bool,
     probe: Option<Probe>,
+    /// The idle run's busy server: how often it sends an update, when the
+    /// next is due and how many it has sent.
+    traffic: Option<(Duration, Instant, u64)>,
     /// When the next attempt to replace a lost GPU device is due, and how
     /// many have failed so far.
     recovery: Option<(Instant, u32)>,
@@ -551,6 +575,9 @@ impl State {
             ticked: None,
             stage_bench,
             probe: None,
+            traffic: stage_bench::traffic()
+                .filter(|_| mode == Mode::Idle && stage_bench)
+                .map(|every| (every, Instant::now() + Duration::from_secs(3), 0)),
             recovery: None,
             focused: None,
             holding: None,
@@ -1349,7 +1376,21 @@ impl State {
     /// phase reports it and sets the window up for the next. False when
     /// done.
     fn idle(&mut self, events: &ActiveEventLoop, mode: Mode) -> bool {
-        let frames = self.main.frames;
+        // The benchmark's updates wake the app as the worker's do.
+        if let Some((every, due, sent)) = &mut self.traffic {
+            if Instant::now() >= *due {
+                stage_bench::update(&mut self.scene, *sent);
+                *sent += 1;
+                *due += *every;
+                let _ = self.wake.send_event(Wake::Client);
+            }
+            let at = match events.control_flow() {
+                ControlFlow::WaitUntil(at) => at.min(*due),
+                _ => *due,
+            };
+            events.set_control_flow(ControlFlow::WaitUntil(at));
+        }
+        let (frames, stage) = (self.main.frames, self.popout.as_ref().map(|w| w.frames));
         // The first frames and the stage's start are not idle.
         let settled = self.start + Duration::from_secs(3);
         if self.probe.is_none() && Instant::now() < settled {
@@ -1360,11 +1401,13 @@ impl State {
             events.set_control_flow(ControlFlow::WaitUntil(at));
             return true;
         }
-        let probe = self.probe.get_or_insert_with(|| Probe::new(frames));
+        let probe = self
+            .probe
+            .get_or_insert_with(|| Probe::new(frames, stage.unwrap_or(0)));
         probe.wakeups += 1;
         let next = if Instant::now() < probe.deadline() {
             None
-        } else if probe.advance(frames) {
+        } else if probe.advance(frames, stage) {
             Some(Probe::PHASES[probe.phase])
         } else {
             return false;
