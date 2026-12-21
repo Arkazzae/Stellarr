@@ -2,13 +2,14 @@
 //! buffer with loss repair, the resampler and downmix that fit any device to
 //! 48 kHz mono, and the rule for which device to open when one fails.
 //!
-//! The buffer, resampler and downmix go into the call next, and the rule's
-//! device watch is not wired yet; until then only their tests use them.
+//! Every voice plays through its buffer and the speaker's resampler; the
+//! downmix goes into the capture next, and the rule's device watch is not
+//! wired yet.
 #![allow(dead_code)]
 
 mod downmix;
-mod jitter;
-mod resample;
+pub(super) mod jitter;
+pub(super) mod resample;
 pub(super) mod route;
 mod stretch;
 

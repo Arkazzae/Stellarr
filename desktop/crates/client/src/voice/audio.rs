@@ -4,13 +4,15 @@ pub mod memo;
 pub mod player;
 pub(super) mod probe;
 mod processing;
+mod ring;
 mod share;
 mod side;
+mod sink;
 mod strip;
 use super::{
     DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},
-    media::route::Route,
+    media::{jitter::Jitter, route::Route},
 };
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
@@ -36,7 +38,7 @@ fn queue() -> Samples {
 pub(super) struct Devices {
     // Drop capture first on cancellation or loss of the voice seat.
     microphone: side::Side<Stream>,
-    speaker: side::Side<Stream>,
+    speaker: side::Side<sink::Sink>,
     /// The person's choices as last routed, to tell a new one from the
     /// call's own switch, which the choices catch up with after.
     chosen: [Option<String>; 2],
@@ -45,7 +47,6 @@ pub(super) struct Devices {
     /// microphone it opens is the join's, which no microphone at all ends.
     started: bool,
     changes: Vec<(DeviceKind, Fallback)>,
-    pub playback: Samples,
     pub capture: Samples,
 }
 impl Default for Devices {
@@ -57,34 +58,40 @@ impl Default for Devices {
             input_epoch: 0,
             started: false,
             changes: vec![],
-            playback: queue(),
             capture: queue(),
         }
     }
 }
+/// Moves a side to the person's choice, or reopens it for `reopen`. A choice
+/// the call has already made itself, by giving way to the system's device,
+/// opens nothing again. Whether the side was closed for it.
+fn follow<S>(
+    side: &mut side::Side<S>,
+    chosen: &mut Option<String>,
+    selected: &Option<String>,
+    reopen: bool,
+) -> bool {
+    let chose = *chosen != *selected && selected.as_deref() != side.route.chosen();
+    chosen.clone_from(selected);
+    if chose {
+        side.choose(selected.clone());
+    } else if reopen {
+        side.close();
+    } else {
+        return false;
+    }
+    true
+}
 impl Devices {
-    /// Follows the person's choices. A choice the call has already made
-    /// itself, by giving way to the system's device, opens nothing again.
+    /// Follows the person's choices.
     pub fn route(&mut self, routes: &super::devices::Routes) {
         let reopen =
             std::mem::replace(&mut self.input_epoch, routes.input_epoch) != routes.input_epoch;
-        let sides = [
-            (&mut self.microphone, &self.capture, reopen),
-            (&mut self.speaker, &self.playback, false),
-        ];
-        for (i, (side, samples, reopen)) in sides.into_iter().enumerate() {
-            let selected = &routes.selected[i];
-            let chose = self.chosen[i] != *selected && selected.as_deref() != side.route.chosen();
-            self.chosen[i].clone_from(selected);
-            if chose {
-                side.choose(selected.clone());
-            } else if reopen {
-                side.close();
-            } else {
-                continue;
-            }
-            samples.lock().unwrap().clear();
+        let [mic, speaker] = &mut self.chosen;
+        if follow(&mut self.microphone, mic, &routes.selected[0], reopen) {
+            self.capture.lock().unwrap().clear();
         }
+        follow(&mut self.speaker, speaker, &routes.selected[1], false);
     }
     /// Opens and closes the devices for the seat's state: the microphone
     /// unless `closed` or deafened. A deafened seat keeps the speaker only
@@ -101,22 +108,26 @@ impl Devices {
         }
         if deaf && !sounding {
             // The last sound plays out before the speaker closes.
-            if self.speaker.stream.is_none() || self.playback.lock().unwrap().is_empty() {
+            if self.speaker.stream.as_ref().is_none_or(|s| s.queued() == 0) {
                 self.speaker.close();
-                self.playback.lock().unwrap().clear();
             }
         } else {
-            let samples = self.playback.clone();
-            let mut open =
-                |name: Option<&str>, failed: Flag| start(name, false, samples.clone(), failed).ok();
+            let mut open = |name: Option<&str>, failed: Flag| {
+                device(name, false)
+                    .and_then(|(dev, config)| sink::Sink::open(dev, config, failed))
+                    .ok()
+            };
             self.speaker.keep(false, now, &mut open, &mut changes);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
         if !deaf && !closed {
             let samples = self.capture.clone();
-            let mut open =
-                |name: Option<&str>, failed: Flag| start(name, true, samples.clone(), failed).ok();
+            let mut open = |name: Option<&str>, failed: Flag| {
+                device(name, true)
+                    .and_then(|(dev, config)| capture(dev, config, samples.clone(), failed))
+                    .ok()
+            };
             let ended = self.microphone.keep(joining, now, &mut open, &mut changes);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
@@ -130,8 +141,23 @@ impl Devices {
     pub fn changes(&mut self) -> std::vec::Drain<'_, (DeviceKind, Fallback)> {
         self.changes.drain(..)
     }
+    /// The open speaker, which the mixer keeps fed.
+    pub fn speaker(&mut self) -> Option<&mut sink::Sink> {
+        self.speaker.stream.as_mut()
+    }
 }
+/// A stream outside a call, as a voice message's or the device test's, fed
+/// from or into `samples` at 48 kHz.
 fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {
+    let (dev, config) = device(name, input)?;
+    if input {
+        capture(dev, config, samples, failed)
+    } else {
+        playback(dev, config, samples, failed)
+    }
+}
+/// A device by name, or the system's, with its default configuration.
+fn device(name: Option<&str>, input: bool) -> ResultWire<(Device, cpal::SupportedStreamConfig)> {
     let host = cpal::default_host();
     let dev = if let Some(name) = name {
         if input {
@@ -155,12 +181,11 @@ fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> Res
         dev.default_output_config()
     }
     .map_err(|_| DEVICE)?;
-    open(dev, config, input, samples, failed)
+    Ok((dev, config))
 }
-fn open(
+fn capture(
     dev: Device,
     config: cpal::SupportedStreamConfig,
-    input: bool,
     samples: Samples,
     failed: Flag,
 ) -> ResultWire<Stream> {
@@ -173,84 +198,148 @@ fn open(
         SampleFormat::U16 => build::<u16>,
         SampleFormat::I32 => build::<i32>,
         _ => return Err(DEVICE),
-    }(&dev, config.config(), input, samples, failed)?;
+    }(&dev, config.config(), samples, failed)?;
     stream.play().map_err(|_| DEVICE)?;
     Ok(stream)
+}
+fn playback(
+    dev: Device,
+    config: cpal::SupportedStreamConfig,
+    samples: Samples,
+    failed: Flag,
+) -> ResultWire<Stream> {
+    if config.channels() == 0 || !(8000..=192000).contains(&config.sample_rate().0) {
+        return Err(DEVICE);
+    }
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => play::<f32>,
+        SampleFormat::I16 => play::<i16>,
+        SampleFormat::U16 => play::<u16>,
+        SampleFormat::I32 => play::<i32>,
+        _ => return Err(DEVICE),
+    }(&dev, config.config(), samples, failed)?;
+    stream.play().map_err(|_| DEVICE)?;
+    Ok(stream)
+}
+fn play<T>(dev: &Device, config: StreamConfig, samples: Samples, failed: Flag) -> ResultWire<Stream>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32>,
+{
+    let err = move |_| failed.store(true, Ordering::Relaxed);
+    let channels = config.channels as usize;
+    let rate = config.sample_rate.0;
+    let mut phase = 0;
+    let mut current = 0.;
+    dev.build_output_stream(
+        &config,
+        move |data: &mut [T], _| {
+            let Ok(mut q) = samples.try_lock() else {
+                data.fill(T::EQUILIBRIUM);
+                return;
+            };
+            for frame in data.chunks_exact_mut(channels) {
+                phase += 48000;
+                while phase >= rate {
+                    phase -= rate;
+                    current = q.pop_front().unwrap_or_default();
+                }
+                frame.fill(T::from_sample(current));
+            }
+        },
+        err,
+        None,
+    )
+    .map_err(|_| DEVICE)
 }
 fn build<T>(
     dev: &Device,
     config: StreamConfig,
-    input: bool,
     samples: Samples,
     failed: Flag,
 ) -> ResultWire<Stream>
 where
-    T: cpal::SizedSample + cpal::FromSample<f32>,
+    T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
 {
     let err = move |_| failed.store(true, Ordering::Relaxed);
     let channels = config.channels as usize;
     let rate = config.sample_rate.0;
     let mut phase = 0;
-    if input {
-        dev.build_input_stream(
-            &config,
-            move |data: &[T], _| {
-                let Ok(mut q) = samples.try_lock() else {
-                    return;
-                };
-                for frame in data.chunks_exact(channels) {
-                    phase += 48000;
-                    while phase >= rate {
-                        phase -= rate;
-                        if q.len() == N * 6 {
-                            q.pop_front();
-                        }
-                        q.push_back(frame[0].to_sample::<f32>());
+    dev.build_input_stream(
+        &config,
+        move |data: &[T], _| {
+            let Ok(mut q) = samples.try_lock() else {
+                return;
+            };
+            for frame in data.chunks_exact(channels) {
+                phase += 48000;
+                while phase >= rate {
+                    phase -= rate;
+                    if q.len() == N * 6 {
+                        q.pop_front();
                     }
+                    q.push_back(frame[0].to_sample::<f32>());
                 }
-            },
-            err,
-            None,
-        )
-    } else {
-        let mut current = 0.;
-        dev.build_output_stream(
-            &config,
-            move |data: &mut [T], _| {
-                let Ok(mut q) = samples.try_lock() else {
-                    data.fill(T::EQUILIBRIUM);
-                    return;
-                };
-                for frame in data.chunks_exact_mut(channels) {
-                    phase += 48000;
-                    while phase >= rate {
-                        phase -= rate;
-                        current = q.pop_front().unwrap_or_default();
-                    }
-                    frame.fill(T::from_sample(current));
-                }
-            },
-            err,
-            None,
-        )
-    }
+            }
+        },
+        err,
+        None,
+    )
     .map_err(|_| DEVICE)
 }
 fn active_voice(samples: &[f32]) -> bool {
     samples.iter().map(|x| x * x).sum::<f32>() > 0.0001 * samples.len() as f32
 }
 struct TrackAudio {
-    decoder: opus::Decoder,
-    samples: VecDeque<f32>,
+    /// Holds the person's packets until their turn and decodes them then,
+    /// repairing what was lost.
+    jitter: Jitter,
     /// The person's own suppressor and gate, on a voice only.
     strip: strip::Strip,
     eq: processing::Playback,
+    /// How they sound to you, and whether this is a shared screen's sound,
+    /// as of their last packet.
+    person: super::people::Preference,
+    screen: bool,
     /// The person's level, and the one the last 20 ms ended at: a change
-    /// ramps over the next 20 ms instead of waiting for what is queued.
+    /// ramps over the next 20 ms instead of jumping.
     volume: f32,
     applied: f32,
 }
+impl TrackAudio {
+    /// The voice's next 20 ms, through its stages on a voice: none when it
+    /// had nothing, else whether a voice speaks in it.
+    fn next(&mut self, now: Instant, pcm: &mut [f32; N]) -> Option<bool> {
+        if !self.jitter.pull(now, pcm) && pcm.iter().all(|&x| x == 0.) {
+            return None;
+        }
+        if self.screen {
+            return Some(false);
+        }
+        // Whether they speak is read from the sound as it comes, as the
+        // web's ring listens to the stream.
+        let speaking = active_voice(pcm);
+        let stages = strip::Switches {
+            suppress: self.person.suppressed,
+            gate: self.person.gated,
+        };
+        self.strip.process(pcm, stages);
+        self.eq.process(pcm);
+        Some(speaking)
+    }
+}
+/// A packet of a person's sound as it arrived: its RTP sequence number and
+/// media time at 48 kHz, both extended past wrapping.
+pub(super) struct Packet {
+    pub seq: u64,
+    pub time: u64,
+    pub arrival: Instant,
+    pub payload: Vec<u8>,
+}
+/// One frame's length.
+const FRAME_TIME: Duration = Duration::from_millis(20);
+/// The most frames one call to `play` mixes, as after the loop was held up.
+const MOST_FRAMES: usize = 6;
 /// How long a new noise mode must stay chosen before the capture takes it,
 /// as the web's NOISE_SETTLE_MS: running through the list builds no engine
 /// for the modes passed on the way.
@@ -277,6 +366,8 @@ pub(super) struct Mixer {
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
+    /// When the next frame is due while no speaker is open.
+    due: Option<Instant>,
 }
 impl Mixer {
     pub fn new() -> ResultWire<Self> {
@@ -293,6 +384,7 @@ impl Mixer {
             encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| DEVICE)?,
             peers: HashMap::new(),
+            due: None,
         })
     }
     /// The tuning the capture runs: the chosen one with the settled noise mode.
@@ -312,17 +404,23 @@ impl Mixer {
             self.pending = Some((r.tuning.noise, Instant::now()));
         }
         self.settle();
-        let reopened = self.epoch != r.input_epoch;
-        if self.tuning != r.tuning || reopened {
-            self.tuning = r.tuning;
-            self.epoch = r.input_epoch;
-            self.encoder.reset_state().map_err(|_| DEVICE)?;
+        // Settings apply in place: the encoder takes a new rate as it goes,
+        // and only another sound profile builds the voices' EQ again. The
+        // output level is a gain on the mix, so moving it touches nothing.
+        let first = self.epoch == u64::MAX;
+        let old = std::mem::replace(&mut self.tuning, r.tuning);
+        self.epoch = r.input_epoch;
+        if first || old.opus != r.tuning.opus {
             self.encoder
                 .set_bitrate(match RATES[self.tuning.opus as usize] {
                     0 => opus::Bitrate::Auto,
                     n => opus::Bitrate::Bits(n * 1000),
                 })
                 .map_err(|_| DEVICE)?;
+        }
+        if (old.profile, old.eq, old.compression)
+            != (r.tuning.profile, r.tuning.eq, r.tuning.compression)
+        {
             for t in self.peers.values_mut() {
                 t.eq = processing::Playback::new(self.tuning);
             }
@@ -353,96 +451,137 @@ impl Mixer {
             (self.noise, self.pending) = (mode, None);
         }
     }
-    /// Decodes a person's packet into their strip. A voice runs through the
-    /// stages they have on, then the shared EQ, as the web's strip; a shared
-    /// screen's sound takes only the level. Whether they speak is read from
-    /// the sound as it arrives, as the web's ring listens to the stream.
-    pub fn decode(
+    /// Takes a person's packet into their jitter buffer, to be decoded when
+    /// its turn comes. A voice runs through the stages they have on, then
+    /// the shared EQ, as the web's strip; a shared screen's sound takes only
+    /// the level.
+    pub fn push(
         &mut self,
         mid: &str,
-        bytes: &[u8],
+        packet: Packet,
         person: super::people::Preference,
         screen: bool,
-    ) -> bool {
-        let wanted = strip::Switches {
-            suppress: person.suppressed && !screen,
-            gate: person.gated && !screen,
-        };
-        let volume = f32::from(person.volume) / 100.;
+    ) {
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
-            && let Ok(decoder) = opus::Decoder::new(48000, opus::Channels::Mono)
+            && let Some(jitter) = Jitter::opus()
         {
+            let volume = f32::from(person.volume) / 100.;
+            let stages = strip::Switches {
+                suppress: person.suppressed && !screen,
+                gate: person.gated && !screen,
+            };
             self.peers.insert(
                 mid.into(),
                 TrackAudio {
-                    decoder,
-                    samples: VecDeque::new(),
-                    strip: strip::Strip::new(wanted),
+                    jitter,
+                    strip: strip::Strip::new(stages),
                     eq: processing::Playback::new(self.tuning),
+                    person,
+                    screen,
                     volume,
                     applied: volume,
                 },
             );
         }
         if let Some(t) = self.peers.get_mut(mid) {
-            t.volume = volume;
-            let mut pcm = [0.; 5760];
-            if let Ok(n) = t.decoder.decode_float(bytes, &mut pcm, false) {
-                let pcm = &mut pcm[..n];
-                let speaking = !screen && active_voice(pcm);
-                if !screen {
-                    t.strip.process(pcm, wanted);
-                    t.eq.process(pcm);
-                }
-                let q = &mut t.samples;
-                q.extend(pcm.iter());
-                q.drain(..q.len().saturating_sub(N * 6));
-                return speaking;
-            }
+            (t.person, t.screen) = (person, screen);
+            t.volume = f32::from(person.volume) / 100.;
+            let Packet {
+                seq,
+                time,
+                arrival,
+                payload,
+            } = packet;
+            t.jitter.push(seq, time, arrival, payload);
         }
-        false
     }
+    /// Drops every voice, as when deafened.
     pub fn clear(&mut self) {
         self.peers.clear()
     }
-    #[cfg(test)]
-    pub fn play(&mut self, output: &Samples) {
-        self.room_audio(output, &mut Default::default(), &mut Default::default())
+    /// Keeps only the voices `keep` names: one that is gone, or now carries
+    /// someone else, starts afresh; the others play on undisturbed.
+    pub fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+        self.peers.retain(|mid, _| keep(mid));
     }
-    /// The next 20 ms for the speaker: voices and soundboard at the output
-    /// level, then the call's own sounds at theirs.
-    pub fn room_audio(
+    /// Keeps the speaker fed, a frame at a time, up to the level it asks
+    /// for: each voice's next 20 ms out of its jitter buffer and through its
+    /// strip, the soundboard, then the call's own sounds. With no speaker
+    /// open the voices play on unheard at the clock's pace, so they neither
+    /// pile up nor stop showing who speaks. `heard` learns each voice that
+    /// speaks in a frame.
+    pub fn play(
         &mut self,
-        output: &Samples,
+        speaker: Option<&mut sink::Sink>,
         board: &mut super::board::Stage,
         sounds: &mut super::fx::Player,
+        now: Instant,
+        mut heard: impl FnMut(&str),
     ) {
+        let Some(speaker) = speaker else {
+            let mut due = self.due.unwrap_or(now);
+            // Long held up, the frames missed are skipped, not caught up on.
+            if now.saturating_duration_since(due) > MOST_FRAMES as u32 * FRAME_TIME {
+                due = now;
+            }
+            while due <= now {
+                self.frame(board, sounds, now, due, &mut heard);
+                due += FRAME_TIME;
+            }
+            self.due = Some(due);
+            return;
+        };
+        self.due = None;
+        for _ in 0..MOST_FRAMES {
+            if !speaker.wants(now) {
+                break;
+            }
+            let delay = speaker.delay_ms();
+            let out = self.frame(
+                board,
+                sounds,
+                now,
+                now + Duration::from_millis(delay.into()),
+                &mut heard,
+            );
+            speaker.push(&out);
+            if self.tuning.echo_cancellation {
+                self.capture.reference(&out, delay as i32);
+            }
+        }
+    }
+    /// The next 20 ms for the speaker, to be heard `at`: voices and
+    /// soundboard at the output level, then the call's own sounds at theirs.
+    fn frame(
+        &mut self,
+        board: &mut super::board::Stage,
+        sounds: &mut super::fx::Player,
+        now: Instant,
+        at: Instant,
+        heard: &mut impl FnMut(&str),
+    ) -> [f32; N] {
         let mut sum = [0f32; N];
-        let mut silent = !board.mix(&mut sum, std::time::Instant::now())
-            && self.peers.values().all(|t| t.samples.is_empty());
-        for t in self.peers.values_mut() {
-            let n = N.min(t.samples.len());
+        board.mix(&mut sum, at);
+        let mut pcm = [0f32; N];
+        for (mid, t) in &mut self.peers {
+            match t.next(now, &mut pcm) {
+                None => {
+                    t.applied = t.volume;
+                    continue;
+                }
+                Some(true) => heard(mid),
+                Some(false) => {}
+            }
             let (from, to) = (t.applied, t.volume);
-            for (i, (p, s)) in sum.iter_mut().zip(t.samples.drain(..n)).enumerate() {
-                *p += s * (from + (to - from) * (i + 1) as f32 / n as f32);
+            for (i, (p, s)) in sum.iter_mut().zip(pcm).enumerate() {
+                *p += s * (from + (to - from) * (i + 1) as f32 / N as f32);
             }
             t.applied = to;
         }
         let mut out = sum.map(|x| x * self.tuning.output_volume as f32 / 100.);
-        silent &= !sounds.mix(&mut out);
-        let out = out.map(|x| x.clamp(-1., 1.));
-        let mut q = output.lock().unwrap();
-        let delay = 20 + (q.len() / 48) as i32;
-        let sent = !silent && q.len() <= N * 4;
-        if sent {
-            q.extend(out);
-        }
-        drop(q);
-        if self.tuning.echo_cancellation {
-            self.capture
-                .reference(if sent { &out } else { &[0.; N] }, delay);
-        }
+        sounds.mix(&mut out);
+        out.map(|x| x.clamp(-1., 1.))
     }
     /// Cleans the next frame of the microphone and encodes it when the gate
     /// lets it out; `held` is push to talk's hold on that gate.
@@ -491,19 +630,61 @@ impl Mixer {
         mix.configure(&r).unwrap();
         mix
     }
+    /// The next frame as the speaker would get it, with no soundboard or
+    /// call sounds.
+    pub fn mix_once(&mut self, now: Instant) -> [f32; N] {
+        self.frame(
+            &mut Default::default(),
+            &mut Default::default(),
+            now,
+            now,
+            &mut |_| {},
+        )
+    }
+    /// Frames played from packets so far by every voice that is not a
+    /// screen's sound.
+    pub fn voices_played(&self) -> u64 {
+        self.peers
+            .values()
+            .filter(|t| !t.screen)
+            .map(|t| t.jitter.stats.played)
+            .sum()
+    }
+    /// A voice's delay held now and the delay its buffer aims for, in ms.
+    pub fn delay(&self, mid: &str) -> Option<(f32, f32)> {
+        let t = self.peers.get(mid)?;
+        Some((t.jitter.delay_ms(), t.jitter.target_ms()))
+    }
+}
+#[cfg(test)]
+fn packet(seq: u64, arrival: Instant, payload: Vec<u8>) -> Packet {
+    Packet {
+        seq,
+        time: seq * N as u64,
+        arrival,
+        payload,
+    }
 }
 #[test]
 fn silent_opus_round_trip_without_hardware() {
     let mut mix = Mixer::ungated();
     let input = queue();
-    input.lock().unwrap().resize(N, 0.);
-    let packet = mix.encode(&input, None).unwrap();
-    mix.decode("mic", &packet, Default::default(), false);
-    let output = queue();
-    mix.play(&output);
-    let pcm = output.lock().unwrap();
-    assert_eq!(pcm.len(), N);
-    assert!(pcm.iter().all(|v| v.abs() < 0.01));
+    let start = Instant::now();
+    let mut heard = vec![];
+    for i in 0..10 {
+        input.lock().unwrap().resize(N, 0.);
+        let payload = mix.encode(&input, None).unwrap();
+        let now = start + i * FRAME_TIME;
+        mix.push(
+            "mic",
+            packet(i.into(), now, payload),
+            Default::default(),
+            false,
+        );
+        heard.extend(mix.mix_once(now));
+    }
+    assert!(mix.voices_played() >= 8);
+    assert!(heard.iter().all(|v| v.abs() < 0.01));
 }
 
 #[test]
@@ -552,31 +733,46 @@ fn each_persons_stages_run_on_their_own_voice_alone() {
         suppressed: true,
         ..Default::default()
     };
-    let mut heard: HashMap<String, Vec<f32>> = HashMap::new();
-    for (i, p) in packets.iter().enumerate() {
-        // Mira also gates halfway; Emil's strip never notices, and a shared
-        // screen's sound takes no stages.
-        let mira = Preference {
-            gated: i >= 10,
-            ..suppressed
-        };
-        mix.decode("mira", p, mira, false);
-        mix.decode("emil", p, Default::default(), false);
-        mix.decode("screen", p, suppressed, true);
-        for (mid, t) in &mut mix.peers {
-            heard
-                .entry(mid.clone())
-                .or_default()
-                .extend(t.samples.drain(..));
+    // Packets come every 20 ms and each voice is taken 20 ms at a time, so
+    // the buffers hold their target and pass every frame through whole.
+    let start = Instant::now();
+    let mut heard: HashMap<&str, Vec<f32>> = HashMap::new();
+    for i in 0..23u32 {
+        let now = start + i * FRAME_TIME;
+        if let Some(bytes) = packets.get(i as usize) {
+            // Mira also gates halfway; Emil's strip never notices, and a
+            // shared screen's sound takes no stages.
+            let mira = Preference {
+                gated: i >= 10,
+                ..suppressed
+            };
+            let arrived = || packet(i.into(), now, bytes.clone());
+            mix.push("mira", arrived(), mira, false);
+            mix.push("emil", arrived(), Default::default(), false);
+            mix.push("screen", arrived(), suppressed, true);
+        }
+        for mid in ["mira", "emil", "screen"] {
+            let mut pcm = [0.; N];
+            if mix
+                .peers
+                .get_mut(mid)
+                .unwrap()
+                .next(now, &mut pcm)
+                .is_some()
+            {
+                heard.entry(mid).or_default().extend(pcm);
+            }
         }
     }
     let same = |a: &[f32], b: &[f32]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
     };
-    assert!(same(&heard["emil"], &plain));
-    assert!(same(&heard["screen"], &decoded.concat()));
-    assert!(same(&heard["mira"][..10 * N], &cleaned[..10 * N]));
-    assert!(!same(&heard["mira"][..10 * N], &plain[..10 * N]));
+    assert!(same(&heard["emil"][..20 * N], &plain));
+    assert!(same(&heard["screen"][..20 * N], &decoded.concat()));
+    // The frame played as the tenth packet comes is the ninth: Mira's gate
+    // is on from there.
+    assert!(same(&heard["mira"][..9 * N], &cleaned[..9 * N]));
+    assert!(!same(&heard["mira"][..9 * N], &plain[..9 * N]));
     assert_eq!(
         mix.peers["mira"].strip.on(),
         strip::Switches {
@@ -584,6 +780,43 @@ fn each_persons_stages_run_on_their_own_voice_alone() {
             gate: true
         }
     );
+}
+
+#[test]
+fn a_new_output_level_plays_on_without_a_break() {
+    let mut encoder =
+        opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let mut r = super::devices::Routes::default();
+    let (mut steady, mut moved) = (Mixer::new().unwrap(), Mixer::new().unwrap());
+    steady.configure(&r).unwrap();
+    moved.configure(&r).unwrap();
+    let start = Instant::now();
+    for i in 0..30u32 {
+        let pcm: Vec<f32> = (0..N)
+            .map(|j| ((i as usize * N + j) as f32 * 0.03).sin() * 0.3)
+            .collect();
+        let payload = encoder.encode_vec_float(&pcm, 1275).unwrap();
+        let now = start + i * FRAME_TIME;
+        for mix in [&mut steady, &mut moved] {
+            mix.push(
+                "mira",
+                packet(i.into(), now, payload.clone()),
+                Default::default(),
+                false,
+            );
+        }
+        if i == 15 {
+            r.tuning.output_volume = 50;
+            moved.configure(&r).unwrap();
+        }
+        let (a, b) = (steady.mix_once(now), moved.mix_once(now));
+        let level = if i >= 15 { 0.5 } else { 1. };
+        assert!(
+            a.iter().zip(b).all(|(a, b)| (a * level - b).abs() < 1e-6),
+            "frame {i}"
+        );
+    }
+    assert!(moved.voices_played() > 20);
 }
 
 #[test]
@@ -666,28 +899,27 @@ fn a_microphone_shut_a_while_lets_out_nothing_from_before() {
 #[test]
 #[ignore = "run in release mode to measure silent 20 ms frames without audio devices"]
 fn bench_silent_voice() {
-    use std::{hint::black_box, time::Instant};
+    use std::hint::black_box;
     for streams in [1, 4, 8] {
         let mut mix = Mixer::ungated();
         let input = queue();
-        let output = queue();
         let mut times = Vec::new();
         let mids = (0..streams).map(|i| i.to_string()).collect::<Vec<_>>();
-        for i in 0..550 {
+        let start = Instant::now();
+        for i in 0..550u32 {
             input.lock().unwrap().resize(N, 0.);
-            let start = Instant::now();
-            let packet = mix.encode(&input, None).unwrap();
+            let now = start + i * FRAME_TIME;
+            let clock = Instant::now();
+            let payload = mix.encode(&input, None).unwrap();
             for mid in &mids {
-                mix.decode(mid, black_box(&packet), Default::default(), false);
+                let arrived = packet(i.into(), now, black_box(payload.clone()));
+                mix.push(mid, arrived, Default::default(), false);
             }
-            mix.play(&output);
-            let elapsed = start.elapsed().as_nanos();
+            black_box(mix.mix_once(now));
+            let elapsed = clock.elapsed().as_nanos();
             if i >= 50 {
                 times.push(elapsed)
             }
-            let mut out = output.lock().unwrap();
-            assert_eq!(out.len(), N);
-            out.clear();
         }
         times.sort_unstable();
         println!(

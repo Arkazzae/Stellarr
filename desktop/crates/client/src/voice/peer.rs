@@ -6,7 +6,7 @@ use str0m::{
     Candidate, Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Rtc,
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     format::Codec,
-    media::{Direction, MediaKind, MediaTime, Mid},
+    media::{Direction, Frequency, MediaKind, MediaTime, Mid},
     net::{Protocol, Receive},
 };
 use tokio::{
@@ -36,6 +36,9 @@ impl Peer {
     fn new(local: SocketAddr, now: Instant) -> ResultWire<(Self, Value)> {
         let mut rtc = Rtc::builder()
             .set_stats_interval(Some(Duration::from_secs(2)))
+            // Each voice's jitter buffer puts packets in order itself, so
+            // they reach it as they arrive.
+            .set_reordering_size_audio(0)
             .clear_codecs()
             .enable_opus(true, false)
             .enable_vp8(true)
@@ -125,8 +128,11 @@ impl Peer {
         if self.tracks == active {
             return changed;
         }
-        self.mixer.clear();
-        self.tracks = active;
+        // A voice that still carries the same person plays on undisturbed.
+        let before = std::mem::replace(&mut self.tracks, active);
+        let tracks = &self.tracks;
+        self.mixer
+            .keep(|mid| before.get(mid).is_some_and(|t| tracks.get(mid) == Some(t)));
         true
     }
     fn subscriptions(&self) -> Value {
@@ -271,6 +277,17 @@ impl Remote {
     }
 }
 
+/// A voice's packet for its jitter buffer: an Opus packet is one RTP packet,
+/// so its first sequence number is its own.
+fn arrived(data: &str0m::media::MediaData, payload: Vec<u8>) -> audio::Packet {
+    audio::Packet {
+        seq: **data.seq_range.start(),
+        time: data.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer(),
+        arrival: data.network_time,
+        payload,
+    }
+}
+
 /// Tells the controller what the call did about its devices.
 async fn report(devices: &mut audio::Devices, out: &outbox::Outbox, generation: u64) {
     for (kind, change) in devices.changes() {
@@ -332,6 +349,10 @@ pub(super) async fn run(
     let mut scan: Option<tokio::task::JoinHandle<devices::Choices>> = None;
     let mut tick = interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // The speaker is fed more often than the media tick, so the ring it
+    // plays from stays shallow.
+    let mut play = interval(Duration::from_millis(10));
+    play.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut buf = [0; 4096];
     let mut active = false;
     let mut muted = true;
@@ -441,7 +462,8 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    if peer.mixer.decode(
+                    let packet = arrived(&data, packet.to_vec());
+                    peer.mixer.push(
                         &data.mid,
                         packet,
                         current.people.get(user).copied().unwrap_or_default(),
@@ -450,9 +472,7 @@ pub(super) async fn run(
                                 && &t.user == user
                                 && t.stream == peer.tracks[&*data.mid].1
                         }),
-                    ) {
-                        active_voices.insert(user.clone(), Instant::now());
-                    }
+                    );
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
@@ -555,7 +575,6 @@ pub(super) async fn run(
                     peer.focus=focus;
                     peer.listen=current.routes.listen;
                     peer.refresh(&link.directory);
-                    devices.playback.lock().unwrap().clear();
                     link.signal("subscriptions",peer.subscriptions()).await?;
                     changed=true;
                 }
@@ -597,7 +616,6 @@ pub(super) async fn run(
                     link.state(muted,published,peer.watching.as_ref()).await?;
                 }
                 if matches!(frame["name"].as_str(),Some("VoiceSignal"|"VoiceParticipantChanged")) && peer.refresh(&link.directory){
-                    devices.playback.lock().unwrap().clear();
                     link.signal("subscriptions",peer.subscriptions()).await?;
                 }
                 if frame["name"]=="MediaSignal" && data["sessionId"]==link.session && data["channelId"]==link.channel && data["protocolVersion"]==1 {
@@ -626,6 +644,19 @@ pub(super) async fn run(
                     if sequence>session.sending(){switch=Some((Instant::now()+SWITCH_GRACE,sequence));}
                 }
             }
+            _=play.tick(), if active=>{
+                let ringing=target.direct && !link.directory.ready();
+                if (!deaf && !ringing) || sounds.active() {
+                    let now=Instant::now();
+                    let tracks=&peer.tracks;
+                    peer.mixer.play(devices.speaker(),&mut link.board,&mut sounds,now,|mid|{
+                        if let Some((user,_))=tracks.get(mid){active_voices.insert(user.clone(),now);}
+                    });
+                    for (id,start,len) in link.board.started.drain(..){
+                        out.emit(Event::Voice(Update::RoomClip(target.generation,id,start,len))).await;
+                    }
+                }
+            }
             _=tick.tick()=>{
                 if let Some((at,sequence))=switch && Instant::now()>=at{
                     switch=None;
@@ -642,7 +673,6 @@ pub(super) async fn run(
                     if active && sounds.active() {
                         devices.update(true,deaf,true)?;
                         report(&mut devices,out,target.generation).await;
-                        peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
                     }
                     continue;
                 }
@@ -650,12 +680,6 @@ pub(super) async fn run(
                     if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
                     devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
                     report(&mut devices,out,target.generation).await;
-                    if !deaf || sounds.active() {
-                        peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
-                        for (id,start,len) in link.board.started.drain(..){
-                            out.emit(Event::Voice(Update::RoomClip(target.generation,id,start,len))).await;
-                        }
-                    }
                     // Push to talk keeps the microphone and its chain running
                     // between presses; the key holds the gate.
                     let now=Instant::now();
@@ -862,6 +886,8 @@ mod tests {
                         peer.send(ms, now, packet.clone(), true).unwrap();
                     }
                     peer.send(ms, now, packet, false).unwrap();
+                    peer.mixer.mix_once(now);
+                    *got = peer.mixer.voices_played() > 0;
                     if let Some((source, frame)) = &video
                         && ms % 100 == 0
                     {
@@ -906,15 +932,16 @@ mod tests {
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            peer.mixer
-                                .decode(&data.mid, &plain, Default::default(), false);
-                            let out = Default::default();
-                            peer.mixer.play(&out);
-                            if peer.tracks[&*data.mid].1 == "screen" {
+                            let screen = peer.tracks[&*data.mid].1 == "screen";
+                            peer.mixer.push(
+                                &data.mid,
+                                arrived(&data, plain),
+                                Default::default(),
+                                screen,
+                            );
+                            if screen {
                                 assert!(with_sound);
                                 sounds.insert(*addr);
-                            } else {
-                                *got = out.lock().unwrap().len() == audio::N;
                             }
                         }
                         _ => {}
@@ -935,6 +962,174 @@ mod tests {
             }
         }
         panic!("incomplete exchange, video peers {received:?}");
+    }
+    // A 300 ms stall is ridden out, whether the network held the packets
+    // back or the listener's own loop stood still: the voice comes back at
+    // once, and within a second plays no later than its target allows,
+    // instead of keeping the stall as delay for the rest of the call.
+    #[test]
+    fn a_call_rides_out_a_stall_with_bounded_delay() {
+        for loop_stalled in [false, true] {
+            ride_out(loop_stalled)
+        }
+    }
+    fn ride_out(loop_stalled: bool) {
+        let name = if loop_stalled { "loop" } else { "network" };
+        let server = "192.0.2.1:49000".parse().unwrap();
+        let mut core = Core::new(
+            CoreConfig {
+                candidates: vec![server],
+                receive_label: None,
+            },
+            "test".into(),
+        );
+        let user = |n: u32| format!("00000000-0000-4000-8000-{n:012x}");
+        let start = Instant::now();
+        let mut peers = Vec::new();
+        for n in 2..4 {
+            let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
+            let id = core
+                .create_session(start, "00000000-0000-4000-8000-000000000001", &user(n))
+                .unwrap()
+                .session_id;
+            let (peer, offer) = Peer::new(client, start).unwrap();
+            core.offer(start, &id, offer["sdp"].as_str().unwrap())
+                .unwrap();
+            peers.push((client, id, peer));
+        }
+        let (talker, listener) = (peers[0].0, peers[1].0);
+        let mut directory = Directory::default();
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":user(n),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
+        let mut encoder =
+            opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+        let (stall, end) = (3_000, 3_300);
+        let stalled = |ms: u64| (stall..end).contains(&ms);
+        let mut held = vec![];
+        let mut seq = 0;
+        let mut played_before = 0;
+        let mut checked = 0;
+        for ms in 0..6_000u64 {
+            let now = start + Duration::from_millis(ms);
+            for e in core.events(Some("test"), seq).events {
+                seq = e.seq;
+                let v = serde_json::to_value(&*e).unwrap();
+                let (_, id, peer) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
+                for (kind, data) in peer
+                    .signal(
+                        &directory,
+                        v["kind"].as_str().unwrap(),
+                        v["payload"].clone(),
+                    )
+                    .unwrap()
+                {
+                    match kind {
+                        "subscriptions" => core
+                            .set_camera_subscriptions(
+                                now,
+                                id,
+                                &serde_json::from_value::<Vec<String>>(data["mids"].clone())
+                                    .unwrap(),
+                                &[],
+                            )
+                            .unwrap(),
+                        "answer" => core
+                            .answer(
+                                now,
+                                id,
+                                data["sdp"].as_str().unwrap(),
+                                data["negotiationId"].as_u64().unwrap(),
+                            )
+                            .unwrap(),
+                        _ => panic!(),
+                    }
+                }
+            }
+            if core.poll_timeout().is_some_and(|t| t <= now) {
+                core.handle_timeout(now);
+            }
+            for (addr, _, peer) in &mut peers {
+                let standing = *addr == listener && loop_stalled && stalled(ms);
+                if standing {
+                    continue;
+                }
+                if ms % 20 == 0 && *addr == talker && peer.rtc.is_connected() {
+                    let tone: Vec<f32> = (0..audio::N)
+                        .map(|j| ((ms as usize * 48 + j) as f32 * 0.05).sin() * 0.3)
+                        .collect();
+                    let packet = encoder.encode_vec_float(&tone, 1275).unwrap();
+                    peer.send(ms, now, packet, false).unwrap();
+                }
+                // The listener's device takes 20 ms at a time.
+                if ms % 20 == 10 && *addr == listener {
+                    peer.mixer.mix_once(now);
+                }
+                loop {
+                    match peer.rtc.poll_output().unwrap() {
+                        RtcOutput::Timeout(t) if t <= now => {
+                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
+                        }
+                        RtcOutput::Timeout(_) => break,
+                        RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
+                        RtcOutput::Event(RtcEvent::MediaData(data))
+                            if data.params.spec().codec == Codec::Opus =>
+                        {
+                            let payload = data.data.to_vec();
+                            peer.mixer.push(
+                                &data.mid,
+                                arrived(&data, payload),
+                                Default::default(),
+                                false,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for t in core.take_outgoing() {
+                // What the listener is sent during the stall waits, and
+                // comes all at once at its end.
+                if t.destination == listener && stalled(ms) {
+                    held.push(t.contents.to_vec());
+                    continue;
+                }
+                let (addr, _, peer) = peers.iter_mut().find(|p| p.0 == t.destination).unwrap();
+                let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
+                peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
+            }
+            if ms == end {
+                let peer = &mut peers[1].2;
+                for contents in held.drain(..) {
+                    let r = Receive::new(Protocol::Udp, server, listener, &contents).unwrap();
+                    peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
+                }
+            }
+            let peer = &peers[1].2;
+            let Some(mid) = peer.tracks.keys().next() else {
+                continue;
+            };
+            if ms == stall {
+                played_before = peer.mixer.voices_played();
+                assert!(played_before > 50, "{name}: the call is under way");
+            }
+            if ms % 20 == 10 && ms > end + 20 && ms < 5_900 {
+                let (delay, target) = peer.mixer.delay(mid).unwrap();
+                assert!(delay <= target + 120., "{name} {ms}: {delay} over {target}");
+                if ms > end + 1_000 {
+                    assert!(delay <= target + 40., "{name} {ms}: {delay} over {target}");
+                    checked += 1;
+                }
+            }
+        }
+        let peer = &peers[1].2;
+        // It played on after the stall: near every 20 ms of the 2.7 s left.
+        assert!(
+            peer.mixer.voices_played() > played_before + 120,
+            "{name}: {} then {}",
+            played_before,
+            peer.mixer.voices_played()
+        );
+        // Every 20 ms from a second after the stall to the end.
+        assert_eq!(checked, 80, "{name}");
     }
 }
 
