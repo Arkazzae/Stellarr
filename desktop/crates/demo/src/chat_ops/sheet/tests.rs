@@ -1896,7 +1896,7 @@ fn webhooks_channel_is_picked_from_text_channels() {
     s.flush_sheet();
     s.take_action();
     s.chat_result(0, two);
-    click(&mut s, Hit::Act(Act::Pick(panes::HOOK_ROOM)));
+    click(&mut s, Hit::Act(Act::Pick(hooks::HOOK_ROOM)));
     assert_eq!(s.card_choices().len(), 2);
     click(&mut s, Hit::Choice(1));
     assert!(shown(&s).contains("#ogłoszenia"));

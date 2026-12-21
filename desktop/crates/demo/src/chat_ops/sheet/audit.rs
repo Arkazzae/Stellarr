@@ -3,8 +3,9 @@
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
 use super::frame::{Frame, Paint};
-use super::panes::{Block, Tone, button, hex, permission_name};
+use super::panes::{Block, Tone, button, hex};
 use super::piece::{Drawn, Piece, Said};
+use super::roles::permission_name;
 use super::*;
 use crate::controls::Place;
 use crate::language::{Part, filled, parts};

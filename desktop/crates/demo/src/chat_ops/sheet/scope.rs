@@ -2,7 +2,8 @@
 //! same sheet as server settings. The rail, its menus and the channels pane
 //! open them through the entry points below.
 use super::*;
-use panes::{Block, Control, Mark, Tone, button, edit, hex, permission};
+use panes::{Block, Control, Mark, Tone, button, edit, hex};
+use roles::permission;
 use stellarr_client::chat_ops::admin::{ChannelChange, Pace, Role, Room, access::Section};
 
 /// The slow mode steps, in seconds; 0 is off.
@@ -758,7 +759,7 @@ impl ChatScene {
             let options = self.audit_options(slot);
             return self.offer(slot, title, options);
         }
-        if slot == panes::HOOK_ROOM {
+        if slot == hooks::HOOK_ROOM {
             let Some(h) = &self.sheet.hooks else { return };
             let options = h.rooms.iter().enumerate().map(|(i, r)| Picked {
                 on: i == self.sheet.hook_room,
@@ -814,7 +815,7 @@ impl ChatScene {
         if slot == audit::WHO || slot == audit::WHAT {
             return self.audit_picked(slot, value);
         }
-        if slot == panes::HOOK_ROOM {
+        if slot == hooks::HOOK_ROOM {
             if let Ok(i) = value.parse() {
                 self.sheet.hook_room = i;
             }
