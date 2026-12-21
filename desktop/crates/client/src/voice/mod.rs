@@ -17,6 +17,7 @@ pub use video::Source;
 mod audio;
 pub use audio::memo;
 pub use audio::player;
+pub use audio::tap;
 pub use video::{clip, profile};
 mod directory;
 mod media;
@@ -223,6 +224,7 @@ pub(super) fn controller(
     let (mut ui, rx) = fresh_controller(rooms, members);
     ui.file = preferences::location();
     ui.load_voice_settings();
+    audio::tap::choose_speaker(ui.routes.selected[1].as_deref());
     ui.load_stage_memory();
     // Never start at full volume while account preferences are in flight.
     ui.board.volume = 0;
@@ -663,6 +665,11 @@ impl Controller {
         }
     }
     fn send(&self) {
+        // Sound beside the call plays on the speaker chosen for it; a
+        // detached controller leaves that to the app's own.
+        if !self.tx.is_closed() {
+            audio::tap::choose_speaker(self.routes.selected[1].as_deref());
+        }
         let _ = self.tx.send(self.current.map(|i| Target {
             me: self.me.clone(),
             fx: self.fx.iter().copied().collect(),

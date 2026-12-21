@@ -10,6 +10,7 @@ mod side;
 mod sink;
 mod source;
 mod strip;
+pub mod tap;
 use super::{
     DEVICE, ResultWire,
     devices::{DeviceKind, Fallback},

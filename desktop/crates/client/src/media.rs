@@ -234,9 +234,9 @@ impl Clip {
         }
     }
     /// Follows the engine: where it is, the newest picture, the end or a
-    /// failure, the measured waveform. A change of route, such as joining
-    /// a call, moves the sound there from where it is. True when anything
-    /// shown changed.
+    /// failure, the measured waveform. A change of route moves the sound
+    /// there from where it is; joining a call is none, as the shared mixer
+    /// follows the call. True when anything shown changed.
     pub fn tick(&mut self, route: Option<Route>) -> bool {
         let mut changed = false;
         if let Some(job) = self.measure.take_if(|job| job.is_finished()) {
@@ -298,8 +298,7 @@ impl Clip {
 /// Routes compared by where they lead.
 fn same_route(a: &Option<Route>, b: &Option<Route>) -> bool {
     match (a, b) {
-        (None, None) | (Some(Route::Call), Some(Route::Call)) => true,
-        (Some(Route::Speaker(a)), Some(Route::Speaker(b))) => a == b,
+        (None, None) | (Some(Route::Tap), Some(Route::Tap)) => true,
         (Some(Route::Held(a)), Some(Route::Held(b))) => Arc::ptr_eq(a, b),
         _ => false,
     }

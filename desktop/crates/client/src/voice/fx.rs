@@ -5,7 +5,13 @@
 //! the call's mixer, after its output level as the web's clips ignore the
 //! voice volume, so the chosen speaker plays them and echo cancellation hears
 //! them. Your own leave comes after the call, on a short local stream.
-use super::{Duration, HashMap, Instant, audio::N};
+use super::{
+    Duration, HashMap, Instant,
+    audio::{
+        N,
+        tap::{self, Taps},
+    },
+};
 use std::{collections::HashSet, sync::OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,22 +128,37 @@ fn wav(bytes: &[u8]) -> Vec<f32> {
 }
 
 /// The clips under way in a call, one of each at most: a clip played again
-/// starts over, which keeps quick toggles crisp.
-#[derive(Default)]
+/// starts over, which keeps quick toggles crisp. Beside them it plays the
+/// taps: whatever plays in a message, and an activity's game.
 pub(super) struct Player {
     at: [Option<usize>; ALL.len()],
+    taps: &'static Taps,
+}
+impl Default for Player {
+    fn default() -> Self {
+        Self::on(tap::shared())
+    }
 }
 impl Player {
+    /// A player beside these taps; the call's are the app's.
+    pub fn on(taps: &'static Taps) -> Self {
+        Self {
+            at: Default::default(),
+            taps,
+        }
+    }
     pub fn play(&mut self, fx: Fx) {
         self.at[fx as usize] = Some(0)
     }
+    /// A clip is under way or a tap has sound waiting: deafened, the call
+    /// still plays them, as the web's sounds and frames ignore deafening.
     pub fn active(&self) -> bool {
-        self.at.iter().any(Option::is_some) || super::audio::player::call_sounding()
+        self.at.iter().any(Option::is_some) || self.taps.sounding()
     }
-    /// Adds the next 20 ms of every clip under way, and of the sound of
-    /// whatever plays in a message; false when none was.
+    /// Adds the next 20 ms of every clip under way and of every tap; false
+    /// when none was heard.
     pub fn mix(&mut self, frame: &mut [f32; N]) -> bool {
-        let mut sounding = super::audio::player::mix_call(frame);
+        let mut sounding = self.taps.mix(frame);
         for (fx, at) in ALL.iter().zip(&mut self.at) {
             let Some(start) = *at else { continue };
             let clip = fx.samples();

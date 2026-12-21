@@ -1,14 +1,14 @@
 //! Sound from messages: voice notes, audio files and the sound of videos.
-//! Each clip under way has its own queue. Outside a call, its queue feeds a
-//! stream of its own on the chosen speaker. During a call, the call's mixer
-//! sums the queues after its output level, as it does the call's own sounds,
-//! so the chosen speaker plays them and echo cancellation hears them.
-use super::*;
+//! Each clip under way decodes ahead into a tap of the shared mixer, which
+//! plays it into the call while one is up, so the chosen speaker plays it
+//! and echo cancellation hears it, and on the chosen speaker otherwise. A
+//! clip that plays across a join or a leave moves with the mixer.
+use super::{
+    tap::{Kind, Tap},
+    *,
+};
 use std::{
-    sync::{
-        Weak,
-        atomic::{AtomicU32, AtomicU64},
-    },
+    sync::atomic::{AtomicU32, AtomicU64},
     thread::{self, JoinHandle},
 };
 
@@ -22,57 +22,18 @@ const STOPPED: &str = "";
 /// Where a clip's samples go.
 #[derive(Clone, Debug)]
 pub enum Route {
-    /// A stream of its own on this output, or on the default one.
-    Speaker(Option<String>),
-    /// The call's mixer.
-    Call,
+    /// A tap of the shared mixer: the call's while one is up, else the
+    /// chosen speaker.
+    Tap,
     /// Nowhere: the queue is drained by whoever holds it, as a test does.
     Held(Samples),
 }
 
-/// The queues of clips routed through the call.
-static CALL: Mutex<Vec<Weak<Mutex<VecDeque<f32>>>>> = Mutex::new(Vec::new());
-
-/// Adds the next 20 ms of every clip routed through the call; false when
-/// none had any.
-pub(in crate::voice) fn mix_call(frame: &mut [f32; N]) -> bool {
-    let mut taps = CALL.lock().unwrap();
-    taps.retain(|tap| tap.strong_count() > 0);
-    sum(taps.iter().filter_map(Weak::upgrade), frame)
-}
-fn sum(taps: impl Iterator<Item = Samples>, frame: &mut [f32; N]) -> bool {
-    let mut sounding = false;
-    for tap in taps {
-        // A clip busy filling its queue is taken at the next frame.
-        let Ok(mut q) = tap.try_lock() else { continue };
-        sounding |= !q.is_empty();
-        let n = N.min(q.len());
-        for (out, s) in frame.iter_mut().zip(q.drain(..n)) {
-            *out += s;
-        }
-    }
-    sounding
-}
-
-/// Whether a clip routed through the call has sound waiting, so a deafened
-/// seat keeps its speaker open for it.
-pub(in crate::voice) fn call_sounding() -> bool {
-    CALL.lock()
-        .unwrap()
-        .iter()
-        .filter_map(Weak::upgrade)
-        .any(|tap| tap.try_lock().is_ok_and(|q| !q.is_empty()))
-}
-
 impl crate::voice::Controller {
-    /// Where a message's sound goes now: into the call while one is up, so
-    /// echo cancellation hears it, otherwise to the chosen speaker.
+    /// Where a message's sound goes: the shared mixer, which follows the
+    /// call and the chosen speaker by itself.
     pub fn media_route(&self) -> Route {
-        if self.current.is_some() && self.connected && !self.tx.is_closed() {
-            Route::Call
-        } else {
-            Route::Speaker(self.routes.selected[1].clone())
-        }
+        Route::Tap
     }
 }
 
@@ -98,6 +59,8 @@ pub struct Feed {
     job: Option<JoinHandle<ResultWire<()>>>,
 }
 struct Shared {
+    /// The mixer's way to the queue, held while the clip may still play.
+    tap: Option<Tap>,
     stop: AtomicBool,
     paused: AtomicBool,
     /// The level as `f32` bits.
@@ -125,11 +88,26 @@ impl Feed {
         + Send
         + 'static,
     ) -> ResultWire<Self> {
-        let queue = match &route {
-            Route::Held(queue) => queue.clone(),
-            _ => queue(),
-        };
+        match route {
+            Route::Held(queue) => Self::on(queue, None, from, level, produce),
+            Route::Tap => {
+                let tap = Tap::open(Kind::Media);
+                Self::on(tap.queue().clone(), Some(tap), from, level, produce)
+            }
+        }
+    }
+    /// Starts `produce` filling `queue`, which `tap`, if any, plays.
+    fn on(
+        queue: Samples,
+        tap: Option<Tap>,
+        from: f64,
+        level: f32,
+        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Self> {
         let shared = Arc::new(Shared {
+            tap,
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             level: AtomicU32::new(level.to_bits()),
@@ -137,13 +115,10 @@ impl Feed {
             queue,
             held: Mutex::new(Vec::new()),
         });
-        if matches!(route, Route::Call) {
-            CALL.lock().unwrap().push(Arc::downgrade(&shared.queue));
-        }
         let state = shared.clone();
         let job = thread::Builder::new()
             .name("media-sound".into())
-            .spawn(move || run(&state, route, produce))
+            .spawn(move || run(&state, produce))
             .map_err(|_| DEVICE)?;
         Ok(Self {
             shared,
@@ -194,15 +169,13 @@ impl Feed {
 }
 
 /// Waits for room on the queue. A paused clip waits without a deadline; a
-/// route that takes nothing for three seconds has failed.
-fn room(s: &Shared, failed: &Flag, limit: usize) -> ResultWire<()> {
+/// route that takes nothing for three seconds has failed, as a speaker that
+/// will not open.
+fn room(s: &Shared, limit: usize) -> ResultWire<()> {
     let mut since = Instant::now();
     loop {
         if s.stop.load(Ordering::Acquire) {
             return Err(STOPPED);
-        }
-        if failed.load(Ordering::Acquire) {
-            return Err(DEVICE);
         }
         if s.paused.load(Ordering::Acquire) {
             since = Instant::now();
@@ -217,28 +190,14 @@ fn room(s: &Shared, failed: &Flag, limit: usize) -> ResultWire<()> {
 
 fn run(
     s: &Shared,
-    route: Route,
     produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>,
 ) -> ResultWire<()> {
-    let failed = Flag::default();
-    // A CPAL stream stays on the thread that opened it.
-    let mut stream = None;
     let result = produce(&mut |pcm| {
         if s.stop.load(Ordering::Acquire) {
             return Err(STOPPED);
         }
         for block in pcm.chunks(N) {
-            room(s, &failed, N * 4)?;
-            if let Route::Speaker(name) = &route
-                && stream.is_none()
-            {
-                stream = Some(start(
-                    name.as_deref(),
-                    false,
-                    s.queue.clone(),
-                    failed.clone(),
-                )?);
-            }
+            room(s, N * 4)?;
             loop {
                 let mut queue = s.queue.lock().unwrap();
                 if s.stop.load(Ordering::Acquire) {
@@ -246,7 +205,7 @@ fn run(
                 }
                 if s.paused.load(Ordering::Acquire) {
                     drop(queue);
-                    room(s, &failed, N * 4)?;
+                    room(s, N * 4)?;
                     continue;
                 }
                 let gain = f32::from_bits(s.level.load(Ordering::Acquire));
@@ -262,12 +221,13 @@ fn run(
         Err(e) => return Err(e),
         Ok(()) => {}
     }
-    // What is queued plays out before the clip counts as ended.
-    match room(s, &failed, 0) {
+    // What is queued plays out before the clip counts as ended, and what
+    // the speaker holds ahead of it too.
+    match room(s, 0) {
         Err(e) if e == STOPPED => return Ok(()),
         other => other?,
     }
-    if stream.is_some() {
+    if s.tap.is_some() {
         std::thread::sleep(Duration::from_millis(60));
     }
     Ok(())
@@ -371,40 +331,71 @@ mod tests {
     }
 
     #[test]
-    fn clips_in_a_call_are_summed_and_leave_when_dropped() {
-        let (a, b) = (queue(), queue());
-        a.lock().unwrap().extend([0.25; N * 2]);
-        b.lock().unwrap().extend([0.5; N]);
-        let mut frame = [0.; N];
-        assert!(sum([a.clone(), b.clone()].into_iter(), &mut frame));
-        assert!(frame.iter().all(|x| (x - 0.75).abs() < 1e-6));
-        assert_eq!((a.lock().unwrap().len(), b.lock().unwrap().len()), (N, 0));
-        let mut frame = [0.; N];
-        assert!(
-            !sum([b].into_iter(), &mut frame),
-            "an empty queue is silent"
-        );
-        // Other tests may mix the call at the same time, so only this clip's
-        // own registration is checked.
-        let feed = Feed::start(Route::Call, 0., 1., |_| Ok(())).unwrap();
-        let mine = |list: &Vec<Weak<Mutex<VecDeque<f32>>>>| {
-            list.iter()
-                .filter_map(Weak::upgrade)
-                .any(|tap| Arc::ptr_eq(&tap, &feed.shared.queue))
-        };
-        assert!(mine(&CALL.lock().unwrap()));
-        let weak = Arc::downgrade(&feed.shared.queue);
-        drop(feed);
+    fn a_clip_plays_on_the_speaker_moves_into_a_call_and_back_and_ends() {
+        let taps = super::super::tap::Taps::testing();
+        let tap = taps.open(Kind::Media);
+        let mut feed = Feed::on(tap.queue().clone(), Some(tap), 0., 0.5, |feed| {
+            feed(&[0.5; N * 60])
+        })
+        .unwrap();
+        let mut speaker = taps.speaker();
+        let played = speaker.playback();
+        let mut draining = None;
+        let mut heard = 0;
         let started = Instant::now();
-        while weak.strong_count() > 0 {
-            assert!(started.elapsed() < Duration::from_secs(5));
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let mut frame = [0.; N];
-        mix_call(&mut frame);
-        assert!(
-            CALL.lock().unwrap().iter().all(|tap| !tap.ptr_eq(&weak)),
-            "a dropped clip leaves the mixer"
-        );
+        let mut look = 0;
+        let done = loop {
+            assert!(started.elapsed() < Duration::from_secs(10), "no end");
+            // A call is up for a while in the middle.
+            match look {
+                10 => draining = Some(taps.draining()),
+                30 => draining = None,
+                _ => {}
+            }
+            speaker.step(Instant::now());
+            if draining.is_some() {
+                let mut frame = [0.; N];
+                taps.mix(&mut frame);
+                heard += frame.iter().filter(|x| **x != 0.).count();
+                assert!(frame.iter().all(|x| *x == 0. || (x - 0.25).abs() < 1e-6));
+            }
+            {
+                let mut q = played.lock().unwrap();
+                let n = q.len().min(N);
+                heard += q.drain(..n).filter(|x| *x != 0.).count();
+            }
+            if let Some(done) = feed.poll() {
+                break done;
+            }
+            look += 1;
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(done, Ok(()));
+        // What the speaker still held when the clip ended.
+        heard += played.lock().unwrap().iter().filter(|x| **x != 0.).count();
+        assert!(look > 30, "the clip outlasted the call");
+        assert_eq!(heard, N * 60, "every sample once, wherever it went");
+        assert!((feed.position() - 1.2).abs() < 1e-9);
+        drop(feed);
+        assert_eq!(taps.count(), 0, "an ended clip leaves the mixer");
+    }
+
+    #[test]
+    fn a_clip_nothing_takes_fails_as_a_dead_speaker() {
+        let taps = super::super::tap::Taps::testing();
+        let tap = taps.open(Kind::Media);
+        let mut feed = Feed::on(tap.queue().clone(), Some(tap), 0., 1., |feed| {
+            feed(&[0.5; N * 10])
+        })
+        .unwrap();
+        let started = Instant::now();
+        let failed = loop {
+            assert!(started.elapsed() < Duration::from_secs(10), "no failure");
+            if let Some(result) = feed.poll() {
+                break result;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(failed, Err(DEVICE));
     }
 }
