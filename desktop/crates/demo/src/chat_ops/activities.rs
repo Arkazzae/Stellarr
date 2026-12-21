@@ -342,20 +342,6 @@ impl ChatScene {
         s.with_clip(r, |s| s.kept_bitmap(dest, picture, false))
     }
 }
-/// What lies outside a quarter circle in a square corner of `side` pixels,
-/// as coverage: the top-left corner, or mirrored the top-right one.
-pub(super) fn outside_corner(side: u32, right: bool) -> Vec<u8> {
-    let r = side as f32;
-    let mut out = Vec::with_capacity((side * side) as usize);
-    for y in 0..side {
-        for x in 0..side {
-            let x = if right { side - 1 - x } else { x };
-            let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
-            out.push(((d - r + 0.5).clamp(0.0, 1.0) * 255.0) as u8);
-        }
-    }
-    out
-}
 /// Text cut to a width, with an ellipsis.
 pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
     if width(text, size) <= space {

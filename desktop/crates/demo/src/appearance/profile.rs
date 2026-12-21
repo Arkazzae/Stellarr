@@ -169,28 +169,6 @@ pub(super) fn text_rect(target: Target, r: Rect) -> Rect {
         )
     }
 }
-/// Paints the sheet's colour outside the card's rounded top corners.
-fn round_top(s: &mut Surface, r: Rect, radius: u32, outside: Color) {
-    let n = radius as usize;
-    let mut left = vec![0u8; n * n];
-    for y in 0..n {
-        for x in 0..n {
-            let (dx, dy) = (n as f32 - x as f32 - 0.5, n as f32 - y as f32 - 0.5);
-            let out = ((dx * dx + dy * dy).sqrt() - n as f32 + 0.5).clamp(0., 1.);
-            left[y * n + x] = (out * 255.) as u8;
-        }
-    }
-    let right: Vec<u8> = left
-        .chunks(n)
-        .flat_map(|row| row.iter().rev().copied())
-        .collect();
-    s.mask(Rect::new(r.x, r.y, radius, radius), &left, outside);
-    s.mask(
-        Rect::new(r.x + r.width as i32 - n as i32, r.y, radius, radius),
-        &right,
-        outside,
-    );
-}
 impl ChatScene {
     pub(super) fn load_profile(&mut self) {
         let p = &mut self.appearance.profile;
@@ -1082,7 +1060,7 @@ impl ChatScene {
                         icon(s, "camera", cx, r.y + 51, 18, WHITE);
                         face.draw(s, cx + 26, r.y + 52, item.label, WHITE);
                     }
-                    round_top(s, r, 12, PANEL);
+                    s.outside_top_corners(r, 12, PANEL);
                     s.with_clip(r, |s| {
                         s.border(Rect::new(r.x, r.y, r.width, r.height + 24), 12, 1, LINE)
                     });

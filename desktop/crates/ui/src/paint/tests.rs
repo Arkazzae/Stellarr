@@ -451,3 +451,38 @@ fn a_picture_at_the_display_pixels_lands_one_to_one_and_is_cut_to_its_box() {
     let source = image.picture.unwrap();
     assert_eq!((source.width, source.height), (5, 5));
 }
+
+#[test]
+fn outside_corners_stay_in_the_atlas_and_draw_as_the_cpu_does() {
+    for scale in [1., 1.5] {
+        let draw = |s: &mut Surface| {
+            s.outside_top_corners(Rect::new(4, 4, 50, 30), 12, Color::rgb(30, 40, 50))
+        };
+        let mut rec = Surface::scaled_recorder(64, 48, scale, 8192);
+        let mut cpu = Surface::scaled(64, 48, scale);
+        draw(&mut rec);
+        draw(&mut cpu);
+        let revision = rec.atlas_revision();
+        // Frame after frame they come from where the first one packed them.
+        for _ in 0..2 {
+            rec.reset();
+            draw(&mut rec);
+            assert_eq!(rec.atlas_revision(), revision, "at {scale}");
+            assert!(rec.atlas_rows().1.is_empty(), "at {scale}");
+        }
+        let (w, h) = (cpu.device_width(), cpu.device_height());
+        let mut replay = Surface::new(w, h);
+        let (atlas, stride, _) = rec.atlas();
+        for cmd in rec.commands() {
+            let (x, y) = cmd.mask.unwrap();
+            let mut bytes = Vec::new();
+            for row in y..y + cmd.rect.height {
+                let offset = (row * stride + x) as usize;
+                bytes.extend_from_slice(&atlas[offset..offset + cmd.rect.width as usize]);
+            }
+            replay.mask(cmd.rect, &bytes, cmd.color);
+        }
+        assert_eq!(rec.commands().len(), 2);
+        assert!(cpu.pixels() == replay.pixels(), "at {scale}");
+    }
+}

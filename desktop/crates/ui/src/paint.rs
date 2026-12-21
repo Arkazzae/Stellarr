@@ -554,6 +554,33 @@ impl Surface {
         self.rounded_device(rect, radius, color)
     }
 
+    /// Paints `color` outside the rounded top corners of `r`, `radius`
+    /// deep: what lies behind a card whose picture runs to its edges. Each
+    /// corner is made at the display's pixels once and stays in the mask
+    /// atlas, so a frame that draws it again packs and uploads nothing.
+    pub fn outside_top_corners(&mut self, r: Rect, radius: u32, color: Color) {
+        for right in [false, true] {
+            let x = if right {
+                r.x + r.width as i32 - radius as i32
+            } else {
+                r.x
+            };
+            let corner = self.device(Rect::new(x, r.y, radius, radius));
+            let side = corner.width.min(corner.height);
+            if side == 0 {
+                continue;
+            }
+            let x = if right {
+                corner.x + (corner.width - side) as i32
+            } else {
+                corner.x
+            };
+            let key = (CORNER | u64::from(right), u64::from(side));
+            let at = Rect::new(x, corner.y, side, side);
+            self.device_mask(at, key, color, || outside_corner(side, right));
+        }
+    }
+
     fn rounded_device(&mut self, rect: Rect, radius: u32, color: Color) {
         if radius == 0 {
             self.fill_device(rect, color);
@@ -710,6 +737,25 @@ impl Surface {
             }
         });
     }
+}
+
+/// Keeps the masks of [Surface::outside_top_corners] apart from other
+/// makers' in the atlas.
+const CORNER: u64 = 0x436f_726e << 32;
+
+/// The coverage outside a quarter circle filling a `side` square, its
+/// centre at the square's bottom right, or bottom left for a `right` one.
+fn outside_corner(side: u32, right: bool) -> Vec<u8> {
+    let r = side as f32;
+    let mut out = Vec::with_capacity((side * side) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let x = if right { side - 1 - x } else { x };
+            let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+            out.push(((d - r + 0.5).clamp(0.0, 1.0) * 255.0) as u8);
+        }
+    }
+    out
 }
 
 /// A coverage mask `w` × `h` stretched to `dw` × `dh`, sampled at pixel

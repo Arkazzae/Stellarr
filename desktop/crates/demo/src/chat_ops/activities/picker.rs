@@ -1424,19 +1424,7 @@ impl ChatScene {
             if off {
                 s.fill(art, Color::rgba(0, 0, 0, 120));
             }
-            let side = 12.min(art.height);
-            for right in [false, true] {
-                let x = if right {
-                    art.x + art.width as i32 - side as i32
-                } else {
-                    art.x
-                };
-                s.mask(
-                    Rect::new(x, art.y, side, side),
-                    &outside_corner(side, right),
-                    ROOM,
-                );
-            }
+            s.outside_top_corners(art, 12.min(art.height), ROOM);
         } else {
             s.with_clip(art, |s| {
                 s.rounded(
