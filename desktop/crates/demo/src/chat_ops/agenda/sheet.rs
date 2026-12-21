@@ -656,7 +656,7 @@ mod tests {
         c.event(Event::Text("18:15".into()), 0);
         c.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(c.take_action(), Some(Action::Chat(0,Op::Agenda(stellarr_client::chat_ops::agenda::Request::Save(None,body,at)))) if body=="Przegląd" && at=="2026-11-30 17:15")
+            matches!(c.take_action(), Some(Action::Chat(0,Op::Agenda(stellarr_client::chat_ops::agenda::Request::Save(body,at)))) if body=="Przegląd" && at=="2026-11-30 17:15")
         );
         c.chat_result(0, ResultView::Error("offline"));
         let sheet = c.tools.agenda.as_deref_mut().unwrap();

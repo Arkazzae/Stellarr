@@ -14,7 +14,6 @@ impl ChatScene {
             self.want_scheduled();
         }
         let p = &mut self.pending_changes;
-        p.queue |= c.queue;
         p.account_queue |= c.account_queue;
         p.commands |= c.commands;
         p.events |= c.events;
@@ -255,7 +254,6 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     c.invalidate(Changes {
         inbox: true,
         events: true,
-        queue: true,
         outcome: true,
         ..Default::default()
     });

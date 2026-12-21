@@ -398,7 +398,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
         panic!()
     };
     assert_eq!(root, "0");
-    assert!(matches!(*op,Op::Agenda(Request::Save(None,body,_)) if body=="sample"));
+    assert!(matches!(*op,Op::Agenda(Request::Save(body,_)) if body=="sample"));
     c.chat_result(0, ResultView::Error("offline"));
     c.event(Event::Key(Key::Escape), 0);
     click(&mut c, 36, 655);

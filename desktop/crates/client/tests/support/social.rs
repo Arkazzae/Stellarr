@@ -453,44 +453,94 @@ async fn exercise(encrypted: bool) {
                 .error_for_status()
                 .is_ok()
         );
-        use stellarr_client::{chat_ops::agenda::utc_after, social::Plan};
-        let action = |plan| Op::Plan(id.clone(), request.user.id.clone(), plan);
+        use stellarr_client::{
+            chat_ops::{
+                Op as Chat, ResultView,
+                agenda::{Request, Scheduled, View as Agenda, account::Change, utc_after},
+            },
+            social::Plan,
+        };
         let create = || {
-            action(Plan::New {
-                content: "później".into(),
-                at: utc_after(120),
-                paths: vec![photo.clone(), photo.clone()],
+            Op::Plan(
+                id.clone(),
+                request.user.id.clone(),
+                Plan {
+                    content: "później".into(),
+                    at: utc_after(120),
+                    paths: vec![photo.clone(), photo.clone()],
+                },
+            )
+        };
+        // What waits for the conversation is read and changed through the
+        // author's one list, from the channel the session has open.
+        let boot: Value = account
+            .get(format!("{origin}/api/bootstrap"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let room = boot["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["kind"] == "text")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (room, conversation, session, woken) = (&room, &id, &client, &wake);
+        let agenda = move |request: Request| {
+            assert!(session.command(Command::Chat(room.clone(), Chat::Agenda(request))));
+            tokio::time::timeout(Duration::from_secs(10), async move {
+                loop {
+                    while let Some(event) = session.try_recv() {
+                        match event {
+                            Event::Chat(_, ResultView::Posting) => {}
+                            Event::Chat(_, ResultView::Error(e)) => panic!("agenda {e}"),
+                            Event::Chat(_, ResultView::Agenda(view)) => return view,
+                            _ => {}
+                        }
+                    }
+                    woken.notified().await;
+                }
             })
+        };
+        let waiting = move || async move {
+            let Agenda::AccountQueue(rows) = agenda(Request::AccountQueue).await.unwrap() else {
+                panic!("the author's list")
+            };
+            rows.into_iter()
+                .filter(|r| r.target.conversation_id.as_ref() == Some(conversation))
+                .collect::<Vec<Scheduled>>()
+        };
+        let change = move |row: &Scheduled, change: Change| {
+            let ask = agenda(Request::Manage(row.version(), change));
+            async move {
+                assert!(matches!(
+                    ask.await.unwrap(),
+                    Agenda::Changed(_, Request::AccountQueue)
+                ));
+            }
         };
         assert!(matches!(submit(Op::Emoji).await, View::Emoji(_)));
         assert!(matches!(submit(create()).await, View::Queued(_)));
-        let View::Schedule(_, rows) = submit(action(Plan::List)).await else {
-            panic!("DM agenda")
-        };
+        let rows = waiting().await;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].attachments.len(), 2);
         assert_eq!(rows[0].attachments[0].name, "dm.png");
-        let item = rows[0].id.clone();
-        let View::Schedule(_, rows) = submit(action(Plan::Edit(
-            item.clone(),
-            "zmiana".into(),
-            utc_after(90),
-        )))
-        .await
-        else {
-            panic!("DM edit")
-        };
+        change(&rows[0], Change::Edit("zmiana".into())).await;
+        let rows = waiting().await;
         assert_eq!(rows[0].content.as_deref(), Some("zmiana"));
-        assert!(
-            matches!(submit(action(Plan::Cancel(item))).await,View::Schedule(_,rows) if rows.is_empty())
-        );
+        change(&rows[0], Change::Cancel).await;
+        assert!(waiting().await.is_empty());
         assert!(matches!(submit(create()).await, View::Queued(_)));
-        let View::Schedule(_, rows) = submit(action(Plan::List)).await else {
-            panic!("DM agenda")
-        };
-        assert!(
-            matches!(submit(action(Plan::Deliver(rows[0].id.clone()))).await,View::Schedule(_,rows) if rows.is_empty())
-        );
+        let rows = waiting().await;
+        change(&rows[0], Change::Deliver).await;
+        assert!(waiting().await.is_empty());
         let View::Prepared(Some(code)) = submit(Op::Prepare).await else {
             panic!("prepare")
         };

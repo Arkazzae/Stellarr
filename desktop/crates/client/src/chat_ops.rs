@@ -328,9 +328,7 @@ impl Op {
                         Self::Upload(..)
                             | Self::Voice(..)
                             | Self::Poll { .. }
-                            | Self::Agenda(
-                                agenda::Request::Upload(..) | agenda::Request::Save(None, ..)
-                            )
+                            | Self::Agenda(agenda::Request::Upload(..) | agenda::Request::Save(..))
                     ) =>
             {
                 Ok((*op, Some(root)))
@@ -344,11 +342,7 @@ impl Op {
 #[test]
 fn thread_destination_rejects_missing_roots_and_non_post_actions() {
     let root = "00000000-0000-4000-8000-000000000001";
-    let schedule = Op::Agenda(agenda::Request::Save(
-        None,
-        "test".into(),
-        agenda::utc_after(30),
-    ));
+    let schedule = Op::Agenda(agenda::Request::Save("test".into(), agenda::utc_after(30)));
     assert!(
         Op::ThreadPost(String::new(), Box::new(schedule))
             .destination()
@@ -356,11 +350,7 @@ fn thread_destination_rejects_missing_roots_and_non_post_actions() {
     );
     for op in [
         Op::Pins,
-        Op::Agenda(agenda::Request::Save(
-            Some(root.into()),
-            "edit".into(),
-            agenda::utc_after(30),
-        )),
+        Op::Agenda(agenda::Request::Events),
         Op::CancelTransfer,
     ] {
         assert!(

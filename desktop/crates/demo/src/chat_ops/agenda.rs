@@ -209,7 +209,7 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
             tr!("Głosujący", "Voters", "Abstimmende").into()
         }
         // The author's list goes to the scene's store; no dialog reads it.
-        View::AccountQueue(_) | View::Schedule(_) => return,
+        View::AccountQueue(_) => return,
         View::Events(rows) => {
             event_card::show_list(t, rows);
             return;
@@ -419,7 +419,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
         }
         Step::Submit => {
             let (text, at) = composed(t, false)?;
-            Some(Op::Agenda(Request::Save(None, text, at)))
+            Some(Op::Agenda(Request::Save(text, at)))
         }
     }
 }
@@ -433,11 +433,11 @@ fn scheduled_editor_submits_and_closes() {
     let at = clock::utc_minute(sheet.picker.as_ref().unwrap().checked().unwrap());
     scene.choose(0);
     assert!(
-        matches!(scene.take_action(), Some(Action::Chat(_,Op::Agenda(Request::Save(None,body,time)))) if body=="Lunch" && time==at)
+        matches!(scene.take_action(), Some(Action::Chat(_,Op::Agenda(Request::Save(body,time)))) if body=="Lunch" && time==at)
     );
     scene.chat_result(
         scene.active,
-        ResultView::Agenda(View::Changed("OK", Request::Schedule)),
+        ResultView::Agenda(View::Changed("OK", Request::AccountQueue)),
     );
     // As on the web, the sheet goes and no list opens; the hub's row
     // brings the message to the bar over the field, with nothing read.
@@ -488,7 +488,7 @@ fn scheduled_chips_keep_caption_and_channel() {
     assert!(scene.take_action().is_some());
     scene.chat_result(
         0,
-        ResultView::Agenda(View::Changed("Zaplanowano", Request::Schedule)),
+        ResultView::Agenda(View::Changed("Zaplanowano", Request::AccountQueue)),
     );
     assert!(!scene.chips.any(0));
     assert!(scene.room().draft.body.is_empty());
@@ -534,7 +534,7 @@ fn a_late_schedule_answer_still_settles_the_chips() {
     schedule(&mut scene, "b.png", "f2");
     scene.chat_result(
         0,
-        ResultView::Agenda(View::Changed("Zaplanowano", Request::Schedule)),
+        ResultView::Agenda(View::Changed("Zaplanowano", Request::AccountQueue)),
     );
     assert!(!scene.chips.any(0));
     assert!(scene.rooms[0].draft.body.is_empty());

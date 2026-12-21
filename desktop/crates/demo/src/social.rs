@@ -748,9 +748,6 @@ impl ChatScene {
                 p.list = list;
                 self.friends_synced();
             }
-            // What waits is listed in the scheduled dialog, read from the
-            // author's list; nothing here asks for a conversation's own.
-            View::Schedule(..) => {}
             View::Queued(id) => {
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
                     p.extra = Default::default();
@@ -2894,7 +2891,7 @@ mod tests {
         assert!(scene.take_action().is_none());
         press(&mut scene, Button::Submit);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan::New{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
         );
         scene.social_result(View::Error("błąd"));
         assert!(!scene.social.files.is_empty());

@@ -12,26 +12,20 @@ pub enum Request {
     ReadAll,
     DeleteNotice(String),
     Voters(String, u32, Option<String>),
-    Schedule,
+    /// The author's list: every waiting message, on every server and in
+    /// every conversation, which each place narrows to its own.
     AccountQueue,
+    /// A change to a row as it was seen; the session checks it first.
     Manage(Box<account::Version>, account::Change),
     Upload(Vec<PathBuf>, String, String),
     /// Files the composer's chips already uploaded, their caption and UTC
     /// minute, as the web schedules a message with its files.
     Attached(Vec<String>, String, String),
     Queue(Box<Prepared>),
-    Save(Option<String>, String, String),
-    Cancel(String),
-    SendNow(String),
+    /// A new message for the channel on screen: its words and UTC minute.
+    Save(String, String),
     Events,
     Calendar(events::Action),
-    Create {
-        name: String,
-        place: String,
-        start: String,
-        end: String,
-        description: String,
-    },
     Attend(String, String, bool),
 }
 #[derive(Debug)]
@@ -39,7 +33,6 @@ pub enum View {
     Inbox(Inbox),
     Notification(Box<Notification>),
     Voters(String, u32, Voters),
-    Schedule(Vec<Scheduled>),
     AccountQueue(Vec<Scheduled>),
     Events(Vec<Meeting>),
     Meeting(Box<Meeting>),
@@ -116,6 +109,14 @@ pub struct Scheduled {
     pub send_at: String,
     pub state: String,
     pub target: Destination,
+}
+impl Scheduled {
+    /// Whether it answers the thread that starts at `root`. A thread has no
+    /// place of its own on the wire: its message replies to the thread's
+    /// first one, as the web's `goesTo` reads it.
+    pub fn in_thread(&self, root: &str) -> bool {
+        self.target.kind == "channel" && self.reply_to_message_id.as_deref() == Some(root)
+    }
 }
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -290,12 +291,6 @@ pub(super) async fn execute_for(
     let valid = |e: &Meeting| {
         e.server_id == scope.server_id && valid_id(&e.id) && valid_id(&e.occurrence_id)
     };
-    if let Cancel(id) | SendNow(id) | Save(Some(id), ..) = &request {
-        let rows: Vec<Scheduled> = read(get("scheduled")).await?;
-        if !rows.iter().any(|m| m.id == *id && here(m)) {
-            return Err("Nie ma już tej wiadomości w kolejce kanału.");
-        }
-    }
     Ok(match request {
         Inbox(before) => {
             let req = get("notifications").query(&[("beforeSequence", before)]);
@@ -363,7 +358,7 @@ pub(super) async fn execute_for(
             {
                 return Err(INVALID);
             }
-            View::Changed("Zaplanowano wiadomość z załącznikami", Schedule)
+            View::Changed("Zaplanowano wiadomość z załącznikami", AccountQueue)
         }
         Queue(prepared) => {
             if prepared.scope != *scope {
@@ -389,40 +384,22 @@ pub(super) async fn execute_for(
             {
                 return Err(INVALID);
             }
-            View::Changed("Zaplanowano wiadomość z załącznikami", Schedule)
+            View::Changed("Zaplanowano wiadomość z załącznikami", AccountQueue)
         }
         AccountQueue => View::AccountQueue(account::list(api).await?),
         Manage(..) => return Err(INVALID), // Requires a vault check in the session worker.
-        Schedule => {
-            let msgs: Vec<Scheduled> = read(get("scheduled")).await?;
-            View::Schedule(msgs.into_iter().filter(here).collect())
-        }
-        Save(id, content, at) => {
-            let req = match &id {
-                None => post(&format!("channels/{channel}/scheduled")),
-                Some(k) => api.session(api.client.patch(url(&format!("scheduled/{}", key(k)?)))),
-            };
-            let saved: Scheduled = read(req.json(&reply_body(
-                json!({"content":content,"sendAt":utc(&at)?}),
-                reply.as_deref(),
-            )))
+        Save(content, at) => {
+            let saved: Scheduled = read(post(&format!("channels/{channel}/scheduled")).json(
+                &reply_body(
+                    json!({"content":content,"sendAt":utc(&at)?}),
+                    reply.as_deref(),
+                ),
+            ))
             .await?;
-            if !here(&saved)
-                || (id.is_none() && saved.reply_to_message_id != reply)
-                || id.is_some_and(|k| k != saved.id)
-            {
+            if !here(&saved) || saved.reply_to_message_id != reply {
                 return Err(INVALID);
             }
-            View::Changed("Zapisano wiadomość", Schedule)
-        }
-        Cancel(id) => {
-            checked(api.session(api.client.delete(url(&format!("scheduled/{}", key(&id)?)))))
-                .await?;
-            View::Changed("Usunięto z kolejki", Schedule)
-        }
-        SendNow(id) => {
-            checked(post(&format!("scheduled/{}/send", key(&id)?))).await?;
-            View::Changed("Wysłano wiadomość", Schedule)
+            View::Changed("Zapisano wiadomość", AccountQueue)
         }
         Calendar(action) => events::execute(api, scope, action).await?,
         Events => {
@@ -431,25 +408,6 @@ pub(super) async fn execute_for(
                 return Err(INVALID);
             }
             View::Events(events)
-        }
-        Create {
-            name,
-            place,
-            start,
-            end,
-            description,
-        } => {
-            let start = utc(&start)?;
-            let end = utc(&end)?;
-            if start >= end {
-                return Err("Koniec musi być później niż początek.");
-            }
-            let body = json!({"name":name,"description":description,"place":{"kind":"elsewhere","text":place},"startsAt":start,"endsAt":end,"timeZone":"UTC","repeat":"none"});
-            let event: Meeting = read(post("events").json(&body)).await?;
-            if !valid(&event) {
-                return Err(INVALID);
-            }
-            View::Meeting(Box::new(event))
         }
         Attend(event, occurrence, join) => {
             let path = url(&format!(

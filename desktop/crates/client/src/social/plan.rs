@@ -1,19 +1,15 @@
-//! Direct queues share the account agenda format, but a channel's management
-//! permissions must never be enough to operate on an unrelated conversation.
+//! A message for later in a plain conversation. What waits is listed and
+//! changed through the author's one list, as on the web; a conversation has
+//! no list of its own here.
 use super::*;
-use crate::chat_ops::agenda::{Scheduled, utc};
+use crate::chat_ops::agenda::Scheduled;
 
+/// The words, the UTC minute and the files of a message for later.
 #[derive(PartialEq, Eq, Clone)]
-pub enum Plan {
-    New {
-        content: String,
-        at: String,
-        paths: Vec<std::path::PathBuf>,
-    },
-    List,
-    Edit(String, String, String),
-    Cancel(String),
-    Deliver(String),
+pub struct Plan {
+    pub content: String,
+    pub at: String,
+    pub paths: Vec<std::path::PathBuf>,
 }
 
 fn here(m: &Scheduled, id: &str) -> bool {
@@ -22,62 +18,6 @@ fn here(m: &Scheduled, id: &str) -> bool {
         && m.target.conversation_id.as_deref() == Some(id)
         && m.target.channel_id.is_none()
         && m.target.server_id.is_none()
-}
-
-pub(crate) async fn rows(api: &Api, id: &str) -> ResultWire<Vec<Scheduled>> {
-    let all: Vec<Scheduled> =
-        read(api.session(api.client.get(format!("{}/api/scheduled", api.origin)))).await?;
-    Ok(all.into_iter().filter(|m| here(m, id)).collect())
-}
-
-pub(super) async fn change(
-    api: &Api,
-    vault: &crate::e2ee::Vault,
-    id: &str,
-    peer: &str,
-    plan: Plan,
-) -> ResultWire<View> {
-    identifier(id)?;
-    let mut list = rows(api, id).await?;
-    let item = match &plan {
-        Plan::List => return Ok(View::Schedule(id.into(), list)),
-        Plan::New { .. } => return Err(INVALID),
-        Plan::Edit(k, ..) | Plan::Cancel(k) | Plan::Deliver(k) => k,
-    };
-    let i = list
-        .iter()
-        .position(|m| m.id == *item)
-        .ok_or("Tej wiadomości nie ma już w kolejce.")?;
-    let url = format!("{}/api/scheduled/{}", api.origin, identifier(item)?);
-    if !matches!(plan, Plan::Cancel(_)) {
-        if !vault.plain_for(id, peer) {
-            return Err(INVALID);
-        }
-        plain_call(api, id, peer).await?;
-    }
-    match plan {
-        Plan::Edit(k, text, time) => {
-            let saved: Scheduled = read(
-                api.session(api.client.patch(url))
-                    .json(&json!({"content":text,"sendAt":utc(&time)?})),
-            )
-            .await?;
-            if !here(&saved, id) || saved.id != k {
-                return Err(INVALID);
-            }
-            list[i] = saved;
-        }
-        Plan::Cancel(_) => {
-            checked(api.session(api.client.delete(url))).await?;
-            list.remove(i);
-        }
-        Plan::Deliver(_) => {
-            checked(api.session(api.client.post(format!("{url}/send")))).await?;
-            list.remove(i);
-        }
-        _ => return Err(INVALID),
-    }
-    Ok(View::Schedule(id.into(), list))
 }
 
 pub(super) async fn create(

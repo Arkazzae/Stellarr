@@ -208,7 +208,6 @@ pub enum View {
     Profile(String, Option<String>, Option<Membership>),
     Emoji(Vec<String>),
     Queued(String),
-    Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
     Sync(State),
     Invited(String, Invite, State),
     Changed(String, Option<Encryption>),
@@ -261,7 +260,7 @@ impl Op {
     pub fn is_transfer(&self) -> bool {
         matches!(
             self,
-            Self::Plan(_, _, Plan::New { .. })
+            Self::Plan(..)
                 | Self::Download(..)
                 | Self::Preview(..)
                 | Self::SendFile { .. }
@@ -419,7 +418,7 @@ pub(crate) fn transfer(
         Op::Plan(
             conversation,
             peer,
-            Plan::New {
+            Plan {
                 content: text,
                 at,
                 paths,
@@ -611,8 +610,8 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Profile(user, banner, facts.ok()));
         }
         Op::Emoji => return plan::emoji(api).await,
-        Op::Plan(id, peer, plan) => return plan::change(api, vault, &id, &peer, plan).await,
-        Op::Preview(..)
+        Op::Plan(..)
+        | Op::Preview(..)
         | Op::Download(..)
         | Op::SendFile { .. }
         | Op::SaveFile(_)

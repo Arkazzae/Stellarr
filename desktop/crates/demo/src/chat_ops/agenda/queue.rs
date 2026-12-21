@@ -1432,8 +1432,8 @@ impl ChatScene {
     pub(in crate::chat_ops) fn queue_result(&mut self, view: View) -> Option<View> {
         match view {
             // The author's list goes to the scene, never through a dialog.
-            View::Schedule(_) | View::AccountQueue(_) => return None,
-            View::Changed(_, Request::Schedule | Request::AccountQueue) => {}
+            View::AccountQueue(_) => return None,
+            View::Changed(_, Request::AccountQueue) => {}
             view => return Some(view),
         }
         let Some(q) = self.queue_mut() else {

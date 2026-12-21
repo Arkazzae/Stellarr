@@ -1,8 +1,58 @@
 use super::*;
 use stellarr_client::chat_ops::{
     Op, ResultView,
-    agenda::{Request::*, View, clock, utc_after},
+    agenda::{Request::*, Scheduled, View, account::Change, clock, utc_after},
 };
+/// The author's waiting messages for `channel`, as a channel's field and
+/// list narrow the author's one list.
+async fn waiting_for(reader: &mut Reader, channel: &str) -> Vec<Scheduled> {
+    let rows = std::cell::RefCell::new(vec![]);
+    reader
+        .operation(Op::Agenda(AccountQueue), |r| {
+            let ResultView::Agenda(View::AccountQueue(all)) = r else {
+                return false;
+            };
+            rows.replace(
+                all.iter()
+                    .filter(|m| m.target.channel_id.as_deref() == Some(channel))
+                    .cloned()
+                    .collect(),
+            );
+            true
+        })
+        .await;
+    rows.into_inner()
+}
+async fn waiting(reader: &mut Reader) -> Vec<Scheduled> {
+    let channel = reader.channel.clone();
+    waiting_for(reader, &channel).await
+}
+/// A change to a waiting message as it was seen, through the author's list.
+async fn manage(reader: &mut Reader, row: &Scheduled, change: Change) {
+    reader
+        .operation(Op::Agenda(Manage(row.version(), change)), |r| {
+            matches!(r, ResultView::Agenda(View::Changed(_, AccountQueue)))
+        })
+        .await;
+}
+/// A new event somewhere other than a voice channel, as the event form
+/// saves one.
+fn elsewhere(name: &str) -> Op {
+    use stellarr_client::chat_ops::agenda::events::{Action, Draft};
+    Op::Agenda(Calendar(Action::Save(Box::new(Draft {
+        original: None,
+        name: name.into(),
+        description: String::new(),
+        place: "Club".into(),
+        voice: None,
+        start: utc_after(120),
+        end: utc_after(180),
+        zone: "UTC".into(),
+        repeat: "none".into(),
+        seats: None,
+        announce: None,
+    }))))
+}
 pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
     scheduled_files(reader, dir).await;
     let op = Op::Agenda;
@@ -19,47 +69,22 @@ pub(super) async fn exercise(reader: &mut Reader, dir: &std::path::Path) {
     let local = clock::after(90);
     let at = clock::to_utc(&local).unwrap();
     reader
-        .operation(op(Save(None, "Later".into(), at.clone())), |r| {
-            matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
+        .operation(op(Save("Later".into(), at)), |r| {
+            matches!(r, ResultView::Agenda(View::Changed(_, AccountQueue)))
         })
         .await;
-    let id = std::cell::RefCell::new(None);
-    reader
-        .operation(op(Schedule), |r| {
-            let ResultView::Agenda(View::Schedule(msgs)) = r else {
-                return false;
-            };
-            let m = &msgs[0];
-            id.replace(Some(m.id.clone()));
-            m.content.as_deref() == Some("Later") && clock::stamp(&m.send_at) == local
-        })
-        .await;
-    let id = id.into_inner().unwrap();
-    reader
-        .operation(op(Save(Some(id.clone()), "Edited".into(), at)), |r| {
-            matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
-        })
-        .await;
-    reader
-        .operation(op(Cancel(id)), |r| {
-            matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
-        })
-        .await;
+    let rows = waiting(reader).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].content.as_deref(), Some("Later"));
+    assert_eq!(clock::stamp(&rows[0].send_at), local);
+    manage(reader, &rows[0], Change::Edit("Edited".into())).await;
+    let rows = waiting(reader).await;
+    assert_eq!(rows[0].content.as_deref(), Some("Edited"));
+    manage(reader, &rows[0], Change::Cancel).await;
+    assert!(waiting(reader).await.is_empty());
     reader
         .operation(
-            op(Schedule),
-            |r| matches!(r,ResultView::Agenda(View::Schedule(messages)) if messages.is_empty()),
-        )
-        .await;
-    reader
-        .operation(
-            op(Create {
-                name: "Games".into(),
-                place: "Club".into(),
-                description: String::new(),
-                start: utc_after(120),
-                end: utc_after(180),
-            }),
+            elsewhere("Games"),
             |r| matches!(r,ResultView::Agenda(View::Meeting(e)) if e.name=="Games"),
         )
         .await;
@@ -176,38 +201,25 @@ async fn scheduled_files(reader: &mut Reader, dir: &std::path::Path) {
     reader
         .operation(
             Op::Agenda(Upload(vec![file], "Caption".into(), utc_after(60))),
-            |r| matches!(r, ResultView::Agenda(View::Changed(_, Schedule))),
+            |r| matches!(r, ResultView::Agenda(View::Changed(_, AccountQueue))),
         )
         .await;
-    let message = std::cell::RefCell::new(None);
+    let mut message = None;
     for edited in [false, true] {
-        if edited {
-            reader
-                .operation(
-                    Op::Agenda(Save(message.take(), "Edited caption".into(), utc_after(90))),
-                    |r| matches!(r, ResultView::Agenda(View::Changed(_, Schedule))),
-                )
-                .await;
+        if let Some(row) = message.take() {
+            manage(reader, &row, Change::Edit("Edited caption".into())).await;
         }
-        reader
-            .operation(Op::Agenda(Schedule), |r| {
-                let ResultView::Agenda(View::Schedule(messages)) = r else {
-                    return false;
-                };
-                let m = &messages[0];
-                message.replace(Some(m.id.clone()));
-                m.attachments.len() == 1
-                    && m.attachments[0].name == "later.png"
-                    && m.content.as_deref()
-                        == Some(if edited { "Edited caption" } else { "Caption" })
-            })
-            .await;
+        let rows = waiting(reader).await;
+        let m = &rows[0];
+        assert_eq!(rows.len(), 1);
+        assert_eq!(m.attachments.len(), 1);
+        assert_eq!(m.attachments[0].name, "later.png");
+        let words = if edited { "Edited caption" } else { "Caption" };
+        assert_eq!(m.content.as_deref(), Some(words));
+        message = Some(m.clone());
     }
-    reader
-        .operation(Op::Agenda(SendNow(message.take().unwrap())), |r| {
-            matches!(r, ResultView::Agenda(View::Changed(_, Schedule)))
-        })
-        .await;
+    manage(reader, &message.unwrap(), Change::Deliver).await;
+    assert!(waiting(reader).await.is_empty());
 }
 
 pub(super) async fn notification(
@@ -377,8 +389,8 @@ async fn live_agenda() {
     };
     let op = Op::Agenda;
     writer
-        .operation(op(Save(None, "Other device".into(), utc_after(90))), |v| {
-            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
+        .operation(op(Save("Other device".into(), utc_after(90))), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue)))
         })
         .await;
     // The hub brings the row itself, as the API's list has it.
@@ -388,7 +400,7 @@ async fn live_agenda() {
                 if row.content.as_deref() == Some("Other device") && row.state == "pending")
         })
         .await;
-    let request = read(Target::Queue);
+    let request = read(Target::AccountQueue);
     assert!(
         viewer
             .client
@@ -401,37 +413,26 @@ async fn live_agenda() {
                 return false;
             };
             assert_eq!(pair.0, request);
-            let Ok(Page::Agenda(View::Schedule(rows))) = &pair.1 else {
+            let Ok(Page::Agenda(View::AccountQueue(rows))) = &pair.1 else {
                 panic!("queue unavailable")
             };
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].content.as_deref(), Some("Other device"));
-            item.replace(Some(rows[0].id.clone()));
+            item.replace(Some(rows[0].clone()));
             true
         })
         .await;
     let removed = item.into_inner().unwrap();
-    writer
-        .operation(op(Cancel(removed.clone())), |v| {
-            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
-        })
-        .await;
+    manage(&mut writer, &removed, Change::Cancel).await;
     viewer
-        .wait(|e, _| matches!(e, Event::Scheduled(Queued::Removed(id)) if *id == removed))
+        .wait(|e, _| matches!(e, Event::Scheduled(Queued::Removed(id)) if *id == removed.id))
         .await;
     assert!(viewer.client.command(Command::Refresh(vec![request])));
-    viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Schedule(rows))) if rows.is_empty()))).await;
+    viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::AccountQueue(rows))) if rows.is_empty()))).await;
     writer
-        .operation(
-            op(Create {
-                name: "Event from other device".into(),
-                place: "Club".into(),
-                description: String::new(),
-                start: utc_after(120),
-                end: utc_after(180),
-            }),
-            |v| matches!(v, ResultView::Agenda(View::Meeting(_))),
-        )
+        .operation(elsewhere("Event from other device"), |v| {
+            matches!(v, ResultView::Agenda(View::Meeting(_)))
+        })
         .await;
     viewer
         .wait(|e, _| matches!(e,Event::Changed(c) if c.events))
@@ -449,7 +450,7 @@ async fn live_agenda() {
     );
     viewer.wait(|e,_|matches!(e,Event::Refreshed(pair) if matches!(&pair.1,Ok(Page::Agenda(View::Inbox(page))) if page.unread_count==0))).await;
 
-    use stellarr_client::chat_ops::{agenda::account::Change, servers};
+    use stellarr_client::chat_ops::servers;
     let second = std::cell::RefCell::new(None);
     writer
         .operation(
@@ -474,8 +475,8 @@ async fn live_agenda() {
         .wait(|e, r| r.channel != channel && matches!(e, Event::Status("Live")))
         .await;
     writer
-        .operation(op(Save(None, "Private plan".into(), utc_after(150))), |v| {
-            matches!(v, ResultView::Agenda(View::Changed(_, Schedule)))
+        .operation(op(Save("Private plan".into(), utc_after(150))), |v| {
+            matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue)))
         })
         .await;
     // A row for another server reaches this session too, naming that server.
@@ -486,12 +487,8 @@ async fn live_agenda() {
                     && row.target.server_name.as_deref() == Some("Second"))
         })
         .await;
-    viewer
-        .operation(
-            op(Schedule),
-            |v| matches!(v,ResultView::Agenda(View::Schedule(rows)) if rows.is_empty()),
-        )
-        .await;
+    // Nothing of it waits for the channel on the viewer's screen.
+    assert!(waiting_for(&mut viewer, &channel).await.is_empty());
     assert!(
         viewer
             .client
@@ -525,42 +522,14 @@ async fn live_agenda() {
         op(Manage(old, Change::Deliver))
     )));
     viewer.wait(|e,_|matches!(e,Event::Chat(_,ResultView::Error(message)) if message.contains("zmieniono"))).await;
-    writer
-        .operation(op(Schedule), |v| {
-            let ResultView::Agenda(View::Schedule(rows)) = v else {
-                return false;
-            };
-            version.replace(Some(rows[0].version()));
-            rows[0].content.as_deref() == Some("Changed")
-        })
-        .await;
+    let rows = waiting(&mut writer).await;
+    assert_eq!(rows[0].content.as_deref(), Some("Changed"));
     // A new time keeps the words.
     let later = utc_after(170);
-    viewer
-        .operation(
-            op(Manage(version.take().unwrap(), Change::Move(later.clone()))),
-            |v| matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue))),
-        )
-        .await;
-    writer
-        .operation(op(Schedule), |v| {
-            let ResultView::Agenda(View::Schedule(rows)) = v else {
-                return false;
-            };
-            version.replace(Some(rows[0].version()));
-            rows[0].content.as_deref() == Some("Changed")
-                && rows[0].send_at.starts_with(&later.replace(' ', "T"))
-        })
-        .await;
-    viewer
-        .operation(op(Manage(version.take().unwrap(), Change::Cancel)), |v| {
-            matches!(v, ResultView::Agenda(View::Changed(_, AccountQueue)))
-        })
-        .await;
-    writer
-        .operation(
-            op(Schedule),
-            |v| matches!(v,ResultView::Agenda(View::Schedule(rows)) if rows.is_empty()),
-        )
-        .await;
+    manage(&mut viewer, &rows[0], Change::Move(later.clone())).await;
+    let rows = waiting(&mut writer).await;
+    assert_eq!(rows[0].content.as_deref(), Some("Changed"));
+    assert!(rows[0].send_at.starts_with(&later.replace(' ', "T")));
+    manage(&mut viewer, &rows[0], Change::Cancel).await;
+    assert!(waiting(&mut writer).await.is_empty());
 }

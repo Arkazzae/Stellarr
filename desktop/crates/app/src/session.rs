@@ -124,7 +124,7 @@ fn place_rows(
     here: Option<&String>,
 ) {
     use stellarr_client::chat_ops::agenda::View;
-    if let View::Schedule(rows) | View::AccountQueue(rows) = view {
+    if let View::AccountQueue(rows) = view {
         for row in rows {
             place_scheduled(row, ids, here);
         }

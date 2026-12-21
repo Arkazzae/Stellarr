@@ -378,7 +378,12 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
             }
             Event::Status("Reconnecting") => lost = true,
             Event::Changed(c) => assert!(
-                lost && c.queue && c.inbox && c.events && c.emoji && c.commands && c.outcome
+                lost && c.account_queue
+                    && c.inbox
+                    && c.events
+                    && c.emoji
+                    && c.commands
+                    && c.outcome
             ),
             Event::Snapshot { messages, .. } => {
                 rows = messages.iter().map(|m| m.content.clone()).collect();
@@ -1248,20 +1253,20 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
                     },
                     LiveRead {
                         channel: "other".into(),
-                        ..read(Target::Queue)
+                        ..read(Target::Commands)
                     },
                 ];
                 for t in [
                     Target::Inbox(Some(25)),
-                    Target::Direct("dm".into()),
+                    Target::AccountQueue,
                     Target::Commands,
                     Target::Outcome("abc".into()),
                     Target::Events,
                     Target::Emoji,
                 ] {
-                    // Scheduled messages came with their rows: no queue
-                    // is marked, though it can still be read.
-                    assert_eq!(t.affected(c), !matches!(t, Target::Direct(_)), "{t:?}");
+                    // Scheduled messages came with their rows: the
+                    // author's list is not marked, though it can still be read.
+                    assert_eq!(t.affected(c), t != Target::AccountQueue, "{t:?}");
                     batch.extend([read(t.clone()), read(t)]);
                 }
                 assert!(client.command(Command::Refresh(batch)));
@@ -1269,9 +1274,9 @@ fn live_views_coalesce_hub_bursts_without_crossing_identity_or_replaying_mutatio
             Event::Refreshed(pair) => {
                 match (count, pair.1.unwrap()) {
                     (0, Page::Agenda(View::Inbox(p))) => assert_eq!(p.unread_count, 7),
-                    (1, Page::Direct(rows)) => {
-                        assert_eq!(rows.len(), 1);
-                        assert_eq!(rows[0].id, "mine");
+                    (1, Page::Agenda(View::AccountQueue(rows))) => {
+                        let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
+                        assert_eq!(ids, ["mine", "theirs"]);
                     }
                     (2, Page::Admin(Panel::Commands(list))) => assert!(list.is_empty()),
                     (3, Page::Admin(Panel::Interaction(id, state))) => {

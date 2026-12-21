@@ -360,7 +360,7 @@ impl ChatScene {
                     }
                     None => return,
                 };
-                plan(Plan::New {
+                plan(Plan {
                     content: tool.text.body.clone(),
                     at,
                     paths: p.files.clone(),
@@ -567,7 +567,7 @@ fn a_direct_message_takes_its_time_from_the_calendar() {
     let at = clock::utc_minute(clock::instant_at(day, 14, 45, &clock::zone()).unwrap());
     assert!(matches!(
         scene.take_action(),
-        Some(Action::Social(Op::Plan(_, _, Plan::New { content, at: sent, .. })))
+        Some(Action::Social(Op::Plan(_, _, Plan { content, at: sent, .. })))
             if content == "Do jutra" && sent == at
     ));
     // A time that cannot be read is refused under the field.

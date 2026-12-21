@@ -14,7 +14,6 @@ use stellarr_cache::Scope;
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Changes {
     pub inbox: bool,
-    pub queue: bool,
     pub account_queue: bool,
     pub events: bool,
     pub commands: bool,
@@ -27,7 +26,6 @@ impl Changes {
     pub(crate) fn all() -> Self {
         Self {
             inbox: true,
-            queue: true,
             account_queue: true,
             events: true,
             commands: true,
@@ -106,9 +104,7 @@ impl Queued {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Inbox(Option<u64>),
-    Queue,
     AccountQueue,
-    Direct(String),
     Events,
     Meeting(String),
     People(agenda::events::Version, Option<String>),
@@ -127,7 +123,6 @@ impl Target {
             Self::Activities(_) => c.activity,
             Self::Inbox(_) => c.inbox,
             Self::AccountQueue => c.account_queue,
-            Self::Queue | Self::Direct(_) => c.queue,
             Self::Events | Self::Meeting(_) | Self::People(..) => c.events,
             Self::Commands | Self::Suggestions(_) => c.commands,
             Self::Outcome(_) => c.outcome,
@@ -166,7 +161,6 @@ impl Read {
                     .map(Page::Activities);
             }
             Inbox(before) => A::Inbox(*before),
-            Queue => A::Schedule,
             AccountQueue => A::AccountQueue,
             Events => A::Events,
             Meeting(id) => A::Calendar(Action::Get(id.clone())),
@@ -181,10 +175,6 @@ impl Read {
                     .await
                     .map(Page::Admin);
             }
-            Direct(id) if valid_id(id) => {
-                return social::plan::rows(api, id).await.map(Page::Direct);
-            }
-            Direct(_) => return Err(INVALID),
             Emoji | Reactions(_) => {
                 let social::View::Emoji(rows) = social::plan::emoji(api).await? else {
                     return Err(INVALID);
@@ -199,7 +189,6 @@ impl Read {
 pub enum Page {
     Agenda(agenda::View),
     Admin(admin::Panel),
-    Direct(Vec<agenda::Scheduled>),
     Emoji(Vec<String>),
     Soundboard(crate::voice::board::Board),
     Activities(crate::chat_ops::activities::Library),
@@ -313,7 +302,6 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     assert_eq!(
         c,
         Changes {
-            queue: false,
             account_queue: false,
             ..Changes::all()
         }
@@ -323,7 +311,7 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
         server: "here".into(),
         channel: "room".into(),
         nonce: "menu".into(),
-        target: Target::Direct("dm".into()),
+        target: Target::Commands,
     };
     assert!(read.matches(&s));
     read.channel = "other".into();

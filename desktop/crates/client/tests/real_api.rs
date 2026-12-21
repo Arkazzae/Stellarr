@@ -599,9 +599,9 @@ async fn real_api() {
             .all(|m| m["content"] != "do not detach")
     );
     {
-        use stellarr_client::chat_ops::agenda::{Request, View, utc_after};
+        use stellarr_client::chat_ops::agenda::{Request, View, account::Change, utc_after};
         for request in [
-            Request::Save(None, "queued text".into(), utc_after(30)),
+            Request::Save("queued text".into(), utc_after(30)),
             Request::Upload(vec![path.clone()], "queued file".into(), utc_after(60)),
         ] {
             reader
@@ -611,20 +611,19 @@ async fn real_api() {
                 )
                 .await;
         }
-        let mut ids = vec![];
-        assert!(
-            reader
-                .client
-                .command(Command::Chat(channel.into(), Op::Agenda(Request::Schedule)))
-        );
+        let mut rows = vec![];
+        assert!(reader.client.command(Command::Chat(
+            channel.into(),
+            Op::Agenda(Request::AccountQueue)
+        )));
         reader
             .wait(|e, _| {
-                if let Event::Chat(_, ResultView::Agenda(View::Schedule(items))) = e {
-                    ids.extend(
+                if let Event::Chat(_, ResultView::Agenda(View::AccountQueue(items))) = e {
+                    rows.extend(
                         items
                             .iter()
-                            .filter(|m| m.reply_to_message_id.as_ref() == Some(&parent))
-                            .map(|m| m.id.clone()),
+                            .filter(|m| m.target.channel_id.as_deref() == Some(channel))
+                            .cloned(),
                     );
                     true
                 } else {
@@ -632,12 +631,22 @@ async fn real_api() {
                 }
             })
             .await;
-        assert_eq!(ids.len(), 2);
-        for id in ids {
+        // The thread's field counts what waits for it, as the web's bar
+        // does: both replies, read from the author's one list.
+        let waiting = |rows: &[stellarr_client::chat_ops::agenda::Scheduled]| {
+            rows.iter()
+                .filter(|m| m.state == "pending" && m.in_thread(&parent))
+                .count()
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(waiting(&rows), 2);
+        assert_eq!(waiting(&rows[..1]), 1);
+        for row in rows {
             reader
-                .operation(Op::Agenda(Request::Cancel(id)), |r| {
-                    matches!(r, ResultView::Agenda(View::Changed(..)))
-                })
+                .operation(
+                    Op::Agenda(Request::Manage(row.version(), Change::Cancel)),
+                    |r| matches!(r, ResultView::Agenda(View::Changed(..))),
+                )
                 .await;
         }
     }

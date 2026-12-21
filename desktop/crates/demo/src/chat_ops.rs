@@ -1454,7 +1454,7 @@ impl ChatScene {
         let op = if let Some((_, root)) = &self.tools.thread {
             match &op {
                 Op::Upload(_, text, _)
-                | Op::Agenda(Request::Upload(_, text, _) | Request::Save(None, text, _)) => {
+                | Op::Agenda(Request::Upload(_, text, _) | Request::Save(text, _)) => {
                     self.tools.submitted = Some(text.clone())
                 }
                 Op::Voice(..) | Op::Poll { .. } | Op::RetryUpload(..) => {}
