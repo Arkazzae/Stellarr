@@ -7,7 +7,8 @@ use std::sync::atomic::AtomicUsize;
 use stellarr_client::chat_ops::activities::{Board, Phase, State, View};
 use stellarr_engine::fake::Mode as Fake;
 
-const VOICE: &str = "6d7c1c38-5a4e-4b8a-9d0e-0c1f2a3b4c5d";
+/// The voice fixture's first room, the call `in_call` joins.
+pub(super) const CALL: &str = "Przy ognisku";
 const PAGE: &str = "7e6d5c4b-3a29-4817-a6b5-c4d3e2f1a0b9";
 const QUIZ: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
 /// How long a test waits for the stand-in, which answers in milliseconds.
@@ -59,6 +60,21 @@ pub(super) fn playing(page: Page) -> Box<State> {
 
 pub(super) fn deliver(c: &mut ChatScene, view: View) {
     c.chat_result(7, ResultView::Activity(Box::new(view)))
+}
+
+/// Your own page, enlarged into the room column.
+pub(super) fn own(c: &mut ChatScene, handle: Handle, page: Page) {
+    deliver(c, View::Playing(PERSONAL.into(), handle, playing(page)));
+    c.activity.session.as_mut().unwrap().mode = Mode::Room;
+    c.sync_body();
+}
+
+/// Connected in the voice fixture's first room, where a call's page
+/// stays on the stage.
+pub(super) fn in_call(c: &mut ChatScene) {
+    c.voice = Some(stellarr_client::voice::fixture());
+    c.activate(Control::Voice(0));
+    c.voice_update(stellarr_client::voice::Update::Connected(1));
 }
 
 pub(super) fn target(c: &ChatScene, t: window::Target) -> Option<Rect> {
@@ -258,10 +274,7 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
     let dir = folder("normal");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     let (handle, _rx, mut calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     assert_eq!(c.activity_mode(), Some(Mode::Room));
     loaded(&mut c);
     let watch = setup(&c).watch.clone();
@@ -360,10 +373,7 @@ fn a_page_follows_the_pointer_in_the_room_and_in_full_screen() {
     let dir = folder("pointer");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     loaded(&mut c);
     let area = content(&c);
     let watch = setup(&c).watch.clone();
@@ -407,10 +417,7 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
     let dir = folder("keys");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     loaded(&mut c);
     let watch = setup(&c).watch.clone();
     let typed = |w: &setup::Watch| w.lines(1).iter().filter(|l| l.starts_with("key ")).count();
@@ -488,10 +495,7 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     // Behind another screen from the start, it runs all the same.
     c.social.open = true;
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     assert_eq!(c.activity_mode(), None);
     c.activity.session.as_mut().unwrap().body.volume(0.0);
     let watch = setup(&c).watch.clone();
@@ -538,10 +542,7 @@ fn a_crashed_page_offers_a_reload_that_brings_it_back() {
     let dir = folder("crash");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Crash, &dir, WAIT)));
     let (handle, mut rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     until(&mut c, "the failure", |c| {
         matches!(session(c).state(c.activity.clock), Some(Err(_)))
     });
@@ -566,10 +567,7 @@ fn a_helper_that_never_says_hello_fails_within_its_patience() {
     let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Silent, &dir, patience)));
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
     let start = Instant::now();
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     until(&mut c, "the failure", |c| {
         session(c).body.trouble().is_some()
     });
@@ -606,10 +604,7 @@ fn without_the_engine_a_page_says_so_and_the_quiz_still_runs() {
     let reason = language::worker_message(Support::Page.reason());
     assert_eq!(c.unsupported(&card), Some(reason));
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     // A plain line, with no reload to offer.
     assert_eq!(session(&c).state(0), None);
     assert!(target(&c, window::Target::Retry).is_none());
@@ -634,7 +629,7 @@ fn without_the_engine_a_page_says_so_and_the_quiz_still_runs() {
         content: Content::Quiz(board),
         phase: Phase::Ready,
     });
-    deliver(&mut c, View::Playing(VOICE.into(), quiz, state));
+    deliver(&mut c, View::Playing(PERSONAL.into(), quiz, state));
     assert_eq!(session(&c).body.stops(content(&c)).len(), 3);
     // With the engine found, a page card runs.
     let dir = folder("installed");
@@ -648,10 +643,7 @@ fn a_reload_starts_the_page_again() {
     let dir = folder("reload");
     let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
     let (handle, mut rx, mut calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page(0))),
-    );
+    own(&mut c, handle, page(0));
     loaded(&mut c);
     let watch = setup(&c).watch.clone();
     let mut first = None;

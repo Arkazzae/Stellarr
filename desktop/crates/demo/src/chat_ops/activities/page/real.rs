@@ -1,22 +1,22 @@
 //! The real engine behind a page, through the app's own session code:
-//! Orbita in the room column and in full screen, a reload, and what the
-//! picture path costs. Needs the helper built in the target folder (or
-//! `STELLARR_ENGINE_HELPER`), the engine pack in `STELLARR_ENGINE_DIR`,
-//! `STELLARR_API_BIN` and `sqlite3`; Linux only, since it reads `/proc`.
+//! Orbita on a call's stage, in the room column and in full screen, a
+//! reload, and what the picture path costs. Needs the helper built in the
+//! target folder (or `STELLARR_ENGINE_HELPER`), the engine pack in
+//! `STELLARR_ENGINE_DIR`, `STELLARR_API_BIN` and `sqlite3`; Linux only,
+//! since it reads `/proc`.
 //! Shots go to `STELLARR_ACTIVITY_PPM`; numbers go to stderr as `REPORT`.
 #[path = "../../../../../engine-helper/tests/support/instance.rs"]
 mod instance;
 
 use super::tests::{
-    click, content, deliver, folder, playing, scene, session, setup, shared, shot, target,
-    until_for,
+    CALL, click, content, deliver, folder, in_call, own, playing, scene, session, setup, shared,
+    shot, target, until_for,
 };
 use super::*;
 use instance::{Instance, Launch, ORIGIN};
 use std::path::{Path, PathBuf};
 use stellarr_client::chat_ops::activities::{Calls, View};
 
-const VOICE: &str = "6d7c1c38-5a4e-4b8a-9d0e-0c1f2a3b4c5d";
 /// The colour of Orbita's answer buttons.
 const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
 const START: Duration = Duration::from_secs(45);
@@ -131,19 +131,23 @@ fn helper_log(dir: &Path) -> String {
 
 #[test]
 #[ignore = "needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
-fn orbita_runs_as_a_page_in_the_room_and_in_full_screen() {
+fn orbita_runs_as_a_page_on_the_stage_in_the_room_and_in_full_screen() {
     let instance = Instance::start();
     let dir = folder("orbita");
     let install = instance.install(&as_page(&examples().join("orbita"), &dir), "orbita");
     let launch = instance.launch(&install);
     let (mut c, _) = scene(1280, 760, Some(engine(&dir, &instance)));
-    let (handle, mut rx, mut calls) = Handle::page_fixture("room-1", &install, "Orbita");
+    let watch = setup(&c).watch.clone();
+
+    // A call's page, on the call's stage.
+    in_call(&mut c);
+    let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Orbita");
     let created = Instant::now();
     deliver(
         &mut c,
-        View::Playing(VOICE.into(), handle, playing(page_of(&launch, 0))),
+        View::Playing(CALL.into(), handle, playing(page_of(&launch, 0))),
     );
-    let watch = setup(&c).watch.clone();
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
     until_for(&mut c, "Orbita's answers", START, |c| {
         answer(&instance, &launch, &mut calls);
         assert!(session(c).body.trouble().is_none(), "{}", helper_log(&dir));
@@ -156,10 +160,29 @@ fn orbita_runs_as_a_page_in_the_room_and_in_full_screen() {
         created.elapsed().as_millis()
     );
     let area = content(&c);
-    until_for(&mut c, "a picture of the room column", START, |c| {
+    until_for(&mut c, "a picture of the stage's part", START, |c| {
         answer(&instance, &launch, &mut calls);
         *watch.size.lock().unwrap() == (area.width, area.height) && find(c, OPTION).is_some()
     });
+    let s = shot(&c, "orbita-stage");
+    assert!(shows(&s, area, OPTION), "the stage shows no answers");
+
+    // Your own page, in the room column; the call's is left for it.
+    let (handle, mut rx, mut calls) = Handle::page_fixture("room-2", &install, "Orbita");
+    let created = Instant::now();
+    own(&mut c, handle, page_of(&launch, 0));
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    let area = content(&c);
+    until_for(&mut c, "a picture of the room column", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        assert!(session(c).body.trouble().is_none(), "{}", helper_log(&dir));
+        let size = *watch.size.lock().unwrap() == (area.width, area.height);
+        session(c).state(0).is_none() && size && find(c, OPTION).is_some()
+    });
+    eprintln!(
+        "REPORT orbita in the room: answers drawn {} ms after the body was made",
+        created.elapsed().as_millis()
+    );
     let s = shot(&c, "orbita-room");
     assert!(shows(&s, area, OPTION), "the room shows no answers");
 
@@ -187,7 +210,7 @@ fn orbita_runs_as_a_page_in_the_room_and_in_full_screen() {
     assert!(matches!(rx.try_recv(), Ok(Input::Reload)));
     deliver(
         &mut c,
-        View::Update("room-1".into(), playing(page_of(&launch, 1))),
+        View::Update("room-2".into(), playing(page_of(&launch, 1))),
     );
     until_for(&mut c, "the reloaded page", START, |c| {
         answer(&instance, &launch, &mut calls);
@@ -213,7 +236,7 @@ fn orbita_runs_as_a_page_in_the_room_and_in_full_screen() {
         loaded.as_millis(),
         drawn.map_or("never".into(), |d| format!("{} ms", d.as_millis()))
     );
-    assert_eq!(watch.starts.load(Ordering::SeqCst), 2);
+    assert_eq!(watch.starts.load(Ordering::SeqCst), 3);
     shot(&c, "orbita-reloaded");
     drop(c);
     let end = Instant::now() + Duration::from_secs(10);
@@ -306,10 +329,7 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
     let (mut c, _) = scene(w, h, Some(engine(&dir, &instance)));
     let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Motion");
     let created = Instant::now();
-    deliver(
-        &mut c,
-        View::Playing(VOICE.into(), handle, playing(page_of(&launch, 0))),
-    );
+    own(&mut c, handle, page_of(&launch, 0));
     let full = target(&c, window::Target::Full).unwrap();
     click(&mut c, full);
     let watch = setup(&c).watch.clone();
