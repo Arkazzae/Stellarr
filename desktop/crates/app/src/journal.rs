@@ -4,6 +4,7 @@
 //! error descriptions only. Each line goes to disk as it comes, so a crash
 //! leaves everything before it.
 use std::{
+    borrow::Cow,
     ffi::OsString,
     fs,
     io::{self, Write},
@@ -59,9 +60,9 @@ impl Journal {
         self.dir.join(NAME)
     }
 
-    /// Writes one line with the time in UTC.
+    /// Writes one line with the time in UTC, its web addresses scrubbed.
     pub fn line(&mut self, text: &str) {
-        let line = format!("{} {}\n", stamp(SystemTime::now()), text.trim_end());
+        let line = format!("{} {}\n", stamp(SystemTime::now()), scrub(text.trim_end()));
         if self.written + line.len() as u64 > CAP
             && fs::rename(self.path(), self.dir.join(OLD)).is_ok()
             && let Ok(file) = append(&self.path())
@@ -105,8 +106,49 @@ pub fn open_at(dir: &Path) -> Option<PathBuf> {
 
 /// Writes a line to the log and to the standard error.
 pub fn write(text: &str) {
-    eprintln!("{text}");
+    eprintln!("{}", scrub(text));
     note(text)
+}
+
+/// The text with every web address cut to its scheme, host, port and path.
+/// An error's text can carry a whole address, and its query, fragment or
+/// user part can carry a token: an invite code, a sign-in callback, a
+/// signed download.
+fn scrub(text: &str) -> Cow<'_, str> {
+    const SCHEMES: [&str; 4] = ["https://", "http://", "wss://", "ws://"];
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut done = 0;
+    while let Some((start, scheme)) = SCHEMES
+        .iter()
+        .filter_map(|s| lower[done..].find(s).map(|at| (done + at, s.len())))
+        .min()
+    {
+        let from = start + scheme;
+        // An address runs to a space or a quote.
+        let end = text[from..]
+            .find(|c: char| c.is_whitespace() || "\"'<>`".contains(c))
+            .map_or(text.len(), |at| from + at);
+        let address = &text[from..end];
+        let authority = address.find(['/', '?', '#']).unwrap_or(address.len());
+        let host = address[..authority].rfind('@').map_or(0, |at| at + 1);
+        let cut = address.find(['?', '#']).unwrap_or(address.len());
+        // Marks that close the sentence around a cut address stay.
+        let dropped = &address[cut..];
+        let marks = dropped.len()
+            - dropped
+                .trim_end_matches([')', ']', ',', '.', ';', ':'])
+                .len();
+        out.push_str(&text[done..from]);
+        out.push_str(&address[host..cut]);
+        out.push_str(&dropped[dropped.len() - marks..]);
+        done = end;
+    }
+    if out.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[done..]);
+    Cow::Owned(out)
 }
 
 /// Writes a line to the log alone, for what already went to the standard
@@ -220,6 +262,44 @@ mod tests {
         fs::write(dir.join(NAME), vec![b'x'; CAP as usize]).unwrap();
         let journal = Journal::open(&dir).unwrap();
         assert_eq!(journal.written, 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn addresses_keep_no_query_fragment_or_user() {
+        assert_eq!(
+            scrub(
+                "error sending request for url (https://chat.example.org:8443/api/invites/accept?token=s3cr3t&next=1#code=42)"
+            ),
+            "error sending request for url (https://chat.example.org:8443/api/invites/accept)"
+        );
+        assert_eq!(
+            scrub("WSS://ola:hasło@hub.example.org/api/ws#token=s3cr3t closed"),
+            "WSS://hub.example.org/api/ws closed"
+        );
+        assert_eq!(
+            scrub(r#"url: "http://127.0.0.1:3000/files/a.png?sig=s3cr3t", source: x"#),
+            r#"url: "http://127.0.0.1:3000/files/a.png", source: x"#
+        );
+        assert_eq!(
+            scrub("two: ws://h/a?x=s3cr3t, https://h/b."),
+            "two: ws://h/a, https://h/b."
+        );
+        assert!(matches!(
+            scrub("no address, nothing to cut"),
+            Cow::Borrowed(_)
+        ));
+        // Every line on its way to the file.
+        let dir = scratch("scrub");
+        let mut journal = Journal::open(&dir).unwrap();
+        journal.line("fatal: https://chat.example.org/callback?code=s3cr3t#state=s3cr3t");
+        drop(journal);
+        let written = fs::read_to_string(dir.join(NAME)).unwrap();
+        assert!(
+            written.ends_with(" fatal: https://chat.example.org/callback\n"),
+            "{written}"
+        );
+        assert!(!written.contains("s3cr3t"));
         fs::remove_dir_all(dir).unwrap();
     }
 
