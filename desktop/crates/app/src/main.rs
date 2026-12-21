@@ -19,7 +19,7 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    window::{CursorIcon, Window, WindowId},
+    window::{CursorIcon, Window, WindowAttributes, WindowId},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -42,82 +42,73 @@ impl From<accesskit_winit::Event> for Wake {
     }
 }
 
+fn cursor_icon(cursor: Cursor) -> CursorIcon {
+    match cursor {
+        Cursor::Default => CursorIcon::Default,
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text => CursorIcon::Text,
+    }
+}
+
 struct App {
     wake: EventLoopProxy<crate::Wake>,
     mode: Mode,
     state: Option<State>,
     error: Option<Box<dyn std::error::Error>>,
 }
-struct State {
+
+/// One window: its surface, canvas, input and reader tree.
+struct Win {
     adapter: accesskit_winit::Adapter,
     access: accessibility::Bridge,
     window: Arc<Window>,
     gpu: gpu::Gpu,
-    scene: Session,
     canvas: Surface,
     input: input::Input,
-    start: Instant,
     drawable: bool,
     hidden: bool,
-    stage_full: bool,
+    full: bool,
     ime_allowed: bool,
     frames: usize,
     times: Vec<[Duration; 4]>,
 }
 
-impl State {
-    fn new(
+impl Win {
+    /// Opens a window. Its reader adapter comes before it shows.
+    fn open(
         events: &ActiveEventLoop,
-        mode: Mode,
+        attributes: WindowAttributes,
         wake: EventLoopProxy<crate::Wake>,
     ) -> Result<Self> {
-        let window = Arc::new(
-            events.create_window(
-                Window::default_attributes()
-                    .with_visible(false)
-                    .with_title("Stellarr")
-                    .with_active(mode == Mode::Interactive)
-                    .with_inner_size(LogicalSize::new(1280, 800))
-                    .with_min_inner_size(LogicalSize::new(320, 300)),
-            )?,
-        );
-        let adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
+        let window = Arc::new(events.create_window(attributes.with_visible(false))?);
+        let adapter = accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake);
         window.set_visible(true);
         let gpu = pollster::block_on(gpu::Gpu::new(window.clone()))?;
-        let mut state = Self {
+        Ok(Self {
             adapter,
             access: Default::default(),
             window,
             gpu,
-            scene: Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke),
             canvas: Surface::recorder(1280, 800),
             input: Default::default(),
-            start: Instant::now(),
             drawable: false,
             hidden: false,
-            stage_full: false,
+            full: false,
             ime_allowed: false,
             frames: 0,
             times: Vec::new(),
-        };
-        state
-            .scene
-            .scheme(state.window.theme() == Some(winit::window::Theme::Light));
-        state.resize()?;
-        Ok(state)
+        })
     }
 
-    fn sync_access(&mut self) {
-        if let Some(update) = self.access.update(|| {
-            self.scene
-                .snapshot(self.window.scale_factor(), self.drawable && !self.hidden)
-        }) {
+    fn sync_access(&mut self, scene: &mut Session) {
+        let scale = self.window.scale_factor();
+        let visible = self.drawable && !self.hidden;
+        if let Some(update) = self.access.update(|| scene.snapshot(scale, visible)) {
             self.adapter.update_if_active(|| update);
         }
     }
 
-    fn resize(&mut self) -> Result<()> {
+    fn resize(&mut self, scene: &mut Session) -> Result<()> {
         let size = self.window.inner_size();
         self.drawable = size.width > 0 && size.height > 0;
         if self.drawable {
@@ -126,49 +117,136 @@ impl State {
             self.gpu.resize(size, w, h)?;
             if (self.canvas.width(), self.canvas.height()) != (w, h) {
                 self.canvas = Surface::recorder(w, h);
-                self.scene.resize(w, h);
+                scene.resize(w, h);
             }
             self.window.request_redraw();
         }
         if !self.drawable {
-            self.sync_access();
+            self.sync_access(scene);
         }
         Ok(())
     }
 
-    fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent, mode: Mode) -> Result<()> {
+    fn fullscreen(&mut self, full: bool) {
+        if self.full != full {
+            self.full = full;
+            self.window
+                .set_fullscreen(full.then_some(winit::window::Fullscreen::Borderless(None)));
+        }
+    }
+}
+
+fn smoke_input(scene: &mut Session, frames: usize, w: u32, h: u32, now: u64) -> Result<()> {
+    use stellarr_demo::Key;
+    let mut send = |event| scene.event(event, now);
+    match frames {
+        0 => {}
+        1 => {
+            send(Event::Tab { reverse: true });
+            send(Event::Key(Key::Enter));
+            send(Event::Scroll(-117));
+        }
+        2 => {
+            send(Event::Tab { reverse: false });
+            send(Event::Key(Key::Enter));
+        }
+        3 => {
+            send(Event::Move(w as i32 / 2, h as i32 - 50));
+            send(Event::Down);
+            send(Event::Up);
+        }
+        4 => {
+            send(Event::Preedit("Cze".into()));
+        }
+        5 => {
+            if !send(Event::Text("Cześć, Łódź!\n東京 🦀 Добрий день".into())) {
+                return Err("Smoke test could not focus the composer".into());
+            }
+        }
+        6 => {
+            send(Event::Key(Key::Enter));
+        }
+        _ => {
+            send(Event::Scroll(-33));
+        }
+    }
+    Ok(())
+}
+
+struct State {
+    main: Win,
+    scene: Session,
+    start: Instant,
+}
+
+impl State {
+    fn new(
+        events: &ActiveEventLoop,
+        mode: Mode,
+        wake: EventLoopProxy<crate::Wake>,
+    ) -> Result<Self> {
+        let main = Win::open(
+            events,
+            Window::default_attributes()
+                .with_title("Stellarr")
+                .with_active(mode == Mode::Interactive)
+                .with_inner_size(LogicalSize::new(1280, 800))
+                .with_min_inner_size(LogicalSize::new(320, 300)),
+            wake.clone(),
+        )?;
+        let mut state = Self {
+            main,
+            scene: Session::new(wake, mode == Mode::Benchmark, mode == Mode::Smoke),
+            start: Instant::now(),
+        };
+        state
+            .scene
+            .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
+        state.main.resize(&mut state.scene)?;
+        Ok(state)
+    }
+
+    fn handle(
+        &mut self,
+        events: &ActiveEventLoop,
+        id: WindowId,
+        event: WindowEvent,
+        mode: Mode,
+    ) -> Result<()> {
+        if self.main.window.id() != id {
+            return Ok(());
+        }
         let now = self.start.elapsed().as_millis() as u64;
-        self.adapter.process_event(&self.window, &event);
+        let main = &mut self.main;
+        main.adapter.process_event(&main.window, &event);
         match event {
             WindowEvent::ThemeChanged(theme) => {
                 self.scene.scheme(theme == winit::window::Theme::Light);
-                self.window.request_redraw();
+                main.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
-                self.hidden = hidden;
-                self.sync_access();
+                main.hidden = hidden;
+                main.sync_access(&mut self.scene);
                 if !hidden {
-                    self.window.request_redraw();
+                    main.window.request_redraw();
                 }
             }
-            WindowEvent::Focused(true) => self.window.request_redraw(),
+            WindowEvent::Focused(true) => main.window.request_redraw(),
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resize()?,
-            WindowEvent::RedrawRequested if self.drawable => self.render(events, mode, now)?,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                main.resize(&mut self.scene)?
+            }
+            WindowEvent::RedrawRequested if main.drawable => self.render(events, mode, now)?,
             _ if mode == Mode::Interactive => {
-                if let Some(action) = self.input.route(
+                if let Some(action) = main.input.route(
                     event,
-                    self.window.scale_factor(),
+                    main.window.scale_factor(),
                     self.scene.shortcut_scene(),
                 ) {
                     if self.scene.event(action, now) {
-                        self.window.request_redraw();
+                        main.window.request_redraw();
                     }
-                    self.window.set_cursor(match self.scene.cursor() {
-                        Cursor::Default => CursorIcon::Default,
-                        Cursor::Pointer => CursorIcon::Pointer,
-                        Cursor::Text => CursorIcon::Text,
-                    });
+                    main.window.set_cursor(cursor_icon(self.scene.cursor()));
                 }
             }
             _ => {}
@@ -177,154 +255,169 @@ impl State {
     }
 
     fn sync_stage(&mut self) {
-        let scene = self.scene.shortcut_scene();
-        let full = scene.as_ref().is_some_and(|s| s.stage_fullscreen());
-        if let Some(chat) = scene {
-            chat.stage_visibility(self.hidden || !self.drawable, self.window.scale_factor());
-            chat.gif_visibility(!self.hidden && self.drawable && self.window.has_focus());
+        let Self { main, scene, .. } = self;
+        let mut full = false;
+        if let Some(chat) = scene.shortcut_scene() {
+            chat.stage_visibility(main.hidden || !main.drawable, main.window.scale_factor());
+            chat.gif_visibility(!main.hidden && main.drawable && main.window.has_focus());
+            full = chat.stage_fullscreen();
         }
-        if self.stage_full != full {
-            self.stage_full = full;
-            self.window
-                .set_fullscreen(full.then_some(winit::window::Fullscreen::Borderless(None)));
-        }
+        main.fullscreen(full);
     }
 
-    fn smoke_input(&mut self, now: u64) -> Result<()> {
-        use stellarr_demo::Key;
-        let mut send = |event| self.scene.event(event, now);
-        match self.frames {
-            0 => {}
-            1 => {
-                send(Event::Tab { reverse: true });
-                send(Event::Key(Key::Enter));
-                send(Event::Scroll(-117));
-            }
-            2 => {
-                send(Event::Tab { reverse: false });
-                send(Event::Key(Key::Enter));
-            }
-            3 => {
-                send(Event::Move(
-                    self.canvas.width() as i32 / 2,
-                    self.canvas.height() as i32 - 50,
-                ));
-                send(Event::Down);
-                send(Event::Up);
-            }
-            4 => {
-                send(Event::Preedit("Cze".into()));
-            }
-            5 => {
-                if !send(Event::Text("Cześć, Łódź!\n東京 🦀 Добрий день".into()))
-                {
-                    return Err("Smoke test could not focus the composer".into());
-                }
-            }
-            6 => {
-                send(Event::Key(Key::Enter));
-            }
-            _ => {
-                send(Event::Scroll(-33));
+    /// Redraws the window when its next change is due, while it has the
+    /// focus.
+    fn schedule(&mut self, events: &ActiveEventLoop) {
+        events.set_control_flow(ControlFlow::Wait);
+        let main = &self.main;
+        if main.drawable
+            && !main.hidden
+            && main.window.has_focus()
+            && let Some(ms) = self.scene.next_frame()
+        {
+            let deadline = self.start + Duration::from_millis(ms);
+            if deadline <= Instant::now() {
+                main.window.request_redraw()
+            } else {
+                events.set_control_flow(ControlFlow::WaitUntil(deadline))
             }
         }
-        Ok(())
     }
 
     fn render(&mut self, events: &ActiveEventLoop, mode: Mode, now: u64) -> Result<()> {
-        let Some(frame) = self.gpu.acquire()? else {
-            self.window.request_redraw();
+        let Self {
+            main: win, scene, ..
+        } = self;
+        let Some(frame) = win.gpu.acquire()? else {
+            win.window.request_redraw();
             return Ok(());
         };
         let started = Instant::now();
         let now = if mode == Mode::Interactive {
             now
         } else {
-            self.frames as u64 * 16
+            win.frames as u64 * 16
         };
         if mode == Mode::Smoke {
-            self.smoke_input(now)?;
+            smoke_input(
+                scene,
+                win.frames,
+                win.canvas.width(),
+                win.canvas.height(),
+                now,
+            )?;
         } else if mode == Mode::Benchmark {
-            self.scene.event(Event::Scroll(-17), now);
+            scene.event(Event::Scroll(-17), now);
         }
-        self.scene.rescale(self.window.scale_factor());
-        let animating = self.scene.tick(now);
-        self.canvas.reset();
-        self.scene.draw(&mut self.canvas);
+        scene.rescale(win.window.scale_factor());
+        let animating = scene.tick(now);
+        win.canvas.reset();
+        scene.draw(&mut win.canvas);
         let drawn = Instant::now();
-        self.gpu.submit(&frame, &self.canvas);
+        win.gpu.submit(&frame, &win.canvas);
         let submitted = Instant::now();
         if mode != Mode::Interactive {
-            self.gpu.wait()?;
+            win.gpu.wait()?;
         }
         let completed = Instant::now();
-        self.window.pre_present_notify();
+        win.window.pre_present_notify();
         frame.present();
-        self.frames += 1;
-        self.sync_access();
+        win.frames += 1;
+        win.sync_access(scene);
         if mode == Mode::Smoke {
-            let mut reference = Surface::new(self.canvas.width(), self.canvas.height());
-            self.scene.draw(&mut reference);
-            self.gpu.verify(&reference)?;
+            let mut reference = Surface::new(win.canvas.width(), win.canvas.height());
+            scene.draw(&mut reference);
+            win.gpu.verify(&reference)?;
         }
+        let mut done = false;
         match mode {
             Mode::Interactive => {
-                let caret = self.scene.ime_position();
-                if self.ime_allowed != caret.is_some() {
-                    self.ime_allowed = caret.is_some();
-                    self.window.set_ime_allowed(self.ime_allowed);
+                let caret = scene.ime_position();
+                if win.ime_allowed != caret.is_some() {
+                    win.ime_allowed = caret.is_some();
+                    win.window.set_ime_allowed(win.ime_allowed);
                 }
                 if let Some((x, y)) = caret {
-                    self.window
+                    win.window
                         .set_ime_cursor_area(LogicalPosition::new(x, y), LogicalSize::new(1, 1));
                 }
                 if animating {
-                    self.window.request_redraw();
+                    win.window.request_redraw();
                 }
             }
-            Mode::Smoke if self.frames == 8 => {
-                println!("smoke-test OK: {} frames presented", self.frames);
+            Mode::Smoke if win.frames == 8 => {
+                println!("smoke-test OK: {} frames presented", win.frames);
                 events.exit();
             }
-            Mode::Benchmark if self.frames > 10 => {
-                self.times.push([
+            Mode::Benchmark if win.frames > 10 => {
+                win.times.push([
                     drawn - started,
                     submitted - drawn,
                     submitted - started,
                     completed - submitted,
                 ]);
-                if self.times.len() == 120 {
-                    println!(
-                        "120 samples after 10 warmups, {}x{} logical, {:?} physical. Wall times exclude acquire and present.",
-                        self.canvas.width(),
-                        self.canvas.height(),
-                        self.window.inner_size()
-                    );
-                    for (i, name) in [
-                        "CPU scene record",
-                        "upload + instanced UI + blit submit",
-                        "through submit",
-                        "queue wait",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        self.times.sort_unstable_by_key(|sample| sample[i]);
-                        println!(
-                            "{name}: p50={} p95={} p99={} us",
-                            self.times[59][i].as_micros(),
-                            self.times[113][i].as_micros(),
-                            self.times[118][i].as_micros()
-                        );
-                    }
-                    events.exit();
-                } else {
-                    self.window.request_redraw();
+                done = win.times.len() == 120;
+                if !done {
+                    win.window.request_redraw();
                 }
             }
-            _ => self.window.request_redraw(),
+            _ => win.window.request_redraw(),
+        }
+        if done {
+            self.report();
+            events.exit();
         }
         Ok(())
+    }
+
+    fn report(&mut self) {
+        let main = &mut self.main;
+        println!(
+            "120 samples after 10 warmups, {}x{} logical, {:?} physical. Wall times exclude acquire and present.",
+            main.canvas.width(),
+            main.canvas.height(),
+            main.window.inner_size()
+        );
+        for (i, name) in [
+            "CPU scene record",
+            "upload + instanced UI + blit submit",
+            "through submit",
+            "queue wait",
+        ]
+        .iter()
+        .enumerate()
+        {
+            main.times.sort_unstable_by_key(|sample| sample[i]);
+            println!(
+                "{name}: p50={} p95={} p99={} us",
+                main.times[59][i].as_micros(),
+                main.times[113][i].as_micros(),
+                main.times[118][i].as_micros()
+            );
+        }
+    }
+
+    fn access_event(&mut self, event: accesskit_winit::Event, mode: Mode, now: u64) {
+        let Self { main, scene, .. } = self;
+        if event.window_id != main.window.id() {
+            return;
+        }
+        if let Some(request) = main.access.event(event.window_event)
+            && mode == Mode::Interactive
+            && main.drawable
+            && !main.hidden
+            && main.window.has_focus()
+            && let Some(item) = main
+                .access
+                .resolve(&request, &scene.snapshot(main.window.scale_factor(), true))
+            && scene.focus_item(item)
+        {
+            if request.action == accesskit::Action::Click {
+                scene.event(Event::Key(stellarr_demo::Key::Enter), now);
+            }
+            main.window.request_redraw();
+        }
+        main.sync_access(scene);
     }
 }
 
@@ -355,34 +448,16 @@ impl ApplicationHandler<Wake> for App {
         match event {
             Wake::Client => {
                 if s.scene.receive(now) {
-                    s.window.request_redraw();
+                    s.main.window.request_redraw();
                 }
             }
-            Wake::Accessibility(e) if e.window_id == s.window.id() => {
-                if let Some(request) = s.access.event(e.window_event)
-                    && self.mode == Mode::Interactive
-                    && s.drawable
-                    && !s.hidden
-                    && s.window.has_focus()
-                    && let Some(item) = s
-                        .access
-                        .resolve(&request, &s.scene.snapshot(s.window.scale_factor(), true))
-                    && s.scene.focus_item(item)
-                {
-                    if request.action == accesskit::Action::Click {
-                        s.scene.event(Event::Key(stellarr_demo::Key::Enter), now);
-                    }
-                    s.window.request_redraw();
-                }
-                s.sync_access();
-            }
-            _ => {}
+            Wake::Accessibility(e) => s.access_event(e, self.mode, now),
         }
     }
+
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if let Some(state) = &mut self.state
-            && state.window.id() == id
-            && let Err(err) = state.handle(events, event, self.mode)
+            && let Err(err) = state.handle(events, id, event, self.mode)
         {
             self.error = Some(err);
             events.exit();
@@ -390,34 +465,22 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if self.mode == Mode::Interactive {
-            if let Some(state) = &mut self.state {
-                state
-                    .scene
-                    .notifications(&state.window, state.hidden || !state.drawable);
-                state.sync_stage();
-            }
-            events.set_control_flow(ControlFlow::Wait);
-            if let Some(s) = &self.state
-                && s.drawable
-                && !s.hidden
-                && s.window.has_focus()
-                && let Some(ms) = s.scene.next_frame()
-            {
-                let deadline = s.start + Duration::from_millis(ms);
-                if deadline <= Instant::now() {
-                    s.window.request_redraw()
-                } else {
-                    events.set_control_flow(ControlFlow::WaitUntil(deadline))
-                }
-            }
+        let interactive = self.mode == Mode::Interactive;
+        if let Some(s) = &mut self.state
+            && interactive
+        {
+            s.scene
+                .notifications(&s.main.window, s.main.hidden || !s.main.drawable);
+            s.sync_stage();
+            s.schedule(events);
+        }
+        if interactive {
             return;
         }
-        if self.mode != Mode::Interactive
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|s| s.start.elapsed() >= Duration::from_secs(60))
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.start.elapsed() >= Duration::from_secs(60))
         {
             self.error = Some("Timed out waiting for native frames".into());
             events.exit();
@@ -453,7 +516,7 @@ fn main() -> Result<()> {
         Mode::Smoke => 8,
         Mode::Benchmark => 130,
     };
-    if app.state.as_ref().map_or(0, |s| s.frames) < required {
+    if app.state.as_ref().map_or(0, |s| s.main.frames) < required {
         return Err("Window closed before all frames were presented".into());
     }
     Ok(())

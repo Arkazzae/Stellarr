@@ -5,11 +5,18 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::Result;
 
-pub struct Gpu {
-    surface: w::Surface<'static>,
-    config: w::SurfaceConfiguration,
+/// The adapter and device a window draws with.
+struct Shared {
+    adapter: w::Adapter,
     device: w::Device,
     queue: w::Queue,
+}
+
+/// A window's surface and canvas on the device.
+pub struct Gpu {
+    shared: Shared,
+    surface: w::Surface<'static>,
+    config: w::SurfaceConfiguration,
     quads: crate::quads::Quads,
     blitter: w::util::TextureBlitter,
     image: w::Texture,
@@ -42,8 +49,22 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
+        Self::with(
+            Shared {
+                adapter,
+                device,
+                queue,
+            },
+            surface,
+        )
+    }
+
+    fn with(shared: Shared, surface: w::Surface<'static>) -> Result<Self> {
+        let Shared {
+            adapter, device, ..
+        } = &shared;
         let mut config = surface
-            .get_default_config(&adapter, 1, 1)
+            .get_default_config(adapter, 1, 1)
             .ok_or("Unsupported display surface")?;
         // GLES can present unorm surfaces but may not support sRGB view aliases.
         if config.format.is_srgb()
@@ -53,7 +74,7 @@ impl Gpu {
                 .contains(w::DownlevelFlags::VIEW_FORMATS)
         {
             config.format = surface
-                .get_capabilities(&adapter)
+                .get_capabilities(adapter)
                 .formats
                 .into_iter()
                 .find(|f| {
@@ -64,16 +85,15 @@ impl Gpu {
                 })
                 .ok_or("Adapter lacks compatible RGBA8 display views")?;
         }
-        let blitter = TextureBlitterBuilder::new(&device, config.format)
+        let blitter = TextureBlitterBuilder::new(device, config.format)
             .sample_type(w::FilterMode::Linear)
             .build();
-        let (image, view) = canvas(&device, config.format, 1, 1);
+        let (image, view) = canvas(device, config.format, 1, 1);
         Ok(Self {
-            quads: crate::quads::Quads::new(&device),
+            quads: crate::quads::Quads::new(device),
+            shared,
             surface,
             config,
-            device,
-            queue,
             blitter,
             image,
             view,
@@ -82,16 +102,17 @@ impl Gpu {
 
     pub fn resize(&mut self, size: PhysicalSize<u32>, width: u32, height: u32) -> Result<()> {
         if size.width.max(size.height).max(width).max(height)
-            > self.device.limits().max_texture_dimension_2d
+            > self.shared.device.limits().max_texture_dimension_2d
         {
             return Err("Window exceeds GPU texture limit".into());
         }
         self.config.width = size.width;
         self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
+        self.surface.configure(&self.shared.device, &self.config);
         if (width, height) != (self.image.width(), self.image.height()) {
             self.quads.reset();
-            (self.image, self.view) = canvas(&self.device, self.config.format, width, height);
+            (self.image, self.view) =
+                canvas(&self.shared.device, self.config.format, width, height);
         }
         Ok(())
     }
@@ -100,7 +121,7 @@ impl Gpu {
         match self.surface.get_current_texture() {
             Ok(frame) => Ok(Some(frame)),
             Err(w::SurfaceError::Lost | w::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
+                self.surface.configure(&self.shared.device, &self.config);
                 Ok(None)
             }
             Err(w::SurfaceError::Timeout) => Ok(None),
@@ -109,31 +130,42 @@ impl Gpu {
     }
 
     pub fn submit(&mut self, frame: &w::SurfaceTexture, list: &Surface) {
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self
+            .shared
+            .device
+            .create_command_encoder(&Default::default());
         let target = self.image.create_view(&Default::default());
-        self.quads
-            .draw(&self.device, &self.queue, &mut encoder, &target, list);
+        self.quads.draw(
+            &self.shared.device,
+            &self.shared.queue,
+            &mut encoder,
+            &target,
+            list,
+        );
         let output = frame.texture.create_view(&Default::default());
         self.blitter
-            .copy(&self.device, &mut encoder, &self.view, &output);
-        self.queue.submit([encoder.finish()]);
+            .copy(&self.shared.device, &mut encoder, &self.view, &output);
+        self.shared.queue.submit([encoder.finish()]);
     }
 
     pub fn wait(&self) -> Result<()> {
-        self.device.poll(w::PollType::Wait)?;
+        self.shared.device.poll(w::PollType::Wait)?;
         Ok(())
     }
 
     pub fn verify(&self, reference: &Surface) -> Result<()> {
         let row = reference.width() * 4;
         let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = self.device.create_buffer(&w::BufferDescriptor {
+        let buffer = self.shared.device.create_buffer(&w::BufferDescriptor {
             label: Some("Smoke test readback"),
             size: u64::from(stride) * u64::from(reference.height()),
             usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self
+            .shared
+            .device
+            .create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             self.image.as_image_copy(),
             w::TexelCopyBufferInfo {
@@ -145,7 +177,7 @@ impl Gpu {
             },
             self.image.size(),
         );
-        self.queue.submit([encoder.finish()]);
+        self.shared.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(w::MapMode::Read, move |result| {
