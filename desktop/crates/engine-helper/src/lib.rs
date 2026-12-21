@@ -275,7 +275,11 @@ fn browser_process(
     let mut settings: cef::cef_settings_t = zeroed();
     settings.size = std::mem::size_of::<cef::cef_settings_t>();
     settings.no_sandbox = (!sandbox) as c_int;
-    settings.browser_subprocess_path = paths[0].cef();
+    // On Windows CEF starts its processes from this executable by itself,
+    // and naming one there turns its sandbox off.
+    if cfg!(not(windows)) {
+        settings.browser_subprocess_path = paths[0].cef();
+    }
     // No cache folder: the page's cookies, storage and cache stay in
     // memory. The profile holds only the engine's own files, and the app
     // removes it with the helper.

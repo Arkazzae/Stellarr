@@ -140,7 +140,8 @@ struct Process {
     in_job: bool,
     /// CEF's `--type`, `browser` for the helper itself.
     kind: String,
-    /// `--utility-sub-type` or `--service-sandbox-type`, when given.
+    /// `--utility-sub-type`, `--service-sandbox-type` and `--no-sandbox`,
+    /// when given.
     detail: String,
     /// The integrity level's relative id: 0 untrusted, 0x1000 low,
     /// 0x2000 medium.
@@ -177,9 +178,17 @@ impl Process {
                             .map(|v| v.trim_matches('"').to_owned())
                     };
                     row.kind = switch("--type=").unwrap_or_else(|| "browser".into());
-                    row.detail = switch("--utility-sub-type=")
-                        .or_else(|| switch("--service-sandbox-type="))
-                        .unwrap_or_default();
+                    let mut detail: Vec<String> = [
+                        switch("--utility-sub-type="),
+                        switch("--service-sandbox-type="),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    if line.split_whitespace().any(|a| a == "--no-sandbox") {
+                        detail.push("--no-sandbox".into());
+                    }
+                    row.detail = detail.join(", ");
                 }
                 None => row.kind = "?".into(),
             }
