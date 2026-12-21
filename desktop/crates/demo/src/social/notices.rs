@@ -14,7 +14,7 @@ use stellarr_ui::icons::draw as icon;
 /// The tag of a notice's first transcript row. Never painted.
 pub(super) const NOTE: Color = Color::rgb(1, 2, 3);
 const ROW: i32 = 22;
-const WARN: Color = rgb(255, 195, 86);
+pub(super) const WARN: Color = rgb(255, 195, 86);
 /// The widest a request card grows, as `.dm-req` on web.
 const CARD: i32 = 600;
 

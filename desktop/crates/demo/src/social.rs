@@ -32,6 +32,8 @@ pub(super) struct Panel {
     rotate: bool,
     files: Vec<std::path::PathBuf>,
     security: Option<Security>,
+    /// The safety code compared in this session. Interim: the core's stored
+    /// verifications replace it, so a match outlives the session.
     verified: Option<String>,
     profile: Option<profile::Pending>,
     profile_send: Option<Op>,
@@ -46,9 +48,11 @@ pub(super) struct Panel {
     friends: friends::Friends,
     /// The new recovery code on screen was ticked as saved.
     saved: bool,
-    /// The conversation whose safety code the person said differs: writing
-    /// there waits until the numbers are compared again.
-    mismatch: Option<String>,
+    /// People whose safety code the person said differs. Writing to them
+    /// waits until the numbers are compared again and match; new keys do
+    /// not lift it, as on web, where "differ" stores a cleared verification.
+    /// Session only: the core's stored verifications replace this set.
+    mismatch: std::collections::HashSet<String>,
     /// The open safety card was answered "the numbers differ".
     differed: bool,
 }
@@ -180,15 +184,20 @@ impl Panel {
         if self.history || self.security.is_some() || self.code() {
             return false;
         }
-        if self.mismatch.is_some()
-            && self.mismatch.as_deref() == self.conversation.as_ref().map(|c| c.0.as_str())
-        {
+        if self.current().is_some_and(|c| self.differs_from(c)) {
             return false;
         }
         if self.unlocked {
             return true;
         }
         self.conversation.is_none() || self.current().is_some_and(Conversation::plain)
+    }
+    /// The person said this encrypted conversation's numbers differ. As on
+    /// web, the mark only counts while encryption is on; a plain
+    /// conversation goes through its own question about sending in the
+    /// clear.
+    pub(super) fn differs_from(&self, c: &Conversation) -> bool {
+        c.encryption.as_ref().is_some_and(|e| e.state == "on") && self.mismatch.contains(&c.peer.id)
     }
     pub fn cursor(&self) -> Cursor {
         match self.hover {
@@ -508,7 +517,6 @@ impl ChatScene {
                     p.history = false;
                     p.security = None;
                     p.verified = None;
-                    p.mismatch = None;
                     p.extra = Default::default();
                     p.files.clear();
                     p.retry = None;
@@ -545,7 +553,6 @@ impl ChatScene {
                 );
             }
             p.verified = None;
-            p.mismatch = None;
             return None;
         }
         if let View::Changed(id, _) = &view
@@ -602,7 +609,6 @@ impl ChatScene {
                 p.history = false;
                 p.rotate = false;
                 p.verified = None;
-                p.mismatch = None;
                 p.extra = Default::default();
                 p.hover = None;
                 p.pressed = None;
@@ -716,8 +722,11 @@ impl ChatScene {
             }
             View::Reviewed(code, true) => {
                 // The numbers match: the next step is the code that unlocks.
+                if let Some(c) = p.current() {
+                    let peer = c.peer.id.clone();
+                    p.mismatch.remove(&peer);
+                }
                 p.verified = Some(code);
-                p.mismatch = None;
                 p.security = p.code().then_some(Security::Unlock);
             }
             View::History(id, page) => {
@@ -744,7 +753,9 @@ impl ChatScene {
                     p.profile = None;
                 }
                 // A card stays open with the refusal in it; what was typed
-                // went with the attempt.
+                // went with the attempt. Interim: the core's count of attempts
+                // left replaces the plain refusal on the unlock card
+                // (`e2ee.unlock.wrong.*`).
                 p.notice = language::worker_message(msg);
             }
             View::Replacement(code, ticket, legacy) => {
@@ -1108,6 +1119,7 @@ impl ChatScene {
                 if !p.pending
                     && p.security.is_none()
                     && p.current().is_some_and(|c| p.can_call(c))
+                    && p.editable()
                     && !p.home.drawer
                     && !p.home.find
                     && p.home.profile.is_none() =>
@@ -1273,6 +1285,8 @@ impl ChatScene {
                 p.hover = None;
                 return;
             }
+            // Interim: the core's flag for a backup still under the old PIN
+            // (web's `migrationRequired`) replaces this switch.
             Button::PinSwitch => {
                 if let Some(Security::Renew(pin)) = &mut p.security {
                     *pin = !*pin;
@@ -1295,7 +1309,7 @@ impl ChatScene {
                     (&p.security, p.current())
                 {
                     // Writing waits until the numbers are compared again.
-                    p.mismatch = Some(c.id.clone());
+                    p.mismatch.insert(c.peer.id.clone());
                     p.differed = true;
                     p.verified = None;
                 }
@@ -1384,8 +1398,11 @@ impl ChatScene {
                     Op::Enable(c.id.clone(), !c.plain())
                 }
                 Some(Security::Compare(code)) => {
+                    if let Some(c) = p.current() {
+                        let peer = c.peer.id.clone();
+                        p.mismatch.remove(&peer);
+                    }
                     p.verified = Some(code.clone());
-                    p.mismatch = None;
                     p.security = None;
                     p.notice = tr!(
                         "Kod zgodny · do końca sesji",

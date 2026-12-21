@@ -717,9 +717,38 @@ mod tests {
         paint(&scene);
         press(&mut scene, Button::Back);
         assert!(!scene.social.editable());
-        let (text, action) = scene.composer_off().unwrap();
-        assert_eq!(text, web!("e2ee.safety.mismatch"));
-        assert!(matches!(action, Some((Button::Run(Op::Safety(_)), _))));
+        let blocked = |scene: &ChatScene| {
+            let (text, action) = scene.composer_off().unwrap();
+            assert!(text.is_empty(), "the note is one button");
+            assert!(matches!(
+                action,
+                Some((Button::Run(Op::Safety(_)), t)) if t == web!("e2ee.code.changed")
+            ));
+        };
+        blocked(&scene);
+        let code_row = |scene: &ChatScene| {
+            let rows = scene.encryption_rows();
+            let row = rows
+                .into_iter()
+                .find(|r| r.label == web!("e2ee.code.title"))
+                .unwrap();
+            (row.detail, row.tone)
+        };
+        assert!(code_row(&scene) == (web!("e2ee.code.changed").into(), notices::WARN));
+        // Nothing typed, dropped or submitted leaves while it holds.
+        scene.event(Event::Text("x".into()), 0);
+        scene.event(Event::Drop("file".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.take_action().is_none());
+        assert!(scene.social.field.body.is_empty() && scene.social.files.is_empty());
+        // New keys do not lift it, nor does a change to the account's own
+        // security; only numbers compared again and said to match do.
+        let encryption = state().conversations[0].encryption.clone();
+        scene.social_result(View::Changed("dm".into(), encryption));
+        scene.social_result(View::AccountChanged);
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(!scene.social.editable());
+        blocked(&scene);
         press(&mut scene, Button::Run(Op::Safety("dm".into())));
         assert_eq!(
             scene.take_action(),
@@ -727,8 +756,29 @@ mod tests {
         );
         scene.social_result(View::Safety(CODE.into()));
         press(&mut scene, Button::Confirm);
-        assert!(scene.social.editable() && scene.social.mismatch.is_none());
+        assert!(scene.social.editable() && scene.social.mismatch.is_empty());
+        assert!(code_row(&scene).1 == MINT);
         assert_eq!(scene.social.verified.as_deref(), Some(CODE));
+    }
+
+    #[test]
+    fn differing_numbers_count_only_while_encryption_is_on() {
+        let mut scene = locked(1280, 720);
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.social_result(View::Safety(CODE.into()));
+        press(&mut scene, Button::Differ);
+        press(&mut scene, Button::Back);
+        let mut encryption = state().conversations[0].encryption.clone().unwrap();
+        encryption.state = "off".into();
+        scene.social_result(View::Changed("dm".into(), Some(encryption.clone())));
+        // Switched off, the conversation asks about sending in the clear.
+        let (_, action) = scene.composer_off().unwrap();
+        assert!(matches!(action, Some((Button::Disable, _))));
+        encryption.state = "on".into();
+        scene.social_result(View::Changed("dm".into(), Some(encryption)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        let (_, action) = scene.composer_off().unwrap();
+        assert!(matches!(action, Some((_, t)) if t == web!("e2ee.code.changed")));
     }
 
     #[test]

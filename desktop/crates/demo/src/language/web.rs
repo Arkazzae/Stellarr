@@ -428,6 +428,7 @@ macro_rules! web {
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };
     ("e2ee.card.confirm") => { tr!("Potwierdź", "Confirm", "Bestätigen") };
     ("e2ee.card.later") => { tr!("Nie teraz", "Not now", "Jetzt nicht") };
+    ("e2ee.code.changed") => { tr!("Kod się zmienił. Porównajcie go jeszcze raz.", "The code changed. Compare it again.", "Der Sicherheitscode hat sich geändert. Vergleichen Sie ihn erneut.") };
     ("e2ee.code.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };
     ("e2ee.code.unverified") => { tr!("Niezweryfikowany. Porównajcie go na żywo albo w rozmowie.", "Not verified. Compare it in person or on a call.", "Noch nicht bestätigt. Vergleichen Sie den Code persönlich oder bei einem Anruf.") };
     ("e2ee.composer.allowPlaintext") => { tr!("Zdecyduj, czy kontynuować bez szyfrowania", "Review whether to continue without encryption", "Prüfen, ob Sie ohne Verschlüsselung fortfahren möchten") };

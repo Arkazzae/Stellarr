@@ -89,10 +89,13 @@ impl Panel {
             );
             return;
         }
+        // Numbers said to differ keep the text out of a composer that is
+        // not there.
         if !c.plain()
-            && !(unlocked
+            && (!(unlocked
                 && self.unlocked
                 && c.encryption.as_ref().is_some_and(|e| e.state == "on"))
+                || self.differs_from(c))
         {
             self.notice = tr!(
                 "Sprawdź szyfrowanie. Nie wysłano.",
@@ -234,5 +237,16 @@ mod tests {
         );
         c.social_result(View::AccountChanged);
         assert!(c.social.field.body.is_empty());
+    }
+    #[test]
+    fn profile_text_waits_out_numbers_said_to_differ() {
+        let mut c = scene(true);
+        c.social.mismatch.insert("peer".into());
+        c.social_result(View::Conversation(list(true), "dm".into(), page()));
+        c.social_result(View::Unlocked("dm".into(), page()));
+        assert!(c.take_profile_send().is_none() && c.social.field.body.is_empty());
+        assert!(!c.social.notice.is_empty());
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.take_action().is_none());
     }
 }

@@ -407,7 +407,9 @@ impl ChatScene {
                 };
                 row(Button::Disable, title, detail, MINT, Some(true));
                 if let Some(button) = p.compare_button(c) {
-                    let (detail, tone) = if p.verified.is_some() {
+                    let (detail, tone) = if p.differs_from(c) {
+                        (web!("e2ee.code.changed"), notices::WARN)
+                    } else if p.verified.is_some() {
                         (
                             tr!(
                                 "Zweryfikowany w tej sesji.",
@@ -481,10 +483,12 @@ impl ChatScene {
                 Some((Button::Unlock, web!("e2ee.composer.unlock"))),
             ));
         }
-        if p.mismatch.as_ref() == Some(&c.id) {
+        // As web's composer after "the numbers differ": the lock and one
+        // button that compares again.
+        if p.differs_from(c) {
             return Some((
-                web!("e2ee.safety.mismatch").into(),
-                p.compare_button(c).map(|b| (b, web!("e2ee.line.compare"))),
+                String::new(),
+                p.compare_button(c).map(|b| (b, web!("e2ee.code.changed"))),
             ));
         }
         Some(match state {
@@ -517,14 +521,20 @@ impl ChatScene {
     }
     /// The note in place of the composer and its button's rectangle.
     pub(super) fn composer_off_layout(&self) -> Option<(Rect, Option<Rect>)> {
-        let (_, action) = self.composer_off()?;
+        let (text, action) = self.composer_off()?;
         let BoxArea {
             x, width, bottom, ..
         } = self.social_area();
         let note = Rect::new(x, bottom + 15, width, 42);
         let button = action.map(|(_, t)| {
             let w = width_of(t) + 24;
-            Rect::new(x + width as i32 - w - 6, bottom + 20, w as u32, 32)
+            if text.is_empty() {
+                // A note that is only a button puts it beside the lock.
+                let w = (w as u32).min(width.saturating_sub(42));
+                Rect::new(x + 36, bottom + 20, w, 32)
+            } else {
+                Rect::new(x + width as i32 - w - 6, bottom + 20, w as u32, 32)
+            }
         });
         Some((note, button))
     }
