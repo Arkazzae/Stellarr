@@ -65,14 +65,10 @@ impl ChatScene {
         }
         let (cw, gap, inset): (u32, i32, i32) = if narrow { (112, 8, 16) } else { (192, 12, 20) };
         let ch = cw * 10 / 16;
-        // The stage's padding, with room kept for the corner beside a screen,
-        // or above the middle when narrow, so the corner never covers the
-        // frame or its controls.
-        let (mut top, side, bottom): (u32, u32, u32) =
-            if narrow { (16, 16, 16) } else { (24, 20, 16) };
-        if narrow && middle.is_some() && !corner.is_empty() {
-            top = inset as u32 + corner.len() as u32 * (ch + gap as u32);
-        }
+        // The stage's padding. Wide, room is kept for the corner beside a
+        // screen; narrow, the corner lies over the middle, as on the web,
+        // and the middle's controls stay over the corner.
+        let (top, side, bottom): (u32, u32, u32) = if narrow { (16, 16, 16) } else { (24, 20, 16) };
         let right = if sharing && !narrow {
             cw + 2 * inset as u32
         } else {
@@ -373,10 +369,12 @@ mod tests {
         scene.draw(&mut s);
     }
 
-    /// Narrow, the corner moves to the top and shrinks.
+    /// Narrow, the corner moves to the top and shrinks, and lies over the
+    /// middle as on the web. The middle's controls stay over the corner,
+    /// so a press on one still reaches it.
     #[test]
     fn voice_direct_call_corner_moves_up_when_narrow() {
-        let mut scene = direct(700, 700);
+        let mut scene = direct(700, 600);
         join(&mut scene, false);
         let l = layout(&scene);
         let me = l.tiles.last().unwrap().1;
@@ -384,18 +382,44 @@ mod tests {
             me,
             Rect::new(l.area.x + l.area.width as i32 - 128, l.area.y + 16, 112, 70)
         );
-        // A screen in the middle starts below the corner, so the corner
-        // covers neither the frame nor its controls.
         scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        let screen = scene
+            .voice
+            .as_ref()
+            .unwrap()
+            .tiles()
+            .iter()
+            .position(|t| t.screen);
+        scene.media_action(Tile(screen.unwrap()));
+        feed(&mut scene);
         let l = layout(&scene);
         let focus = l.focus.unwrap();
-        let bottom = l.tiles[1..]
-            .iter()
-            .map(|t| t.1.y + t.1.height as i32)
-            .max()
-            .unwrap();
         assert_eq!(l.tiles.len(), 3);
-        assert!(focus.y >= bottom, "{focus:?} under {bottom}");
+        assert_eq!(
+            focus.y,
+            l.area.y + 16 + (l.area.height as i32 - 32 - focus.height as i32) / 2
+        );
+        assert!(
+            l.tiles[1..]
+                .iter()
+                .any(|t| t.1.intersection(focus).is_some())
+        );
+        let buttons = scene.media_buttons();
+        let full = buttons.iter().find(|b| b.0 == ScreenFull).unwrap().1;
+        assert!(
+            l.tiles[1..]
+                .iter()
+                .any(|t| t.1.intersection(full).is_some())
+        );
+        let (x, y) = (full.x + 16, full.y + 16);
+        assert_eq!(
+            buttons.iter().find(|b| b.1.contains(x, y)).map(|b| b.0),
+            Some(ScreenFull)
+        );
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Down, 0);
+        scene.event(Event::Up, 0);
+        assert!(scene.screen_full());
     }
 
     #[test]
