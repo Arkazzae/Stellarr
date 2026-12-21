@@ -109,7 +109,7 @@ impl ChatScene {
     fn answer_call(&mut self) {
         let call = self
             .ringing_conversation()
-            .filter(|c| self.social.can_call(c))
+            .filter(|c| self.social.callable(c))
             .map(|c| {
                 let peer = &c.peer;
                 (

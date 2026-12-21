@@ -33,8 +33,6 @@ struct Card {
     title: String,
     detail: String,
     body: Body,
-    /// The link under the field that switches between code and PIN.
-    switch: Option<&'static str>,
     /// Cancel first, then the step's button: its label, look and whether it
     /// can be pressed.
     foot: Vec<(Button, &'static str, Color, bool)>,
@@ -44,30 +42,50 @@ struct Card {
 pub(super) type Words = (String, String, Option<(&'static str, String)>);
 
 impl Panel {
-    /// Whether the open step has a field for typing.
+    /// Whether the open step's field takes the old six-digit PIN: the
+    /// backup is still the PIN kind (web's `migrationRequired`).
     pub(super) fn pin(&self) -> bool {
-        matches!(self.security, Some(Security::Renew(true)))
+        matches!(
+            self.security,
+            Some(Security::Renew | Security::Unlock | Security::History)
+        ) && self.backup.is_some_and(|b| b.legacy)
     }
     fn card(&self) -> Option<Card> {
         let security = self.security.as_ref()?;
         let name = self.current().map_or("", |c| c.peer.display_name.as_str());
         let cancel = (Button::Back, web!("common.cancel"), OVER, true);
-        let field = |label| Body::Field { label, pin: false };
-        let recovery = web!("e2ee.recovery.label");
+        let pin = self.pin();
+        // The recovery code, or six boxes for an old PIN.
+        let field = if pin {
+            Body::Field {
+                label: web!("e2ee.pin.label"),
+                pin: true,
+            }
+        } else {
+            Body::Field {
+                label: web!("e2ee.recovery.label"),
+                pin: false,
+            }
+        };
         let mut card = Card {
             sticker: false,
             title: String::new(),
             detail: String::new(),
             body: Body::Note(""),
-            switch: None,
             foot: vec![cancel],
         };
         let primary = |label, ready| (Button::Submit, label, BRAND, ready);
-        let filled = !self.field.body.is_empty();
+        let filled = if pin {
+            self.field.body.len() == PIN
+        } else {
+            !self.field.body.is_empty()
+        };
         match security {
             Security::Unlock => {
                 card.title = web!("e2ee.unlock.title").into();
-                card.detail = if self.rotate {
+                card.detail = if pin {
+                    web!("e2ee.migrate.unlock")
+                } else if self.rotate {
                     tr!(
                         "Kod odzyskiwania odblokuje rozmowę nowym kluczem.",
                         "The recovery code unlocks the chat with a new key.",
@@ -77,7 +95,7 @@ impl Panel {
                     web!("e2ee.unlock.detail")
                 }
                 .into();
-                card.body = field(recovery);
+                card.body = field;
                 let label = if self.pending {
                     web!("e2ee.unlock.working")
                 } else {
@@ -93,18 +111,18 @@ impl Panel {
                     "Frühere verschlüsselte Nachrichten mit dem Wiederherstellungscode lesen. Nur lesen."
                 )
                 .into();
-                card.body = field(recovery);
+                card.body = field;
                 card.foot
                     .push(primary(tr!("Otwórz", "Open", "Öffnen"), filled));
             }
-            Security::Renew(pin) => {
+            Security::Renew => {
                 card.title = tr!(
                     "Zmień kod odzyskiwania",
                     "Change the recovery code",
                     "Wiederherstellungscode ändern"
                 )
                 .into();
-                card.detail = if *pin {
+                card.detail = if pin {
                     web!("e2ee.migrate.unlock").into()
                 } else {
                     tr!(
@@ -114,34 +132,9 @@ impl Panel {
                     )
                     .into()
                 };
-                card.body = Body::Field {
-                    label: if *pin {
-                        web!("e2ee.pin.label")
-                    } else {
-                        recovery
-                    },
-                    pin: *pin,
-                };
-                card.switch = Some(if *pin {
-                    tr!(
-                        "Mam kod odzyskiwania",
-                        "I have a recovery code",
-                        "Ich habe einen Wiederherstellungscode"
-                    )
-                } else {
-                    tr!(
-                        "Mam jeszcze sześciocyfrowy PIN",
-                        "I still have a six-digit PIN",
-                        "Ich habe noch eine sechsstellige PIN"
-                    )
-                });
-                let ready = if *pin {
-                    self.field.body.len() == PIN
-                } else {
-                    filled
-                };
+                card.body = field;
                 card.foot
-                    .push(primary(web!("shell.createServerNext"), ready));
+                    .push(primary(web!("shell.createServerNext"), filled));
             }
             Security::Password(_) => {
                 card.title = tr!(
@@ -156,7 +149,10 @@ impl Panel {
                     "Das Kontopasswort bestätigt die Änderung. Ohne Passwort bleibt das Feld leer. Der alte Code wird ungültig."
                 )
                 .into();
-                card.body = field(web!("e2ee.password.label"));
+                card.body = Body::Field {
+                    label: web!("e2ee.password.label"),
+                    pin: false,
+                };
                 card.foot
                     .push(primary(tr!("Zmień", "Change", "Ändern"), true));
             }
@@ -490,19 +486,6 @@ impl ChatScene {
                 };
                 out.push((Button::Input, r, name));
                 y += r.height as i32;
-                if let Some(t) = card.switch {
-                    y += 10;
-                    let lw = width(t, 13) as i32 + 12;
-                    let link = Rect::new(x + (inner - lw) / 2, y, lw as u32, 24);
-                    if let Some(s) = paint.as_mut() {
-                        if hot(&Button::PinSwitch) {
-                            s.rounded(link, 6, OVER)
-                        }
-                        draw(s, link.x + 6, link.y + 3, t, 13, LILAC);
-                    }
-                    out.push((Button::PinSwitch, link, t));
-                    y += 24;
-                }
             }
             Body::Code(code) => {
                 let pair = self.current_pair();
@@ -592,9 +575,10 @@ impl ChatScene {
                 }
             }
         }
-        if !p.notice.is_empty() && !p.differs() {
+        let refusal = p.refusal();
+        if !refusal.is_empty() && !p.differs() {
             y += 12;
-            for t in wrap(p.notice, 13, inner as u32) {
+            for t in wrap(&refusal, 13, inner as u32) {
                 if let Some(s) = paint.as_mut() {
                     line(s, y, t, 13, RED);
                 }
@@ -665,6 +649,11 @@ mod tests {
         scene.open_social();
         scene.take_action();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        // Still locked, it looks up what this device keeps about the code.
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
         scene
     }
     fn at(scene: &ChatScene, b: &Button) -> Option<Rect> {
@@ -691,10 +680,14 @@ mod tests {
             at(&scene, &Button::Input).is_none(),
             "no composer while locked"
         );
-        let (_, action) = scene.composer_off().unwrap();
-        assert!(matches!(action, Some((Button::Unlock, _))));
+        // As on web, the note is the lock and one button.
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text.is_empty());
+        assert!(matches!(action, Some((Button::Unlock, t)) if t == web!("e2ee.composer.unlock")));
         press(&mut scene, Button::Unlock);
         assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        // The card asks whether the backup is still an old PIN.
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
         assert!(at(&scene, &Button::Submit).is_none(), "nothing typed yet");
         scene.event(Event::Text("ABCD-1234".into()), 0);
         paint(&scene);
@@ -711,7 +704,11 @@ mod tests {
         paint(&scene);
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert!(scene.social.security.is_none() && scene.social.field.body.is_empty());
-        assert!(scene.take_action().is_none(), "unlocking sends nothing");
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into()))),
+            "unlocking only looks up the safety code"
+        );
         // Escape drops what was typed; a new key goes through the same card.
         let mut rotate = locked(960, 640);
         rotate.social.rotate = true;
@@ -731,12 +728,19 @@ mod tests {
     #[test]
     fn the_safety_code_reads_in_groups_and_numbers_that_differ_stop_writing() {
         let mut scene = locked(1280, 720);
+        scene.voice = Some(stellarr_client::voice::fixture());
         scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
         scene.social_result(View::Safety(CODE.into()));
         let card = scene.social.card().unwrap();
         assert!(card.sticker && matches!(&card.body, Body::Code(c) if c.split(' ').count() == 12));
         paint(&scene);
         press(&mut scene, Button::Differ);
+        // The device keeps the answer.
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Differ("maja".into())))
+        );
         assert!(scene.social.differs());
         assert!(at(&scene, &Button::Confirm).is_none(), "only close is left");
         paint(&scene);
@@ -749,6 +753,10 @@ mod tests {
                 action,
                 Some((Button::Run(Op::Safety(_)), t)) if t == web!("e2ee.code.changed")
             ));
+            // A call waits too: its pills only say why.
+            let pills: Vec<Button> = scene.social_buttons().into_iter().map(|b| b.0).collect();
+            assert!(!pills.contains(&Button::Call) && !pills.contains(&Button::Camera));
+            assert!(pills.contains(&Button::Refused("phone")));
         };
         blocked(&scene);
         let code_row = |scene: &ChatScene| {
@@ -766,14 +774,7 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none());
         assert!(scene.social.field.body.is_empty() && scene.social.files.is_empty());
-        // New keys do not lift it, nor does a change to the account's own
-        // security; only numbers compared again and said to match do.
-        let encryption = state().conversations[0].encryption.clone();
-        scene.social_result(View::Changed("dm".into(), encryption));
-        scene.social_result(View::AccountChanged);
-        scene.social_result(View::Unlocked("dm".into(), page(true)));
-        assert!(!scene.social.editable());
-        blocked(&scene);
+        // Numbers compared again and said to match lift it.
         press(&mut scene, Button::Run(Op::Safety("dm".into())));
         assert_eq!(
             scene.take_action(),
@@ -781,9 +782,49 @@ mod tests {
         );
         scene.social_result(View::Safety(CODE.into()));
         press(&mut scene, Button::Confirm);
-        assert!(scene.social.editable() && scene.social.mismatch.is_empty());
-        assert!(code_row(&scene).1 == MINT);
-        assert_eq!(scene.social.verified.as_deref(), Some(CODE));
+        // The match is kept on the device, as on web.
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Review(
+                "dm".into(),
+                "maja".into(),
+                Some(CODE.into())
+            )))
+        );
+        scene.social_result(View::Reviewed(CODE.into(), true));
+        assert!(scene.social.editable() && scene.social.security.is_none());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
+        scene.social_result(View::Verification(
+            "maja".into(),
+            Verification::Confirmed {
+                code: CODE.into(),
+                at: "2026-12-21T10:00:00Z".into(),
+            },
+        ));
+        let (detail, tone) = code_row(&scene);
+        assert!(tone == MINT && detail.contains("2026"), "{detail}");
+        assert!(scene.social_buttons().iter().any(|b| b.0 == Button::Call));
+        // New keys do not lift a kept "differ", nor does a change to the
+        // account's own security: the core opens the chat read only.
+        scene.social_result(View::Safety(CODE.into()));
+        press(&mut scene, Button::Differ);
+        scene.take_action();
+        press(&mut scene, Button::Back);
+        scene.social_result(View::Verification("maja".into(), Verification::Differs));
+        let encryption = state().conversations[0].encryption.clone();
+        scene.social_result(View::Changed("dm".into(), encryption));
+        scene.social_result(View::AccountChanged);
+        scene.social_result(View::History("dm".into(), page(true)));
+        assert!(!scene.social.editable() && scene.call_locked());
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text.is_empty());
+        assert!(matches!(
+            action,
+            Some((Button::Run(Op::Review(_, _, None)), t)) if t == web!("e2ee.code.changed")
+        ));
     }
 
     #[test]
@@ -799,9 +840,9 @@ mod tests {
         // Switched off, the conversation asks about sending in the clear.
         let (_, action) = scene.composer_off().unwrap();
         assert!(matches!(action, Some((Button::Disable, _))));
+        // Back on, the comparison comes before any unlock.
         encryption.state = "on".into();
         scene.social_result(View::Changed("dm".into(), Some(encryption)));
-        scene.social_result(View::Unlocked("dm".into(), page(true)));
         let (_, action) = scene.composer_off().unwrap();
         assert!(matches!(action, Some((_, t)) if t == web!("e2ee.code.changed")));
     }
@@ -820,14 +861,263 @@ mod tests {
         assert!(matches!(scene.social.security, Some(Security::Unlock)));
     }
 
+    /// An encrypted conversation opened on a device that may keep the key.
+    fn kept(w: u32, h: u32) -> ChatScene {
+        let mut scene = chat();
+        scene.social.keyless = false;
+        scene.resize(w, h);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene
+    }
+    fn tried(scene: &mut ChatScene) -> bool {
+        matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Unlock(id, peer, code)))
+                if id == "dm" && peer == "maja" && code.reveal().is_empty()
+        )
+    }
+
     #[test]
-    fn an_old_pin_takes_six_digits_in_boxes() {
+    fn an_encrypted_chat_opens_with_the_key_kept_on_this_device() {
+        let mut scene = kept(960, 640);
+        // An empty code asks for the key kept here, as web opens the chat
+        // once the account is unlocked.
+        assert!(tried(&mut scene));
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text == web!("e2ee.unlock.working") && action.is_none());
+        // One try at a time: a sealed message's button waits for it.
+        if let Some(r) = at(&scene, &Button::Unlock) {
+            click(&mut scene, r);
+        }
+        assert!(scene.social.security.is_none() && scene.take_action().is_none());
+        paint(&scene);
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(scene.social.editable() && scene.social.notice.is_empty());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
+        // Without a kept key the chat waits behind its one button, quietly,
+        // and the next press goes straight to the card.
+        let mut scene = kept(960, 640);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error(NO_KEPT_KEY));
+        assert!(scene.social.notice.is_empty() && scene.social.security.is_none());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text.is_empty() && matches!(action, Some((Button::Unlock, _))));
+        press(&mut scene, Button::Unlock);
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
+        // Another refusal is said, as for a typed code.
+        let mut scene = kept(960, 640);
+        assert!(tried(&mut scene));
+        let changed = stellarr_client::encryption::CODE_CHANGED;
+        scene.social_result(View::Error(changed));
+        assert_eq!(scene.social.notice, language::worker_message(changed));
+        assert!(!scene.social.keyless);
+        // It is compared before any unlock, which the core would refuse.
+        let (_, action) = scene.composer_off().unwrap();
+        assert!(matches!(
+            action,
+            Some((Button::Run(Op::Review(_, _, None)), _))
+        ));
+        assert!(scene.call_locked());
+        // A refusal after the person asked still leaves the card open, with
+        // the refusal in it.
+        let mut scene = kept(960, 640);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error("x"));
+        scene.take_action();
+        press(&mut scene, Button::Unlock);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error("x"));
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        assert_eq!(scene.social.notice, language::worker_message("x"));
+        // A device without a kept key shows a code kept as differing at once.
+        let mut scene = locked(960, 640);
+        scene.social_result(View::Verification("maja".into(), Verification::Differs));
+        let (_, action) = scene.composer_off().unwrap();
+        assert!(matches!(
+            action,
+            Some((Button::Run(Op::Review(_, _, None)), _))
+        ));
+    }
+
+    #[test]
+    fn an_unlocked_chat_gets_a_new_key_with_the_kept_one() {
+        let mut scene = kept(1440, 900);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
+        assert!(
+            scene
+                .encryption_rows()
+                .iter()
+                .any(|r| r.button == Button::Rotate)
+        );
+        press(&mut scene, Button::Rotate);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Rotate(_, _, code))) if code.reveal().is_empty()
+        ));
+        // The keys are locked while it runs; what they opened is gone.
+        let (_, sealed) = scene.social.conversation.as_ref().unwrap();
+        assert!(sealed.messages.iter().all(|m| !m.decrypted));
+        assert_eq!(scene.composer_off().unwrap().0, web!("e2ee.unlock.working"));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(scene.social.editable() && !scene.social.rotate);
+        // Without a kept key the card asks for the code for the new key.
+        let mut scene = kept(1440, 900);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
+        press(&mut scene, Button::Rotate);
+        scene.take_action();
+        scene.social_result(View::Error(NO_KEPT_KEY));
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        scene.take_action();
+        scene.event(Event::Text("CODE".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Rotate(_, _, code))) if code.reveal() == "CODE"
+        ));
+    }
+
+    #[test]
+    fn a_call_from_a_friends_row_waits_for_the_kept_key() {
+        let mut scene = kept(960, 640);
+        scene.take_action();
+        scene.social_result(View::List(state()));
+        scene.social.friends.call = Some("maja".into());
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        assert!(tried(&mut scene));
+        assert!(scene.voice.as_ref().unwrap().direct().is_none());
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        let voice = scene.voice.as_ref().unwrap();
+        assert!(voice.direct() == Some("dm") && voice.encrypted());
+    }
+
+    #[test]
+    fn a_changed_code_opens_the_chat_read_only_until_compared() {
+        let mut scene = kept(1280, 720);
+        assert!(tried(&mut scene));
+        scene.social.friends.call = Some("maja".into());
+        scene.social_result(View::History("dm".into(), page(true)));
+        assert!(scene.social.history && !scene.social.editable());
+        assert!(
+            scene.social.friends.call.is_none(),
+            "no call under a changed code"
+        );
+        let changed = stellarr_client::encryption::CODE_CHANGED;
+        assert_eq!(scene.social.notice, language::worker_message(changed));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
+        // The note is one button that compares; the rows say the code
+        // changed and offer no new key; a call only says why it waits.
+        let review = Button::Run(Op::Review("dm".into(), "maja".into(), None));
+        let (text, action) = scene.composer_off().unwrap();
+        assert!(text.is_empty());
+        assert!(matches!(&action, Some((b, t)) if *b == review && *t == web!("e2ee.code.changed")));
+        let rows = scene.encryption_rows();
+        assert!(
+            rows.iter()
+                .any(|r| r.button == review && r.tone == notices::WARN)
+        );
+        assert!(!rows.iter().any(|r| r.button == Button::Rotate));
+        assert!(scene.call_locked());
+        paint(&scene);
+        press(&mut scene, review.clone());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Review("dm".into(), "maja".into(), None)))
+        );
+        scene.social_result(View::Reviewed(CODE.into(), false));
+        press(&mut scene, Button::Confirm);
+        scene.take_action();
+        // Confirmed, the chat opens again with the kept key.
+        scene.social_result(View::Reviewed(CODE.into(), true));
+        assert!(tried(&mut scene));
+        assert!(scene.social.security.is_none());
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(!scene.social.history && scene.social.editable());
+        // Without a kept key the try locked the keys: the read-only page
+        // goes and the card asks for the code.
+        let mut scene = kept(1280, 720);
+        assert!(tried(&mut scene));
+        scene.social_result(View::History("dm".into(), page(true)));
+        scene.take_action();
+        scene.social_result(View::Reviewed(CODE.into(), true));
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error(NO_KEPT_KEY));
+        assert!(!scene.social.history);
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        let (_, sealed) = scene.social.conversation.as_ref().unwrap();
+        assert!(
+            sealed
+                .messages
+                .iter()
+                .all(|m| !m.decrypted && m.content.is_empty())
+        );
+    }
+
+    #[test]
+    fn a_send_refused_for_a_changed_code_offers_the_comparison() {
+        let mut scene = kept(960, 640);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
+        scene.event(Event::Text("Hej".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Sealed { .. }))
+        ));
+        let changed = stellarr_client::encryption::CODE_CHANGED;
+        scene.social_result(View::Error(changed));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
+        scene.social_result(View::Verification("maja".into(), Verification::Differs));
+        assert!(!scene.social.editable());
+        let (_, action) = scene.composer_off().unwrap();
+        assert!(matches!(action, Some((Button::Run(Op::Safety(_)), _))));
+    }
+
+    fn backup(legacy: bool, remaining: u32) -> View {
+        View::BackupState(Backup {
+            legacy,
+            remaining: Some(remaining),
+        })
+    }
+
+    #[test]
+    fn an_old_pin_backup_takes_six_digits_in_boxes() {
         let mut scene = chat();
         scene.open_social();
+        scene.take_action();
         scene.social_result(View::List(state()));
         press(&mut scene, Button::Renew);
-        press(&mut scene, Button::PinSwitch);
-        assert!(scene.social.pin());
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
+        scene.event(Event::Text("typed".into()), 0);
+        // The backup says it is the old kind: the field turns into boxes and
+        // what was typed for the code goes.
+        scene.social_result(backup(true, 10));
+        assert!(scene.social.pin() && scene.social.field.body.is_empty());
+        assert_eq!(
+            scene.social.card().unwrap().detail,
+            web!("e2ee.migrate.unlock")
+        );
         scene.event(Event::Text("12a34".into()), 0);
         assert!(
             at(&scene, &Button::Submit).is_none(),
@@ -841,12 +1131,71 @@ mod tests {
             scene.take_action(),
             Some(Action::Social(Op::RenewBackup(pin))) if pin.reveal() == "123456"
         ));
-        // A refusal keeps the card; switching back to the code clears the field.
+        // A refusal keeps the card in boxes.
         scene.social_result(View::Error("x"));
         assert!(scene.social.pin());
-        scene.event(Event::Text("12".into()), 0);
-        press(&mut scene, Button::PinSwitch);
-        assert!(!scene.social.pin() && scene.social.field.body.is_empty());
+        // The card that unlocks a conversation asks for it the same way.
+        let mut locked = locked(960, 640);
+        locked.social_result(backup(true, 10));
+        press(&mut locked, Button::Unlock);
+        assert!(locked.social.pin());
+        assert_eq!(
+            locked.social.card().unwrap().detail,
+            web!("e2ee.migrate.unlock")
+        );
+        locked.event(Event::Text("654321".into()), 0);
+        paint(&locked);
+        locked.event(Event::Key(Key::Enter), 0);
+        // The core opens an old PIN backup only to move it to a recovery
+        // code, so the PIN goes there, as web asks right after the unlock.
+        assert!(matches!(
+            locked.take_action(),
+            Some(Action::Social(Op::RenewBackup(pin))) if pin.reveal() == "654321"
+        ));
+        // A recovery code backup keeps the one field.
+        locked.social_result(backup(false, 10));
+        assert!(!locked.social.pin());
+    }
+
+    #[test]
+    fn a_wrong_code_says_how_many_attempts_are_left() {
+        let mut scene = locked(960, 640);
+        press(&mut scene, Button::Unlock);
+        scene.take_action();
+        scene.social_result(backup(false, 10));
+        scene.event(Event::Text("WRONG-CODE".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        scene.take_action();
+        scene.social_result(View::Error(stellarr_client::encryption::WRONG_CODE));
+        // The count comes with the backup's state; until then the plain
+        // refusal stands.
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
+        let wrong = language::worker_message(stellarr_client::encryption::WRONG_CODE);
+        assert_eq!(scene.social.refusal(), wrong);
+        scene.social_result(backup(false, 3));
+        assert_eq!(
+            scene.social.refusal(),
+            "Błędny kod. Zostały 3 próby, potem kopia kluczy zostanie usunięta."
+        );
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        paint(&scene);
+        // The screen reader hears the same line.
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(&scene));
+        let line = scene.social.refusal();
+        assert!(tree.items.iter().any(|i| i.node.label() == Some(&*line)));
+        // Polish counts one, two to four and the rest apart.
+        for (n, word) in [
+            (1, "Została 1 próba"),
+            (2, "Zostały 2 próby"),
+            (5, "Zostało 5 prób"),
+            (12, "Zostało 12 prób"),
+            (22, "Zostały 22 próby"),
+        ] {
+            assert!(wrong_code(n).contains(word), "{n}");
+        }
+        // Another refusal is not counted.
+        scene.social_result(View::Error("x"));
+        assert_ne!(scene.social.refusal(), wrong_code(3));
     }
 
     #[test]
@@ -855,8 +1204,7 @@ mod tests {
             let steps: Vec<Box<dyn Fn() -> Security>> = vec![
                 Box::new(|| Security::Unlock),
                 Box::new(|| Security::History),
-                Box::new(|| Security::Renew(false)),
-                Box::new(|| Security::Renew(true)),
+                Box::new(|| Security::Renew),
                 Box::new(|| Security::Password("t".into())),
                 Box::new(|| Security::Backup(Secret::new("ABCDEF12-".repeat(7) + "ABCDEF12"))),
                 Box::new(|| {
@@ -878,9 +1226,18 @@ mod tests {
                     ))
                 }),
             ];
-            for step in steps {
+            // Each step also with an old PIN backup and the attempts line.
+            for (step, legacy) in steps.iter().flat_map(|s| [(s, false), (s, true)]) {
                 let mut scene = locked(w, h);
                 scene.social.security = Some(step());
+                scene.social.backup = Some(Backup {
+                    legacy,
+                    remaining: Some(7),
+                });
+                if legacy {
+                    scene.social.notice =
+                        language::worker_message(stellarr_client::encryption::WRONG_CODE);
+                }
                 let controls = scene.social_buttons();
                 assert!(controls.iter().any(|(b, ..)| *b == Button::Back));
                 for (b, r, _) in &controls {

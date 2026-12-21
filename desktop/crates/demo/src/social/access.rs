@@ -132,15 +132,15 @@ impl ChatScene {
         }
         // One live line: the step's warning, else the panel's notice. Both
         // are our own words.
-        let (notice, live) = if p.security.is_some() && p.differs() {
-            (web!("e2ee.safety.mismatch"), Live::Assertive)
+        let (notice, live): (std::borrow::Cow<str>, _) = if p.security.is_some() && p.differs() {
+            (web!("e2ee.safety.mismatch").into(), Live::Assertive)
         } else if p.security.is_some() {
-            (p.notice, Live::Assertive)
+            (p.refusal(), Live::Assertive)
         } else {
-            (p.notice, Live::Polite)
+            (p.notice.into(), Live::Polite)
         };
         if !notice.is_empty() {
-            tree.notice(window, notice, live);
+            tree.notice(window, &notice, live);
         }
     }
 
@@ -441,6 +441,7 @@ mod tests {
         scene.take_action();
         press(&mut scene, web!("e2ee.composer.unlock"));
         assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
         scene.event(Event::Text("CANARY-1234".into()), 0);
         assert_eq!(scene.social.field.body, "CANARY-1234");
         let t = tree(&scene);

@@ -240,6 +240,10 @@ fn block_arriving_while_the_dm_is_open_returns_to_friends() {
         scene.open_social();
         scene.take_action();
         scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Verification("maja".into())))
+        );
         scene.event(Event::Text("sekret".into()), 0);
         scene.social.home.profile = Some("maja".into());
         let mut list = friends();
@@ -371,6 +375,8 @@ fn dm(w: u32, h: u32, list: State) -> ChatScene {
     scene.open_social();
     scene.take_action();
     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+    // A locked chat looks up what this device keeps about its code.
+    scene.take_action();
     scene
 }
 fn has(scene: &ChatScene, pick: impl Fn(&Button) -> bool) -> bool {
@@ -425,7 +431,8 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
     scene.social_result(View::Unlocked("dm".into(), page(true)));
     assert!(has(&scene, |b| *b == Button::Call));
     assert!(has(&scene, |b| *b == Button::Run(Op::Safety("dm".into()))));
-    assert!(!has(&scene, |b| *b == Button::Rotate));
+    // Unlocked, the chat gets its new key at once.
+    assert!(has(&scene, |b| *b == Button::Rotate));
     // A plain chat: the switch asks for encryption, history stays reachable.
     let mut plain = dm(1440, 900, with("off", None, None));
     assert!(plain.profile_width() > 0);
@@ -555,6 +562,7 @@ fn preview_friends() {
             "dm-asked",
             "dm-lines",
             "dm-refused",
+            "dm-changed",
             "dm-unlock",
             "dm-safety",
             "dm-backup",
@@ -677,10 +685,20 @@ fn preview_friends() {
                             )));
                         }
                         _ => {
-                            scene.social.security = Some(Security::Renew(true));
+                            scene.social.security = Some(Security::Renew);
+                            scene.social.backup = Some(Backup {
+                                legacy: true,
+                                remaining: Some(10),
+                            });
                             scene.event(Event::Text("1234".into()), 0);
                         }
                     }
+                }
+                "dm-changed" => {
+                    // A changed code opens the chat read only.
+                    scene.voice = Some(stellarr_client::voice::fixture());
+                    scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));
+                    scene.social_result(View::History("dm".into(), page(true)));
                 }
                 "dm-refused" => {
                     scene.voice = Some(stellarr_client::voice::fixture());

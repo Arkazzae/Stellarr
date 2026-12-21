@@ -181,6 +181,8 @@ mod tests {
     }
     fn scene(encrypted: bool) -> ChatScene {
         let mut c = ChatScene::connected(320, 700, "Club".into(), "Me".into(), vec!["room".into()]);
+        // No account key kept here: an encrypted chat waits for the code.
+        c.social.keyless = true;
         c.roster_members(&[roster::demo_member("peer".into(), "Ada".into(), true)]);
         c.rooms[0].draft.insert("channel");
         c.social_result(View::Sync(list(encrypted)));
@@ -267,11 +269,19 @@ mod tests {
     #[test]
     fn profile_text_waits_out_numbers_said_to_differ() {
         let mut c = scene(true);
-        c.social.mismatch.insert("peer".into());
+        c.social.standing.insert(
+            "peer".into(),
+            stellarr_client::encryption::Verification::Differs,
+        );
         c.social_result(View::Conversation(list(true), "dm".into(), page()));
         c.social_result(View::Unlocked("dm".into(), page()));
         assert!(c.take_profile_send().is_none() && c.social.field.body.is_empty());
         assert!(!c.social.notice.is_empty());
+        // Only the lookup of the kept code leaves.
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Social(Op::Verification("peer".into())))
+        );
         c.event(Event::Key(Key::Enter), 0);
         assert!(c.take_action().is_none());
     }

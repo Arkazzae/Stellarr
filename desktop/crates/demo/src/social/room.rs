@@ -62,7 +62,7 @@ impl ChatScene {
         let mut pills = Vec::new();
         let Some(c) = p.current() else { return pills };
         let idle = self.voice.as_ref().is_some_and(|v| v.current.is_none());
-        let callable = p.can_call(c);
+        let callable = p.callable(c);
         if idle && (callable || self.call_locked()) && self.rings_here() {
             pills.push((Button::Run(Op::Decline(c.id.clone())), "x"));
         }
@@ -77,10 +77,11 @@ impl ChatScene {
         pills
     }
     /// Encryption is on here and this device has not unlocked the
-    /// conversation, so a call could not be encrypted.
+    /// conversation, or its safety code differs, so a call could not be
+    /// encrypted.
     pub(super) fn call_locked(&self) -> bool {
         let p = &self.social;
-        p.current().is_some_and(|c| encrypted(c) && !p.can_call(c))
+        p.current().is_some_and(|c| encrypted(c) && !p.callable(c))
     }
     /// The call of the open conversation is the one this device is in.
     pub(super) fn in_this_call(&self) -> bool {
@@ -165,7 +166,7 @@ impl ChatScene {
         }
         let p = &self.social;
         let mut started = None;
-        if let Some(c) = p.current().filter(|c| p.can_call(c))
+        if let Some(c) = p.current().filter(|c| p.callable(c))
             && let Some(v) = &mut self.voice
             && v.current.is_none()
         {
@@ -302,7 +303,9 @@ impl ChatScene {
     pub(super) fn encryption_rows(&self) -> Vec<Row> {
         let p = &self.social;
         let mut rows = Vec::new();
-        let Some(c) = p.current().filter(|_| !p.history) else {
+        // Earlier encrypted history read in a plain conversation has no
+        // switch to offer; an encrypted one read only keeps its rows.
+        let Some(c) = p.current().filter(|c| !p.history || encrypted(c)) else {
             return rows;
         };
         let name = c.peer.display_name.as_str();
@@ -408,22 +411,42 @@ impl ChatScene {
                 row(Button::Disable, title, detail, MINT, Some(true));
                 if let Some(button) = p.compare_button(c) {
                     let (detail, tone) = if p.differs_from(c) {
-                        (web!("e2ee.code.changed"), notices::WARN)
-                    } else if p.verified.is_some() {
+                        (web!("e2ee.code.changed").into(), notices::WARN)
+                    } else if let Some(Verification::Confirmed { at, .. }) =
+                        p.standing.get(&c.peer.id)
+                    {
+                        let date = stellarr_client::chat_ops::agenda::clock::profile_date(at)
+                            .unwrap_or_else(|| at.clone());
                         (
-                            tr!(
-                                "Zweryfikowany w tej sesji.",
-                                "Verified in this session.",
-                                "In dieser Sitzung bestätigt."
+                            tr_fmt!(
+                                "Zweryfikowany {date}",
+                                "Verified {date}",
+                                "Bestätigt am {date}"
                             ),
                             MINT,
                         )
                     } else {
-                        (web!("e2ee.code.unverified"), DIM)
+                        (web!("e2ee.code.unverified").into(), DIM)
                     };
-                    row(button, web!("e2ee.code.title"), detail.into(), tone, None);
+                    row(button, web!("e2ee.code.title"), detail, tone, None);
                 }
-                if p.code() {
+                // A read-only conversation compares the code before any key;
+                // an unlocked one gets its new key at once.
+                if p.unlocked && !p.differs_from(c) {
+                    row(
+                        Button::Rotate,
+                        tr!("Nowy klucz rozmowy", "New chat key", "Neuer Chat-Schlüssel"),
+                        tr!(
+                            "Rozmowa dostanie nowy klucz od razu.",
+                            "The chat gets a new key at once.",
+                            "Der Chat erhält sofort einen neuen Schlüssel."
+                        )
+                        .into(),
+                        DIM,
+                        None,
+                    );
+                }
+                if p.code() && !p.history && !p.differs_from(c) {
                     row(
                         Button::Rotate,
                         if p.rotate {
@@ -466,7 +489,7 @@ impl ChatScene {
     pub(super) fn composer_off(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let p = &self.social;
         let c = p.current()?;
-        if p.editable() || p.history || p.security.is_some() {
+        if p.editable() || p.history && !encrypted(c) || p.security.is_some() {
             return None;
         }
         let name = c.peer.display_name.as_str();
@@ -476,19 +499,24 @@ impl ChatScene {
             .as_ref()
             .is_some_and(|e| e.requested_by_id.as_ref() == Some(&c.peer.id));
         let action = |b, t| (!self.profile_open()).then_some((b, t));
-        if p.code() {
-            // Unlocking is this note's own step, profile or not.
-            return Some((
-                web!("e2ee.unlock.detail").into(),
-                Some((Button::Unlock, web!("e2ee.composer.unlock"))),
-            ));
+        if p.kept.is_some() && p.code() {
+            // The key kept on this device is being tried.
+            return Some((web!("e2ee.unlock.working").into(), None));
         }
-        // As web's composer after "the numbers differ": the lock and one
-        // button that compares again.
+        // As web's composer after "the numbers differ" or a changed code:
+        // the lock and one button that compares again. The core opens no
+        // key for sending before that, so it comes before unlocking.
         if p.differs_from(c) {
             return Some((
                 String::new(),
                 p.compare_button(c).map(|b| (b, web!("e2ee.code.changed"))),
+            ));
+        }
+        if p.code() && !p.history {
+            // As web: the lock and one button, profile or not.
+            return Some((
+                String::new(),
+                Some((Button::Unlock, web!("e2ee.composer.unlock"))),
             ));
         }
         Some(match state {
@@ -555,10 +583,6 @@ impl ChatScene {
             friends::button(s, r, t, OVER, hot);
         }
     }
-}
-/// The lock beside the name: encryption is on, as `DmRoom` shows it.
-fn encrypted(c: &Conversation) -> bool {
-    c.encryption.as_ref().is_some_and(|e| e.state == "on")
 }
 fn width_of(t: &str) -> i32 {
     width(t, 13) as i32

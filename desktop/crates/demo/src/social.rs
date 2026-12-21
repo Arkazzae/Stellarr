@@ -13,8 +13,13 @@ mod profile;
 mod room;
 use super::*;
 use home::{Home, Tab};
+use stellarr_client::encryption::{Backup, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use view::label;
+
+/// The core's refusal of an unlock without a code when this device keeps no
+/// account key.
+const NO_KEPT_KEY: &str = "Wpisz kod odzyskiwania.";
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -33,9 +38,20 @@ pub(super) struct Panel {
     rotate: bool,
     files: Vec<std::path::PathBuf>,
     security: Option<Security>,
-    /// The safety code compared in this session. Interim: the core's stored
-    /// verifications replace it, so a match outlives the session.
-    verified: Option<String>,
+    /// What this device keeps about each person's safety code, as the core
+    /// last answered. A code said to differ blocks writing and calls until
+    /// it is compared again; new keys do not lift it, as on web.
+    standing: std::collections::HashMap<String, Verification>,
+    /// The account's key backup as last read: an old six-digit PIN backup,
+    /// and the unlock attempts left.
+    backup: Option<Backup>,
+    /// An unlock with the key kept on this device is under way.
+    kept: Option<Kept>,
+    /// This device keeps no account key: unlocking asks for the code.
+    keyless: bool,
+    /// The open conversation's unlock or send was refused because its
+    /// safety code changed: it is compared before anything else.
+    changed: bool,
     profile: Option<profile::Pending>,
     profile_send: Option<Op>,
     pending: bool,
@@ -49,13 +65,16 @@ pub(super) struct Panel {
     friends: friends::Friends,
     /// The new recovery code on screen was ticked as saved.
     saved: bool,
-    /// People whose safety code the person said differs. Writing to them
-    /// waits until the numbers are compared again and match; new keys do
-    /// not lift it, as on web, where "differ" stores a cleared verification.
-    /// Session only: the core's stored verifications replace this set.
-    mismatch: std::collections::HashSet<String>,
     /// The open safety card was answered "the numbers differ".
     differed: bool,
+}
+/// Why a conversation is being unlocked with the key kept on this device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// It was opened: without a kept key it waits behind its button.
+    Open,
+    /// The person asked: without a kept key the card asks for the code.
+    Ask,
 }
 enum Security {
     History,
@@ -63,8 +82,8 @@ enum Security {
     Unlock,
     Review(String),
     Disable(Op),
-    /// The current recovery code, or the old six-digit PIN when true.
-    Renew(bool),
+    /// The current recovery code, or the old six-digit PIN.
+    Renew,
     Replacement(Secret, String, bool),
     Migration(String),
     Password(String),
@@ -130,8 +149,6 @@ enum Button {
     Differ,
     /// The box that says the new recovery code was saved.
     Saved,
-    /// Switches the recovery code field to six PIN boxes and back.
-    PinSwitch,
 }
 struct BoxArea {
     x: i32,
@@ -178,7 +195,7 @@ impl Panel {
     fn backup_input(&self) -> bool {
         matches!(
             self.security,
-            Some(Security::Renew(_) | Security::Password(_) | Security::History | Security::Unlock)
+            Some(Security::Renew | Security::Password(_) | Security::History | Security::Unlock)
         )
     }
     fn editable(&self) -> bool {
@@ -196,12 +213,42 @@ impl Panel {
         }
         self.conversation.is_none() || self.current().is_some_and(Conversation::plain)
     }
-    /// The person said this encrypted conversation's numbers differ. As on
-    /// web, the mark only counts while encryption is on; a plain
-    /// conversation goes through its own question about sending in the
-    /// clear.
+    /// This encrypted conversation's safety code is not the one confirmed:
+    /// the person said the numbers differ, or the unlock opened it read only
+    /// because the code changed. As on web, this only counts while
+    /// encryption is on; a plain conversation goes through its own question
+    /// about sending in the clear.
     pub(super) fn differs_from(&self, c: &Conversation) -> bool {
-        c.encryption.as_ref().is_some_and(|e| e.state == "on") && self.mismatch.contains(&c.peer.id)
+        encrypted(c)
+            && (self.standing.get(&c.peer.id) == Some(&Verification::Differs)
+                || (self.history || self.changed)
+                    && self
+                        .conversation
+                        .as_ref()
+                        .is_some_and(|(id, _)| *id == c.id))
+    }
+    /// A call may start here: the conversation allows it and, when it is
+    /// encrypted, its safety code was not said to differ.
+    pub(super) fn callable(&self, c: &Conversation) -> bool {
+        self.can_call(c) && !self.differs_from(c)
+    }
+    /// The open card's refusal, with the attempts left after a wrong code.
+    pub(super) fn refusal(&self) -> std::borrow::Cow<'static, str> {
+        let wrong = language::worker_message(stellarr_client::encryption::WRONG_CODE);
+        match self.backup.and_then(|b| b.remaining) {
+            Some(n) if self.notice == wrong && self.backup_input() => wrong_code(n).into(),
+            _ => self.notice.into(),
+        }
+    }
+    /// Drops what the device decrypted on the open page.
+    fn seal_page(&mut self) {
+        if let Some((_, page)) = &mut self.conversation {
+            for message in page.messages.iter_mut().filter(|m| m.decrypted) {
+                message.decrypted = false;
+                drop(Secret::new(std::mem::take(&mut message.content)));
+                message.attachments.clear();
+            }
+        }
     }
     pub fn cursor(&self) -> Cursor {
         match self.hover {
@@ -374,6 +421,7 @@ impl ChatScene {
         self.focus = Focus::default();
         self.social = Panel {
             ringing: std::mem::take(&mut self.social.ringing),
+            keyless: self.social.keyless,
             open: true,
             pending: true,
             ..Default::default()
@@ -415,6 +463,10 @@ impl ChatScene {
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
         if let View::Encryption(report) = view {
+            // The settings may have put the account key on this device.
+            if matches!(&report, stellarr_client::encryption::Report::Status(s) if s.unlocked) {
+                self.social.keyless = false;
+            }
             self.encryption_report(report);
             return None;
         }
@@ -433,6 +485,28 @@ impl ChatScene {
     fn social_view(&mut self, view: View) -> Option<String> {
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
+            return None;
+        }
+        // Lookups nothing waits on: they leave the notice and the pending
+        // state alone.
+        if let View::Verification(peer, kept) = view {
+            self.social.standing.insert(peer, kept);
+            return None;
+        }
+        if let View::BackupState(backup) = view {
+            let p = &mut self.social;
+            let pin = p.pin();
+            p.backup = Some(backup);
+            if p.pin() != pin {
+                // The field changes kind: what was typed for the other goes.
+                drop(Secret::new(std::mem::take(&mut p.field).body));
+            }
+            return None;
+        }
+        if let View::Error(msg) = view
+            && let Some(why) = self.social.kept.take()
+        {
+            self.kept_refused(msg, why);
             return None;
         }
         if matches!(view, View::AccountChanged | View::Changed(..)) {
@@ -533,7 +607,8 @@ impl ChatScene {
                     p.unlocked = false;
                     p.history = false;
                     p.security = None;
-                    p.verified = None;
+                    p.kept = None;
+                    p.changed = false;
                     p.extra = Default::default();
                     p.files.clear();
                     p.retry = None;
@@ -551,6 +626,8 @@ impl ChatScene {
             return None;
         }
         if matches!(view, View::AccountChanged) {
+            // The account key changed: this device may keep the new one.
+            p.keyless = false;
             if let Some(c) = p
                 .current()
                 .filter(|c| !c.plain() || p.history || p.unlocked)
@@ -569,7 +646,6 @@ impl ChatScene {
                     "Kontosicherheit geändert."
                 );
             }
-            p.verified = None;
             return None;
         }
         if let View::Changed(id, _) = &view
@@ -625,19 +701,14 @@ impl ChatScene {
                 p.unlocked = false;
                 p.history = false;
                 p.rotate = false;
-                p.verified = None;
+                p.kept = None;
+                p.changed = false;
                 p.extra = Default::default();
                 p.hover = None;
                 p.pressed = None;
                 p.confirm = None;
                 p.home.focus = None;
-                if let Some((_, page)) = &mut p.conversation {
-                    for message in page.messages.iter_mut().filter(|m| m.decrypted) {
-                        message.decrypted = false;
-                        drop(Secret::new(std::mem::take(&mut message.content)));
-                        message.attachments.clear();
-                    }
-                }
+                p.seal_page();
                 p.notice = tr!(
                     "Zmiana zabezpieczeń rozmowy.",
                     "Chat security changed.",
@@ -656,7 +727,9 @@ impl ChatScene {
             | View::Changed(..)
             | View::Sync(_)
             | View::Profile(..)
-            | View::Encryption(_) => {
+            | View::Encryption(_)
+            | View::BackupState(_)
+            | View::Verification(..) => {
                 unreachable!()
             }
             View::Invited(name, answer, list) => {
@@ -669,8 +742,6 @@ impl ChatScene {
                 p.list = list;
                 self.friends_synced();
             }
-            // Answers the direct message dialogs ask for; nothing sends them yet.
-            View::BackupState(_) | View::Verification(..) => {}
             // What waits is listed in the scheduled dialog, read from the
             // author's list; nothing here asks for a conversation's own.
             View::Schedule(..) => {}
@@ -727,33 +798,56 @@ impl ChatScene {
             }
             View::Prepared(code) => {
                 p.saved = false;
+                // Keys set up here may be kept on this device.
+                p.keyless &= code.is_some();
                 p.security = Some(code.map_or(Security::Enable, Security::Backup))
             }
             View::Reviewed(code, false) => {
                 p.differed = false;
                 p.security = Some(Security::Review(code))
             }
-            View::Reviewed(code, true) => {
-                // The numbers match: the next step is the code that unlocks.
-                if let Some(c) = p.current() {
-                    let peer = c.peer.id.clone();
-                    p.mismatch.remove(&peer);
+            View::Reviewed(_, true) => {
+                // The device keeps the match. A locked or read-only
+                // conversation opens next, with the kept key or the code.
+                p.differed = false;
+                p.security = None;
+                p.changed = false;
+                if let Some(peer) = p.current().map(|c| c.peer.id.clone()) {
+                    p.standing.remove(&peer);
                 }
-                p.verified = Some(code);
-                p.security = p.code().then_some(Security::Unlock);
+                if p.code() {
+                    self.unlock_kept(Kept::Ask);
+                } else {
+                    p.notice = tr!("Kod zgodny.", "Codes match.", "Codes stimmen überein.");
+                    self.look_up();
+                }
             }
             View::History(id, page) => {
-                if p.current().is_some_and(|c| c.id == id) {
+                p.kept = None;
+                if let Some(c) = p.current().filter(|c| c.id == id) {
+                    // An encrypted conversation answers read only when its
+                    // safety code changed or was said to differ.
+                    let changed = encrypted(c);
+                    // The account key opened it, so this device keeps it.
+                    p.keyless &= !changed;
                     p.history = true;
                     p.unlocked = false;
                     p.security = None;
                     p.scroll = 0;
-                    p.notice = tr!(
-                        "Tylko historia · otwórz rozmowę ponownie, aby wrócić.",
-                        "History only · reopen the chat to return.",
-                        "Nur Verlauf · Chat erneut öffnen, um zurückzukehren."
-                    );
+                    p.notice = if changed {
+                        p.friends.call = None;
+                        language::worker_message(stellarr_client::encryption::CODE_CHANGED)
+                    } else {
+                        tr!(
+                            "Tylko historia · otwórz rozmowę ponownie, aby wrócić.",
+                            "History only · reopen the chat to return.",
+                            "Nur Verlauf · Chat erneut öffnen, um zurückzukehren."
+                        )
+                    };
                     p.conversation = Some((id, page));
+                    if changed {
+                        self.look_up();
+                    }
                 }
             }
             View::Safety(code) => {
@@ -766,10 +860,20 @@ impl ChatScene {
                     p.profile = None;
                 }
                 // A card stays open with the refusal in it; what was typed
-                // went with the attempt. Interim: the core's count of attempts
-                // left replaces the plain refusal on the unlock card
-                // (`e2ee.unlock.wrong.*`).
+                // went with the attempt.
                 p.notice = language::worker_message(msg);
+                if msg == stellarr_client::encryption::WRONG_CODE {
+                    // The attempts left come with the backup's state.
+                    if let Some(b) = &mut p.backup {
+                        b.remaining = None;
+                    }
+                    self.quietly(Op::BackupState);
+                } else if msg == stellarr_client::encryption::CODE_CHANGED {
+                    // An unlock or a send refused because the code changed:
+                    // the note under the transcript offers the comparison.
+                    p.changed = p.current().is_some_and(encrypted);
+                    self.look_up();
+                }
             }
             View::Replacement(code, ticket, legacy) => {
                 p.saved = false;
@@ -782,10 +886,21 @@ impl ChatScene {
                     "Wiederherstellungscode geändert."
                 );
                 p.security = None;
+                // The new backup's key is kept here: a locked conversation
+                // opens with it.
+                p.keyless = false;
+                if p.code() && !p.history {
+                    self.unlock_kept(Kept::Open);
+                }
             }
             View::Unlocked(id, page) => {
+                p.kept = None;
                 if p.current().is_some_and(|c| c.id == id) {
+                    // A code typed now is kept on this device.
+                    p.keyless = false;
                     p.unlocked = true;
+                    p.history = false;
+                    p.changed = false;
                     p.security = None;
                     p.rotate = false;
                     p.scroll = 0;
@@ -795,8 +910,16 @@ impl ChatScene {
                         .all(|m| m.encrypted.is_none() || m.decrypted);
                     p.conversation = Some((id.clone(), page));
                     p.restore_profile(true);
+                    // A call from a Friends row waited for the key.
+                    if let Some(peer) = p.friends.call.take()
+                        && let Some(c) = p.current().filter(|c| c.peer.id == peer && p.callable(c))
+                        && let Some(v) = self.voice.as_mut().filter(|v| v.current.is_none())
+                    {
+                        v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
+                    }
+                    self.look_up();
                     if mark {
-                        p.read_local(&id);
+                        self.social.read_local(&id);
                         return Some(id);
                     }
                 }
@@ -810,6 +933,8 @@ impl ChatScene {
                 p.history = false;
                 p.security = None;
                 p.rotate = false;
+                p.kept = None;
+                p.changed = false;
                 p.list = list;
                 p.conversation = None;
                 p.extra = Default::default();
@@ -830,6 +955,8 @@ impl ChatScene {
                 p.history = false;
                 p.security = None;
                 p.rotate = false;
+                p.kept = None;
+                p.changed = false;
                 p.field = Draft::default();
                 p.retry = None;
                 p.files.clear();
@@ -845,13 +972,20 @@ impl ChatScene {
                 p.friends.menu = None;
                 p.friends.ask = None;
                 // A call from a Friends row waits for the verified conversation.
-                if let Some(peer) = p.friends.call.take()
-                    && let Some(c) = p.current().filter(|c| c.peer.id == peer && p.can_call(c))
+                let call = p.friends.call.take();
+                if let Some(peer) = &call
+                    && let Some(c) = p.current().filter(|c| c.peer.id == *peer && p.callable(c))
                     && let Some(v) = self.voice.as_mut().filter(|v| v.current.is_none())
                 {
                     v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
                 }
+                // An encrypted one opens with the key kept on this device,
+                // and the call waits for that.
+                self.unlock_kept(Kept::Open);
                 let p = &mut self.social;
+                if p.kept.is_some() {
+                    p.friends.call = call;
+                }
                 if mark {
                     p.read_local(&id);
                     return Some(id);
@@ -1294,27 +1428,13 @@ impl ChatScene {
                 p.security = Some(Security::History);
                 p.notice = "";
                 p.hover = None;
+                // An old PIN backup asks for the PIN.
+                self.quietly(Op::BackupState);
                 return;
             }
             Button::Unlock => {
-                if !p.code() {
-                    return;
-                }
-                // The composer is closed while the conversation is locked;
-                // the card's field starts empty.
-                drop(Secret::new(std::mem::take(&mut p.field).body));
-                p.security = Some(Security::Unlock);
-                p.notice = "";
-                p.hover = None;
-                return;
-            }
-            // Interim: the core's flag for a backup still under the old PIN
-            // (web's `migrationRequired`) replaces this switch.
-            Button::PinSwitch => {
-                if let Some(Security::Renew(pin)) = &mut p.security {
-                    *pin = !*pin;
-                    drop(Secret::new(std::mem::take(&mut p.field).body));
-                    p.notice = "";
+                if p.code() && !p.history && p.kept.is_none() {
+                    self.unlock_kept(Kept::Ask);
                 }
                 return;
             }
@@ -1331,10 +1451,12 @@ impl ChatScene {
                 if let (Some(Security::Compare(_) | Security::Review(_)), Some(c)) =
                     (&p.security, p.current())
                 {
-                    // Writing waits until the numbers are compared again.
-                    p.mismatch.insert(c.peer.id.clone());
+                    // Writing and calls wait until the numbers are compared
+                    // again; the device keeps that across restarts.
+                    let peer = c.peer.id.clone();
+                    p.standing.insert(peer.clone(), Verification::Differs);
                     p.differed = true;
-                    p.verified = None;
+                    self.quietly(Op::Differ(peer));
                 }
                 return;
             }
@@ -1359,9 +1481,10 @@ impl ChatScene {
                     );
                     return;
                 }
-                p.security = Some(Security::Renew(false));
+                p.security = Some(Security::Renew);
                 p.notice = "";
                 p.hover = None;
+                self.quietly(Op::BackupState);
                 return;
             }
             Button::Back if p.security.is_some() => {
@@ -1385,14 +1508,14 @@ impl ChatScene {
             // Numbers said to differ are not confirmed from the same card.
             Button::Confirm if p.differs() => return,
             Button::Confirm => match &p.security {
-                Some(Security::Review(pin)) => {
+                // The device keeps the confirmed code, as web does.
+                Some(Security::Review(pin) | Security::Compare(pin)) => {
                     let Some(c) = p.current() else { return };
                     Op::Review(c.id.clone(), c.peer.id.clone(), Some(pin.clone()))
                 }
                 Some(Security::Disable(op)) => {
                     let op = op.clone();
                     p.security = None;
-                    p.verified = None;
                     p.extra = Default::default();
                     op
                 }
@@ -1410,29 +1533,12 @@ impl ChatScene {
                     return;
                 }
                 Some(
-                    Security::Renew(_)
-                    | Security::Password(_)
-                    | Security::History
-                    | Security::Unlock,
+                    Security::Renew | Security::Password(_) | Security::History | Security::Unlock,
                 ) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 Some(Security::Enable) => {
                     let Some(c) = p.current() else { return };
                     Op::Enable(c.id.clone(), !c.plain())
-                }
-                Some(Security::Compare(code)) => {
-                    if let Some(c) = p.current() {
-                        let peer = c.peer.id.clone();
-                        p.mismatch.remove(&peer);
-                    }
-                    p.verified = Some(code.clone());
-                    p.security = None;
-                    p.notice = tr!(
-                        "Kod zgodny · do końca sesji",
-                        "Codes match · until session ends",
-                        "Codes stimmen · bis Sitzungsende"
-                    );
-                    return;
                 }
                 None => return,
             },
@@ -1441,7 +1547,7 @@ impl ChatScene {
                 return;
             }
             Button::Call => {
-                if let Some(c) = p.current().filter(|c| p.can_call(c))
+                if let Some(c) = p.current().filter(|c| p.callable(c))
                     && let Some(v) = &mut self.voice
                     && v.current.is_none()
                 {
@@ -1466,6 +1572,32 @@ impl ChatScene {
                 self.camera_pill();
                 return;
             }
+            // An unlocked conversation gets its new key at once, with the
+            // key kept here or the recovery code.
+            Button::Rotate if p.unlocked => {
+                if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+                    p.notice = tr!(
+                        "Zakończ połączenie przed zmianą.",
+                        "End the call before switching.",
+                        "Vor dem Wechsel auflegen."
+                    );
+                    return;
+                }
+                if !p.field.body.is_empty() || !p.files.is_empty() {
+                    p.notice = tr!(
+                        "Najpierw wyczyść szkic.",
+                        "Clear the draft first.",
+                        "Erst den Entwurf löschen."
+                    );
+                    return;
+                }
+                // The core locks the keys first: what they opened goes.
+                p.rotate = true;
+                p.unlocked = false;
+                p.seal_page();
+                self.unlock_kept(Kept::Ask);
+                return;
+            }
             Button::Rotate => {
                 p.rotate = !p.rotate;
                 return;
@@ -1482,6 +1614,7 @@ impl ChatScene {
                     unread: p.unread,
                     list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
+                    keyless: p.keyless,
                     ..Default::default()
                 };
                 self.focus.focused = Some(Control::Input);
@@ -1524,6 +1657,23 @@ impl ChatScene {
                         let Some(c) = p.current() else { return };
                         Op::History(c.id.clone(), c.peer.id.clone(), value)
                     }
+                    // The core opens an old PIN backup only to move it to a
+                    // recovery code, as web asks right after such an unlock.
+                    Some(Security::Unlock | Security::History) if p.pin() => {
+                        if self
+                            .voice
+                            .as_ref()
+                            .is_some_and(|v| v.current.is_some() || v.source().is_some())
+                        {
+                            p.notice = tr!(
+                                "Zakończ połączenie przed zmianą kodu.",
+                                "End the call before changing the code.",
+                                "Vor dem Codewechsel auflegen."
+                            );
+                            return;
+                        }
+                        Op::RenewBackup(value)
+                    }
                     Some(Security::Unlock) if !value.reveal().is_empty() => {
                         let Some(c) = p.current() else { return };
                         (if p.rotate { Op::Rotate } else { Op::Unlock })(
@@ -1532,9 +1682,7 @@ impl ChatScene {
                             value,
                         )
                     }
-                    Some(Security::Renew(_)) if !value.reveal().is_empty() => {
-                        Op::RenewBackup(value)
-                    }
+                    Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
                     Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
                     _ => return,
                 }
@@ -1717,7 +1865,7 @@ impl ChatScene {
                     "Transfer… Esc to cancel",
                     "Übertragung… Esc zum Abbruch"
                 )
-            } else if p.pending {
+            } else if p.pending || p.kept.is_some() {
                 tr!("Łączenie…", "Connecting…", "Verbinde…")
             } else if p.notice.is_empty()
                 && let Some(file) = &filename
@@ -1944,6 +2092,112 @@ impl ChatScene {
         self.relayout();
         self.take_action()
     }
+    /// Asks the core for something the panel only shows, unless another
+    /// operation is about to leave. Nothing waits on it.
+    fn quietly(&mut self, op: Op) -> bool {
+        if self.action.is_some() {
+            return false;
+        }
+        self.action = Some(Action::Social(op));
+        true
+    }
+    /// Looks up what this device keeps about the open conversation's safety
+    /// code.
+    fn look_up(&mut self) {
+        if let Some(c) = self.social.current().filter(|c| encrypted(c)) {
+            let peer = c.peer.id.clone();
+            self.quietly(Op::Verification(peer));
+        }
+    }
+    /// Unlocks the open encrypted conversation with the key kept on this
+    /// device, as web opens one once the account is unlocked. Without a kept
+    /// key, `Kept::Ask` opens the card for the recovery code.
+    fn unlock_kept(&mut self, why: Kept) {
+        let p = &self.social;
+        let Some(c) = p.current().filter(|c| encrypted(c)) else {
+            return;
+        };
+        // An empty code is the core's way of saying "the kept key".
+        let op = (if p.rotate { Op::Rotate } else { Op::Unlock })(
+            c.id.clone(),
+            c.peer.id.clone(),
+            Secret::new(String::new()),
+        );
+        if !p.keyless && self.quietly(op) {
+            self.social.kept = Some(why);
+        } else if why == Kept::Ask {
+            self.ask_code();
+        } else {
+            // Still locked: a code kept as differing shows at once.
+            self.look_up();
+        }
+    }
+    /// The card for the recovery code, or the old PIN once the backup says so.
+    fn ask_code(&mut self) {
+        let p = &mut self.social;
+        // The composer is closed while the conversation is locked; the
+        // card's field starts empty.
+        drop(Secret::new(std::mem::take(&mut p.field).body));
+        p.security = Some(Security::Unlock);
+        p.notice = "";
+        p.hover = None;
+        self.quietly(Op::BackupState);
+    }
+    /// The core refused the unlock with the kept key.
+    fn kept_refused(&mut self, msg: &'static str, why: Kept) {
+        let p = &mut self.social;
+        p.friends.call = None;
+        if p.history && p.current().is_some_and(encrypted) {
+            // The try locked the keys: what the read-only view decrypted
+            // goes with them.
+            p.history = false;
+            p.seal_page();
+        }
+        if msg == stellarr_client::encryption::CODE_CHANGED {
+            // The code is compared before any key opens it.
+            p.changed = true;
+            p.rotate = false;
+            p.notice = language::worker_message(msg);
+        } else if why == Kept::Ask {
+            // The card asks for the code, with any other refusal in it.
+            p.keyless |= msg == NO_KEPT_KEY;
+            self.ask_code();
+            if msg != NO_KEPT_KEY {
+                self.social.notice = language::worker_message(msg);
+            }
+            return;
+        } else if msg == NO_KEPT_KEY {
+            p.keyless = true;
+        } else {
+            p.notice = language::worker_message(msg);
+        }
+        self.look_up();
+    }
+}
+
+/// Encryption is on in this conversation.
+fn encrypted(c: &Conversation) -> bool {
+    c.encryption.as_ref().is_some_and(|e| e.state == "on")
+}
+/// A wrong recovery code and the attempts left, as web words it.
+fn wrong_code(count: u32) -> String {
+    match count {
+        1 => tr_fmt!(
+            "Błędny kod. Została {count} próba, potem kopia kluczy zostanie usunięta.",
+            "Wrong code. {count} attempt left, then the key backup is deleted.",
+            "Falscher Code. Noch {count} Versuch, dann wird die Schlüsselsicherung gelöscht."
+        ),
+        n if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => tr_fmt!(
+            "Błędny kod. Zostały {count} próby, potem kopia kluczy zostanie usunięta.",
+            "Wrong code. {count} attempts left, then the key backup is deleted.",
+            "Falscher Code. Noch {count} Versuche, dann wird die Schlüsselsicherung gelöscht."
+        ),
+        _ => tr_fmt!(
+            "Błędny kod. Zostało {count} prób, potem kopia kluczy zostanie usunięta.",
+            "Wrong code. {count} attempts left, then the key backup is deleted.",
+            "Falscher Code. Noch {count} Versuche, dann wird die Schlüsselsicherung gelöscht."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -2012,14 +2266,18 @@ mod tests {
             next_cursor: None,
         }
     }
+    /// A device that keeps no account key: encrypted conversations wait for
+    /// the recovery code. Tests of the kept key clear `keyless`.
     pub(super) fn chat() -> ChatScene {
-        ChatScene::connected(
+        let mut scene = ChatScene::connected(
             960,
             640,
             "Klub".into(),
             "Leon".into(),
             vec!["ogólny".into(), "podróże".into()],
-        )
+        );
+        scene.social.keyless = true;
+        scene
     }
     pub(super) fn click(scene: &mut ChatScene, rect: Rect) {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
@@ -2392,14 +2650,13 @@ mod tests {
             .as_mut()
             .unwrap()
             .capture(Some(stellarr_client::voice::Source::Screen));
-        scene.social.verified = Some("old".into());
         scene.social_result(View::Changed(
             "dm".into(),
             state().conversations.remove(0).encryption,
         ));
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         assert!(scene.voice.as_ref().unwrap().direct().is_none());
-        assert!(!scene.social.unlocked && scene.social.verified.is_none());
+        assert!(!scene.social.unlocked);
         assert!(
             scene
                 .social
