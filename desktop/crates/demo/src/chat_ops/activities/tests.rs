@@ -681,7 +681,7 @@ fn the_host_swaps_the_activity_after_a_question() {
     };
     swap(&mut c);
     // Refused: the card says why and the running room stays as it was.
-    let refusal = "Tylko prowadzący może zmienić aktywność.";
+    let refusal = "Zmienić aktywność może tylko osoba, która prowadzi.";
     deliver(
         &mut c,
         View::Refused(VOICE.into(), Some(KOMETA.into()), refusal),
