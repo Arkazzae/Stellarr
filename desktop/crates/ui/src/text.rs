@@ -9,7 +9,7 @@ pub mod mono;
 use crate::paint::{Color, PER_SOURCE, Rect, Surface};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
+/// The baked characters in bake order, see [LATIN].
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
 /// Text as the web sets it on an element: its CSS font size and weight,
@@ -303,13 +303,17 @@ pub fn draw_weighted(
     Face::new(size, weight).draw(surface, x, y, value, color)
 }
 
-// Format version 3 from tools/bake-font.mjs: a four byte header, one
+// Format version 4 from tools/bake-font.mjs: a four byte header, one
 // advance per character in 1/64 pixels, which keeps rounding errors from
-// adding up, Chrome's kerning as a table of character classes, then an
-// eight byte placement record per character and phase followed by
-// tightly packed 8-bit coverage masks. A cut baked with tabular figures
-// has ten more characters, the digits, at the end.
-pub(crate) const GLYPHS: usize = 130;
+// adding up, Chrome's kerning as a table of character classes, how many
+// phases each character has, then an eight byte placement record per
+// character and phase followed by tightly packed 8-bit coverage masks.
+// The first [PHASED] characters and the tabular figures have all four
+// phases; the rest of Latin-1 and Latin Extended-A that Outfit draws,
+// with € ™ −, have phase 0 only. A cut baked with tabular figures has ten
+// more characters, the digits, at the end.
+pub(crate) const GLYPHS: usize = 301;
+const PHASED: usize = 130;
 pub(crate) const FIGURES: usize = 10;
 pub(crate) const PHASES: usize = 4;
 /// One baked cut, its header and records read into typed tables while
@@ -346,6 +350,9 @@ struct Glyph {
     /// class times the number of columns. Row 0 kerns nothing.
     row: u16,
     column: u8,
+    /// Baked at every quarter pixel; otherwise drawn from phase 0 at the
+    /// nearest whole pixel.
+    phased: bool,
     places: [Place; PHASES],
 }
 /// Where a mask starts in the cut's bytes and where it sits from the pen.
@@ -359,25 +366,31 @@ struct Place {
 }
 const fn cut(bin: &'static [u8]) -> Cut {
     let n = u16::from_le_bytes([bin[2], bin[3]]) as usize;
-    assert!(bin[0] == 3 && bin[1] as usize == PHASES && (n == GLYPHS || n == GLYPHS + FIGURES));
-    let mut glyphs = [glyph(bin, n, 0); GLYPHS];
-    let mut i = 1;
+    assert!(bin[0] == 4 && bin[1] as usize == PHASES && (n == GLYPHS || n == GLYPHS + FIGURES));
+    let (start, size) = kerning(bin, n);
+    let counts = start + size;
+    // Records follow the counts, each character's phases together.
+    let mut at = counts + n;
+    let mut glyphs = [glyph(bin, n, 0, at); GLYPHS];
+    let mut i = 0;
     while i < GLYPHS {
-        glyphs[i] = glyph(bin, n, i);
+        assert!(bin[counts + i] as usize == if i < PHASED { PHASES } else { 1 });
+        glyphs[i] = glyph(bin, n, i, at);
+        at += bin[counts + i] as usize * 8;
         i += 1;
     }
     let figures = if n > GLYPHS {
-        let mut f = [glyph(bin, n, GLYPHS); FIGURES];
-        let mut d = 1;
+        let mut f = [glyph(bin, n, GLYPHS, at); FIGURES];
+        let mut d = 0;
         while d < FIGURES {
-            f[d] = glyph(bin, n, GLYPHS + d);
+            f[d] = glyph(bin, n, GLYPHS + d, at);
+            at += PHASES * 8;
             d += 1;
         }
         Some(f)
     } else {
         None
     };
-    let (start, size) = kerning(bin, n);
     let pairs = bin.split_at(start).1.split_at(size).0;
     let columns = bin[4 + 4 * n] as usize;
     Cut {
@@ -399,21 +412,23 @@ const fn kerning(bin: &[u8], n: usize) -> (usize, usize) {
     );
     (classes + 2 * n + 2, 2 * rows * columns)
 }
-/// Character `i` of a cut of `n` characters.
-const fn glyph(bin: &[u8], n: usize, i: usize) -> Glyph {
+/// Character `i` of a cut of `n` characters, its records from `at`.
+const fn glyph(bin: &[u8], n: usize, i: usize, at: usize) -> Glyph {
     let (start, size) = kerning(bin, n);
-    let records = start + size;
     let classes = 4 + 2 * n + 2 * i;
     let columns = bin[4 + 4 * n] as u16;
+    let count = bin[start + size + i] as usize;
+    assert!(count == PHASES || count == 1);
     let mut g = Glyph {
         advance: u16::from_le_bytes([bin[4 + 2 * i], bin[5 + 2 * i]]),
         row: bin[classes] as u16 * columns,
         column: bin[classes + 1],
-        places: [place(bin, records); PHASES],
+        phased: count == PHASES,
+        places: [place(bin, at); PHASES],
     };
-    let mut phase = 0;
-    while phase < PHASES {
-        g.places[phase] = place(bin, records + (i * PHASES + phase) * 8);
+    let mut phase = 1;
+    while phase < count {
+        g.places[phase] = place(bin, at + phase * 8);
         phase += 1;
     }
     g
@@ -457,9 +472,10 @@ fn advance(atlas: &Cut, ch: char) -> u64 {
     atlas.glyphs[index(ch)].advance.into()
 }
 /// Control characters other than tabs and line breaks take no room and
-/// draw nothing, as in the browser.
+/// draw nothing, as in the browser, and nor does a soft hyphen, which
+/// shows only where the browser hyphenates.
 fn hidden(c: char) -> bool {
-    c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')
+    (c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')) || c == '\u{ad}'
 }
 impl Cut {
     /// Chrome's adjustment in 1/64 px between the glyph whose kerning row
@@ -501,33 +517,14 @@ fn index(ch: char) -> usize {
 
 // Indices follow the atlas bake order, checked against CHARACTERS in tests.
 const fn extended_index(c: char) -> Option<usize> {
+    let code = c as usize;
+    if code >= 0xa0 && code < 0x180 {
+        return match LATIN[code - 0xa0] {
+            0 => None,
+            i => Some(i as usize),
+        };
+    }
     Some(match c {
-        'Ą' => 95,
-        'Ć' => 96,
-        'Ę' => 97,
-        'Ł' => 98,
-        'Ń' => 99,
-        'Ó' => 100,
-        'Ś' => 101,
-        'Ź' => 102,
-        'Ż' => 103,
-        'ą' => 104,
-        'ć' => 105,
-        'ę' => 106,
-        'ł' => 107,
-        'ń' => 108,
-        'ó' => 109,
-        'ś' => 110,
-        'ź' => 111,
-        'ż' => 112,
-        'ä' => 113,
-        'ö' => 114,
-        'ü' => 115,
-        'Ä' => 116,
-        'Ö' => 117,
-        'Ü' => 118,
-        'ß' => 119,
-        '·' => 120,
         '…' => 121,
         '–' => 122,
         '—' => 123,
@@ -537,11 +534,40 @@ const fn extended_index(c: char) -> Option<usize> {
         '“' => 127,
         '‘' => 128,
         '•' => 129,
+        '€' => 298,
+        '™' => 299,
+        '−' => 300,
         _ => return None,
     })
 }
+/// Indices of U+00A0 to U+017F in [CHARACTERS], read while compiling;
+/// zero for the soft hyphen and the letters Outfit lacks, which are not
+/// baked and come from the system, as in the browser.
+const LATIN: [u16; 0x180 - 0xa0] = {
+    let b = CHARACTERS.as_bytes();
+    let mut table = [0; 0x180 - 0xa0];
+    let (mut at, mut i) = (0, 0);
+    while at < b.len() {
+        // Two-byte UTF-8 holds U+0080 to U+07FF; longer ones lie beyond.
+        let (code, len) = match b[at] {
+            0..0x80 => (b[at] as usize, 1),
+            0xc0..0xe0 => (
+                ((b[at] as usize & 0x1f) << 6) | (b[at + 1] as usize & 0x3f),
+                2,
+            ),
+            0xe0..0xf0 => (usize::MAX, 3),
+            _ => (usize::MAX, 4),
+        };
+        if code >= 0xa0 && code < 0x180 {
+            table[code - 0xa0] = i as u16;
+        }
+        at += len;
+        i += 1;
+    }
+    table
+};
 fn bundled(c: char) -> bool {
-    c.is_ascii() || extended_index(c).is_some()
+    c.is_ascii() || extended_index(c).is_some() || hidden(c)
 }
 fn units(value: &str) -> impl Iterator<Item = (usize, &str)> {
     value.grapheme_indices(true)
@@ -859,6 +885,12 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
             return (pen + i64::from(glyph.advance) + track, glyph.row);
         }
         let quarter = (pen + 8) >> 4;
+        // Characters baked at phase 0 only take the nearest whole pixel.
+        let quarter = if glyph.phased {
+            quarter
+        } else {
+            (quarter + 2) & !3
+        };
         let phase = (quarter & 3) as u32;
         let p = glyph.places[phase as usize];
         let left = (quarter >> 2) + i64::from(p.left);
@@ -1229,9 +1261,9 @@ mod tests {
         [89, 97, 104, 111, 123, 139, 146, 154, 193, 216, 116, 85, 100, 110, 79, 83, 99, 105, 108, 122, 82, 123, 89],
         [117, 127, 137, 147, 157, 177, 187, 197, 246, 275, 147, 108, 128, 139, 99, 107, 127, 136, 138, 156, 108, 161, 117],
         [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172],
-        [817, 886, 954, 1022, 1115, 1254, 1323, 1393, 1741, 1950, 1045, 766, 906, 991, 708, 754, 898, 959, 975, 1105, 749, 1124, 824],
+        [1959, 2122, 2285, 2449, 2671, 3005, 3172, 3339, 4174, 4674, 2504, 1837, 2170, 2375, 1696, 1806, 2153, 2299, 2337, 2649, 1795, 2693, 1965],
     ];
-    const PINNED_BREAKS: u64 = 0xceee3bd1545423f3;
+    const PINNED_BREAKS: u64 = 0x7f7f38a5478e917a;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
@@ -1256,9 +1288,12 @@ mod tests {
         };
         let first = pass();
         // Every slot misses once; the tabular cut packs only its figures.
-        let slots = u64::from(FONT_CUTS) * PHASES as u64 * (GLYPHS as u64 - 1);
+        // A cut has every phase of the characters baked at four and phase
+        // 0 of the rest; the space and the no-break space have no mask.
+        let per_cut = (PHASES * (PHASED - 1) + GLYPHS - PHASED - 1) as u64;
+        let slots = u64::from(FONT_CUTS) * per_cut;
         assert_eq!(first.0 as u64, slots);
-        let shared = PHASES as u64 * (GLYPHS - 1 - FIGURES) as u64;
+        let shared = per_cut - (PHASES * FIGURES) as u64;
         assert_eq!(first.1, slots - shared);
         assert_eq!(pass(), first);
     }
@@ -1356,15 +1391,25 @@ mod tests {
             let characters = CHARACTERS.chars().chain("0123456789".chars());
             // Masks follow the records phase by phase, in character order.
             let (start, size) = kerning(data.bytes, n);
-            let mut next = start + size + n * PHASES * 8;
+            let records = n + glyphs.iter().filter(|g| g.phased).count() * (PHASES - 1);
+            let mut next = start + size + n + records * 8;
             for phase in 0..PHASES {
-                for (glyph, ch) in glyphs.iter().zip(characters.clone()) {
+                for (k, (glyph, ch)) in glyphs.iter().zip(characters.clone()).enumerate() {
+                    assert_eq!(glyph.phased, !(PHASED..GLYPHS).contains(&k));
                     let p = glyph.places[phase];
+                    if !glyph.phased && phase > 0 {
+                        assert_eq!(p.offset, glyph.places[0].offset);
+                        continue;
+                    }
                     assert!(glyph.advance > 0);
                     assert_eq!(p.offset as usize, next);
-                    assert!(p.top >= 0 && p.top as u32 + u32::from(p.h) <= box_height);
+                    // Masks with every phase are cut at the line box, the
+                    // rest keep their ink, a few pixels past it at most.
+                    let (top, bottom) = (i32::from(p.top), i32::from(p.top) + i32::from(p.h));
+                    let reach = if glyph.phased { 0 } else { 6 };
+                    assert!(top >= -reach && bottom <= box_height as i32 + reach, "{ch}");
                     next += p.mask(data).len();
-                    if ch != ' ' {
+                    if !matches!(ch, ' ' | '\u{a0}') {
                         assert!(p.mask(data).iter().any(|&a| a > 0 && a < 255));
                     }
                 }
