@@ -977,9 +977,7 @@ impl ChatScene {
         if self.activity.picker.is_some() {
             self.paint_picker(s);
         }
-        if self.activity.session.as_ref().is_some_and(|s| s.confirm) {
-            self.paint_confirm(s);
-        }
+        self.paint_confirm(s);
     }
     /// The activity in the room column, under the rails and drawers.
     pub(crate) fn paint_activity_room(&self, s: &mut Surface) {

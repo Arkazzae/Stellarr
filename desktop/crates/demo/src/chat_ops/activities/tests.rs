@@ -509,6 +509,39 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
 }
 
 #[test]
+fn the_end_question_leaves_even_after_the_activity_is_gone() {
+    use stellarr_ui::motion::Reduce;
+    let mut c = scene(1280);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    let hosting = Presence {
+        host: true,
+        ..people()
+    };
+    let playing = state(hosting, board());
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing));
+    let mut window = Surface::recorder(1280, 760);
+    // How many groups are moving, and when the window needs its next frame.
+    let mut frame = |c: &ChatScene, now| {
+        window.frame(now, Reduce::Off);
+        window.reset();
+        c.draw(&mut window);
+        (window.layers().len(), window.next_frame())
+    };
+    assert_eq!(frame(&c, 1000), (0, None));
+    c.session_fire(window::Target::End, 1000);
+    assert_eq!(frame(&c, 1000), (0, Some(1000)));
+    // The scrim with everything on it, and the card.
+    assert_eq!(frame(&c, 1050), (2, Some(1050)));
+    assert_eq!(frame(&c, 1200), (0, None));
+    // The server ended it: the question fades with what it said.
+    deliver(&mut c, View::Closed("room-1".into(), FINISHED));
+    assert!(c.activity.session.is_none());
+    assert_eq!(frame(&c, 2000), (0, Some(2000)));
+    assert_eq!(frame(&c, 2050), (2, Some(2050)));
+    assert_eq!(frame(&c, 2200), (0, None));
+}
+
+#[test]
 fn another_device_and_a_dropped_connection_end_with_their_reason() {
     let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");

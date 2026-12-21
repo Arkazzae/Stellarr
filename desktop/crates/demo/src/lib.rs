@@ -41,6 +41,7 @@ mod channel_panel;
 mod chat_ops;
 mod code;
 mod composer;
+mod dialog;
 pub mod drafts;
 mod editor;
 mod embeds;

@@ -135,6 +135,14 @@ pub(super) fn confirm_title() -> Face {
 pub(super) fn confirm_button() -> Face {
     Face::new(14, 550)
 }
+/// The question before ending, as it is shown.
+#[derive(Clone)]
+struct EndQuestion {
+    /// Its box, its title and what it says by line, and its two buttons.
+    card: (Rect, Vec<String>, Vec<String>, Rect, Rect),
+    ending: bool,
+    focus: Option<Target>,
+}
 /// `.act-id-text b` at 14/600 and `.act-leave-btn` at 13/600.
 pub(super) fn id_face() -> Face {
     Face::new(14, 600)
@@ -1640,21 +1648,38 @@ impl ChatScene {
             }
         }
     }
+    /// The question before ending. It leaves as it came even when the
+    /// activity itself is gone already.
     pub(super) fn paint_confirm(&self, s: &mut Surface) {
-        let g = &self.geometry;
-        let (r, title, detail, cancel, confirm) = self.confirm_box();
-        let session = self.activity.session.as_ref().unwrap();
+        let session = self.activity.session.as_ref();
+        let asked = session.filter(|s| s.confirm).map(|session| EndQuestion {
+            card: self.confirm_box(),
+            ending: session.ending,
+            focus: session.focus,
+        });
+        crate::dialog::show(
+            s,
+            "activity question",
+            &crate::dialog::QUESTION,
+            Color::rgba(0, 0, 0, 150),
+            asked,
+            |question| question.card.0,
+            |s, question| self.paint_end_question(s, question),
+        );
+    }
+    fn paint_end_question(&self, s: &mut Surface, question: &EndQuestion) {
+        let (r, title, detail, cancel, confirm) = &question.card;
+        let (r, cancel, confirm) = (*r, *cancel, *confirm);
         let hover = |b: Rect| self.pointer.is_some_and(|(x, y)| b.contains(x, y));
-        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
         s.rounded(r, 14, ROOM);
         s.border(r, 14, 1, LINE);
         let mut y = r.y + 20;
-        for line in &title {
+        for line in title {
             confirm_title().draw(s, r.x + 20, y + 1, line, INK);
             y += 22;
         }
         y += 8;
-        for line in &detail {
+        for line in detail {
             draw(s, r.x + 20, y + 1, line, 13, BODY);
             y += 19;
         }
@@ -1665,20 +1690,20 @@ impl ChatScene {
         s.rounded(
             confirm,
             10,
-            if hover(confirm) && !session.ending {
+            if hover(confirm) && !question.ending {
                 rgb(230, 96, 102)
             } else {
                 rgb(214, 76, 83)
             },
         );
-        let end = if session.ending {
+        let end = if question.ending {
             web!("activities.ending")
         } else {
             web!("activities.end")
         };
         button.draw(s, confirm.x + 14, y, end, WHITE);
         for (t, b) in [(Target::Cancel, cancel), (Target::Confirm, confirm)] {
-            if session.focus == Some(t) {
+            if question.focus == Some(t) {
                 s.border(b, 10, 2, LILAC)
             }
         }
