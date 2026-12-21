@@ -1104,31 +1104,27 @@ impl ChatScene {
         } else {
             (20, 13, b.x + f.pad, b.y + 26)
         };
-        s.with_clip(
-            Rect::new(
-                tx,
-                b.y,
-                (b.width as i32 - (tx - b.x) - 70).max(0) as u32,
-                b.height,
-            ),
-            |s| {
-                if sheet.scope == Scope::NewServer {
-                    // The step line: the mark's bars, the step and its name.
-                    let (lit, label, name) = self.making_steps();
-                    for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
-                        let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
-                        s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
-                    }
-                    draw(s, tx + 31, ty + 2, &label, 13, BODY);
-                    let after = tx + 31 + width(&label, 13) as i32;
-                    draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
-                    return;
+        let room = (b.width as i32 - (tx - b.x) - 70).max(0) as u32;
+        s.with_clip(Rect::new(tx, b.y, room, b.height), |s| {
+            if sheet.scope == Scope::NewServer {
+                // The step line: the mark's bars, the step and its name.
+                let (lit, label, name) = self.making_steps();
+                for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
+                    let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
+                    s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
                 }
-                let (title, detail) = self.bar_text();
-                draw(s, tx, ty, &title, title_size, INK);
-                draw(s, tx, ty + title_size as i32 + 6, detail, detail_size, DIM);
-            },
-        );
+                draw(s, tx + 31, ty + 2, &label, 13, BODY);
+                let after = tx + 31 + width(&label, 13) as i32;
+                draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
+                return;
+            }
+            // A narrow window cuts them with an ellipsis, not mid-letter.
+            let (title, detail) = self.bar_text();
+            let title = crate::shell::ellipsize(&title, title_size, room);
+            let detail = crate::shell::ellipsize(detail, detail_size, room);
+            draw(s, tx, ty, &title, title_size, INK);
+            draw(s, tx, ty + title_size as i32 + 6, &detail, detail_size, DIM);
+        });
         if let Some(r) = target(&Hit::Close) {
             if hover_at(r) {
                 s.rounded(r, 8, OVER);
