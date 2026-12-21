@@ -3,7 +3,6 @@
 use super::*;
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
-use composer::chips::Part;
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -678,22 +677,8 @@ impl ChatScene {
                 }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 ShowScheduled => web!("scheduled.bar.show"),
-                // Numbered as the conversation's chips are: a file's name
-                // could say more than a reader should hear aloud.
                 Chip(i, part) => {
-                    let n = i + 1;
-                    item = match part {
-                        Part::Remove => tr_fmt!(
-                            "Usuń załącznik {n}",
-                            "Remove attachment {n}",
-                            "Anhang {n} entfernen"
-                        ),
-                        Part::Retry => tr_fmt!(
-                            "Ponów przesyłanie załącznika {n}",
-                            "Retry uploading attachment {n}",
-                            "Hochladen von Anhang {n} wiederholen"
-                        ),
-                    };
+                    item = composer::chips::chip_name(i, part);
                     about = self.chip_words(i);
                     &item
                 }

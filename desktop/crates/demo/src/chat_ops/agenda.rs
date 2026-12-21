@@ -291,8 +291,8 @@ impl ChatScene {
             ResultView::Error(_) => false,
             _ => return,
         };
-        if let Some((room, words)) = self.chips.scheduled(saved) {
-            self.rooms[room].draft.consume(&words);
+        if let Some((place, words)) = self.chips.scheduled(saved) {
+            self.rooms[place.room].draft.consume(&words);
             self.relayout();
         }
     }

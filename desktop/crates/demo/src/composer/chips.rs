@@ -2,7 +2,8 @@
 //! queue keeps them: each file uploads as soon as it is added, its chip over
 //! the field says how that is going, and the message goes out with the
 //! files once every one is on the server. Removing a chip stops its upload.
-//! The chips belong to their channel and wait there while another is open.
+//! The chips belong to their channel, or to a thread in it, and wait there
+//! while another is open.
 use super::*;
 use std::collections::HashMap;
 use stellarr_client::chat_ops::{
@@ -96,40 +97,76 @@ pub(crate) fn refused(refusal: Refusal) -> &'static str {
     }
 }
 
-/// Every channel's chips, and the requests for the worker they make.
+/// Where chips wait: a channel's field, or the field of one of its
+/// threads, as the web keeps a queue per channel and thread.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Place {
+    pub(crate) room: usize,
+    /// The thread's first message, for a thread's field.
+    pub(crate) thread: Option<String>,
+}
+impl From<usize> for Place {
+    fn from(room: usize) -> Self {
+        Self { room, thread: None }
+    }
+}
+impl From<&Place> for Place {
+    fn from(place: &Place) -> Self {
+        place.clone()
+    }
+}
+
+/// A chip carried to another place in its row, as the web's chips move
+/// under a drag.
+pub(crate) struct Carry {
+    place: Place,
+    from: usize,
+    /// Where the press was, and where in the chip.
+    start: (i32, i32),
+    grab: (i32, i32),
+    pointer: (i32, i32),
+    /// Moved far enough to be a drag rather than a click.
+    active: bool,
+    /// The chip under the pointer, whose place the carried one takes.
+    over: Option<usize>,
+}
+
+/// Every field's chips, and the requests for the worker they make.
 #[derive(Default)]
 pub(crate) struct Chips {
     next: u64,
-    rooms: HashMap<usize, Vec<Chip>>,
+    rooms: HashMap<Place, Vec<Chip>>,
     /// Uploads to start and stop, apart from the scene's one request.
     outbox: Vec<(usize, Op)>,
-    /// The chips a send in flight carries, by room.
-    sending: HashMap<usize, Vec<u64>>,
+    /// The chips a send in flight carries, by the room that sends: a
+    /// channel sends one message at a time, in its field or a thread's.
+    sending: HashMap<usize, (Place, Vec<u64>)>,
     /// The chips a scheduled message in flight carries, with its words.
-    scheduling: Option<(usize, Vec<u64>, String)>,
+    scheduling: Option<(Place, Vec<u64>, String)>,
     /// Files are held over the window.
     pub(crate) hover: bool,
+    carry: Option<Carry>,
 }
 
 impl Chips {
-    pub(crate) fn list(&self, room: usize) -> &[Chip] {
-        self.rooms.get(&room).map_or(&[], Vec::as_slice)
+    pub(crate) fn list(&self, place: impl Into<Place>) -> &[Chip] {
+        self.rooms.get(&place.into()).map_or(&[], Vec::as_slice)
     }
-    pub(crate) fn any(&self, room: usize) -> bool {
-        !self.list(room).is_empty()
+    pub(crate) fn any(&self, place: impl Into<Place>) -> bool {
+        !self.list(place).is_empty()
     }
     pub(crate) fn anywhere(&self) -> bool {
         self.rooms.values().any(|list| !list.is_empty())
     }
     /// Send waits while any chip has no server id: web `attachmentsBlocked`.
-    pub(crate) fn blocked(&self, room: usize) -> bool {
-        self.list(room)
+    pub(crate) fn blocked(&self, place: impl Into<Place>) -> bool {
+        self.list(place)
             .iter()
             .any(|c| !matches!(c.state, State::Ready(_)))
     }
     /// The chips and their server ids in order, once every one has its id.
-    pub(crate) fn ready(&self, room: usize) -> Option<Vec<(u64, String)>> {
-        self.list(room)
+    pub(crate) fn ready(&self, place: impl Into<Place>) -> Option<Vec<(u64, String)>> {
+        self.list(place)
             .iter()
             .map(|c| match &c.state {
                 State::Ready(id) => Some((c.id, id.clone())),
@@ -138,8 +175,10 @@ impl Chips {
             .collect()
     }
     /// Queues a file and starts its upload; false while ten already wait.
-    pub(crate) fn add(&mut self, room: usize, source: Source) -> bool {
-        let list = self.rooms.entry(room).or_default();
+    pub(crate) fn add(&mut self, place: impl Into<Place>, source: Source) -> bool {
+        let place = place.into();
+        let room = place.room;
+        let list = self.rooms.entry(place).or_default();
         if list.len() >= MAX_ATTACHMENTS {
             return false;
         }
@@ -159,21 +198,35 @@ impl Chips {
         true
     }
     /// Removes the `n`th chip and closes its upload if it still runs.
-    pub(crate) fn remove(&mut self, room: usize, n: usize) -> bool {
-        let Some(list) = self.rooms.get_mut(&room).filter(|l| n < l.len()) else {
+    pub(crate) fn remove(&mut self, place: impl Into<Place>, n: usize) -> bool {
+        let place = place.into();
+        let Some(list) = self.rooms.get_mut(&place).filter(|l| n < l.len()) else {
             return false;
         };
         let chip = list.remove(n);
         if matches!(chip.state, State::Uploading { .. }) {
-            self.outbox.push((room, Op::Detach(chip.id)));
+            self.outbox.push((place.room, Op::Detach(chip.id)));
         }
         true
     }
+    /// Moves the chip at `from` to `to`, as the web's `moveChip` does.
+    pub(crate) fn reorder(&mut self, place: impl Into<Place>, from: usize, to: usize) -> bool {
+        let Some(list) = self.rooms.get_mut(&place.into()) else {
+            return false;
+        };
+        if from == to || from >= list.len() || to >= list.len() {
+            return false;
+        }
+        let chip = list.remove(from);
+        list.insert(to, chip);
+        true
+    }
     /// Uploads a failed chip's file again.
-    pub(crate) fn retry(&mut self, room: usize, n: usize) -> bool {
+    pub(crate) fn retry(&mut self, place: impl Into<Place>, n: usize) -> bool {
+        let place = place.into();
         let Some(chip) = self
             .rooms
-            .get_mut(&room)
+            .get_mut(&place)
             .and_then(|l| l.get_mut(n))
             .filter(|c| c.failed())
         else {
@@ -184,22 +237,23 @@ impl Chips {
             total: chip.size,
         };
         self.outbox
-            .push((room, Op::Attach(chip.id, chip.source.clone())));
+            .push((place.room, Op::Attach(chip.id, chip.source.clone())));
         true
     }
-    /// Drops the chips of channels no longer on the list, stopping their
-    /// uploads, so files out of sight never hold a server switch.
+    /// Drops the chips of channels no longer on the list, and of their
+    /// threads, stopping their uploads, so files out of sight never hold a
+    /// server switch.
     pub(crate) fn retain(&mut self, allowed: &[usize]) {
-        let gone: Vec<usize> = self
+        let gone: Vec<Place> = self
             .rooms
             .keys()
-            .copied()
-            .filter(|room| !allowed.contains(room))
+            .filter(|place| !allowed.contains(&place.room))
+            .cloned()
             .collect();
-        for room in gone {
-            for chip in self.rooms.remove(&room).unwrap_or_default() {
+        for place in gone {
+            for chip in self.rooms.remove(&place).unwrap_or_default() {
                 if matches!(chip.state, State::Uploading { .. }) {
-                    self.outbox.push((room, Op::Detach(chip.id)));
+                    self.outbox.push((place.room, Op::Detach(chip.id)));
                 }
             }
         }
@@ -231,40 +285,43 @@ impl Chips {
         true
     }
     /// The chips a send takes along, kept until the server confirms it.
-    pub(crate) fn send(&mut self, room: usize, chips: Vec<u64>) {
-        self.sending.insert(room, chips);
+    pub(crate) fn send(&mut self, place: impl Into<Place>, chips: Vec<u64>) {
+        let place = place.into();
+        self.sending.insert(place.room, (place, chips));
     }
     /// Only a confirmed send uses up its files, as on the web; after a
     /// refusal they wait for another try.
     pub(crate) fn sent(&mut self, room: usize, confirmed: bool) {
-        if let Some(sent) = self.sending.remove(&room)
+        if let Some((place, sent)) = self.sending.remove(&room)
             && confirmed
-            && let Some(list) = self.rooms.get_mut(&room)
+            && let Some(list) = self.rooms.get_mut(&place)
         {
             list.retain(|c| !sent.contains(&c.id));
         }
     }
-    pub(crate) fn schedule(&mut self, room: usize, chips: Vec<u64>, words: String) {
-        self.scheduling = Some((room, chips, words));
+    pub(crate) fn schedule(&mut self, place: Place, chips: Vec<u64>, words: String) {
+        self.scheduling = Some((place, chips, words));
     }
-    /// A scheduled message with the files was saved, or refused: the room
+    /// A scheduled message with the files was saved, or refused: the field
     /// and words it took when saved.
-    pub(crate) fn scheduled(&mut self, saved: bool) -> Option<(usize, String)> {
-        let (room, sent, words) = self.scheduling.take()?;
+    pub(crate) fn scheduled(&mut self, saved: bool) -> Option<(Place, String)> {
+        let (place, sent, words) = self.scheduling.take()?;
         if !saved {
             return None;
         }
-        if let Some(list) = self.rooms.get_mut(&room) {
+        if let Some(list) = self.rooms.get_mut(&place) {
             list.retain(|c| !sent.contains(&c.id));
         }
-        Some((room, words))
+        Some((place, words))
     }
     pub(crate) fn scheduling(&self) -> bool {
         self.scheduling.is_some()
     }
     /// Whether a scheduled message with chips of `room` waits for its answer.
     pub(crate) fn scheduling_in(&self, room: usize) -> bool {
-        self.scheduling.as_ref().is_some_and(|(r, ..)| *r == room)
+        self.scheduling
+            .as_ref()
+            .is_some_and(|(p, ..)| p.room == room)
     }
 }
 
@@ -288,6 +345,25 @@ pub(crate) struct Strip {
     pub(crate) more_at: Option<Rect>,
     /// What the strip takes over the field, its margin included.
     pub(crate) height: u32,
+}
+impl Strip {
+    /// The chip under the pointer, by its place in the list.
+    fn chip_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.chips
+            .iter()
+            .find(|p| p.frame.contains(x, y))
+            .map(|p| p.n)
+    }
+    /// The chip button under the pointer.
+    fn hit(&self, x: i32, y: i32) -> Option<(usize, Part)> {
+        self.chips.iter().find_map(|p| {
+            if p.retry.is_some_and(|r| r.contains(x, y)) {
+                Some((p.n, Part::Retry))
+            } else {
+                p.remove.contains(x, y).then_some((p.n, Part::Remove))
+            }
+        })
+    }
 }
 
 /// The size of one chip: its width, its status lines and its height.
@@ -419,6 +495,25 @@ pub(crate) enum Part {
     Remove,
 }
 
+/// What a reader hears a chip's button called. Chips are numbered, as the
+/// conversation's are: a file's name could say more than a reader should
+/// hear aloud.
+pub(crate) fn chip_name(n: usize, part: Part) -> String {
+    let n = n + 1;
+    match part {
+        Part::Remove => tr_fmt!(
+            "Usuń załącznik {n}",
+            "Remove attachment {n}",
+            "Anhang {n} entfernen"
+        ),
+        Part::Retry => tr_fmt!(
+            "Ponów przesyłanie załącznika {n}",
+            "Retry uploading attachment {n}",
+            "Hochladen von Anhang {n} wiederholen"
+        ),
+    }
+}
+
 impl ChatScene {
     /// Whether the channel's composer takes files now: a channel to write
     /// in, with its field on screen and no call covering it, as the web
@@ -429,6 +524,10 @@ impl ChatScene {
             && !self.panel.reading()
             && !self.social.open
             && !self.shell.media_open
+    }
+    /// The field that takes files now.
+    pub(crate) fn chip_place(&self) -> Option<Place> {
+        self.takes_chips().then(|| self.active.into())
     }
     /// The strip over the channel's field, laid out for `field` in a window
     /// `h` tall. It never takes more than a quarter of the window.
@@ -456,13 +555,20 @@ impl ChatScene {
     pub(crate) fn over_chips(&self) -> i32 {
         self.over_field() - self.chip_strip().height as i32
     }
-    /// Adds a file to the channel's chips and starts its upload.
+    /// Adds a file to the open field's chips and starts its upload.
     pub(crate) fn add_chip(&mut self, source: Source) {
-        if self.chips.add(self.active, source) {
+        let Some(place) = self.chip_place() else {
+            return;
+        };
+        if self.chips.add(place, source) {
             self.notice("");
         } else {
             self.notice(web!("composer.attachmentLimit"));
         }
+        self.chips_moved();
+    }
+    /// The strip grew or shrank: the transcript over it makes room.
+    pub(crate) fn chips_moved(&mut self) {
         self.relayout();
     }
     /// The retry and remove buttons of the chips on screen, in the web's
@@ -475,27 +581,31 @@ impl ChatScene {
             list.push((Control::Chip(placed.n, Part::Remove), placed.remove));
         }
     }
-    pub(crate) fn press_chip(&mut self, n: usize, part: Part) {
-        let room = self.active;
-        match part {
+    /// Presses a chip's button in the open field. The keyboard's next
+    /// stop comes back: the chip's remove after a retry, a neighbour's
+    /// after a remove, or the field once none is left.
+    pub(crate) fn press_chip(&mut self, n: usize, part: Part) -> Option<(usize, Part)> {
+        let place = self.chip_place()?;
+        let next = match part {
             Part::Retry => {
-                self.chips.retry(room, n);
+                self.chips.retry(&place, n);
+                Some((n, Part::Remove))
             }
             Part::Remove => {
-                if self.chips.remove(room, n) {
+                if self.chips.remove(&place, n) {
                     self.notice("");
                 }
-                // The keyboard stays among the chips, or goes to the field.
-                let left = self.chips.list(room).len();
-                self.focus.focused = if left == 0 {
-                    Some(Control::Input)
-                } else {
-                    Some(Control::Chip(n.min(left - 1), Part::Remove))
-                };
+                let left = self.chips.list(&place).len();
+                (left > 0).then(|| (n.min(left - 1), Part::Remove))
             }
+        };
+        if place.thread.is_none() {
+            self.focus.focused =
+                Some(next.map_or(Control::Input, |(n, part)| Control::Chip(n, part)));
+            self.focus.pressed = None;
         }
-        self.focus.pressed = None;
-        self.relayout();
+        self.chips_moved();
+        next
     }
     /// The worker's word on a chip's upload. False when the view is not one.
     pub(crate) fn chip_result(&mut self, view: &ResultView) -> bool {
@@ -524,101 +634,113 @@ impl ChatScene {
     /// The words a reader hears for a chip's status: its place, the state
     /// and how far its upload has gone.
     pub(crate) fn chip_words(&self, n: usize) -> Option<String> {
-        let chip = self.chips.list(self.active).get(n)?;
+        let chip = self.chips.list(self.chip_place()?).get(n)?;
         let place = tr_fmt!("Załącznik {}", "Attachment {}", "Anhang {}", n + 1);
         Some(match chip.progress() {
             Some(done) => format!("{place}: {} {}%", chip.status(), (done * 100.).round()),
             None => format!("{place}: {}", chip.status()),
         })
     }
+    /// Carries a chip to another place among its strip's: a press on a
+    /// chip, away from its buttons, and a move of a few pixels lift it, and
+    /// letting go over another chip puts it there. True when the event is
+    /// spent; Escape puts the chip back.
+    pub(crate) fn carry_chip(&mut self, e: &Event, strip: &Strip, place: Place) -> bool {
+        match e {
+            Event::Down => {
+                self.chips.carry = None;
+                let Some((x, y)) = self.pointer else {
+                    return false;
+                };
+                if self.chips.list(&place).len() < 2 || strip.hit(x, y).is_some() {
+                    return false;
+                }
+                let Some(placed) = strip.chips.iter().find(|p| p.frame.contains(x, y)) else {
+                    return false;
+                };
+                self.chips.carry = Some(Carry {
+                    place,
+                    from: placed.n,
+                    start: (x, y),
+                    grab: (x - placed.frame.x, y - placed.frame.y),
+                    pointer: (x, y),
+                    active: false,
+                    over: None,
+                });
+                false
+            }
+            Event::Move(x, y) => {
+                let Some(c) = &mut self.chips.carry else {
+                    return false;
+                };
+                if !c.active && x.abs_diff(c.start.0).max(y.abs_diff(c.start.1)) < 5 {
+                    return false;
+                }
+                c.active = true;
+                c.pointer = (*x, *y);
+                c.over = strip.chip_at(*x, *y);
+                self.pointer = Some((*x, *y));
+                self.focus.hovered = None;
+                true
+            }
+            Event::Up => {
+                let Some(c) = self.chips.carry.take().filter(|c| c.active) else {
+                    return false;
+                };
+                if let Some(to) = c.over
+                    && c.place == place
+                    && self.chips.reorder(&place, c.from, to)
+                {
+                    self.chips_moved();
+                }
+                self.focus.pressed = None;
+                true
+            }
+            Event::Key(Key::Escape) => self.chips.carry.take().is_some_and(|c| c.active),
+            Event::Leave | Event::Blur => {
+                self.chips.carry = None;
+                false
+            }
+            _ => false,
+        }
+    }
+    /// The channel strip's drag, ahead of the controls under the pointer.
+    pub(crate) fn carry_channel_chip(&mut self, e: &Event) -> bool {
+        if self.chips.carry.is_none() && !(matches!(e, Event::Down) && self.takes_chips()) {
+            return false;
+        }
+        let strip = self.chip_strip();
+        self.carry_chip(e, &strip, self.active.into())
+    }
     pub(crate) fn paint_chips(&self, s: &mut Surface) {
         let strip = self.chip_strip();
-        let list = self.chips.list(self.active);
+        self.paint_strip(s, &strip, &self.active.into(), |n, part, _| {
+            let c = Control::Chip(n, part);
+            (self.focus.hovered == Some(c), self.focus.focused == Some(c))
+        });
+    }
+    /// Paints a field's strip of chips; `look` says whether a chip's button
+    /// at its rectangle has the pointer and whether it has the keyboard.
+    /// A carried chip stays lifted in its place, as the web's
+    /// `.drag-chosen`, a copy follows the pointer, and a bar marks where it
+    /// would land.
+    pub(crate) fn paint_strip(
+        &self,
+        s: &mut Surface,
+        strip: &Strip,
+        place: &Place,
+        look: impl Fn(usize, Part, Rect) -> (bool, bool),
+    ) {
+        let list = self.chips.list(place);
+        let carry = self
+            .chips
+            .carry
+            .as_ref()
+            .filter(|c| c.active && c.place == *place);
         for placed in &strip.chips {
-            let Some(chip) = list.get(placed.n) else {
-                continue;
-            };
-            let f = placed.frame;
-            s.rounded(f, 10, PANEL);
-            s.border(f, 10, 1, self.role_tint(4, 15));
-            let tile = Rect::new(
-                f.x + 9,
-                f.y + (f.height as i32 - TILE as i32) / 2,
-                TILE,
-                TILE,
-            );
-            s.rounded(tile, 6, OVER);
-            let badge = chip.badge();
-            draw(
-                s,
-                tile.x + (TILE as i32 - width(&badge, 10) as i32) / 2,
-                tile.y + 11,
-                &badge,
-                10,
-                LILAC,
-            );
-            let copy_x = tile.x + TILE as i32 + 8;
-            let button = placed.retry.map_or(placed.remove.x, |r| r.x);
-            let copy_end = (button - 8).min(copy_x + COPY as i32);
-            let copy_height = NAME + STATUS * placed.status.len() as u32;
-            let mut y = f.y + (f.height as i32 - copy_height as i32) / 2;
-            crate::room_header::elide(s, copy_x, y, copy_end, &chip.name, 12, INK);
-            y += NAME as i32;
-            let tone = if chip.failed() { RED } else { DIM };
-            for line in &placed.status {
-                draw(s, copy_x, y, line, 11, tone);
-                y += STATUS as i32;
-            }
-            if let Some(r) = placed.retry {
-                let c = Control::Chip(placed.n, Part::Retry);
-                if self.focus.hovered == Some(c) {
-                    s.rounded(r, 6, OVER)
-                }
-                if self.focus.focused == Some(c) {
-                    s.border(r, 6, 2, LILAC)
-                }
-                let label = web!("attachment.retry");
-                draw(
-                    s,
-                    r.x + (r.width as i32 - width(label, 11) as i32) / 2,
-                    r.y + (r.height as i32 - 14) / 2,
-                    label,
-                    11,
-                    LILAC,
-                );
-            }
-            let c = Control::Chip(placed.n, Part::Remove);
-            let x = placed.remove;
-            let hover = self.focus.hovered == Some(c);
-            let mark = Rect::new(
-                x.x + (x.width as i32 - 20) / 2,
-                x.y + (x.height as i32 - 20) / 2,
-                20,
-                20,
-            );
-            if hover {
-                s.rounded(mark, 6, OVER)
-            }
-            if self.focus.focused == Some(c) {
-                s.border(Rect::new(mark.x - 2, mark.y - 2, 24, 24), 8, 2, LILAC)
-            }
-            icon(
-                s,
-                "x",
-                mark.x + 4,
-                mark.y + 4,
-                12,
-                if hover { RED } else { DIM },
-            );
-            // How far the upload is, along the chip's lower edge: the web
-            // only says it is under way.
-            if let Some(done) = chip.progress() {
-                let track = Rect::new(f.x + 10, f.y + f.height as i32 - 4, f.width - 20, 2);
-                s.rounded(track, 1, OVER);
-                let fill = (f64::from(track.width) * done).round() as u32;
-                if fill > 0 {
-                    s.rounded(Rect::new(track.x, track.y, fill, 2), 1, LILAC);
-                }
+            if let Some(chip) = list.get(placed.n) {
+                let lifted = carry.is_some_and(|c| c.from == placed.n);
+                self.paint_chip(s, placed, chip, lifted, &look);
             }
         }
         if let Some(r) = strip.more_at {
@@ -633,6 +755,130 @@ impl ChatScene {
                 12,
                 BODY,
             );
+        }
+        let Some(c) = carry else {
+            return;
+        };
+        if let Some(to) = c.over.filter(|to| *to != c.from)
+            && let Some(target) = strip.chips.iter().find(|p| p.n == to)
+        {
+            let f = target.frame;
+            let x = if c.from < to {
+                f.x + f.width as i32 + GAP / 2 - 1
+            } else {
+                f.x - GAP / 2 - 1
+            };
+            s.rounded(Rect::new(x, f.y, 2, f.height), 1, LILAC);
+        }
+        if let (Some(placed), Some(chip)) =
+            (strip.chips.iter().find(|p| p.n == c.from), list.get(c.from))
+        {
+            let dx = c.pointer.0 - c.grab.0 - placed.frame.x;
+            let dy = c.pointer.1 - c.grab.1 - placed.frame.y;
+            let moved = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.width, r.height);
+            let copy = Placed {
+                n: placed.n,
+                frame: moved(placed.frame),
+                status: placed.status.clone(),
+                retry: placed.retry.map(moved),
+                remove: moved(placed.remove),
+            };
+            self.paint_chip(s, &copy, chip, true, &|_, _, _| (false, false));
+        }
+    }
+    fn paint_chip(
+        &self,
+        s: &mut Surface,
+        placed: &Placed,
+        chip: &Chip,
+        lifted: bool,
+        look: &impl Fn(usize, Part, Rect) -> (bool, bool),
+    ) {
+        let f = placed.frame;
+        if lifted {
+            s.shadow(f, 10, 4, 14, Color::rgba(0, 0, 0, 115));
+            s.rounded(f, 10, OVER);
+        } else {
+            s.rounded(f, 10, PANEL);
+        }
+        s.border(f, 10, 1, self.role_tint(4, 15));
+        let tile = Rect::new(
+            f.x + 9,
+            f.y + (f.height as i32 - TILE as i32) / 2,
+            TILE,
+            TILE,
+        );
+        s.rounded(tile, 6, OVER);
+        let badge = chip.badge();
+        draw(
+            s,
+            tile.x + (TILE as i32 - width(&badge, 10) as i32) / 2,
+            tile.y + 11,
+            &badge,
+            10,
+            LILAC,
+        );
+        let copy_x = tile.x + TILE as i32 + 8;
+        let button = placed.retry.map_or(placed.remove.x, |r| r.x);
+        let copy_end = (button - 8).min(copy_x + COPY as i32);
+        let copy_height = NAME + STATUS * placed.status.len() as u32;
+        let mut y = f.y + (f.height as i32 - copy_height as i32) / 2;
+        crate::room_header::elide(s, copy_x, y, copy_end, &chip.name, 12, INK);
+        y += NAME as i32;
+        let tone = if chip.failed() { RED } else { DIM };
+        for line in &placed.status {
+            draw(s, copy_x, y, line, 11, tone);
+            y += STATUS as i32;
+        }
+        if let Some(r) = placed.retry {
+            let (hover, focus) = look(placed.n, Part::Retry, r);
+            if hover {
+                s.rounded(r, 6, OVER)
+            }
+            if focus {
+                s.border(r, 6, 2, LILAC)
+            }
+            let label = web!("attachment.retry");
+            draw(
+                s,
+                r.x + (r.width as i32 - width(label, 11) as i32) / 2,
+                r.y + (r.height as i32 - 14) / 2,
+                label,
+                11,
+                LILAC,
+            );
+        }
+        let x = placed.remove;
+        let (hover, focus) = look(placed.n, Part::Remove, x);
+        let mark = Rect::new(
+            x.x + (x.width as i32 - 20) / 2,
+            x.y + (x.height as i32 - 20) / 2,
+            20,
+            20,
+        );
+        if hover {
+            s.rounded(mark, 6, OVER)
+        }
+        if focus {
+            s.border(Rect::new(mark.x - 2, mark.y - 2, 24, 24), 8, 2, LILAC)
+        }
+        icon(
+            s,
+            "x",
+            mark.x + 4,
+            mark.y + 4,
+            12,
+            if hover { RED } else { DIM },
+        );
+        // How far the upload is, along the chip's lower edge: the web
+        // only says it is under way.
+        if let Some(done) = chip.progress() {
+            let track = Rect::new(f.x + 10, f.y + f.height as i32 - 4, f.width - 20, 2);
+            s.rounded(track, 1, OVER);
+            let fill = (f64::from(track.width) * done).round() as u32;
+            if fill > 0 {
+                s.rounded(Rect::new(track.x, track.y, fill, 2), 1, LILAC);
+            }
         }
     }
 }

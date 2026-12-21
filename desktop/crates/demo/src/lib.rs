@@ -517,6 +517,9 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
+        if self.carry_channel_chip(&event) {
+            return true;
+        }
         if self.rail_drag(&event, now_ms)
             || self.raise_menu(&event)
             || self.raise_message_menu(&event)

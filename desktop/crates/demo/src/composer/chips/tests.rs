@@ -72,6 +72,68 @@ fn chips_sit_over_the_field_and_wrap_when_narrow() {
 }
 
 #[test]
+fn a_chip_moves_where_it_is_dropped() {
+    let mut chips = Chips::default();
+    for name in ["a", "b", "c"] {
+        chips.add(0, Source::Path(name.into()));
+    }
+    let names =
+        |chips: &Chips| -> Vec<String> { chips.list(0).iter().map(|c| c.name.clone()).collect() };
+    assert!(chips.reorder(0, 0, 2));
+    assert_eq!(names(&chips), ["b", "c", "a"]);
+    assert!(chips.reorder(0, 2, 0));
+    assert_eq!(names(&chips), ["a", "b", "c"]);
+    assert!(!chips.reorder(0, 1, 1) && !chips.reorder(0, 0, 3) && !chips.reorder(1, 0, 1));
+}
+
+#[test]
+fn dragging_a_chip_puts_it_in_another_place_and_the_send_follows() {
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["a.png", "b.png", "c.png"]);
+    for (n, id) in ids.iter().enumerate() {
+        scene.chat_result(0, uploaded(*id, &format!("f{n}")));
+    }
+    let names = |scene: &ChatScene| -> Vec<String> {
+        scene.chips.list(0).iter().map(|c| c.name.clone()).collect()
+    };
+    // The tile, away from the chip's buttons.
+    let grip = |scene: &ChatScene, n: usize| {
+        let f = scene.chip_strip().chips[n].frame;
+        (f.x + 20, f.y + f.height as i32 / 2)
+    };
+    // A click without a move leaves the order.
+    let (x, y) = grip(&scene, 0);
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Down, 0);
+    scene.event(Event::Up, 0);
+    assert_eq!(names(&scene), ["a.png", "b.png", "c.png"]);
+    // Escape puts a carried chip back.
+    scene.event(Event::Down, 0);
+    let (x, y) = grip(&scene, 2);
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Key(Key::Escape), 0);
+    scene.event(Event::Up, 0);
+    assert_eq!(names(&scene), ["a.png", "b.png", "c.png"]);
+    // Carried over the last chip and let go, the first lands after it.
+    let (x, y) = grip(&scene, 0);
+    scene.event(Event::Move(x, y), 0);
+    scene.event(Event::Down, 0);
+    let (x, y) = grip(&scene, 2);
+    scene.event(Event::Move(x - 3, y), 0);
+    scene.event(Event::Move(x, y), 0);
+    scene.draw(&mut Surface::new(1280, 800));
+    scene.event(Event::Up, 0);
+    assert_eq!(names(&scene), ["b.png", "c.png", "a.png"]);
+    assert!(scene.take_action().is_none());
+    scene.focus.focused = Some(Control::Input);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Files { files, .. }) if files == ["f1", "f2", "f0"]
+    ));
+}
+
+#[test]
 fn the_worker_moves_a_chip_from_progress_to_ready_or_failed() {
     let mut scene = scene(1280, 800);
     let ids = drop_files(&mut scene, &["a.png", "b.png"]);
@@ -335,6 +397,21 @@ fn preview_chips() {
         let mut s = Surface::new(w, h);
         scene.draw(&mut s);
         crate::room_header::preview(&s, &format!("chips-{w}"));
+        // The chart carried over the voice note.
+        let strip = scene.chip_strip();
+        let at = |n: usize| {
+            let f = strip.chips.iter().find(|p| p.n == n).unwrap().frame;
+            (f.x + 20, f.y + f.height as i32 / 2)
+        };
+        let ((x, y), (to_x, to_y)) = (at(1), at(2));
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Down, 0);
+        scene.event(Event::Move(to_x + 30, to_y + 6), 0);
+        let mut s = Surface::new(w, h);
+        scene.draw(&mut s);
+        crate::room_header::preview(&s, &format!("carry-{w}"));
+        scene.event(Event::Key(Key::Escape), 0);
+        scene.event(Event::Up, 0);
         scene.drop_hover(true);
         let mut s = Surface::new(w, h);
         scene.draw(&mut s);

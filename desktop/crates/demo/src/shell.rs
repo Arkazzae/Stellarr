@@ -1148,7 +1148,9 @@ impl ChatScene {
             RailActivityClose => self.rail_activity_close(),
             Latest => self.catch_up(),
             ShowScheduled => self.open_scheduled(),
-            Chip(n, part) => self.press_chip(n, part),
+            Chip(n, part) => {
+                self.press_chip(n, part);
+            }
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)

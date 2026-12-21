@@ -1187,7 +1187,7 @@ impl ChatScene {
                     && let stellarr_client::chat_ops::agenda::Request::Attached(_, text, _) =
                         agenda_request
                 {
-                    self.chips.schedule(room, chips, text.clone());
+                    self.chips.schedule(room.into(), chips, text.clone());
                 }
                 op
             }
