@@ -550,3 +550,35 @@ fn thread_actions_open_code_gifs_and_wrap_spoilers() {
     press(&mut c, bar[3].1);
     assert_eq!(c.thread_draft().unwrap().body, "||sekret||");
 }
+
+#[test]
+fn direct_row_keeps_lines_and_shows_send_only_with_something_to_send() {
+    for w in [320, 680, 1280] {
+        let mut c = direct(w, 700);
+        let touch = w < 768;
+        let (frame, send, slots, _, bottom) = c.dm_probe();
+        assert!(frame.height <= composer::box_height(2, touch), "{w}");
+        assert_eq!(frame.y + frame.height as i32, 700 - 16);
+        assert!(send.is_none());
+        if touch {
+            assert_eq!(slots, ["emoji", "queue"], "touch keeps the clock");
+        } else {
+            assert_eq!(slots, ["emoji", "queue", "mic"]);
+        }
+        c.event(Event::Text("Hej".into()), 0);
+        c.event(Event::Text("\n".into()), 0);
+        c.event(Event::Text("druga".into()), 0);
+        let (grown, send, _, body, lifted) = c.dm_probe();
+        assert_eq!(body, "Hej\ndruga", "Shift+Enter keeps the line");
+        assert_eq!(grown.height, composer::box_height(2, touch));
+        assert_eq!(
+            bottom - lifted,
+            (grown.height - frame.height) as i32,
+            "the transcript moves with the row"
+        );
+        let send = send.expect("send appears with text");
+        assert_eq!(send.intersection(grown), Some(send));
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(c.take_action(), Some(Action::Social(_))), "{w}");
+    }
+}

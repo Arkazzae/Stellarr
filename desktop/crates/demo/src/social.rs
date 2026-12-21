@@ -1,6 +1,7 @@
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod emoji;
+mod field;
 mod friends;
 mod home;
 mod incoming;
@@ -815,11 +816,17 @@ impl ChatScene {
             .geometry
             .w
             .saturating_sub((x + 14 + self.profile_width()) as u32);
+        // A taller message row lifts the transcript, file list and status.
+        let lift = if self.dm_composing() {
+            self.dm_row(x, w).frame.height as i32 - 42
+        } else {
+            0
+        };
         BoxArea {
             x,
             width: w,
             end: x + w as i32,
-            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 73,
+            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 73 - lift,
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -911,7 +918,24 @@ impl ChatScene {
         {
             controls.push((b, r, t));
         }
-        if p.editable() {
+        if self.dm_composing() {
+            let row = self.dm_row(x, width);
+            controls.push((Button::Browse, row.lead, "plus"));
+            for (button, r) in row.slots {
+                if let Some(button) = button {
+                    let icon = if button == Button::Emoji {
+                        "smiley"
+                    } else {
+                        "clock"
+                    };
+                    controls.push((button, r, icon));
+                }
+            }
+            if let Some(r) = row.send {
+                controls.push((Button::Submit, r, "send"));
+            }
+            controls.push((Button::Input, row.frame, ""));
+        } else if p.editable() {
             let plain = p.current().is_some_and(Conversation::plain);
             if !p.code() {
                 controls.push((
@@ -1041,6 +1065,7 @@ impl ChatScene {
         }
         let area = self.social_area();
         let controls = self.social_buttons();
+        let composing = self.dm_composing();
         let event = match self.composer_event(event, &controls) {
             Some(e) => e,
             None => return,
@@ -1126,7 +1151,12 @@ impl ChatScene {
                 {
                     return;
                 }
-                p.field.insert(&text.replace(['\n', '\r'], " "));
+                // Shift+Enter and pasted lines stay in a message, as on web.
+                p.field.insert(&if composing {
+                    text.replace("\r\n", "\n").replace('\r', "\n")
+                } else {
+                    text.replace(['\n', '\r'], " ")
+                });
                 p.retry = None;
                 p.notice = "";
                 return;
@@ -1796,6 +1826,10 @@ impl ChatScene {
         let head = p.current().is_some() && p.security.is_none();
         let off = self.composer_off_layout().and_then(|(_, b)| b);
         let transcript = Rect::new(x, room::TOP + 1, w, (visible - 1).max(0) as u32);
+        let composing = self.dm_composing();
+        if composing {
+            self.paint_dm_row(s, &self.dm_row(x, w));
+        }
         for (button, r, text) in self.social_layer() {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
                 continue;
@@ -1807,10 +1841,17 @@ impl ChatScene {
                 Button::Preview(_)
                     | Button::Run(Op::Preview(..) | Op::Download(..) | Op::SaveFile(_))
             ) && r.intersection(transcript) == Some(r);
+            // The message row paints its own controls.
+            let row = composing
+                && matches!(
+                    button,
+                    Button::Browse | Button::Emoji | Button::Queue | Button::Submit | Button::Input
+                );
             if head && r.y < room::HEAD && r.x >= self.side_width()
                 || off == Some(r)
                 || button == Button::CloseNotice
                 || painted
+                || row
             {
                 continue;
             }
@@ -2252,7 +2293,7 @@ mod tests {
                     .iter()
                     .find(|(b, ..)| *b == Button::RemoveFile(index))
                     .unwrap();
-                assert!(r.x >= 0 && r.y >= 90 && r.x + r.width as i32 <= w as i32);
+                assert!(r.x >= 0 && r.y >= room::TOP && r.x + r.width as i32 <= w as i32);
                 assert!(
                     !controls
                         .iter()
