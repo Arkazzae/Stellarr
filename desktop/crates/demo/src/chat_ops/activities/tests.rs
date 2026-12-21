@@ -1186,6 +1186,46 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
 }
 
 #[test]
+fn the_call_volume_is_kept_at_once_and_alone() {
+    use stellarr_client::voice::fixture_kept;
+    let dir = std::env::temp_dir().join(format!(
+        "stellarr-voice-{}",
+        stellarr_client::new_message_id()
+    ));
+    let file = dir.join("voice-v1.json");
+    let mut c = scene(1280);
+    let (mut voice, _saving) = fixture_kept(file.clone());
+    // Another tuning edit waits for Zapisz lokalnie.
+    voice.tune(0, true);
+    let pending = voice.parameter(0);
+    assert_eq!(pending, "+1 dB");
+    c.voice = Some(voice);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    let settings = session_target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    let track = session_target(&c, window::Target::CallVolume).unwrap();
+    click(
+        &mut c,
+        Rect::new(track.x + track.width as i32 / 2 - 1, track.y, 2, 20),
+    );
+    // The file has the new volume and not the other edit, which the voice
+    // settings still show beside the new volume.
+    let kept = || fixture_kept(file.clone()).0;
+    assert_eq!(
+        (kept().position(1), kept().parameter(0)),
+        (50, "+0 dB".into())
+    );
+    let v = c.voice.as_ref().unwrap();
+    assert_eq!((v.position(1), v.parameter(0)), (50, pending.clone()));
+    // A step with the keyboard is kept as well.
+    c.event(Event::Key(Key::Right), 0);
+    assert_eq!(kept().position(1), 55);
+    assert_eq!(c.voice.as_ref().unwrap().parameter(0), pending);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
     use stellarr_client::chat_ops::activities::dock;
     let dir = std::env::temp_dir().join(format!(

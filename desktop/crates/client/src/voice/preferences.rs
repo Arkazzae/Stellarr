@@ -18,7 +18,7 @@ struct File {
     screen_quality: u8,
     devices: [Option<String>; 3],
 }
-fn location() -> Option<PathBuf> {
+pub(super) fn location() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -93,13 +93,16 @@ fn store(path: &Path, r: &devices::Routes) -> std::io::Result<()> {
 }
 impl Controller {
     pub(crate) fn load_voice_settings(&mut self) {
-        if let Some(routes) = location().and_then(|p| load(&p)) {
+        if let Some(routes) = self.file.as_deref().and_then(load) {
             self.routes = routes;
         }
     }
     pub fn save_voice_settings(&mut self) {
         self.save_notice = if !self.tx.is_closed()
-            && location().is_some_and(|p| store(&p, &self.routes).is_ok())
+            && self
+                .file
+                .as_deref()
+                .is_some_and(|p| store(p, &self.routes).is_ok())
         {
             crate::tr!("Zapisano lokalnie", "Saved locally", "Lokal gespeichert")
         } else {
@@ -117,7 +120,29 @@ impl Controller {
         if self.tx.is_closed() {
             return;
         }
-        if !location().is_some_and(|p| keep_choices(&p, &self.routes).is_ok()) {
+        if !self
+            .file
+            .as_deref()
+            .is_some_and(|p| keep_choices(p, &self.routes).is_ok())
+        {
+            self.save_notice = crate::tr!(
+                "Zapis niedostępny",
+                "Save unavailable",
+                "Speichern nicht möglich"
+            );
+        }
+    }
+    /// Keeps the call's volume at once, as the web saves it from an
+    /// activity's settings. Every other unsaved tuning stays unsaved.
+    pub fn save_output_volume(&mut self) {
+        if self.tx.is_closed() {
+            return;
+        }
+        if !self
+            .file
+            .as_deref()
+            .is_some_and(|p| keep_output_volume(p, &self.routes).is_ok())
+        {
             self.save_notice = crate::tr!(
                 "Zapis niedostępny",
                 "Save unavailable",
@@ -150,6 +175,35 @@ fn keep_choices(path: &Path, current: &devices::Routes) -> std::io::Result<()> {
     (r.quality, r.screen_quality) = (current.quality, current.screen_quality);
     (r.tuning.opus, r.tuning.noise) = (current.tuning.opus, current.tuning.noise);
     store(path, &r)
+}
+/// The stored settings with only the current call volume written over them.
+fn keep_output_volume(path: &Path, current: &devices::Routes) -> std::io::Result<()> {
+    let mut r = load(path).unwrap_or_default();
+    r.tuning.output_volume = current.tuning.output_volume;
+    store(path, &r)
+}
+#[test]
+fn the_call_volume_keeps_other_unsaved_tuning_out() {
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut saved = devices::Routes::default();
+    saved.tuning.input_gain_db = 6;
+    saved.quality = 2;
+    store(&path, &saved).unwrap();
+    let mut now = devices::Routes {
+        quality: 4,
+        ..Default::default()
+    };
+    (now.tuning.output_volume, now.tuning.input_gain_db) = (40, -3);
+    keep_output_volume(&path, &now).unwrap();
+    let r = load(&path).unwrap();
+    assert_eq!(
+        (r.tuning.output_volume, r.tuning.input_gain_db, r.quality),
+        (40, 6, 2)
+    );
+    fs::remove_file(&path).unwrap();
+    keep_output_volume(&path, &now).unwrap();
+    assert_eq!(load(&path).unwrap().tuning.input_gain_db, 0);
+    fs::remove_file(&path).unwrap();
 }
 #[test]
 fn quick_choices_keep_other_unsaved_tuning_out() {

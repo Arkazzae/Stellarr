@@ -744,6 +744,9 @@ impl ChatScene {
                     if !t.slider() {
                         self.activity.frame = Some(s.frame);
                     }
+                    if t == Target::CallVolume {
+                        keep_call_volume(&mut self.voice);
+                    }
                     s.pressed = None;
                     return true;
                 }
@@ -805,6 +808,9 @@ impl ChatScene {
                 };
                 let level = (i32::from(level) + step).clamp(0, 100) as u8;
                 slide(s, &mut self.voice, t, level);
+                if t == Target::CallVolume {
+                    keep_call_volume(&mut self.voice);
+                }
             }
             Event::Key(k @ (Key::Left | Key::Right | Key::Up | Key::Down))
                 if s.focus == Some(Target::Grab) =>
@@ -1561,8 +1567,15 @@ fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
 fn volume_at(track: Rect, x: i32) -> u8 {
     ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
 }
+/// The call's volume is kept at once, as the web keeps it; the voice
+/// settings' other unsaved changes stay unsaved.
+fn keep_call_volume(voice: &mut Option<Controller>) {
+    if let Some(v) = voice {
+        v.save_output_volume()
+    }
+}
 /// Sets what a slider stands for: the game's volume, or the call's, which
-/// is the voice settings' own and is kept as they keep it, with their save.
+/// is the voice settings' own.
 fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, level: u8) {
     match t {
         Target::Volume => set_volume(s, level),

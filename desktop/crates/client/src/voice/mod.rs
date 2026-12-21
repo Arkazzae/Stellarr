@@ -161,12 +161,15 @@ pub struct Controller {
     watching: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
+    /// Where the settings are kept; none for a detached controller.
+    file: Option<std::path::PathBuf>,
 }
 pub(super) fn controller(
     rooms: Vec<Channel>,
     members: HashMap<String, Vec<Member>>,
 ) -> (Controller, Receiver) {
     let (mut ui, rx) = fresh_controller(rooms, members);
+    ui.file = preferences::location();
     ui.load_voice_settings();
     // Never start at full volume while account preferences are in flight.
     ui.board.volume = 0;
@@ -213,6 +216,7 @@ fn fresh_controller(
             preview: None,
             video_epoch: 0,
             routes: Default::default(),
+            file: None,
             choices: None,
             save_notice: "",
             probe: None,
@@ -987,4 +991,14 @@ pub fn fixture() -> Controller {
         })
         .collect();
     fresh_controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
+}
+/// A detached controller that keeps its settings in `file` and starts from
+/// what is kept there, for tests of what is saved. It saves while the
+/// returned guard lives.
+#[cfg(feature = "fixtures")]
+pub fn fixture_kept(file: std::path::PathBuf) -> (Controller, Box<dyn std::any::Any>) {
+    let (mut ui, rx) = fresh_controller(vec![], HashMap::new());
+    ui.file = Some(file);
+    ui.load_voice_settings();
+    (ui, Box::new(rx))
 }

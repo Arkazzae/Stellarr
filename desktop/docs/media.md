@@ -26,7 +26,7 @@ Open **Głos i obraz** in settings. Wide windows show three tabs. The in-call sh
 
 Optional Sonora processing includes four noise suppression levels, AGC2 and AEC3. Echo cancellation uses a copy of the call mix and an estimated render delay. Hardware latency and routing can affect results. Start with headphones if you hear echo.
 
-**Zapisz lokalnie** saves device names, processing, quality and push-to-talk preferences in `stellarr/voice-v1.json` under Windows AppData or the Linux configuration directory. These preferences are shared across desktop logins on the same OS account. The file contains no permission to start capture. **Domyślne** resets the current settings. Save again to keep that reset.
+**Zapisz lokalnie** saves device names, processing, quality and push-to-talk preferences in `stellarr/voice-v1.json` under Windows AppData or the Linux configuration directory. These preferences are shared across desktop logins on the same OS account. The call volume set in an activity's settings is written to the same file at once and on its own; other unsaved changes still wait for **Zapisz lokalnie**. The file contains no permission to start capture. **Domyślne** resets the current settings. Save again to keep that reset.
 
 ## Shortcuts and room sounds
 
