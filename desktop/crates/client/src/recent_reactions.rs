@@ -1,10 +1,11 @@
 //! The reactions this device added last, kept between runs as the web keeps
-//! `stellarr.emoji.recent` in the browser: a JSON list of reactions, newest
-//! first, at most 32, in `recent-reactions.json` beside the app's other
-//! settings. A file that is missing, too big, a link or not such a list
-//! counts as no recents, as the web reads unreadable storage, and the next
-//! reaction writes a sound list over it. A list that cannot be written
-//! still holds until the app quits.
+//! `stellarr.emoji.recent` in the browser: one list for each server address,
+//! shared by the accounts used there and left by a sign-out. It is a JSON
+//! list of reactions, newest first, at most 32, in the folder
+//! `recent-reactions` beside the app's other settings. A file that is
+//! missing, too big, a link or not such a list counts as no recents, as the
+//! web reads unreadable storage, and the next reaction writes a sound list
+//! over it. A list that cannot be written still holds until the app quits.
 use std::path::{Path, PathBuf};
 
 /// `RECENT_MAX`.
@@ -14,9 +15,18 @@ const BYTES: u64 = 8 * 1024;
 /// The longest reaction kept: a server emoji's code or a family of emoji.
 const LONGEST: usize = 64;
 
-/// Where the list is kept, beside the app's other settings.
-pub fn location() -> Option<PathBuf> {
-    Some(crate::system::config_dir()?.join("recent-reactions.json"))
+/// Where the list of the server at `address` is kept, beside the app's other
+/// settings.
+pub fn location(address: &str) -> Option<PathBuf> {
+    let origin = crate::http::origin(address).ok()?;
+    Some(under(&crate::system::config_dir()?, &origin))
+}
+fn under(settings: &Path, origin: &str) -> PathBuf {
+    let name = ring::digest::digest(&ring::digest::SHA256, origin.as_bytes());
+    let name = data_encoding::HEXLOWER.encode(&name.as_ref()[..16]);
+    settings
+        .join("recent-reactions")
+        .join(format!("{name}.json"))
 }
 
 /// The kept list, newest first; anything unreadable is no list, and entries
@@ -63,11 +73,13 @@ mod tests {
     #[test]
     fn the_list_is_kept_and_a_damaged_file_is_no_list() {
         let dir = std::env::temp_dir().join(format!("stellarr-recent-{}", crate::new_message_id()));
-        let path = dir.join("stellarr/recent-reactions.json");
+        let path = under(&dir, "https://chat.example.test");
         assert!(read(&path).is_empty());
         let list = ["👍".to_owned(), ":zaba:".to_owned()];
         keep(&path, &list).unwrap();
         assert_eq!(read(&path), list);
+        // Another address has a list of its own.
+        assert!(read(&under(&dir, "https://other.example.test")).is_empty());
         assert!(!path.with_extension("json.new").exists());
         // Unreadable storage is no recents, as on the web.
         let damaged: [&[u8]; 4] = [b"{not json", br#"{"zaba":true}"#, b"", &[0xff, 0xfe]];
@@ -96,7 +108,7 @@ mod tests {
         #[cfg(unix)]
         {
             // A link is no file of ours.
-            let link = dir.join("stellarr/link.json");
+            let link = dir.join("link.json");
             std::os::unix::fs::symlink(&path, &link).unwrap();
             assert!(read(&link).is_empty());
         }

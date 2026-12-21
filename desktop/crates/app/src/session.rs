@@ -1600,7 +1600,7 @@ impl Session {
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
                 chat.activity_dock(stellarr_client::chat_ops::activities::dock::location());
-                chat.recent_reactions(stellarr_client::recent_reactions::location());
+                chat.recent_reactions(stellarr_client::recent_reactions::location(&self.origin));
                 chat.kept_layout(stellarr_client::layout::location());
                 let wake = std::sync::Mutex::new(self.wake.clone());
                 chat.activity_pages(move || {
