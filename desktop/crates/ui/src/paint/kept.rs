@@ -40,6 +40,23 @@ impl Picture<'_> {
     }
 }
 
+impl Picture<'static> {
+    /// A picture built into the program: its pixels never change or go
+    /// away, so where they lie and its size tell it from every other.
+    pub fn fixed(width: u32, height: u32, rgba: &'static [u8]) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        (rgba.as_ptr() as usize, width, height).hash(&mut hash);
+        Self {
+            id: hash.finish(),
+            version: 0,
+            width,
+            height,
+            rgba,
+        }
+    }
+}
+
 // A picture's pixels would fill any log or failed assertion that printed them.
 impl std::fmt::Debug for Picture<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -360,6 +377,22 @@ mod tests {
         assert!(s.kept_bitmap(Rect::new(0, 0, 8, 8), at(2), false));
         assert!(s.sprites().is_empty());
         assert!(s.commands()[0].picture.unwrap().y >= SPRITE_ROWS as i32);
+    }
+
+    #[test]
+    fn built_in_pictures_are_told_apart_by_where_they_lie() {
+        static RED: [u8; 32] = [200; 32];
+        static BLUE: [u8; 32] = [40; 32];
+        let mut s = Surface::recorder(64, 64);
+        s.reset();
+        for _ in 0..2 {
+            assert!(s.kept_bitmap(Rect::new(0, 0, 4, 2), Picture::fixed(4, 2, &RED), false));
+        }
+        assert!(s.kept_bitmap(Rect::new(0, 0, 4, 2), Picture::fixed(4, 2, &BLUE), false));
+        let sources: Vec<_> = s.commands().iter().map(|c| c.picture.unwrap()).collect();
+        assert_eq!(sources[0], sources[1]);
+        assert_eq!(sampled(&s, sources[0]), RED);
+        assert_eq!(sampled(&s, sources[2]), BLUE);
     }
 
     #[test]

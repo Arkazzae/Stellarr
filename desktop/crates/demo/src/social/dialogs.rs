@@ -416,11 +416,10 @@ impl ChatScene {
         if card.sticker {
             if let Some(s) = paint.as_mut() {
                 let (iw, ih, pixels) = Moment::Safety.rgba();
-                s.bitmap(
-                    Rect::new(x + inner / 2 - 40, y, 80, 80),
-                    iw,
-                    ih,
-                    pixels,
+                let at = Rect::new(x + inner / 2 - 40, y, 80, 80);
+                s.kept_bitmap(
+                    at,
+                    stellarr_ui::paint::Picture::fixed(iw, ih, pixels),
                     false,
                 );
             }

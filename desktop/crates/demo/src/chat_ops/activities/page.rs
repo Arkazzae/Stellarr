@@ -826,5 +826,6 @@ pub(super) const GIPHY: (u32, u32) = (80, 17);
 /// activity shows GIPHY's pictures.
 pub(super) fn paint_giphy(s: &mut Surface, x: i32, y: i32) {
     let r = Rect::new(x, y, GIPHY.0, GIPHY.1);
-    s.bitmap(r, 200, 42, stellarr_client::gifs::mark(), false);
+    let mark = stellarr_ui::paint::Picture::fixed(200, 42, stellarr_client::gifs::mark());
+    s.kept_bitmap(r, mark, false);
 }

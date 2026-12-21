@@ -574,7 +574,8 @@ impl ChatScene {
                 100,
                 21,
             );
-            s.bitmap(r, 200, 42, stellarr_client::gifs::mark(), false);
+            let mark = stellarr_ui::paint::Picture::fixed(200, 42, stellarr_client::gifs::mark());
+            s.kept_bitmap(r, mark, false);
             if active(Target::Credit) {
                 s.border(g.credit, 6, 1, LILAC)
             }

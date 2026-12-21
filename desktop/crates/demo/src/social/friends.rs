@@ -523,13 +523,8 @@ impl ChatScene {
         let mut y = button - 40 - lines.len() as i32 * 21;
         if let Some(art) = art {
             let (w, h, pixels) = art.rgba();
-            s.bitmap(
-                Rect::new((ix + iend) / 2 - 52, y - 116, 104, 104),
-                w,
-                h,
-                pixels,
-                false,
-            );
+            let at = Rect::new((ix + iend) / 2 - 52, y - 116, 104, 104);
+            s.kept_bitmap(at, stellarr_ui::paint::Picture::fixed(w, h, pixels), false);
         }
         let center = |s: &mut Surface, y, t: &str, size, color| {
             draw(

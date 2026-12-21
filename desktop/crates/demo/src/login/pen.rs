@@ -752,7 +752,7 @@ pub(crate) fn art(s: &mut Surface, name: &str, r: Rect) {
         "01-welcome" => icons::welcome(s, r),
         _ => {
             if let Some((w, h, rgba)) = stellarr_client::mascot::rgba(name) {
-                s.bitmap(r, w, h, rgba, false);
+                s.kept_bitmap(r, stellarr_ui::paint::Picture::fixed(w, h, rgba), false);
             }
         }
     }
