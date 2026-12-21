@@ -352,7 +352,7 @@ impl ChatScene {
             self.member_menu(&id, Origin::Row { more }, r);
         }
     }
-    fn can_raise(&self) -> bool {
+    pub(crate) fn can_raise(&self) -> bool {
         self.live.is_some()
             && self.shell.menu.is_none()
             && self.shell.card.is_none()
@@ -392,19 +392,6 @@ impl ChatScene {
                 let more = matches!(c, PersonMore(_));
                 (m.id.clone(), Origin::Row { more }, c)
             }
-            Some(c @ Occupant(i, n)) => {
-                let Some(v) = &self.voice else { return false };
-                let Some(m) = v.rooms.get(i).and_then(|r| v.members.get(&r.id)?.get(n)) else {
-                    return false;
-                };
-                (m.user_id.clone(), Origin::Seat, c)
-            }
-            Some(Voice(_)) | None if !keyboard => {
-                let Some((id, anchor)) = self.seat_at() else {
-                    return false;
-                };
-                return self.member_menu(&id, Origin::Seat, anchor);
-            }
             Some(RowAt(i)) if !keyboard => {
                 let Some(anchor) = self.author_target(i) else {
                     return false;
@@ -427,30 +414,6 @@ impl ChatScene {
             self.pointer = None;
         }
         self.member_menu(&id, origin, anchor)
-    }
-    /// A participant row under the pointer, also where it is not a drag
-    /// handle: rows sit 30 px apart below their room's 34 px heading.
-    fn seat_at(&self) -> Option<(String, Rect)> {
-        let (x, y) = self.pointer?;
-        let v = self.voice.as_ref()?;
-        if !self.geometry.rail.contains(x, y) {
-            return None;
-        }
-        self.controls().into_iter().find_map(|(c, r)| {
-            let Control::Voice(i) = c else { return None };
-            if y < r.y + 34 {
-                return None;
-            }
-            let n = ((y - r.y - 34) / 30) as usize;
-            let m = v.members.get(&v.rooms.get(i)?.id)?.get(n)?;
-            let row = Rect::new(
-                r.x + 28,
-                r.y + 34 + 30 * n as i32,
-                r.width.saturating_sub(36),
-                30,
-            );
-            row.contains(x, y).then(|| (m.user_id.clone(), row))
-        })
     }
     pub(crate) fn drop_stale_menu(&mut self) {
         if let Some(m) = &self.shell.menu

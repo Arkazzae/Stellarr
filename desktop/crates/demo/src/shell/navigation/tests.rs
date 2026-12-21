@@ -537,6 +537,23 @@ fn channel_menu_items_follow_kind_unread_and_permissions() {
 }
 
 #[test]
+fn developer_mode_adds_copy_id_last_on_channels_and_rooms() {
+    use menu::Item::*;
+    let mut s = scene();
+    open_menu(&mut s, Channel(1));
+    assert!(!entries(&s).contains(&Some(CopyId)));
+    s.event(Event::Key(Key::Escape), 0);
+    s.set_developer_mode(true);
+    open_menu(&mut s, Channel(1));
+    assert_eq!(&entries(&s)[entries(&s).len() - 2..], [None, Some(CopyId)]);
+    s.activate(RailMenu(index_of(&s, CopyId)));
+    assert_eq!(s.take_action(), Some(Action::Copy("two".into())));
+    // A member's voice room has nothing else, so the ID stands alone.
+    open_menu(&mut s, Voice(0));
+    assert_eq!(entries(&s), [Some(CopyId)]);
+}
+
+#[test]
 fn channel_menu_runs_existing_operations() {
     use menu::Item::*;
     let mut s = scene();

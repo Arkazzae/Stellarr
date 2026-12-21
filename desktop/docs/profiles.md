@@ -6,7 +6,7 @@ The banner uses the selected server's asset path with the built-in identity scen
 
 ## Member menu
 
-Right-click a roster row, a message author's face or name, a participant under a voice room in the rail, or a person's tile on the call stage. On a focused roster row or stage tile, press the menu key or Shift+F10. Each roster row ends with a dots button. It appears on hover or focus, and always on touch screens and below 768 px. Below 768 px the menu opens as a sheet at the bottom of the window. The items and their order follow the web menu:
+Right-click a roster row, a message author's face or name, a participant under a voice room in the rail, or a person's tile on the call stage. On a focused roster row, rail participant or stage tile, press the menu key or Shift+F10. Each roster row ends with a dots button. It appears on hover or focus, and always on touch screens and below 768 px. Below 768 px the menu opens as a sheet at the bottom of the window. The items and their order follow the web menu:
 
 - **Profil** opens the card beside the row. **Wyślij wiadomość** opens the direct conversation. It is not offered for yourself. The server refuses a conversation with someone you blocked, so for them the item only says to unblock first.
 - Roster rows add one friendship item, **Dodaj do znajomych**, **Usuń ze znajomych** or **Odblokuj**, and then **Zablokuj**. No friendship item appears while a request is pending. Menus from the rail, message authors and the call stage leave this group out.

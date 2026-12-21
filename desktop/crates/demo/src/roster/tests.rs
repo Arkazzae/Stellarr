@@ -642,18 +642,23 @@ fn rail(s: &mut ChatScene) {
 fn rail_participants_open_the_menu_for_everyone() {
     let mut s = people(1440, 900);
     rail(&mut s);
-    assert!(
-        !s.controls()
-            .iter()
-            .any(|(c, _)| matches!(c, Control::Occupant(..)))
-    );
+    // Every seat is a rail row of its own, whether or not it can be moved.
+    let seat = rect(&s, Control::Occupant(0, 1));
     let room = rect(&s, Control::Voice(0));
+    assert_eq!((seat.x, seat.y), (room.x + 28, room.y + 34 + 30));
     s.event(Event::Move(room.x + 60, room.y + 34 + 30 + 10), 0);
     s.event(Event::Secondary, 0);
     let menu = s.shell.menu.as_ref().expect("seat menu");
     assert_eq!(
         (menu.id.as_str(), menu.origin),
         ("Norbert Rak", Origin::Seat)
+    );
+    s.event(Event::Key(Key::Escape), 0);
+    assert_eq!(s.focus.focused, Some(Control::Occupant(0, 1)));
+    s.event(Event::Key(Key::Menu), 0);
+    assert!(
+        s.menu_for("Norbert Rak"),
+        "the menu key opens it on a focused seat"
     );
 }
 

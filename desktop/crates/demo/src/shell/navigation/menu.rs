@@ -47,11 +47,6 @@ type Rows = Vec<(Rect, Option<Item>)>;
 const RULE: u32 = 11;
 
 impl ChatScene {
-    /// Copy ID follows the developer mode preference, which this scene does
-    /// not receive yet.
-    fn developer_mode(&self) -> bool {
-        false
-    }
     fn menu_room(&self) -> Option<(&Navigation, usize)> {
         let menu = self.shell.channel_menu.as_ref()?;
         let nav = self.shell.navigation.as_ref()?;
@@ -107,7 +102,7 @@ impl ChatScene {
         if manage {
             admin.push(Item::Delete);
         }
-        let advanced = if self.developer_mode() {
+        let advanced = if self.shell.developer {
             vec![Item::CopyId]
         } else {
             vec![]
@@ -212,6 +207,33 @@ impl ChatScene {
             _ => None,
         }
     }
+    /// A participant under a voice room opens the member menu, as on the
+    /// web; it has no channel items of its own.
+    fn seat_menu(&mut self, i: usize, n: usize, keyboard: bool) -> bool {
+        if !self.can_raise() {
+            return false;
+        }
+        let Some(v) = &self.voice else { return false };
+        let Some(id) = v
+            .rooms
+            .get(i)
+            .and_then(|r| v.members.get(&r.id)?.get(n))
+            .map(|m| m.user_id.clone())
+        else {
+            return false;
+        };
+        let Some((_, anchor)) = self
+            .controls()
+            .into_iter()
+            .find(|(c, _)| *c == Occupant(i, n))
+        else {
+            return false;
+        };
+        if keyboard {
+            self.pointer = None;
+        }
+        self.member_menu(&id, crate::roster::Origin::Seat, anchor)
+    }
     fn open_channel_menu(&mut self, c: Control, at: (i32, i32), keyboard: bool) -> bool {
         let Some(nav) = &self.shell.navigation else {
             return false;
@@ -273,6 +295,14 @@ impl ChatScene {
                 Event::Key(Key::Menu) => self.focus.focused.and_then(|c| self.menu_target(c)),
                 _ => None,
             };
+            let seat = match e {
+                Event::Secondary => self.hit(),
+                Event::Key(Key::Menu) => self.focus.focused,
+                _ => None,
+            };
+            if let Some(Occupant(i, n)) = seat {
+                return self.seat_menu(i, n, matches!(e, Event::Key(_)));
+            }
             let Some(c) = target else { return false };
             let at = match e {
                 Event::Secondary => self.pointer.unwrap_or_default(),
