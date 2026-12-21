@@ -106,6 +106,9 @@ pub(super) type HeadLine = (i32, i32, String, u32, Color);
 pub(super) struct Frame {
     pub dialog: Rect,
     pub full: bool,
+    /// A finger points at it, the web's `pointer:coarse`: targets are larger
+    /// and nothing waits to be pointed at.
+    pub touch: bool,
     pub side: u32,
     pub bar: Rect,
     pub strip: Rect,
@@ -376,6 +379,7 @@ impl ChatScene {
         let mut f = Frame {
             dialog,
             full,
+            touch: self.shell.coarse,
             side,
             bar,
             strip,
@@ -2145,6 +2149,9 @@ impl ChatScene {
                 Some(Hit::Field(i)) if i == LOOSE + 1 && self.sheet.pane == Pane::Webhooks => {
                     self.sheet_act(Act::SaveRename)
                 }
+                Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Emoji => {
+                    self.sheet_act(Act::SaveEmoji)
+                }
                 Some(Hit::Field(i)) if i >= LOOSE => {}
                 Some(Hit::Field(_)) => self.save_sheet(),
                 Some(Hit::Typed) => self.confirmed(),
@@ -2204,7 +2211,7 @@ impl ChatScene {
         self.sheet.pane == Pane::Overview && i == 1
     }
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
-        if self.sheet.scope.creates() && self.sheet.busy() {
+        if self.sheet.scope.creates() && self.sheet.busy() || self.sheet.adding.sending {
             // The name being made stays as it was sent.
             return None;
         }
@@ -2232,7 +2239,7 @@ impl ChatScene {
             (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::NewServer => 60,
             (Some(Hit::Field(0)), Pane::Overview) => 80,
             (Some(Hit::Field(_)), Pane::Overview) => 280,
-            (Some(Hit::Field(_)), Pane::Emoji) => 34,
+            (Some(Hit::Field(_)), Pane::Emoji) => 32,
             (Some(Hit::Field(_)), Pane::Webhooks) => 64,
             (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
             (Some(Hit::Field(1)), Pane::Room) => 1024,
@@ -2249,6 +2256,9 @@ impl ChatScene {
             value = value.replace('\n', " ");
         }
         value.retain(|c| !c.is_control() || c == '\n');
+        if self.sheet.pane == Pane::Emoji {
+            value = emoji::sanitised(&value);
+        }
         // A sound's name counts UTF-16 units, as the web and the API do.
         let units = self.sheet.pane == Pane::Sounds;
         let Some(d) = self.sheet_draft() else { return };

@@ -157,6 +157,9 @@ impl ChatScene {
                     title.clone().unwrap_or_else(|| (*hint).to_owned()),
                     false,
                 ),
+                (Hit::Field(_), Some(Paint::Own(_, own))) => {
+                    (Role::TextInput, own.said().name, false)
+                }
                 (Hit::Field(_), _) => (Role::TextInput, title.clone().unwrap_or_default(), false),
                 (Hit::Grip(_), _) => (
                     Role::Button,

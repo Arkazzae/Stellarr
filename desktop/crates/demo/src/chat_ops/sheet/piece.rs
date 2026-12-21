@@ -30,6 +30,15 @@ pub(super) trait Drawn {
         Said::default()
     }
 }
+impl ChatScene {
+    /// Whether the pointer is on `r` of the pane with nothing over it, for
+    /// what is painted differently while a row or a tile is pointed at.
+    pub(super) fn sheet_points_at(&self, r: Rect) -> bool {
+        let s = &self.sheet;
+        let covered = s.confirm.is_some() || s.menu.is_some() || s.picks.over;
+        !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y))
+    }
+}
 /// A button by its name, with whether it is open and what it then shows, for
 /// one that opens.
 #[derive(Clone, Debug, Default, PartialEq)]

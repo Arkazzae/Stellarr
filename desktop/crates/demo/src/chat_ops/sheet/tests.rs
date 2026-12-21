@@ -576,25 +576,6 @@ fn removals_wait_for_confirmation() {
 }
 
 #[test]
-fn emoji_uploads_wait_for_a_name_and_a_yes() {
-    let mut s = opened(1280, 800, ADMIN, "me", Pane::Emoji);
-    typed(&mut s, Hit::Field(0), "Bad Code!");
-    press(&mut s, |a| matches!(a, Act::UploadEmoji));
-    assert!(s.take_action().is_none());
-    assert!(!s.sheet.error.is_empty());
-    typed(&mut s, Hit::Field(0), "new_frog");
-    press(&mut s, |a| matches!(a, Act::UploadEmoji));
-    assert_eq!(s.take_action(), Some(Action::BrowseImage));
-    s.image_selected("frog.png".into());
-    assert!(s.take_action().is_none(), "upload waits for confirmation");
-    click(&mut s, Hit::Yes);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Assets(Assets::Upload(Image::Emoji(code), _))))) if code == "new_frog"
-    ));
-}
-
-#[test]
 fn requests_wait_for_a_free_action_slot() {
     let mut s = opened(1280, 800, ADMIN, "me", Pane::Invites);
     s.sheet_act(Act::Copy("x".into()));

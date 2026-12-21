@@ -1137,6 +1137,8 @@ macro_rules! web {
     ("settings.deleteSoundDescription") => { tr!("Zniknie z soundboardu wszystkich na serwerze.", "It will disappear from the server's soundboard for everyone.", "Der Sound wird für alle aus dem Soundboard dieses Servers entfernt.") };
     ("settings.deleteSoundTitle") => { tr!("Usunąć ten dźwięk?", "Delete this sound?", "Diesen Sound löschen?") };
     ("settings.description") => { tr!("Opis", "Description", "Beschreibung") };
+    ("settings.emojiName") => { tr!("Nazwa emoji", "Emoji name", "Emoji-Name") };
+    ("settings.emojiNameHelp") => { tr!("2–32 znaki: małe litery, cyfry i podkreślenie. PNG, JPEG, GIF lub WebP.", "2–32 characters: lowercase letters, numbers and underscores. PNG, JPEG, GIF or WebP.", "2–32 Zeichen: Kleinbuchstaben, Zahlen und Unterstriche. PNG, JPEG, GIF oder WebP.") };
     ("settings.encryption.detail") => { tr!("Odzyskiwanie zaszyfrowanej historii i urządzenia z kluczami konta", "Recovery of encrypted history and devices with account keys", "Wiederherstellung des verschlüsselten Verlaufs und Geräte mit Kontoschlüsseln") };
     ("settings.encryption.title") => { tr!("Szyfrowanie", "Encryption", "Verschlüsselung") };
     ("settings.everyoneCanPlay") => { tr!("Każdy może odtwarzać", "Everyone can play sounds", "Jeder kann Sounds spielen") };
@@ -1776,6 +1778,7 @@ macro_rules! web {
 }
 macro_rules! web_form {
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
+    ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.expires") => { tr!("wygasa {time}", "expires {time}", "läuft {time} ab") };
     ("settings.revokeInvite") => { tr!("Unieważnij zaproszenie {url}", "Revoke invite {url}", "Einladungslink {url} widerrufen") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };

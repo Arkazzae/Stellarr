@@ -355,6 +355,7 @@ pub(crate) struct Sheet {
     /// What was copied last from the open pane, which says so.
     copied: Option<String>,
     emoji: Option<Vec<Emoji>>,
+    adding: emoji::Adding,
     board: Option<Arc<stellarr_client::voice::board::Board>>,
     /// The roles and their exceptions on the open channel or section.
     rules: Option<(Vec<stellarr_client::chat_ops::admin::Role>, Vec<Rule>)>,
@@ -694,7 +695,6 @@ impl ChatScene {
                 Some(r) => Form::new(vec![r.name.clone()], r.permissions.clone(), r.color.clone()),
                 None => Form::default(),
             },
-            (Pane::Emoji, ..) => Form::new(vec![String::new()], vec![], String::new()),
             (Pane::Room, ..) | (Pane::Access, ..) => scope::form(s),
             _ => Form::default(),
         };
@@ -721,6 +721,7 @@ impl ChatScene {
             c.sheet.saved = false;
             c.sheet.confirm = None;
             c.sheet.picking = None;
+            c.sheet.adding = emoji::Adding::default();
             // A pane's own fields and a shown address go with it.
             c.sheet.loose.clear();
             c.sheet.issued = None;
@@ -958,6 +959,7 @@ impl ChatScene {
                 let own = s.refusal.filter(|_| wait == Wait::Write);
                 s.error = own.unwrap_or(language::worker_message(e)).into();
                 if matches!(wait, Wait::Save | Wait::Write) {
+                    s.adding.sending = false;
                     // Undo what was shown early. A role deleted elsewhere
                     // also answers with an error; the reload closes its editor.
                     self.reload_sheet();
@@ -1046,8 +1048,8 @@ impl ChatScene {
                 }
                 let i = self.shell.server;
                 self.server_icon(i, view.server.icon_url);
-                if wait == Wait::Write {
-                    self.sheet.form = Form::new(vec![String::new()], vec![], String::new());
+                if wait == Wait::Write && self.sheet.adding.sending {
+                    self.emoji_added();
                 }
             }
             (
@@ -1132,6 +1134,9 @@ impl ChatScene {
     pub(super) fn sheet_image(&mut self, path: PathBuf) -> bool {
         if !self.sheet.open {
             return false;
+        }
+        if self.emoji_picked(&path) {
+            return true;
         }
         let Some(target) = self.sheet.picking.take() else {
             return false;

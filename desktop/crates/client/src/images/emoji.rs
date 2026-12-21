@@ -58,24 +58,22 @@ async fn load_icon(api: &Api, path: &str, remaining: &mut usize) -> Option<Arc<I
     *remaining = remaining.checked_sub(FILE_LIMIT)?;
     let data = download(api, path, FILE_LIMIT).await?;
     *remaining += FILE_LIMIT - data.len();
-    tokio::task::spawn_blocking(move || {
-        let mut reader = ImageReader::new(Cursor::new(data))
-            .with_guessed_format()
-            .ok()?;
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(2048);
-        limits.max_image_height = Some(2048);
-        limits.max_alloc = Some(24 * 1024 * 1024);
-        reader.limits(limits);
-        let image = reader.decode().ok()?.thumbnail(48, 48).into_rgba8();
-        Some(Arc::new(Icon::new(
-            image.width(),
-            image.height(),
-            image.into_raw(),
-        )))
-    })
-    .await
-    .ok()?
+    tokio::task::spawn_blocking(move || decode(data, 48).map(Arc::new))
+        .await
+        .ok()?
+}
+/// An emoji's picture, at most `side` pixels wide and high.
+pub(crate) fn decode(data: Vec<u8>, side: u32) -> Option<Icon> {
+    let mut reader = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(24 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.thumbnail(side, side).into_rgba8();
+    Some(Icon::new(image.width(), image.height(), image.into_raw()))
 }
 
 async fn refresh(api: &Api, cache: &mut Catalog, out: &Output) {

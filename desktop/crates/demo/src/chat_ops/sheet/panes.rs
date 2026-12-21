@@ -51,6 +51,9 @@ pub(super) enum Act {
     Revoke(String),
     Unban(String, String),
     UploadEmoji,
+    SaveEmoji,
+    /// Closes the editor of an emoji being added.
+    CancelEmoji,
     DeleteEmoji(Emoji),
     Older,
     /// Opens a line of the audit log to what changed, or closes it.
@@ -395,13 +398,8 @@ impl ChatScene {
                 self.sheet.picking = Some(Image::Icon(current));
                 self.action = Some(Action::BrowseImage);
             }
-            Act::UploadEmoji => match assets::shortcode(self.sheet.form.value(0)) {
-                Ok(code) => {
-                    self.sheet.picking = Some(Image::Emoji(code));
-                    self.action = Some(Action::BrowseImage);
-                }
-                Err(e) => self.sheet.error = language::worker_message(e).into(),
-            },
+            Act::UploadEmoji | Act::SaveEmoji if !busy => self.emoji_acts(act),
+            Act::CancelEmoji => self.emoji_acts(act),
             Act::RemoveIcon(url) => self.sheet_ask(
                 tr!(
                     "Usunąć ikonę serwera?",

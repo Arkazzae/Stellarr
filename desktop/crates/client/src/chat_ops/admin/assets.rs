@@ -1,4 +1,5 @@
 use super::*;
+use crate::images::emoji::Icon;
 use image::ImageFormat;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -31,9 +32,11 @@ pub fn shortcode(input: &str) -> ResultWire<String> {
     }
     Ok(s)
 }
-fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
-    const BAD: &str = "Wybierz poprawny obraz PNG, JPEG, GIF lub WebP.";
-    const SIZE: &str = "Pusty lub zbyt duży obraz.";
+const BAD: &str = "Wybierz poprawny obraz PNG, JPEG, GIF lub WebP.";
+const SIZE: &str = "Pusty lub zbyt duży obraz.";
+const EMOJI_LIMIT: u64 = 512 * 1024;
+/// A picked file once it is an image the server takes, up to `limit` bytes.
+fn image_file(path: &Path, limit: u64) -> ResultWire<(Vec<u8>, ImageFormat)> {
     let meta = path.symlink_metadata().map_err(|_| BAD)?;
     if !meta.is_file() {
         return Err(BAD);
@@ -51,16 +54,29 @@ fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
         return Err(SIZE);
     }
     let format = image::guess_format(&bytes).map_err(|_| BAD)?;
-    let ext = match format {
+    if extension(format).is_none() || ImageFormat::from_path(path).ok() != Some(format) {
+        return Err(BAD);
+    }
+    Ok((bytes, format))
+}
+fn extension(format: ImageFormat) -> Option<&'static str> {
+    Some(match format {
         ImageFormat::Jpeg => "jpg",
         ImageFormat::Png => "png",
         ImageFormat::WebP => "webp",
         ImageFormat::Gif => "gif",
-        _ => return Err(BAD),
-    };
-    if ImageFormat::from_path(path).ok() != Some(format) {
-        return Err(BAD);
-    }
+        _ => return None,
+    })
+}
+/// How a file picked as an emoji looks, before it is sent. There is nothing
+/// to show for one the server takes and this client cannot draw.
+pub fn emoji_file(path: &Path) -> ResultWire<Option<Icon>> {
+    let (bytes, _) = image_file(path, EMOJI_LIMIT)?;
+    Ok(crate::images::emoji::decode(bytes, 112))
+}
+fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
+    let (bytes, format) = image_file(path, limit)?;
+    let ext = extension(format).ok_or(BAD)?;
     let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
         .into_dimensions()
         .map_err(|_| BAD)?;
@@ -140,7 +156,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                     {
                         return Err("Ten kod emoji jest już zajęty.");
                     }
-                    (emoji, 512 * 1024, Form::new().text("shortcode", name))
+                    (emoji, EMOJI_LIMIT, Form::new().text("shortcode", name))
                 }
             };
             let part = tokio::task::spawn_blocking(move || image_part(&path, limit, false))
