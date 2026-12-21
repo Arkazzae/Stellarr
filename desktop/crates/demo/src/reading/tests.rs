@@ -1,4 +1,5 @@
 use super::*;
+use stellarr_ui::motion::Reduce;
 
 fn scene() -> ChatScene {
     let mut c = ChatScene::connected(
@@ -62,6 +63,14 @@ fn line(c: &ChatScene) -> Option<&str> {
 fn heights(c: &ChatScene) -> Vec<u32> {
     let t = &c.room().timeline;
     (0..t.len()).map(|i| t.height(i)).collect()
+}
+/// Where a message's own words are in the view.
+fn words(c: &ChatScene, i: usize) -> i64 {
+    let room = c.room();
+    room.timeline.row_y(i) + i64::from(room.messages[i].head(c.appearance.style))
+}
+fn offset(c: &ChatScene) -> u64 {
+    c.room().timeline.offset()
 }
 fn click(c: &mut ChatScene, x: i32, y: i32) {
     c.event(Event::Move(x, y), 0);
@@ -155,9 +164,13 @@ fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
     c.draw(&mut Surface::new(1280, 800));
     click(&mut c, pill.x + 20, pill.y + 15);
     assert!(c.at_bottom() && !c.missed() && c.latest_rect().is_none());
-    // Within reach of the end a new message is followed.
+    // Within reach of the end a new message is followed, and nothing else
+    // that changes is.
     c.scroll_by(-40);
     assert!(c.latest_rect().is_none());
+    let at = offset(&c);
+    c.snapshot(0, h.rows(0..61), true);
+    assert_eq!(offset(&c), at);
     c.snapshot(0, h.rows(0..62), false);
     let t = &c.room().timeline;
     assert_eq!(t.row_y(t.len()), i64::from(c.geometry.viewport.height));
@@ -197,6 +210,96 @@ fn the_way_back_is_a_control_named_for_what_it_does() {
 }
 
 #[test]
+fn the_words_in_view_stay_while_the_lines_over_them_change() {
+    let mut c = scene();
+    let h = History::new(120);
+    // The first message carries the older-history button and the day.
+    c.snapshot(0, h.rows(60..120), true);
+    c.scroll_by(i64::MIN);
+    for from in [30, 0] {
+        let y = words(&c, 0);
+        c.snapshot(0, h.rows(from..120), from > 0);
+        assert_eq!(words(&c, 30), y);
+        c.scroll_by(i64::MIN);
+    }
+    // The unread line comes and goes over the message at the top.
+    c.scroll_by(1500);
+    let first = c.room().timeline.visible().start;
+    let y = words(&c, first);
+    for mark in [Some(first - 1), Some(first), None] {
+        c.unread_from(0, mark.map(|i| i.to_string()));
+        c.snapshot(0, h.rows(0..120), false);
+        assert_eq!(line(&c).is_some(), mark.is_some());
+        assert_eq!(words(&c, first), y);
+    }
+    // Everything in view and the messages next to it go at once.
+    let left = c.room().timeline.max_offset() - offset(&c);
+    let seen = c.room().timeline.visible();
+    c.snapshot(
+        0,
+        h.rows(0..seen.start - 1).chain(h.rows(seen.end + 1..120)),
+        false,
+    );
+    assert_eq!(c.room().timeline.max_offset() - offset(&c), left);
+}
+
+#[test]
+fn a_page_with_nothing_in_common_opens_at_its_end() {
+    let mut c = scene();
+    let h = History::new(120);
+    c.snapshot(0, h.rows(0..60), false);
+    c.scroll_by(-1000);
+    c.snapshot(0, h.rows(60..120), false);
+    assert_eq!(c.below(), 0);
+    assert!(!c.missed());
+}
+
+/// Ticks a scene as its window would, until it lands.
+fn glide(c: &mut ChatScene, from: u64) -> u64 {
+    (from..from + 3000)
+        .step_by(10)
+        .find(|&t| !c.smooth_tick(t))
+        .expect("the glide lands")
+}
+
+#[test]
+fn the_way_back_glides_to_an_end_that_moves() {
+    let mut c = scene();
+    let h = History::new(80);
+    c.snapshot(0, h.rows(0..60), false);
+    c.scroll_by(-900);
+    smooth_scrolling(true);
+    c.catch_up();
+    assert_eq!(c.below(), 900);
+    // 900 px take 30 frames of the browser's clock.
+    c.smooth_tick(0);
+    assert!(c.smooth_tick(250));
+    let left = c.below();
+    assert!((1..200).contains(&left), "{left}");
+    // What arrives meanwhile is where it goes, and it sets off anew.
+    c.snapshot(0, h.rows(0..70), false);
+    assert!(c.below() > left);
+    assert!(glide(&mut c, 260) > 500);
+    assert_eq!(c.below(), 0);
+    // The reader's own scroll takes over where the glide has got to.
+    c.scroll_by(-900);
+    c.catch_up();
+    c.smooth_tick(2000);
+    c.smooth_tick(2100);
+    let at = offset(&c);
+    let v = c.geometry.viewport;
+    c.event(Event::Move(v.x + 100, v.y + 100), 2100);
+    c.event(Event::Scroll(-10), 2100);
+    assert!(!c.smooth_tick(2200));
+    assert_eq!(offset(&c), at - 10);
+    // Reduced motion lands at once.
+    c.images.reduce = true;
+    c.catch_up();
+    assert_eq!(c.below(), 0);
+    smooth_scrolling(false);
+}
+
+#[test]
 fn jumps_centre_the_block_and_wash_it_until_it_fades() {
     let mut c = scene();
     let mut people = (0..60).map(|i| ["u0", "u1"][i % 2]).collect::<Vec<_>>();
@@ -205,21 +308,29 @@ fn jumps_centre_the_block_and_wash_it_until_it_fades() {
     c.snapshot(0, h.rows(0..60), false);
     assert!(c.room().messages[21].grouped);
     c.jump_to(0, "21".into());
+    let style = c.appearance.style;
     let t = &c.room().timeline;
-    let top = t.row_y(20) + i64::from(c.room().messages[20].day_inset(c.appearance.style));
-    let height = t.row_y(22) - top;
+    let top = t.row_y(20) + i64::from(c.room().messages[20].day_inset(style));
+    let height = t.row_y(22) + i64::from(style.block) - top;
     let view = i64::from(c.geometry.viewport.height);
     assert!((top - (view - height) / 2).abs() <= 1);
-    assert!(c.flash(20).is_some() && c.flash(21).is_some());
+    assert_eq!(c.flash(20), Some("20"));
+    assert_eq!(c.flash(21), Some("20"));
     assert!(c.flash(19).is_none() && c.flash(22).is_none());
-    assert!(c.tick(1000));
-    let full = c.flash(20).unwrap().a;
+    // The wash holds for 840 ms from the first frame that shows it.
+    let mut s = Surface::new(1280, 800);
+    let mut wash = |c: &mut ChatScene, now| {
+        c.tick(now);
+        s.frame(now, Reduce::Off);
+        let alpha = c.wash(&mut s).map_or(0, |(_, ink)| ink.a);
+        (alpha, s.next_frame())
+    };
+    let (full, _) = wash(&mut c, 1000);
     assert!(full > 0);
-    assert!(c.tick(1840));
-    assert_eq!(c.flash(20).unwrap().a, full);
-    assert!(c.tick(2100));
-    assert!(c.flash(20).unwrap().a < full);
-    c.tick(2200);
+    assert_eq!(wash(&mut c, 1800), (full, Some(1840)));
+    let (fading, _) = wash(&mut c, 1900);
+    assert!((1..full).contains(&fading));
+    assert_eq!(wash(&mut c, 2200), (0, None));
     assert!(c.flash(20).is_none());
     // Reduced motion: the jump lands without the wash.
     c.images.reduce = true;
@@ -286,9 +397,9 @@ fn older_history_is_asked_for_near_the_top_once_per_oldest_message() {
     let (_, page) = c.next_history_page().unwrap();
     // The page lands above without moving what the reader sees.
     let first = c.room().timeline.visible().start;
-    let y = c.room().timeline.row_y(first);
+    let y = words(&c, first);
     c.snapshot(0, h.rows(30..120), true);
-    assert_eq!(c.room().timeline.row_y(first + 30), y);
+    assert_eq!(words(&c, first + 30), y);
     c.lookup_result(0, page, ResultView::Done);
     assert!(c.next_history_page().is_none());
     // At the top the margin asks; once that page failed, the button over
@@ -357,8 +468,8 @@ fn preview_reading() {
         let mut shots = vec![("unread", Surface::new(w, ht))];
         c.draw(&mut shots[0].1);
         c.jump_to(0, "40".into());
-        c.tick(0);
         shots.push(("jump", Surface::new(w, ht)));
+        shots[1].1.frame(0, Reduce::Off);
         c.draw(&mut shots[1].1);
         for (name, surface) in shots {
             let mut out = std::io::BufWriter::new(

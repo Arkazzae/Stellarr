@@ -1,6 +1,7 @@
 //! Chromium's animated user scroll, cc::ScrollOffsetAnimationCurve, on
 //! one axis: a wheel notch or a scrolling key eases in and out, and the
-//! next notch while it runs moves the target and keeps the speed.
+//! next notch while it runs moves the target and keeps the speed. A script's
+//! smooth scroll sets off at once and brakes for most of the way.
 //!
 //! The constants and the retargeting follow
 //! cc/animation/scroll_offset_animation_curve.cc and
@@ -21,11 +22,16 @@ const INVERSE_DELTA_SLOPE: f64 = (INVERSE_DELTA_MIN_DURATION - INVERSE_DELTA_MAX
     / (INVERSE_DELTA_RAMP_END_PX - INVERSE_DELTA_RAMP_START_PX);
 const INVERSE_DELTA_OFFSET: f64 =
     INVERSE_DELTA_MAX_DURATION - INVERSE_DELTA_RAMP_START_PX * INVERSE_DELTA_SLOPE;
+/// A script's scroll takes the square root of its length in frames, up to
+/// 90 of them.
+const DELTA_BASED_MAX_DURATION: f64 = 90.0;
 /// In pixels for distances, in seconds for times and in pixels a second
 /// for speeds, as Chromium uses its one epsilon for all three.
 const EPSILON: f64 = 0.01;
 /// `ease-in-out`, which every user scroll starts with.
 const EASE_IN_OUT: [f64; 4] = [0.42, 0.0, 0.58, 1.0];
+/// What `GetCubicBezierPointsForProgrammaticScroll` gives a script's scroll.
+const SCRIPTED: [f64; 4] = [0.4, 0.0, 0.0, 1.0];
 
 /// How a scroll's length sets its duration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +40,9 @@ pub enum Duration {
     Wheel,
     /// A key: always nine frames.
     Keyboard,
+    /// `scrollTo({ behavior: "smooth" })`: longer the further it goes. A
+    /// new target starts a new curve from where the last one got to.
+    Script,
 }
 
 /// One scroll in pixels along an axis, from where it started toward its
@@ -56,7 +65,10 @@ impl ScrollCurve {
     pub fn new(duration: Duration, from: f64, to: f64, now_ms: u64) -> Self {
         let mut curve = Self {
             duration,
-            timing: Bezier::new(EASE_IN_OUT),
+            timing: Bezier::new(match duration {
+                Duration::Script => SCRIPTED,
+                Duration::Wheel | Duration::Keyboard => EASE_IN_OUT,
+            }),
             initial: from,
             target: to,
             origin: now_ms,
@@ -110,6 +122,7 @@ impl ScrollCurve {
             Duration::Keyboard => CONSTANT_DURATION,
             Duration::Wheel => (INVERSE_DELTA_OFFSET + delta.abs() * INVERSE_DELTA_SLOPE)
                 .clamp(INVERSE_DELTA_MIN_DURATION, INVERSE_DELTA_MAX_DURATION),
+            Duration::Script => delta.abs().sqrt().min(DELTA_BASED_MAX_DURATION),
         };
         (frames / DURATION_DIVISOR - delayed_by).max(0.0)
     }
@@ -303,6 +316,22 @@ mod tests {
         assert_eq!(ms(4000.0), 100.0);
         let key = ScrollCurve::new(Duration::Keyboard, 0.0, 700.0, 0);
         assert_eq!((key.total * 1000.0).round(), 150.0);
+    }
+
+    #[test]
+    fn a_scripts_scroll_takes_longer_the_further_it_goes() {
+        let ms = |delta: f64| {
+            let c = ScrollCurve::new(Duration::Script, 0.0, delta, 0);
+            (c.total * 1000.0).round()
+        };
+        assert_eq!(ms(-900.0), 500.0);
+        assert_eq!(ms(8100.0), 1500.0);
+        assert_eq!(ms(90_000.0), 1500.0);
+        // Most of the way is behind it in the first half of the time.
+        let c = ScrollCurve::new(Duration::Script, 0.0, 900.0, 0);
+        assert!(c.value(100) < 200.0);
+        assert!(c.value(250) > 750.0);
+        assert_eq!(c.value(500), 900.0);
     }
 
     #[test]

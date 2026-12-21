@@ -132,6 +132,19 @@ fn the_hub_and_the_answer_leave_one_message_in_either_order() {
 }
 
 #[test]
+fn your_message_takes_the_list_over_from_a_jump() {
+    let mut c = scene();
+    read(&mut c, 0, &history());
+    crate::smooth_scrolling(true);
+    c.jump_to(0, "m3".into());
+    c.smooth_tick(0);
+    assert!(c.smooth_tick(100) && !c.at_bottom());
+    send(&mut c, "Idę!");
+    assert!(!c.smooth_tick(200) && c.at_bottom());
+    crate::smooth_scrolling(false);
+}
+
+#[test]
 fn a_failed_message_goes_and_the_same_one_is_sent_again() {
     let mut c = scene();
     let mut rows = history();

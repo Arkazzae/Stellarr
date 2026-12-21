@@ -4,6 +4,10 @@
 //! keeps the speed. A touchpad's pixels scroll at once, as in the browser,
 //! and so does everything under reduced motion, or where the host draws no
 //! frames between inputs, as the tests and the scripted runs do not.
+//!
+//! The way back to the newest message and a jump glide as the web's
+//! `scrollTo({ behavior: "smooth" })` does, after a place that may move
+//! while they travel (`useTranscriptScroll.ts`).
 use super::*;
 use std::cell::Cell;
 use stellarr_ui::animation::{ScrollCurve, ScrollDuration};
@@ -37,6 +41,22 @@ pub(crate) fn page_step(view: u32) -> i64 {
 #[derive(Default)]
 pub(crate) struct Smooth {
     run: Option<Run>,
+    glide: Option<Glide>,
+}
+
+/// Where a glide takes the open room.
+pub(crate) enum Goal {
+    End,
+    /// The middle of the block with this message, last seen in this row.
+    Message(String, usize),
+}
+
+struct Glide {
+    goal: Goal,
+    room: usize,
+    /// Its curve and the whole pixels already scrolled along it, from the
+    /// first frame on.
+    run: Option<(ScrollCurve, i64)>,
 }
 
 struct Run {
@@ -74,6 +94,88 @@ impl ChatScene {
         SMOOTH.get() && !self.images.still()
     }
 
+    /// Takes the open room to `goal`, smoothly where scrolls are eased.
+    pub(crate) fn glide_to(&mut self, mut goal: Goal) {
+        self.smooth = Smooth::default();
+        let way = self.way_to(&mut goal);
+        if self.eased() && way.abs() > 1 {
+            self.smooth.glide = Some(Glide {
+                goal,
+                room: self.active,
+                run: None,
+            });
+        } else {
+            self.scroll_by(way);
+        }
+    }
+
+    /// Leaves the room where a glide has got to, for a reader who takes the
+    /// scroll over.
+    pub(crate) fn stop_glide(&mut self) {
+        self.smooth.glide = None;
+    }
+
+    /// How far the open room is from `goal`, as far as it can scroll. A
+    /// message that is gone leaves it where it is.
+    fn way_to(&self, goal: &mut Goal) -> i64 {
+        let Room {
+            messages, timeline, ..
+        } = self.room();
+        let (from, max) = (timeline.offset() as i64, timeline.max_offset() as i64);
+        let Goal::Message(id, at) = goal else {
+            return max - from;
+        };
+        let there = |i: usize| {
+            let meta = messages.get(i).and_then(|row| row.remote.as_ref());
+            meta.is_some_and(|m| m.id == *id)
+        };
+        if !there(*at) {
+            let Some(i) = reading::find(messages, id) else {
+                return 0;
+            };
+            *at = i;
+        }
+        let style = self.appearance.style;
+        let rows = reading::block(messages, *at);
+        let top = timeline.row_y(rows.start) + i64::from(messages[rows.start].day_inset(style));
+        // The block's last padding is the next row's to draw.
+        let height = timeline.row_y(rows.end) + i64::from(style.block) - top;
+        let view = i64::from(self.geometry.viewport.height);
+        (from + top - (view - height) / 2).clamp(0, max) - from
+    }
+
+    /// Moves a glide on to `now`; true while it has further to go.
+    fn glide_tick(&mut self, now: u64) -> bool {
+        let Some(mut glide) = self.smooth.glide.take() else {
+            return false;
+        };
+        if glide.room != self.active {
+            return false;
+        }
+        // Rows that change height on the way move the place it goes to. It
+        // sets off anew from here then, as the web scrolls anew.
+        let way = self.way_to(&mut glide.goal);
+        let left = |(curve, done): &(ScrollCurve, i64)| curve.target() as i64 - done;
+        if glide.run.as_ref().map(left) != Some(way) {
+            let curve = ScrollCurve::new(ScrollDuration::Script, 0.0, way as f64, now);
+            glide.run = Some((curve, 0));
+        }
+        let Some((curve, done)) = &mut glide.run else {
+            return false;
+        };
+        let at = curve.value(now).round() as i64;
+        let step = at - std::mem::replace(done, at);
+        let landed = curve.done(now);
+        if step != 0 {
+            self.scroll_by(step);
+            self.refresh();
+        }
+        if !landed {
+            self.smooth.glide = Some(glide);
+        }
+        !landed
+    }
+
     /// A wheel's `delta` pixels toward newer messages.
     pub(crate) fn wheel(&mut self, delta: i64, now: u64) -> bool {
         if !self.eased() {
@@ -101,6 +203,7 @@ impl ChatScene {
     /// A scrolling key's `delta` pixels in the open room, kept within its
     /// history as Chromium keeps a key's target within the page.
     pub(crate) fn key_scroll(&mut self, delta: i64, now: u64) {
+        self.stop_glide();
         if !self.eased() {
             return self.scroll_by(delta);
         }
@@ -130,8 +233,12 @@ impl ChatScene {
         });
     }
 
-    /// Moves a running scroll on to `now`; true while it has further to go.
+    /// Moves what scrolls on to `now`; true while it has further to go.
     pub(crate) fn smooth_tick(&mut self, now: u64) -> bool {
+        self.run_tick(now) | self.glide_tick(now)
+    }
+
+    fn run_tick(&mut self, now: u64) -> bool {
         let context = self.scroll_context();
         let Some(run) = &mut self.smooth.run else {
             return false;

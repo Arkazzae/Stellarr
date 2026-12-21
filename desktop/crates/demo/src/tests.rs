@@ -342,16 +342,20 @@ fn login_masks_and_drops_password_on_submission() {
 }
 
 #[test]
-fn deleted_anchor_advances_to_the_next_message() {
+fn a_message_deleted_at_the_top_leaves_the_next_one_where_it_is() {
     let ids = (0..60).map(|i| i.to_string()).collect::<Vec<_>>();
     let mut scene = live_chat();
     scene.snapshot(0, rows(&ids), false);
     scene.scroll_by(-600);
     let at = scene.room().timeline.visible().start;
     assert!(at > 0);
+    let words = |scene: &ChatScene, i: usize| {
+        let room = scene.room();
+        room.timeline.row_y(i) + i64::from(room.messages[i].head(scene.appearance.style))
+    };
+    let y = words(&scene, at + 1);
     scene.snapshot(0, rows(&ids[..at]).chain(rows(&ids[at + 1..])), false);
-    assert_eq!(scene.room().timeline.visible().start, at);
-    assert_eq!(scene.room().timeline.row_y(at), 0);
+    assert_eq!(words(&scene, at), y);
 }
 
 fn press(scene: &mut ChatScene, c: Control) {

@@ -289,7 +289,7 @@ impl ChatScene {
         let front = self.front();
         let (v, x) = (front.view, front.text());
         let washed = self.washed_entry();
-        let wash = self.wash();
+        let wash = self.wash(s);
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
             self.wallpaper(s, v);

@@ -3,7 +3,6 @@
 //! the named pill once something arrived below them, and a press takes
 //! them down to the end and back to the field.
 use super::*;
-use crate::reading::jump_size;
 
 impl ChatScene {
     /// Something arrived below a reader up in the history.
@@ -33,7 +32,7 @@ impl ChatScene {
         }
         let area = self.social_area();
         let visible = area.file_grid(p.files.len()).2;
-        let (w, h) = jump_size(self.dm_missed());
+        let (w, h) = self.jump_size(self.dm_missed());
         if visible < h as i32 + 10 || area.width < w {
             return None;
         }

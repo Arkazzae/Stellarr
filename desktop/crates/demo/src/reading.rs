@@ -3,8 +3,12 @@
 //! (`useArrivals.ts`), jumps to a message (`useJumpTo.ts`) and the page
 //! before the oldest message (`useOlderHistory.ts`).
 use super::*;
+use live::Landed;
+use smooth::Goal;
+use std::cell::Cell;
 use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, centred};
 
 /// Within this distance of the end the reader counts as reading the latest:
@@ -14,8 +18,15 @@ const AT_BOTTOM: i64 = 48;
 const OLDER_MARGIN: u64 = 900;
 /// Older pages one jump may load before the reader is asked to pick again.
 pub(super) const JUMP_PAGES: u8 = 5;
-/// The wash on a jump's target holds for 70 % of this, then fades out.
-const FLASH_MS: u64 = 1200;
+/// `jumpFlash`: the wash on a jump's target holds, then fades out.
+const FLASH: Keyframes<f32> = Keyframes::new(1200, STANDARD, 0., &[(0., 1.), (0.7, 1.), (1., 0.)]);
+/// `jumpIn`: the way back down rises into its place.
+const JUMP_IN: Keyframes<Pose> = Keyframes::new(
+    140,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+);
 /// Lookup tokens for older pages, apart from the panel's and the rail's.
 const PAGE_TOKEN: u64 = 1 << 62;
 /// The "Nowe wiadomości" line above the first unread block.
@@ -44,8 +55,8 @@ pub(super) struct Reading {
 struct Flash {
     id: String,
     rows: std::ops::Range<usize>,
-    start: Option<u64>,
-    fade: u8,
+    /// The clock of the first frame that showed it.
+    since: Cell<Option<u64>>,
 }
 
 impl Reading {
@@ -64,16 +75,6 @@ impl Reading {
     /// An older page is on its way; the header button waits for it.
     pub(super) fn loading(&self) -> bool {
         self.loading
-    }
-}
-
-/// The way back down's size: the named pill once something arrived below,
-/// the round arrow before.
-pub(crate) fn jump_size(missed: bool) -> (u32, u32) {
-    if missed {
-        (jump_face().width(web!("message.unread")) + 42, 30)
-    } else {
-        (34, 34)
     }
 }
 
@@ -114,7 +115,7 @@ fn jump_face() -> Face {
 }
 
 /// The rows of the block holding row `i`: its head and the rows grouped under it.
-fn block(rows: &[Row], i: usize) -> std::ops::Range<usize> {
+pub(super) fn block(rows: &[Row], i: usize) -> std::ops::Range<usize> {
     let head = (0..=i).rev().find(|&j| !rows[j].grouped).unwrap_or(0);
     let end = (i + 1..rows.len())
         .find(|&j| !rows[j].grouped)
@@ -122,12 +123,13 @@ fn block(rows: &[Row], i: usize) -> std::ops::Range<usize> {
     head..end
 }
 
-/// The last row that is not your own message still on its way.
-fn newest(rows: &[Row]) -> Option<&Row> {
-    rows.iter().rev().find(|row| !row.outgoing())
+/// The last row the server has: the end, but for your own message still on
+/// its way.
+pub(super) fn newest(rows: &[Row]) -> Option<usize> {
+    rows.iter().rposition(|row| !row.outgoing())
 }
 
-fn find(rows: &[Row], id: &str) -> Option<usize> {
+pub(super) fn find(rows: &[Row], id: &str) -> Option<usize> {
     rows.iter()
         .rposition(|row| row.remote.as_ref().is_some_and(|m| m.id == id))
 }
@@ -146,33 +148,22 @@ impl ChatScene {
     /// Pixels of history below the viewport.
     fn below(&self) -> i64 {
         let t = &self.room().timeline;
-        t.row_y(t.len()) - i64::from(self.geometry.viewport.height)
+        (t.max_offset() - t.offset()) as i64
     }
     pub(super) fn at_bottom(&self) -> bool {
         self.below() <= AT_BOTTOM
     }
-    /// The newest message the server has.
-    pub(super) fn last_id(&self) -> Option<String> {
-        let row = newest(&self.room().messages)?;
-        Some(row.remote.as_ref()?.id.clone())
-    }
-
-    /// After a snapshot: stay at the end if the reader was within reach of it,
-    /// otherwise note a new message for the way back down. Then place the
-    /// unread line, keep a jump and its wash on their message and ask for
-    /// older history if the top is near.
-    pub(super) fn settle_reading(&mut self, last: Option<String>, near: bool) {
-        fn id(row: &Row) -> Option<&str> {
-            row.remote.as_ref().map(|m| m.id.as_str())
-        }
-        let room = &mut self.rooms[self.active];
-        // Opening a channel is not an arrival, an older page leaves the newest
-        // message where it was, and losing the newest message is not one either.
-        if near {
-            room.timeline.scroll_to_end();
-        } else if let Some(last) = last.as_deref()
-            && newest(&room.messages).and_then(id) != Some(last)
-            && room.messages.iter().rev().any(|row| id(row) == Some(last))
+    /// After a snapshot: the end for a first page, and for a new message if
+    /// the reader was within reach of it (`near`), which is otherwise noted
+    /// for the way back down. Whatever else changed leaves the reader where
+    /// they were (`useTranscriptScroll.ts`). Then place the unread line, keep
+    /// a jump and its wash on their message and ask for older history if the
+    /// top is near.
+    pub(super) fn settle_reading(&mut self, landed: Landed, near: bool) {
+        if landed == Landed::Fresh || landed == Landed::Arrived && near {
+            self.stop_glide();
+            self.rooms[self.active].timeline.scroll_to_end();
+        } else if landed == Landed::Arrived
             && let Some(l) = &mut self.live
         {
             l.reading.missed = true;
@@ -187,6 +178,7 @@ impl ChatScene {
     /// Your own message takes the list to its end wherever the reader was,
     /// and leaves nothing above it unread.
     pub(super) fn follow_outgoing(&mut self) {
+        self.stop_glide();
         self.rooms[self.active].timeline.scroll_to_end();
         self.outgoing_gone();
     }
@@ -227,12 +219,10 @@ impl ChatScene {
         if old == target {
             return;
         }
-        let (column, style) = (self.geometry.column(), self.appearance.style);
+        let style = self.appearance.style;
         for (i, on) in [(old, false), (target, true)] {
             if let Some(i) = i {
-                let row = &mut room.messages[i];
-                row.remote.as_mut().unwrap().unread = on;
-                room.timeline.set_height(i, row.height(column, style));
+                room.set_lead(i, style, |row| row.remote.as_mut().unwrap().unread = on);
             }
         }
     }
@@ -272,13 +262,26 @@ impl ChatScene {
             return None;
         }
         let v = self.geometry.viewport;
-        let (w, h) = jump_size(l.reading.missed);
+        let (w, h) = self.jump_size(l.reading.missed);
         Some(Rect::new(
             v.x + (v.width as i32 - w as i32) / 2,
             v.y + v.height as i32 - 10 - h as i32,
             w,
             h,
         ))
+    }
+
+    /// The way back down's size: the named pill once something arrived below,
+    /// the round arrow before, and a whole touch target for a finger.
+    pub(crate) fn jump_size(&self, missed: bool) -> (u32, u32) {
+        let touch = self.shell.coarse || self.geometry.w < 768;
+        let named = jump_face().width(web!("message.unread")) + 42;
+        match (missed, touch) {
+            (true, false) => (named, 30),
+            (true, true) => (named, 44),
+            (false, false) => (34, 34),
+            (false, true) => (44, 44),
+        }
     }
 
     /// `r` is the arrow's place in this frame's control list, if it has one.
@@ -303,41 +306,38 @@ impl ChatScene {
         focused: bool,
     ) {
         let round = r.height / 2;
-        if missed {
-            s.rounded(r, round, BRAND);
-            if lit {
-                s.rounded(r, round, Color::rgba(255, 255, 255, 25));
+        let tones = &self.appearance.tones;
+        // One element in the document whatever it says, so naming it does
+        // not bring it in again.
+        let pose = s.play("jump-in", self.social.open, &JUMP_IN);
+        s.group(pose, r, |s| {
+            s.shadow(r, round, 8, 24, tones.elev_drawer);
+            let caret = |s: &mut Surface, x: i32, side: u32, ink: Color| {
+                let y = r.y + (r.height - side).div_ceil(2) as i32;
+                icon(s, "caret", x, y, side, ink)
+            };
+            if missed {
+                s.rounded(r, round, if lit { tones.accent_hover } else { BRAND });
+                let label = web!("message.unread");
+                let y = r.y + centred(13, r.height);
+                jump_face().draw(s, r.x + 14, y, label, ON_BRAND);
+                caret(s, r.x + r.width as i32 - 21, 13, ON_BRAND);
+            } else {
+                s.rounded(r, round, if lit { OVER } else { tones.surface_pop });
+                s.border(r, round, 1, LINE);
+                let x = r.x + (r.width - 15).div_ceil(2) as i32;
+                caret(s, x, 15, if lit { INK } else { BODY });
             }
-            view::label_face(
-                s,
-                r.x + 14,
-                r.y + centred(13, r.height),
-                r.x + r.width as i32 - 28,
-                web!("message.unread"),
-                jump_face(),
-                ON_BRAND,
-            );
-            icon(s, "caret", r.x + r.width as i32 - 21, r.y + 9, 13, ON_BRAND);
-        } else {
-            s.rounded(r, round, if lit { OVER } else { PANEL });
-            s.border(r, round, 1, LINE);
-            icon(
-                s,
-                "caret",
-                r.x + 10,
-                r.y + 10,
-                15,
-                if lit { INK } else { DIM },
-            );
-        }
-        if focused {
-            s.border(r, round, 1, LILAC)
-        }
+            if focused {
+                self.rail_focus_ring(s, r, round, 2, false);
+            }
+        });
     }
 
-    /// The way back down: to the end, where nothing is missed any more.
+    /// The way back down: a glide to the end, where nothing is missed any
+    /// more.
     pub(super) fn catch_up(&mut self) {
-        self.rooms[self.active].timeline.scroll_to_end();
+        self.glide_to(Goal::End);
         if let Some(l) = &mut self.live {
             l.reading.missed = false;
         }
@@ -401,9 +401,10 @@ impl ChatScene {
         }
     }
 
-    /// Centres the block holding this message and washes it in the accent.
-    /// False when the message is not loaded. A panel over the transcript
-    /// closes first; one docked beside it stays, as on the web.
+    /// Glides to the block holding this message, which ends up in the
+    /// middle, and washes it in the accent. False when the message is not
+    /// loaded. A panel over the transcript closes first; one docked beside
+    /// it stays, as on the web.
     pub(super) fn reveal(&mut self, id: &str) -> bool {
         let Some(i) = find(&self.room().messages, id) else {
             return false;
@@ -411,27 +412,16 @@ impl ChatScene {
         if self.panel.open && !self.panel.docked(self.geometry.w) {
             self.close_channel_panel();
         }
-        let view = i64::from(self.geometry.viewport.height);
-        let style = self.appearance.style;
-        let room = &mut self.rooms[self.active];
-        let rows = block(&room.messages, i);
-        let t = &mut room.timeline;
-        let top = t.row_y(rows.start) + i64::from(room.messages[rows.start].day_inset(style));
-        let height = t.row_y(rows.end) - top;
-        t.scroll_to(t.offset().saturating_add_signed(top - (view - height) / 2));
-        let head = room.messages[rows.start]
-            .remote
-            .as_ref()
-            .unwrap()
-            .id
-            .clone();
+        let messages = &self.room().messages;
+        let rows = block(messages, i);
+        let head = messages[rows.start].remote.as_ref().unwrap().id.clone();
+        self.glide_to(Goal::Message(id.to_owned(), i));
         let still = self.images.reduce;
         if let Some(l) = &mut self.live {
             l.reading.flash = (!still).then_some(Flash {
                 id: head,
                 rows,
-                start: None,
-                fade: 255,
+                since: Cell::default(),
             });
         }
         self.shell.found = None;
@@ -453,38 +443,33 @@ impl ChatScene {
         }
     }
 
-    /// The rows of the block a jump reached and their wash: `--accent-soft`,
+    /// The rows of the block a jump goes to and their wash: `--accent-soft`,
     /// the accent at 14 % (12 % on light themes). Painting asks once a frame.
-    pub(super) fn wash(&self) -> Option<(std::ops::Range<usize>, Color)> {
+    pub(super) fn wash(&self, s: &mut Surface) -> Option<(std::ops::Range<usize>, Color)> {
         let f = self.live.as_ref()?.reading.flash.as_ref()?;
+        let since = f.since.get().or(s.now())?;
+        f.since.set(Some(since));
+        let level = s.play_from(since, &FLASH);
         let c = self.appearance.colors[7];
-        let soft = if self.appearance.light() { 31 } else { 36 };
-        let alpha = (soft * u32::from(f.fade) / 255) as u8;
-        Some((f.rows.clone(), Color::rgba(c.r, c.g, c.b, alpha)))
+        let soft = if self.appearance.light() { 31. } else { 36. };
+        let alpha = (soft * level).round() as u8;
+        (alpha > 0).then(|| (f.rows.clone(), Color::rgba(c.r, c.g, c.b, alpha)))
     }
+    /// The message whose block the wash is on, if row `i` is in it.
     #[cfg(test)]
-    pub(super) fn flash(&self, i: usize) -> Option<Color> {
-        self.wash()
-            .filter(|(rows, _)| rows.contains(&i))
-            .map(|(_, c)| c)
+    pub(super) fn flash(&self, i: usize) -> Option<&str> {
+        let f = self.live.as_ref()?.reading.flash.as_ref()?;
+        f.rows.contains(&i).then_some(f.id.as_str())
     }
 
-    pub(super) fn tick_reading(&mut self, now: u64) -> bool {
+    pub(super) fn tick_reading(&mut self, now: u64) {
         self.reach_end();
-        let Some(l) = &mut self.live else {
-            return false;
-        };
-        let Some(f) = &mut l.reading.flash else {
-            return false;
-        };
-        let age = now.saturating_sub(*f.start.get_or_insert(now));
-        let hold = FLASH_MS * 7 / 10;
-        if age >= FLASH_MS {
+        if let Some(l) = &mut self.live
+            && let Some(since) = l.reading.flash.as_ref().and_then(|f| f.since.get())
+            && now >= since + u64::from(FLASH.ms)
+        {
             l.reading.flash = None;
-        } else {
-            f.fade = (255 * (FLASH_MS - age.max(hold)) / (FLASH_MS - hold)) as u8;
         }
-        true
     }
 
     /// The web's `useOlderHistory`: asks on entering the top margin, and again

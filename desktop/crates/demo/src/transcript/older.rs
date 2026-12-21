@@ -37,21 +37,12 @@ impl ChatScene {
     /// it off any other, keeping what is on screen where it was.
     pub(crate) fn fit_older_band(&mut self) {
         let older = !self.no_text() && self.live.as_ref().is_some_and(|l| l.older);
-        let (col, style) = (self.geometry.column(), self.appearance.style);
+        let style = self.appearance.style;
         let room = &mut self.rooms[self.active];
         for j in 0..room.messages.len() {
             let want = older && j == 0;
-            if room.messages[j].band == want {
-                continue;
-            }
-            let before = room.timeline.height(j);
-            room.messages[j].band = want;
-            let after = room.messages[j].height(col, style);
-            let above = room.timeline.row_y(j) < 0;
-            room.timeline.set_height(j, after);
-            if above {
-                room.timeline
-                    .scroll_by(i64::from(after) - i64::from(before));
+            if room.messages[j].band != want {
+                room.set_lead(j, style, |row| row.band = want);
             }
         }
     }

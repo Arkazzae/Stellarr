@@ -247,6 +247,32 @@ struct Room {
     send_at: Option<stellarr_client::chat_ops::agenda::clock::Timestamp>,
 }
 
+impl Room {
+    /// Whether the reader is at the very end, which is then kept in view
+    /// however the history grows.
+    fn following(&self) -> bool {
+        self.timeline.offset() == self.timeline.max_offset()
+    }
+    /// Changes what stands over a message: a day heading, the unread line,
+    /// the button for older history. The first message in view keeps its
+    /// words where they are, as the web holds the block and not the lines
+    /// between two blocks (`scrollAnchor.ts`).
+    fn set_lead(&mut self, i: usize, style: Type, change: impl FnOnce(&mut Row)) {
+        let offset = self.timeline.offset();
+        let held = !self.following() && self.timeline.visible().start == i;
+        let row = &mut self.messages[i];
+        let before = row.day_inset(style);
+        change(row);
+        let after = row.day_inset(style);
+        let height = self.timeline.height(i) + after - before;
+        self.timeline.set_height(i, height);
+        if held {
+            let moved = i64::from(after) - i64::from(before);
+            self.timeline.scroll_to(offset.saturating_add_signed(moved));
+        }
+    }
+}
+
 pub struct ChatScene {
     pending_changes: stellarr_client::live::Changes,
     inbox_unread: u64,
@@ -781,6 +807,7 @@ impl ChatScene {
                     self.refresh();
                     return true;
                 }
+                self.stop_glide();
                 let before = self.room().timeline.offset();
                 self.scroll_by(delta);
                 self.refresh();
@@ -888,9 +915,9 @@ impl ChatScene {
         self.invite_tick(now_ms);
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
+        self.tick_reading(now_ms);
         let moving = self.rail_tick(now_ms)
             | self.sheet_tick(now_ms)
-            | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
             | self.toolbar_tick(now_ms)
             | scrolling;

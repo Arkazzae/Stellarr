@@ -206,12 +206,24 @@ impl Draft {
         };
     }
 }
+/// Where a reader away from the end is, in terms that survive the rows
+/// changing around them (`scrollAnchor.ts`).
 struct Anchor {
-    id: String,
-    clip: u64,
-    next: Option<String>,
-    /// History below the viewport, kept when both rows above are gone.
+    /// Messages and where their words start in the viewport, best first:
+    /// those in view, the nearest one below and the nearest one above.
+    marks: Vec<(String, i64)>,
+    /// History below the viewport, kept when all of them are gone.
     below: u64,
+}
+/// What a snapshot brought to the end of the open channel.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Landed {
+    /// A first page, or one that shares no message with what was there.
+    Fresh,
+    /// Something newer than the newest message there was.
+    Arrived,
+    /// Older pages, changes and deletions.
+    Same,
 }
 pub(super) struct Session {
     pub server: String,
@@ -399,18 +411,25 @@ impl ChatScene {
             self.relayout();
         }
     }
-    fn anchor(room: &Room, viewport: u32) -> Option<Anchor> {
+    /// None while the reader is at the end, which is followed.
+    fn anchor(room: &Room, style: Type) -> Option<Anchor> {
         let t = &room.timeline;
-        if t.row_y(t.len()) <= i64::from(viewport) {
+        if t.offset() == t.max_offset() {
             return None;
         }
-        let first = t.visible().start;
-        let id = |i: usize| Some(room.messages.get(i)?.remote.as_ref()?.id.clone());
+        let seen = t.visible();
+        let near = seen
+            .clone()
+            .chain([seen.end])
+            .chain(seen.start.checked_sub(1));
+        let marks = near.filter_map(|i| {
+            let row = room.messages.get(i)?;
+            let id = row.remote.as_ref()?.id.clone();
+            Some((id, t.row_y(i) + i64::from(row.head(style))))
+        });
         Some(Anchor {
-            id: id(first)?,
-            clip: t.row_y(first).unsigned_abs(),
-            next: id(first + 1),
-            below: (t.row_y(t.len()) - i64::from(viewport)).max(0) as u64,
+            marks: marks.collect(),
+            below: t.max_offset() - t.offset(),
         })
     }
     /// Inactive histories live only in the worker cache. Retain their draft
@@ -459,17 +478,16 @@ impl ChatScene {
             .and_then(|i| self.rooms[index].messages.get(i))
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
-        // Only a reader away from the end can miss what arrives.
+        // Whether the reader follows what arrives is settled before it does.
         let near = self.at_bottom();
-        let last = if near { None } else { self.last_id() };
-        self.merge_rows(index, rows);
+        let landed = self.merge_rows(index, rows);
         self.fit_older_band();
         if let Some((id, c)) = held
             && self.focus.focused == Some(c)
         {
             self.focus.focused = self.row_of(&id).map(|j| transcript::entry_moved(c, j));
         }
-        self.settle_reading(last, near);
+        self.settle_reading(landed, near);
         self.retain_gallery();
         self.panel_transcript();
         self.shell.found = found.and_then(|id| {
@@ -480,7 +498,11 @@ impl ChatScene {
         });
         self.refresh();
     }
-    fn merge_rows<'a>(&mut self, index: usize, rows: impl IntoIterator<Item = Message<'a>>) {
+    fn merge_rows<'a>(
+        &mut self,
+        index: usize,
+        rows: impl IntoIterator<Item = Message<'a>>,
+    ) -> Landed {
         let column = self.geometry.column();
         let style = self.appearance.style;
         let viewport = self.geometry.viewport.height;
@@ -488,6 +510,7 @@ impl ChatScene {
         let provider = self.gifs.active_provider();
         let emoji = &self.images.emoji;
         let mut rows = rows.into_iter().fuse();
+        let had = room.messages.len();
         let mut i = 0;
         let mut first_mismatch = None;
         // Consume matching rows directly, saving only the first mismatched
@@ -518,9 +541,20 @@ impl ChatScene {
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
             }
+            match reading::newest(&room.messages) {
+                _ if room.messages.len() == had => Landed::Same,
+                _ if had == 0 => Landed::Fresh,
+                Some(at) if at >= had => Landed::Arrived,
+                _ => Landed::Same,
+            }
         } else {
             // Prepend, eviction or deletion. Reuse measured heights by ID.
-            let keep = Self::anchor(room, viewport);
+            let keep = Self::anchor(room, style);
+            // Where the newest message there was stands now, if it stayed.
+            let was = reading::newest(&room.messages);
+            let mut newest = was.filter(|&at| at < i);
+            let last = was.map(|at| room.messages[at].id(at));
+            let mut shared = i > 0;
             let mut heights: Vec<_> = (0..i).map(|j| room.timeline.height(j)).collect();
             let mut prior: std::collections::HashMap<_, _> = room
                 .messages
@@ -534,7 +568,11 @@ impl ChatScene {
             for m in first_mismatch.into_iter().chain(rows) {
                 let (row, height) = if let Some((id, (mut row, height))) = prior.remove_entry(m.id)
                 {
+                    if last.as_ref() == Some(&id) {
+                        newest = Some(room.messages.len());
+                    }
                     row.remote.as_mut().unwrap().id = id;
+                    shared |= !row.outgoing();
                     let h = row
                         .update(m, column, style, provider, emoji)
                         .unwrap_or(height);
@@ -555,26 +593,31 @@ impl ChatScene {
                 room.messages.push(row);
             }
             room.timeline = Timeline::new(&heights, viewport);
-            Self::restore_anchor(room, keep);
+            if !shared {
+                return Landed::Fresh;
+            }
+            Self::restore_anchor(room, keep, style);
+            if newest.is_some() && newest < reading::newest(&room.messages) {
+                Landed::Arrived
+            } else {
+                Landed::Same
+            }
         }
     }
-    fn restore_anchor(room: &mut Room, anchor: Option<Anchor>) {
+    /// Puts the words of the first message that is still there back where
+    /// they were. With none left, what changed is taken to have changed
+    /// above the reader, whose distance from the end stays.
+    fn restore_anchor(room: &mut Room, anchor: Option<Anchor>, style: Type) {
         let Some(anchor) = anchor else { return };
-        let index = |id: &str| {
-            room.messages
+        let moved = anchor.marks.iter().find_map(|(id, y)| {
+            let rows = &room.messages;
+            let i = rows
                 .iter()
-                .position(|row| row.remote.as_ref().unwrap().id == id)
-        };
-        let t = &mut room.timeline;
-        // If a remote deletion removed the top row, align the next one. With
-        // both gone, keep the distance from the end of the fresh timeline.
-        let row = index(&anchor.id)
-            .map(|i| (i, anchor.clip))
-            .or_else(|| Some((index(anchor.next.as_deref()?)?, 0)));
-        let y = row.map_or(t.offset().saturating_sub(anchor.below), |(i, clip)| {
-            t.offset().saturating_add_signed(t.row_y(i)) + clip.min(u64::from(t.height(i) - 1))
+                .position(|r| r.remote.as_ref().unwrap().id == *id)?;
+            Some(room.timeline.row_y(i) + i64::from(rows[i].head(style)) - y)
         });
-        t.scroll_to(y);
+        room.timeline
+            .scroll_by(moved.unwrap_or(-(anchor.below as i64)));
     }
 
     pub(super) fn activate_live(&mut self) {
