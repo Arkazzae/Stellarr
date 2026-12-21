@@ -7,7 +7,7 @@ Właściciel serwera otwiera **Ustawienia serwera → Integracje → Boty**. Kat
 3. W **Zarządzaj** przełączniki kanałów i **Zapisz kanały** pozwalają odebrać dostęp do wszystkich kanałów bez usuwania instalacji. Nowego operatora i nową wersję przyjmuje się osobno: **Przyjmij nowego operatora** i **Przyjmij wersję**. Przed zapisem aplikacja ponownie sprawdza katalog. Jeśli lista się zmieniła, panel wczytuje ją ponownie i trzeba jeszcze raz przejrzeć dane.
 4. **Odinstaluj** usuwa instalację z bieżącego serwera po potwierdzeniu. Poprzednie odpowiedzi pozostają w historii.
 
-Na kanale tekstowym otwórz **+ → Polecenia botów** obok pola wiadomości. Wybierz polecenie i wypełnij pola z gwiazdką. Dla wartości logicznych wpisz `tak` lub `nie`. Po wysłaniu wybierz **Sprawdź wynik**, jeśli bot jeszcze przetwarza polecenie.
+Na kanale tekstowym wpisz `/` w polu wiadomości albo wybierz **/ Polecenia botów** w menu **+**. Wybierz polecenie i wypełnij pola z gwiazdką. Dla wartości logicznych wpisz `tak` lub `nie`. Po wysłaniu wybierz **Sprawdź wynik**, jeśli bot jeszcze przetwarza polecenie.
 
 ## Webhooki przychodzące
 
