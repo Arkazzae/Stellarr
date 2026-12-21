@@ -267,7 +267,8 @@ impl ChatScene {
         match c {
             Call::Pick(id) => {
                 let (index, value) = super::menus::pick(id);
-                v.choose(index, value)
+                v.choose(index, value);
+                v.save_choices()
             }
             Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop => {}
             Call::Hang => self.leave_voice(),

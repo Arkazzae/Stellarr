@@ -86,9 +86,16 @@ impl ChatScene {
                 match i {
                     17 => v.save_voice_settings(),
                     18 => v.reset_voice_settings(),
-                    19 => v.cycle_device(DeviceKind::Microphone),
-                    20 => v.cycle_device(DeviceKind::Speaker),
-                    21 => v.cycle_device(DeviceKind::Camera),
+                    19..=21 => {
+                        v.cycle_device(
+                            [
+                                DeviceKind::Microphone,
+                                DeviceKind::Speaker,
+                                DeviceKind::Camera,
+                            ][(i - 19) as usize],
+                        );
+                        v.save_choices()
+                    }
                     22 => v.test_device(up),
                     30..=32 => self.shell.sound_page = Some(6 + i - 30),
                     40..=55 => {
@@ -142,10 +149,16 @@ impl ChatScene {
                 self.shell.devices_open = true;
                 v.discover();
             }
-            InputRoute => v.cycle_device(DeviceKind::Microphone),
-            OutputRoute => v.cycle_device(DeviceKind::Speaker),
-            CameraRoute => v.cycle_device(DeviceKind::Camera),
-            VideoQuality => v.cycle_quality(),
+            InputRoute | OutputRoute | CameraRoute | VideoQuality => {
+                match c {
+                    InputRoute => v.cycle_device(DeviceKind::Microphone),
+                    OutputRoute => v.cycle_device(DeviceKind::Speaker),
+                    CameraRoute => v.cycle_device(DeviceKind::Camera),
+                    _ => v.cycle_quality(),
+                }
+                // Quick choices keep at once, as on the web.
+                v.save_choices()
+            }
             StopVideo => {
                 self.shell.share_warning = false;
                 v.capture(None);

@@ -110,6 +110,21 @@ impl Controller {
             )
         };
     }
+    /// Keeps the quick choices at once, as the web saves every setting:
+    /// devices, video presets, Opus profile and noise reduction. Other
+    /// tuning stays as last saved until **Zapisz lokalnie**.
+    pub fn save_choices(&mut self) {
+        if self.tx.is_closed() {
+            return;
+        }
+        if !location().is_some_and(|p| keep_choices(&p, &self.routes).is_ok()) {
+            self.save_notice = crate::tr!(
+                "Zapis niedostępny",
+                "Save unavailable",
+                "Speichern nicht möglich"
+            );
+        }
+    }
     pub fn reset_voice_settings(&mut self) {
         self.stop_probe();
         let epoch = self.routes.input_epoch + 1;
@@ -127,6 +142,38 @@ impl Controller {
         );
         self.send();
     }
+}
+/// The stored settings with the current quick choices written over them.
+fn keep_choices(path: &Path, current: &devices::Routes) -> std::io::Result<()> {
+    let mut r = load(path).unwrap_or_default();
+    r.selected = current.selected.clone();
+    (r.quality, r.screen_quality) = (current.quality, current.screen_quality);
+    (r.tuning.opus, r.tuning.noise) = (current.tuning.opus, current.tuning.noise);
+    store(path, &r)
+}
+#[test]
+fn quick_choices_keep_other_unsaved_tuning_out() {
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut saved = devices::Routes::default();
+    saved.tuning.input_gain_db = 6;
+    store(&path, &saved).unwrap();
+    let mut now = devices::Routes {
+        selected: [Some("USB".into()), None, None],
+        quality: 4,
+        ..Default::default()
+    };
+    (now.tuning.input_gain_db, now.tuning.noise) = (-3, 2);
+    keep_choices(&path, &now).unwrap();
+    let r = load(&path).unwrap();
+    assert_eq!(r.selected[0].as_deref(), Some("USB"));
+    assert_eq!(
+        (r.quality, r.tuning.noise, r.tuning.input_gain_db),
+        (4, 2, 6)
+    );
+    fs::remove_file(&path).unwrap();
+    keep_choices(&path, &now).unwrap();
+    assert_eq!(load(&path).unwrap().tuning.input_gain_db, 0);
+    fs::remove_file(path).unwrap();
 }
 #[test]
 fn settings_restore_preferences_without_permissions() {
