@@ -40,6 +40,9 @@ struct Card {
     foot: Vec<(Button, &'static str, Color, bool)>,
 }
 
+/// A step's title, its words, and the code it shows with that code's name.
+pub(super) type Words = (String, String, Option<(&'static str, String)>);
+
 impl Panel {
     /// Whether the open step has a field for typing.
     pub(super) fn pin(&self) -> bool {
@@ -300,6 +303,28 @@ impl Panel {
             }
         }
         Some(card)
+    }
+    /// The open step's title and words, with the code it shows and that
+    /// code's name, for the accessibility tree. As on web, a code shown for
+    /// comparing or saving is read; a typed one never is.
+    pub(super) fn words(&self) -> Option<Words> {
+        let card = self.card()?;
+        Some(match card.body {
+            Body::Code(code) => (
+                card.title,
+                card.detail,
+                Some((web!("e2ee.safety.title"), code)),
+            ),
+            Body::Recovery(code) => (
+                card.title,
+                card.detail,
+                Some((web!("e2ee.recovery.label"), code)),
+            ),
+            Body::Note(note) if !note.is_empty() => {
+                (card.title, format!("{} {note}", card.detail), None)
+            }
+            _ => (card.title, card.detail, None),
+        })
     }
     /// The person said the numbers on the open card differ.
     pub(super) fn differs(&self) -> bool {

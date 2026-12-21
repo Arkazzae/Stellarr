@@ -1,3 +1,4 @@
+mod access;
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod dialogs;

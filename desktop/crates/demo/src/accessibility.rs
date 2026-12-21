@@ -27,6 +27,10 @@ pub(super) enum Target {
     Settings,
     Setting(usize),
     Activity(chat_ops::ActivityStop),
+    /// A control of Friends and messages, by its place in the hit order.
+    Social(usize),
+    /// Words read beside the controls, never pressed.
+    Read,
 }
 
 #[derive(PartialEq)]
@@ -173,6 +177,12 @@ impl Item {
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
             {
                 return chat.focus_activity(*stop);
+            }
+            (Target::Social(i), None, Some(chat))
+                if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
+            {
+                chat.blur_activity();
+                return chat.social_focus(*i);
             }
             _ => return false,
         }
@@ -323,8 +333,10 @@ impl ChatScene {
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);
         }
-        if self.social.open
-            || self.stage_panel()
+        if self.social.open {
+            return self.accessible_social(tree);
+        }
+        if self.stage_panel()
             || self.shell.media_open
             || self.appearance.open
             || self.gallery_open()
@@ -591,8 +603,16 @@ mod tests {
                 .iter()
                 .all(|i| !i.node.value().unwrap_or_default().contains("CANARY"))
         );
+        // Friends and messages replace the channel: its rows and draft are
+        // gone from the tree, the panel's controls take their place.
         scene.open_social();
-        assert!(Snapshot::new(1., None, Some(&scene)).items.is_empty());
+        let social = Snapshot::new(1., None, Some(&scene));
+        assert!(!social.items.is_empty());
+        assert!(social.items.iter().all(|i| {
+            !i.node.value().unwrap_or_default().contains("CANARY")
+                && !i.node.label().unwrap_or_default().contains("CANARY")
+                && !i.node.value().unwrap_or_default().contains(q)
+        }));
     }
 
     #[test]

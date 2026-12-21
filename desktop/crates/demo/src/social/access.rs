@@ -1,0 +1,505 @@
+//! Friends and messages in the accessibility tree: the controls in their hit
+//! order, named as the web client names them, and the open step's words.
+//! Drafts and typed codes never enter the tree; a code shown on a step's
+//! card is read, as on web.
+use super::*;
+use crate::accessibility::{Snapshot, Target, public_text};
+use crate::chat_ops::ActivityLayer;
+use accesskit::{Live, Node, Role, Toggled};
+
+/// Icon buttons carry a glyph name where a label would be; it is never read.
+fn glyph(label: &str) -> bool {
+    label.is_empty()
+        || label.starts_with(|c: char| c.is_ascii_lowercase())
+            && label.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+impl ChatScene {
+    /// Whether the tree reads the panel. Layers it does not describe yet
+    /// (pickers, the scheduled list, a person's card, the gallery, an
+    /// activity alone or in the room and the incoming call) leave the tree
+    /// empty, as they do over a channel.
+    fn social_readable(&self) -> bool {
+        let p = &self.social;
+        p.open
+            && !p.extra.open()
+            && self.shell.card.is_none()
+            && !self.gallery_open()
+            && !self.shell.media_open
+            && !matches!(
+                self.activity_layer(),
+                ActivityLayer::Alone | ActivityLayer::Room
+            )
+            && self.banner().is_none()
+    }
+
+    pub(crate) fn accessible_social(&self, tree: &mut Snapshot) {
+        if !self.social_readable() {
+            return;
+        }
+        let p = &self.social;
+        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        if p.security.is_some()
+            && let Some((title, detail, code)) = p.words()
+        {
+            let mut node = Node::new(Role::Dialog);
+            node.set_label(if public_text(&title) {
+                title.as_str()
+            } else {
+                hidden
+            });
+            if public_text(&detail) {
+                node.set_description(detail);
+            }
+            node.set_modal();
+            tree.push(Target::Read, window, node, false);
+            // The safety code is compared aloud and the recovery code is
+            // written down, so both are read, as on web. Only the code's own
+            // characters pass.
+            if let Some((name, code)) = code.filter(|(_, c)| {
+                c.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-')
+            }) {
+                let mut node = Node::new(Role::Label);
+                node.set_label(name);
+                node.set_value(code);
+                tree.push(Target::Read, window, node, false);
+            }
+        }
+        let controls = self.social_buttons();
+        for (i, (b, r, label)) in controls.iter().enumerate() {
+            let Some(r) = r.intersection(window) else {
+                continue;
+            };
+            let Some(name) = self.social_name(b, label, hidden) else {
+                continue;
+            };
+            let role = match b {
+                Button::Tab(t) if *t != Tab::Add => Role::Tab,
+                Button::Input if p.security.is_some() => Role::PasswordInput,
+                Button::Input if p.conversation.is_none() && p.home.tab != Tab::Add => {
+                    Role::SearchInput
+                }
+                Button::Input => Role::TextInput,
+                Button::Find => Role::SearchInput,
+                Button::Saved => Role::CheckBox,
+                _ => Role::Button,
+            };
+            // Typing goes to the field while nothing else holds the focus.
+            let focused = match b {
+                Button::Input => p.home.focus.is_none() && !p.home.find,
+                Button::Find => {
+                    p.home.find && p.home.focus.as_ref().is_none_or(|f| *f == Button::Find)
+                }
+                _ => p.home.focus.as_ref() == Some(b),
+            };
+            let node = tree.control(Target::Social(i), r, role, &name, focused);
+            match b {
+                Button::Tab(t) if *t != Tab::Add => {
+                    node.set_selected(p.conversation.is_none() && p.home.tab == *t)
+                }
+                Button::Friends | Button::Run(Op::Refresh) => {
+                    node.set_selected(p.conversation.is_none())
+                }
+                Button::Run(Op::Read(id, None)) => {
+                    node.set_selected(p.current().is_some_and(|c| &c.id == id))
+                }
+                Button::Drawer => node.set_expanded(p.home.drawer),
+                Button::Who => node.set_expanded(self.profile_open()),
+                Button::Profile(_) if *label == "channelPanel" => {
+                    node.set_toggled(Toggled::from(self.profile_open()))
+                }
+                Button::Call => node.set_toggled(Toggled::from(self.in_this_call())),
+                Button::Camera => node.set_toggled(Toggled::from(self.camera_on())),
+                Button::Saved => {
+                    node.set_toggled(Toggled::from(p.saved));
+                    node.add_action(accesskit::Action::Click);
+                }
+                Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
+                _ => {}
+            }
+        }
+        // A note in place of the composer says why writing waits.
+        if let Some((text, _)) = self.composer_off()
+            && !text.is_empty()
+            && public_text(&text)
+            && let Some((r, _)) = self.composer_off_layout()
+        {
+            let mut node = Node::new(Role::Label);
+            node.set_label(text);
+            tree.push(Target::Read, r, node, false);
+        }
+        // One live line: the step's warning, else the panel's notice. Both
+        // are our own words.
+        let (notice, live) = if p.security.is_some() && p.differs() {
+            (web!("e2ee.safety.mismatch"), Live::Assertive)
+        } else if p.security.is_some() {
+            (p.notice, Live::Assertive)
+        } else {
+            (p.notice, Live::Polite)
+        };
+        if !notice.is_empty() {
+            tree.notice(window, notice, live);
+        }
+    }
+
+    fn camera_on(&self) -> bool {
+        self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
+    }
+
+    /// The name a control is read by: its label, or for an icon button the
+    /// web client's name for it. People's and servers' names pass the filter
+    /// for free-form text. None leaves the control out: the scrim, a face
+    /// that only enlarges and anything with nothing to call it.
+    fn social_name(&self, b: &Button, label: &'static str, hidden: &str) -> Option<String> {
+        let p = &self.social;
+        let person = |id: &str| -> String {
+            p.user(id)
+                .map(|u| u.display_name.as_str())
+                .filter(|n| public_text(n))
+                .unwrap_or(hidden)
+                .to_owned()
+        };
+        let asker = |request: &str| -> String {
+            p.list
+                .requests
+                .iter()
+                .find(|r| r.id == request)
+                .map(|r| r.user.display_name.as_str())
+                .filter(|n| public_text(n))
+                .unwrap_or(hidden)
+                .to_owned()
+        };
+        let peer = || p.current().map(|c| person(&c.peer.id)).unwrap_or_default();
+        if !glyph(label) {
+            return Some(label.to_owned());
+        }
+        Some(match b {
+            Button::Scrim | Button::Avatar(..) => return None,
+            Button::Back | Button::HideProfile => web!("common.close").into(),
+            Button::Exit => {
+                tr!("Wróć do serwera", "Back to the server", "Zurück zum Server").into()
+            }
+            Button::ExitRail if p.home.drawer => web!("common.close").into(),
+            Button::ExitRail => {
+                tr!("Wróć do serwera", "Back to the server", "Zurück zum Server").into()
+            }
+            Button::Server(i) => {
+                let name = self.shell.servers.get(*i)?;
+                if public_text(name) {
+                    name.as_str()
+                } else {
+                    hidden
+                }
+                .to_owned()
+            }
+            Button::Friends | Button::Run(Op::Refresh) => web!("friends.title").into(),
+            Button::Find => web!("shell.findConversation").into(),
+            Button::Input if p.conversation.is_none() && p.home.tab == Tab::Add => {
+                web!("friends.username").into()
+            }
+            Button::Input if p.conversation.is_none() => web!("friends.searchFriends").into(),
+            Button::Input => tr!("Wiadomość", "Message", "Nachricht").into(),
+            Button::Submit => web!("composer.send").into(),
+            Button::Emoji => "Emoji".into(),
+            Button::Queue => web!("composer.schedule.menu").into(),
+            Button::Browse => web!("composer.addAttachment").into(),
+            Button::Drawer => web!("dm.showConversations").into(),
+            Button::Who => peer(),
+            Button::Profile(_) if label == "channelPanel" => web!("common.profile").into(),
+            Button::Profile(id) => person(id),
+            Button::Call | Button::Refused("phone") if self.in_this_call() => {
+                let name = peer();
+                tr_fmt!(
+                    "Rozmowa z {name} jest połączona",
+                    "Your call with {name} is connected",
+                    "Ihr Anruf bei {name} ist verbunden"
+                )
+            }
+            Button::Call | Button::Refused("phone") => {
+                let name = peer();
+                tr_fmt!("Zadzwoń do {name}", "Call {name}", "{name} anrufen")
+            }
+            Button::Camera | Button::Refused(_) if self.camera_on() => {
+                web!("voiceBar.cameraStop").into()
+            }
+            Button::Camera | Button::Refused(_) => web!("voiceBar.cameraStart").into(),
+            Button::Menu(id) => {
+                let name = person(id);
+                tr_fmt!(
+                    "Więcej działań: {name}",
+                    "More actions: {name}",
+                    "Weitere Aktionen: {name}"
+                )
+            }
+            Button::CallPerson(id) => {
+                let name = person(id);
+                tr_fmt!("Zadzwoń do {name}", "Call {name}", "{name} anrufen")
+            }
+            Button::Run(Op::Open(id)) => {
+                let name = person(id);
+                tr_fmt!("Napisz do {name}", "Write to {name}", "{name} schreiben")
+            }
+            Button::Run(Op::Accept(r)) => {
+                let name = asker(r);
+                tr_fmt!(
+                    "Przyjmij zaproszenie od {name}",
+                    "Accept invite from {name}",
+                    "Akzeptieren Sie die Einladung von {name}"
+                )
+            }
+            Button::Run(Op::Dismiss(r)) => {
+                let name = asker(r);
+                tr_fmt!(
+                    "Odrzuć zaproszenie od {name}",
+                    "Decline invite from {name}",
+                    "Ablehnen der {name}"
+                )
+            }
+            Button::Run(Op::Decline(_)) => web!("dm.decline").into(),
+            Button::Run(Op::Read(_, Some(_))) => web!("message.loadOlder").into(),
+            Button::Run(Op::Read(id, None)) => {
+                let c = p.list.conversations.iter().find(|c| &c.id == id)?;
+                person(&c.peer.id)
+            }
+            Button::Run(Op::Download(..) | Op::SaveFile(_)) => web!("common.download").into(),
+            Button::Run(Op::Preview(..)) | Button::Preview(_) => {
+                tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into()
+            }
+            Button::RemoveFile(i) => {
+                let n = i + 1;
+                tr_fmt!(
+                    "Usuń załącznik {n}",
+                    "Remove attachment {n}",
+                    "Anhang {n} entfernen"
+                )
+            }
+            Button::ClearSearch => web!("friends.clearSearch").into(),
+            _ => return None,
+        })
+    }
+
+    /// Moves the keyboard focus to the control at `i`, as Tab would. The
+    /// field takes no focus of its own: typing reaches it while nothing else
+    /// holds the focus.
+    pub(crate) fn social_focus(&mut self, i: usize) -> bool {
+        if !self.social_readable() {
+            return false;
+        }
+        let Some((b, ..)) = self.social_buttons().into_iter().nth(i) else {
+            return false;
+        };
+        let p = &mut self.social;
+        match b {
+            Button::Scrim | Button::Avatar(..) => return false,
+            Button::Input => {
+                p.home.find = false;
+                p.home.focus = None;
+            }
+            b => {
+                p.home.find = b == Button::Find;
+                p.home.focus = Some(b);
+            }
+        }
+        p.hover = None;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::Item;
+    use crate::social::tests::{chat, friends, page, state};
+    use stellarr_client::social::{Encryption, Secret};
+
+    fn tree(scene: &ChatScene) -> Snapshot {
+        Snapshot::new(1., None, Some(scene))
+    }
+    fn words(item: &Item) -> String {
+        [
+            item.node.label(),
+            item.node.value(),
+            item.node.description(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+    fn named<'a>(tree: &'a Snapshot, name: &str) -> &'a Item {
+        tree.items
+            .iter()
+            .find(|i| i.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("{name}"))
+    }
+    /// The code a step shows, read beside its card's title.
+    fn read_code<'a>(tree: &'a Snapshot, name: &str) -> Option<&'a str> {
+        tree.items
+            .iter()
+            .find(|i| i.node.role() == Role::Label && i.node.label() == Some(name))
+            .and_then(|i| i.node.value())
+    }
+    fn clean(tree: &Snapshot) -> bool {
+        tree.items.iter().all(|i| !words(i).contains("CANARY"))
+    }
+    /// Focus from the tree, then Enter, as the window does for a click.
+    fn press(scene: &mut ChatScene, name: &str) {
+        let t = tree(scene);
+        assert!(named(&t, name).focus(None, Some(&mut *scene)), "{name}");
+        scene.event(Event::Key(Key::Enter), 0);
+    }
+
+    #[test]
+    fn friends_read_as_web_names_them_and_a_tab_selects_on_click() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.open_social();
+        scene.take_action();
+        let mut list = friends();
+        list.friends[1].user.display_name = "CANARY.invalid".into();
+        scene.social_result(View::List(list));
+        let t = tree(&scene);
+        // Every node has a name, and no glyph stands in for one.
+        assert!(
+            t.items
+                .iter()
+                .all(|i| !glyph(i.node.label().unwrap_or_default()))
+        );
+        assert!(clean(&t), "a name that fails the filter is hidden");
+        let online = named(&t, web!("friends.tabOnline"));
+        assert_eq!(online.node.role(), Role::Tab);
+        assert_eq!(online.node.is_selected(), Some(true));
+        let search = named(&t, web!("friends.searchFriends"));
+        assert_eq!(search.node.role(), Role::SearchInput);
+        assert!(search.focused && search.node.value().is_none());
+        // A row's buttons carry the person's name, as on web.
+        let maja: Vec<&str> = t
+            .items
+            .iter()
+            .filter_map(|i| i.node.label())
+            .filter(|l| l.contains("Maja Nowak"))
+            .collect();
+        assert!(maja.len() >= 4, "{maja:?}");
+        press(&mut scene, web!("friends.tabAll"));
+        assert!(scene.social.home.tab == Tab::All);
+        let t = tree(&scene);
+        let all = named(&t, web!("friends.tabAll"));
+        assert_eq!(all.node.is_selected(), Some(true));
+        assert_eq!(
+            named(&t, web!("friends.tabOnline")).node.is_selected(),
+            Some(false)
+        );
+        // Typing after the field is focused from the tree reaches the field.
+        let search = named(&t, web!("friends.searchFriends"));
+        assert!(search.focus(None, Some(&mut scene)));
+        scene.event(Event::Text("ma".into()), 0);
+        assert_eq!(scene.social.home.query.body, "ma");
+        assert!(tree(&scene).items.iter().all(|i| i.node.value().is_none()));
+    }
+
+    #[test]
+    fn a_draft_and_a_typed_code_never_enter_the_tree_and_a_shown_code_does() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.open_social();
+        scene.take_action();
+        let mut list = state();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(true)));
+        assert!(scene.social.editable());
+        scene.event(Event::Text("CANARY draft".into()), 0);
+        assert_eq!(scene.social.field.body, "CANARY draft");
+        let t = tree(&scene);
+        assert!(clean(&t));
+        let composer = t
+            .items
+            .iter()
+            .find(|i| i.node.role() == Role::TextInput)
+            .expect("composer");
+        assert!(composer.focused);
+        // The name in the header raises the profile.
+        assert!(
+            t.items.iter().any(|i| {
+                i.node.label() == Some("Maja Nowak") && i.node.is_expanded().is_some()
+            })
+        );
+
+        // The locked conversation opens its card from the tree.
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        scene.take_action();
+        press(&mut scene, web!("e2ee.composer.unlock"));
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        scene.event(Event::Text("CANARY-1234".into()), 0);
+        assert_eq!(scene.social.field.body, "CANARY-1234");
+        let t = tree(&scene);
+        assert!(clean(&t));
+        assert!(t.items.iter().any(|i| i.node.role() == Role::Dialog));
+        let field = t
+            .items
+            .iter()
+            .find(|i| i.node.role() == Role::PasswordInput)
+            .expect("field");
+        assert!(field.focused && field.node.value().is_none());
+
+        // A new recovery code is shown to be saved, so it is read as on
+        // web; the code typed before is gone and its box ticks.
+        scene.social.field = Default::default();
+        let shown = "ABCDEF12-".repeat(7) + "ABCDEF12";
+        scene.social.security = Some(Security::Backup(Secret::new(shown.clone())));
+        let t = tree(&scene);
+        assert!(clean(&t));
+        assert_eq!(
+            read_code(&t, web!("e2ee.recovery.label")),
+            Some(shown.as_str())
+        );
+        let tick = named(&t, web!("e2ee.recovery.saved"));
+        assert_eq!(tick.node.role(), Role::CheckBox);
+        assert_eq!(tick.node.toggled(), Some(Toggled::False));
+        assert!(tick.node.supports_action(accesskit::Action::Click));
+        press(&mut scene, web!("e2ee.recovery.saved"));
+        assert!(scene.social.saved);
+        assert_eq!(
+            named(&tree(&scene), web!("e2ee.recovery.saved"))
+                .node
+                .toggled(),
+            Some(Toggled::True)
+        );
+        assert!(scene.take_action().is_none(), "nothing was sent");
+    }
+
+    #[test]
+    fn the_safety_code_is_read_and_a_layer_the_tree_cannot_describe_empties_it() {
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.open_social();
+        scene.take_action();
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let code = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
+        scene.social.security = Some(Security::Compare(code.into()));
+        let t = tree(&scene);
+        assert_eq!(read_code(&t, web!("e2ee.safety.title")), Some(code));
+        press(&mut scene, web!("e2ee.safety.differ"));
+        let t = tree(&scene);
+        assert!(t.items.iter().any(|i| {
+            i.node.role() == Role::Status && i.node.label() == Some(web!("e2ee.safety.mismatch"))
+        }));
+        // The emoji picker is not described yet: nothing is read, and a
+        // stale focus request is refused.
+        scene.social.security = None;
+        let before = tree(&scene);
+        scene.social.extra.emoji(vec![]);
+        assert!(tree(&scene).items.is_empty());
+        assert!(!before.items[0].focus(None, Some(&mut scene)));
+    }
+}

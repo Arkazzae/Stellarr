@@ -332,6 +332,7 @@ macro_rules! web {
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
+    ("composer.addAttachment") => { tr!("Dodaj załącznik", "Add attachment", "Anhang hinzufügen") };
     ("composer.cancelReply") => { tr!("Anuluj odpowiedź", "Cancel reply", "Antwort abbrechen") };
     ("composer.codePlaceholder") => { tr!("Wklej albo wpisz kod", "Paste or type code", "Code eingeben oder einfügen") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
@@ -420,10 +421,12 @@ macro_rules! web {
     ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
     ("dm.calling") => { tr!("Dzwonię…", "Calling…", "Anruf läuft…") };
     ("dm.callingYou") => { tr!("Dzwoni do Ciebie", "Calling you", "Ruft Sie an") };
+    ("dm.decline") => { tr!("Odrzuć", "Decline", "Ablehnen") };
     ("dm.friendsSince") => { tr!("Znajomi od", "Friends since", "Freunde seit") };
     ("dm.fullProfile") => { tr!("Pełny profil", "Full profile", "Vollständiges Profil") };
     ("dm.intro") => { tr!("To początek Waszej rozmowy. Wiadomości są zapisane na serwerze bez szyfrowania, więc ma do nich dostęp jego administrator.", "This is the start of your conversation. Messages are stored on the server without encryption, so its administrator can read them.", "Das ist der Beginn Ihres Gesprächs. Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert, so dass der Administrator sie lesen kann.") };
     ("dm.messages") => { tr!("Wiadomości", "Messages", "Nachrichten") };
+    ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };
@@ -546,6 +549,7 @@ macro_rules! web {
     ("friends.pendingEmpty") => { tr!("Wysłane i otrzymane zaproszenia pojawią się tutaj.", "Invites you send and receive show up here.", "Einladungen, die Sie hier senden und empfangen, werden hier angezeigt.") };
     ("friends.pendingEmptyTitle") => { tr!("Nic nie czeka", "Nothing waiting", "Keine ausstehenden Anfragen") };
     ("friends.queryEmptyTitle") => { tr!("Brak wyników", "Nothing matches", "Nichts passt dazu") };
+    ("friends.searchFriends") => { tr!("Szukaj wśród znajomych", "Search friends", "Freunde suchen") };
     ("friends.searchPlaceholder") => { tr!("Szukaj", "Search", "Suchen") };
     ("friends.sendInvite") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
     ("friends.tabAll") => { tr!("Wszyscy", "All", "Alle") };
