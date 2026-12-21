@@ -225,8 +225,8 @@ impl Quads {
             );
         }
         self.instances.clear();
-        // One command pixel to a pixel of the target; what lies past its
-        // edges is cut off.
+        // Commands are in device pixels, one to a pixel of the target; what
+        // lies past its edges is cut off.
         let sx = 2. / target_width as f32;
         let sy = -2. / target_height as f32;
         for cmd in list.commands() {

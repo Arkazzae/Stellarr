@@ -164,8 +164,9 @@ impl Gpu {
                 })
                 .ok_or("Adapter lacks compatible RGBA8 display views")?;
         }
+        // The canvas has the surface's size: a copy, pixel for pixel.
         let blitter = TextureBlitterBuilder::new(device, config.format)
-            .sample_type(w::FilterMode::Linear)
+            .sample_type(w::FilterMode::Nearest)
             .build();
         let (image, view) = canvas(device, config.format, 1, 1);
         Ok(Self {
@@ -180,11 +181,6 @@ impl Gpu {
         })
     }
 
-    /// The GPU's largest texture side.
-    pub fn largest_texture(&self) -> u32 {
-        self.shared.device.limits().max_texture_dimension_2d
-    }
-
     /// The device pixels this window draws, `size` within the GPU's
     /// texture limit: a larger window shows the part that fits rather than
     /// closing.
@@ -193,12 +189,15 @@ impl Gpu {
         PhysicalSize::new(size.width.clamp(1, limit), size.height.clamp(1, limit))
     }
 
-    /// Sets the surface to the window's device pixels and the canvas to
-    /// `width` × `height`, the part of the view the window shows.
-    pub fn resize(&mut self, size: PhysicalSize<u32>, width: u32, height: u32) {
+    /// The GPU's largest texture side.
+    pub fn largest_texture(&self) -> u32 {
+        self.shared.device.limits().max_texture_dimension_2d
+    }
+
+    /// Sets the surface and the canvas to the window's device pixels.
+    pub fn resize(&mut self, size: PhysicalSize<u32>) {
         self.configure(size);
-        let limit = self.largest_texture();
-        let (width, height) = (width.clamp(1, limit), height.clamp(1, limit));
+        let (width, height) = (self.config.width, self.config.height);
         if (width, height) != (self.image.width(), self.image.height()) {
             (self.image, self.view) =
                 canvas(&self.shared.device, self.config.format, width, height);
@@ -301,7 +300,7 @@ impl Gpu {
     /// Compares the canvas with the CPU's picture where both have pixels:
     /// the window may show a little less than the view lays out.
     pub fn verify(&self, reference: &Surface) -> Result<()> {
-        let width = self.image.width().min(reference.width());
+        let width = self.image.width().min(reference.device_width());
         let row = self.image.width() * 4;
         let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.shared.device.create_buffer(&w::BufferDescriptor {
@@ -334,7 +333,7 @@ impl Gpu {
         self.wait()?;
         rx.recv()??;
         let bytes = slice.get_mapped_range();
-        let cpu = reference.width() as usize * 4;
+        let cpu = reference.device_width() as usize * 4;
         let max_delta = bytes
             .chunks_exact(stride as usize)
             .zip(reference.pixels().chunks_exact(cpu))
