@@ -1263,7 +1263,8 @@ impl ChatScene {
     /// Keep a separate hit area above busy dialogs and outside the DM editor.
     pub(super) fn voice_overlay(&self) -> Option<Rect> {
         let h = self.voice_inset();
-        if h == 0 {
+        // The soundboard over the dock leaves the dock's own controls in view.
+        if h == 0 || self.board_anchor().is_some() && self.tools.is_open() {
             return None;
         }
         let g = &self.geometry;

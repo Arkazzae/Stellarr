@@ -623,6 +623,7 @@ mod tests {
             assert!(l.items.iter().all(|(_, r)| l.r.contains(r.x, r.y)));
             assert_eq!(l.indices.len(), n);
         }
+        assert!(s.voice_overlay().is_none());
         let v = s.geometry.viewport;
         s.event(Event::Move(v.x + 200, v.y + 200), 0);
         s.event(Event::Down, 0);
