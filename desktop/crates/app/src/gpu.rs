@@ -334,15 +334,33 @@ impl Gpu {
         rx.recv()??;
         let bytes = slice.get_mapped_range();
         let cpu = reference.device_width() as usize * 4;
-        let max_delta = bytes
+        // The largest difference, and the first pixel that has it.
+        let (max_delta, at) = bytes
             .chunks_exact(stride as usize)
             .zip(reference.pixels().chunks_exact(cpu))
-            .flat_map(|(gpu, cpu)| gpu[..width as usize * 4].iter().zip(cpu))
-            .map(|(a, b)| a.abs_diff(*b))
-            .max()
-            .unwrap_or_default();
+            .enumerate()
+            .flat_map(|(y, (gpu, cpu))| {
+                let pairs = gpu[..width as usize * 4].iter().zip(cpu);
+                pairs
+                    .enumerate()
+                    .map(move |(i, (a, b))| (a.abs_diff(*b), (i / 4, y)))
+            })
+            .fold(
+                (0, (0, 0)),
+                |worst, next| if next.0 > worst.0 { next } else { worst },
+            );
         println!("RGBA readback max channel delta = {max_delta}");
         if max_delta > 2 {
+            let (x, y) = at;
+            let pixel = |data: &[u8], row: usize| {
+                let i = y * row + x * 4;
+                data.get(i..i + 4).map(<[u8]>::to_vec).unwrap_or_default()
+            };
+            println!(
+                "first at ({x}, {y}): GPU {:?}, CPU {:?}",
+                pixel(&bytes, stride as usize),
+                pixel(reference.pixels(), cpu)
+            );
             return Err("GPU image differs from CPU reference".into());
         }
         Ok(())
