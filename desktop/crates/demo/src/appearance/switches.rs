@@ -508,12 +508,16 @@ impl ChatScene {
     }
     /// Starts what a pane needs when it is opened.
     pub(super) fn entered_page(&mut self) {
+        if self.appearance.page != Page::Encryption {
+            self.encryption_left();
+        }
         match self.appearance.page {
             Page::Advanced => self.settings_follow_up(),
             // The system's notifications may have changed since the last visit.
             Page::Notifications => {
                 self.appearance.popups.ask = Some(super::notifications::PopupAsk::Check)
             }
+            Page::Encryption => self.encryption_entered(),
             Page::Voice => {
                 if let Some(v) = &mut self.voice
                     && v.source().is_none()
@@ -1056,7 +1060,6 @@ mod tests {
         for (page, link) in [
             (Page::Security, Link::Security),
             (Page::Sessions, Link::Activity),
-            (Page::Encryption, Link::Direct),
         ] {
             let c = sheet(page, &[]);
             assert_eq!(count(&c, |t| t == Target::Launch(link)), 1);

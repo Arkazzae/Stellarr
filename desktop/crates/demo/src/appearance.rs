@@ -156,6 +156,7 @@ pub(super) struct Appearance {
     profile: profile::Profile,
     switches: switches::Switches,
     popups: notifications::System,
+    encryption: encryption::Encryption,
 }
 impl Appearance {
     pub fn initial() -> Self {
@@ -297,6 +298,7 @@ impl ChatScene {
         self.close_bio_emoji();
         self.appearance.board.cancel();
         self.appearance.profile.close();
+        self.encryption_left();
         self.appearance.open = false;
         self.revert_preview();
     }

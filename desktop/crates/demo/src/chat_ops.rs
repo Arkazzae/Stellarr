@@ -7,7 +7,6 @@ mod agenda;
 mod attachments;
 mod board;
 pub(crate) mod cards;
-mod encryption;
 mod form;
 mod integration;
 mod live;
@@ -86,7 +85,6 @@ enum Pick {
     Memo(memo::Step),
     Board(Box<board::Step>),
     Credential(security::Step),
-    Encryption(Box<encryption::Step>),
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
     VoiceMember(Box<admin::voice_members::Step>),
@@ -1061,12 +1059,6 @@ impl ChatScene {
                 };
                 op
             }
-            Pick::Encryption(step) => {
-                if let Some(task) = encryption::choose(&mut self.tools, *step, self.geometry.w) {
-                    self.encryption_task(task);
-                }
-                return;
-            }
             Pick::IntegrationLink(url) => {
                 self.confirm_link(url);
                 return;
@@ -1085,7 +1077,6 @@ impl ChatScene {
                 return;
             }
             Pick::Close => {
-                encryption::forget_code(&self.tools);
                 self.tools = Tools::default();
                 return;
             }
@@ -1580,7 +1571,6 @@ impl ChatScene {
                 return true;
             }
             Event::Key(Key::Escape) => {
-                encryption::forget_code(&self.tools);
                 self.tools = Tools::default();
                 return true;
             }
@@ -1698,15 +1688,6 @@ impl ChatScene {
                 let active = start + j == t.selected;
                 if let Pick::Field(index) = pick {
                     t.field(s, Rect::new(x, y, w, 36), *index, name, active);
-                    continue;
-                }
-                if let Pick::Encryption(step) = pick
-                    && let Some(code) = step.code()
-                {
-                    if active {
-                        s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
-                    }
-                    draw(s, x + 10, y + 9, code, 15, if active { ON_BRAND } else { INK });
                     continue;
                 }
                 if active {

@@ -63,7 +63,6 @@ pub(super) fn show(t: &mut Tools, view: View, w: u32) {
         ),
         Op::Security(Task::Activity),
     ));
-    choices.push(super::encryption::entry());
     if view.account.methods.iter().any(|m| !m.pending) {
         choices.push(run(
             tr!(

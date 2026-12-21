@@ -22,7 +22,7 @@ Signing out, or the server ending the session, deletes the wrapping key and the 
 
 Confirming a safety code with **Kody zgodne** in a locked conversation stores the 60 digits, up to 16 earlier confirmed codes and the time in a `.trust` file beside the keys. The file also records which contact each conversation belongs to and up to 16 public account keys per contact for history. It holds no secret and stays after sign-out, as on the web. When the contact's code differs from the confirmed one, unlocking stops with **Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.** until you compare and confirm the new code. A conversation that reports another contact stays locked.
 
-The **Szyfrowanie end-to-end** settings page shows whether the account key is open on this device and where it is kept. A reset there (**Nie mam dostępu**) generates the new key and recovery code on this device, seals the backup locally and sends only the public key and the sealed backup with the account password. The server revokes every other encryption device. The new key is kept like any other.
+The **Szyfrowanie** settings page shows whether the account key is open on this device and where it is kept. A reset there (**Nie mam dostępu**) generates the new key and recovery code on this device, seals the backup locally and sends only the public key and the sealed backup with the account password. The server revokes every other encryption device. The new key is kept like any other.
 
 ## Attachments and retries
 

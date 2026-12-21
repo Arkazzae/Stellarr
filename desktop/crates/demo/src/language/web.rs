@@ -138,6 +138,7 @@ macro_rules! web {
     ("common.remove") => { tr!("Usuń", "Delete", "Löschen") };
     ("common.removeFriend") => { tr!("Usuń ze znajomych", "Remove friend", "Freund entfernen") };
     ("common.reset") => { tr!("Przywróć", "Reset", "Zurücksetzen") };
+    ("common.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("common.save") => { tr!("Zapisz", "Save", "Speichern") };
     ("common.saveChanges") => { tr!("Zapisz zmiany", "Save changes", "Änderungen speichern") };
     ("common.saved") => { tr!("Zapisano", "Saved", "Gespeichert") };
@@ -257,6 +258,8 @@ macro_rules! web {
     ("e2ee.line.resetSelf") => { tr!("Kod bezpieczeństwa się zmienił: masz nowe klucze.", "The safety code changed: you have new keys.", "Der Sicherheitscode wurde geändert: Sie haben neue Schlüssel.") };
     ("e2ee.migrate.detail") => { tr!("Zapisz kod, żeby zastąpić kopię chronioną PIN-em. Zachowasz historię. Nowe wiadomości będą korzystać z nowego klucza konta. Porównaj nowy kod bezpieczeństwa z rozmówcami.", "Save this code to replace your old PIN backup. Your history is kept. New messages will use a new account key. Compare the new safety code with your contacts.", "Sichern Sie diesen Code, um die alte PIN-Sicherung zu ersetzen. Ihr Verlauf bleibt erhalten. Neue Nachrichten verwenden einen neuen Kontoschlüssel. Vergleichen Sie den neuen Sicherheitscode mit Ihren Kontakten.") };
     ("e2ee.migrate.unlock") => { tr!("Wpisz dotychczasowy sześciocyfrowy PIN, żeby przenieść historię do kopii chronionej kodem odzyskiwania.", "Enter your old six-digit PIN once to move your history to a recovery code.", "Geben Sie Ihre bisherige sechsstellige PIN ein, um Ihren Verlauf auf einen Wiederherstellungscode umzustellen.") };
+    ("e2ee.password.label") => { tr!("Obecne hasło", "Current password", "Aktuelles Passwort") };
+    ("e2ee.pin.label") => { tr!("PIN, 6 cyfr", "PIN, 6 digits", "PIN, 6 Ziffern") };
     ("e2ee.recovery.label") => { tr!("Kod odzyskiwania", "Recovery code", "Wiederherstellungscode") };
     ("e2ee.recovery.saved") => { tr!("Mam kopię tego kodu poza Stellarr", "I saved this code outside Stellarr", "Ich habe diesen Code außerhalb von Stellarr gesichert") };
     ("e2ee.reset.title") => { tr!("Nowe klucze konta i kod odzyskiwania", "New account keys and recovery code", "Neue Kontoschlüssel und neuer Wiederherstellungscode") };
@@ -283,11 +286,16 @@ macro_rules! web {
     ("e2ee.settings.unlock") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("e2ee.setup.detail") => { tr!("Zapisz ten kod w menedżerze haseł lub na papierze. Na nowym urządzeniu posłuży do odzyskania zaszyfrowanej historii.", "Save this code in your password manager or on paper. You will need it to recover your encrypted history on a new device.", "Bewahren Sie diesen Code im Passwortmanager oder auf Papier auf. Sie brauchen ihn auf einem neuen Gerät für Ihren verschlüsselten Verlauf.") };
     ("e2ee.setup.done") => { tr!("Aktywuj kod", "Activate code", "Code aktivieren") };
-    ("e2ee.setup.note") => { tr!("Po 10 błędnych próbach kopia kluczy zostanie usunięta i zaszyfrowanej historii nie da się już odczytać na nowym urządzeniu.", "After 10 wrong attempts the key backup is deleted, and the encrypted history can no longer be read on a new device.", "Nach zehn falschen Eingaben wird die Schlüsselsicherung gelöscht. Auf neuen Geräten ist der verschlüsselte Verlauf dann nicht mehr lesbar.") };
     ("e2ee.setup.title") => { tr!("Zapisz kod odzyskiwania", "Save your recovery code", "Wiederherstellungscode sichern") };
+    ("e2ee.setup.working") => { tr!("Szyfruję klucze…", "Encrypting the keys…", "Die Schlüssel verschlüsseln...") };
     ("e2ee.switch.off") => { tr!("Włączy się, gdy potwierdzicie je oboje. Wcześniejsze wiadomości zostaną niezaszyfrowane.", "It starts once you have both confirmed it. Earlier messages stay unencrypted.", "Die Verschlüsselung beginnt, sobald Sie beide zugestimmt haben. Frühere Nachrichten bleiben unverschlüsselt.") };
     ("e2ee.switch.title") => { tr!("Szyfrowanie end-to-end", "End-to-end encryption", "Ende-zu-Ende-Verschlüsselung") };
+    ("e2ee.unlock.detail") => { tr!("Wpisz zapisany kod odzyskiwania, żeby odblokować historię na tym urządzeniu.", "Enter your saved recovery code to unlock your history on this device.", "Geben Sie Ihren gesicherten Wiederherstellungscode ein, um den Verlauf auf diesem Gerät zu entsperren.") };
+    ("e2ee.unlock.forgot") => { tr!("Nie mam danych do odzyskania", "I lost my recovery credential", "Zugangsdaten zur Wiederherstellung verloren") };
     ("e2ee.unlock.missing") => { tr!("Kopia klucza jest niedostępna. Sprawdź odblokowane urządzenie.", "The key backup is unavailable. Check an unlocked device.", "Die Schlüsselsicherung ist nicht verfügbar. Prüfen Sie ein entsperrtes Gerät.") };
+    ("e2ee.unlock.submit") => { tr!("Odblokuj", "Unlock", "Entsperren") };
+    ("e2ee.unlock.title") => { tr!("Odblokuj szyfrowane rozmowy", "Unlock encrypted conversations", "Verschlüsselte Unterhaltungen entsperren") };
+    ("e2ee.unlock.working") => { tr!("Sprawdzam…", "Checking…", "Wird geprüft…") };
     ("emoji.open") => { tr!("Emoji", "Emoji", "Emoji") };
     ("emoji.search") => { tr!("Szukaj emoji", "Search emoji", "Suche Emoji") };
     ("emoji.server") => { tr!("Emoji serwera", "Server emoji", "Server-Emoji") };

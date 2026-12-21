@@ -60,7 +60,6 @@ pub(super) enum Target {
     TestPopup,
     /// A control of a pane drawn in its own file: see `security.rs` and
     /// `encryption.rs`. The number is the pane's to give out.
-    #[allow(dead_code)]
     Slot(Page, u16),
 }
 pub(super) struct Item {
