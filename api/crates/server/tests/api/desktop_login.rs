@@ -933,7 +933,7 @@ async fn the_whole_hand_over_ends_in_a_session_that_carries_what_the_approval_pr
     assert_eq!(made.0.as_deref(), Some("2026-11-20 10:00:00"));
     assert_eq!(made.1.as_deref(), Some("totp"));
     assert_eq!(made.2, "password");
-    assert!(!made.3, "the application's session is never short-lived");
+    assert!(!made.3, "without the choice the application's session is long-lived");
     assert!(!made.4.is_empty() && made.5 == "127.0.0.1" && made.6 == 0);
     let lifetime = Timestamp::parse(&made.8).unwrap().unix_seconds() - Timestamp::parse(&made.7).unwrap().unix_seconds();
     assert_eq!(lifetime, 30 * 24 * 3600);
@@ -957,6 +957,57 @@ async fn the_whole_hand_over_ends_in_a_session_that_carries_what_the_approval_pr
     // And once is all it was good for.
     let again = exchange(&application, &started.id, &started.secret).await;
     assert_eq!(again.status, 400);
+}
+
+#[tokio::test]
+async fn an_exchange_without_keep_me_signed_in_gives_a_short_lived_session() {
+    let (server, maja) = with_provider().await;
+    let application = application(&server);
+    let started = approved(&server, &maja.client).await;
+
+    let signed_in = application
+        .send(Request::new(Method::POST, EXCHANGE).json(&serde_json::json!({
+            "requestId": started.id,
+            "secret": started.secret,
+            "keepSignedIn": false,
+        })))
+        .await;
+
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text());
+    // As a sign-in without "keep me signed in": the cookie ends with the
+    // application, and the session with its short lifetime.
+    let cookie = signed_in.headers.get_all("set-cookie").iter().next().unwrap().to_str().unwrap().to_string();
+    assert!(cookie.starts_with("stellarr-dev-session="), "{cookie}");
+    assert!(!cookie.contains("expires=") && !cookie.contains("max-age="), "{cookie}");
+    let connection = server.database();
+    const SHORT: &str = "SELECT COUNT(*) FROM \"UserSessions\" WHERE \"ShortLived\" = 1";
+    assert_eq!(count(&connection, SHORT), 1);
+    let (created, expires): (String, String) = connection
+        .query_row(
+            "SELECT \"CreatedAt\", \"ExpiresAt\" FROM \"UserSessions\" WHERE \"ShortLived\" = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let lifetime = Timestamp::parse(&expires).unwrap().unix_seconds() - Timestamp::parse(&created).unwrap().unix_seconds();
+    assert_eq!(lifetime, 12 * 3600);
+    assert_eq!(application.get("/api/me").await.status, 200);
+    let sessions = count(&connection, "SELECT COUNT(*) FROM \"UserSessions\"");
+
+    // Asking to be kept signed in is the long-lived session it always was.
+    let kept = approved(&server, &maja.client).await;
+    let signed_in = application
+        .send(Request::new(Method::POST, EXCHANGE).json(&serde_json::json!({
+            "requestId": kept.id,
+            "secret": kept.secret,
+            "keepSignedIn": true,
+        })))
+        .await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text());
+    let cookie = signed_in.headers.get_all("set-cookie").iter().next().unwrap().to_str().unwrap().to_string();
+    assert!(cookie.contains("; expires="), "{cookie}");
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM \"UserSessions\""), sessions + 1);
+    assert_eq!(count(&connection, SHORT), 1);
 }
 
 #[tokio::test]
@@ -998,7 +1049,12 @@ async fn an_invalid_desktop_exchange_body_is_rejected() {
         assert_eq!(refused.status, 400, "{body}");
         assert_eq!(refused.json::<Value>()["title"], INVALID);
     }
-    for body in ["{\"requestId\":1,\"secret\":2}", "[1]", "{"] {
+    for body in [
+        "{\"requestId\":1,\"secret\":2}",
+        "{\"requestId\":\"a\",\"secret\":\"b\",\"keepSignedIn\":\"no\"}",
+        "[1]",
+        "{",
+    ] {
         let refused = application
             .send(Request::new(Method::POST, EXCHANGE).body("application/json", body))
             .await;
