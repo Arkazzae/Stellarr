@@ -4,10 +4,11 @@
 //! stays the sentence it was written as.
 use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, hex};
+use super::picks::Picked;
 use super::piece::{Drawn, Piece, Said};
 use super::roles::permission_name;
 use super::*;
-use crate::controls::Place;
+use crate::controls::{Place, State, select_height};
 use crate::language::{Part, filled, parts};
 use stellarr_client::chat_ops::admin::access::Change;
 use stellarr_client::chat_ops::agenda::clock::{self, TimeZone, Timestamp};
@@ -626,14 +627,18 @@ impl Piece for Line {
 const META: Face = Face::regular(12);
 
 impl Drawn for Laid {
-    fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, hot: bool) {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, at: State) {
         let (line, row) = (&self.line, self.row);
         let opens = !line.changes.is_empty();
         // `--set-hover`: 5% of the text.
         let ink = c.appearance.colors[4];
-        let wash = Color::rgba(ink.r, ink.g, ink.b, if hot && opens { 13 } else { 0 });
+        let wash = Color::rgba(ink.r, ink.g, ink.b, if at.hot && opens { 13 } else { 0 });
         let wash = s.ease("audit.row", &line.id, wash, FAST);
         s.rounded(row, 10, wash);
+        if at.focus {
+            // Inside the row, which fills its card.
+            s.border(row, 10, 2, BRAND);
+        }
         let top = row.y + 12;
         let face = Rect::new(row.x + 10, top + 1, 32, 32);
         match &line.actor {
@@ -680,7 +685,7 @@ impl Drawn for Laid {
     }
 }
 impl Drawn for Detail {
-    fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, _: bool) {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, _: State) {
         let tones = &c.appearance.tones;
         s.rounded(self.r, 10, CANVAS);
         s.border(self.r, 10, 1, tones.line_subtle);
@@ -727,13 +732,16 @@ impl Drawn for Detail {
 
 /// `.ss-log-filters`: the menus over the log, by slot and what they stand
 /// on.
-struct Filters([(usize, String); 2]);
+struct Filters {
+    fields: [(usize, String); 2],
+    window: u32,
+}
 impl Piece for Filters {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let high = if f.full { 44 } else { 42 };
+        let high = select_height(self.window);
         let half = at.width.saturating_sub(10) / 2;
         let (mut x, mut y) = (at.x, at.y);
-        for (slot, label) in self.0 {
+        for (slot, label) in self.fields {
             // As wide as its words between 190 and 260 px, or on a phone as
             // wide as they go, two in a row while each has 140 px.
             let w = if !f.full {
@@ -796,10 +804,10 @@ impl ChatScene {
                 .find(|o| o.on)
                 .map_or_else(String::new, |o| o.label)
         };
-        b.push(Block::Loose(Box::new(Filters([
-            (WHO, picked(WHO)),
-            (WHAT, picked(WHAT)),
-        ]))));
+        b.push(Block::Loose(Box::new(Filters {
+            fields: [(WHO, picked(WHO)), (WHAT, picked(WHAT))],
+            window: self.geometry.w,
+        })));
         let log = &s.log;
         let (now, zone) = (Timestamp::now(), clock::zone());
         let mut shown = rows
@@ -833,7 +841,7 @@ impl ChatScene {
     }
     /// What a filter offers: everyone who did something, by name, or the
     /// kinds that occur, under the choice of all of them.
-    pub(super) fn audit_options(&self, slot: usize) -> Vec<scope::Picked> {
+    pub(super) fn audit_options(&self, slot: usize) -> Vec<Picked> {
         let log = &self.sheet.log;
         let rows = self.sheet.audit.iter().flatten();
         let mut out = vec![];
@@ -845,12 +853,12 @@ impl ChatScene {
                 }
             }
             people.sort_by_cached_key(|p| order(p.1));
-            out.push(scope::Picked {
+            out.push(Picked {
                 on: log.who.is_none(),
                 label: web!("srv.audit.everyone").into(),
                 value: String::new(),
             });
-            out.extend(people.into_iter().map(|(id, name)| scope::Picked {
+            out.extend(people.into_iter().map(|(id, name)| Picked {
                 on: log.who.as_deref() == Some(id),
                 label: name.into(),
                 value: id.into(),
@@ -858,14 +866,14 @@ impl ChatScene {
             return out;
         }
         let kinds: Vec<_> = rows.filter_map(Kind::of).collect();
-        out.push(scope::Picked {
+        out.push(Picked {
             on: log.what.is_none(),
             label: web!("srv.audit.all").into(),
             value: String::new(),
         });
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             if kinds.contains(&kind) {
-                out.push(scope::Picked {
+                out.push(Picked {
                     on: log.what == Some(kind),
                     label: kind.label().into(),
                     value: i.to_string(),

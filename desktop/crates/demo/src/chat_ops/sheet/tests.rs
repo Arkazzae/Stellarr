@@ -228,6 +228,18 @@ pub(super) fn act(s: &ChatScene, f: impl Fn(&Act) -> bool) -> Hit {
         .find_map(|(_, h, _)| matches!(h, Hit::Act(a) if f(a)).then(|| h.clone()))
         .expect("action on screen")
 }
+/// Opens the list of a picked value and takes an option with the keyboard.
+pub(super) fn choose(s: &mut ChatScene, slot: usize, f: impl Fn(&picks::Picked) -> bool) {
+    click(s, Hit::Act(Act::Pick(slot)));
+    assert_eq!(s.picking().map(|p| p.0), Some(slot));
+    let at = s.pick_options(slot).iter().position(f).expect("an option");
+    s.event(Event::Key(Key::Home), 0);
+    for _ in 0..at {
+        s.event(Event::Key(Key::Down), 0);
+    }
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.picking().is_none());
+}
 fn typed(s: &mut ChatScene, field: Hit, text: &str) {
     click(s, field);
     s.event(Event::Key(Key::SelectAll), 0);
@@ -732,10 +744,7 @@ fn channel_overview_saves_its_kind_of_settings() {
     assert_eq!(s.sheet.form.value(1), "Rozmowy");
     assert_eq!(s.sheet.form.numbers, vec![30, 0, 0]);
     typed(&mut s, Hit::Field(1), "Wieczorne rozmowy");
-    click(&mut s, Hit::Act(Act::Pick(0)));
-    let minute = s.sheet.choices.iter().position(|c| c.1 == "60").unwrap();
-    click(&mut s, Hit::Choice(minute));
-    assert!(s.sheet.confirm.is_none());
+    choose(&mut s, 0, |o| o.value == "60");
     assert_eq!(s.sheet.form.numbers[0], 60);
     // A text channel has no person limit.
     assert!(s.sheet_frame().rect(&Hit::Act(Act::Pick(1))).is_none());
@@ -757,14 +766,27 @@ fn channel_overview_saves_its_kind_of_settings() {
 
     let mut s = scoped(ADMIN, |s| s.open_channel_settings("c2"));
     assert!(s.sheet_frame().rect(&Hit::Field(1)).is_none());
-    click(&mut s, Hit::Act(Act::Pick(1)));
-    let ten = s.sheet.choices.iter().position(|c| c.1 == "10").unwrap();
-    click(&mut s, Hit::Choice(ten));
+    choose(&mut s, 1, |o| o.value == "10");
     click(&mut s, Hit::Save);
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(0, Op::Admin(Request::Channel(c)))) if c.kind == "voice" && c.user_limit == 10
     ));
+}
+
+#[test]
+fn an_open_list_takes_the_keys_and_a_press_outside_goes_through() {
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    let field = Hit::Act(Act::Pick(0));
+    click(&mut s, field.clone());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.open && s.picking().is_none());
+    assert_eq!(s.sheet.focus, Some(field.clone()));
+    // The keyboard opens it again, and the value stays.
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(s.picking().map(|p| p.0), Some(0));
+    click(&mut s, Hit::Nav(Pane::Access));
+    assert_eq!((s.sheet.pane, s.picking()), (Pane::Access, None));
 }
 
 #[test]
@@ -1896,9 +1918,7 @@ fn webhooks_channel_is_picked_from_text_channels() {
     s.flush_sheet();
     s.take_action();
     s.chat_result(0, two);
-    click(&mut s, Hit::Act(Act::Pick(hooks::HOOK_ROOM)));
-    assert_eq!(s.card_choices().len(), 2);
-    click(&mut s, Hit::Choice(1));
+    choose(&mut s, hooks::HOOK_ROOM, |o| o.label == "#ogłoszenia");
     assert!(shown(&s).contains("#ogłoszenia"));
     typed(&mut s, Hit::Field(LOOSE), "Ogłoszenia");
     press(&mut s, |a| *a == Act::CreateHook);

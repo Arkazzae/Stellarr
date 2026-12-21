@@ -17,6 +17,7 @@ mod invites_pane;
 mod making;
 mod members;
 mod panes;
+mod picks;
 mod piece;
 mod preview;
 mod roles;
@@ -347,6 +348,7 @@ pub(crate) struct Sheet {
     audit: Option<Vec<Entry>>,
     audit_more: bool,
     log: audit::Log,
+    picks: picks::Picks,
     emoji: Option<Vec<Emoji>>,
     board: Option<Arc<stellarr_client::voice::board::Board>>,
     /// The roles and their exceptions on the open channel or section.
@@ -713,6 +715,7 @@ impl ChatScene {
             c.sheet.bots.open = None;
             c.sheet.bots.done = None;
             c.sheet.log = audit::Log::default();
+            c.sheet.picks = picks::Picks::default();
             c.sheet.drag = None;
             c.close_sound();
             c.stop_sound();

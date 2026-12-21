@@ -2,7 +2,7 @@
 //! naming the pane, one scrolling column and the save bar at its foot. Under
 //! 768 px the sheet fills the window and the panes become a strip of tabs.
 use super::*;
-use crate::controls::{self, Look, Place, State, Well};
+use crate::controls::{self, Choice, Look, Place, State, Well, select_height};
 use crate::dialog::VIEW_IN;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
@@ -243,7 +243,7 @@ fn card_title() -> Face {
 impl ChatScene {
     /// Whose buttons the pane has: the settings sheet's (`.sv`), the
     /// create-server steps' or, in the other dialogs, the app's own.
-    fn place(&self) -> Place {
+    pub(super) fn place(&self) -> Place {
         let scope = &self.sheet.scope;
         if *scope == Scope::NewServer {
             Place::Steps
@@ -1054,10 +1054,11 @@ impl ChatScene {
                             list.len().div_ceil(per) as u32 * 36 - 8
                         }
                         Control::Choice(slot, label) => {
-                            let r = Rect::new(cx, cy, cw.min(320), 42);
+                            let h = select_height(self.geometry.w);
+                            let r = Rect::new(cx, cy, if f.full { cw } else { cw.min(320) }, h);
                             f.paint.push(Paint::Choice(r, label.clone()));
                             f.targets.push((r, Hit::Act(Act::Pick(*slot)), true));
-                            42
+                            h
                         }
                         Control::Radio(on, act) => {
                             let lh = label_h.max(22);
@@ -1279,7 +1280,9 @@ impl ChatScene {
         let f = self.sheet_frame();
         let c = &self.appearance.colors;
         let side_bg = mix(c[13], c[0], 45);
-        let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        // Nothing under an open list is pointed at.
+        let covered = self.sheet.picks.over;
+        let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
         let radius = if f.full { 0 } else { 18 };
@@ -1588,14 +1591,11 @@ impl ChatScene {
                         tag_face().draw(s, r.x + 7, r.y + 2, text, LILAC);
                     }
                     Paint::Choice(r, label) => {
-                        let on = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
-                        s.rounded(*r, 10, FIELD);
-                        s.border(*r, 10, 1, if on { LILAC } else { LINE });
-                        s.with_clip(
-                            Rect::new(r.x, r.y, r.width.saturating_sub(36), r.height),
-                            |s| draw(s, r.x + 14, r.y + centred(14, r.height), label, 14, INK),
-                        );
-                        icon(s, "caret", r.x + r.width as i32 - 30, r.y + 12, 18, DIM);
+                        let open = self
+                            .picking()
+                            .and_then(|(slot, _)| target(&Hit::Act(Act::Pick(slot))))
+                            == Some(*r);
+                        kit.select(s, *r, Some(&Choice::new(label)), "", open, at(*r));
                     }
                     Paint::Track(r) => kit.track(s, *r),
                     Paint::Segment(r, label, n, on) => {
@@ -1704,9 +1704,19 @@ impl ChatScene {
                     }
                     Paint::Sticker(r, name) => crate::login::sticker(s, name, *r),
                     Paint::Own(r, own) => {
-                        let over = |(x, y)| r.contains(x, y) && f.hit(x, y).is_some();
                         if r.intersection(f.main).is_some() {
-                            own.draw(self, s, *r, self.pointer.is_some_and(over));
+                            let hot = !covered
+                                && self.pointer.is_some_and(|(x, y)| {
+                                    r.contains(x, y) && f.hit(x, y).is_some()
+                                });
+                            let focus = focus.and_then(target) == Some(*r);
+                            let state = State {
+                                hot,
+                                down: hot && held(*r),
+                                focus: self.keyed(focus),
+                                off: false,
+                            };
+                            own.draw(self, s, *r, state);
                         }
                     }
                     Paint::Glyph(r, voice) => {
@@ -1817,6 +1827,10 @@ impl ChatScene {
             && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_))
             && self.keyed(true)
             && let Some((r, scrolls)) = f.rect(h)
+            && !f
+                .paint
+                .iter()
+                .any(|p| matches!(p, Paint::Own(at, _) if *at == r))
             && (!scrolls || f.body.contains(r.x, r.y + r.height as i32 / 2))
         {
             let radius = match f.paint.iter().find(|p| p.stop() == Some(r)) {
@@ -1829,6 +1843,7 @@ impl ChatScene {
         }
         self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
+        self.draw_picks(s, &f);
     }
     fn draw_card(&self, s: &mut Surface, f: &Frame) {
         let (Some(card), Some(q)) = (f.card, &self.sheet.confirm) else {
@@ -2009,6 +2024,9 @@ impl ChatScene {
     }
 
     pub(crate) fn server_sheet_cursor(&self) -> Cursor {
+        if self.sheet.picks.over {
+            return Cursor::Pointer;
+        }
         match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
             Some(Hit::Field(_) | Hit::Query | Hit::Typed) => Cursor::Text,
             Some(_) => Cursor::Pointer,
@@ -2017,19 +2035,22 @@ impl ChatScene {
     }
     /// Input for the open sheet. It takes every event while open, then hands
     /// the app the next waiting request.
-    pub(crate) fn server_sheet_event(&mut self, e: &Event) -> bool {
+    pub(crate) fn server_sheet_event(&mut self, e: &Event, now_ms: u64) -> bool {
         if !self.sheet.open {
             return false;
         }
         self.recheck_sheet();
         if self.sheet.open && !self.sound_picker_event(e) {
-            self.sheet_input(e);
+            self.sheet_input(e, now_ms);
         }
         self.flush_sheet();
         true
     }
-    fn sheet_input(&mut self, e: &Event) {
+    fn sheet_input(&mut self, e: &Event, now_ms: u64) {
         let f = self.sheet_frame();
+        if self.pick_event(e, &f, now_ms) {
+            return;
+        }
         if self.trim_event(e, &f) || self.sort_event(e, &f) {
             return;
         }
@@ -2277,14 +2298,6 @@ impl ChatScene {
                 {
                     q.act = Act::HandOver(Some(role));
                     self.sheet.focus = Some(Hit::Yes);
-                    return;
-                }
-                if let Some(Act::Number(slot)) = self.sheet.confirm.as_ref().map(|q| q.act.clone())
-                {
-                    self.picked(slot, &role);
-                    self.sheet.confirm = None;
-                    self.sheet.choices.clear();
-                    self.sheet.focus = Some(Hit::Act(Act::Pick(slot)));
                     return;
                 }
                 if let Some(q) = &mut self.sheet.confirm

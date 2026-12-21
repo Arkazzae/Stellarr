@@ -572,7 +572,7 @@ impl ChatScene {
             }
             return true;
         }
-        if !self.tools.is_open() && self.server_sheet_event(&event) {
+        if !self.tools.is_open() && self.server_sheet_event(&event, now_ms) {
             return true;
         }
         if self.card_event(&event) {

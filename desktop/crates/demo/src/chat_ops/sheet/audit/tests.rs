@@ -1,4 +1,4 @@
-use super::super::tests::{ADMIN, act, click, opened, press};
+use super::super::tests::{ADMIN, act, choose, click, opened, press};
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use stellarr_client::from_json;
@@ -48,10 +48,7 @@ fn lines(s: &ChatScene) -> Vec<Said> {
     said.filter(|s| !s.name.is_empty()).collect()
 }
 fn pick(s: &mut ChatScene, slot: usize, label: &str) {
-    click(s, Hit::Act(Act::Pick(slot)));
-    let choices = s.card_choices();
-    let at = choices.iter().position(|c| c.0 == label);
-    click(s, Hit::Choice(at.expect("an option")));
+    choose(s, slot, |o| o.label == label);
 }
 fn older_sent(s: &mut ChatScene) -> Option<String> {
     match s.take_action() {

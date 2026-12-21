@@ -253,7 +253,13 @@ impl ChatScene {
                         node.set_description(row.as_str());
                     }
                 }
-                (_, Some(Paint::Choice(_, value))) => node.set_value(value.as_str()),
+                (Hit::Act(Act::Pick(slot)), Some(Paint::Choice(_, value))) => {
+                    let lit = self.picking().filter(|(open, _)| open == slot);
+                    node.set_expanded(lit.is_some());
+                    let options = lit.map(|(slot, i)| (self.pick_options(slot), i));
+                    let on = options.as_ref().and_then(|(o, i)| o.get(*i));
+                    node.set_value(on.map_or(value.as_str(), |o| o.label.as_str()));
+                }
                 (_, Some(Paint::Own(_, own))) => {
                     let own = own.said();
                     if let Some(open) = own.open {

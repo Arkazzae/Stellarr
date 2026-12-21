@@ -68,12 +68,14 @@ fn hide_label(n: u32) -> String {
     }
     .into()
 }
-/// One option of a picked value: whether it is the one chosen, its words and
-/// what is picked with it.
-pub(super) struct Picked {
-    pub on: bool,
-    pub label: String,
-    pub value: String,
+/// What a picked value of the room's form can be, with its words.
+pub(super) fn steps(slot: usize) -> Vec<(u32, String)> {
+    let (steps, label): (&[u32], fn(u32) -> String) = match slot {
+        0 => (&SLOW, slow_label),
+        1 => (&LIMITS, limit_label),
+        _ => (&HIDE, hide_label),
+    };
+    steps.iter().map(|n| (*n, label(*n))).collect()
 }
 /// A typed channel name as the rail spells it, as the web makes it.
 pub(super) fn slug(typed: &str) -> String {
@@ -747,84 +749,6 @@ impl ChatScene {
         }
         s.saved = true;
         self.load_form();
-    }
-    /// The options of a picked value, on a card over the sheet.
-    pub(super) fn pick(&mut self, slot: usize) {
-        if slot == audit::WHO || slot == audit::WHAT {
-            let title = if slot == audit::WHO {
-                web!("srv.audit.who")
-            } else {
-                web!("srv.audit.what")
-            };
-            let options = self.audit_options(slot);
-            return self.offer(slot, title, options);
-        }
-        if slot == hooks::HOOK_ROOM {
-            let Some(h) = &self.sheet.hooks else { return };
-            let options = h.rooms.iter().enumerate().map(|(i, r)| Picked {
-                on: i == self.sheet.hook_room,
-                label: format!("#{}", r.name),
-                value: i.to_string(),
-            });
-            let options = options.collect();
-            return self.offer(slot, web!("srv.webhooks.channel"), options);
-        }
-        let (title, options): (&str, Vec<(String, u32)>) = match slot {
-            0 => (
-                web!("channel.slowMode"),
-                SLOW.iter().map(|n| (slow_label(*n), *n)).collect(),
-            ),
-            1 => (
-                web!("channel.personLimit"),
-                LIMITS.iter().map(|n| (limit_label(*n), *n)).collect(),
-            ),
-            _ => (
-                web!("channel.hideAfterInactivity"),
-                HIDE.iter().map(|n| (hide_label(*n), *n)).collect(),
-            ),
-        };
-        let current = self.sheet.form.numbers.get(slot).copied();
-        let options = options.into_iter().map(|(label, n)| Picked {
-            on: Some(n) == current,
-            label,
-            value: n.to_string(),
-        });
-        let options = options.collect();
-        self.offer(slot, title, options);
-    }
-    /// Opens the options of a picked value, the chosen one ticked.
-    fn offer(&mut self, slot: usize, title: &str, options: Vec<Picked>) {
-        self.sheet.confirm = Some(Confirm {
-            title: title.into(),
-            detail: String::new(),
-            button: String::new(),
-            act: Act::Number(slot),
-            typed: None,
-            field: Draft::default(),
-        });
-        self.sheet.choices = options
-            .into_iter()
-            .map(|o| {
-                let mark = if o.on { "✓  " } else { "" };
-                (format!("{mark}{}", o.label), o.value)
-            })
-            .collect();
-    }
-    /// Sets a picked value from its card.
-    pub(super) fn picked(&mut self, slot: usize, value: &str) {
-        if slot == audit::WHO || slot == audit::WHAT {
-            return self.audit_picked(slot, value);
-        }
-        if slot == hooks::HOOK_ROOM {
-            if let Ok(i) = value.parse() {
-                self.sheet.hook_room = i;
-            }
-            return;
-        }
-        if let (Some(n), Some(at)) = (value.parse().ok(), self.sheet.form.numbers.get_mut(slot)) {
-            *at = n;
-            self.sheet.saved = false;
-        }
     }
     /// The viewer's own mute for the open channel; it saves at once.
     pub(super) fn mute(&mut self, muted: bool) {

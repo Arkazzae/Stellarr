@@ -83,8 +83,6 @@ pub(super) enum Act {
     DeleteSection(String),
     /// Opens the options of a picked value, such as slow mode.
     Pick(usize),
-    /// The picked value's slot while its options are open.
-    Number(usize),
     Mute(bool),
     /// A permission's exception: inherit, allow or deny.
     Grant(&'static str, u8),

@@ -2,6 +2,7 @@
 //! shape for it.
 use super::frame::Frame;
 use super::*;
+use crate::controls::State;
 
 /// A row of a card, or a strip between two of them.
 pub(super) trait Piece {
@@ -11,8 +12,9 @@ pub(super) trait Piece {
 }
 /// What a piece paints itself, laid out already.
 pub(super) trait Drawn {
-    /// `hot` while the pointer is on `r` and nothing covers it there.
-    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, hot: bool);
+    /// It is `hot` while the pointer is on `r` and nothing covers it there,
+    /// and draws its own ring while it has the keyboard.
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State);
     /// How a reader meets it, for one that can be pressed.
     fn said(&self) -> Said {
         Said::default()
