@@ -5,16 +5,19 @@ pub mod bidi;
 mod fallback;
 pub use fallback::clear_cache;
 pub mod mono;
-use crate::paint::{Color, Rect, Surface};
+use crate::paint::{Color, PER_SOURCE, Rect, Surface};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
-const SEMIBOLD: &[u8] = include_bytes!("text/15-semibold.bin");
+/// A baked atlas and its source number in the glyph cache, see
+/// paint::PER_SOURCE. The regular sizes are sources 0 to 9.
+type Atlas = (u32, &'static [u8]);
+const SEMIBOLD: Atlas = (10, include_bytes!("text/15-semibold.bin"));
 /// The channel author uses Outfit 600 at the same size as regular chat.
 pub fn author_width(value: &str) -> u32 {
-    measured(value, 15, SEMIBOLD)
+    measured(value, 15, SEMIBOLD.1)
 }
 pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
     draw_with_atlas(surface, x, y, value, 15, color, SEMIBOLD)
@@ -24,18 +27,18 @@ pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Co
 /// badges and unread names, 14 px at 700 for server marks. Other sizes use
 /// the regular cut, which is already 600 from 16 px up.
 pub fn heavy_width(value: &str, size: u32) -> u32 {
-    measured(value, size, heavy(size))
+    measured(value, size, heavy(size).1)
 }
 pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
     draw_with_atlas(surface, x, y, value, size, color, heavy(size))
 }
-const fn heavy(size: u32) -> &'static [u8] {
+const fn heavy(size: u32) -> Atlas {
     match size {
-        11 => include_bytes!("text/11-semibold.bin"),
-        13 => include_bytes!("text/13-semibold.bin"),
-        14 => include_bytes!("text/14-bold.bin"),
+        11 => (11, include_bytes!("text/11-semibold.bin")),
+        13 => (12, include_bytes!("text/13-semibold.bin")),
+        14 => (13, include_bytes!("text/14-bold.bin")),
         15 => SEMIBOLD,
-        _ => atlas(size),
+        _ => (source(size), atlas(size)),
     }
 }
 
@@ -55,15 +58,32 @@ const fn atlas(size: u32) -> &'static [u8] {
     }
 }
 
+const fn source(size: u32) -> u32 {
+    match size {
+        12 => 0,
+        13 => 1,
+        15 => 3,
+        16 => 4,
+        18 => 5,
+        19 => 6,
+        20 => 7,
+        25 => 8,
+        28 => 9,
+        _ => 2,
+    }
+}
+
 // Eight bytes per character followed by tightly packed 8-bit coverage masks.
 // Keeping the advance in 1/64 pixels avoids accumulating rounding errors.
 fn glyph(atlas: &[u8], ch: char) -> &[u8] {
-    let index = if (' '..='~').contains(&ch) {
+    &atlas[index(ch) * 8..][..8]
+}
+fn index(ch: char) -> usize {
+    if (' '..='~').contains(&ch) {
         ch as usize - 32
     } else {
         extended_index(ch).unwrap_or('?' as usize - 32)
-    };
-    &atlas[index * 8..][..8]
+    }
 }
 
 fn advance(record: &[u8]) -> u64 {
@@ -309,7 +329,15 @@ fn wrap_inner(
 /// Draws at the top left of a line box four pixels taller than the selected
 /// font size. Uses the same size fallback as [width].
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
-    draw_with_atlas(surface, x, y, value, size, color, atlas(size))
+    draw_with_atlas(
+        surface,
+        x,
+        y,
+        value,
+        size,
+        color,
+        (source(size), atlas(size)),
+    )
 }
 fn draw_with_atlas(
     surface: &mut Surface,
@@ -318,12 +346,13 @@ fn draw_with_atlas(
     value: &str,
     size: u32,
     color: Color,
-    atlas: &'static [u8],
+    (source, atlas): (u32, &'static [u8]),
 ) {
     let color = surface.resolve(color);
     let mut pen = 32_u64;
     let draw_glyph = |surface: &mut Surface, pen: u64, ch| {
-        let g = glyph(atlas, ch);
+        let i = index(ch);
+        let g = &atlas[i * 8..][..8];
         let left = i64::from(x) + (pen / 64) as i64 + i64::from(g[4] as i8);
         if left > i64::from(i32::MAX) {
             return 0;
@@ -334,7 +363,8 @@ fn draw_with_atlas(
         let h = u32::from(g[7]);
         if w > 0 && left >= i64::from(i32::MIN) {
             let rect = Rect::new(left as i32, top, w, h);
-            surface.glyph(rect, &atlas[offset..offset + (w * h) as usize], color);
+            let id = source * PER_SOURCE + i as u32;
+            surface.glyph(rect, id, &atlas[offset..offset + (w * h) as usize], color);
         }
         advance(g)
     };
@@ -463,16 +493,48 @@ mod tests {
     }
 
     #[test]
+    fn every_glyph_keeps_its_cache_slot() {
+        // A second pass finds every mask in its own slot, so hits follow
+        // from what is drawn rather than from where the bytes live.
+        let sizes = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28];
+        let mut sources: Vec<_> = sizes.map(source).into();
+        sources.extend([11, 13, 14, 15].map(|size| heavy(size).0));
+        sources.sort();
+        sources.dedup();
+        assert_eq!(sources.len(), 14);
+        assert!(sources.iter().all(|&s| s < crate::paint::ICON_SOURCE));
+        assert!(CHARACTERS.chars().count() as u32 <= PER_SOURCE);
+        let white = Color::rgb(255, 255, 255);
+        let mut s = Surface::recorder(64, 64);
+        let mut pass = || {
+            for c in CHARACTERS.chars().map(String::from) {
+                for size in sizes {
+                    draw(&mut s, 0, 0, &c, size, white);
+                }
+                draw_author(&mut s, 0, 0, &c, white);
+                for size in [11, 13, 14] {
+                    draw_heavy(&mut s, 0, 0, &c, size, white);
+                }
+            }
+            s.reset();
+            (s.glyph_lookups(), s.atlas_revision())
+        };
+        let first = pass();
+        assert_eq!(first.0 as u64, first.1);
+        assert_eq!(pass(), first);
+    }
+
+    #[test]
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
         for (size, data) in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
             .into_iter()
             .map(|size| (size, atlas(size)))
             .chain([
-                (15, SEMIBOLD),
-                (11, heavy(11)),
-                (13, heavy(13)),
-                (14, heavy(14)),
+                (15, SEMIBOLD.1),
+                (11, heavy(11).1),
+                (13, heavy(13).1),
+                (14, heavy(14).1),
             ])
         {
             let mut next = CHARACTERS.chars().count() * 8;

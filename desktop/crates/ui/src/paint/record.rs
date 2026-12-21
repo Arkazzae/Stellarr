@@ -15,6 +15,13 @@ pub struct Command {
 }
 
 const SIDE: u32 = 1024;
+/// Every baked mask has its own hot slot, numbered by its source and its
+/// place there: font cuts are sources 0 to 13 and icon sizes 14 to 21. Hits
+/// then follow from what is drawn, not from where the binary keeps the bytes.
+pub(crate) const PER_SOURCE: u32 = 176;
+pub(crate) const ICON_SOURCE: u32 = 14;
+const HOT: usize = 4096;
+const _: () = assert!(((ICON_SOURCE + 8) * PER_SOURCE) as usize <= HOT);
 
 #[derive(Default, Clone, Copy)]
 struct CachedGlyph {
@@ -26,13 +33,15 @@ pub(super) struct Recorder {
     pub(super) images: Vec<u8>,
     commands: Vec<Command>,
     atlas: Vec<u8>,
-    hot: [CachedGlyph; 256],
+    hot: Box<[CachedGlyph]>,
     glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
     x: u32,
     y: u32,
     bottom: u32,
     revision: u64,
     has_custom_masks: bool,
+    #[cfg(test)]
+    lookups: usize,
 }
 
 impl Recorder {
@@ -41,13 +50,15 @@ impl Recorder {
             images: Vec::new(),
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * SIDE) as usize],
-            hot: [CachedGlyph::default(); 256],
+            hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
             glyphs: HashMap::with_capacity(768),
             x: 0,
             y: 0,
             bottom: 0,
             revision: 0,
             has_custom_masks: false,
+            #[cfg(test)]
+            lookups: 0,
         }
     }
 
@@ -130,6 +141,12 @@ impl Surface {
         self.recording.as_ref().expect("requires recorder").revision
     }
 
+    /// Glyphs that missed their hot slot and asked the map.
+    #[cfg(test)]
+    pub(crate) fn glyph_lookups(&self) -> usize {
+        self.recording.as_ref().expect("requires recorder").lookups
+    }
+
     pub(super) fn record(
         &mut self,
         rect: Rect,
@@ -184,7 +201,8 @@ impl Surface {
         }
     }
 
-    pub(crate) fn glyph(&mut self, rect: Rect, alpha: &'static [u8], color: Color) {
+    /// `id` is the mask's slot number, see [PER_SOURCE].
+    pub(crate) fn glyph(&mut self, rect: Rect, id: u32, alpha: &'static [u8], color: Color) {
         let Some(rec) = self.recording.as_mut() else {
             return self.mask(rect, alpha, color);
         };
@@ -196,14 +214,17 @@ impl Surface {
         }
         // Static baked data keeps this address valid across every frame.
         let key = (alpha.as_ptr() as usize, rect.width, rect.height);
-        // The small set of common letters repeats across most lines.
-        // Verify the complete key on a hit. Collisions use the authoritative
-        // map so the same mask is never packed twice.
-        let slot = ((key.0 >> 2) ^ (key.0 >> 10)) & 255;
+        // Verify the complete key on a hit. Misses use the authoritative map
+        // so the same mask is never packed twice.
+        let slot = id as usize % HOT;
         let hit = rec.hot[slot];
         let at = if hit.key == key {
             hit.at
         } else {
+            #[cfg(test)]
+            {
+                rec.lookups += 1;
+            }
             let at = if let Some(&cached) = rec.glyphs.get(&key) {
                 cached
             } else {

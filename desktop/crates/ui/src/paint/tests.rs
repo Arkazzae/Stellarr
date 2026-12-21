@@ -249,7 +249,7 @@ fn same_static_bytes_with_distinct_geometry_collide_but_never_alias() {
     let mut surface = Surface::recorder(32, 32);
     let ink = Color::rgb(7, 61, 93);
     for width in [1, 2, 1, 2] {
-        surface.glyph(Rect::new(0, 0, width, 4 / width), MASK, ink);
+        surface.glyph(Rect::new(0, 0, width, 4 / width), 0, MASK, ink);
     }
     let commands = surface.commands();
     assert_ne!(commands[0].mask, commands[1].mask);

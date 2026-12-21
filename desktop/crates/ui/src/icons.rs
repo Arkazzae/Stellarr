@@ -1,5 +1,5 @@
 //! Native coverage masks and artwork baked by desktop/tools/bake-art.mjs.
-use crate::paint::{Color, Rect, Surface};
+use crate::paint::{Color, ICON_SOURCE, PER_SOURCE, Rect, Surface};
 use std::sync::OnceLock;
 const SIZES: [u32; 8] = [12, 14, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
@@ -16,7 +16,11 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
             .collect()
     });
     let Some(&id) = names.get(name) else { return };
-    let side = *SIZES.iter().min_by_key(|v| v.abs_diff(size)).unwrap();
+    let (rank, &side) = SIZES
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| v.abs_diff(size))
+        .unwrap();
     let count = (side * side) as usize;
     let base = SIZES
         .iter()
@@ -28,7 +32,8 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     let r = Rect::new(x + offset, y + offset, side, side);
     let mut stamp = |id: usize, c| {
         let start = base + id * count;
-        s.glyph(r, &MASKS[start..start + count], s.resolve(c));
+        let slot = (ICON_SOURCE + rank as u32) * PER_SOURCE + id as u32;
+        s.glyph(r, slot, &MASKS[start..start + count], s.resolve(c));
     };
     if name == "brand" {
         stamp(id, Color::rgb(243, 244, 246));
@@ -69,18 +74,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_mask_fits_the_atlas() {
+    fn every_mask_fits_the_atlas_and_keeps_its_cache_slot() {
+        let names = include_str!("art/names.txt").lines();
+        assert!(names.clone().count() as u32 <= PER_SOURCE);
         let mut list = Surface::recorder(32, 32);
-        for size in SIZES {
-            for name in include_str!("art/names.txt").lines() {
-                draw(&mut list, name, 0, 0, size, Color::rgb(255, 255, 255));
+        let mut pass = || {
+            for size in SIZES {
+                for name in names.clone() {
+                    draw(&mut list, name, 0, 0, size, Color::rgb(255, 255, 255));
+                }
             }
-        }
-        let rev = list.atlas_revision();
-        assert_eq!(
-            rev as usize,
-            include_str!("art/names.txt").lines().count() * SIZES.len()
-        );
+            list.reset();
+            (list.glyph_lookups(), list.atlas_revision())
+        };
+        let first = pass();
+        assert_eq!(first.1 as usize, names.clone().count() * SIZES.len());
+        assert_eq!(first.0 as u64, first.1);
+        assert_eq!(pass(), first);
     }
     #[test]
     fn avatars_are_visible_and_clipped() {

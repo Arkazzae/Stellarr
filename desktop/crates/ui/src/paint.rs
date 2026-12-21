@@ -4,6 +4,7 @@
 use std::ops::Range;
 mod record;
 pub use record::Command;
+pub(crate) use record::{ICON_SOURCE, PER_SOURCE};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
