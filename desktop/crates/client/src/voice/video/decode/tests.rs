@@ -315,7 +315,7 @@ fn synthetic_video_cost_per_frame() {
         wait(&mut v);
         let pid = {
             let decoder = v.decoder.as_ref().unwrap();
-            let children = decoder._process.0.children.lock().unwrap();
+            let children = decoder.process.as_ref().unwrap().0.children.lock().unwrap();
             children.codec.as_ref().unwrap().id()
         };
         let before = ticks(pid);

@@ -207,7 +207,9 @@ fn size(b: &mut Bits) -> Option<(u32, u32)> {
 /// One FFmpeg decoder for one codec at one size. Its newest picture waits
 /// in a slot of one: a picture not taken in time gives way to the next.
 pub(super) struct Decoder {
-    _process: Process,
+    /// Ended on a thread of its own when the decoder goes: waiting for
+    /// FFmpeg to exit would hold up the call's tick.
+    process: Option<Process>,
     pub codec: Codec,
     pub size: (u32, u32),
     input: SyncSender<Vec<u8>>,
@@ -317,7 +319,7 @@ impl Decoder {
             })
             .map_err(|_| ERROR)?;
         Ok(Self {
-            _process: process,
+            process: Some(process),
             codec,
             size: (width, height),
             input,
@@ -348,6 +350,17 @@ impl Decoder {
             return Err(ERROR);
         }
         Ok(None)
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        if let Some(process) = self.process.take() {
+            // Should the thread not start, the process ends here instead.
+            let _ = thread::Builder::new()
+                .name("stellarr-video-end".into())
+                .spawn(move || drop(process));
+        }
     }
 }
 
