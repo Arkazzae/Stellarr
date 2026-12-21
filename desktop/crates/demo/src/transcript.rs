@@ -22,7 +22,7 @@ pub(crate) use confirm::Deleting;
 pub(crate) use edit::Editing;
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
-pub(crate) use menu::MessageMenu;
+pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::OLDER_BAND;
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this

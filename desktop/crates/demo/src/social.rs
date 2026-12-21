@@ -10,6 +10,7 @@ mod home;
 mod incoming;
 mod keys;
 mod later;
+mod message_menu;
 mod notices;
 mod panel;
 mod profile;
@@ -308,19 +309,32 @@ impl Panel {
         }
     }
     fn lines(&self, w: u32) -> Vec<(String, Color, Option<&str>)> {
+        self.owned_lines(w)
+            .into_iter()
+            .map(|(text, color, user, _)| (text, color, user))
+            .collect()
+    }
+    /// The lines with the message each belongs to; notes belong to none.
+    fn owned_lines(&self, w: u32) -> Vec<OwnedLine<'_>> {
         let mut rows = Vec::new();
         if let Some((_, page)) = &self.conversation {
             // The intro opens a history read to its beginning.
             if page.next_cursor.is_none() {
-                rows.extend(self.note_rows(page, None, w).unwrap_or_default());
+                rows.extend(
+                    self.note_rows(page, None, w)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(unowned),
+                );
             }
             for (i, message) in page.messages.iter().enumerate() {
                 if let Some(note) = self.note_rows(page, Some(i), w) {
-                    rows.extend(note);
+                    rows.extend(note.into_iter().map(unowned));
                     continue;
                 }
+                let mut own = Vec::new();
                 let time = stellarr_client::chat_ops::agenda::clock::stamp(&message.created_at);
-                rows.push((
+                own.push((
                     format!("{}  ·  {}", message.author.display_name, time),
                     LILAC,
                     Some(message.author.id.as_str()),
@@ -335,7 +349,7 @@ impl Panel {
                     &message.content
                 };
                 for paragraph in body.split('\n') {
-                    rows.extend(wrap(paragraph, 15, w.saturating_sub(48)).map(|s| {
+                    own.extend(wrap(paragraph, 15, w.saturating_sub(48)).map(|s| {
                         (
                             s.to_owned(),
                             if message.encrypted.is_some() && !message.decrypted {
@@ -349,7 +363,7 @@ impl Panel {
                 }
                 if message.decrypted {
                     for (name, _) in message.private_previews() {
-                        rows.push((
+                        own.push((
                             tr_fmt!(
                                 "Podgląd   ·   {name}",
                                 "Preview   ·   {name}",
@@ -360,7 +374,7 @@ impl Panel {
                         ))
                     }
                     for (name, _) in message.downloads() {
-                        rows.push((
+                        own.push((
                             tr_fmt!(
                                 "Pobierz   ·   {name}",
                                 "Download   ·   {name}",
@@ -373,10 +387,10 @@ impl Panel {
                 } else if message.encrypted.is_none() {
                     for file in message.plain_files() {
                         if let Some(path) = Message::preview(&file) {
-                            rows.push((path, SOFT, None));
-                            rows.extend((0..4).map(|_| (String::new(), DIM, None)));
+                            own.push((path, SOFT, None));
+                            own.extend((0..4).map(|_| (String::new(), DIM, None)));
                         }
-                        rows.push((
+                        own.push((
                             tr_fmt!(
                                 "Pobierz   ·   {}",
                                 "Download   ·   {}",
@@ -388,7 +402,11 @@ impl Panel {
                         ))
                     }
                 }
-                rows.push((String::new(), DIM, None));
+                own.push((String::new(), DIM, None));
+                rows.extend(
+                    own.into_iter()
+                        .map(|(text, color, user)| (text, color, user, Some(i))),
+                );
             }
         }
         rows
@@ -1255,6 +1273,9 @@ impl ChatScene {
             return;
         }
         if self.dm_send_menu_opens(&event) {
+            return;
+        }
+        if self.dm_message_menu_event(&event) {
             return;
         }
         let area = self.social_area();
@@ -2207,6 +2228,12 @@ impl ChatScene {
 }
 
 /// Encryption is on in this conversation.
+/// A note's line, which belongs to no message.
+fn unowned((text, color, user): (String, Color, Option<&str>)) -> OwnedLine<'_> {
+    (text, color, user, None)
+}
+/// A conversation's line with the message it belongs to.
+type OwnedLine<'a> = (String, Color, Option<&'a str>, Option<usize>);
 fn encrypted(c: &Conversation) -> bool {
     c.encryption.as_ref().is_some_and(|e| e.state == "on")
 }

@@ -586,6 +586,7 @@ impl ChatScene {
             if self.conversation_list_open() || self.dock_board_open() {
                 self.draw_tools(s);
             }
+            self.paint_dm_menu(s);
             self.paint_voice_overlay(s);
             self.paint_card(s);
             return;

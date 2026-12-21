@@ -12,6 +12,16 @@ pub(crate) struct MessageMenu {
     cursor: Option<usize>,
     /// The entries as last shown. An entry runs only while it is unchanged.
     shown: Vec<Option<Item>>,
+    /// A message of the open conversation rather than of the channel.
+    dm: Option<DmTarget>,
+}
+/// What the menu of a conversation's message works on: the web gives it no
+/// actions, only saving the file under the pointer and copying.
+pub(crate) struct DmTarget {
+    /// The words a reader sees; none while they are still sealed.
+    pub text: Option<String>,
+    /// Saving the file under the pointer.
+    pub file: Option<stellarr_client::social::Op>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
@@ -20,6 +30,8 @@ pub(crate) enum Item {
     Edit,
     /// Pinned already: the same entry unpins it, and says so.
     Pin(bool),
+    /// The file under the pointer, in a conversation.
+    Download,
     CopyText,
     CopyId,
     Delete,
@@ -31,6 +43,7 @@ impl Item {
             Item::Thread => "thread",
             Item::Edit => "edit",
             Item::Pin(_) => "pin",
+            Item::Download => "download",
             Item::CopyText => "copy",
             Item::CopyId => "clipboard",
             Item::Delete => "trash",
@@ -43,6 +56,7 @@ impl Item {
             Item::Edit => web!("message.action.edit"),
             Item::Pin(false) => web!("message.action.pinMessage"),
             Item::Pin(true) => web!("message.action.unpinMessage"),
+            Item::Download => web!("common.download"),
             Item::CopyText => web!("message.action.copyText"),
             Item::CopyId => web!("message.action.copyId"),
             Item::Delete => web!("message.action.deleteMessage"),
@@ -96,12 +110,39 @@ impl ChatScene {
         entries
     }
     fn menu_row(&self) -> Option<usize> {
-        self.row_of(&self.entries.menu.as_ref()?.id)
+        let menu = self.entries.menu.as_ref()?;
+        if menu.dm.is_some() {
+            return None;
+        }
+        self.row_of(&menu.id)
+    }
+    /// A conversation's message: the file under the pointer, then copying,
+    /// in one group as `messageMenuEntries` lists them without actions.
+    fn dm_entries(&self, target: &DmTarget) -> Vec<Option<Item>> {
+        [
+            target.file.is_some().then_some(Item::Download),
+            target.text.is_some().then_some(Item::CopyText),
+            self.shell.developer.then_some(Item::CopyId),
+        ]
+        .into_iter()
+        .flatten()
+        .map(Some)
+        .collect()
+    }
+    /// What the open menu offers now.
+    fn open_menu_entries(&self) -> Option<Vec<Option<Item>>> {
+        let menu = self.entries.menu.as_ref()?;
+        Some(match &menu.dm {
+            // Nothing of a conversation stays over the channel.
+            Some(_) if !self.social.open => return None,
+            Some(target) => self.dm_entries(target),
+            None => self.message_entries(self.menu_row()?),
+        })
     }
     /// The card and each entry's row; `None` rows are the rules.
     fn message_menu_layout(&self) -> Option<(Rect, MenuRows)> {
         let menu = self.entries.menu.as_ref()?;
-        let entries = self.message_entries(self.menu_row()?);
+        let entries = self.open_menu_entries()?;
         let g = &self.geometry;
         let item_h: u32 = if self.shell.coarse { 44 } else { 34 };
         let widest = entries
@@ -156,6 +197,24 @@ impl ChatScene {
                 .then(|| shown.iter().position(Option::is_some))
                 .flatten(),
             shown,
+            dm: None,
+        });
+        self.focus.hovered = None;
+        true
+    }
+    /// Opens the menu of message `id` of the open conversation at the
+    /// pointer; false when it would offer nothing.
+    pub(crate) fn open_dm_menu(&mut self, id: String, at: (i32, i32), target: DmTarget) -> bool {
+        let shown = self.dm_entries(&target);
+        if shown.is_empty() {
+            return false;
+        }
+        self.entries.menu = Some(MessageMenu {
+            id,
+            at,
+            cursor: None,
+            shown,
+            dm: Some(target),
         });
         self.focus.hovered = None;
         true
@@ -196,7 +255,7 @@ impl ChatScene {
     }
     /// While the menu is open it takes the keyboard and closes on a press
     /// outside it.
-    pub(super) fn message_menu_event(&mut self, e: &Event) -> bool {
+    pub(crate) fn message_menu_event(&mut self, e: &Event) -> bool {
         if self.entries.menu.is_none() {
             return false;
         }
@@ -244,7 +303,12 @@ impl ChatScene {
                 matches!(e, Event::Down)
             }
             Event::Secondary => {
+                // A conversation raises its own menu again.
+                let dm = self.dm_menu_open();
                 self.close_message_menu();
+                if dm {
+                    return false;
+                }
                 self.raise_message_menu(e);
                 true
             }
@@ -278,6 +342,9 @@ impl ChatScene {
     }
     /// Runs entry `k` if it is still offered for the same message.
     pub(crate) fn run_message_item(&mut self, k: u8) {
+        if self.dm_menu_open() {
+            return self.run_dm_item(k);
+        }
         let Some(i) = self.menu_row() else {
             self.close_message_menu();
             return;
@@ -304,7 +371,47 @@ impl ChatScene {
                 self.action = Some(Action::Copy(id));
             }
             Item::Delete => self.ask_delete(i),
+            Item::Download => {}
         }
+    }
+    /// Runs entry `k` of a conversation's menu if it is still offered.
+    fn run_dm_item(&mut self, k: u8) {
+        let Some(menu) = self.entries.menu.take() else {
+            return;
+        };
+        if matches!(self.focus.focused, Some(Control::EntryMenu(_))) {
+            self.focus.focused = None;
+        }
+        let Some(target) = &menu.dm else { return };
+        let entries = self.dm_entries(target);
+        let item = entries.get(usize::from(k)).copied().flatten();
+        if menu.shown.get(usize::from(k)) != Some(&item) {
+            return;
+        }
+        match item {
+            Some(Item::Download) => {
+                if let Some(op) = menu.dm.and_then(|t| t.file) {
+                    self.run_dm_file(op)
+                }
+            }
+            Some(Item::CopyText) => {
+                if let Some(text) = menu.dm.and_then(|t| t.text) {
+                    self.action = Some(Action::Copy(text))
+                }
+            }
+            Some(Item::CopyId) => self.action = Some(Action::Copy(menu.id)),
+            _ => {}
+        }
+    }
+    /// The menu of a conversation's message, over the conversation.
+    pub(crate) fn paint_dm_menu(&self, s: &mut Surface) {
+        if self.dm_menu_open() {
+            self.paint_message_menu(s)
+        }
+    }
+    /// Whether the open menu belongs to a conversation's message.
+    pub(crate) fn dm_menu_open(&self) -> bool {
+        self.entries.menu.as_ref().is_some_and(|m| m.dm.is_some())
     }
     /// The open menu for readers: the card, then each entry with its
     /// place, its name and whether the keyboard is on it.
