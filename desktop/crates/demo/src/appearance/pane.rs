@@ -167,6 +167,17 @@ impl Pane {
         self.y += r.height as i32;
     }
 }
+/// The text column of a launch row, between its padding and the caret.
+pub(super) fn launch_text(row: u32) -> u32 {
+    row.saturating_sub(68)
+}
+/// A launch row is as tall as its name and sentence once they wrap.
+pub(super) fn launch_height(label: &str, detail: &str, row: u32) -> u32 {
+    let w = launch_text(row);
+    let names = wrap(label, 14, w).count().max(1) as u32;
+    let lines = wrap(detail, 13, w).count().max(1) as u32;
+    64 + (names - 1) * 20 + (lines - 1) * 19
+}
 pub(super) struct Layout {
     pub dialog: Rect,
     pub nav: Rect,
@@ -475,7 +486,7 @@ impl ChatScene {
     }
     /// The pane as rows that open the native dialogs holding its settings.
     pub(super) fn link_pane(&self, p: &mut Pane) {
-        p.links(&self.page_links());
+        p.links(&self.page_links(), self.voice.is_some());
         p.y -= 20;
         p.note(tr!(
             "Ten panel otwiera osobne okno aplikacji. Esc wraca do ustawień.",
@@ -1068,26 +1079,18 @@ impl ChatScene {
                         self.tint(13),
                     );
                 }
-                let end = x + rect.width as i32 - 48;
-                view::label(s, x + 20, y + 13, end, item.label, 14, INK);
-                let wait = link.needs_call() && self.voice.is_none();
-                view::label(
-                    s,
-                    x + 20,
-                    y + 35,
-                    end,
-                    if wait {
-                        tr!(
-                            "Dostępne po dołączeniu do kanału głosowego",
-                            "Available after joining a voice channel",
-                            "Verfügbar nach dem Beitritt zu einem Sprachkanal"
-                        )
-                    } else {
-                        link.detail()
-                    },
-                    13,
-                    DIM,
-                );
+                // The same column `launch_height` measured, so nothing is cut.
+                let w = launch_text(rect.width);
+                let mut top = y + 13;
+                for row in wrap(item.label, 14, w) {
+                    draw(s, x + 20, top, row, 14, INK);
+                    top += 20;
+                }
+                top += 2;
+                for row in wrap(link.detail_in(self.voice.is_some()), 13, w) {
+                    draw(s, x + 20, top, row, 13, DIM);
+                    top += 19;
+                }
                 icon(
                     s,
                     "caretR",

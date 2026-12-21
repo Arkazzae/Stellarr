@@ -208,6 +208,18 @@ impl Link {
     pub fn needs_call(self) -> bool {
         matches!(self, Self::Media | Self::Keys | Self::Sounds)
     }
+    /// The sentence under the row's name, or that it waits for a call.
+    pub fn detail_in(self, call: bool) -> &'static str {
+        if self.needs_call() && !call {
+            tr!(
+                "Dostępne po dołączeniu do kanału głosowego",
+                "Available after joining a voice channel",
+                "Verfügbar nach dem Beitritt zu einem Sprachkanal"
+            )
+        } else {
+            self.detail()
+        }
+    }
 }
 impl ChatScene {
     pub(super) fn page_links(&self) -> Vec<Link> {

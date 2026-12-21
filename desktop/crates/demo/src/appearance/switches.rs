@@ -1,7 +1,7 @@
 //! The switch panes: privacy, notifications, sounds and advanced, and the
 //! voice panes drawn from the call's own settings. Each row is a setting with
 //! a sentence saying what it changes, like the web's `frm-row`.
-use super::pane::{Decor, Item, Layout, Pane, Target};
+use super::pane::{Decor, Item, Layout, Pane, Target, launch_height};
 use super::*;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::{Panel, Request};
@@ -117,8 +117,9 @@ impl Pane {
         self.y += height as i32;
         Rect::new(self.x, y, self.width, height)
     }
-    /// Rows that each open a native dialog, in a group of their own.
-    pub fn links(&mut self, links: &[Link]) {
+    /// Rows that each open a native dialog, in a group of their own. `call`
+    /// says whether the voice dialogs can open now.
+    pub fn links(&mut self, links: &[Link], call: bool) {
         if links.is_empty() {
             return;
         }
@@ -127,7 +128,8 @@ impl Pane {
             if i > 0 {
                 self.rule();
             }
-            self.row(Target::Launch(link), link.label(), 64);
+            let height = launch_height(link.label(), link.detail_in(call), self.width);
+            self.row(Target::Launch(link), link.label(), height);
         }
         self.close();
     }
@@ -376,7 +378,7 @@ impl ChatScene {
             ],
         );
         p.heading(web!("preference.muted"));
-        p.links(&[Link::Notices]);
+        p.links(&[Link::Notices], self.voice.is_some());
         p.y -= 20;
         p.note(web!("preference.mutedNote"));
     }
@@ -426,7 +428,7 @@ impl ChatScene {
             p.item(up, Target::Volume(true), label);
         }
         p.close();
-        p.links(&[Link::Sounds]);
+        p.links(&[Link::Sounds], self.voice.is_some());
     }
     pub(super) fn advanced_pane(&self, p: &mut Pane) {
         if STARTUP {
@@ -461,7 +463,7 @@ impl ChatScene {
                 "Geräte und Bildqualität lassen sich nach dem Beitritt zu einem Sprachkanal einstellen."
             ));
             p.y += 20;
-            p.links(&[Link::Media]);
+            p.links(&[Link::Media], self.voice.is_some());
             return;
         };
         p.heading(web!("voice.device"));
@@ -489,7 +491,7 @@ impl ChatScene {
         p.y -= 20;
         p.note(web!("voice.deviceImmediateDetail"));
         p.y += 20;
-        p.links(&[Link::Media]);
+        p.links(&[Link::Media], self.voice.is_some());
     }
     pub(super) fn shortcuts_pane(&self, p: &mut Pane) {
         p.heading(web!("keybinds.voiceControls"));
@@ -1137,5 +1139,42 @@ mod tests {
             let c = sheet(page, &[]);
             assert_eq!(count(&c, |t| t == Target::Launch(link)), 1);
         }
+    }
+    #[test]
+    fn launch_rows_wrap_their_text_down_to_the_narrowest_window() {
+        use stellarr_client::language::{Locale, activate};
+        let before = activate(Locale::Pl);
+        for locale in Locale::ALL {
+            activate(locale);
+            for page in [
+                Page::Security,
+                Page::Sessions,
+                Page::Encryption,
+                Page::Notifications,
+                Page::Sounds,
+                Page::Voice,
+            ] {
+                let mut c = sheet(page, &[]);
+                c.resize(320, 660);
+                let l = c.settings_layout();
+                for i in &l.items {
+                    let Target::Launch(link) = i.target else {
+                        continue;
+                    };
+                    let column = super::super::pane::launch_text(i.rect.width);
+                    let detail = link.detail_in(false);
+                    // Every line fits beside the caret: no word is cut off.
+                    for (text, size) in [(link.label(), 14), (detail, 13)] {
+                        for row in wrap(text, size, column) {
+                            assert!(width(row, size) <= column, "{row:?} in {locale:?}");
+                        }
+                    }
+                    let lines = |text, size| wrap(text, size, column).count() as u32;
+                    let text = 13 + lines(link.label(), 14) * 20 + 2 + lines(detail, 13) * 19;
+                    assert!(text <= i.rect.height, "{} in {locale:?}", link.label());
+                }
+            }
+        }
+        activate(before);
     }
 }
