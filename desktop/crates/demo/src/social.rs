@@ -2277,6 +2277,7 @@ mod tests {
                         user_id: id.into(),
                         display_name: "Private".into(),
                         muted: false,
+                        ..Default::default()
                     })
                     .collect(),
             })

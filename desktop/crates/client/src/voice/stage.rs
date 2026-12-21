@@ -433,6 +433,7 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
                     user_id: i.to_string(),
                     display_name: "Test".into(),
                     muted: true,
+                    ..Default::default()
                 })
                 .filter(|m| m.user_id != skip)
                 .collect(),
@@ -729,6 +730,7 @@ impl Controller {
                 user_id: format!("Osoba {n}"),
                 display_name: format!("Osoba {}", n + 1),
                 muted: n % 3 == 2,
+                ..Default::default()
             })
             .collect();
         let mut tracks: Vec<_> = members

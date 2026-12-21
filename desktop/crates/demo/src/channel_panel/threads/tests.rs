@@ -85,6 +85,7 @@ fn scene(w: u32, h: u32) -> ChatScene {
                 user_id: m.id.clone(),
                 display_name: m.display_name.clone(),
                 muted: i == 1,
+                ..Default::default()
             })
             .collect(),
     );

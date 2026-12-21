@@ -10,6 +10,9 @@ use stellarr_client::chat_ops::{
 };
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 pub(super) async fn exercise(
     reader: &mut Reader,
     origin: &str,
@@ -79,6 +82,7 @@ async fn moderate(reader: &mut Reader, origin: &str, guest: &Http, cookie: heade
             _ => {}
         }
     }
+    marks(reader, &mut socket, source.as_str().unwrap()).await;
     let roster = |r: &Roster| {
         r.channels
             .iter()
@@ -115,4 +119,58 @@ async fn moderate(reader: &mut Reader, origin: &str, guest: &Http, cookie: heade
     reader.operation(op(change),|v|matches!(v,ResultView::Admin(Panel::VoiceMembers(r)) if r.people[&from.id].contains(&member))).await;
     reader.operation(op(Change{from,member,to:None}),|v|matches!(v,ResultView::Admin(Panel::VoiceMembers(r)) if r.people.values().all(Vec::is_empty))).await;
     socket.close(None).await.unwrap();
+}
+
+/// A seat's own state names a camera and a screen; the hub tells everyone
+/// on the server, so the rail can mark a room this client is not in.
+async fn marks(reader: &mut Reader, socket: &mut Socket, room: &str) {
+    let state = json!({"muted":true,"cameraStreamId":"camera","screenStreamId":"screen"});
+    let signal =
+        json!({"channelId":room,"kind":"state","protocolVersion":1,"payload":state.to_string()});
+    socket
+        .send(Message::text(
+            json!({"type":"call","id":2,"method":"SendVoiceSignal","args":[signal]}).to_string(),
+        ))
+        .await
+        .unwrap();
+    while let Some(Ok(Message::Text(data))) = socket.next().await {
+        let frame: Value = serde_json::from_str(&data).unwrap();
+        match frame["type"].as_str() {
+            Some("error") => panic!("the hub refused the seat's state"),
+            Some("result") if frame["id"] == 2 => break,
+            _ => {}
+        }
+    }
+    reader
+        .wait(|e, _| {
+            let Event::Voice(stellarr_client::voice::Update::Roster(r)) = e else {
+                return false;
+            };
+            r.channel_id == room
+                && r.participants
+                    .iter()
+                    .any(|m| m.display_name == "Host" && m.camera && m.sharing)
+        })
+        .await;
+    // Stopping both says so as well.
+    let state = json!({"muted":true,"cameraStreamId":null,"screenStreamId":null});
+    let signal =
+        json!({"channelId":room,"kind":"state","protocolVersion":1,"payload":state.to_string()});
+    socket
+        .send(Message::text(
+            json!({"type":"call","id":3,"method":"SendVoiceSignal","args":[signal]}).to_string(),
+        ))
+        .await
+        .unwrap();
+    reader
+        .wait(|e, _| {
+            let Event::Voice(stellarr_client::voice::Update::Roster(r)) = e else {
+                return false;
+            };
+            r.channel_id == room
+                && r.participants
+                    .iter()
+                    .any(|m| m.display_name == "Host" && !m.camera && !m.sharing)
+        })
+        .await;
 }

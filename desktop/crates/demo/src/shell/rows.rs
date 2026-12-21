@@ -6,6 +6,14 @@ use stellarr_client::voice::Source;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width, weighted_width};
 
+/// The marks on a seat in the rail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OccupantMarks {
+    pub speaking: bool,
+    pub camera: bool,
+    pub live: bool,
+}
+
 impl ChatScene {
     /// Header buttons from the right: invite, edit, create, 32 px round with
     /// 4 px between them and 12 px to the rail's edge.
@@ -230,8 +238,43 @@ impl ChatScene {
             view::label(s, r.x + 32, r.y + 7, end, name, 13, ink);
         }
     }
-    /// A voice room and its occupants. Speaking, camera and live marks are
-    /// known only for the room this client is in.
+    /// What a seat's row marks, as the web's `VoiceOccupantRow`: someone in
+    /// this client's call is drawn from their seat, anyone else from what
+    /// the server says of them. The server's roster carries the microphone,
+    /// the camera and a shared screen but no speech, so speaking is known
+    /// only in the room this client is in, on the web as here.
+    pub(crate) fn occupant_marks(&self, i: usize, n: usize) -> OccupantMarks {
+        let Some(v) = &self.voice else {
+            return OccupantMarks::default();
+        };
+        let Some(m) = v
+            .rooms
+            .get(i)
+            .and_then(|room| v.members.get(&room.id)?.get(n))
+        else {
+            return OccupantMarks::default();
+        };
+        if v.current != Some(i) {
+            return OccupantMarks {
+                speaking: false,
+                camera: m.camera,
+                live: m.sharing,
+            };
+        }
+        let me = m.user_id == self.shell.me_id;
+        let shows = |kind: Source| {
+            v.sources
+                .iter()
+                .any(|t| t.user == m.user_id && t.source == kind)
+                || me && v.source() == Some(kind)
+        };
+        OccupantMarks {
+            speaking: v.speaking(&m.user_id),
+            camera: shows(Source::Camera),
+            live: shows(Source::Screen),
+        }
+    }
+    /// A voice room and its occupants, with the marks of `occupant_marks`.
     pub(crate) fn paint_voice(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         let Some(v) = &self.voice else { return };
         let rail = self.geometry.rail;
@@ -297,7 +340,8 @@ impl ChatScene {
             };
             self.rail_wash(s, Rect::new(r.x + 28, y, r.width - 28, 30), 6, OVER, wash);
             let face = Rect::new(r.x + 32, y + 3, 24, 24);
-            if here && v.speaking(&m.user_id) {
+            let marks = self.occupant_marks(i, n);
+            if marks.speaking {
                 s.border(Rect::new(face.x - 3, face.y - 3, 30, 30), 15, 2, BRAND);
             }
             view::avatar(self, s, face.x, face.y, 24, &m.user_id, None);
@@ -310,14 +354,7 @@ impl ChatScene {
                 icon(s, "micSlash", end, y + 8, 13, RED);
                 end -= 6;
             }
-            let shows = |kind: Source| {
-                here && (v
-                    .sources
-                    .iter()
-                    .any(|t| t.user == m.user_id && t.source == kind)
-                    || me && v.source() == Some(kind))
-            };
-            if shows(Source::Screen) {
+            if marks.live {
                 let label = web!("share.live").to_uppercase();
                 let w = heavy_width(&label, 11) + 10;
                 end -= w as i32;
@@ -325,7 +362,7 @@ impl ChatScene {
                 draw_heavy(s, end + 5, y + 7, &label, 11, CANVAS);
                 end -= 6;
             }
-            if shows(Source::Camera) {
+            if marks.camera {
                 end -= 13;
                 icon(s, "camera", end, y + 8, 13, DIM);
                 end -= 6;
@@ -337,5 +374,96 @@ impl ChatScene {
             };
             view::label(s, r.x + 64, y + 6, end, &m.display_name, 13, ink);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Member, Roster, Update, fixture};
+
+    fn seat(id: &str, camera: bool, sharing: bool) -> Member {
+        Member {
+            user_id: id.into(),
+            display_name: id.into(),
+            camera,
+            sharing,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rooms_you_are_not_in_mark_camera_and_live_from_the_roster() {
+        let mut scene = ChatScene::new(1280, 800, 12);
+        scene.voice = Some(fixture());
+        // The server's roster of a room nobody here sits in: one camera,
+        // one share, one of neither.
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Planowanie".into(),
+            sequence: 1,
+            participants: vec![
+                seat("Ola", true, false),
+                seat("Piotr", false, true),
+                seat("Zosia", false, false),
+            ],
+        }));
+        let marks = |s: &ChatScene, n| s.occupant_marks(1, n);
+        let plain = OccupantMarks::default();
+        assert_eq!(
+            marks(&scene, 0),
+            OccupantMarks {
+                camera: true,
+                ..plain
+            }
+        );
+        assert_eq!(
+            marks(&scene, 1),
+            OccupantMarks {
+                live: true,
+                ..plain
+            }
+        );
+        assert_eq!(marks(&scene, 2), plain);
+        // Speech is not in the roster: a voice heard in this client's call
+        // never lights a seat elsewhere.
+        scene.voice_update(Update::Speakers(0, vec!["Ola".into()]));
+        assert!(!marks(&scene, 0).speaking);
+
+        // In the room this client joins, the seat speaks for itself: the
+        // roster's flags give way to the streams the call receives.
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Przy ognisku".into(),
+            sequence: 1,
+            participants: vec![
+                seat("Mira Lis", false, true),
+                seat("Norbert Rak", true, false),
+                seat("Stefan Król", true, true),
+            ],
+        }));
+        let v = scene.voice.as_mut().unwrap();
+        v.fixture_tracks();
+        scene.voice_update(Update::Speakers(1, vec!["Norbert Rak".into()]));
+        let here = |s: &ChatScene, n| s.occupant_marks(0, n);
+        assert_eq!(
+            here(&scene, 0),
+            OccupantMarks {
+                live: true,
+                ..plain
+            }
+        );
+        assert_eq!(
+            here(&scene, 1),
+            OccupantMarks {
+                speaking: true,
+                camera: true,
+                live: false
+            }
+        );
+        // The roster says Stefan has both; nothing of his arrives here.
+        assert_eq!(here(&scene, 2), plain);
+        // The room left behind keeps the roster's marks.
+        assert!(marks(&scene, 0).camera && marks(&scene, 1).live);
     }
 }

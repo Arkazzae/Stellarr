@@ -213,6 +213,7 @@ mod tests {
                 user_id: "maja".into(),
                 display_name: "Maja Nowak".into(),
                 muted: false,
+                ..Default::default()
             }],
         }));
         let (card, answer, decline) = scene.banner().unwrap();

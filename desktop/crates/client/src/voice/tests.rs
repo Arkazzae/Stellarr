@@ -488,6 +488,7 @@ fn receiver_level_is_bounded_and_only_for_people_in_the_current_call() {
         user_id: "Mira Lis".into(),
         display_name: "Mira Lis".into(),
         muted: false,
+        ..Default::default()
     };
     ui.members.insert("room".into(), vec![mira]);
     assert!(!ui.set_level("Mira Lis", 150));

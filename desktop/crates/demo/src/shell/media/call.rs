@@ -257,6 +257,7 @@ mod tests {
                 user_id: "Osoba 0".into(),
                 display_name: "Osoba 1".into(),
                 muted,
+                ..Default::default()
             }],
         }));
     }

@@ -472,6 +472,7 @@ mod tests {
                 user_id: "Nowy".into(),
                 display_name: "Nowa osoba".into(),
                 muted: false,
+                ..Default::default()
             },
         );
         scene.voice_update(Update::Roster(Roster {

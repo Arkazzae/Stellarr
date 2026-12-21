@@ -44,12 +44,20 @@ const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
 const REVOKED: &str = "Nie masz już dostępu do tego kanału głosowego.";
 const ENCRYPTION: &str = "Zmiana szyfrowania zakończyła rozmowę.";
 
-#[derive(Debug, Deserialize, Clone)]
+/// Someone seated in a voice room, as the server lists them in the
+/// bootstrap and in `VoiceParticipantChanged`.
+#[derive(Debug, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
     pub user_id: String,
     pub display_name: String,
     pub muted: bool,
+    /// They share a screen, by their own state; the rail marks them live.
+    #[serde(default)]
+    pub sharing: bool,
+    /// Their camera is on, by their own state.
+    #[serde(default)]
+    pub camera: bool,
 }
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -1066,6 +1074,7 @@ pub fn fixture() -> Controller {
             user_id: name.into(),
             display_name: name.into(),
             muted: name == "Stefan Król",
+            ..Default::default()
         })
         .collect();
     fresh_controller(channels, HashMap::from([("Przy ognisku".into(), members)])).0
