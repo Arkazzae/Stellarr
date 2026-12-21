@@ -9,6 +9,20 @@ struct Run {
     advance: u64,
     last_fit: Option<(u32, usize)>,
     image: Option<(Color, Vec<u8>)>,
+    /// What was shaped, kept to shape again off scale 1.
+    text: String,
+    mono: bool,
+    /// The run shaped and drawn at the device size, for one scale.
+    device: Option<Device>,
+}
+
+/// A run at a display scale other than 1, shaped at the device size so its
+/// ink is sharp there.
+struct Device {
+    scale: u32,
+    buffer: Buffer,
+    advance: u64,
+    image: Option<(Color, Vec<u8>)>,
 }
 struct Fonts {
     system: FontSystem,
@@ -232,14 +246,12 @@ fn with_run<T>(
             } else {
                 Attrs::new()
             };
-            let marked;
             let source = if directional {
-                marked = format!("{LTR}{value}");
-                &marked
+                format!("{LTR}{value}")
             } else {
-                value
+                value.to_owned()
             };
-            buffer.set_text(system, source, &attrs, Shaping::Advanced);
+            buffer.set_text(system, &source, &attrs, Shaping::Advanced);
             let advance = buffer
                 .layout_runs()
                 .next()
@@ -251,6 +263,9 @@ fn with_run<T>(
                     advance,
                     image: None,
                     last_fit: None,
+                    text: source,
+                    mono,
+                    device: None,
                 },
             );
             // Charge for shaped text and potential RGBA coverage. Cap the
@@ -270,6 +285,9 @@ impl Run {
         fonts: (&mut FontSystem, &mut SwashCache),
         h: u32,
     ) {
+        if s.scale() != 1. {
+            return self.paint_device(s, x, y, color, fonts, h);
+        }
         let (system, cache) = fonts;
         let width = self.advance.div_ceil(64) as u32 + 4;
         for start in (0..width).step_by(2048) {
@@ -298,6 +316,85 @@ impl Run {
                 w,
                 h,
                 &self.image.as_ref().unwrap().1,
+                false,
+            );
+        }
+    }
+}
+
+impl Run {
+    /// [Run::paint] off scale 1: the run shaped again at the device size,
+    /// its pen at the device pixel nearest the logical one.
+    fn paint_device(
+        &mut self,
+        s: &mut Surface,
+        x: i32,
+        y: i32,
+        color: Color,
+        (system, cache): (&mut FontSystem, &mut SwashCache),
+        h: u32,
+    ) {
+        let scale = s.scale();
+        if self
+            .device
+            .as_ref()
+            .is_none_or(|d| d.scale != scale.to_bits())
+        {
+            let metrics = self.buffer.metrics();
+            let mut buffer = Buffer::new(
+                system,
+                Metrics::new(metrics.font_size * scale, metrics.line_height * scale),
+            );
+            let attrs = if self.mono {
+                Attrs::new().family(cosmic_text::Family::Monospace)
+            } else {
+                Attrs::new()
+            };
+            buffer.set_text(system, &self.text, &attrs, Shaping::Advanced);
+            let advance = buffer
+                .layout_runs()
+                .next()
+                .map_or(0, |r| (r.line_w * 64.).round() as u64);
+            self.device = Some(Device {
+                scale: scale.to_bits(),
+                buffer,
+                advance,
+                image: None,
+            });
+        }
+        let device = self.device.as_mut().unwrap();
+        let at = |v: i32| (f64::from(v) * f64::from(scale)).round() as i64;
+        let pad = (2. * scale).round() as u32;
+        let height = (h as f32 * scale).ceil() as u32;
+        let width = device.advance.div_ceil(64) as u32 + 2 * pad;
+        let top = at(y).clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        for start in (0..width).step_by(2048) {
+            let w = (width - start).min(2048);
+            let left = (at(x) - i64::from(pad) + i64::from(start))
+                .clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+            if left >= s.device_width() as i32 {
+                break;
+            }
+            if left.saturating_add(w as i32) <= 0 {
+                continue;
+            }
+            if width > 2048 || device.image.as_ref().is_none_or(|(c, _)| *c != color) {
+                let mut data = vec![0; (w * height * 4) as usize];
+                let ink = cosmic_text::Color::rgba(color.r, color.g, color.b, color.a);
+                device.buffer.draw(system, cache, ink, |dx, dy, _, _, c| {
+                    let px = (dx + pad as i32 - start as i32) as u32;
+                    if px < w && (dy as u32) < height && c.a() != 0 {
+                        let i = 4 * (dy as usize * w as usize + px as usize);
+                        data[i..i + 4].copy_from_slice(&[c.r(), c.g(), c.b(), c.a()]);
+                    }
+                });
+                device.image = Some((color, data));
+            }
+            s.device_bitmap(
+                Rect::new(left, top, w, height),
+                w,
+                height,
+                &device.image.as_ref().unwrap().1,
                 false,
             );
         }
