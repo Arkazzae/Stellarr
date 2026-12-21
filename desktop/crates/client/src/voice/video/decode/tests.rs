@@ -249,7 +249,10 @@ fn synthetic_video_decodes_at_the_stream_size() {
         let mut v = Viewer::new();
         // Between key frames: asked for one, nothing started.
         assert!(v.push(kind, &large[1]) && v.decoder.is_none());
+        // A push that starts a decoder runs on the call's tick.
+        let started = Instant::now();
         assert!(!v.push(kind, &large[0]), "{codec}");
+        let opened = started.elapsed();
         let first = wait(&mut v);
         assert_eq!((first.width(), first.height()), (1280, 720));
         let [y, u, red] = middle(&first);
@@ -262,7 +265,13 @@ fn synthetic_video_decodes_at_the_stream_size() {
         assert!(last.serial() > first.serial());
         // The same size again keeps its decoder.
         assert!(!v.push(kind, &large[0]));
-        for frame in &small {
+        let started = Instant::now();
+        assert!(!v.push(kind, &small[0]), "{codec}");
+        let reopened = started.elapsed();
+        eprintln!(
+            "{codec}: a push that starts a decoder {opened:?}, one that restarts it {reopened:?}"
+        );
+        for frame in &small[1..] {
             assert!(!v.push(kind, frame), "{codec}");
         }
         let start = Instant::now();
