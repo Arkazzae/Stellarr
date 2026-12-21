@@ -14,7 +14,11 @@ Kartę, której ten klient nie uruchomi, widać przygaszoną z powodem pod spode
 
 Twoja aktywność otwiera się w oknie nad aplikacją. Okno przeciągasz za pasek tytułu albo jego róg. Po zaznaczeniu paska Tabem strzałki przesuwają okno, a ze Shiftem zmieniają jego rozmiar. Przyciski na pasku włączają pełny ekran, chowają aktywność w tło, powiększają ją na cały pokój i ją zamykają. Schowana aktywność zostawia nad polem wiadomości pigułkę z nazwą, która ją przywraca. W oknie węższym niż 768 px aktywność zawsze zajmuje pokój.
 
-Aktywność na kanale głosowym od razu zajmuje pokój. Pod nią pasek pokazuje nazwę, liczbę osób w środku i prowadzącego. Obok są przyciski schowania i pełnego ekranu oraz **Wyjdź**. Na pełnym ekranie przy dolnej krawędzi pojawia się mały dok z wyjściem z pełnego ekranu i wyjściem z aktywności. Esc wychodzi z pełnego ekranu, zamyka menu albo oddaje klawiaturę czatowi. Esc nie kończy aktywności.
+Aktywność na kanale głosowym od razu zajmuje pokój. Pod nią pasek pokazuje nazwę, liczbę osób w środku i prowadzącego. Obok są przyciski schowania i pełnego ekranu oraz **Wyjdź**.
+
+Za nazwą na pasku, a w oknie na pasku tytułu, są przełącznik dźwięku gry i **Ustawienia aktywności**. Ustawienia mają suwak głośności gry, wyciszenie i **Wczytaj grę ponownie**. Działają tylko u Ciebie. Nowa głośność wyłącza wyciszenie, jak w kliencie WWW. Schowana aktywność działa dalej i gra z ustawioną głośnością.
+
+Aplikacja rysuje stan aktywności nad nią, w każdym trybie. **Ponowne łączenie…** i ostrzeżenia pokoju stoją u góry. Gdy aktywność się wczytuje, w jej miejscu jest **Wczytywanie…**. Po 20 sekundach bez wczytania karta mówi, że aktywność nie odpowiada. Aktywność, której nie udało się wczytać, pokazuje powód oraz przyciski **Wczytaj grę ponownie** i **Wyjdź**. Miejsce w aktywności zostaje do czasu wyjścia. Na pełnym ekranie przy dolnej krawędzi pojawia się mały dok z wyjściem z pełnego ekranu i wyjściem z aktywności. Esc wychodzi z pełnego ekranu, zamyka ustawienia lub menu albo oddaje klawiaturę czatowi. Esc nie kończy aktywności i nigdy nie trafia do niej samej. Tab przechodzi przez aktywność, a za jej ostatnim polem przechodzi na pasek.
 
 **Wyjdź** i **Zamknij** zamykają aktywność od razu, bez pytania. Wynik żądania wyjścia pojawia się na chwilę u dołu okna. Naraz działa jedna aktywność, a uruchomienie kolejnej zamyka poprzednią.
 
@@ -30,7 +34,7 @@ Klient odświeża pokój po zdarzeniu `ActivityRoomUpdate` z bieżącej sesji i 
 
 ## Utrata połączenia i inne urządzenia
 
-Po zerwaniu połączenia quiz pokazuje **Ponowne łączenie…** i blokuje odpowiedzi. Przez 45 sekund klient ponawia odczyt na tym samym miejscu, razem z zapisem odpowiedzi wysłanej przed awarią. Gdy połączenie wróci, gra toczy się dalej. Gdy nie wróci, aktywność zamyka się z informacją, że miejsce wygasło.
+Po zerwaniu połączenia nad aktywnością pojawia się **Ponowne łączenie…**, a quiz blokuje odpowiedzi. Przez 45 sekund klient ponawia odczyt na tym samym miejscu, razem z zapisem odpowiedzi wysłanej przed awarią. Gdy połączenie wróci, gra toczy się dalej. Gdy nie wróci, aktywność zamyka się z informacją, że miejsce wygasło.
 
 Ponowne otwarcie tej samej aktywności na innym urządzeniu przejmuje Twoje miejsce. Poprzednie urządzenie zamyka ją z informacją, że miejsce przejęło inne urządzenie. Gdy aktywność zakończy ktoś inny, zobaczysz, że została zakończona. Po nagłym zamknięciu procesu miejsce może pozostać zajęte do wygaśnięcia sesji na serwerze.
 
@@ -57,4 +61,4 @@ Plik może mieć do 64 KiB i od 1 do 64 pytań. Każde pytanie ma do 300 bajtów
 
 Interfejs desktopowy w Rust działa na serwerach HTTPS z pakietami w tej samej domenie. Wymaga zgodności identyfikatora wydania z indeksem plików. Pobiera wyłącznie `quiz.json` z ustalonej ścieżki sesji, bez ciasteczka konta i bez przekierowań. Pliki HTML i skrypty pakietu obsługuje wyłącznie klient WWW. Osobna domena aktywności, osadzone odtwarzacze, kamera, mikrofon i dowolne aplikacje JavaScript pozostają poza zakresem tej wersji.
 
-Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Karty nie pobierają okładek ani ikon pakietów i pokazują inicjały na kolorze aktywności, tak jak klient WWW dla aktywności bez grafiki. Głośność gry, kamera i mikrofon aktywności oraz zmiana aktywności na kanale bez wychodzenia są dostępne tylko w kliencie WWW. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.
+Serwer udostępnia indeks plików dopiero po przydzieleniu miejsca. Klient odrzuca pakiet bez deklaracji obsługi, zanim wyśle jakiekolwiek żądanie. Karty nie pobierają okładek ani ikon pakietów i pokazują inicjały na kolorze aktywności, tak jak klient WWW dla aktywności bez grafiki. Quiz nie ma dźwięku, więc suwak głośności niczego w nim nie zmienia. Kamera i mikrofon aktywności oraz zmiana aktywności na kanale bez wychodzenia są dostępne tylko w kliencie WWW. Jeśli po uruchomieniu klient wykryje błędną deklarację, niezgodne dane lub osobną domenę, od razu wysyła żądanie wyjścia.

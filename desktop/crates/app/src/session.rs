@@ -224,6 +224,12 @@ impl Session {
             chat.system_scheme(light);
         }
     }
+    /// The display scale, for what renders in physical pixels.
+    pub fn rescale(&mut self, scale: f64) {
+        if let Some(chat) = &mut self.chat {
+            chat.rescale(scale as f32)
+        }
+    }
     pub fn draw(&self, s: &mut Surface) {
         if let Some(login) = &self.login {
             login.draw(s)

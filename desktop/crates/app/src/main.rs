@@ -247,6 +247,7 @@ impl State {
         } else if mode == Mode::Benchmark {
             self.scene.event(Event::Scroll(-17), now);
         }
+        self.scene.rescale(self.window.scale_factor());
         let animating = self.scene.tick(now);
         self.canvas.reset();
         self.scene.draw(&mut self.canvas);

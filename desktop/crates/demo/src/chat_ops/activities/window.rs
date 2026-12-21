@@ -1,6 +1,7 @@
 //! The running activity: its window, the room it can take, full screen,
-//! the bar with the host's menu, and the quiz drawn the way the Orbita
-//! example draws itself in the web client.
+//! the bar with its tools, settings and the host's menu, and every line
+//! about the connection, loading or a failure. What runs inside is a
+//! `Body`; this module only gives it a box and the input that is its own.
 use super::*;
 use stellarr_ui::text::line_count;
 
@@ -8,20 +9,13 @@ const MIN: (u32, u32) = (360, 260);
 const STEP: i32 = 24;
 const BAR: u32 = 40;
 const FOOT: u32 = 80;
-// The Orbita example's own colours: the activity draws itself, not the app.
-const QUIZ: Color = rgb(21, 19, 39);
-const QUIZ_TEXT: Color = rgb(248, 246, 255);
-const QUIZ_SOFT: Color = rgb(189, 178, 250);
-const QUIZ_BUTTON: Color = rgb(57, 49, 91);
-const QUIZ_LIT: Color = rgb(103, 85, 188);
-const QUIZ_OFF: Color = rgb(42, 37, 69);
-const QUIZ_OFF_TEXT: Color = rgb(143, 136, 181);
 const DANGER_SOFT: Color = rgb(64, 40, 46);
 const DANGER_LIT: Color = rgb(84, 46, 53);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Target {
-    Choice(usize),
+    /// What runs inside, one stop in the app's order.
+    Body,
     /// The window's title bar, to carry it.
     Grab,
     /// The window's corner, to size it.
@@ -42,6 +36,16 @@ pub(super) enum Target {
     Confirm,
     /// The pill of an activity in the background.
     Show,
+    /// The bar's game sound switch and the activity's settings.
+    Sound,
+    Settings,
+    /// In the settings: the game's volume, its mute, and a reload.
+    Volume,
+    Mute,
+    Reload,
+    /// Over content that failed: load it again, or leave.
+    Retry,
+    Quit,
 }
 impl Target {
     pub(super) fn docked(self) -> bool {
@@ -57,18 +61,11 @@ pub(super) struct Parts {
     dock: Option<Rect>,
     identity: Option<Rect>,
     menu: Option<Rect>,
+    /// The settings, over the bar.
+    pub(super) settings: Option<Rect>,
+    /// The card over content that is loading or failed, with its lines.
+    pub(super) card: Option<(Rect, Vec<String>)>,
     pub(super) targets: Vec<(Target, Rect)>,
-}
-pub(super) struct Quiz {
-    status: i32,
-    x: i32,
-    width: u32,
-    prompt: Vec<String>,
-    prompt_y: i32,
-    pub(super) choices: Vec<(Rect, Vec<String>)>,
-    roster: i32,
-    alert: i32,
-    height: u32,
 }
 
 /// A box kept inside an area, no smaller than the minimum the area allows.
@@ -79,71 +76,14 @@ pub(super) fn fit_box(r: Rect, area: Rect) -> Rect {
     let y = r.y.clamp(area.y, area.y + (area.height - h) as i32);
     Rect::new(x, y, w, h)
 }
-/// The quiz the way Orbita lays itself out: one column of at most 32rem,
-/// the status, the question, a full-width button per answer, who plays.
-pub(super) fn quiz_layout(content: Rect, s: &Session) -> Quiz {
-    let Content::Quiz(b) = &s.content;
-    let width = 512.min(content.width.saturating_sub(32));
-    let x = content.x + (content.width.saturating_sub(width) / 2) as i32;
-    let top = content.y + (content.width * 5 / 100).clamp(8, 48) as i32 + 16 - s.scroll as i32;
-    let status = top + 18;
-    let prompt_y = status + 22 + 22;
-    let prompt_text = if b.finished() {
-        tr!("Koniec rundy", "Round over", "Runde vorbei")
-    } else {
-        b.prompt.as_str()
-    };
-    let prompt: Vec<String> = wrap(prompt_text, 28, width)
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let mut y = prompt_y + prompt.len().max(1) as i32 * 34 + 22;
-    let labels: Vec<&str> = if b.finished() {
-        vec![tr!("Zagraj ponownie", "Play again", "Noch einmal")]
-    } else {
-        b.choices.iter().map(String::as_str).collect()
-    };
-    let mut choices = vec![];
-    for label in labels {
-        let lines: Vec<String> = wrap(label, 18, width.saturating_sub(32))
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect();
-        let h = lines.len().max(1) as u32 * 22 + 32;
-        choices.push((Rect::new(x, y, width, h), lines));
-        y += h as i32 + 8;
-    }
-    let roster = y - 8 + 18;
-    let alert = roster + 22 + 18;
-    Quiz {
-        status,
-        x,
-        width,
-        prompt,
-        prompt_y,
-        choices,
-        roster,
-        alert,
-        height: (alert + 22 + 16 + s.scroll as i32 - content.y).max(0) as u32,
-    }
+fn settings_height() -> u32 {
+    12 + 44 + 22 + 20 + 8 + 32 + 7 + 36 + 6
 }
-
-/// What inside the content takes the pointer and Tab, and how tall the
-/// content is. The window, the bar and the dock ask only this.
-fn content_targets(content: Rect, s: &Session) -> (Vec<(Target, Rect)>, u32) {
-    match &s.content {
-        Content::Quiz(_) => {
-            let q = quiz_layout(content, s);
-            let targets = q.choices.iter().enumerate();
-            let targets = targets.map(|(i, (r, _))| (Target::Choice(i), *r)).collect();
-            (targets, q.height)
-        }
-    }
-}
-/// Whether the content takes digits and the arrows as its own keys.
-fn content_keys(s: &Session) -> bool {
-    match &s.content {
-        Content::Quiz(_) => true,
+pub(super) fn leave_label(s: &Session) -> &'static str {
+    if s.voice() {
+        web!("activities.leaveShort")
+    } else {
+        web!("activities.close")
     }
 }
 
@@ -158,7 +98,7 @@ impl ChatScene {
         let g = &self.geometry;
         let mut targets = vec![];
         let wide = g.w >= 768;
-        let parts = match mode {
+        let mut parts = match mode {
             Mode::Hidden => {
                 let label = tr_fmt!(
                     "{} w tle",
@@ -184,6 +124,8 @@ impl ChatScene {
                     dock: None,
                     identity: None,
                     menu: None,
+                    settings: None,
+                    card: None,
                     targets,
                 }
             }
@@ -196,6 +138,8 @@ impl ChatScene {
                     Target::Maximize,
                     Target::Minimize,
                     Target::Full,
+                    Target::Settings,
+                    Target::Sound,
                 ] {
                     x -= 30;
                     targets.push((t, Rect::new(x, frame.y + 5, 30, 30)));
@@ -227,6 +171,8 @@ impl ChatScene {
                     dock: None,
                     identity: None,
                     menu: None,
+                    settings: None,
+                    card: None,
                     targets,
                 }
             }
@@ -241,11 +187,6 @@ impl ChatScene {
                 let narrow = frame.width < 640;
                 let pad = if narrow { 10 } else { 20 };
                 let mut right = foot.x + foot.width as i32 - pad;
-                let leave_label = if s.voice() {
-                    web!("activities.leaveShort")
-                } else {
-                    web!("activities.close")
-                };
                 let host = s.voice() && s.presence.host;
                 if host {
                     right -= 28;
@@ -254,7 +195,7 @@ impl ChatScene {
                 let lw = if narrow {
                     40
                 } else {
-                    14 + 16 + 7 + width(leave_label, 13) + if host { 10 } else { 14 }
+                    14 + 16 + 7 + width(leave_label(s), 13) + if host { 10 } else { 14 }
                 };
                 right -= lw as i32;
                 targets.push((Target::Leave, Rect::new(right, foot.y + 15, lw, 44)));
@@ -269,13 +210,26 @@ impl ChatScene {
                     targets.push((t, Rect::new(right, foot.y + 17, 40, 40)));
                     right -= 4;
                 }
+                // The tools stand right after the name, as on the web; a
+                // narrow bar keeps only the settings, which hold the mute.
+                let tools: &[Target] = if narrow {
+                    &[Target::Settings]
+                } else {
+                    &[Target::Sound, Target::Settings]
+                };
+                let tools_w = tools.len() as i32 * 44;
                 let left = foot.x + pad;
-                let identity = Rect::new(
-                    left,
-                    foot.y + 12,
-                    (right - 8 - left).clamp(0, 360) as u32,
-                    50,
-                );
+                let line = Self::identity_line(s);
+                let text_w =
+                    width(&s.handle.title, 14).max(if narrow { 0 } else { width(&line, 12) });
+                let room = (right - 8 - tools_w - left).clamp(0, 360) as u32;
+                let id_w = (7 + 34 + 10 + text_w + 12).min(room);
+                let identity = Rect::new(left, foot.y + 12, id_w, 50);
+                let mut x = left + if id_w >= 50 { id_w as i32 + 8 } else { 0 };
+                for t in tools {
+                    targets.push((*t, Rect::new(x, foot.y + 17, 40, 40)));
+                    x += 44;
+                }
                 let menu = (s.menu && host).then(|| {
                     let more = targets.iter().find(|(t, _)| *t == Target::More).unwrap().1;
                     let w = 288.min(frame.width.saturating_sub(16));
@@ -303,6 +257,8 @@ impl ChatScene {
                     dock: None,
                     identity: Some(identity),
                     menu,
+                    settings: None,
+                    card: None,
                     targets,
                 }
             }
@@ -322,11 +278,96 @@ impl ChatScene {
                     dock,
                     identity: None,
                     menu: None,
+                    settings: None,
+                    card: None,
                     targets,
                 }
             }
         };
+        if mode != Mode::Hidden {
+            self.content_card(s, &mut parts);
+            self.settings_box(s, &mut parts);
+        }
         Some(parts)
+    }
+    /// The card over content that is loading or failed. A failure offers a
+    /// reload and the way out.
+    fn content_card(&self, s: &Session, parts: &mut Parts) {
+        let Some(state) = s.state(self.activity.clock) else {
+            return;
+        };
+        let c = parts.content;
+        let w = 360.min(c.width.saturating_sub(32));
+        let (lines, buttons) = match &state {
+            Ok(()) => (vec![web!("common.loading").to_owned()], vec![]),
+            Err(reason) => (
+                wrap(reason, 14, w.saturating_sub(40))
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                vec![
+                    (Target::Retry, web!("activities.reload")),
+                    (Target::Quit, leave_label(s)),
+                ],
+            ),
+        };
+        let h = 20
+            + 24
+            + 12
+            + lines.len() as u32 * 20
+            + if buttons.is_empty() { 20 } else { 16 + 36 + 20 };
+        let r = Rect::new(
+            c.x + (c.width.saturating_sub(w) / 2) as i32,
+            c.y + (c.height.saturating_sub(h) / 2) as i32,
+            w,
+            h,
+        );
+        let mut x = r.x + r.width as i32 - 20;
+        for (t, label) in buttons.into_iter().rev() {
+            let bw = width(label, 13) + 28;
+            x -= bw as i32;
+            parts
+                .targets
+                .push((t, Rect::new(x, r.y + h as i32 - 20 - 36, bw, 36)));
+            x -= 8;
+        }
+        parts.card = Some((r, lines));
+    }
+    /// The activity's settings, over its bar: the game's sound and a reload.
+    fn settings_box(&self, s: &Session, parts: &mut Parts) {
+        let Some(button) = parts
+            .targets
+            .iter()
+            .find(|(t, _)| *t == Target::Settings)
+            .map(|(_, r)| *r)
+            .filter(|_| s.settings)
+        else {
+            return;
+        };
+        let f = parts.frame;
+        let w = 288.min(f.width.saturating_sub(16));
+        let h = settings_height();
+        let x = button
+            .x
+            .clamp(f.x + 8, (f.x + f.width as i32 - 8 - w as i32).max(f.x + 8));
+        // Under the window's title bar, over the room's bar.
+        let y = if parts.bar.is_some() {
+            button.y + button.height as i32 + 6
+        } else {
+            button.y - 8 - h as i32
+        };
+        let r = Rect::new(x, y, w, h);
+        let top = r.y + 12 + 44;
+        parts
+            .targets
+            .push((Target::Volume, Rect::new(r.x + 12, top + 22, w - 24, 20)));
+        parts
+            .targets
+            .push((Target::Mute, Rect::new(r.x + 6, top + 50, w - 12, 32)));
+        parts
+            .targets
+            .push((Target::Reload, Rect::new(r.x + 6, top + 89, w - 12, 36)));
+        parts.settings = Some(r);
     }
     /// What happens to the hosting when you leave.
     pub(super) fn handover(&self) -> String {
@@ -379,6 +420,17 @@ impl ChatScene {
             )
         } else {
             inside(b.inside)
+        }
+    }
+    /// The line the app draws over any content while the room is out of
+    /// reach or has said something: its icon and words.
+    pub(super) fn status_line(s: &Session) -> Option<(&'static str, &'static str)> {
+        if s.presence.offline {
+            Some(("wifi", web!("activities.reconnecting")))
+        } else {
+            s.presence
+                .warning
+                .map(|w| ("warning", language::worker_message(w)))
         }
     }
     pub(super) fn confirm_box(&self) -> (Rect, Vec<String>, Vec<String>, Rect, Rect) {
@@ -455,16 +507,20 @@ impl ChatScene {
         }
         let parts = self.session_parts()?;
         let hit = self.session_hit(&parts, xy);
-        let inside =
-            parts.frame.contains(xy.0, xy.1) || parts.menu.is_some_and(|m| m.contains(xy.0, xy.1));
+        let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
         match hit {
-            Some(Target::Choice(_)) if s.presence.offline => Some(Cursor::Default),
+            Some(Target::Body) => Some(s.body.cursor(parts.content, xy)),
             Some(_) => Some(Cursor::Pointer),
             None if inside || s.mode == Mode::Full => Some(Cursor::Default),
             None => None,
         }
     }
-    fn session_hit(&self, parts: &Parts, (x, y): (i32, i32)) -> Option<Target> {
+    /// Over the host's menu or the settings, which stand out of the frame.
+    fn activity_popup(parts: &Parts, (x, y): (i32, i32)) -> bool {
+        parts.menu.is_some_and(|m| m.contains(x, y))
+            || parts.settings.is_some_and(|m| m.contains(x, y))
+    }
+    pub(super) fn session_hit(&self, parts: &Parts, (x, y): (i32, i32)) -> Option<Target> {
         if let Some(t) = parts
             .targets
             .iter()
@@ -474,31 +530,21 @@ impl ChatScene {
         {
             return Some(t);
         }
-        if parts.menu.is_some_and(|m| m.contains(x, y)) || !parts.content.contains(x, y) {
+        if Self::activity_popup(parts, (x, y)) || !parts.content.contains(x, y) {
             return None;
         }
-        if parts.dock.is_some_and(|d| d.contains(x, y)) {
+        if parts.dock.is_some_and(|d| d.contains(x, y)) || parts.card.is_some() {
             return None;
         }
-        let s = self.activity.session.as_ref()?;
-        content_targets(parts.content, s)
-            .0
-            .into_iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(t, _)| t)
+        Some(Target::Body)
     }
-    /// Targets in the order Tab visits them.
-    fn session_order(&self, parts: &Parts) -> Vec<Target> {
+    /// The stops in the order Tab visits them: the body, then the app's.
+    pub(super) fn session_order(&self, parts: &Parts) -> Vec<Target> {
         let s = self.activity.session.as_ref().unwrap();
-        let mut order: Vec<_> = if s.mode == Mode::Hidden {
-            vec![]
-        } else {
-            content_targets(parts.content, s)
-                .0
-                .into_iter()
-                .map(|(t, _)| t)
-                .collect()
-        };
+        let mut order = vec![];
+        if s.mode != Mode::Hidden && parts.card.is_none() {
+            order.push(Target::Body);
+        }
         order.extend(
             parts
                 .targets
@@ -528,10 +574,16 @@ impl ChatScene {
         let order = self.session_order(&parts);
         let area = self.window_area();
         let g_h = self.geometry.h as i32;
+        let slider = parts
+            .targets
+            .iter()
+            .find(|(t, _)| *t == Target::Volume)
+            .map(|(_, r)| *r);
         let s = self.activity.session.as_mut().unwrap();
+        let content = parts.content;
         let within = |xy: Option<(i32, i32)>| {
-            xy.is_some_and(|(x, y)| {
-                parts.frame.contains(x, y) || parts.menu.is_some_and(|m| m.contains(x, y))
+            xy.is_some_and(|xy| {
+                parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy)
             }) || mode == Mode::Full
         };
         let mut fire = None;
@@ -539,19 +591,30 @@ impl ChatScene {
             Event::Move(x, y) => {
                 if let Some((t, (sx, sy), start)) = s.drag {
                     let (dx, dy) = (x - sx, y - sy);
-                    s.frame = fit_box(
-                        if t == Target::Size {
-                            Rect::new(
-                                start.x,
-                                start.y,
-                                (start.width as i32 + dx).max(0) as u32,
-                                (start.height as i32 + dy).max(0) as u32,
+                    match t {
+                        Target::Volume => {
+                            if let Some(r) = slider {
+                                set_volume(s, volume_at(r, *x));
+                            }
+                        }
+                        Target::Size => {
+                            s.frame = fit_box(
+                                Rect::new(
+                                    start.x,
+                                    start.y,
+                                    (start.width as i32 + dx).max(0) as u32,
+                                    (start.height as i32 + dy).max(0) as u32,
+                                ),
+                                area,
                             )
-                        } else {
-                            Rect::new(start.x + dx, start.y + dy, start.width, start.height)
-                        },
-                        area,
-                    );
+                        }
+                        _ => {
+                            s.frame = fit_box(
+                                Rect::new(start.x + dx, start.y + dy, start.width, start.height),
+                                area,
+                            )
+                        }
+                    }
                     self.pointer = Some((*x, *y));
                     return true;
                 }
@@ -561,6 +624,9 @@ impl ChatScene {
                 }
                 if !within(pointer) {
                     return false;
+                }
+                if hit == Some(Target::Body) {
+                    s.body.input(content, event, pointer, &s.handle);
                 }
                 self.pointer = Some((*x, *y));
                 self.focus.hovered = None;
@@ -574,40 +640,68 @@ impl ChatScene {
                 if !within(pointer) {
                     s.focused = false;
                     s.menu = false;
+                    s.settings = false;
+                    s.body.blur();
                     return false;
                 }
                 if s.menu && !matches!(hit, Some(Target::More | Target::End)) {
                     s.menu = false;
                 }
+                let in_settings = parts
+                    .settings
+                    .is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
+                if s.settings && hit != Some(Target::Settings) && !in_settings {
+                    s.settings = false;
+                }
                 s.focused = true;
                 s.pressed = hit;
-                if let (Some(t @ (Target::Grab | Target::Size)), Some(xy)) = (hit, pointer)
-                    && mode == Mode::Window
-                {
-                    s.drag = Some((t, xy, s.frame));
+                if hit == Some(Target::Body) {
+                    s.body.input(content, event, pointer, &s.handle);
+                    if s.body.focused() {
+                        s.focus = Some(Target::Body);
+                    }
+                } else {
+                    s.body.blur();
+                }
+                match (hit, pointer) {
+                    (Some(t @ (Target::Grab | Target::Size)), Some(xy)) if mode == Mode::Window => {
+                        s.drag = Some((t, xy, s.frame));
+                    }
+                    (Some(Target::Volume), Some(xy)) => {
+                        if let Some(r) = slider {
+                            set_volume(s, volume_at(r, xy.0));
+                        }
+                        s.drag = Some((Target::Volume, xy, s.frame));
+                        s.focus = Some(Target::Volume);
+                    }
+                    _ => {}
                 }
                 self.focus.focused = None;
                 return true;
             }
             Event::Up => {
-                if s.drag.take().is_some() {
-                    self.activity.frame = Some(s.frame);
+                if let Some((t, ..)) = s.drag.take() {
+                    if t != Target::Volume {
+                        self.activity.frame = Some(s.frame);
+                    }
                     s.pressed = None;
                     return true;
                 }
                 let Some(pressed) = s.pressed.take() else {
                     return within(pointer);
                 };
+                if pressed == Target::Body {
+                    s.body.input(content, event, pointer, &s.handle);
+                    return true;
+                }
                 fire = (hit == Some(pressed)).then_some(pressed);
             }
-            Event::Scroll(d) => {
-                if !pointer.is_some_and(|(x, y)| parts.content.contains(x, y)) {
-                    return within(pointer);
+            Event::Scroll(_) => {
+                if hit == Some(Target::Body) {
+                    s.body.input(content, event, pointer, &s.handle);
+                    return true;
                 }
-                let height = content_targets(parts.content, s).1;
-                let max = height.saturating_sub(parts.content.height);
-                s.scroll = (i64::from(s.scroll) + d).clamp(0, i64::from(max)) as u32;
-                return true;
+                return within(pointer);
             }
             Event::Blur => {
                 s.drag = None;
@@ -615,38 +709,36 @@ impl ChatScene {
                 return false;
             }
             _ if !s.focused && mode != Mode::Full => return false,
+            // Esc is the app's, whatever runs inside.
             Event::Key(Key::Escape) => {
                 if mode == Mode::Full {
                     s.mode = s.before;
+                } else if s.settings {
+                    s.settings = false;
+                    s.focus = Some(Target::Settings);
                 } else if s.menu {
                     s.menu = false;
                 } else {
                     s.focused = false;
                     s.focus = None;
+                    s.body.blur();
                 }
             }
             Event::Tab { reverse } if !order.is_empty() => {
-                let n = order.len();
-                let at = s.focus.and_then(|f| order.iter().position(|t| *t == f));
-                s.focus = Some(match (at, reverse) {
-                    (None, false) => order[0],
-                    (None, true) => order[n - 1],
-                    (Some(i), false) => order[(i + 1) % n],
-                    (Some(i), true) => order[(i + n - 1) % n],
-                });
+                tab(s, &order, content, *reverse);
                 if mode == Mode::Full {
                     s.dock = s.near || s.focus.is_some_and(Target::docked) || s.dock_until > now;
                 }
             }
-            Event::Key(Key::Enter | Key::Submit) => fire = s.focus,
-            Event::Text(t) if t == " " => fire = s.focus,
-            Event::Text(t) if content_keys(s) => {
-                if let Some(d) = t.chars().next().and_then(|c| c.to_digit(10))
-                    && t.chars().count() == 1
-                    && d >= 1
-                {
-                    fire = Some(Target::Choice(d as usize - 1));
-                }
+            Event::Key(Key::Enter | Key::Submit) if s.focus.is_some_and(|f| f != Target::Body) => {
+                fire = s.focus
+            }
+            Event::Text(t) if t == " " && s.focus.is_some_and(|f| f != Target::Body) => {
+                fire = s.focus
+            }
+            Event::Key(k @ (Key::Left | Key::Right)) if s.focus == Some(Target::Volume) => {
+                let step = if *k == Key::Left { -5 } else { 5 };
+                set_volume(s, (i32::from(s.volume) + step).clamp(0, 100) as u8);
             }
             Event::Key(k @ (Key::Left | Key::Right | Key::Up | Key::Down))
                 if s.focus == Some(Target::Grab) =>
@@ -678,22 +770,10 @@ impl ChatScene {
                 );
                 self.activity.frame = Some(s.frame);
             }
-            Event::Key(k @ (Key::Up | Key::Down)) if content_keys(s) => {
-                let choices = order
-                    .iter()
-                    .filter(|t| matches!(t, Target::Choice(_)))
-                    .count();
-                if choices > 0 {
-                    let at = match s.focus {
-                        Some(Target::Choice(i)) => i,
-                        _ if *k == Key::Up => choices,
-                        _ => usize::MAX,
-                    };
-                    s.focus = Some(Target::Choice(if *k == Key::Up {
-                        at.saturating_sub(1).min(choices - 1)
-                    } else {
-                        at.wrapping_add(1).min(choices - 1)
-                    }));
+            // Every other key the activity has is the body's.
+            _ if mode != Mode::Hidden && parts.card.is_none() => {
+                if s.body.input(content, event, pointer, &s.handle) && s.body.focused() {
+                    s.focus = Some(Target::Body);
                 }
             }
             _ => {}
@@ -740,7 +820,7 @@ impl ChatScene {
             self.session_fire(t, 0)
         }
     }
-    fn session_fire(&mut self, t: Target, now: u64) {
+    pub(super) fn session_fire(&mut self, t: Target, now: u64) {
         let wide = self.geometry.w >= 768;
         let Some(s) = self.activity.session.as_mut() else {
             return;
@@ -748,28 +828,11 @@ impl ChatScene {
         if !matches!(t, Target::More | Target::End) {
             s.menu = false;
         }
+        if !matches!(t, Target::Settings | Target::Volume | Target::Mute) {
+            s.settings = false;
+        }
         match t {
-            Target::Choice(i) => {
-                let Content::Quiz(b) = &s.content;
-                if s.presence.offline || s.sent.is_some() {
-                    return;
-                }
-                let input = if b.finished() {
-                    if i > 0 {
-                        return;
-                    }
-                    Input::Quiz(Move::Restart(b.revision))
-                } else if i < b.choices.len() {
-                    Input::Quiz(Move::Answer(b.revision, i))
-                } else {
-                    return;
-                };
-                if s.handle.submit(input) {
-                    s.sent = Some(i);
-                    s.focus = Some(t);
-                }
-            }
-            Target::Grab | Target::Size => {}
+            Target::Body | Target::Grab | Target::Size | Target::Volume => {}
             Target::Cancel => {
                 if !s.ending {
                     s.confirm = false
@@ -782,6 +845,7 @@ impl ChatScene {
                 s.mode = Mode::Hidden;
                 s.focused = false;
                 s.focus = None;
+                s.body.blur();
             }
             Target::Maximize => {
                 self.activity.frame = Some(s.frame);
@@ -804,8 +868,22 @@ impl ChatScene {
                 s.focus = None;
             }
             Target::Exit => s.mode = s.before,
-            Target::Close | Target::Leave => self.leave_activity(),
+            Target::Close | Target::Leave | Target::Quit => self.leave_activity(),
             Target::More => s.menu = !s.menu,
+            Target::Settings => s.settings = !s.settings,
+            Target::Sound | Target::Mute => {
+                s.muted = !s.muted;
+                let level = s.level();
+                s.body.volume(level);
+            }
+            Target::Reload | Target::Retry => {
+                // The room task loads its part again; the body its own.
+                if s.handle.submit(Input::Reload) {
+                    s.phase = Phase::Loading;
+                    s.loading = None;
+                    s.body.reload();
+                }
+            }
             Target::End => {
                 s.menu = false;
                 s.confirm = true;
@@ -832,9 +910,10 @@ impl ChatScene {
             }
         };
         let f = parts.frame;
+        let backdrop = session.body.backdrop();
         match session.mode {
             Mode::Full => {
-                s.fill(f, QUIZ);
+                s.fill(f, backdrop);
             }
             _ if parts.bar.is_some() => {
                 s.rounded(
@@ -847,7 +926,7 @@ impl ChatScene {
             _ => s.fill(f, ROOM),
         }
         if parts.bar.is_none() && session.mode != Mode::Full {
-            s.rounded(parts.content, 10, QUIZ);
+            s.rounded(parts.content, 10, backdrop);
         } else if let Some(bar) = parts.bar {
             s.with_clip(parts.content, |s| {
                 s.rounded(
@@ -858,7 +937,7 @@ impl ChatScene {
                         parts.content.height + 12,
                     ),
                     12,
-                    QUIZ,
+                    backdrop,
                 )
             });
             s.fill(Rect::new(bar.x, bar.y + BAR as i32 - 1, bar.width, 1), LINE);
@@ -894,10 +973,20 @@ impl ChatScene {
             s.border(f, 12, 1, LINE);
         }
         // The window, the bar and the dock know nothing of what is inside;
-        // only this draws the content.
-        s.with_clip(parts.content, |s| match &session.content {
-            Content::Quiz(_) => self.paint_quiz(s, parts.content, session, &lit),
-        });
+        // only the body draws it, and only once it can be used.
+        match &parts.card {
+            None => {
+                let over = self.pointer.filter(|_| hover == Some(Target::Body));
+                let keyed = session.focused && session.focus == Some(Target::Body);
+                s.with_clip(parts.content, |s| {
+                    session.body.paint(s, parts.content, over, keyed)
+                });
+            }
+            Some((r, lines)) => self.paint_content_card(s, *r, lines, &parts, &lit, &focus),
+        }
+        if let Some((name, text)) = Self::status_line(session) {
+            paint_status(s, parts.content, name, text);
+        }
         // The dock goes under its own buttons.
         if let Some(d) = parts.dock {
             s.rounded(
@@ -908,7 +997,7 @@ impl ChatScene {
             s.rounded(d, 18, OVER);
             s.border(d, 18, 1, LINE);
         }
-        let hover = if parts.dock.is_some() { SOFT } else { OVER };
+        let hover_bg = if parts.dock.is_some() { SOFT } else { OVER };
         for (t, r) in &parts.targets {
             let name = match t {
                 Target::Minimize | Target::Hide => "minimize",
@@ -917,20 +1006,31 @@ impl ChatScene {
                 Target::Restore => "restore",
                 Target::Full => "expand",
                 Target::Exit => "collapse",
+                Target::Settings => "sliders",
+                Target::Sound if session.muted => "volumeCross",
+                Target::Sound => "sound",
                 _ => continue,
             };
             let radius = if parts.bar.is_some() { 6 } else { 12 };
-            if lit(*t) {
-                s.rounded(*r, radius, hover)
+            let on = *t == Target::Settings && session.settings;
+            if lit(*t) || on {
+                s.rounded(*r, radius, hover_bg)
             }
             let size = if r.width >= 40 { 18 } else { 16 };
+            let color = if *t == Target::Sound && session.muted {
+                RED
+            } else if lit(*t) || on {
+                INK
+            } else {
+                BODY
+            };
             icon(
                 s,
                 name,
                 r.x + (r.width as i32 - size as i32) / 2,
                 r.y + (r.height as i32 - size as i32) / 2,
                 size,
-                if lit(*t) { INK } else { BODY },
+                color,
             );
             focus(s, *t, *r, radius);
         }
@@ -950,6 +1050,127 @@ impl ChatScene {
             icon(s, "signout", r.x + 11, r.y + 11, 18, RED);
             focus(s, Target::Leave, r, 12);
         }
+        if let Some(r) = parts.settings {
+            self.paint_settings(s, r, &parts, session, &lit, &focus);
+        }
+    }
+    fn paint_content_card(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        lines: &[String],
+        parts: &Parts,
+        lit: &dyn Fn(Target) -> bool,
+        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
+    ) {
+        let session = self.activity.session.as_ref().unwrap();
+        let failed = parts.targets.iter().any(|(t, _)| *t == Target::Retry);
+        s.rounded(r, 14, ROOM);
+        s.border(r, 14, 1, LINE);
+        let name = if failed { "warning" } else { "game" };
+        icon(
+            s,
+            name,
+            r.x + 20,
+            r.y + 20,
+            24,
+            if failed { RED } else { LILAC },
+        );
+        for (i, line) in lines.iter().enumerate() {
+            draw(s, r.x + 20, r.y + 56 + i as i32 * 20, line, 14, INK);
+        }
+        for (t, b) in &parts.targets {
+            let (label, primary) = match t {
+                Target::Retry => (web!("activities.reload"), true),
+                Target::Quit => (leave_label(session), false),
+                _ => continue,
+            };
+            let bg = match (primary, lit(*t)) {
+                (true, false) => BRAND,
+                (true, true) => rgb(127, 118, 222),
+                (false, false) => OVER,
+                (false, true) => SOFT,
+            };
+            s.rounded(*b, 10, bg);
+            let ink = if primary { ON_BRAND } else { INK };
+            draw(s, b.x + 14, b.y + 10, label, 13, ink);
+            focus(s, *t, *b, 10);
+        }
+    }
+    fn paint_settings(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        parts: &Parts,
+        session: &Session,
+        lit: &dyn Fn(Target) -> bool,
+        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
+    ) {
+        let at = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).unwrap().1;
+        s.rounded(
+            Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 4),
+            13,
+            Color::rgba(0, 0, 0, 80),
+        );
+        s.rounded(r, 12, OVER);
+        s.border(r, 12, 1, LINE);
+        let end = r.x + r.width as i32 - 12;
+        let title = web!("activities.settings");
+        view::label(s, r.x + 12, r.y + 12, end, title, 14, INK);
+        let detail = web!("activities.settingsDetail");
+        view::label(s, r.x + 12, r.y + 32, end, detail, 12, DIM);
+        let top = r.y + 12 + 44;
+        draw(s, r.x + 12, top, web!("activities.gameAudio"), 13, BODY);
+        let value = if session.muted {
+            web!("activities.gameMuted").to_owned()
+        } else {
+            format!("{}%", session.volume)
+        };
+        draw(s, end - width(&value, 13) as i32, top, &value, 13, DIM);
+        let track = at(Target::Volume);
+        let fill = track.width * u32::from(session.volume) / 100;
+        let line = Rect::new(track.x, track.y + 8, track.width, 4);
+        s.rounded(line, 2, FIELD);
+        let tint = if session.muted { DIM } else { BRAND };
+        s.rounded(Rect::new(line.x, line.y, fill, 4), 2, tint);
+        let knob = Rect::new(track.x + fill as i32 - 7, track.y + 3, 14, 14);
+        s.rounded(knob, 7, if lit(Target::Volume) { WHITE } else { INK });
+        focus(s, Target::Volume, knob, 7);
+        let mute = at(Target::Mute);
+        if lit(Target::Mute) {
+            s.rounded(mute, 8, SOFT)
+        }
+        let check = Rect::new(mute.x + 6, mute.y + 8, 16, 16);
+        if session.muted {
+            s.rounded(check, 4, BRAND);
+            icon(s, "check", check.x + 2, check.y + 2, 12, ON_BRAND);
+        } else {
+            s.border(check, 4, 1, DIM);
+        }
+        draw(
+            s,
+            mute.x + 30,
+            mute.y + 8,
+            web!("activities.gameMute"),
+            13,
+            INK,
+        );
+        focus(s, Target::Mute, mute, 8);
+        let reload = at(Target::Reload);
+        s.fill(Rect::new(r.x + 1, reload.y - 4, r.width - 2, 1), LINE);
+        if lit(Target::Reload) {
+            s.rounded(reload, 8, SOFT)
+        }
+        icon(s, "refresh", reload.x + 8, reload.y + 10, 15, BODY);
+        draw(
+            s,
+            reload.x + 32,
+            reload.y + 10,
+            web!("activities.reload"),
+            13,
+            INK,
+        );
+        focus(s, Target::Reload, reload, 8);
     }
     fn paint_foot(
         &self,
@@ -960,12 +1181,8 @@ impl ChatScene {
         lit: &dyn Fn(Target) -> bool,
     ) {
         let narrow = foot.width < 640;
-        if let Some(id) = parts.identity.filter(|r| r.width >= 50) {
+        if let Some(r) = parts.identity.filter(|r| r.width >= 50) {
             let line = Self::identity_line(session);
-            let text_w =
-                width(&session.handle.title, 14).max(if narrow { 0 } else { width(&line, 12) });
-            let w = (7 + 34 + 10 + text_w + 12).min(id.width);
-            let r = Rect::new(id.x, id.y, w, 50);
             s.rounded(r, 16, OVER);
             s.border(r, 16, 1, LINE);
             mark(
@@ -976,7 +1193,7 @@ impl ChatScene {
                 r.y + 8,
                 34,
             );
-            let end = r.x + w as i32 - 12;
+            let end = r.x + r.width as i32 - 12;
             if narrow {
                 view::label(s, r.x + 51, r.y + 16, end, &session.handle.title, 14, INK);
             } else {
@@ -1018,12 +1235,7 @@ impl ChatScene {
         }
         icon(s, "signout", leave.x + 14, leave.y + 14, 16, RED);
         if !narrow {
-            let label = if session.voice() {
-                web!("activities.leaveShort")
-            } else {
-                web!("activities.close")
-            };
-            draw(s, leave.x + 37, leave.y + 13, label, 13, RED);
+            draw(s, leave.x + 37, leave.y + 13, leave_label(session), 13, RED);
         }
         if session.focused && session.focus == Some(Target::Leave) {
             s.border(leave, 14, 2, LILAC)
@@ -1065,65 +1277,6 @@ impl ChatScene {
             }
             for (i, line) in wrap(&self.handover(), 12, m.width - 16).enumerate() {
                 draw(s, m.x + 8, end.y + 42 + i as i32 * 17, line, 12, DIM);
-            }
-        }
-    }
-    fn paint_quiz(
-        &self,
-        s: &mut Surface,
-        content: Rect,
-        session: &Session,
-        lit: &dyn Fn(Target) -> bool,
-    ) {
-        let Content::Quiz(b) = &session.content;
-        let p = &session.presence;
-        let q = quiz_layout(content, session);
-        let status = format!("{}   ·   {} / {}", session.handle.title, b.score, b.total);
-        view::label(
-            s,
-            q.x,
-            q.status,
-            q.x + q.width as i32,
-            &status,
-            18,
-            QUIZ_SOFT,
-        );
-        for (i, line) in q.prompt.iter().enumerate() {
-            draw(s, q.x, q.prompt_y + i as i32 * 34, line, 28, QUIZ_TEXT);
-        }
-        for (i, (r, lines)) in q.choices.iter().enumerate() {
-            let t = Target::Choice(i);
-            let on = !p.offline && (lit(t) || session.sent == Some(i));
-            let (bg, color) = if p.offline {
-                (QUIZ_OFF, QUIZ_OFF_TEXT)
-            } else if on {
-                (QUIZ_LIT, QUIZ_TEXT)
-            } else {
-                (QUIZ_BUTTON, QUIZ_TEXT)
-            };
-            s.rounded(*r, 10, bg);
-            for (j, line) in lines.iter().enumerate() {
-                draw(s, r.x + 16, r.y + 18 + j as i32 * 22, line, 18, color);
-            }
-        }
-        let roster = p.players.join(" · ");
-        view::label(
-            s,
-            q.x,
-            q.roster,
-            q.x + q.width as i32,
-            &roster,
-            18,
-            QUIZ_SOFT,
-        );
-        let alert = if p.offline {
-            Some(web!("activities.reconnecting"))
-        } else {
-            p.warning.map(language::worker_message)
-        };
-        if let Some(a) = alert {
-            for (i, line) in wrap(a, 18, q.width).enumerate() {
-                draw(s, q.x, q.alert + i as i32 * 22, line, 18, QUIZ_TEXT);
             }
         }
     }
@@ -1209,6 +1362,71 @@ impl ChatScene {
             }
         }
     }
+}
+/// Tab through the app's stops, into the body and out of it again.
+fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
+    let n = order.len();
+    if s.focus == Some(Target::Body) && s.body.tab(content, reverse) == Tab::Took {
+        return;
+    }
+    let mut at = s.focus.and_then(|f| order.iter().position(|t| *t == f));
+    for _ in 0..n {
+        let next = match (at, reverse) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        at = Some(next);
+        if order[next] != Target::Body {
+            s.focus = Some(order[next]);
+            return;
+        }
+        s.body.blur();
+        if s.body.tab(content, reverse) == Tab::Took {
+            s.focus = Some(Target::Body);
+            return;
+        }
+    }
+}
+/// The volume a point on the slider stands for.
+fn volume_at(track: Rect, x: i32) -> u8 {
+    ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
+}
+/// A new volume unmutes, as on the web.
+fn set_volume(s: &mut Session, volume: u8) {
+    s.volume = volume;
+    s.muted = false;
+    let level = s.level();
+    s.body.volume(level);
+}
+/// The line over the content while the room is out of reach or has said
+/// something, the same over every kind of activity.
+fn paint_status(s: &mut Surface, content: Rect, name: &str, text: &str) {
+    let w = (16 + 18 + 8 + width(text, 13) + 16).min(content.width.saturating_sub(24));
+    let r = Rect::new(
+        content.x + (content.width.saturating_sub(w) / 2) as i32,
+        content.y + 12,
+        w,
+        34,
+    );
+    s.rounded(
+        Rect::new(r.x - 1, r.y + 1, r.width + 2, r.height + 3),
+        11,
+        Color::rgba(0, 0, 0, 80),
+    );
+    s.rounded(r, 10, OVER);
+    s.border(r, 10, 1, LINE);
+    icon(s, name, r.x + 16, r.y + 9, 16, LILAC);
+    view::label(
+        s,
+        r.x + 42,
+        r.y + 9,
+        r.x + r.width as i32 - 12,
+        text,
+        13,
+        INK,
+    );
 }
 fn arrow(k: Key) -> (i32, i32) {
     match k {

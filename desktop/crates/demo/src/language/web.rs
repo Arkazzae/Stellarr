@@ -51,6 +51,9 @@ macro_rules! web {
     ("activities.endForAll") => { tr!("Zakończ dla wszystkich", "End for everyone", "Für alle beenden") };
     ("activities.ending") => { tr!("Kończenie…", "Ending…", "Wird beendet…") };
     ("activities.full") => { tr!("Komplet", "Full", "Voll") };
+    ("activities.gameAudio") => { tr!("Dźwięk gry", "Game audio", "Spielton") };
+    ("activities.gameMute") => { tr!("Wycisz dźwięk gry", "Mute game audio", "Spielton stummschalten") };
+    ("activities.gameMuted") => { tr!("Wyciszony", "Muted", "Stumm") };
     ("activities.hintSolo") => { tr!("Kliknij kartę, żeby otworzyć ją w oknie.", "Click a card to open it in a window.", "Klicke auf eine Karte, um sie in einem Fenster zu öffnen.") };
     ("activities.hintVoice") => { tr!("Kliknij kartę, żeby uruchomić ją na kanale. Solo otwiera ją w oknie, tylko u Ciebie.", "Click a card to start it on the channel. Solo opens it in a window, for you alone.", "Klicke auf eine Karte, um sie im Kanal zu starten. Solo öffnet sie in einem Fenster, nur für dich.") };
     ("activities.join") => { tr!("Dołącz", "Join", "Beitreten") };
@@ -60,11 +63,14 @@ macro_rules! web {
     ("activities.placeSolo") => { tr!("Solo, w oknie", "Solo, in a window", "Allein, im Fenster") };
     ("activities.players.any") => { tr!("Bez limitu", "Any number", "Beliebig viele") };
     ("activities.reconnecting") => { tr!("Ponowne łączenie…", "Reconnecting…", "Verbindung wird wiederhergestellt…") };
+    ("activities.reload") => { tr!("Wczytaj grę ponownie", "Reload the game", "Spiel neu laden") };
     ("activities.retryNow") => { tr!("Spróbuj teraz", "Try now", "Jetzt versuchen") };
     ("activities.runningBackground") => { tr!("Działa w tle.", "Running in the background.", "Laufen im Hintergrund.") };
     ("activities.runningHere") => { tr!("Trwa na kanale", "Running in the channel", "Laufen im Kanal") };
     ("activities.search") => { tr!("Szukaj aktywności", "Search activities", "Aktivitäten suchen") };
     ("activities.serverDown") => { tr!("Serwer nie odpowiada", "The server is not responding", "Der Server reagiert nicht") };
+    ("activities.settings") => { tr!("Ustawienia aktywności", "Activity settings", "Aktivitätseinstellungen") };
+    ("activities.settingsDetail") => { tr!("Tylko u Ciebie, inni mają swoje", "Only for you; everyone keeps their own", "Nur für dich, alle anderen behalten ihre eigenen") };
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };

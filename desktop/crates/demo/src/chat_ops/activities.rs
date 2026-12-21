@@ -3,20 +3,25 @@
 //! declared native kinds run here; every other package says why not.
 use super::*;
 use stellarr_client::chat_ops::activities::{
-    Content, Entry, Handle, Input, Library, Move, Presence, Request, State, Support, View,
+    Content, Entry, Handle, Input, Library, Move, Phase, Presence, Request, State, Support, View,
 };
 use stellarr_client::live::Target;
 use stellarr_ui::icons::draw as icon;
 
+mod body;
 mod picker;
+mod quiz;
 #[cfg(test)]
 mod tests;
 mod window;
+pub(crate) use body::{Body, Tab};
 
 pub(super) const PERSONAL: &str = "personal";
 /// The live read nonce that belongs to the picker.
 pub(super) const WATCH: &str = "activities";
 const NOTICE_MS: u64 = 5000;
+/// How long the app waits for an activity to load before it says so.
+const LOAD_MS: u64 = 20_000;
 
 #[derive(Clone)]
 pub(super) enum Step {
@@ -38,6 +43,8 @@ pub(crate) struct Activities {
     frame: Option<Rect>,
     /// The last time a tick or an event saw.
     clock: u64,
+    /// The display scale; None until the window says.
+    scale: Option<f32>,
 }
 struct Notice {
     text: String,
@@ -70,8 +77,19 @@ pub(super) struct Session {
     pub(super) handle: Handle,
     /// Who is inside and who hosts; the bar and the host rule read only this.
     pub(super) presence: Presence,
-    /// What the activity itself shows.
-    pub(super) content: Content,
+    /// What the activity itself shows, inside the box the app gives it.
+    pub(super) body: Box<dyn Body>,
+    /// What the room task says of the content.
+    pub(super) phase: Phase,
+    /// Since when the content has been loading.
+    loading: Option<u64>,
+    /// What the body was last told: its box, the scale, and whether it shows.
+    placed: Option<(Rect, f32, bool)>,
+    /// The game's sound, 0 to 100, and whether it is muted, as on the web.
+    pub(super) volume: u8,
+    pub(super) muted: bool,
+    /// The activity's settings are open.
+    pub(super) settings: bool,
     pub(super) mode: Mode,
     /// The mode full screen returns to.
     before: Mode,
@@ -86,9 +104,6 @@ pub(super) struct Session {
     pressed: Option<window::Target>,
     /// What the pointer carries, the window or its corner, and from where.
     drag: Option<(window::Target, (i32, i32), Rect)>,
-    /// The choice pressed and not yet answered by the room.
-    pub(super) sent: Option<usize>,
-    pub(super) scroll: u32,
     /// The full-screen dock is up, and until when it stays without the pointer.
     dock: bool,
     dock_until: u64,
@@ -98,6 +113,30 @@ pub(super) struct Session {
 impl Session {
     pub(super) fn voice(&self) -> bool {
         self.place != PERSONAL
+    }
+    /// The sound the body plays at.
+    fn level(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            f32::from(self.volume) / 100.0
+        }
+    }
+    /// Where the content stands now: what the room task says, the body's own
+    /// load, and the app's patience with it. A failure carries its words.
+    pub(super) fn state(&self, now: u64) -> Option<Result<(), String>> {
+        match self.phase {
+            Phase::Failed(reason) => Some(Err(language::worker_message(reason).into())),
+            _ if self.loading.is_some_and(|t| now >= t + LOAD_MS) => Some(Err(tr!(
+                "Aktywność nie odpowiada.",
+                "The activity is not responding.",
+                "Die Aktivität antwortet nicht."
+            )
+            .into())),
+            Phase::Loading => Some(Ok(())),
+            Phase::Ready if !self.body.ready() => Some(Ok(())),
+            Phase::Ready => None,
+        }
     }
 }
 
@@ -326,10 +365,14 @@ impl ChatScene {
                         s.ending = false;
                         s.confirm = false;
                     }
-                    s.sent = None;
+                    if s.presence != state.presence {
+                        s.body.presence(&state.presence);
+                    }
                     s.presence = state.presence;
-                    s.content = state.content;
+                    s.phase = state.phase;
+                    s.body.update(state.content);
                 }
+                self.sync_body();
             }
             View::Closed(id, reason) => {
                 let a = &mut self.activity;
@@ -359,12 +402,21 @@ impl ChatScene {
             a.leaving.push(old.handle.id.clone());
         }
         let mode = if window { Mode::Window } else { Mode::Room };
+        let mut body = body::body(state.content, &handle.title);
+        body.presence(&state.presence);
+        body.volume(1.0);
         a.session = Some(Box::new(Session {
             place,
             channel,
             handle,
             presence: state.presence,
-            content: state.content,
+            body,
+            phase: state.phase,
+            loading: None,
+            placed: None,
+            volume: 100,
+            muted: false,
+            settings: false,
             mode,
             before: mode,
             frame,
@@ -375,14 +427,13 @@ impl ChatScene {
             focus: None,
             pressed: None,
             drag: None,
-            sent: None,
-            scroll: 0,
             dock: false,
             dock_until: 0,
             near: false,
         }));
         self.focus.focused = None;
         self.shell.media_open = false;
+        self.sync_body();
     }
     /// A request that never reached the worker. True when it was the picker's.
     pub(super) fn activity_error(&mut self, error: &'static str) -> bool {
@@ -448,11 +499,19 @@ impl ChatScene {
                     .filter(|s| s.dock_until > 0)
                     .map(|s| s.dock_until),
             )
+            .chain(
+                a.session
+                    .as_ref()
+                    .and_then(|s| s.loading)
+                    .map(|t| t + LOAD_MS)
+                    .filter(|t| *t > a.clock),
+            )
             .min()
     }
     pub(crate) fn activity_tick(&mut self, now: u64) -> bool {
         let a = &mut self.activity;
-        let second = a.clock / 1000 != now / 1000;
+        let before = a.clock;
+        let second = before / 1000 != now / 1000;
         a.clock = now;
         let mut redraw = false;
         if let Some(p) = a.picker.as_mut() {
@@ -484,7 +543,46 @@ impl ChatScene {
             redraw |= dock != s.dock;
             s.dock = dock;
         }
+        // The loading timeout passed since the last tick: the failure shows.
+        redraw |= a
+            .session
+            .as_ref()
+            .and_then(|s| s.loading)
+            .is_some_and(|t| (before..=now).contains(&(t + LOAD_MS)));
+        self.sync_body();
         redraw
+    }
+    /// The display scale changed, or the window said it for the first time.
+    pub fn rescale(&mut self, scale: f32) {
+        if self.activity.scale != Some(scale) {
+            self.activity.scale = Some(scale);
+            self.sync_body();
+        }
+    }
+    /// Tells the body what changed around it: its box, the scale, whether it
+    /// shows. Starts and stops the loading timeout.
+    pub(super) fn sync_body(&mut self) {
+        let area = self.session_parts().map(|p| p.content).unwrap_or_default();
+        let shown = self.activity_mode().is_some_and(|m| m != Mode::Hidden);
+        let scale = self.activity.scale.unwrap_or(1.0);
+        let now = self.activity.clock;
+        let Some(s) = self.activity.session.as_mut() else {
+            return;
+        };
+        let before = s.placed;
+        if shown && before.is_none_or(|(r, k, _)| (r, k) != (area, scale)) {
+            s.body.resize(area, scale);
+        }
+        if before.is_none_or(|(_, _, was)| was != shown) {
+            s.body.shown(shown);
+        }
+        // A hidden body keeps the box it last had.
+        let kept = before.map_or(area, |(r, _, _)| r);
+        s.placed = Some((if shown { area } else { kept }, scale, shown));
+        let loading = s.phase == Phase::Loading || !s.body.ready();
+        if loading != s.loading.is_some() {
+            s.loading = loading.then_some(now);
+        }
     }
     /// Whether an activity covers the chat, so assistive tech skips the chat.
     pub(crate) fn activity_overlay(&self) -> bool {
@@ -546,9 +644,12 @@ impl ChatScene {
         }
         if self.picker_shown() {
             self.picker_event(event);
+            self.sync_body();
             return true;
         }
-        self.activity.session.is_some() && self.session_event(event, now)
+        let used = self.activity.session.is_some() && self.session_event(event, now);
+        self.sync_body();
+        used
     }
     /// Leave on purpose: the activity goes at once, its outcome follows.
     pub(super) fn leave_activity(&mut self) {

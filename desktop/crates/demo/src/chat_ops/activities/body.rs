@@ -1,0 +1,81 @@
+//! What runs inside an activity: the part the web client hands to an
+//! iframe (`ActivityFrame`) and this client draws itself. The window, the
+//! room column, full screen, the bar, the dock, and every line about the
+//! connection, loading or a failure belong to the app; a body fills only
+//! the box it is given. The quiz is one body. A package page rendered by
+//! the engine is meant to be another, with nothing of the engine here.
+//!
+//! Against the web client's frame:
+//! - `resize` is the iframe's box and the display's pixel ratio;
+//! - `shown` is `ActivityHost` parking a panel: hidden and inert, but still
+//!   running and still heard;
+//! - `volume` is the game audio level with mute applied, `{op:"volume"}`;
+//! - `ready` is the page's own load, which the app waits for with a timeout;
+//! - `reload` is "Wczytaj grę ponownie", a fresh frame;
+//! - `presence` is the room's people and host, pushed on every change.
+//!
+//! Leaving, ending and the lease stay with the app and the room task. The
+//! keyboard rule is fixed: Esc is always the app's, and a body sees Tab only
+//! through `tab`, which keeps the focus inside or gives it back at an edge.
+use super::*;
+
+/// Where the focus went after a Tab inside a body.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Tab {
+    /// To another stop inside.
+    Took,
+    /// Past its edge: the app's bar takes it.
+    Left,
+}
+
+pub(crate) trait Body: Send {
+    /// New content from the room task.
+    fn update(&mut self, content: Content);
+    /// Who is inside, who hosts, and whether the room can be reached.
+    fn presence(&mut self, presence: &Presence);
+    /// The colour behind it, which the app's frame takes.
+    fn backdrop(&self) -> Color;
+    /// The box it fills, in logical pixels, and the display scale.
+    fn resize(&mut self, _area: Rect, _scale: f32) {}
+    /// False while the app does not show it. It keeps running and keeps its
+    /// sound, as a parked frame does on the web.
+    fn shown(&mut self, _shown: bool) {}
+    /// Its own sound, from silent 0.0 to full 1.0, with mute applied.
+    fn volume(&mut self, _level: f32) {}
+    /// False until it has loaded; the app shows loading meanwhile.
+    fn ready(&self) -> bool {
+        true
+    }
+    /// Load again from the start.
+    fn reload(&mut self) {}
+    /// Moves the focus to its next or previous stop. Coming from outside it
+    /// enters at its first stop, or at its last going back.
+    fn tab(&mut self, area: Rect, reverse: bool) -> Tab;
+    /// Forgets its own focus.
+    fn blur(&mut self);
+    /// Whether one of its stops has the focus.
+    fn focused(&self) -> bool;
+    /// An event over it, or while the activity has the keyboard; never Esc
+    /// or Tab. Moves go to the room through `handle`. True when used.
+    fn input(
+        &mut self,
+        area: Rect,
+        event: &Event,
+        pointer: Option<(i32, i32)>,
+        handle: &Handle,
+    ) -> bool;
+    fn cursor(&self, area: Rect, at: (i32, i32)) -> Cursor;
+    /// Its stops in Tab order, with their boxes and names, for assistive
+    /// tech and for whatever must find them.
+    fn stops(&self, area: Rect) -> Vec<(Rect, String)>;
+    /// Draws into `area`, already clipped. `pointer` is set only while the
+    /// pointer is over the body and nothing of the app covers it.
+    fn paint(&self, s: &mut Surface, area: Rect, pointer: Option<(i32, i32)>, focused: bool);
+}
+
+/// The body for what the room task runs.
+pub(super) fn body(content: Content, title: &str) -> Box<dyn Body> {
+    match content {
+        Content::Quiz(board) => Box::new(quiz::Quiz::new(board, title)),
+    }
+}
