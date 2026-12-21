@@ -4,13 +4,17 @@
 //! UI thread only queues messages for it and reads what it shares, so it
 //! never waits for the engine.
 use super::setup::Setup;
+use sound::Sound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use stellarr_client::chat_ops::activities::{Caller, DockAsk, Local, local};
+use stellarr_client::chat_ops::activities::{Caller, DockAsk, Local, local, volume_pushed};
+use stellarr_client::voice::tap::{Kind, Tap};
 use stellarr_engine::{Engine, FromHelper, Open, Picture, ToHelper};
+
+mod sound;
 
 /// How long a helper whose body went has to close before it is stopped.
 pub(super) const ON_DROP: Duration = Duration::from_secs(5);
@@ -111,6 +115,9 @@ pub(super) struct Shared {
     /// A picture arrived that the UI has not drawn; one wake covers many.
     pub fresh: AtomicBool,
     wake: Option<Waker>,
+    /// The taps the page's sound went to, which a test takes from itself.
+    #[cfg(test)]
+    pub sounds: Mutex<Vec<Tap>>,
 }
 
 impl Shared {
@@ -190,6 +197,8 @@ impl Run {
             shown: AtomicBool::new(shown),
             fresh: AtomicBool::new(false),
             wake,
+            #[cfg(test)]
+            sounds: Mutex::default(),
         });
         let (tx, rx) = channel();
         let (finished, done) = channel();
@@ -200,6 +209,7 @@ impl Run {
             caller,
             size: None,
             stopping: false,
+            sound: Sound::new(open.volume),
         };
         let counted = Counted::new();
         let started = std::thread::Builder::new()
@@ -253,6 +263,7 @@ struct Pump {
     size: Option<Size>,
     /// The close is ours: the helper going away is no failure.
     stopping: bool,
+    sound: Sound,
 }
 
 impl Pump {
@@ -307,6 +318,11 @@ impl Pump {
                 Msg::Heard => self.drain(&engine, &events),
                 Msg::Resize(size) => self.resize(&engine, size),
                 Msg::Send(message) => {
+                    if let ToHelper::Push { body } = &message
+                        && let Some(level) = volume_pushed(body)
+                    {
+                        self.sound.level(level);
+                    }
                     let _ = engine.send(&message);
                 }
                 Msg::Stop(wait) => {
@@ -382,13 +398,39 @@ impl Pump {
                 let start = self.setup.watch.starts.load(Ordering::Relaxed);
                 self.setup.watch.console.lock().unwrap().push((start, text));
             }
-            // Sound reaches the call in the next stage; tests count it.
-            #[cfg(test)]
-            FromHelper::Audio { .. } => {
-                self.setup.watch.audio.fetch_add(1, Ordering::Relaxed);
+            FromHelper::AudioStart { rate, .. } => {
+                let tap = self.tap();
+                self.sound.start(rate, tap);
             }
+            FromHelper::Audio {
+                channels, samples, ..
+            } => {
+                #[cfg(test)]
+                self.setup.watch.audio.fetch_add(1, Ordering::Relaxed);
+                if !self.sound.playing() {
+                    // A stream the helper never announced is at its own rate.
+                    let tap = self.tap();
+                    self.sound.start(48_000, tap);
+                }
+                self.sound.play(channels, &samples);
+            }
+            FromHelper::AudioStop => self.sound.stop(),
             _ => {}
         }
+    }
+
+    /// A tap for the page's sound: the shared mixer's, which plays into the
+    /// call or on the speaker.
+    #[cfg(not(test))]
+    fn tap(&self) -> Tap {
+        Tap::open(Kind::Game)
+    }
+    /// A test takes from its tap itself, and no speaker plays it.
+    #[cfg(test)]
+    fn tap(&self) -> Tap {
+        let tap = Tap::detached(Kind::Game);
+        self.shared.sounds.lock().unwrap().push(tap.clone());
+        tap
     }
 
     #[cfg(test)]

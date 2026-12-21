@@ -333,10 +333,27 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
             .text
             .contains("wynik.png")
     );
-    // The tone the stand-in plays reaches the app, counted for now.
+    // The second of 440 Hz the stand-in sends at once goes to one game tap,
+    // made mono, which keeps its newest 200 ms at the level the page then
+    // had, and that far behind plays only the last 40 ms.
     until(&mut c, "the sound", |_| {
         watch.audio.load(Ordering::SeqCst) == 100
     });
+    let tap = {
+        let sounds = shared(&c).sounds.lock().unwrap().clone();
+        assert_eq!(sounds.len(), 1);
+        sounds.into_iter().next().unwrap()
+    };
+    until(&mut c, "the end of the sound", |_| tap.ended());
+    assert_eq!(tap.queued(), Duration::from_millis(200));
+    assert_eq!(tap.gain(), 1.);
+    let mut frame = [0.; stellarr_client::voice::tap::FRAME];
+    assert!(tap.mix(&mut frame));
+    for (i, x) in frame.iter().enumerate() {
+        let t = (46_080 + i) as f32 / 48000.0;
+        let tone = (std::f32::consts::TAU * 440.0 * t).sin() * 0.5;
+        assert!((x - tone).abs() < 1e-6, "{i}: {x} against {tone}");
+    }
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }

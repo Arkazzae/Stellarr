@@ -273,6 +273,15 @@ pub fn volume_push(level: f32) -> String {
     };
     json!({ "volume": level }).to_string()
 }
+/// The level a host page push tells, when it is [`volume_push`]'s.
+pub fn volume_pushed(body: &str) -> Option<f32> {
+    if !body.starts_with(r#"{"volume":"#) {
+        return None;
+    }
+    let pushed: Value = serde_json::from_str(body).ok()?;
+    let pushed = pushed.as_object().filter(|o| o.len() == 1)?;
+    Some(pushed.get("volume")?.as_f64()? as f32)
+}
 
 /// What a call found out that matters to the room task, from the page's
 /// load it was made in.
@@ -773,6 +782,12 @@ mod tests {
         assert_eq!(volume(0.5), json!({"volume":0.5}));
         assert_eq!(volume(3.0), json!({"volume":1.0}));
         assert_eq!(volume(-1.0), json!({"volume":0.0}));
+        for level in [0.0, 0.35, 1.0] {
+            assert_eq!(volume_pushed(&volume_push(level)), Some(level));
+        }
+        assert_eq!(volume_pushed(&dock_push(state)), None);
+        assert_eq!(volume_pushed(r#"{"volume":1,"other":2}"#), None);
+        assert_eq!(volume_pushed(r#"{"volume":"loud"}"#), None);
     }
 
     #[test]

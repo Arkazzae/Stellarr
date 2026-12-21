@@ -12,7 +12,9 @@ mod quiz;
 mod stream;
 #[cfg(any(test, feature = "fixtures"))]
 pub use page::Calls;
-pub use page::{Caller, DockAsk, DockState, Local, Page, Reply, dock_push, local, volume_push};
+pub use page::{
+    Caller, DockAsk, DockState, Local, Page, Reply, dock_push, local, volume_push, volume_pushed,
+};
 pub use quiz::{Board, Move};
 
 const UNSUPPORTED: &str = "Ta wersja aktywności nie obsługuje natywnego quizu.";
