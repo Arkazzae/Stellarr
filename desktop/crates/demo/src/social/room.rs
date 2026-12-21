@@ -50,26 +50,136 @@ impl ChatScene {
             out.push((b, Rect::new(x, 10, 32, 32), glyph));
             x += 34;
         }
+        if let Some((_, close, _)) = self.refusal_layout() {
+            out.push((Button::CloseNotice, close, web!("common.close")));
+        }
     }
-    /// The call and the profile, as the pill bar offers them.
+    /// The call, the camera and the profile, as the pill bar offers them. A
+    /// locked conversation keeps its call pills in reach: pressing one starts
+    /// nothing and says why, as `DmRoom` does for a blocked call.
     fn head_pills(&self) -> Vec<(Button, &'static str)> {
         let p = &self.social;
         let mut pills = Vec::new();
-        if let Some(c) = p.current().filter(|c| p.can_call(c))
-            && self.voice.as_ref().is_some_and(|v| v.current.is_none())
-        {
-            if p.ringing
-                .get(&c.id)
-                .is_some_and(|(_, u)| u.as_ref() == Some(&c.peer.id))
-            {
-                pills.push((Button::Run(Op::Decline(c.id.clone())), "x"));
-            }
+        let Some(c) = p.current() else { return pills };
+        let idle = self.voice.as_ref().is_some_and(|v| v.current.is_none());
+        let callable = p.can_call(c);
+        if idle && (callable || self.call_locked()) && self.rings_here() {
+            pills.push((Button::Run(Op::Decline(c.id.clone())), "x"));
+        }
+        if idle && callable || self.in_this_call() {
             pills.push((Button::Call, "phone"));
+            pills.push((Button::Camera, "camera"));
+        } else if idle && self.call_locked() {
+            pills.push((Button::Refused("phone"), "phone"));
+            pills.push((Button::Refused("camera"), "camera"));
         }
-        if let Some(c) = p.current() {
-            pills.push((Button::Profile(c.peer.id.clone()), "channelPanel"));
-        }
+        pills.push((Button::Profile(c.peer.id.clone()), "channelPanel"));
         pills
+    }
+    /// Encryption is on here and this device has not unlocked the
+    /// conversation, so a call could not be encrypted.
+    pub(super) fn call_locked(&self) -> bool {
+        let p = &self.social;
+        p.current().is_some_and(|c| encrypted(c) && !p.can_call(c))
+    }
+    /// The call of the open conversation is the one this device is in.
+    pub(super) fn in_this_call(&self) -> bool {
+        let p = &self.social;
+        p.current().is_some_and(|c| {
+            self.voice
+                .as_ref()
+                .is_some_and(|v| v.current.is_some() && v.direct() == Some(c.id.as_str()))
+        })
+    }
+    /// The refusal under the header and its close button, while the
+    /// conversation it was given for is still locked.
+    pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect, Vec<String>)> {
+        let p = &self.social;
+        let c = p.current()?;
+        if p.friends.refused.as_ref() != Some(&c.peer.id) || !self.call_locked() {
+            return None;
+        }
+        let (x, end) = self.head_span();
+        let close_w = width_of(web!("common.close")) + 24;
+        let text_w = (end - x - 44 - close_w - 24).max(80) as u32;
+        let lines: Vec<String> = wrap(web!("voiceError.encryption"), 13, text_w)
+            .map(str::to_owned)
+            .collect();
+        let height = (40 + 18 * lines.len() as i32).max(56);
+        let card = Rect::new(x, TOP, (end - x).max(0) as u32, height as u32);
+        let close = Rect::new(
+            end - close_w - 12,
+            TOP + (height - 32) / 2,
+            close_w as u32,
+            32,
+        );
+        Some((card, close, lines))
+    }
+    pub(super) fn draw_refusal(&self, s: &mut Surface) {
+        let Some((card, close, lines)) = self.refusal_layout() else {
+            return;
+        };
+        let p = &self.social;
+        s.rounded(card, 12, PANEL);
+        s.border(card, 12, 1, RED);
+        icon(s, "lock", card.x + 14, card.y + 14, 18, RED);
+        label(
+            s,
+            card.x + 44,
+            card.y + 10,
+            close.x - 12,
+            web!("voiceError.titleEncryption"),
+            14,
+            INK,
+        );
+        for (i, line) in lines.iter().enumerate() {
+            draw(s, card.x + 44, card.y + 30 + 18 * i as i32, line, 13, BODY);
+        }
+        let hot = p.hover.as_ref() == Some(&Button::CloseNotice)
+            || p.home.focus.as_ref() == Some(&Button::CloseNotice);
+        friends::button(s, close, web!("common.close"), OVER, hot);
+    }
+    /// The camera pill: in this conversation's call it stops the camera or
+    /// opens the camera page, where the picture is previewed before it is
+    /// sent; otherwise it starts the call and opens that page once connected.
+    pub(super) fn camera_pill(&mut self) {
+        if self.in_this_call() {
+            let on = self.voice.as_ref().is_some_and(|v| v.camera());
+            if on {
+                self.media_action(Control::StopCamera)
+            } else if !self.shell.media_open {
+                self.media_action(Control::Media)
+            }
+            return;
+        }
+        let p = &self.social;
+        let mut started = None;
+        if let Some(c) = p.current().filter(|c| p.can_call(c))
+            && let Some(v) = &mut self.voice
+            && v.current.is_none()
+        {
+            v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
+            started = Some(c.id.clone());
+        }
+        if started.is_some() {
+            self.social.friends.camera = started;
+        }
+    }
+    /// A call started from the camera pill opens the camera page once it is
+    /// connected, or forgets the wish when the call ends first.
+    pub(crate) fn camera_after_join(&mut self) {
+        let Some(wanted) = self.social.friends.camera.clone() else {
+            return;
+        };
+        let Some(v) = self.voice.as_ref() else { return };
+        if v.direct() != Some(wanted.as_str()) || v.current.is_none() {
+            self.social.friends.camera = None;
+        } else if v.connected {
+            self.social.friends.camera = None;
+            if !self.shell.media_open {
+                self.media_action(Control::Media);
+            }
+        }
     }
     pub(super) fn draw_room_head(&self, s: &mut Surface) {
         let p = &self.social;
@@ -133,13 +243,21 @@ impl ChatScene {
             if r.x < x || r.x >= end || matches!(b, Button::Who | Button::Drawer) {
                 continue;
             }
-            let pressed = matches!(b, Button::Profile(_)) && self.profile_open();
+            let pressed = match b {
+                Button::Profile(_) => self.profile_open(),
+                Button::Call => self.in_this_call(),
+                Button::Camera => {
+                    self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
+                }
+                _ => false,
+            };
             let ringing = matches!(b, Button::Call) && glyph == &"phone" && self.rings_here();
             if hot(b) || pressed {
                 s.rounded(*r, 16, LINE)
             }
             let ink = match b {
                 Button::Run(Op::Decline(_)) => RED,
+                Button::Refused(_) => DIM,
                 _ if ringing => MINT,
                 _ if pressed => LILAC,
                 _ if hot(b) => INK,

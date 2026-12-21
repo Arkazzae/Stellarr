@@ -466,6 +466,50 @@ fn an_incoming_call_adds_decline_beside_the_call_in_the_header() {
 }
 
 #[test]
+fn a_locked_chat_keeps_its_call_pills_and_says_why_they_do_nothing() {
+    for (w, h) in [(320, 640), (1280, 720)] {
+        let mut scene = dm(w, h, friends());
+        assert!(!has(&scene, |b| matches!(b, Button::Call | Button::Camera)));
+        press(&mut scene, |b| *b == Button::Refused("camera"));
+        assert!(scene.take_action().is_none());
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        let (card, close, _) = scene.refusal_layout().expect("reason shown");
+        assert!(card.y >= room::HEAD && close.x + close.width as i32 <= w as i32);
+        paint(&scene);
+        press(&mut scene, |b| *b == Button::CloseNotice);
+        assert!(scene.refusal_layout().is_none());
+        // Unlocking lifts the refusal and gives the pills back.
+        press(&mut scene, |b| *b == Button::Refused("phone"));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(scene.refusal_layout().is_none());
+        assert!(has(&scene, |b| *b == Button::Call) && has(&scene, |b| *b == Button::Camera));
+    }
+}
+
+#[test]
+fn the_camera_pill_calls_and_opens_the_camera_page_once_connected() {
+    let mut scene = dm(1280, 720, with("off", None, None));
+    press(&mut scene, |b| *b == Button::Camera);
+    assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
+    assert!(
+        !scene.shell.media_open,
+        "nothing to show before the call connects"
+    );
+    for generation in 0..8 {
+        scene.voice_update(stellarr_client::voice::Update::Connected(generation));
+    }
+    assert!(scene.voice.as_ref().unwrap().connected);
+    assert!(scene.shell.media_open && scene.social.friends.camera.is_none());
+    // In the call the pills stay, the call one pressed.
+    scene.media_action(Control::Media);
+    assert!(!scene.shell.media_open);
+    assert!(scene.in_this_call() && has(&scene, |b| *b == Button::Call));
+    press(&mut scene, |b| *b == Button::Camera);
+    assert!(scene.shell.media_open);
+    paint(&scene);
+}
+
+#[test]
 #[ignore = "write synthetic Friends previews"]
 fn preview_friends() {
     use std::io::Write;
@@ -488,6 +532,7 @@ fn preview_friends() {
             "dm-profile",
             "dm-plain",
             "dm-asked",
+            "dm-refused",
         ] {
             let fixture = || {
                 use stellarr_client::social::Request;
@@ -551,6 +596,11 @@ fn preview_friends() {
                         current_epoch_id: None,
                     });
                     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+                }
+                "dm-refused" => {
+                    scene.voice = Some(stellarr_client::voice::fixture());
+                    scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));
+                    press(&mut scene, |b| *b == Button::Refused("phone"));
                 }
                 "dm" | "dm-profile" => {
                     scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));

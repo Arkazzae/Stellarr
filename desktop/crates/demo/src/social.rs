@@ -97,6 +97,10 @@ enum Button {
     Invite,
     CallPerson(String),
     Who,
+    Camera,
+    /// A call pill of a locked conversation: pressing it says why.
+    Refused(&'static str),
+    CloseNotice,
 }
 struct BoxArea {
     x: i32,
@@ -1311,6 +1315,18 @@ impl ChatScene {
                 }
                 return;
             }
+            Button::Refused(_) => {
+                p.friends.refused = p.current().map(|c| c.peer.id.clone());
+                return;
+            }
+            Button::CloseNotice => {
+                p.friends.refused = None;
+                return;
+            }
+            Button::Camera => {
+                self.camera_pill();
+                return;
+            }
             Button::Rotate => {
                 p.rotate = !p.rotate;
                 return;
@@ -1681,6 +1697,7 @@ impl ChatScene {
                 }
             }
         });
+        self.draw_refusal(s);
         self.draw_composer_off(s);
         let filename = match p.hover.as_ref().or(p.home.focus.as_ref()) {
             Some(Button::RemoveFile(i)) => p.files.get(*i).map(|p| {
@@ -1756,8 +1773,12 @@ impl ChatScene {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
                 continue;
             }
-            // The header and the note under the transcript draw their own.
-            if head && r.y < room::HEAD && r.x >= self.side_width() || off == Some(r) {
+            // The header, its notice and the note under the transcript draw
+            // their own.
+            if head && r.y < room::HEAD && r.x >= self.side_width()
+                || off == Some(r)
+                || button == Button::CloseNotice
+            {
                 continue;
             }
             if self.nav_button(s, &button, r, text) {

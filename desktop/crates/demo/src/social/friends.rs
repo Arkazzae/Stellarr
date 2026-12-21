@@ -21,6 +21,12 @@ pub(super) struct Friends {
     pub call: Option<String>,
     /// The DM profile track above 1024 px: None follows the width default.
     pub wide: Option<bool>,
+    /// The person whose locked conversation refused a call, for the notice
+    /// under the header.
+    pub refused: Option<String>,
+    /// The conversation whose call was started from the camera pill: the
+    /// camera page opens once it connects.
+    pub camera: Option<String>,
 }
 pub(super) struct Head {
     pub height: i32,

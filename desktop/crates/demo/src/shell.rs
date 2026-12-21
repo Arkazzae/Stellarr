@@ -1249,6 +1249,7 @@ impl ChatScene {
             if let Some(msg) = error {
                 self.notice(language::worker_message(msg));
             }
+            self.camera_after_join();
             self.shell.rail_y = self
                 .shell
                 .rail_y

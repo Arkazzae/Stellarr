@@ -119,6 +119,7 @@ macro_rules! web {
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
     ("common.call") => { tr!("Zadzwoń", "Call", "Anrufen") };
     ("common.cancel") => { tr!("Anuluj", "Cancel", "Abbrechen") };
+    ("common.close") => { tr!("Zamknij", "Close", "Schließen") };
     ("common.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
     ("common.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };
     ("common.download") => { tr!("Pobierz", "Download", "Herunterladen") };
@@ -631,4 +632,6 @@ macro_rules! web {
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };
+    ("voiceError.encryption") => { tr!("Tej rozmowy nie da się teraz zaszyfrować, więc połączenie się nie zaczęło.", "This call cannot be encrypted now, so it did not start.", "Dieser Aufruf kann jetzt nicht verschlüsselt werden, also hat er nicht gestartet.") };
+    ("voiceError.titleEncryption") => { tr!("Połączenie szyfrowane się nie zaczęło", "The encrypted call did not start", "Der verschlüsselte Anruf hat nicht gestartet") };
 }

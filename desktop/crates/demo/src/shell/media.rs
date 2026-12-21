@@ -40,7 +40,7 @@ fn params() -> [&'static str; 17] {
     ]
 }
 impl ChatScene {
-    pub(super) fn media_action(&mut self, c: Control) {
+    pub(crate) fn media_action(&mut self, c: Control) {
         if c == Tune(26, true) && self.stage_panel() {
             self.stage_activities();
             return;
