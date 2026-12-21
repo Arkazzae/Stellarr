@@ -97,6 +97,10 @@ pub(super) enum Tone {
     Danger,
     /// A button that does nothing now, such as one waiting for a link.
     Off,
+    /// `.inv-send`: the accent's soft pill, faded while it cannot be used.
+    Soft(bool),
+    /// `.inv-send.sent`: done, a tick and the faint label on no ground.
+    Sent,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Button {
@@ -115,6 +119,8 @@ pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
 pub(super) enum Mark {
     None,
     Avatar(String),
+    /// A person's face with the web's status dot: their id and presence.
+    Person(String, String),
     Color(Color),
     Icon(&'static str),
     Emoji(String),

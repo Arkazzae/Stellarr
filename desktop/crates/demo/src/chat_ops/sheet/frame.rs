@@ -5,7 +5,7 @@ use super::*;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
-use stellarr_ui::text::line_count;
+use stellarr_ui::text::{draw_weighted, line_count, weighted_width};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -119,13 +119,23 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
 fn button_width(label: &str) -> u32 {
     width(label, 14) + 30
 }
+/// A button's width with the web's padding for its tone.
+fn sized(b: &panes::Button) -> u32 {
+    match b.tone {
+        // `.inv-send`: 13 px at 600, 14 px either side.
+        Tone::Soft(_) => weighted_width(&b.label, 13, 600) + 28,
+        // `.inv-send.sent`: the 14 px tick, a 6 px gap and 8 px either side.
+        Tone::Sent => weighted_width(&b.label, 13, 600) + 36,
+        _ => button_width(&b.label),
+    }
+}
 /// Lays out buttons from the right edge, wrapping into rows of 34 px.
 fn row_of(buttons: &[panes::Button], right: i32, left: i32, y: i32) -> (Vec<Rect>, u32) {
     let mut rects = vec![];
     let mut x = right;
     let mut top = y;
     for b in buttons.iter().rev() {
-        let w = button_width(&b.label).min((right - left).max(60) as u32);
+        let w = sized(b).min((right - left).max(60) as u32);
         if x - (w as i32) < left && x != right {
             x = right;
             top += 42;
@@ -498,7 +508,7 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    let need: u32 = buttons.iter().map(|b| button_width(&b.label) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b) + 8).sum();
                     let inline = buttons.is_empty() || iw >= need + 160;
                     let tw = if inline {
                         iw.saturating_sub(need + 8)
@@ -892,7 +902,7 @@ impl ChatScene {
                             .push(Paint::Mark(Rect::new(mx, y + 14, 36, 36), mark));
                         mx + 48
                     };
-                    let need: u32 = buttons.iter().map(|b| button_width(&b.label) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b) + 8).sum();
                     let side = (ix + iw as i32 - tx) as u32;
                     let inline = buttons.is_empty() || side >= need + 140;
                     let text_w = if inline {
@@ -1193,13 +1203,37 @@ impl ChatScene {
                         let knob = Rect::new(if *on { r.x + 22 } else { r.x + 3 }, r.y + 3, 18, 18);
                         s.rounded(knob, 9, if *enabled { WHITE } else { DIM });
                     }
+                    Paint::Button(r, label, Tone::Soft(on)) => {
+                        // A 32 px pill in the row's 34 px, as `.inv-send`.
+                        let hot = *on && hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
+                        let pill = Rect::new(r.x, r.y + 1, r.width, 32);
+                        let (bg, fg) = if hot {
+                            (mix(c[1], c[7], 28), LILAC)
+                        } else if *on {
+                            (SOFT, LILAC)
+                        } else {
+                            (mix(c[1], c[11], 45), mix(c[1], c[8], 45))
+                        };
+                        s.rounded(pill, 16, bg);
+                        s.with_clip(pill, |s| {
+                            let tw = weighted_width(label, 13, 600) as i32;
+                            let x = pill.x + (pill.width as i32 - tw) / 2;
+                            draw_weighted(s, x, pill.y + 7, label, 13, 600, fg)
+                        });
+                    }
+                    Paint::Button(r, label, Tone::Sent) => s.with_clip(*r, |s| {
+                        let tw = weighted_width(label, 13, 600) as i32;
+                        let x = r.x + (r.width as i32 - tw - 20) / 2;
+                        icon(s, "tick", x, r.y + 10, 14, DIM);
+                        draw_weighted(s, x + 20, r.y + 8, label, 13, 600, DIM)
+                    }),
                     Paint::Button(r, label, tone) => {
                         let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
                         let (bg, fg) = match tone {
                             Tone::Primary => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
                             Tone::Plain => (tint(c[1], if hot { 13 } else { 8 }), INK),
                             Tone::Danger => (tint(c[1], if hot { 13 } else { 8 }), RED),
-                            Tone::Off => (tint(c[1], 5), DIM),
+                            Tone::Off | Tone::Soft(_) | Tone::Sent => (tint(c[1], 5), DIM),
                         };
                         s.rounded(*r, 8, bg);
                         s.with_clip(*r, |s| {
@@ -1639,6 +1673,20 @@ impl ChatScene {
         match mark {
             Mark::None => {}
             Mark::Avatar(id) => avatar(s, avatar_index(id), r.x, r.y, r.width),
+            Mark::Person(id, presence) => {
+                // `.av-sm`: the picture or mascot on the person's colour,
+                // drained while away, and the status dot.
+                let face = Rect::new(r.x + 2, r.y + 2, 32, 32);
+                if matches!(presence.as_str(), "offline" | "invisible" | "") {
+                    s.rounded(face, 16, rgb(75, 76, 85));
+                    if !self.draw_avatar(s, id, face) {
+                        avatar(s, avatar_index(id), face.x, face.y, 32);
+                    }
+                } else {
+                    crate::view::avatar(self, s, face.x, face.y, 32, id, None);
+                }
+                crate::view::presence_dot(s, face.x, face.y, 32, presence, PANEL);
+            }
             Mark::Color(color) => s.rounded(Rect::new(r.x + 8, r.y + 8, 20, 20), 10, *color),
             Mark::Icon(name) => {
                 s.rounded(r, 10, OVER);

@@ -1251,14 +1251,14 @@ fn friends_get_the_servers_link_one_by_one() {
     );
     assert_eq!(
         send_buttons(&s),
-        [(web!("invite.sending").to_owned(), panes::Tone::Off)]
+        [(web!("invite.sending").to_owned(), panes::Tone::Soft(false))]
     );
     s.sheet_act(Act::SendInvite("ala".into()));
     assert!(next(&mut s).is_none(), "one invitation at a time");
     s.chat_result(0, ResultView::Done);
     assert_eq!(
         send_buttons(&s),
-        [(web!("invite.sent").to_owned(), panes::Tone::Off)]
+        [(web!("invite.sent").to_owned(), panes::Tone::Sent)]
     );
     s.sheet_act(Act::SendInvite("ala".into()));
     assert!(next(&mut s).is_none(), "sent once");
@@ -1269,9 +1269,45 @@ fn friends_get_the_servers_link_one_by_one() {
     inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
     assert_eq!(
         send_buttons(&s),
-        [(web!("invite.button").to_owned(), panes::Tone::Plain)]
+        [(web!("invite.button").to_owned(), panes::Tone::Soft(true))]
     );
     assert!(shown(&s).contains(web!("invite.expiresNever")));
+}
+
+#[test]
+fn invite_faces_carry_the_web_status_dot() {
+    let mut s = scene(1280, 800, &["manageServer"], "me");
+    s.social.list.friends = from_json(
+        r#"[{"since":null,"user":{"id":"ada","username":"ada","displayName":"Ada","presence":"online"}},
+            {"since":null,"user":{"id":"bea","username":"bea","displayName":"Bea","presence":"idle"}},
+            {"since":null,"user":{"id":"cyr","username":"cyr","displayName":"Cyr","presence":"dnd"}},
+            {"since":null,"user":{"id":"dan","username":"dan","displayName":"Dan","presence":"offline"}}]"#,
+    );
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    let faces: Vec<(Rect, String)> = s
+        .sheet_frame()
+        .paint
+        .into_iter()
+        .filter_map(|p| match p {
+            frame::Paint::Mark(r, panes::Mark::Person(_, presence)) => Some((r, presence)),
+            _ => None,
+        })
+        .collect();
+    let presences: Vec<&str> = faces.iter().map(|(_, p)| p.as_str()).collect();
+    assert_eq!(presences, ["online", "idle", "dnd", "offline"]);
+    let mut surface = Surface::new(1280, 800);
+    s.draw(&mut surface);
+    let c = s.appearance.colors;
+    // The middle of each dot: a disc, a bitten disc, a disc under its bar
+    // and the hollow of a ring.
+    for ((r, _), color) in faces
+        .iter()
+        .zip([c[9], rgb(255, 186, 29), rgb(250, 60, 67), c[1]])
+    {
+        let (x, y) = (r.x + 2 + 30, r.y + 2 + 30);
+        let at = (y as usize * 1280 + x as usize) * 4;
+        assert_eq!(surface.pixels()[at..at + 3], [color.r, color.g, color.b]);
+    }
 }
 
 #[test]
@@ -1287,7 +1323,7 @@ fn a_link_revoked_elsewhere_is_read_again_and_can_be_made_anew() {
     // No link: nobody can be sent one, and a new one is offered.
     assert_eq!(
         send_buttons(&s),
-        [(web!("invite.button").to_owned(), panes::Tone::Off)]
+        [(web!("invite.button").to_owned(), panes::Tone::Soft(false))]
     );
     s.sheet_act(Act::SendInvite("ala".into()));
     assert!(next(&mut s).is_none());
@@ -1313,7 +1349,7 @@ fn a_link_revoked_elsewhere_is_read_again_and_can_be_made_anew() {
     );
     assert_eq!(
         send_buttons(&s),
-        [(web!("invite.button").to_owned(), panes::Tone::Plain)]
+        [(web!("invite.button").to_owned(), panes::Tone::Soft(true))]
     );
 }
 

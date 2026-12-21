@@ -197,20 +197,20 @@ impl ChatScene {
                 } else {
                     web!("invite.button")
                 };
-                let off = link.is_none() || sent || sending;
+                let tone = if sent {
+                    Tone::Sent
+                } else {
+                    Tone::Soft(link.is_some() && !sending)
+                };
                 b.push(Block::Item {
-                    mark: Mark::Avatar(u.id.clone()),
+                    mark: Mark::Person(u.id.clone(), u.presence.clone()),
                     title: u.display_name.clone(),
                     detail: presence(u).into(),
                     tag: member.then(|| web!("invite.alreadyMember").into()),
                     buttons: if *member {
                         vec![]
                     } else {
-                        vec![button(
-                            label,
-                            Act::SendInvite(u.id.clone()),
-                            if off { Tone::Off } else { Tone::Plain },
-                        )]
+                        vec![button(label, Act::SendInvite(u.id.clone()), tone)]
                     },
                 });
             }

@@ -81,6 +81,71 @@ pub(super) fn avatar(
         );
     }
 }
+/// The web's `.pdot` riding a face of `size` at `x`, `y`: a disc while
+/// online, bitten while idle, barred for do not disturb and hollow while
+/// offline, in a keyline of `line` just outside the circle's lower right.
+pub(super) fn presence_dot(
+    s: &mut Surface,
+    x: i32,
+    y: i32,
+    size: u32,
+    presence: &str,
+    line: Color,
+) {
+    // `--av-dot` and `--av-dot-line` for the avatar scale's steps.
+    let (dot, keyline) = match size {
+        0..=24 => (8, 2),
+        25..=32 => (10, 2),
+        33..=40 => (12, 2),
+        _ => (16, 3),
+    };
+    let past = dot as i32 * 3 / 10;
+    let (ox, oy) = (
+        x + size as i32 + past - dot as i32,
+        y + size as i32 + past - dot as i32,
+    );
+    s.rounded(Rect::new(ox, oy, dot, dot), dot / 2, line);
+    let inner = dot - 2 * keyline;
+    let (ix, iy) = (ox + keyline as i32, oy + keyline as i32);
+    let part = |p: u32| (inner * p + 50) / 100;
+    let away = matches!(presence, "offline" | "invisible" | "");
+    let color = match presence {
+        "idle" => rgb(255, 186, 29),
+        "dnd" => rgb(250, 60, 67),
+        _ if away => DIM,
+        _ => MINT,
+    };
+    s.rounded(Rect::new(ix, iy, inner, inner), inner / 2, color);
+    match presence {
+        "idle" => {
+            let (bite, over) = (part(62), part(14) as i32);
+            s.rounded(
+                Rect::new(ix + (inner - bite) as i32 + over, iy - over, bite, bite),
+                bite / 2,
+                line,
+            )
+        }
+        "dnd" => s.rounded(
+            Rect::new(
+                ix + part(17) as i32,
+                iy + part(38) as i32,
+                inner - 2 * part(17),
+                part(24).max(1),
+            ),
+            1,
+            line,
+        ),
+        _ if away => {
+            let k = part(24);
+            s.rounded(
+                Rect::new(ix + k as i32, iy + k as i32, inner - 2 * k, inner - 2 * k),
+                (inner - 2 * k) / 2,
+                line,
+            )
+        }
+        _ => {}
+    }
+}
 pub(super) fn label(
     s: &mut Surface,
     x: i32,
