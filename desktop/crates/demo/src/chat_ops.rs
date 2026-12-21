@@ -1710,7 +1710,7 @@ impl ChatScene {
                 } else {
                     width(&r.emoji, 16)
                 };
-                let w = glyph + 18 + width(&r.count.to_string(), 13);
+                let w = glyph + 18 + view::reaction_face().width(&r.count.to_string());
                 let rect = Rect::new(x, area.y, w, 22);
                 x += w as i32 + 6;
                 (n, rect)
@@ -1745,7 +1745,7 @@ impl ChatScene {
                         "Pinned message",
                         "Angeheftete Nachricht"
                     ),
-                    13,
+                    11,
                     LILAC,
                 );
                 y += 24;
@@ -1775,12 +1775,12 @@ impl ChatScene {
                         }
                     }
                     let count = r.count.to_string();
-                    draw(
+                    let face = view::reaction_face();
+                    face.draw(
                         s,
-                        rect.x + rect.width as i32 - width(&count, 13) as i32 - 6,
-                        y + 2,
+                        rect.x + rect.width as i32 - face.width(&count) as i32 - 6,
+                        y + 3,
                         &count,
-                        13,
                         if r.mine { LILAC } else { BODY },
                     );
                 }

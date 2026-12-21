@@ -3,7 +3,8 @@
 use super::*;
 use stellarr_client::chat_ops::{Attachment, Poll};
 use stellarr_ui::icons::draw as icon;
-use view::label;
+use stellarr_ui::text::Face;
+use view::{label, label_face};
 
 const ANSWER: u32 = 42;
 const HEADER: u32 = 64;
@@ -66,7 +67,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     s.border(card, 10, 1, LINE);
     let end = x + w as i32 - 14;
     icon(s, "chart", x + 14, y + 13, 16, DIM);
-    label(
+    label_face(
         s,
         x + 36,
         y + 13,
@@ -88,7 +89,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
                 "UMFRAGE · EINE ANTWORT"
             )
         },
-        12,
+        Face::new(11, 600).tracking(40),
         DIM,
     );
     s.with_clip(Rect::new(x + 14, y + 35, w.saturating_sub(28), 22), |s| {
@@ -102,9 +103,10 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
         }
         let ratio = a.votes.min(p.voters) as f64 / p.voters.max(1) as f64;
         let percent = format!("{:.0}%", 100. * ratio);
-        let right = end - width(&percent, 13) as i32;
+        let share = Face::new(13, 600).tabular();
+        let right = end - share.width(&percent) as i32;
         label(s, x + 40, at + 2, right - 4, &a.text, 14, INK);
-        draw(s, right, at + 2, &percent, 13, INK);
+        share.draw(s, right, at + 2, &percent, INK);
         let bar = Rect::new(x + 40, at + 26, w.saturating_sub(54), 5);
         s.rounded(bar, 2, OVER);
         let width = (ratio * bar.width as f64).round() as u32;
@@ -121,13 +123,13 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     );
     let when =
         stellarr_client::chat_ops::agenda::clock::stamp(p.ended_at.as_ref().unwrap_or(&p.ends_at));
-    label(
+    label_face(
         s,
         x + 14,
         at + 4,
         end,
         &format!("{count}   ·   {when}"),
-        12,
+        Face::new(12, 400).tabular(),
         DIM,
     );
     let status = if p.ended_at.is_some() {
@@ -137,18 +139,19 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     } else {
         tr!("Głosuj", "Vote", "Abstimmen")
     };
+    // `.action` is 12.5 px at 550; the size stays whole.
+    let action = Face::new(12, 550);
     let mut right = end;
     if own && p.ended_at.is_none() {
         let text = tr!("Zakończ", "End poll", "Beenden");
-        draw(s, end - width(text, 12) as i32, at + 36, text, 12, BODY);
+        action.draw(s, end - action.width(text) as i32, at + 36, text, BODY);
         right -= 82;
     }
-    draw(
+    action.draw(
         s,
-        right - width(status, 12) as i32,
+        right - action.width(status) as i32,
         at + 36,
         status,
-        12,
         BODY,
     );
 }
@@ -171,26 +174,32 @@ impl ChatScene {
             if f.is_voice_message {
                 icon(s, "play", x + 21, y + 22, 20, LILAC)
             } else if f.content_type == "application/pdf" {
-                draw(s, x + 20, y + 24, "PDF", 11, LILAC)
+                // Centred in the tile; the web's is mono 10 px at 600.
+                let tx = x + 12 + (38 - width("PDF", 11) as i32) / 2;
+                draw(s, tx, y + 24, "PDF", 11, LILAC)
             } else {
                 icon(s, "file", x + 21, y + 22, 20, LILAC)
             }
             x + 62
         };
         let end = x + w as i32;
-        let name = if f.is_voice_message {
-            tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht")
+        // `.att-file .fmeta b` at 13/550, a voice message's `.au-meta b` at 12/500.
+        let (name, face) = if f.is_voice_message {
+            (
+                tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht"),
+                Face::new(12, 500),
+            )
         } else {
-            &f.name
+            (f.name.as_str(), Face::new(13, 550))
         };
-        label(s, left, y + 12, end - 42, name, 14, INK);
-        label(
+        label_face(s, left, y + 12, end - 42, name, face, INK);
+        label_face(
             s,
             left,
             y + 35,
             end - 42,
             &format!("{} KB", f.size.div_ceil(1024)),
-            12,
+            Face::new(12, 400).tabular(),
             DIM,
         );
         icon(s, "download", end - 32, y + 23, 18, DIM);

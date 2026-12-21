@@ -5,6 +5,7 @@
 use super::*;
 use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -70,7 +71,7 @@ impl Reading {
 /// the round arrow before.
 pub(crate) fn jump_size(missed: bool) -> (u32, u32) {
     if missed {
-        (width(web!("message.unread"), 13) + 42, 30)
+        (jump_face().width(web!("message.unread")) + 42, 30)
     } else {
         (34, 34)
     }
@@ -96,14 +97,20 @@ fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let text = web!("message.unread").to_uppercase();
+    let face = Face::new(11, 600).tracking(60);
     let start = left + 22;
-    let end = start + width(&text, 11) as i32 + 10;
+    let end = start + face.width(&text) as i32 + 10;
     s.fill(Rect::new(left, y + 18, 12, 1), BRAND);
-    view::label(s, start, y + 11, right, &text, 11, LILAC);
+    view::label_face(s, start, y + 11, right, &text, face, LILAC);
     s.fill(
         Rect::new(end, y + 18, (right - end).max(0) as u32, 1),
         BRAND,
     );
+}
+
+/// `.tr-jump`: the named pill's 13/600.
+fn jump_face() -> Face {
+    Face::new(13, 600)
 }
 
 /// The rows of the block holding row `i`: its head and the rows grouped under it.
@@ -277,13 +284,13 @@ impl ChatScene {
             if lit {
                 s.rounded(r, round, Color::rgba(255, 255, 255, 25));
             }
-            view::label(
+            view::label_face(
                 s,
                 r.x + 14,
                 r.y + 6,
                 r.x + r.width as i32 - 28,
                 web!("message.unread"),
-                13,
+                jump_face(),
                 ON_BRAND,
             );
             icon(s, "caret", r.x + r.width as i32 - 21, r.y + 9, 13, ON_BRAND);

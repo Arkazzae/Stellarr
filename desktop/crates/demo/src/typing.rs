@@ -114,10 +114,10 @@ impl ChatScene {
         } else {
             format!("{} +{}", p[0].name, p.len() - 1)
         };
-        let right = end - width(suffix, 13) as i32 - 8;
-        view::label(s, x + 6, y + 2, right, &name, 13, LILAC);
-        let at = (x + 6 + width(&name, 13) as i32).min(right) + 5;
-        view::label(s, at, y + 2, end, suffix, 13, BODY)
+        let right = end - width(suffix, 12) as i32 - 8;
+        view::label(s, x + 6, y + 3, right, &name, 12, LILAC);
+        let at = (x + 6 + width(&name, 12) as i32).min(right) + 5;
+        view::label(s, at, y + 3, end, suffix, 12, BODY)
     }
 }
 

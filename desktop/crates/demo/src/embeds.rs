@@ -6,10 +6,7 @@ use stellarr_client::{
     chat_ops::{Embed, preview_destination},
     images,
 };
-use stellarr_ui::{
-    icons::draw as icon,
-    text::{draw_weighted, weighted_width},
-};
+use stellarr_ui::{icons::draw as icon, text::Face};
 
 /// `.att`: no card is wider than 420 px.
 const MOST: u32 = 420;
@@ -64,17 +61,17 @@ fn clean(value: &str, max: usize) -> String {
         })
         .collect()
 }
-/// The domain on one line at 11 px and 600, cut with an ellipsis.
-fn domain(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color) {
-    if weighted_width(text, 11, 600) <= limit {
-        draw_weighted(s, x, y, text, 11, 600, color);
+/// The domain on one line, cut with an ellipsis.
+fn domain(s: &mut Surface, x: i32, y: i32, text: &str, face: Face, limit: u32, color: Color) {
+    if face.width(text) <= limit {
+        face.draw(s, x, y, text, color);
         return;
     }
-    let end = limit.saturating_sub(weighted_width("…", 11, 600));
-    let first = wrap(text, 11, end).next().unwrap_or("");
-    draw_weighted(s, x, y, first, 11, 600, color);
-    let after = x + weighted_width(first, 11, 600) as i32;
-    draw_weighted(s, after, y, "…", 11, 600, color)
+    let end = limit.saturating_sub(face.width("…"));
+    let first = face.wrap(text, end).next().unwrap_or("");
+    face.draw(s, x, y, first, color);
+    let after = x + face.width(first) as i32;
+    face.draw(s, after, y, "…", color)
 }
 fn fit(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color, truncate: bool) {
     if !truncate && width(text, 12) <= limit {
@@ -87,6 +84,22 @@ fn fit(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color, tr
     draw(s, x + width(first, 12) as i32, y, "…", 12, color)
 }
 impl Card {
+    /// `.att-embed .dom` and `b`; a video takes `.ve-meta`'s plain domain
+    /// and 13/550 title, a GIF the caption's plain 11 px.
+    fn host_face(&self) -> Face {
+        if self.video || self.gif.is_some() {
+            Face::regular(11)
+        } else {
+            Face::new(11, 600).tracking(40)
+        }
+    }
+    fn title_face(&self) -> Face {
+        if self.video {
+            Face::new(13, 550)
+        } else {
+            Face::new(14, 600)
+        }
+    }
     pub(super) fn gif(url: &str, id: &str, name: &str) -> Self {
         Self {
             url: url.into(),
@@ -158,7 +171,7 @@ impl Card {
             0
         };
         let max = width.saturating_sub(2 + thumb + 2 * PAD_X);
-        let lines = wrap(&self.title, 14, max).count() as u32;
+        let lines = self.title_face().wrap(&self.title, max).count() as u32;
         let summary = if self.description.is_empty() {
             0
         } else {
@@ -213,11 +226,12 @@ impl Card {
         let mut y = top + PAD_Y as i32;
         let clip = Rect::new(x, y, max, l.text.saturating_sub(2 * PAD_Y));
         s.with_clip(clip, |s| {
-            domain(s, x, y + 3, &self.host, max, DIM);
+            domain(s, x, y + 3, &self.host, self.host_face(), max, DIM);
             y += (DOMAIN_LINE + SPACE) as i32;
-            for line in wrap(&self.title, 14, max) {
+            let title = self.title_face();
+            for line in title.wrap(&self.title, max) {
                 let ink = if active { LILAC } else { INK };
-                draw_weighted(s, x, y + 2, line, 14, 600, ink);
+                title.draw(s, x, y + 2, line, ink);
                 y += TITLE_LINE as i32;
             }
             if !self.description.is_empty() {
@@ -415,7 +429,7 @@ mod tests {
         let l = rich.layout(700);
         assert_eq!((l.width, l.thumb, l.stage), (MOST, 118, 0));
         let max = MOST - 2 - 118 - 2 * PAD_X;
-        let lines = wrap(&rich.title, 14, max).count() as u32;
+        let lines = rich.title_face().wrap(&rich.title, max).count() as u32;
         let summary = wrap(&rich.description, 12, max).take(2).count() as u32;
         assert_eq!(l.height, 2 + words(lines, summary).max(THUMB_HIGH));
         // A narrow window narrows the column and its least height.

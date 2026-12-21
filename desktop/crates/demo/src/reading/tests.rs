@@ -151,7 +151,7 @@ fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
     assert_eq!(c.room().timeline.row_y(first), y);
     let pill = c.latest_rect().unwrap();
     assert_eq!(pill.height, 30);
-    assert_eq!(pill.width, width(web!("message.unread"), 13) + 42);
+    assert_eq!(pill.width, jump_face().width(web!("message.unread")) + 42);
     c.draw(&mut Surface::new(1280, 800));
     click(&mut c, pill.x + 20, pill.y + 15);
     assert!(c.at_bottom() && !c.missed() && c.latest_rect().is_none());

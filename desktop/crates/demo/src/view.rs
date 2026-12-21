@@ -1,6 +1,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
+use stellarr_ui::text::Face;
 
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
@@ -159,6 +160,37 @@ pub(super) fn label(
         draw(s, x, y, value, size, color)
     });
 }
+/// `label` in another face.
+pub(super) fn label_face(
+    s: &mut Surface,
+    x: i32,
+    y: i32,
+    end: i32,
+    value: &str,
+    face: Face,
+    color: Color,
+) {
+    s.with_clip(
+        Rect::new(x, y, (end - x).max(0) as u32, face.size() + 8),
+        |s| face.draw(s, x, y, value, color),
+    );
+}
+/// `.msg-head`: the name at 15/600, 550 for `.sys-name`, the `.msg-tag`
+/// pill at 11/600 and the time at 12 px with tabular figures.
+pub(super) fn name_face(msg: &Row) -> Face {
+    let system = msg.remote.as_ref().is_some_and(|m| m.author_id == "system");
+    Face::new(15, if system { 550 } else { 600 })
+}
+fn tag_face() -> Face {
+    Face::new(11, 600)
+}
+fn time_face() -> Face {
+    Face::new(12, 400).tabular()
+}
+/// A `.react-chip` count: 12 px with tabular figures.
+pub(super) fn reaction_face() -> Face {
+    Face::new(12, 400).tabular()
+}
 impl ChatScene {
     pub fn draw_messages(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
@@ -280,10 +312,9 @@ impl ChatScene {
             let mut start = x;
             if let Some(q) = msg.wire().and_then(|m| m.reply_to.as_ref()) {
                 let name = format!("@{}", q.author_name);
-                let span = stellarr_ui::text::weighted_width(&name, 13, 550).min(180) as i32;
-                s.with_clip(Rect::new(x, top, span as u32, 23), |s| {
-                    stellarr_ui::text::draw_weighted(s, x, top + 2, &name, 13, 550, BODY)
-                });
+                let face = Face::new(13, 550);
+                let span = face.width(&name).min(180) as i32;
+                label_face(s, x, top + 2, x + span, &name, face, BODY);
                 start += span + 6;
             }
             label(
@@ -322,13 +353,12 @@ impl ChatScene {
         let stamp = msg.stamp();
         let tag = msg.tag();
         // `.msg-tag`: 11 px at 600, faint on the overlay, 6 px inside.
-        let badge = tag.map_or(0, |name| {
-            stellarr_ui::text::weighted_width(name, 11, 600) + 12
-        });
+        let badge = tag.map_or(0, |name| tag_face().width(name) + 12);
         let span = g
             .column()
-            .saturating_sub(width(stamp, 12) + 8 + badge + if badge > 0 { 8 } else { 0 });
-        let span = stellarr_ui::text::author_width(msg.name()).min(span);
+            .saturating_sub(time_face().width(stamp) + 8 + badge + if badge > 0 { 8 } else { 0 });
+        let name = name_face(msg);
+        let span = name.width(msg.name()).min(span);
         let mut after = x + span as i32;
         // The web keeps the per-person name in the light theme too, where
         // its light tone falls far under 4.5:1 on the light canvas.
@@ -338,15 +368,15 @@ impl ChatScene {
             identity(user_id).1
         };
         s.with_clip(Rect::new(x, top, span, 24), |s| {
-            stellarr_ui::text::draw_author(s, x, top, msg.name(), ink)
+            name.draw(s, x, top, msg.name(), ink)
         });
         if let Some(tag) = tag {
             let r = Rect::new(after + 8, top + 3, badge, 18);
             s.rounded(r, 5, OVER);
-            stellarr_ui::text::draw_weighted(s, r.x + 6, r.y + 1, tag, 11, 600, DIM);
+            tag_face().draw(s, r.x + 6, r.y + 1, tag, DIM);
             after = r.x + r.width as i32;
         }
-        draw(s, after + 8, top + 5, stamp, 12, DIM);
+        time_face().draw(s, after + 8, top + 5, stamp, DIM);
     }
     pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
         if self.focus.hovered == Some(c) {

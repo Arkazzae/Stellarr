@@ -113,14 +113,8 @@ impl ChatScene {
                 draw(s, x, r.y + 3, emoji, 13, INK);
                 x += width(emoji, 13) as i32;
             }
-            draw(
-                s,
-                x + 5,
-                r.y + 4,
-                &count.to_string(),
-                12,
-                if mine { INK } else { BODY },
-            );
+            let color = if mine { INK } else { BODY };
+            view::reaction_face().draw(s, x + 5, r.y + 4, &count.to_string(), color);
         }
     }
     /// `message.reactionCount`: the emoji and how many reacted with it.

@@ -26,7 +26,9 @@ impl ChatScene {
         let name = Rect::new(
             left + 52,
             top,
-            stellarr_ui::text::author_width(row.name()).min(self.geometry.column()),
+            view::name_face(row)
+                .width(row.name())
+                .min(self.geometry.column()),
             24,
         );
         let face = Rect::new(left, self.row_y(i) + row.face_top(style) as i32, 40, 40);
