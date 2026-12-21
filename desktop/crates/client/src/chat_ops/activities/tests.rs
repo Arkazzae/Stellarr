@@ -112,6 +112,25 @@ async fn signed_in() -> (impl Drop, Api, stellarr_cache::Scope, PathBuf) {
     };
     (server, api, scope, db)
 }
+/// A page's session call as the host page relays it.
+fn relayed(input: Value) -> Value {
+    json!({"kind":"call","input":input})
+}
+/// One bridge request and its answer, as the app hands them over.
+async fn ask(caller: &Caller, body: Value) -> (bool, Value) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    caller.call(
+        body.to_string(),
+        Box::new(move |ok, text| {
+            let _ = tx.send((ok, text));
+        }),
+    );
+    let (ok, text) = tokio::time::timeout(Duration::from_secs(8), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    (ok, serde_json::from_str(&text).unwrap())
+}
 fn sql(db: &Path, query: String) {
     assert!(
         std::process::Command::new("sqlite3")
@@ -231,27 +250,131 @@ async fn real_activity() {
         panic!()
     };
     assert!(!library.activities[0].running);
-    // A package without a declaration is refused before a seat or a file.
+    // A package without a declaration runs as a page, which reads and
+    // writes its room itself through the app.
     let web = new_message_id().to_uppercase();
+    let manifest = manifest
+        .replace("[native:quiz-v1] ", "")
+        .replace("\"orbita\"", "\"orbita-web\"")
+        .replace(
+            "\"seats\"",
+            "\"permissions\": [\"storage.shared\"],\n  \"seats\"",
+        );
     sql(format!("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{web}','https://github.com/test/web','orbita-web','{digest}',1);
- INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{web}','{digest}','commit','release','{}',200);
- INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{web}','{digest}','quiz.json',readfile('{}'));",
-        manifest.replace("[native:quiz-v1] ", "").replace("\"orbita\"", "\"orbita-web\""),
-        package.join("quiz.json").display()));
+ INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{web}','{digest}','commit','release','{manifest}',200);
+ INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{web}','{digest}','index.html',readfile('{}'));",
+        package.join("index.html").display()));
     let View::Catalogue(_, library) = list().await.unwrap() else {
         panic!()
     };
-    let undeclared = library
+    let page = library
         .activities
         .iter()
         .find(|e| e.install.eq_ignore_ascii_case(&web))
         .unwrap()
         .clone();
-    assert_eq!(undeclared.support(), Support::Page);
-    let refused = run(Request::Launch("personal".into(), Box::new(undeclared)))
+    assert_eq!(page.support(), Support::Page);
+    let View::Playing(_, handle, state) = run(Request::Launch("personal".into(), Box::new(page)))
         .await
-        .unwrap();
-    assert!(matches!(refused, View::Refused(_, Some(_), r) if r == Support::Page.reason()));
+        .unwrap()
+    else {
+        panic!()
+    };
+    let shown = state.page().unwrap();
+    assert!(
+        shown.src.starts_with("https://chat.test/_activity/") && shown.src.ends_with("/index.html")
+    );
+    assert_eq!(shown.origin, "https://chat.test");
+    assert_eq!(shown.permissions, ["storage.shared"]);
+    assert!(shown.files);
+    let caller = handle.caller().unwrap();
+    let frame = new_message_id();
+    let (ok, opened) = ask(
+        &caller,
+        relayed(json!({"op":"open","initialState":{},"frame":frame})),
+    )
+    .await;
+    assert!(ok, "{opened}");
+    assert!(
+        opened["me"]["id"]
+            .as_str()
+            .unwrap()
+            .eq_ignore_ascii_case(&scope.user_id)
+    );
+    let seen = state_of(
+        until(
+            &mut rx,
+            |v| matches!(v, View::Update(_, s) if s.presence.players == ["Owner"]),
+        )
+        .await,
+    );
+    assert!(seen.presence.host);
+    // A write and a read of the shared state.
+    let write = json!({"op":"write","sequence":1,"patch":{"n":1},"frame":frame});
+    let (ok, written) = ask(&caller, relayed(write)).await;
+    assert!(ok, "{written}");
+    let (ok, read) = ask(
+        &caller,
+        relayed(json!({"op":"read","after":0,"frame":frame})),
+    )
+    .await;
+    assert!(ok, "{read}");
+    assert_eq!(
+        read["changes"].as_array().unwrap().last().unwrap()["state"],
+        json!({"n":1})
+    );
+    // What the room refuses comes back as the web's frame hears it.
+    let (ok, refused) = ask(&caller, relayed(json!({"op":"dance","frame":frame}))).await;
+    assert!(!ok);
+    assert_eq!(
+        refused,
+        json!({"error":"Unknown session operation.","status":400})
+    );
+    // A shared file goes up and comes back with its type.
+    let put = json!({"kind":"filePut","scope":"mine","name":"notatka.txt","type":"text/plain",
+        "frame":frame,"data":data_encoding::BASE64.encode("Orbita".as_bytes())});
+    let (ok, kept) = ask(&caller, put).await;
+    assert!(ok, "{kept}");
+    let get = json!({"kind":"fileGet","scope":"mine","file":kept["id"],"frame":frame});
+    let (ok, got) = ask(&caller, get).await;
+    assert!(ok, "{got}");
+    assert_eq!(got["type"], "text/plain");
+    assert_eq!(
+        got["data"],
+        data_encoding::BASE64.encode("Orbita".as_bytes())
+    );
+    // A reload lets the old frame go: the room hears it disconnected.
+    assert!(handle.submit(Input::Reload));
+    until(
+        &mut rx,
+        |v| matches!(v, View::Update(_, s) if s.page().is_some_and(|p| p.load == 1)),
+    )
+    .await;
+    let read = |frame: &str| relayed(json!({"op":"read","frame":frame}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (ok, refused) = ask(&caller, read(&frame)).await;
+        if !ok && refused["status"] == 409 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{refused}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The new frame opens; the old one's refusal no longer ends the room.
+    let new = new_message_id();
+    let (ok, opened) = ask(
+        &caller,
+        relayed(json!({"op":"open","initialState":{},"frame":new})),
+    )
+    .await;
+    assert!(ok, "{opened}");
+    let (ok, refused) = ask(&caller, read(&frame)).await;
+    assert!(!ok);
+    assert_eq!(refused["status"], 403);
+    assert!(ask(&caller, read(&new)).await.0);
+    drop(handle);
+    let closed = until(&mut rx, |v| matches!(v, View::Closed(..))).await;
+    assert!(matches!(closed, View::Closed(_, LEFT)));
     let View::Catalogue(_, library) = list().await.unwrap() else {
         panic!()
     };
@@ -398,10 +521,33 @@ mod scripted {
         pub(super) taken: bool,
         /// Launch bodies in the order they came.
         pub(super) launches: Vec<Value>,
+        /// The roster version room answers carry.
+        pub(super) version: i64,
+        /// What the launch says the release may use.
+        pub(super) permissions: Vec<String>,
+        /// Where the launch says the page is, instead of the instance's own.
+        pub(super) src: Option<String>,
+        /// The answer every room call and file transfer gets instead.
+        pub(super) refuse: Option<(u16, String)>,
+        /// Room bodies in the order they came.
+        pub(super) rooms: Vec<Value>,
+        /// Request heads in the order they came.
+        pub(super) heads: Vec<String>,
+        /// Uploads of shared files: their heads and bytes.
+        pub(super) uploads: Vec<(String, Vec<u8>)>,
+        /// Fetches of shared files: their bodies.
+        pub(super) fetches: Vec<Value>,
+        /// The shared file a fetch gets, and its type.
+        pub(super) file: Vec<u8>,
+        pub(super) file_type: String,
     }
     pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
     pub(super) const QUIZ: &str = "[native:quiz-v1] Quiz.";
     pub(super) const PROBE: &str = "[native:probe-v1] Licznik.";
+    /// No declaration: a page.
+    pub(super) const PAGE: &str = "Piaskownica cząstek.";
+    /// The asset key of every launch.
+    pub(super) const KEY: &str = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
     pub(super) fn entry(description: &str) -> Value {
         json!({"install":INSTALL,"name":"Orbita","version":"1.0.0","description":description,
             "running":false,"supported":true,"devices":null,"seats":8,"minPlayers":1,
@@ -410,7 +556,6 @@ mod scripted {
     fn reply(script: &mut Script, path: &str, body: &Value) -> (u16, String) {
         let quiz = include_str!("../../../../../examples/activities/orbita/quiz.json");
         let digest = "c".repeat(64);
-        let key = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
         let people = || {
             json!(
                 script
@@ -420,7 +565,7 @@ mod scripted {
                     .collect::<Vec<_>>()
             )
         };
-        let room = |s: &Script| json!({"changes":[{"revision":s.revision,"state":s.state}],"participants":people()});
+        let room = |s: &Script| json!({"changes":[{"revision":s.revision,"state":s.state}],"participants":people(),"version":s.version});
         if path.ends_with("/list") {
             script.renewals += usize::from(!body["lease"].is_null());
             let mut e = entry(&script.description);
@@ -449,8 +594,12 @@ mod scripted {
             if !script.inside.contains(&"me".to_string()) {
                 script.inside.push("me".into());
             }
-            return (200, json!({"install":INSTALL,"access":"lease","src":format!("https://chat.test/_activity/{key}/index.html"),
-                "title":"Orbita","permissions":[],"embedHosts":[],"host":script.host,"digest":digest}).to_string());
+            let src = script
+                .src
+                .clone()
+                .unwrap_or_else(|| format!("https://chat.test/_activity/{KEY}/index.html"));
+            return (200, json!({"install":INSTALL,"access":"lease","src":src,
+                "title":"Orbita","permissions":script.permissions,"embedHosts":[],"host":script.host,"digest":digest}).to_string());
         }
         if path.contains("/files/") {
             return (
@@ -467,6 +616,7 @@ mod scripted {
             };
         }
         if path.ends_with("/leave") {
+            script.ops.push("(leave)".into());
             script.inside.retain(|id| id != "me");
             return (200, json!({"ok":true}).to_string());
         }
@@ -483,6 +633,10 @@ mod scripted {
         let action = &body["action"];
         let op = action["op"].as_str().unwrap_or_default();
         script.ops.push(op.into());
+        script.rooms.push(body.clone());
+        if let Some(refused) = script.refuse.clone() {
+            return refused;
+        }
         let value = match op {
             "open" => {
                 if script.state.is_null() {
@@ -507,6 +661,29 @@ mod scripted {
         };
         (200, value.to_string())
     }
+    /// Shared files: an upload keeps its head and bytes, a fetch gets the
+    /// script's file with its type in a header.
+    fn store(script: &mut Script, path: &str, head: &str, body: &[u8]) -> Option<Served> {
+        let refused = script
+            .refuse
+            .clone()
+            .map(|(s, t)| (s, t.into_bytes(), String::new()));
+        if path.contains("/storage/files?") {
+            script.uploads.push((head.to_owned(), body.to_vec()));
+            let file = json!({"id":"file-1","name":"plan a.txt","type":"text/plain","size":body.len(),"author":"me","createdAt":1});
+            return Some(refused.unwrap_or((200, file.to_string().into_bytes(), String::new())));
+        }
+        if path.ends_with("/storage/file") {
+            script
+                .fetches
+                .push(serde_json::from_slice(body).unwrap_or_default());
+            let header = format!("x-stellarr-file-type: {}\r\n", script.file_type);
+            return Some(refused.unwrap_or((200, script.file.clone(), header)));
+        }
+        None
+    }
+    /// A status, a body and more header lines.
+    type Served = (u16, Vec<u8>, String);
     pub(super) async fn start(script: Arc<Mutex<Script>>) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -539,28 +716,38 @@ mod scripted {
                                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
                             }
                         }
-                        let body: Value = serde_json::from_slice(&buf[end + 4..end + 4 + length])
-                            .unwrap_or_default();
+                        let raw = buf[end + 4..end + 4 + length].to_vec();
+                        let body: Value = serde_json::from_slice(&raw).unwrap_or_default();
                         buf.drain(..end + 4 + length);
                         let path = head
                             .split_whitespace()
                             .nth(1)
                             .unwrap_or_default()
                             .to_string();
-                        let (status, text) = {
+                        let (status, text, more) = {
                             let mut s = script.lock().unwrap();
                             s.paths.push(path.clone());
+                            s.heads.push(head.clone());
                             if s.down {
-                                (503, "{}".to_string())
+                                (503, b"{}".to_vec(), String::new())
+                            } else if let Some(answer) = store(&mut s, &path, &head, &raw) {
+                                answer
                             } else {
-                                reply(&mut s, &path, &body)
+                                let (status, text) = reply(&mut s, &path, &body);
+                                (status, text.into_bytes(), String::new())
                             }
                         };
+                        // A call that takes its time, without holding the script.
+                        if body["action"]["op"] == "slow" {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
                         let answer = format!(
-                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{text}",
+                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n",
                             text.len()
                         );
-                        if tcp.write_all(answer.as_bytes()).await.is_err() {
+                        if tcp.write_all(answer.as_bytes()).await.is_err()
+                            || tcp.write_all(&text).await.is_err()
+                        {
                             return;
                         }
                     }
@@ -585,6 +772,8 @@ mod scripted {
         (api, scope)
     }
 }
+
+mod pages;
 
 #[test]
 fn declarations_and_seats() {
