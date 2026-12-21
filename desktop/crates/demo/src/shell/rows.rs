@@ -69,20 +69,14 @@ impl ChatScene {
     }
 
     pub(crate) fn paint_header_button(&self, s: &mut Surface, c: Control, r: Rect) {
-        let hover = self.focus.hovered == Some(c);
-        if hover {
-            s.rounded(r, 16, OVER);
-        }
+        let hover = self.rail_hover(c);
+        self.rail_wash(s, r, 16, OVER, hover);
         let (name, size) = match c {
             Invite => ("userAdd", 17),
             Manage => ("edit", 16),
             _ => ("plus", 16),
         };
-        let ink = match (hover, c) {
-            (true, Invite) => LILAC,
-            (true, _) => INK,
-            _ => DIM,
-        };
+        let ink = self.rail_lit(DIM, if c == Invite { LILAC } else { INK }, hover);
         let at = (32 - size) / 2;
         icon(s, name, r.x + at, r.y + at, size as u32, ink);
         if self.focus.focused == Some(c) {
@@ -143,12 +137,10 @@ impl ChatScene {
         if !open && !self.rail_row_hot(Channel(i)) {
             return;
         }
-        let hover = self.focus.hovered == Some(c);
+        let hover = self.rail_hover(c);
         let b = Rect::new(r.x + 5, r.y + 6, 20, 20);
-        if hover {
-            s.rounded(b, 6, ROOM);
-        }
-        let ink = if hover || i == self.active { INK } else { DIM };
+        self.rail_wash(s, b, 6, ROOM, hover);
+        let ink = self.rail_lit(DIM, INK, if i == self.active { 255 } else { hover });
         icon(
             s,
             if open { "caret" } else { "caretR" },
@@ -159,20 +151,20 @@ impl ChatScene {
         );
     }
     pub(crate) fn paint_cog(&self, s: &mut Surface, c: Control, r: Rect) {
-        let hover = self.focus.hovered == Some(c);
-        if hover {
-            s.rounded(r, 6, ROOM);
-        }
+        let hover = self.rail_hover(c);
+        self.rail_wash(s, r, 6, ROOM, hover);
         let active = matches!(c, ChannelCog(i) if i == self.active);
-        let ink = if hover || active { INK } else { DIM };
+        let ink = self.rail_lit(DIM, INK, if active { 255 } else { hover });
         icon(s, "gear", r.x + 4, r.y + 4, 13, ink);
     }
     pub(crate) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         let on = i == self.active;
         let hot = self.rail_row_hot(c);
-        let hover = self.focus.hovered == Some(c);
-        if on || hover {
-            s.rounded(r, 6, if on { ROOM } else { OVER });
+        let hover = self.rail_row(c);
+        if on {
+            s.rounded(r, 6, ROOM);
+        } else {
+            self.rail_wash(s, r, 6, OVER, hover);
         }
         let unread = if on {
             0
@@ -206,7 +198,7 @@ impl ChatScene {
         } else {
             right - 8
         };
-        let ink = if on || hover || unread > 0 { INK } else { BODY };
+        let ink = self.rail_lit(BODY, INK, if on || unread > 0 { 255 } else { hover });
         if unread > 0 && !hot {
             let n = if unread > 99 {
                 "99+".to_string()
@@ -249,17 +241,17 @@ impl ChatScene {
         let room = &v.rooms[i];
         let here = v.current == Some(i);
         let hot = self.rail_row_hot(c);
-        let hover = self.focus.hovered == Some(c);
+        let hover = self.rail_row(c);
         let head = Rect::new(r.x, r.y, r.width, 32);
-        if here || hover {
-            s.rounded(head, 6, if here { ROOM } else { OVER });
+        if here {
+            s.rounded(head, 6, ROOM);
+        } else {
+            self.rail_wash(s, head, 6, OVER, hover);
         }
         let ink = if here {
             MINT
-        } else if hover {
-            INK
         } else {
-            BODY
+            self.rail_lit(BODY, INK, hover)
         };
         icon(
             s,
@@ -300,9 +292,13 @@ impl ChatScene {
             }
             let me = m.user_id == self.shell.me_id;
             let seat = Occupant(i, n);
-            if self.focus.hovered == Some(seat) && self.occupant_movable(&m.user_id) {
-                s.rounded(Rect::new(r.x + 28, y, r.width - 28, 30), 6, OVER);
-            }
+            let lit = self.rail_hover(seat);
+            let wash = if self.occupant_movable(&m.user_id) {
+                lit
+            } else {
+                0
+            };
+            self.rail_wash(s, Rect::new(r.x + 28, y, r.width - 28, 30), 6, OVER, wash);
             let face = Rect::new(r.x + 32, y + 3, 24, 24);
             if here && v.speaking(&m.user_id) {
                 s.border(Rect::new(face.x - 3, face.y - 3, 30, 30), 15, 2, BRAND);
@@ -338,11 +334,9 @@ impl ChatScene {
                 end -= 6;
             }
             let ink = if m.muted {
-                DIM
-            } else if me || self.focus.hovered == Some(seat) {
-                INK
+                self.rail_tone(DIM)
             } else {
-                BODY
+                self.rail_lit(BODY, INK, if me { 255 } else { lit })
             };
             view::label(s, r.x + 64, y + 6, end, &m.display_name, 13, ink);
         }

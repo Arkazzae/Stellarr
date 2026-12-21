@@ -439,38 +439,61 @@ impl ChatScene {
             seen,
         })));
     }
+    /// The one highlighted item: the keyboard's cursor, else the pointer's.
+    pub(in crate::shell) fn channel_menu_lit(&self) -> Option<u8> {
+        let m = self.shell.channel_menu.as_ref()?;
+        m.cursor.map(|k| k as u8).or(match self.focus.hovered {
+            Some(RailMenu(k)) => Some(k),
+            _ => None,
+        })
+    }
+    /// `.ctx`: the raised surface on the web's pop shadow, rising from 97%
+    /// as it fades in over 110 ms.
     pub(crate) fn paint_channel_menu(&self, s: &mut Surface) {
         let Some((card, rows)) = self.channel_menu_layout() else {
             return;
         };
-        let cursor = self.shell.channel_menu.as_ref().and_then(|m| m.cursor);
-        let shade = Rect::new(card.x, card.y + 4, card.width, card.height);
-        s.rounded(shade, 10, Color::rgba(0, 0, 0, 115));
-        s.rounded(card, 10, PANEL);
-        s.border(card, 10, 1, LINE);
+        let rise = self.menu_rise();
+        let a = (rise * 255.0).round() as u8;
+        // `ctxIn` scales from 97% about the card's centre.
+        let inset = |side: u32| ((1.0 - rise) * 0.015 * side as f32).round() as i32;
+        let (dx, dy) = (inset(card.width), inset(card.height));
+        let face = Rect::new(
+            card.x + dx,
+            card.y + dy,
+            (card.width as i32 - 2 * dx).max(0) as u32,
+            (card.height as i32 - 2 * dy).max(0) as u32,
+        );
+        self.rail_pop_shadow(s, face, 10, a);
+        s.rounded(face, 10, fade(self.rail_tone(PANEL), a));
         for (k, (row, entry)) in rows.into_iter().enumerate() {
             let Some(item) = entry else {
-                s.fill(Rect::new(row.x + 4, row.y + 5, row.width - 8, 1), LINE);
+                s.fill(
+                    Rect::new(row.x + 4, row.y + 5, row.width - 8, 1),
+                    fade(self.rail_tone(LINE), a),
+                );
                 continue;
             };
-            let on = cursor == Some(k) || self.focus.hovered == Some(RailMenu(k as u8));
+            let on = self.menu_item_level(k as u8);
             let danger = item == Item::Delete;
-            if on {
+            let wash = if danger {
+                Color::rgba(250, 60, 67, 36)
+            } else {
+                self.rail_tone(OVER)
+            };
+            if on > 0 {
                 s.rounded(
                     row,
                     6,
-                    if danger {
-                        Color::rgba(250, 60, 67, 36)
-                    } else {
-                        OVER
-                    },
+                    fade(wash, (u32::from(on) * u32::from(a) / 255) as u8),
                 );
             }
-            let (ink, mark) = match (danger, on) {
-                (true, _) => (RED, RED),
-                (false, true) => (INK, BODY),
-                (false, false) => (BODY, DIM),
+            let (ink, mark) = if danger {
+                (self.rail_tone(RED), self.rail_tone(RED))
+            } else {
+                (self.rail_lit(BODY, INK, on), self.rail_lit(DIM, BODY, on))
             };
+            let (ink, mark) = (fade(ink, a), fade(mark, a));
             let mid = row.y + row.height as i32 / 2;
             icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
             let end = row.x + row.width as i32 - 9;

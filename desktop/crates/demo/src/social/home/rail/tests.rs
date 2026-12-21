@@ -291,6 +291,8 @@ fn dm_rail_preview() {
                 "hover" => {
                     let r = rect(&s, &Button::Run(Op::Read("dm2".into(), None)));
                     s.event(Event::Move(r.x + 4, r.y + 4), 0);
+                    s.tick(100);
+                    s.tick(200);
                 }
                 "open" => {
                     s.social_result(View::Conversation(
@@ -324,4 +326,29 @@ fn dm_rail_preview() {
             }
         }
     }
+}
+
+#[test]
+fn rail_rows_fade_in_and_tiles_sink_as_on_the_web() {
+    use crate::shell::SideKey;
+    let mut s = scene(1280, 800);
+    let row = rect(&s, &Button::Run(Op::Read("dm1".into(), None)));
+    s.event(Event::Move(row.x + 3, row.y + 4), 0);
+    s.rail_tick(1000);
+    assert_eq!(s.side_hover(SideKey::Row(0)), 0);
+    s.rail_tick(1045);
+    let rising = s.side_hover(SideKey::Row(0));
+    assert!(rising > 0 && rising < 255, "{rising}");
+    assert!(!s.rail_tick(1090));
+    assert_eq!(s.side_hover(SideKey::Row(0)), 255);
+    let tile = rect(&s, &Button::Server(0));
+    s.event(Event::Move(tile.x + 3, tile.y + 4), 2000);
+    s.event(Event::Down, 2000);
+    s.rail_tick(2000);
+    s.rail_tick(2050);
+    let held = s.side_press(SideKey::Server(0));
+    assert!(held > 0 && held < 255, "{held}");
+    assert!(s.side_hover(SideKey::Row(0)) < 255);
+    s.rail_tick(2200);
+    assert_eq!(s.side_press(SideKey::Server(0)), 255);
 }

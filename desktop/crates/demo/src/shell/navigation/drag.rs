@@ -376,7 +376,7 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_tick(&mut self, now: u64) -> bool {
-        self.launcher_tick(now) | self.drag_tick(now)
+        self.launcher_tick(now) | self.drag_tick(now) | self.rail_motion_tick(now)
     }
     fn drag_tick(&mut self, now: u64) -> bool {
         let Some(d) = self

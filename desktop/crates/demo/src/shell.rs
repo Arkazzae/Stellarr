@@ -1,3 +1,4 @@
+mod motion;
 mod navigation;
 mod rows;
 mod servers;
@@ -149,6 +150,7 @@ pub(super) struct Shell {
     pub drag_result: Option<&'static str>,
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
+    motion: motion::Motion,
     channel_menu: Option<navigation::ChannelMenu>,
     pub muted: std::collections::HashSet<String>,
     /// The rail's mute in flight: server, channel and its mark before.
@@ -1505,3 +1507,4 @@ impl ChatScene {
 }
 mod media;
 pub(crate) use media::{Call, ellipsize};
+pub(crate) use motion::{SideKey, fade};

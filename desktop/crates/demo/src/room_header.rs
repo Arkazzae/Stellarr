@@ -108,21 +108,18 @@ impl ChatScene {
             tool(Older, 64, 32);
         }
     }
+    /// `.pill-btn`: the overlay and the ink fade in over 90 ms.
     fn pill(&self, s: &mut Surface, c: Control, r: Rect, name: &str, size: u32, pressed: bool) {
-        let hover = self.focus.hovered == Some(c);
+        let hover = self.rail_hover(c);
         let radius = if c == Menu { 6 } else { r.width / 2 };
-        if hover || pressed {
-            s.rounded(r, radius, OVER);
-        }
+        self.rail_wash(s, r, radius, OVER, if pressed { 255 } else { hover });
         if self.focus.focused == Some(c) {
             s.border(r, radius, 1, LILAC);
         }
         let color = if pressed || c == Roster {
-            LILAC
-        } else if hover {
-            INK
+            self.rail_tone(LILAC)
         } else {
-            BODY
+            self.rail_lit(BODY, INK, hover)
         };
         let x = r.x + (r.width - size) as i32 / 2;
         icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);

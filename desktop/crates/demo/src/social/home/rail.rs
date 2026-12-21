@@ -3,6 +3,7 @@
 //! conversation, the find field, Friends as a channel row, and one row per
 //! conversation with its face, last message, time, and unread count or call.
 use super::*;
+use crate::shell::SideKey;
 use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width};
 
 /// The rail's left edge and width, the same as the server side's.
@@ -75,6 +76,33 @@ impl ChatScene {
             W as u32 - 16,
             height,
         ))
+    }
+    fn side_key(&self, b: &Button) -> Option<SideKey> {
+        Some(match b {
+            Button::Exit => SideKey::Exit,
+            Button::Server(i) => SideKey::Server(*i),
+            Button::NewChat => SideKey::NewChat,
+            Button::Find => SideKey::Find,
+            Button::Friends | Button::Run(Op::Refresh) => SideKey::Friends,
+            Button::Run(Op::Read(id, None)) => {
+                SideKey::Row(self.social.recent().iter().position(|c| &c.id == id)?)
+            }
+            _ => return None,
+        })
+    }
+    /// The rail item under the pointer, and the one held down on it.
+    pub(crate) fn dm_rail_hot(&self) -> (Option<SideKey>, Option<SideKey>) {
+        let p = &self.social;
+        if !p.open {
+            return (None, None);
+        }
+        let hover = p.hover.as_ref().and_then(|b| self.side_key(b));
+        let held = p
+            .pressed
+            .as_ref()
+            .filter(|&b| p.hover.as_ref() == Some(b))
+            .and_then(|b| self.side_key(b));
+        (hover, held)
     }
     pub(super) fn rail_controls(&self, out: &mut Controls) {
         let p = &self.social;
@@ -176,9 +204,10 @@ impl ChatScene {
         if !in_rail || r.x >= X + W {
             return None;
         }
-        let hot = p.hover.as_ref() == Some(b);
         let focused = p.home.focus.as_ref() == Some(b);
-        let pressed = hot && p.pressed.as_ref() == Some(b);
+        let key = self.side_key(b);
+        let hot = key.map_or(0, |k| self.side_hover(k));
+        let pressed = key.map_or(0, |k| self.side_press(k));
         // A scrolling item paints at its full place, cut to the view.
         if r.x == X + 8
             && let Some(full) = self.rail_place(b)
@@ -192,7 +221,7 @@ impl ChatScene {
         match b {
             Button::Exit => {
                 self.column_tile(s, r, true, hot, pressed);
-                let shift = if pressed { 3 } else { 0 };
+                let shift = i32::from(pressed) * 3 / 255;
                 icon(s, "thread", r.x + 13, r.y + 13 + shift, 20, INK);
                 let count = self.direct_unread();
                 if count > 0 {
@@ -204,16 +233,14 @@ impl ChatScene {
                 self.server_face(s, r, *i, hot, pressed);
             }
             Button::NewChat => {
-                if hot {
-                    s.rounded(r, 16, OVER);
-                }
+                self.rail_wash(s, r, 16, OVER, hot);
                 icon(
                     s,
                     "edit",
                     r.x + 8,
                     r.y + 8,
                     16,
-                    if hot { INK } else { BODY },
+                    self.rail_lit(BODY, INK, hot),
                 );
             }
             _ => return None,
@@ -229,7 +256,7 @@ impl ChatScene {
         s: &mut Surface,
         b: &Button,
         r: Rect,
-        hot: bool,
+        hot: u8,
         focused: bool,
     ) -> Option<bool> {
         let p = &self.social;
@@ -237,10 +264,12 @@ impl ChatScene {
             Button::Find => self.paint_find(s, r, hot),
             Button::Friends | Button::Run(Op::Refresh) => {
                 let on = p.conversation.is_none();
-                if on || hot {
-                    s.rounded(r, 6, if on { ROOM } else { OVER });
+                if on {
+                    s.rounded(r, 6, ROOM);
+                } else {
+                    self.rail_wash(s, r, 6, OVER, hot);
                 }
-                let ink = if on || hot { INK } else { BODY };
+                let ink = self.rail_lit(BODY, INK, if on { 255 } else { hot });
                 icon(s, "users", r.x + 8, r.y + 8, 16, if on { INK } else { DIM });
                 let pending = p.badge() as u64;
                 let mut end = r.x + r.width as i32 - 8;
@@ -257,14 +286,14 @@ impl ChatScene {
         }
         Some(true)
     }
-    fn paint_find(&self, s: &mut Surface, r: Rect, hot: bool) {
+    fn paint_find(&self, s: &mut Surface, r: Rect, hot: u8) {
         let p = &self.social;
         let field = &p.home.recent;
         s.rounded(r, 6, FIELD);
         if p.home.find {
             s.border(r, 6, 1, BRAND);
-        } else if hot {
-            s.border(r, 6, 1, LINE);
+        } else if hot > 0 {
+            s.border(r, 6, 1, crate::shell::fade(self.rail_tone(LINE), hot));
         }
         icon(s, "search", r.x + 8, r.y + 8, 15, DIM);
         let x = r.x + 32;
@@ -325,7 +354,7 @@ impl ChatScene {
             flat
         }
     }
-    fn paint_conversation(&self, s: &mut Surface, r: Rect, id: &str, hot: bool) {
+    fn paint_conversation(&self, s: &mut Surface, r: Rect, id: &str, hot: u8) {
         let p = &self.social;
         let Some(c) = p.list.conversations.iter().find(|c| c.id == id) else {
             return;
@@ -333,14 +362,14 @@ impl ChatScene {
         let user = p.user(&c.peer.id).unwrap_or(&c.peer);
         let current = p.current().is_some_and(|cur| cur.id == id);
         let ground = if current {
-            ROOM
-        } else if hot {
-            OVER
+            self.rail_tone(ROOM)
         } else {
-            PANEL
+            self.rail_lit(PANEL, OVER, hot)
         };
-        if current || hot {
+        if current {
             s.rounded(r, 6, ground);
+        } else {
+            self.rail_wash(s, r, 6, OVER, hot);
         }
         let face = Rect::new(r.x + 8, r.y + 6, 32, 32);
         view::avatar(self, s, face.x, face.y, 32, &user.id, None);
@@ -377,7 +406,7 @@ impl ChatScene {
             name_x += 17;
         }
         // `.dm-name`: 14 px at 500, or 600 while unread.
-        let ink = if unread || current || hot { INK } else { BODY };
+        let ink = self.rail_lit(BODY, INK, if unread || current { 255 } else { hot });
         let weight = if unread { 600 } else { 500 };
         s.with_clip(
             Rect::new(name_x, r.y, (name_end - name_x).max(0) as u32, 26),

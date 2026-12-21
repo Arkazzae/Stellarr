@@ -352,40 +352,40 @@ impl ChatScene {
             if let Some(preview) = &shifted
                 && c == preview.handle
             {
+                // `.drag-chosen`: lifted on the overlay with a soft shadow.
                 let rect = preview.rect;
                 s.with_clip(rail, |s| {
-                    s.rounded(
-                        Rect::new(rect.x, rect.y + 4, rect.width, rect.height),
-                        6,
-                        CANVAS,
-                    );
+                    s.shadow(rect, 6, 4, 14, Color::rgba(0, 0, 0, 115));
                     s.rounded(rect, 6, OVER);
                 });
             }
             match c {
                 Server(i) => self.paint_server(s, c, r, i),
                 RailSettings(None) | Manage | Invite => self.paint_header_button(s, c, r),
+                // `.rail-add`: fades in with its caption's hover.
                 RailSettings(Some(i)) => s.with_clip(rail, |s| {
-                    if self.focus.hovered == Some(c)
-                        || self.focus.hovered == Some(Group(i))
-                        || self.focus.focused == Some(c)
-                    {
-                        if self.focus.hovered == Some(c) {
-                            s.rounded(r, 5, OVER);
-                        }
-                        icon(
-                            s,
-                            if self.section_heading(i) {
-                                "gear"
-                            } else {
-                                "plus"
-                            },
-                            r.x + 4,
-                            r.y + 4,
-                            14,
-                            DIM,
-                        );
+                    let shown = if self.focus.focused == Some(c) {
+                        255
+                    } else {
+                        self.rail_row(Group(i))
+                    };
+                    if shown == 0 {
+                        return;
                     }
+                    let hover = self.rail_hover(c);
+                    self.rail_wash(s, r, 6, OVER, hover.min(shown));
+                    icon(
+                        s,
+                        if self.section_heading(i) {
+                            "gear"
+                        } else {
+                            "plus"
+                        },
+                        r.x + 4,
+                        r.y + 4,
+                        14,
+                        crate::shell::fade(self.rail_lit(DIM, INK, hover), shown),
+                    );
                 }),
                 Group(_) | VoiceGroup => s.with_clip(rail, |s| self.paint_caption(s, c, r)),
                 ThreadList(i) => s.with_clip(rail, |s| self.paint_thread_toggle(s, c, r, i)),
@@ -412,9 +412,7 @@ impl ChatScene {
                     } else {
                         LILAC
                     };
-                    if self.focus.hovered == Some(c) || self.focus.focused == Some(c) {
-                        s.rounded(r, 6, OVER);
-                    }
+                    self.rail_wash(s, r, 6, OVER, self.rail_hover(c));
                     icon(
                         s,
                         if level == 0 {
@@ -429,7 +427,19 @@ impl ChatScene {
                     );
                     draw(s, r.x + 16, r.y + 2, &format!("{level}%"), 12, color)
                 }),
-                Admin => self.button(s, c, r, "gear"),
+                Admin => {
+                    let hover = self.rail_hover(c);
+                    self.rail_wash(s, r, 6, OVER, hover);
+                    let at = (r.width as i32 - 18) / 2;
+                    icon(
+                        s,
+                        "gear",
+                        r.x + at,
+                        r.y + at,
+                        18,
+                        self.rail_lit(BODY, INK, hover),
+                    );
+                }
                 Social | Directory | Launch(_) => self.paint_column_tile(s, c, r),
                 AccountMenu => {
                     if self.focus.hovered == Some(c) {

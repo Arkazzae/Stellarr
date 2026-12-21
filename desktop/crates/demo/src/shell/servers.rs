@@ -1,7 +1,9 @@
 //! The server column as the web draws it: the conversations tile with its
 //! unread count, server tiles standing on their edge, and the launcher whose
 //! tiles rise from the foot of the column. Names show as tooltips on hover.
+use super::motion::{fade, mix};
 use super::*;
+use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{draw_heavy, heavy_width};
 
@@ -21,42 +23,27 @@ const RISE_MS: u64 = 180;
 const STAGGER_MS: u64 = 40;
 const ITEMS: u8 = 3;
 
-fn mix(a: Color, b: Color, p: u32) -> Color {
-    let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
-    Color::rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
-}
-fn fade(c: Color, a: u8) -> Color {
-    Color::rgba(c.r, c.g, c.b, (u32::from(c.a) * u32::from(a) / 255) as u8)
-}
-// Palette slots, as in the role constants of the crate root.
-const PANEL_SLOT: usize = 1;
-const LINE_SLOT: usize = 3;
-const INK_SLOT: usize = 4;
-const BODY_SLOT: usize = 5;
-const BRAND_SLOT: usize = 7;
-const OVER_SLOT: usize = 10;
-const CANVAS_SLOT: usize = 13;
 fn launcher_control(c: Option<Control>) -> bool {
     matches!(c, Some(Directory | Launch(_)))
 }
 
 impl ChatScene {
-    fn tone(&self, slot: usize) -> Color {
-        self.appearance.colors[slot]
-    }
     /// `--accent-edge`: the accent 40% toward black in oklab, about half its
     /// sRGB value.
     pub(in crate::shell) fn accent_edge(&self) -> Color {
-        mix(self.tone(BRAND_SLOT), Color::rgb(0, 0, 0), 52)
+        mix(self.rail_tone(BRAND), Color::rgb(0, 0, 0), 133)
     }
     /// `--accent-soft` over the column: the accent at 14% on the canvas.
     fn accent_soft(&self) -> Color {
-        mix(self.tone(CANVAS_SLOT), self.tone(BRAND_SLOT), 14)
+        mix(self.rail_tone(CANVAS), self.rail_tone(BRAND), 36)
+    }
+    /// `--line-strong`: the line 10% toward the ink.
+    fn rail_line_strong(&self) -> Color {
+        mix(self.rail_tone(LINE), self.rail_tone(INK), 26)
     }
     /// `--rail-edge`: the raised surface mixed 30% toward a strong line.
     pub(in crate::shell) fn rail_edge(&self) -> Color {
-        let strong = mix(self.tone(LINE_SLOT), self.tone(INK_SLOT), 10);
-        mix(self.tone(PANEL_SLOT), strong, 30)
+        mix(self.rail_tone(PANEL), self.rail_line_strong(), 77)
     }
     pub(crate) fn launcher_open(&self) -> bool {
         self.live.is_some()
@@ -168,21 +155,18 @@ impl ChatScene {
     }
 
     fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) {
-        let hover = self.focus.hovered == Some(c);
-        let pressed = hover && self.focus.pressed == Some(c);
-        self.column_tile(s, r, on, hover || open, pressed);
+        let hot = if open { 255 } else { self.rail_hover(c) };
+        self.column_tile(s, r, on, hot, self.rail_press(c));
     }
     /// One column tile in a given state, for both sides of the app: the
-    /// accent edge and pill when `on`, the overlay when `hot`, and a press
-    /// that sinks the face onto its edge.
-    pub(crate) fn column_tile(&self, s: &mut Surface, r: Rect, on: bool, hot: bool, pressed: bool) {
-        let r = if pressed {
-            Rect::new(r.x, r.y + 3, r.width, r.height)
-        } else {
-            r
-        };
-        let radius = if hot { 14 } else { 16 };
-        if !pressed {
+    /// accent edge and pill when `on`, the overlay coming in with `hot`, and
+    /// a press that sinks the face onto its edge, each out of 255. Hovered,
+    /// the corners tighten from 16 to 14 px.
+    pub(crate) fn column_tile(&self, s: &mut Surface, r: Rect, on: bool, hot: u8, pressed: u8) {
+        let sink = i32::from(pressed) * 3 / 255;
+        let face = Rect::new(r.x, r.y + sink, r.width, r.height);
+        let radius = 16 - (u32::from(hot) * 2 + 127) / 255;
+        if sink < 3 {
             let edge = if on {
                 self.accent_edge()
             } else {
@@ -192,14 +176,12 @@ impl ChatScene {
         }
         let fill = if on {
             self.accent_soft()
-        } else if hot {
-            OVER
         } else {
-            PANEL
+            self.rail_lit(PANEL, OVER, hot)
         };
-        s.rounded(r, radius, fill);
+        s.rounded(face, radius, fill);
         if on {
-            s.rounded(Rect::new(-3, r.y + 8, 7, 30), 3, BRAND);
+            s.rounded(Rect::new(-3, face.y + 8, 7, 30), 3, BRAND);
         }
     }
     /// `.srv-badge`: a 20 px content box with 5 px padding and a 2 px canvas
@@ -222,19 +204,15 @@ impl ChatScene {
     pub(crate) fn paint_server(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         s.with_clip(self.server_clip(), |s| {
             let on = i == self.shell.server;
-            let hover = self.focus.hovered == Some(c);
-            let pressed = hover && self.focus.pressed == Some(c);
             self.tile(s, c, r, on, false);
-            self.server_face(s, r, i, on || hover, pressed);
+            let lit = if on { 255 } else { self.rail_hover(c) };
+            self.server_face(s, r, i, lit, self.rail_press(c));
         })
     }
-    /// A server's icon, or its initials when it has none.
-    pub(crate) fn server_face(&self, s: &mut Surface, r: Rect, i: usize, lit: bool, pressed: bool) {
-        let r = if pressed {
-            Rect::new(r.x, r.y + 3, 46, 46)
-        } else {
-            r
-        };
+    /// A server's icon, or its initials when it has none, brightening with
+    /// `lit` and sinking with `pressed`, out of 255.
+    pub(crate) fn server_face(&self, s: &mut Surface, r: Rect, i: usize, lit: u8, pressed: u8) {
+        let r = Rect::new(r.x, r.y + i32::from(pressed) * 3 / 255, 46, 46);
         if let Some(path) = self.shell.server_icons.get(&i)
             && self.draw_server_icon(s, path, r)
         {
@@ -252,21 +230,17 @@ impl ChatScene {
             r.y + 14,
             &mark,
             14,
-            if lit { INK } else { BODY },
+            self.rail_lit(BODY, INK, lit),
         );
     }
     /// The conversations tile, the launcher tile and the launcher's items.
     pub(crate) fn paint_column_tile(&self, s: &mut Surface, c: Control, r: Rect) {
-        let hover = self.focus.hovered == Some(c);
-        let shift = if hover && self.focus.pressed == Some(c) {
-            3
-        } else {
-            0
-        };
+        let hover = self.rail_hover(c);
+        let shift = i32::from(self.rail_press(c)) * 3 / 255;
         match c {
             Social => {
                 self.tile(s, c, r, false, false);
-                let ink = if hover { INK } else { BODY };
+                let ink = self.rail_lit(BODY, INK, hover);
                 icon(s, "thread", r.x + 13, r.y + 13 + shift, 20, ink);
                 let count = self.direct_unread();
                 if count > 0 {
@@ -279,44 +253,51 @@ impl ChatScene {
             Directory => {
                 let open = self.launcher_open();
                 self.tile(s, c, r, false, open);
-                let ink = if hover || open { INK } else { BODY };
+                let ink = self.rail_lit(BODY, INK, if open { 255 } else { hover });
                 icon(s, "launcher", r.x + 13, r.y + 13 + shift, 20, ink);
             }
             Launch(k) => {
                 let (name, ..) = Self::launch_item(k);
                 let delay = STAGGER_MS * u64::from(ITEMS - 1 - k);
+                // `srvTileIn`: up 10 px from 92% of its size, fading in.
                 let p = self
                     .shell
                     .launcher
                     .opened
                     .filter(|_| !self.images.reduce)
-                    .map_or(255, |t| {
+                    .map_or(1.0, |t| {
                         let since = self.shell.launcher.now.saturating_sub(t + delay);
-                        (since.min(RISE_MS) * 255 / RISE_MS) as u32
+                        standard(since as f32 / RISE_MS as f32)
                     });
-                let a = p as u8;
-                let lift = (10 * (255 - p) / 255) as i32;
-                let t = Rect::new(r.x + 1, r.y + lift, 44, 44);
-                let ink = if hover { INK_SLOT } else { BODY_SLOT };
-                s.rounded(
-                    Rect::new(t.x, t.y + 10, 44, 44),
-                    16,
-                    Color::rgba(0, 0, 0, (97 * p / 255) as u8),
+                let a = (p * 255.0).round() as u8;
+                let lift = (10.0 * (1.0 - p)).round() as i32;
+                let side = (44.0 * (0.92 + 0.08 * p)).round() as u32;
+                let inset = (44 - side as i32) / 2;
+                let t = Rect::new(r.x + 1 + inset, r.y + lift + inset, side, side);
+                s.shadow(
+                    t,
+                    14,
+                    8,
+                    22,
+                    Color::rgba(0, 0, 0, (97 * u32::from(a) / 255) as u8),
                 );
                 s.rounded(
-                    Rect::new(t.x, t.y + 3, 44, 44),
+                    Rect::new(t.x, t.y + 3, side, side),
                     14,
                     fade(self.rail_edge(), a),
                 );
-                let fill = self.tone(if hover { OVER_SLOT } else { PANEL_SLOT });
-                s.rounded(t, 14, fade(fill, a));
-                let line = mix(
-                    self.tone(LINE_SLOT),
-                    self.tone(INK_SLOT),
-                    if hover { 10 } else { 0 },
-                );
+                s.rounded(t, 14, fade(self.rail_lit(PANEL, OVER, hover), a));
+                let line = mix(self.rail_tone(LINE), self.rail_line_strong(), hover);
                 s.border(t, 14, 1, fade(line, a));
-                icon(s, name, t.x + 12, t.y + 12, 19, fade(self.tone(ink), a));
+                let ink = fade(self.rail_lit(BODY, INK, hover), a);
+                icon(
+                    s,
+                    name,
+                    t.x + side as i32 / 2 - 10,
+                    t.y + side as i32 / 2 - 10,
+                    19,
+                    ink,
+                );
                 if self.focus.focused == Some(c) {
                     s.border(Rect::new(t.x - 4, t.y - 4, 52, 52), 17, 2, BRAND);
                 }
@@ -346,11 +327,7 @@ impl ChatScene {
         let x = self.geometry.servers.width as i32 + 6;
         let room = (self.geometry.w as i32 - x - 6).max(0) as u32;
         let card = Rect::new(x, top, w.min(320).min(room), h as u32);
-        s.rounded(
-            Rect::new(card.x, card.y + 4, card.width, card.height),
-            8,
-            Color::rgba(0, 0, 0, 90),
-        );
+        self.rail_pop_shadow(s, card, 8, 255);
         s.rounded(card, 8, CANVAS);
         s.border(card, 8, 1, LINE);
         view::label(s, x + 10, top + 6, x + card.width as i32 - 8, name, 13, INK);

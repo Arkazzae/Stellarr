@@ -549,6 +549,8 @@ fn rail_preview() {
             .unwrap()
             .1;
         s.event(Event::Move(r.x + 20, r.y + 10), 0);
+        s.tick(100);
+        s.tick(200);
         shot(&s, &dir, "hover");
         s.social
             .list
@@ -977,4 +979,112 @@ fn row_cog_and_header_invite_follow_permissions() {
         s.sheet_target().map(|t| (t.0, t.1)),
         Some((Scope::Server, Pane::Overview))
     );
+}
+
+#[test]
+fn the_channel_menu_rises_and_its_highlight_fades() {
+    let mut s = scene();
+    open_menu(&mut s, Channel(1));
+    assert!(s.rail_tick(1000));
+    assert_eq!(s.menu_rise(), 0.0);
+    s.rail_tick(1055);
+    let half = s.menu_rise();
+    assert!(half > 0.0 && half < 1.0, "{half}");
+    s.rail_tick(1110);
+    assert_eq!(s.menu_rise(), 1.0);
+    let item = s
+        .controls()
+        .into_iter()
+        .find(|(c, _)| *c == RailMenu(0))
+        .unwrap()
+        .1;
+    s.event(Event::Move(item.x + 10, item.y + 5), 1200);
+    assert!(s.rail_tick(1200));
+    s.rail_tick(1245);
+    let lit = s.menu_item_level(0);
+    assert!(lit > 0 && lit < 255, "{lit}");
+    assert!(!s.rail_tick(1290));
+    assert_eq!(s.menu_item_level(0), 255);
+}
+
+#[test]
+fn reduced_motion_opens_the_channel_menu_at_once() {
+    let mut s = scene();
+    s.images.reduce = true;
+    open_menu(&mut s, Channel(1));
+    assert!(!s.rail_tick(20));
+    assert_eq!(s.menu_rise(), 1.0);
+}
+
+#[test]
+#[ignore = "writes rail motion previews to STELLARR_PREVIEW_DIR"]
+fn rail_motion_preview() {
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+    s.servers(
+        vec!["Test".into(), "Klub Nocny".into(), "Pracownia".into()],
+        0,
+    );
+    s.unread(vec![0, 3]);
+    let at = |s: &ChatScene, c: Control| {
+        let r = s
+            .controls()
+            .into_iter()
+            .find(|(row, _)| *row == c)
+            .unwrap()
+            .1;
+        Event::Move(r.x + 20, r.y + 12)
+    };
+    // A row half way into its highlight while the last one leaves.
+    let e = at(&s, Channel(0));
+    s.event(e, 1000);
+    s.tick(1000);
+    s.tick(1200);
+    let e = at(&s, Channel(1));
+    s.event(e, 2000);
+    s.tick(2000);
+    s.tick(2030);
+    shot(&s, &dir, "motion-hover");
+    // A server tile half way down onto its edge.
+    let e = at(&s, Server(1));
+    s.event(e, 3000);
+    s.event(Event::Down, 3000);
+    s.tick(3000);
+    s.tick(3040);
+    shot(&s, &dir, "motion-press");
+    s.event(Event::Leave, 3100);
+    s.focus.pressed = None;
+    s.tick(4000);
+    // The launcher's tiles rising, the highest first as on the web.
+    let e = at(&s, Directory);
+    s.event(e, 5000);
+    s.tick(5000);
+    s.tick(5100);
+    shot(&s, &dir, "motion-launcher");
+    s.event(Event::Leave, 5200);
+    s.tick(6000);
+    // The channel menu fading in.
+    open_menu(&mut s, Channel(1));
+    s.tick(7000);
+    s.tick(7040);
+    shot(&s, &dir, "motion-menu");
+    s.event(Event::Key(Key::Escape), 7100);
+    s.event(Event::Leave, 7100);
+    s.tick(8000);
+    // Keyboard focus on a channel row, a caption and a header pill.
+    for (target, name) in [
+        (Channel(1), "focus-channel"),
+        (Group(0), "focus-caption"),
+        (Notifications, "focus-header"),
+        (Server(1), "focus-server"),
+    ] {
+        let mut steps = 0;
+        while s.focus.focused != Some(target) && steps < 200 {
+            s.event(Event::Tab { reverse: false }, 9000);
+            steps += 1;
+        }
+        s.tick(9000);
+        shot(&s, &dir, name);
+    }
 }
