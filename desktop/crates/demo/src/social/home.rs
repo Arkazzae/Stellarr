@@ -329,14 +329,17 @@ impl ChatScene {
         let p = &self.social;
         let has = |b: &Button| controls.iter().any(|(c, ..)| c == b);
         let mut out = Controls::new();
-        if p.security.is_none() && has(&Button::Card) {
+        if p.security.is_none() && p.friends.ask.is_none() && has(&Button::Card) {
             // A row's menu keeps the focus inside.
             self.menu_controls(&mut out)
         } else {
             let rail = has(&Button::Exit);
             let page = has(&Button::Tab(Tab::Add));
+            // The answers to an incoming call lie over all of it.
+            let call = |b: &Button| matches!(b, Button::Answer | Button::Run(Op::Decline(_)));
+            out.extend(controls.iter().filter(|(b, ..)| call(b)).cloned());
             if rail {
-                out = self.dm_pop_controls();
+                out.extend(self.dm_pop_controls());
                 self.rail_list(&mut out, true)
             }
             if page {
@@ -344,7 +347,7 @@ impl ChatScene {
                 self.nearby_controls(&mut out, true)
             } else if !(rail && self.rail_only()) {
                 let side = if rail { self.side_width() } else { 0 };
-                let own = |b: &Button| rail && matches!(b, Button::Footer(_));
+                let own = |b: &Button| call(b) || rail && matches!(b, Button::Footer(_));
                 let rest = controls.iter().filter(|(b, r, _)| r.x >= side && !own(b));
                 out.extend(rest.cloned())
             }

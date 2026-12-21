@@ -96,6 +96,7 @@ impl ChatScene {
         let l = self.question_layout(q);
         out.push((q.cancel.clone(), l.cancel, web!("common.cancel")));
         out.push((q.agree.0.clone(), l.agree, q.agree.1));
+        out.push((Button::Card, l.card, ""));
     }
     /// The wheel turns the open question if it is too long for its card.
     pub(super) fn question_wheel(&mut self, delta: i64) {
@@ -213,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_low_window_scrolls_the_question_and_keeps_the_answers() {
-        for (w, h) in [(360, 300), (767, 260), (1280, 260)] {
+        for (w, h) in [(360, 300), (767, 230), (1280, 230)] {
             let mut scene = asked(w, h);
             let whole = Rect::new(0, 0, w, h);
             let (cancel, agree) = answers(&scene);

@@ -348,7 +348,7 @@ impl ChatScene {
             Button::Scrim | Button::Card => return None,
             // Read as the server rail reads its footer.
             Button::Footer(c) => self.footer_words(*c)?.0,
-            Button::Back | Button::HideProfile => web!("common.close").into(),
+            Button::Back | Button::HideProfile | Button::Dismiss => web!("common.close").into(),
             Button::Chat => self.chat_name(),
             Button::HideChat => web!("dm.closeChat").into(),
             Button::Exit => web!("shell.friendsAndMessages").into(),

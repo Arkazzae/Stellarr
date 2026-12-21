@@ -679,6 +679,8 @@ macro_rules! web {
     ("e2ee.safety.close") => { tr!("Zamknij", "Close", "Schließen") };
     ("e2ee.safety.detail") => { tr!("Porównajcie te liczby na żywo albo w rozmowie głosowej. Jeśli u Was obojga są takie same, nikt nie podmienił kluczy po drodze.", "Compare these numbers in person or on a voice call. If they are the same for both of you, nobody swapped your keys on the way.", "Vergleichen Sie diese Zahlen persönlich oder in einem Sprachanruf. Stimmen sie auf beiden Seiten überein, wurden die Schlüssel unterwegs nicht ausgetauscht.") };
     ("e2ee.safety.differ") => { tr!("Liczby się różnią", "The numbers differ", "Die Zahlen unterscheiden sich") };
+    ("e2ee.safety.failed") => { tr!("Nie udało się pobrać kluczy. Spróbuj ponownie.", "The keys could not be fetched. Try again.", "Die Tasten konnten nicht abgerufen werden. Versuchen Sie es noch einmal.") };
+    ("e2ee.safety.loading") => { tr!("Liczę kod…", "Working out the code…", "Den Code ausarbeiten...") };
     ("e2ee.safety.mismatch") => { tr!("Wysyłanie jest zablokowane. Porównajcie liczby poza Stellarr, zanim potwierdzicie zgodność.", "Sending is blocked. Compare the numbers outside Stellarr before confirming a match.", "Das Senden ist gesperrt. Vergleichen Sie die Zahlen außerhalb von Stellarr, bevor Sie sie bestätigen.") };
     ("e2ee.safety.same") => { tr!("Liczby są takie same", "The numbers match", "Die Zahlen stimmen überein") };
     ("e2ee.safety.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };

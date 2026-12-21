@@ -170,6 +170,10 @@ impl ChatScene {
     }
     /// Brings the row the keyboard went to into view.
     pub(super) fn follow_row(&mut self) {
+        if self.social.security.is_some() {
+            self.follow_step();
+            return;
+        }
         let Some(focus) = &self.social.home.focus else {
             return;
         };
@@ -464,12 +468,13 @@ mod tests {
                 scene.event(Event::Move(body.x + 20, body.y + 20), 0);
                 scene.event(Event::Scroll(-9999), 0);
                 scene.event(Event::Scroll(-9999), 0);
-                let first = scene.profile_rows(scene.shown_person().unwrap()).remove(0);
-                let hidden = rect(&scene, &first.button).unwrap().height == 0;
-                assert_eq!(hidden, h == 300, "{w}×{h}");
-                scene.event(Event::Scroll(640), 0);
-                scene.event(Event::Scroll(640), 0);
+                assert_eq!(scene.social.slid.1, 0);
                 let block = Button::Ask(Op::Block("maja".into()));
+                if h == 300 {
+                    assert_eq!(rect(&scene, &block).unwrap().height, 0, "{w}×{h}");
+                }
+                scene.event(Event::Scroll(640), 0);
+                scene.event(Event::Scroll(640), 0);
                 assert!(rect(&scene, &block).unwrap().height >= 32);
             }
         }

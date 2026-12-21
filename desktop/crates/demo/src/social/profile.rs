@@ -251,10 +251,10 @@ mod tests {
             .unwrap()
             .1;
         crate::social::tests::click(&mut c, unlock);
-        c.event(Event::Text("code".into()), 0);
+        c.event(Event::Text("A".repeat(64)), 0);
         c.event(Event::Key(Key::Enter), 0);
         assert!(
-            matches!(c.take_action(),Some(Action::Social(Op::Unlock(_,_,s))) if s.reveal()=="code")
+            matches!(c.take_action(),Some(Action::Social(Op::Unlock(_,_,s))) if s.reveal()=="A".repeat(64))
         );
         c.social_result(View::Unlocked("dm".into(), page()));
         assert!(c.take_profile_send().is_none());

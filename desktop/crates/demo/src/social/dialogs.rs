@@ -1,19 +1,27 @@
 //! The encryption steps as modal cards over the conversation, laid out like
 //! `EncryptionDialogs` on web: a header with the title, its sentence and a
 //! close button (the safety code adds the mascot and reads down the middle),
-//! a body with the one field, code or note the step is about, and a foot
-//! with cancel and the step's own button.
+//! a body with the field, code or note the step is about, and a foot with
+//! cancel and the step's own button. Over a phone the card is the whole
+//! window. In a low one the body scrolls and the foot stays.
 //!
 //! The cards only draw [`Security`]: the state, the one secret field
 //! `Panel::field` and every rule about clearing it stay where they were.
 use super::*;
 use stellarr_client::social::Moment;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
 /// As `.enc-dialog .am-card` on web.
-const CARD: u32 = 448;
+const CARD: i32 = 448;
 const PIN: usize = 6;
+/// Between the parts of a body.
+const GAP: i32 = 16;
+/// The least of a body that is worth scrolling under a header that stays.
+const LEAST: i32 = 96;
+/// `.fld-lab` with the space under it, and a `.set-input` of one line.
+const LABEL: i32 = 27;
+const INPUT: i32 = 46;
 /// `.fld-lab`: 11/700, 0.09 em apart.
 fn field_label() -> Face {
     Face::new(11, 700).tracking(90)
@@ -21,6 +29,10 @@ fn field_label() -> Face {
 /// `.dlg-foot`'s buttons: 14 px at the button's own 600.
 fn foot_face() -> Face {
     Face::new(14, 600)
+}
+/// `.enc-link`.
+fn link_face() -> Face {
+    Face::new(13, 500)
 }
 
 /// What a card holds between its header and its foot.
@@ -30,20 +42,63 @@ enum Body {
         label: &'static str,
         pin: bool,
     },
-    /// The safety code in groups of five under the two faces.
+    /// The safety code in groups of five under the two faces; empty while
+    /// it is being worked out.
     Code(String),
-    /// A new recovery code and the box that says it was saved.
-    Recovery(String),
+    /// A new recovery code, the box that says it was saved and, for an
+    /// account that has one, the password.
+    Recovery {
+        code: String,
+        password: bool,
+    },
     Note(&'static str),
+    /// Only what was refused.
+    Empty,
 }
 struct Card {
     sticker: bool,
-    title: String,
-    detail: String,
+    title: &'static str,
+    detail: &'static str,
     body: Body,
+    /// The way on without what the step asks for, under its field.
+    link: bool,
     /// Cancel first, then the step's button: its label, look and whether it
     /// can be pressed.
     foot: Vec<(Button, &'static str, Color, bool)>,
+}
+
+/// A part of the body.
+enum Piece {
+    Field(&'static str),
+    Pin(&'static str),
+    Pair,
+    Code(Vec<String>),
+    Recovery(Vec<String>),
+    Tick(Vec<String>),
+    Note(Vec<String>),
+    Refusal(Vec<String>),
+    Link(&'static str),
+}
+
+/// Where everything of a card stands in the window.
+struct Frame {
+    card: Rect,
+    /// Border and padding at the sides.
+    pad: i32,
+    close: Rect,
+    art: Option<Rect>,
+    title: (Face, i32, Vec<String>),
+    title_y: i32,
+    detail: (Face, Vec<String>),
+    detail_y: i32,
+    /// The part between the header and the foot, what it holds and how far
+    /// down each part of it starts, and its height.
+    body: Rect,
+    pieces: Vec<(i32, i32, Piece)>,
+    height: i32,
+    /// The window is too low for both: the header scrolls with the body.
+    rolls: bool,
+    foot: Vec<Rect>,
 }
 
 /// A step's title, its words, and the code it shows with that code's name.
@@ -56,9 +111,35 @@ impl Panel {
         matches!(self.security, Some(Security::Unlock | Security::History))
             && self.backup.is_some_and(|b| b.legacy)
     }
+    /// The backup cannot be opened any more: only new account keys help.
+    fn dead(&self) -> bool {
+        self.gone && matches!(self.security, Some(Security::Unlock | Security::History))
+    }
+    /// A new code was said to be saved, with the password beside it if the
+    /// account has one.
+    pub(super) fn code_ready(&self) -> bool {
+        self.saved
+            && match &self.security {
+                Some(Security::Reset(_, _, password)) => !password || !self.field.body.is_empty(),
+                _ => true,
+            }
+    }
+    /// All of a PIN or of a recovery code was typed: 64 hex digits, however
+    /// they are spaced (web's `normalizeRecoveryCode`). Tries are few, so
+    /// half a code costs none.
+    pub(super) fn code_whole(&self) -> bool {
+        let typed = &self.field.body;
+        if self.pin() {
+            return typed.len() == PIN;
+        }
+        let mut digits = typed.chars().filter(|c| !c.is_whitespace() && *c != '-');
+        let count = digits.clone().count();
+        count == 64 && digits.all(|c| c.is_ascii_hexdigit())
+    }
     fn card(&self) -> Option<Card> {
         let security = self.security.as_ref()?;
-        let cancel = (Button::Back, web!("common.cancel"), OVER, true);
+        let free = !self.pending;
+        let cancel = (Button::Back, web!("common.cancel"), OVER, free);
         let pin = self.pin();
         // The recovery code, or six boxes for an old PIN.
         let field = if pin {
@@ -74,110 +155,98 @@ impl Panel {
         };
         let mut card = Card {
             sticker: false,
-            title: String::new(),
-            detail: String::new(),
-            body: Body::Note(""),
+            title: "",
+            detail: "",
+            body: Body::Empty,
+            link: false,
             foot: vec![cancel],
         };
-        let primary = |label, ready| (Button::Submit, label, BRAND, ready);
-        let filled = if pin {
-            self.field.body.len() == PIN
-        } else {
-            !self.field.body.is_empty()
+        let filled = self.code_whole();
+        // The step's button while its answer is on the way.
+        let submit = |label, working| {
+            let label = if free { label } else { working };
+            (Button::Submit, label, BRAND, filled && free)
         };
+        let activate = |look| {
+            let label = if free {
+                web!("e2ee.setup.done")
+            } else {
+                web!("e2ee.setup.working")
+            };
+            (Button::Confirm, label, look, self.code_ready() && free)
+        };
+        let fresh = web!("e2ee.forgot.submit");
         match security {
-            Security::Unlock => {
-                card.title = web!("e2ee.unlock.title").into();
+            // History sealed under earlier encryption opens the same way.
+            Security::Unlock | Security::History => {
+                card.title = web!("e2ee.unlock.title");
                 card.detail = if pin {
                     web!("e2ee.migrate.unlock")
                 } else {
                     web!("e2ee.unlock.detail")
-                }
-                .into();
-                card.body = field;
-                let label = if self.pending {
-                    web!("e2ee.unlock.working")
+                };
+                if self.dead() {
+                    card.foot
+                        .push((Button::Forgot, fresh, friends::DANGER, free));
                 } else {
-                    web!("e2ee.unlock.submit")
-                };
-                card.foot.push(primary(label, filled && !self.pending));
+                    card.body = field;
+                    card.link = true;
+                    card.foot.push(submit(
+                        web!("e2ee.unlock.submit"),
+                        web!("e2ee.unlock.working"),
+                    ));
+                }
             }
-            Security::History => {
-                card.title = tr!("Historia E2EE", "E2EE history", "E2EE-Verlauf").into();
-                card.detail = tr!(
-                    "Odczytaj dawne szyfrowane wiadomości kodem odzyskiwania. Tylko do odczytu.",
-                    "Read earlier encrypted messages with the recovery code. Read only.",
-                    "Frühere verschlüsselte Nachrichten mit dem Wiederherstellungscode lesen. Nur lesen."
-                )
-                .into();
-                card.body = field;
+            Security::Forgot => {
+                card.title = web!("e2ee.forgot.title");
+                card.detail = web!("e2ee.forgot.detail");
+                card.body = Body::Note(web!("e2ee.forgot.note"));
                 card.foot
-                    .push(primary(tr!("Otwórz", "Open", "Öffnen"), filled));
+                    .push((Button::Fresh, fresh, friends::DANGER, free));
             }
-            Security::Password(_) => {
-                card.title = tr!(
-                    "Zastąp kopię E2EE",
-                    "Replace the E2EE backup",
-                    "E2EE-Sicherung ersetzen"
-                )
-                .into();
-                card.detail = tr!(
-                    "Hasło konta potwierdza zmianę. Konto bez hasła zostawia pole puste. Stary kod przestanie działać.",
-                    "The account password confirms the change. An account without one leaves it empty. The old code stops working.",
-                    "Das Kontopasswort bestätigt die Änderung. Ohne Passwort bleibt das Feld leer. Der alte Code wird ungültig."
-                )
-                .into();
-                card.body = Body::Field {
-                    label: web!("e2ee.password.label"),
-                    pin: false,
+            Security::Backup(code) => {
+                card.title = web!("e2ee.setup.title");
+                card.detail = web!("e2ee.setup.detail");
+                card.body = Body::Recovery {
+                    code: code.reveal().into(),
+                    password: false,
                 };
-                card.foot
-                    .push(primary(tr!("Zmień", "Change", "Ändern"), true));
+                card.foot.push(activate(BRAND));
             }
-            Security::Backup(code) | Security::Replacement(code, ..) => {
-                let legacy = matches!(security, Security::Replacement(_, _, true));
-                card.title = web!("e2ee.setup.title").into();
-                card.detail = if legacy {
+            Security::Replacement(code, _, legacy) => {
+                card.title = web!("e2ee.setup.title");
+                card.detail = if *legacy {
                     web!("e2ee.migrate.detail")
                 } else {
                     web!("e2ee.setup.detail")
-                }
-                .into();
-                card.body = Body::Recovery(code.reveal().into());
-                card.foot
-                    .push((Button::Confirm, web!("e2ee.setup.done"), BRAND, self.saved));
+                };
+                card.body = Body::Recovery {
+                    code: code.reveal().into(),
+                    password: true,
+                };
+                card.foot.push(activate(BRAND));
             }
-            Security::Migration(_) => {
-                card.title = tr!(
-                    "Zmieni się tożsamość E2EE",
-                    "The E2EE identity will change",
-                    "Die E2EE-Identität ändert sich"
-                )
-                .into();
-                card.detail = tr!(
-                    "Twoje inne urządzenia z kluczami E2EE zostaną odłączone, a rozmówcy zobaczą nowy kod bezpieczeństwa.",
-                    "Your other devices with E2EE keys are disconnected, and the people you talk to see a new safety code.",
-                    "Ihre anderen Geräte mit E2EE-Schlüsseln werden getrennt, und Ihre Gesprächspartner sehen einen neuen Sicherheitscode."
-                )
-                .into();
-                card.foot.push((
-                    Button::Confirm,
-                    tr!("Przenieś klucze", "Migrate keys", "Schlüssel übertragen"),
-                    BRAND,
-                    true,
-                ));
+            Security::Reset(code, _, password) => {
+                card.title = web!("e2ee.reset.title");
+                card.detail = web!("e2ee.forgot.note");
+                card.body = Body::Recovery {
+                    code: code.reveal().into(),
+                    password: *password,
+                };
+                card.foot.push(activate(friends::DANGER));
             }
             Security::Compare(code) | Security::Review(code) => {
                 card.sticker = true;
-                card.title = web!("e2ee.safety.title").into();
-                card.detail = web!("e2ee.safety.detail").into();
+                card.title = web!("e2ee.safety.title");
+                card.detail = web!("e2ee.safety.detail");
                 card.body = Body::Code(code.clone());
+                let ready = !code.is_empty() && free;
                 card.foot = if self.differs() {
                     vec![(Button::Back, web!("e2ee.safety.close"), OVER, true)]
                 } else {
                     vec![
-                        (Button::Differ, web!("e2ee.safety.differ"), OVER, true),
-                        (Button::Confirm, web!("e2ee.safety.same"), BRAND, true),
+                        (Button::Differ, web!("e2ee.safety.differ"), OVER, ready),
+                        (Button::Confirm, web!("e2ee.safety.same"), BRAND, ready),
                     ]
                 };
             }
@@ -189,21 +258,19 @@ impl Panel {
     /// comparing or saving is read; a typed one never is.
     pub(super) fn words(&self) -> Option<Words> {
         let card = self.card()?;
+        let (title, detail) = (card.title.to_owned(), card.detail.to_owned());
         Some(match card.body {
-            Body::Code(code) => (
-                card.title,
-                card.detail,
-                Some((web!("e2ee.safety.title"), code)),
+            Body::Code(code) if code.is_empty() => (
+                title,
+                format!("{detail} {}", web!("e2ee.safety.loading")),
+                None,
             ),
-            Body::Recovery(code) => (
-                card.title,
-                card.detail,
-                Some((web!("e2ee.recovery.label"), code)),
-            ),
-            Body::Note(note) if !note.is_empty() => {
-                (card.title, format!("{} {note}", card.detail), None)
+            Body::Code(code) => (title, detail, Some((web!("e2ee.safety.title"), code))),
+            Body::Recovery { code, .. } => {
+                (title, detail, Some((web!("e2ee.recovery.label"), code)))
             }
-            _ => (card.title, card.detail, None),
+            Body::Note(note) => (title, format!("{detail} {note}"), None),
+            _ => (title, detail, None),
         })
     }
     /// The person said the numbers on the open card differ.
@@ -213,16 +280,67 @@ impl Panel {
             Some(Security::Compare(_) | Security::Review(_))
         ) && self.differed
     }
+    /// What the body says in red under the step's field or code.
+    fn body_refusal(&self) -> std::borrow::Cow<'static, str> {
+        if self.differs() {
+            return web!("e2ee.safety.mismatch").into();
+        }
+        let said = self.refusal();
+        if said.is_empty() && self.dead() {
+            return web!("e2ee.unlock.missing").into();
+        }
+        said
+    }
+}
+
+/// `n` lines of 13 px at 1.45.
+fn note_height(n: usize) -> i32 {
+    (1885 * n as i32 + 50) / 100
+}
+fn owned<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    lines.map(str::to_owned).collect()
+}
+/// A recovery code over as many lines as it needs: a line ends at a hyphen.
+fn code_lines(code: &str, room: u32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for group in code.split_inclusive('-') {
+        let last = lines.last_mut().expect("starts with one");
+        if !last.is_empty() && width(last, 14) + width(group, 14) > room {
+            lines.push(group.into());
+        } else {
+            last.push_str(group);
+        }
+    }
+    lines
 }
 
 impl ChatScene {
-    fn card_width(&self) -> u32 {
-        CARD.min(self.geometry.w.saturating_sub(24))
-    }
-    /// The open step's controls, cancel and close before the rest, with
-    /// the scrim last so nothing under the card is reached.
+    /// The open step's controls, its close button first, with the card and
+    /// the backdrop last so nothing under them is reached.
     pub(super) fn dialog_controls(&self) -> Vec<(Button, Rect, &'static str)> {
-        let mut out = self.dialog_block(None);
+        let mut out = vec![];
+        if let Some(card) = self.social.card() {
+            let f = self.dialog_frame(&card);
+            if !self.social.pending {
+                out.push((Button::Dismiss, f.close, "x"));
+            }
+            let at = self.step_slide(&f);
+            for (y, h, piece) in &f.pieces {
+                if let Some((b, r, t)) = self.piece_control(&f, piece, f.body.y + y - at, *h) {
+                    // Out of sight a part keeps its place in the order, so
+                    // the keyboard still reaches it, and no room to press.
+                    let end = f.body.y + f.body.height as i32;
+                    let gone = Rect::new(r.x, r.y.clamp(f.body.y, end), r.width, 0);
+                    out.push((b, r.intersection(self.body_clip(&f)).unwrap_or(gone), t));
+                }
+            }
+            for ((b, t, _, ready), r) in card.foot.iter().zip(&f.foot) {
+                if *ready {
+                    out.push((b.clone(), *r, *t));
+                }
+            }
+            out.push((Button::Card, f.card, ""));
+        }
         out.push((
             Button::Scrim,
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
@@ -230,312 +348,528 @@ impl ChatScene {
         ));
         out
     }
-    pub(super) fn draw_dialog(&self, s: &mut Surface) {
-        if self.social.security.is_none() {
-            return;
-        }
-        s.fill(Rect::new(0, 0, self.geometry.w, self.geometry.h), self.strong_scrim());
-        self.dialog_block(Some(s));
+    /// The body with the room a field's outline takes at its sides.
+    fn body_clip(&self, f: &Frame) -> Rect {
+        Rect::new(f.body.x - 5, f.body.y, f.body.width + 10, f.body.height)
     }
-    /// `--scrim-strong`: over the page under a card that waits for an answer.
-    pub(super) fn strong_scrim(&self) -> Color {
-        let c = self.appearance.tones.scrim;
-        Color::rgba(
-            c.r,
-            c.g,
-            c.b,
-            if self.appearance.light() { 97 } else { 140 },
-        )
-    }
-    /// `--elev-modal`: cast 34 px down over 90 by such a card.
-    pub(super) fn modal_shadow(&self, s: &mut Surface, r: Rect, radius: u32) {
-        let c = self.appearance.tones.elev_drawer;
-        let a = if self.appearance.light() { 61 } else { 158 };
-        s.shadow(r, radius, 34, 90, Color::rgba(c.r, c.g, c.b, a));
-    }
-    /// Lays out the card, centred, and paints it when given a surface.
-    fn dialog_block(&self, mut paint: Option<&mut Surface>) -> Vec<(Button, Rect, &'static str)> {
-        let Some(card) = self.social.card() else {
-            return vec![];
-        };
-        let measured = self.card_layout(&card, 0, None).0;
-        let h = self.geometry.h as i32;
-        let top = ((h - measured) / 2).max(12);
-        if let Some(s) = paint.as_mut() {
-            let w = self.card_width();
-            let r = Rect::new(
-                (self.geometry.w as i32 - w as i32) / 2,
-                top,
-                w,
-                measured as u32,
-            );
-            s.rounded(r, 16, PANEL);
-            s.border(r, 16, 1, LINE);
-        }
-        self.card_layout(&card, top, paint).1
-    }
-    fn card_layout(
+    fn piece_control(
         &self,
-        card: &Card,
-        top: i32,
-        mut paint: Option<&mut Surface>,
-    ) -> (i32, Vec<(Button, Rect, &'static str)>) {
-        let p = &self.social;
-        let w = self.card_width() as i32;
-        let x0 = (self.geometry.w as i32 - w) / 2;
-        let (x, end) = (x0 + 20, x0 + w - 20);
-        let inner = (end - x).max(40);
-        let mut out = vec![];
-        let hot = |b: &Button| p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
-        let mut y = top + 20;
-        // The close button sits in the header's corner, as `DialogHeader`.
-        let close = Rect::new(end - 28, y - 6, 32, 32);
-        out.push((Button::Back, close, "x"));
-        if let Some(s) = paint.as_mut() {
-            if hot(&Button::Back) {
-                s.rounded(close, 8, OVER)
+        f: &Frame,
+        piece: &Piece,
+        y: i32,
+        h: i32,
+    ) -> Option<(Button, Rect, &'static str)> {
+        let (x, w) = (f.body.x, f.body.width);
+        Some(match piece {
+            Piece::Field(name) => {
+                let r = Rect::new(x, y + LABEL, w, INPUT as u32);
+                (Button::Input, r, *name)
             }
-            icon(s, "x", close.x + 8, close.y + 8, 16, BODY);
+            Piece::Pin(name) => {
+                let row = pin_row(self.phone()).0;
+                let left = x + (w as i32 - row) / 2;
+                (
+                    Button::Input,
+                    Rect::new(left, y, row as u32, h as u32),
+                    *name,
+                )
+            }
+            Piece::Tick(_) => (
+                Button::Saved,
+                Rect::new(x, y, w, h as u32),
+                web!("e2ee.recovery.saved"),
+            ),
+            Piece::Link(t) => {
+                let wide = link_face().width(t);
+                let left = x + (w as i32 - wide as i32) / 2;
+                let b = Button::Forgot;
+                (b, Rect::new(left, y, wide, h as u32), *t)
+            }
+            _ => return None,
+        })
+    }
+    fn step_key(&self) -> &'static str {
+        // Each step starts at its top.
+        match self.social.security {
+            Some(Security::Unlock) => "step unlock",
+            Some(Security::History) => "step history",
+            Some(Security::Forgot) => "step forgot",
+            Some(Security::Compare(_) | Security::Review(_)) => "step safety",
+            _ => "step code",
         }
-        let centred = card.sticker;
-        let line = |s: &mut Surface, y: i32, t: &str, face: Face, color: Color| {
-            let left = if centred {
-                x + (inner - face.width(t) as i32) / 2
-            } else {
-                x
-            };
-            face.draw(s, left.max(x), y, t, color);
+    }
+    fn step_slide(&self, f: &Frame) -> i32 {
+        let limit = f.height - f.body.height as i32;
+        self.social.slide(self.step_key(), limit)
+    }
+    /// The wheel turns the body of the open step.
+    pub(super) fn dialog_wheel(&mut self, delta: i64) {
+        let Some(card) = self.social.card() else {
+            return;
         };
-        // `.am-head`: the title is 20/700, kept at 18 here, its sentence
-        // 14/400; notes and errors are 13/400.
-        let (title, lead, note) = (Face::new(18, 700), Face::regular(14), Face::regular(13));
-        if card.sticker {
-            if let Some(s) = paint.as_mut() {
-                let (iw, ih, pixels) = Moment::Safety.rgba();
-                let at = Rect::new(x + inner / 2 - 40, y, 80, 80);
-                s.kept_bitmap(
-                    at,
-                    stellarr_ui::paint::Picture::fixed(iw, ih, pixels),
-                    false,
-                );
-            }
-            y += 92;
+        let f = self.dialog_frame(&card);
+        let limit = (f.height - f.body.height as i32).max(0);
+        let at = self.step_slide(&f) + delta.clamp(-640, 640) as i32;
+        self.social.slid = (self.step_key().into(), at.clamp(0, limit));
+        self.social.hover = None;
+    }
+    /// Brings the part of the step the keyboard went to into view.
+    pub(super) fn follow_step(&mut self) {
+        let (Some(card), Some(focus)) = (self.social.card(), self.social.home.focus.clone()) else {
+            return;
+        };
+        let f = self.dialog_frame(&card);
+        let found = f.pieces.iter().find(|(y, h, piece)| {
+            self.piece_control(&f, piece, *y, *h)
+                .is_some_and(|(b, ..)| b == focus)
+        });
+        if let Some((y, h, _)) = found {
+            let room = f.body.height as i32;
+            let limit = (f.height - room).max(0);
+            let at = self.step_slide(&f).min(y - 5).max(y + h + 5 - room);
+            self.social.slid = (self.step_key().into(), at.clamp(0, limit));
         }
-        let title_w = if centred { inner } else { inner - 36 };
-        for t in title.wrap(&card.title, title_w.max(40) as u32) {
-            if let Some(s) = paint.as_mut() {
-                line(s, y + 1, t, title, INK);
+    }
+    /// `--elev-modal`: cast 34 px down over 90 by a card that waits for an
+    /// answer.
+    pub(super) fn modal_shadow(&self, s: &mut Surface, r: Rect, radius: u32) {
+        s.shadow(r, radius, 34, 90, self.appearance.tones.elev_modal);
+    }
+    /// Where a card and its parts stand.
+    fn dialog_frame(&self, card: &Card) -> Frame {
+        let w = self.geometry.w as i32;
+        let h = self.geometry.h as i32;
+        let phone = self.phone();
+        let wide = if phone { w } else { CARD.min(w - 64) };
+        // The border and the padding, which a sheet of the window's size
+        // has less of.
+        let (border, side, over, under) = if phone {
+            (0, 16, 18, 16)
+        } else {
+            (1, 24, 24, 24)
+        };
+        let pad = border + side;
+        let inner = (wide - 2 * pad).max(40);
+        // The cross keeps 64 px free, on both sides of what is centred.
+        let clear = if phone && card.sticker { 56 } else { 64 };
+        let head_w = if card.sticker {
+            wide - 2 * border - 2 * clear
+        } else {
+            wide - 2 * border - side - clear
+        };
+        let head_w = head_w.max(40) as u32;
+        let (title, line) = if card.sticker && !phone {
+            (Face::new(24, 700), 30)
+        } else {
+            (Face::new(20, 700), 25)
+        };
+        let lead = Face::regular(if phone { 13 } else { 14 });
+        // `42ch` under the mascot.
+        let lead_w = if card.sticker {
+            head_w.min(lead.width(&"0".repeat(42)))
+        } else {
+            head_w
+        };
+        let title_lines = owned(title.wrap(card.title, head_w));
+        let lead_lines = owned(lead.wrap(card.detail, lead_w));
+        let art = if card.sticker { 93 } else { 0 };
+        let title_h = line * title_lines.len() as i32;
+        let lead_h = (145 * lead.size() as i32 * lead_lines.len() as i32 + 50) / 100;
+        let head = border + over + art + title_h + 6 + lead_h + if phone { 16 } else { 20 };
+        let (mut pieces, mut height) = self.dialog_pieces(card, inner);
+        let button_h = if phone { 44 } else { 42 };
+        let foot = side + button_h + under + border;
+        let (y, total) = if phone {
+            (0, h)
+        } else {
+            let total = (head + height + foot).min((h - 64).max(foot + LEAST));
+            ((h - total) / 2, total)
+        };
+        let x = (w - wide) / 2;
+        let rolls = total - head - foot < height.min(LEAST);
+        let mut from = head;
+        if rolls {
+            from = border;
+            height += head - border;
+            for (at, ..) in &mut pieces {
+                *at += head - border;
             }
-            y += 24;
         }
-        y += 4;
-        for t in lead.wrap(&card.detail, inner as u32) {
-            if let Some(s) = paint.as_mut() {
-                line(s, y + 1, t, lead, BODY);
-            }
-            y += 20;
-        }
-        y += 16;
-        match &card.body {
-            Body::Field { label: name, pin } => {
-                if !*pin {
-                    if let Some(s) = paint.as_mut() {
-                        field_label().draw(s, x, y + 1, name, DIM);
-                    }
-                    y += 20;
-                }
-                let r = if *pin {
-                    let size = if inner < 300 { 36 } else { 44 };
-                    let gap = if inner < 300 { 6 } else { 8 };
-                    let row = PIN as i32 * size + (PIN as i32 - 1) * gap + gap;
-                    let r = Rect::new(x + (inner - row) / 2, y, row as u32, size as u32 + 8);
-                    if let Some(s) = paint.as_mut() {
-                        let typed = p.field.body.chars().count();
-                        let mut bx = r.x;
-                        for i in 0..PIN {
-                            let b = Rect::new(bx, y, size as u32, size as u32 + 8);
-                            let current = i == typed.min(PIN - 1) && i >= typed;
-                            s.rounded(b, 8, FIELD);
-                            s.border(b, 8, 1, if current { BRAND } else { LINE });
-                            if i < typed {
-                                s.rounded(
-                                    Rect::new(b.x + size / 2 - 5, b.y + (size + 8) / 2 - 5, 10, 10),
-                                    5,
-                                    INK,
-                                );
-                            }
-                            bx += size + gap + if i == 2 { gap } else { 0 };
-                        }
-                    }
-                    r
+        let body = Rect::new(
+            x + pad,
+            y + from,
+            inner as u32,
+            (total - from - foot).max(0) as u32,
+        );
+        let n = card.foot.len() as i32;
+        let share = (inner - 12 * (n - 1)) / n.max(1);
+        let foot = (0..n)
+            .map(|i| {
+                // The last one takes what the division leaves.
+                let left = x + pad + (share + 12) * i;
+                let wide = if i + 1 == n {
+                    x + pad + inner - left
                 } else {
-                    let r = Rect::new(x, y, inner as u32, 42);
-                    if let Some(s) = paint.as_mut() {
-                        s.rounded(r, 9, FIELD);
-                        s.border(r, 9, 1, BRAND);
-                        // The value is drawn as dots whatever it holds.
-                        let dots = "•".repeat(p.field.body.chars().count());
-                        let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
-                        let offset = caret_x(&dots, 14, caret) as i32;
-                        let start = r.x + 12 - (offset + 24 - r.width as i32).max(0);
-                        // `.set-input`, 14/400.
-                        let y = r.y + in_input(14, r.height);
-                        s.with_clip(r, |s| {
-                            draw(s, start, y, &dots, 14, INK);
-                            s.fill(Rect::new(start + offset, y, 1, 18), INK);
-                        });
-                    }
-                    r
+                    share
                 };
-                out.push((Button::Input, r, name));
-                y += r.height as i32;
+                let top = y + total - border - under - button_h;
+                Rect::new(left, top, wide.max(0) as u32, button_h as u32)
+            })
+            .collect();
+        let cross = if phone { 44 } else { 36 };
+        let inset = border + if phone { 8 } else { 14 };
+        let top = y + border + over;
+        Frame {
+            card: Rect::new(x, y, wide as u32, total as u32),
+            pad,
+            close: Rect::new(
+                x + wide - inset - cross,
+                y + inset,
+                cross as u32,
+                cross as u32,
+            ),
+            // The art's own margin is trimmed over and under it.
+            art: (card.sticker).then(|| Rect::new(x + wide / 2 - 48, top - 6, 96, 96)),
+            title: (title, line, title_lines),
+            title_y: top + art,
+            detail: (lead, lead_lines),
+            detail_y: top + art + title_h + 6,
+            body,
+            pieces,
+            height,
+            rolls,
+            foot,
+        }
+    }
+    /// The parts of a card's body, each with where it starts and its
+    /// height, and the height of them all.
+    fn dialog_pieces(&self, card: &Card, inner: i32) -> (Vec<(i32, i32, Piece)>, i32) {
+        let p = &self.social;
+        let room = inner as u32;
+        let notes = |t: &str| owned(wrap(t, 13, room));
+        let mut parts: Vec<(i32, Piece)> = vec![];
+        match &card.body {
+            Body::Field { label, pin: true } => {
+                parts.push((pin_row(self.phone()).2, Piece::Pin(label)))
             }
+            Body::Field { label, .. } => parts.push((LABEL + INPUT, Piece::Field(label))),
             Body::Code(code) => {
-                let pair = self.current_pair();
-                if let Some((me, peer, text)) = &pair {
-                    let tw = width(text, 13) as i32;
-                    let row = 20 + 8 + tw + 8 + 20;
-                    let left = x + (inner - row) / 2;
-                    if let Some(s) = paint.as_mut() {
-                        view::avatar(self, s, left, y, 20, me, None);
-                        draw(
-                            s,
-                            left + 28,
-                            y + stellarr_ui::text::centred(13, 20),
-                            text,
-                            13,
-                            BODY,
-                        );
-                        view::avatar(self, s, left + 28 + tw + 8, y, 20, peer, None);
-                    }
-                    y += 32;
-                }
-                let groups: Vec<&str> = code.split(' ').collect();
-                let columns = if inner < 360 { 3 } else { 4 };
-                let rows = groups.len().div_ceil(columns) as i32;
-                let block = Rect::new(x, y, inner as u32, (16 + rows * 32 + 8) as u32);
-                if let Some(s) = paint.as_mut() {
-                    s.rounded(block, 10, FIELD);
-                    let cell = inner / columns as i32;
-                    // `.enc-code`: 16/500, 0.06 em apart, in even figures.
-                    let face = Face::new(16, 500).tracking(60).tabular();
-                    for (i, g) in groups.iter().enumerate() {
-                        let cx = x + (i % columns) as i32 * cell;
-                        let cy = y + 16 + (i / columns) as i32 * 32;
-                        let gw = face.width(g) as i32;
-                        face.draw(s, cx + (cell - gw) / 2, cy + 2, g, INK);
-                    }
-                }
-                y += block.height as i32;
-                if p.differs() {
-                    y += 12;
-                    for t in wrap(web!("e2ee.safety.mismatch"), 13, inner as u32) {
-                        if let Some(s) = paint.as_mut() {
-                            line(s, y + 1, t, note, RED);
-                        }
-                        y += 20;
-                    }
+                parts.push((24, Piece::Pair));
+                if code.is_empty() && p.refusal().is_empty() {
+                    let lines = notes(web!("e2ee.safety.loading"));
+                    parts.push((note_height(lines.len()), Piece::Note(lines)));
+                } else if !code.is_empty() {
+                    let groups = owned(code.split(' '));
+                    let rows = groups.len().div_ceil(self.code_columns()) as i32;
+                    let h = 32 + (rows * 256 + (rows - 1) * 120 + 5) / 10;
+                    parts.push((h, Piece::Code(groups)));
                 }
             }
-            Body::Recovery(code) => {
-                if let Some(s) = paint.as_mut() {
-                    field_label().draw(s, x, y + 1, web!("e2ee.recovery.label"), DIM);
+            Body::Recovery { code, password } => {
+                let lines = code_lines(code, room.saturating_sub(30));
+                let rows = lines.len().max(3) as i32;
+                let h = LABEL + 24 + (rows * 224 + 5) / 10;
+                parts.push((h, Piece::Recovery(lines)));
+                // The box stands in the first line, like a word of it.
+                let words = owned(wrap(web!("e2ee.recovery.saved"), 15, room - 17));
+                parts.push((24 * words.len() as i32, Piece::Tick(words)));
+                if *password {
+                    parts.push((LABEL + INPUT, Piece::Field(web!("e2ee.password.label"))));
                 }
-                y += 20;
-                let groups: Vec<&str> = code.split('-').collect();
-                let per = if inner < 360 { 2 } else { 4 };
-                let rows = groups.len().div_ceil(per) as i32;
-                let block = Rect::new(x, y, inner as u32, (14 + rows * 24 + 6) as u32);
-                if let Some(s) = paint.as_mut() {
-                    s.rounded(block, 9, FIELD);
-                    s.border(block, 9, 1, LINE);
-                    // The code stands in a `.set-input`, 14/400.
-                    for (i, chunk) in groups.chunks(per).enumerate() {
-                        draw(
-                            s,
-                            x + 12,
-                            y + 14 + 24 * i as i32,
-                            &chunk.join("-"),
-                            14,
-                            MINT,
-                        );
-                    }
-                }
-                y += block.height as i32 + 14;
-                let text = web!("e2ee.recovery.saved");
-                let lines: Vec<&str> = wrap(text, 13, (inner - 30) as u32).collect();
-                let tick = Rect::new(x, y, inner as u32, (20 * lines.len() as i32).max(22) as u32);
-                if let Some(s) = paint.as_mut() {
-                    let b = Rect::new(x, y + 1, 18, 18);
-                    s.rounded(b, 5, if p.saved { BRAND } else { FIELD });
-                    s.border(b, 5, 1, if hot(&Button::Saved) { LILAC } else { LINE });
-                    if p.saved {
-                        icon(s, "check", b.x + 2, b.y + 2, 14, ON_BRAND);
-                    }
-                    for (i, t) in lines.iter().enumerate() {
-                        draw(s, x + 30, y + 2 + 20 * i as i32, t, 13, INK);
-                    }
-                }
-                out.push((Button::Saved, tick, text));
-                y += tick.height as i32;
             }
             Body::Note(text) => {
-                for t in wrap(text, 13, inner as u32) {
-                    if let Some(s) = paint.as_mut() {
-                        line(s, y + 1, t, note, DIM);
-                    }
-                    y += 20;
-                }
+                let lines = notes(text);
+                parts.push((note_height(lines.len()), Piece::Note(lines)));
             }
+            Body::Empty => {}
         }
-        let refusal = p.refusal();
-        if !refusal.is_empty() && !p.differs() {
-            y += 12;
-            for t in wrap(&refusal, 13, inner as u32) {
-                if let Some(s) = paint.as_mut() {
-                    line(s, y + 1, t, note, RED);
-                }
-                y += 20;
-            }
+        let refusal = p.body_refusal();
+        if !refusal.is_empty() {
+            let lines = notes(&refusal);
+            parts.push((note_height(lines.len()), Piece::Refusal(lines)));
         }
-        // The foot, right-aligned; a narrow card stacks it, step first.
-        y += 20;
-        let widths: Vec<i32> = card
-            .foot
-            .iter()
-            .map(|(_, t, ..)| foot_face().width(t) as i32 + 32)
+        if card.link {
+            parts.push((21, Piece::Link(web!("e2ee.unlock.forgot"))));
+        }
+        let mut y = 0;
+        let pieces: Vec<_> = parts
+            .into_iter()
+            .map(|(h, piece)| {
+                let at = y;
+                y += h + GAP;
+                (at, h, piece)
+            })
             .collect();
-        let total = widths.iter().sum::<i32>() + 8 * (widths.len() as i32 - 1);
-        let stacked = total > inner;
-        let bx = end - total;
-        for (i, ((b, t, look, ready), bw)) in card.foot.iter().zip(&widths).enumerate().rev() {
-            let r = if stacked {
-                let row = card.foot.len() - 1 - i;
-                Rect::new(x, y + 44 * row as i32, inner as u32, 36)
-            } else {
-                let left = bx + widths[..i].iter().sum::<i32>() + 8 * i as i32;
-                Rect::new(left, y, *bw as u32, 36)
-            };
-            if let Some(s) = paint.as_mut() {
-                if *ready {
-                    friends::button_face(s, r, t, *look, hot(b), foot_face());
-                } else {
-                    s.rounded(r, 8, OVER);
-                    let tw = foot_face().width(t) as i32;
-                    let y = r.y + stellarr_ui::text::centred(foot_face().size(), r.height);
-                    foot_face().draw(s, r.x + (r.width as i32 - tw) / 2, y, t, DIM);
-                }
+        (pieces, (y - GAP).max(0))
+    }
+    fn code_columns(&self) -> usize {
+        if self.phone() { 3 } else { 4 }
+    }
+    pub(super) fn draw_dialog(&self, s: &mut Surface) {
+        let p = &self.social;
+        let Some(card) = p.card() else { return };
+        let tones = &self.appearance.tones;
+        let f = self.dialog_frame(&card);
+        let h = self.geometry.h;
+        if self.phone() {
+            s.fill(f.card, ROOM);
+        } else {
+            s.fill(Rect::new(0, 0, self.geometry.w, h), tones.scrim_strong);
+            self.modal_shadow(s, f.card, 16);
+            s.rounded(f.card, 16, ROOM);
+            s.border(f.card, 16, 1, tones.line_subtle);
+        }
+        let hot = |b: &Button| p.hover.as_ref() == Some(b);
+        let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
+        let fade = |c: Color, a: u8| Color::rgba(c.r, c.g, c.b, a);
+        let slid = self.step_slide(&f);
+        if f.rolls {
+            s.with_clip(self.body_clip(&f), |s| self.draw_dialog_head(s, &f, slid));
+        } else {
+            self.draw_dialog_head(s, &f, 0);
+        }
+        let over = hot(&Button::Dismiss) && !p.pending;
+        if over {
+            s.rounded(f.close, 10, OVER);
+        }
+        if focus(&Button::Dismiss) {
+            self.focus_ring(s, f.close, 10);
+        }
+        let ink = match (p.pending, over) {
+            (true, _) => fade(DIM, 102),
+            (_, true) => INK,
+            _ => DIM,
+        };
+        let at = (f.close.width as i32 - 20) / 2;
+        icon(s, "x", f.close.x + at, f.close.y + at, 20, ink);
+
+        let limit = f.height - f.body.height as i32;
+        s.with_clip(self.body_clip(&f), |s| {
+            for (y, h, piece) in &f.pieces {
+                self.draw_piece(s, &f, piece, f.body.y + y - slid, *h, card.sticker);
             }
+        });
+        if limit > 0 {
+            let reach = Rect::new(
+                f.body.x,
+                f.body.y,
+                f.body.width + f.pad as u32,
+                f.body.height,
+            );
+            person::draw_thumb(s, reach, slid, limit);
+        }
+        for ((b, t, look, ready), r) in card.foot.iter().zip(&f.foot) {
+            let size = foot_face().size();
+            let room = r.width.saturating_sub(12);
+            let words = crate::shell::ellipsize_face(t, foot_face(), room);
             if *ready {
-                out.push((b.clone(), r, *t));
+                friends::button_face(s, *r, &words, *look, hot(b), foot_face());
+            } else {
+                // The step's own button keeps its colour at .45, the
+                // neutral one is at .5.
+                let (ground, ink) = if *look == OVER {
+                    (fade(OVER, 128), fade(INK, 128))
+                } else {
+                    (fade(*look, 115), fade(ON_BRAND, 115))
+                };
+                s.rounded(*r, 8, ground);
+                let x = r.x + (r.width as i32 - foot_face().width(&words) as i32) / 2;
+                let y = r.y + centred(size, r.height);
+                foot_face().draw(s, x, y, &words, ink);
+            }
+            if focus(b) {
+                self.focus_ring(s, *r, 8);
             }
         }
-        y += if stacked {
-            44 * card.foot.len() as i32 - 8
-        } else {
-            36
+    }
+    /// The mascot, the title and its sentence, `lift` higher than they start.
+    fn draw_dialog_head(&self, s: &mut Surface, f: &Frame, lift: i32) {
+        if let Some(at) = f.art {
+            let (w, h, pixels) = Moment::Safety.rgba();
+            s.kept_bitmap(
+                Rect::new(at.x, at.y - lift, at.width, at.height),
+                stellarr_ui::paint::Picture::fixed(w, h, pixels),
+                false,
+            );
+        }
+        // Under the mascot it all reads down the middle.
+        let place = |face: Face, t: &str| {
+            if f.art.is_some() {
+                f.card.x + (f.card.width as i32 - face.width(t) as i32) / 2
+            } else {
+                f.card.x + f.pad
+            }
         };
-        (y + 20 - top, out)
+        let (face, line, lines) = &f.title;
+        let tall = *line as u32;
+        for (i, t) in lines.iter().enumerate() {
+            let y = f.title_y - lift + line * i as i32 + centred_in(face.size(), 100 * tall, tall);
+            face.draw(s, place(*face, t), y, t, INK);
+        }
+        let (face, lines) = &f.detail;
+        let line = 145 * face.size();
+        for (i, t) in lines.iter().enumerate() {
+            let y = f.detail_y - lift
+                + (line as i32 * i as i32 + 50) / 100
+                + centred_in(face.size(), line, (line + 50) / 100);
+            face.draw(s, place(*face, t), y, t, BODY);
+        }
+    }
+    fn draw_piece(&self, s: &mut Surface, f: &Frame, piece: &Piece, y: i32, h: i32, middle: bool) {
+        let p = &self.social;
+        let tones = &self.appearance.tones;
+        let (x, w) = (f.body.x, f.body.width);
+        let hot = |b: &Button| p.hover.as_ref() == Some(b);
+        let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
+        // Typing reaches the field while nothing else holds the keyboard.
+        let typing = !p.pending && p.home.focus.as_ref().is_none_or(|b| *b == Button::Input);
+        let notes = |s: &mut Surface, lines: &[String], centre: bool, ink: Color| {
+            for (i, t) in lines.iter().enumerate() {
+                let left = if centre {
+                    x + (w as i32 - width(t, 13) as i32) / 2
+                } else {
+                    x
+                };
+                draw(
+                    s,
+                    left,
+                    y + note_height(i) + centred_in(13, 1885, 19),
+                    t,
+                    13,
+                    ink,
+                );
+            }
+        };
+        let name = |s: &mut Surface, t: &str| {
+            field_label().draw(s, x, y + centred(11, 18), t, DIM);
+        };
+        match piece {
+            Piece::Field(t) => {
+                name(s, t);
+                self.draw_masked(s, Rect::new(x, y + LABEL, w, INPUT as u32), typing);
+            }
+            Piece::Pin(_) => {
+                let (row, wide, tall) = pin_row(self.phone());
+                let typed = p.field.body.chars().count();
+                let wrong = !p.refusal().is_empty();
+                let mut left = x + (w as i32 - row) / 2;
+                let part = if p.pending { 153 } else { 255 };
+                let fade =
+                    |c: Color| Color::rgba(c.r, c.g, c.b, (u32::from(c.a) * part / 255) as u8);
+                for i in 0..PIN {
+                    let b = Rect::new(left, y, wide as u32, tall as u32);
+                    let current = typing && i == typed;
+                    if current {
+                        // `--accent-soft`, 3 px round the box.
+                        let ring = Rect::new(b.x - 3, b.y - 3, b.width + 6, b.height + 6);
+                        s.border(ring, 13, 3, Color::rgba(BRAND.r, BRAND.g, BRAND.b, 36));
+                    }
+                    s.rounded(b, 10, fade(FIELD));
+                    let edge = if wrong {
+                        self.danger_line()
+                    } else if current {
+                        BRAND
+                    } else {
+                        LINE
+                    };
+                    s.border(b, 10, 1, fade(edge));
+                    if i < typed {
+                        let dot = Rect::new(b.x + wide / 2 - 5, b.y + tall / 2 - 5, 10, 10);
+                        s.rounded(dot, 5, fade(if wrong { RED } else { INK }));
+                    }
+                    left += wide + 8 + if i == 2 { 8 } else { 0 };
+                }
+            }
+            Piece::Pair => {
+                let Some((me, peer, text)) = self.current_pair() else {
+                    return;
+                };
+                let room = w.saturating_sub(64);
+                let text = crate::shell::ellipsize(&text, 13, room);
+                let tw = width(&text, 13) as i32;
+                let left = x + (w as i32 - (tw + 64)) / 2;
+                view::avatar(self, s, left, y, 24, &me, None);
+                draw(s, left + 32, y + centred(13, 24), &text, 13, BODY);
+                view::avatar(self, s, left + 32 + tw + 8, y, 24, &peer, None);
+            }
+            Piece::Code(groups) => {
+                s.rounded(Rect::new(x, y, w, h as u32), 10, FIELD);
+                let columns = self.code_columns();
+                // 12 px inside, the columns 8 apart.
+                let cell = (w as i32 - 24 - 8 * (columns as i32 - 1)) / columns as i32;
+                // `.enc-code`: 16/500, 0.06 em apart, in even figures.
+                let face = Face::new(16, 500).tracking(60).tabular();
+                for (i, g) in groups.iter().enumerate() {
+                    let left = x + 12 + (i % columns) as i32 * (cell + 8);
+                    let row = (i / columns) as i32;
+                    let top = y + 16 + (row * 376 + 5) / 10 + centred(16, 26);
+                    let across = (cell - face.width(g) as i32) / 2;
+                    face.draw(s, left + across, top, g, INK);
+                }
+            }
+            Piece::Recovery(lines) => {
+                name(s, web!("e2ee.recovery.label"));
+                let r = Rect::new(x, y + LABEL, w, (h - LABEL) as u32);
+                s.rounded(r, 10, FIELD);
+                s.border(r, 10, 1, tones.line_subtle);
+                for (i, t) in lines.iter().enumerate() {
+                    let top = r.y + 12 + (224 * i as i32 + 5) / 10;
+                    draw(s, x + 15, top + centred(14, 22), t, 14, INK);
+                }
+            }
+            Piece::Tick(lines) => {
+                let b = Rect::new(x, y + 6, 13, 13);
+                s.rounded(b, 3, if p.saved { BRAND } else { FIELD });
+                if p.saved {
+                    icon(s, "check", b.x + 1, b.y + 1, 11, ON_BRAND);
+                } else {
+                    let edge = if hot(&Button::Saved) { BODY } else { DIM };
+                    s.border(b, 3, 1, edge);
+                }
+                for (i, t) in lines.iter().enumerate() {
+                    draw(s, x + 17, y + 24 * i as i32 + centred(15, 24), t, 15, INK);
+                }
+                if focus(&Button::Saved) {
+                    self.focus_ring(s, b, 3);
+                }
+            }
+            Piece::Note(lines) => notes(s, lines, middle, DIM),
+            Piece::Refusal(lines) => notes(s, lines, true, RED),
+            Piece::Link(t) => {
+                let wide = link_face().width(t);
+                let left = x + (w as i32 - wide as i32) / 2;
+                let top = y + centred(13, h as u32);
+                link_face().draw(s, left, top, t, LILAC);
+                if hot(&Button::Forgot) {
+                    s.fill(Rect::new(left, top + baseline(13) + 3, wide, 1), LILAC);
+                }
+                if focus(&Button::Forgot) {
+                    self.focus_ring(s, Rect::new(left, y, wide, h as u32), 4);
+                }
+            }
+        }
+    }
+    /// `.set-input` of the password kind: the value is drawn as dots
+    /// whatever it holds.
+    fn draw_masked(&self, s: &mut Surface, r: Rect, typing: bool) {
+        let p = &self.social;
+        s.rounded(r, 10, FIELD);
+        s.border(r, 10, 1, self.appearance.tones.line_subtle);
+        if typing {
+            self.focus_ring(s, r, 10);
+        }
+        let dots = "•".repeat(p.field.body.chars().count());
+        let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
+        let offset = caret_x(&dots, 14, caret) as i32;
+        let start = r.x + 15 - (offset + 30 - r.width as i32).max(0);
+        let y = r.y + in_input(14, r.height);
+        let inside = Rect::new(r.x + 14, r.y, r.width.saturating_sub(28), r.height);
+        s.with_clip(inside, |s| {
+            draw(s, start, y, &dots, 14, INK);
+            if typing {
+                s.fill(Rect::new(start + offset, y, 1, 18), INK);
+            }
+        });
     }
     /// The two faces and "You and {name}" above a safety code.
     fn current_pair(&self) -> Option<(String, String, String)> {
@@ -548,6 +882,12 @@ impl ChatScene {
         ))
     }
 }
+/// The six boxes with the wider gap in their middle: the row's width, a
+/// box's width and its height.
+fn pin_row(phone: bool) -> (i32, i32, i32) {
+    let (wide, tall) = if phone { (40, 48) } else { (44, 52) };
+    (PIN as i32 * wide + PIN as i32 * 8, wide, tall)
+}
 
 #[cfg(test)]
 mod tests {
@@ -557,6 +897,9 @@ mod tests {
 
     const CODE: &str = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
 
+    fn typed() -> String {
+        "ABCDEF12-".repeat(7) + "ABCDEF12"
+    }
     fn locked(w: u32, h: u32) -> ChatScene {
         let mut scene = chat();
         scene.resize(w, h);
@@ -603,12 +946,16 @@ mod tests {
         // The card asks whether the backup is still an old PIN.
         assert_eq!(scene.take_action(), Some(Action::Social(Op::BackupState)));
         assert!(at(&scene, &Button::Submit).is_none(), "nothing typed yet");
-        scene.event(Event::Text("ABCD-1234".into()), 0);
+        // Half a code costs none of the few tries.
+        scene.event(Event::Text("ABCDEF12-".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(at(&scene, &Button::Submit).is_none() && scene.take_action().is_none());
+        scene.event(Event::Text(typed()["ABCDEF12-".len()..].into()), 0);
         paint(&scene);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(
             scene.take_action(),
-            Some(Action::Social(Op::Unlock(id, peer, code))) if id == "dm" && peer == "maja" && code.reveal() == "ABCD-1234"
+            Some(Action::Social(Op::Unlock(id, peer, code))) if id == "dm" && peer == "maja" && code.reveal() == typed()
         ));
         assert!(scene.social.field.body.is_empty());
         // A refusal stays on the card.
@@ -1069,7 +1416,7 @@ mod tests {
         press(&mut scene, Button::Unlock);
         scene.take_action();
         scene.social_result(backup(false, 10));
-        scene.event(Event::Text("WRONG-CODE".into()), 0);
+        scene.event(Event::Text(typed()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         scene.take_action();
         scene.social_result(View::Error(stellarr_client::encryption::WRONG_CODE));
@@ -1105,21 +1452,159 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_code_leads_to_new_account_keys() {
+        use stellarr_client::encryption::{Report, Status, Task};
+        let code = |ticket: &str| {
+            View::Encryption(Report::Code {
+                code: Secret::new(typed()),
+                ticket: Some(ticket.into()),
+                legacy: false,
+                reset: true,
+                password: true,
+            })
+        };
+        let mut scene = locked(1280, 720);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        press(&mut scene, Button::Unlock);
+        scene.take_action();
+        scene.event(Event::Text("half a code".into()), 0);
+        press(&mut scene, Button::Forgot);
+        // What it costs is said before anything is asked of the server.
+        assert!(scene.take_action().is_none() && scene.social.field.body.is_empty());
+        assert_eq!(
+            scene.social.card().unwrap().title,
+            web!("e2ee.forgot.title")
+        );
+        paint(&scene);
+        press(&mut scene, Button::Fresh);
+        let prepare = Some(Action::Social(Op::Encryption(Task::PrepareReset)));
+        assert_eq!(scene.take_action(), prepare);
+        scene.social_result(code("one"));
+        assert_eq!(scene.social.card().unwrap().title, web!("e2ee.reset.title"));
+        // It waits for the box and for the password.
+        scene.event(Event::Text("password".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.take_action().is_none());
+        press(&mut scene, Button::Saved);
+        paint(&scene);
+        press(&mut scene, Button::Confirm);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Encryption(Task::Reset(t, pw))))
+                if t == "one" && pw.reveal() == "password"
+        ));
+        assert!(scene.social.field.body.is_empty());
+        // A refusal spends the code: the next press makes another.
+        scene.social_result(View::Encryption(Report::Error("x")));
+        assert!(matches!(scene.social.security, Some(Security::Forgot)));
+        assert!(!scene.social.refusal().is_empty() && !scene.social.saved);
+        press(&mut scene, Button::Fresh);
+        assert_eq!(scene.take_action(), prepare);
+        scene.social_result(code("two"));
+        press(&mut scene, Button::Saved);
+        scene.event(Event::Text("password".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Encryption(Task::Reset(t, _)))) if t == "two"
+        ));
+        scene.social_result(View::Encryption(Report::Status(Box::new(Status {
+            has_key: true,
+            unlocked: true,
+            backup: true,
+            migration: false,
+            keeping: stellarr_client::encryption::Keeping::Session,
+            devices: None,
+            notice: None,
+        }))));
+        // The conversation opens with the new keys.
+        assert!(scene.social.security.is_none());
+        assert!(tried(&mut scene));
+        // A code nobody waits for any more is never shown.
+        let mut gone = locked(1280, 720);
+        press(&mut gone, Button::Unlock);
+        gone.take_action();
+        press(&mut gone, Button::Forgot);
+        press(&mut gone, Button::Fresh);
+        gone.take_action();
+        let encryption = state().conversations[0].encryption.clone();
+        gone.social_result(View::Changed("dm".into(), encryption));
+        gone.social_result(code("late"));
+        assert!(gone.social.security.is_none());
+    }
+
+    #[test]
+    fn without_a_backup_no_code_is_asked_for() {
+        let mut scene = locked(1280, 720);
+        press(&mut scene, Button::Unlock);
+        scene.take_action();
+        scene.social_result(View::BackupState(Backup {
+            legacy: false,
+            remaining: None,
+        }));
+        assert!(at(&scene, &Button::Input).is_none() && at(&scene, &Button::Submit).is_none());
+        assert_eq!(scene.social.body_refusal(), web!("e2ee.unlock.missing"));
+        paint(&scene);
+        // Its button goes on to the new keys, and so does the next unlock.
+        press(&mut scene, Button::Forgot);
+        assert!(matches!(scene.social.security, Some(Security::Forgot)));
+        press(&mut scene, Button::Back);
+        press(&mut scene, Button::Unlock);
+        assert!(matches!(scene.social.security, Some(Security::Forgot)));
+    }
+
+    #[test]
+    fn a_press_beside_the_card_closes_it_and_one_on_it_does_not() {
+        let mut scene = locked(1280, 720);
+        press(&mut scene, Button::Unlock);
+        let card = at(&scene, &Button::Card).unwrap();
+        // The rail and the room stay where they were behind it.
+        assert!(scene.side_width() > 0 && scene.composer_off().is_some());
+        click(&mut scene, Rect::new(card.x + 8, card.y + 8, 2, 2));
+        assert!(scene.social.security.is_some());
+        click(&mut scene, Rect::new(card.x - 20, card.y, 4, 4));
+        assert!(scene.social.security.is_none());
+        // Over a phone it is the window.
+        let mut scene = locked(360, 720);
+        press(&mut scene, Button::Unlock);
+        assert_eq!(at(&scene, &Button::Card), Some(Rect::new(0, 0, 360, 720)));
+        assert_eq!(at(&scene, &Button::Back).unwrap().y, 720 - 16 - 44);
+    }
+
+    #[test]
+    fn the_safety_code_opens_before_it_is_worked_out() {
+        let mut scene = locked(1280, 720);
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.take_action();
+        scene.friends_nav(&Button::Who);
+        press(&mut scene, Button::Run(Op::Safety("dm".into())));
+        assert!(scene.social.card().is_some_and(|c| c.sticker));
+        assert!(at(&scene, &Button::Confirm).is_none());
+        paint(&scene);
+        scene.take_action();
+        scene.social_result(View::Error("x"));
+        assert_eq!(scene.social.refusal(), web!("e2ee.safety.failed"));
+        assert!(at(&scene, &Button::Confirm).is_none());
+        paint(&scene);
+    }
+
+    #[test]
     fn every_card_fits_the_window_at_every_width() {
-        for (w, h) in [(320, 640), (680, 800), (1280, 720), (1440, 900)] {
+        for (w, h) in [
+            (320, 640),
+            (360, 300),
+            (767, 720),
+            (1280, 720),
+            (1440, 300),
+            (1440, 900),
+        ] {
             let steps: Vec<Box<dyn Fn() -> Security>> = vec![
                 Box::new(|| Security::Unlock),
                 Box::new(|| Security::History),
-                Box::new(|| Security::Password("t".into())),
-                Box::new(|| Security::Backup(Secret::new("ABCDEF12-".repeat(7) + "ABCDEF12"))),
-                Box::new(|| {
-                    Security::Replacement(
-                        Secret::new("ABCDEF12-".repeat(7) + "ABCDEF12"),
-                        "t".into(),
-                        true,
-                    )
-                }),
-                Box::new(|| Security::Migration("t".into())),
+                Box::new(|| Security::Forgot),
+                Box::new(|| Security::Reset(Secret::new(typed()), "t".into(), true)),
+                Box::new(|| Security::Backup(Secret::new(typed()))),
+                Box::new(|| Security::Replacement(Secret::new(typed()), "t".into(), true)),
                 Box::new(|| Security::Compare(CODE.into())),
                 Box::new(|| Security::Review(CODE.into())),
             ];
@@ -1136,13 +1621,22 @@ mod tests {
                         language::worker_message(stellarr_client::encryption::WRONG_CODE);
                 }
                 let controls = scene.social_buttons();
-                assert!(controls.iter().any(|(b, ..)| *b == Button::Back));
+                assert!(controls.iter().any(|(b, ..)| *b == Button::Dismiss));
                 for (b, r, _) in &controls {
                     if *b != Button::Scrim {
                         assert!(r.x >= 0 && r.x + r.width as i32 <= w as i32, "{w}");
                         assert!(r.y >= 0 && r.y + r.height as i32 <= h as i32, "{w}");
                     }
                 }
+                // What the body holds is reached by keyboard, whole.
+                for b in [Button::Input, Button::Saved, Button::Forgot] {
+                    if controls.iter().any(|(c, ..)| *c == b) {
+                        scene.social.home.focus = Some(b.clone());
+                        scene.follow_step();
+                        assert!(at(&scene, &b).unwrap().height >= 21, "{w}×{h}");
+                    }
+                }
+                scene.event(Event::Scroll(640), 0);
                 paint(&scene);
             }
         }

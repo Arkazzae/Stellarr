@@ -229,6 +229,7 @@ impl ChatScene {
             return false;
         };
         if self.social.security.is_some() {
+            self.dialog_wheel(*delta);
             return true;
         }
         if self.social.friends.ask.is_some() {
@@ -258,7 +259,7 @@ impl ChatScene {
         }
         let whole = Rect::new(0, 0, self.geometry.w, h);
         if let Some(q) = self.ask_question() {
-            s.fill(whole, self.strong_scrim());
+            s.fill(whole, self.appearance.tones.scrim_strong);
             self.draw_question(s, &q);
             return;
         }
