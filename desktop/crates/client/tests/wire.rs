@@ -38,14 +38,19 @@ impl Server {
             "GET /api/me",
             "GET /api/me/settings",
         ];
-        loop {
+        'next: loop {
             let socket = self.socket.accept().unwrap().0;
             socket.set_read_timeout(Some(LIMIT)).unwrap();
             let deadline = Instant::now() + LIMIT;
             let mut first = [0; 128];
             let path = loop {
                 let n = socket.peek(&mut first).unwrap();
-                assert!(n > 0 && Instant::now() < deadline);
+                // A lost hub ends the background reads, some of them between
+                // connecting and asking.
+                if n == 0 {
+                    continue 'next;
+                }
+                assert!(Instant::now() < deadline);
                 if let Some(end) = first[..n].iter().position(|&b| b == b'\n') {
                     let line = std::str::from_utf8(&first[..end]).unwrap();
                     let path = line.trim_end().trim_end_matches(" HTTP/1.1");
@@ -119,12 +124,13 @@ impl Server {
             return serde_json::from_slice(&body).unwrap();
         };
         let data = data.to_string();
-        write!(
-            reader.into_inner(),
+        // In one write: a client that gave the request up meanwhile would
+        // refuse a second.
+        let answer = format!(
             "HTTP/1.1 {status}\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{data}",
             data.len()
-        )
-        .unwrap();
+        );
+        reader.into_inner().write_all(answer.as_bytes()).unwrap();
         if path == "POST /api/uploads/images" {
             assert!(headers.contains("multipart/form-data"));
             assert!(body.windows(7).any(|s| s == b"fixture"));
