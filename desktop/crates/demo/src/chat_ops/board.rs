@@ -56,6 +56,7 @@ fn yes(v: bool) -> &'static str {
 
 impl ChatScene {
     pub(crate) fn sound_menu(&mut self, keys: bool) {
+        self.shell.pop.board = false;
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
         v.talk(false);

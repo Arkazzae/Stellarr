@@ -289,8 +289,18 @@ impl ChatScene {
                 }
                 self.media_action(if c == Call::Camera { Camera } else { Share });
             }
-            Call::Board => self.sound_menu(false),
+            Call::Board => {
+                self.sound_menu(false);
+                self.shell.pop.board = true;
+            }
         }
+    }
+    /// Where the soundboard opened from the dock hangs: the rail's left edge
+    /// and width, and its bottom over the dock's top edge, as on the web.
+    pub(crate) fn board_anchor(&self) -> Option<(i32, u32, i32)> {
+        let d = self.dock_rect();
+        (self.shell.pop.board && !self.shell.media_open && d.height > 0)
+            .then(|| (d.x, d.width, d.y + 6))
     }
     /// Advances the call's clock; true when its second turned over.
     pub(crate) fn call_tick(&mut self, now: u64) -> bool {

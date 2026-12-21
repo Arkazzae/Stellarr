@@ -18,12 +18,14 @@ pub(crate) enum Menu {
 pub(crate) struct Pop {
     pub(crate) menu: Option<Menu>,
     scroll: u32,
+    /// The soundboard hangs over the dock rather than filling the window.
+    pub(crate) board: bool,
 }
 impl Pop {
     pub(crate) fn open(&mut self, menu: Menu) {
         *self = Self {
             menu: Some(menu),
-            scroll: 0,
+            ..Self::default()
         }
     }
 }

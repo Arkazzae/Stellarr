@@ -39,6 +39,8 @@ impl Pads {
 }
 struct Layout {
     r: Rect,
+    /// Hung over the dock as a popover rather than a sheet over the window.
+    popover: bool,
     volume: Rect,
     items: Vec<(Hit, Rect)>,
     indices: Vec<usize>,
@@ -62,35 +64,56 @@ impl Layout {
     }
     fn new(scene: &ChatScene, b: &Board, p: &Pads) -> Self {
         let inset = scene.voice_inset();
-        let w = scene.geometry.w.saturating_sub(16).clamp(280, 564);
-        let visible = b
-            .sounds
-            .len()
-            .div_ceil(((w - 16) / 122).clamp(2, 4) as usize)
-            .clamp(1, 4);
-        let h = scene
-            .geometry
-            .h
-            .saturating_sub(inset + 12)
-            .clamp(224, (181 + visible as u32 * 88).min(512));
-        let r = Rect::new(
-            (scene.geometry.w as i32 - w as i32) / 2,
-            (inset + scene.geometry.h.saturating_sub(inset + h) / 2) as i32,
-            w,
-            h,
-        );
+        let anchor = scene.board_anchor();
+        // The web offers a search from 13 sounds; the sheet always has one.
+        let search = anchor.is_none() || b.sounds.len() >= 13;
+        let top = if search { 118 } else { 78 };
+        let (r, cols, rows, pitch) = if let Some((x, w, bottom)) = anchor {
+            // Two columns of one-line pads, as many lines as fit over the dock.
+            let fixed = top + 63;
+            let lines = b.sounds.len().div_ceil(2).max(1) as u32;
+            let rows = lines
+                .min(((bottom - 8).max(0) as u32).saturating_sub(fixed) / 44)
+                .max(1);
+            let h = fixed + rows * 44;
+            (Rect::new(x, bottom - h as i32, w, h), 2, rows as usize, 44)
+        } else {
+            let w = scene.geometry.w.saturating_sub(16).clamp(280, 564);
+            let cols = ((w - 16) / 122).clamp(2, 4) as usize;
+            let visible = b.sounds.len().div_ceil(cols).clamp(1, 4);
+            let h = scene
+                .geometry
+                .h
+                .saturating_sub(inset + 12)
+                .clamp(224, (181 + visible as u32 * 88).min(512));
+            let room = h.saturating_sub(181);
+            let rows = (room / 82).max(1);
+            (
+                Rect::new(
+                    (scene.geometry.w as i32 - w as i32) / 2,
+                    (inset + scene.geometry.h.saturating_sub(inset + h) / 2) as i32,
+                    w,
+                    h,
+                ),
+                cols,
+                rows as usize,
+                (room / rows).min(98),
+            )
+        };
+        let w = r.width;
         let x = r.x + 12;
         let y = r.y;
         let right = r.x + w as i32 - 12;
-        let bottom = y + h as i32;
-        let volume = Rect::new(x + 23, y + 84, w - 99, 34);
+        let bottom = y + r.height as i32;
+        let volume = Rect::new(x + 23, y + top as i32 - 34, w - 99, 34);
         let mut items = vec![
-            (Find, Rect::new(x, y + 47, w - 24, 34)),
             (Volume, volume),
             (Stop, Rect::new(right - 94, y + 6, 54, 34)),
             (Close, Rect::new(right - 34, y + 6, 34, 34)),
         ];
-        let cols = ((w - 16) / 122).clamp(2, 4) as usize;
+        if search {
+            items.insert(0, (Find, Rect::new(x, y + 47, w - 24, 34)));
+        }
         let query = p.search.body.trim().to_lowercase();
         let indices = b
             .sounds
@@ -103,9 +126,6 @@ impl Layout {
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        let room = h.saturating_sub(181);
-        let rows = (room / 82).max(1) as usize;
-        let pitch = (room / rows as u32).min(98);
         let col = (w - 16) / cols as u32;
         let last = indices.len().div_ceil(cols).saturating_sub(rows);
         let first = p.row.min(last);
@@ -117,7 +137,7 @@ impl Layout {
         {
             let pad = Rect::new(
                 x + (n % cols) as i32 * col as i32,
-                y + 118 + (n / cols) as i32 * pitch as i32,
+                y + top as i32 + (n / cols) as i32 * pitch as i32,
                 col - 8,
                 pitch.saturating_sub(6),
             );
@@ -139,6 +159,7 @@ impl Layout {
         }
         Self {
             r,
+            popover: anchor.is_some(),
             items,
             volume,
             indices,
@@ -175,6 +196,11 @@ impl ChatScene {
                     p.level = Some(l.percent(*x))
                 }
                 return true;
+            }
+            Event::Down if l.popover && !self.pointer.is_some_and(|(x, y)| l.r.contains(x, y)) => {
+                // A press beside the popover closes it and still lands, as on the web.
+                self.tools = Tools::default();
+                return false;
             }
             Event::Down => {
                 p.down = hit;
@@ -334,10 +360,12 @@ impl ChatScene {
         let right = r.x + r.width as i32 - 12;
         let bottom = r.y + r.height as i32;
         let can = v.connected && v.direct().is_none() && b.can_play;
-        s.fill(
-            Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 150),
-        );
+        if !l.popover {
+            s.fill(
+                Rect::new(0, 0, self.geometry.w, self.geometry.h),
+                Color::rgba(0, 0, 0, 150),
+            );
+        }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         label(
@@ -349,9 +377,16 @@ impl ChatScene {
             17,
             INK,
         );
-        icon(s, "speaker", x, r.y + 92, 18, BODY);
+        icon(s, "speaker", x, l.volume.y + 8, 18, BODY);
         let level = p.level.unwrap_or_else(|| v.board_volume());
-        draw(s, right - 44, r.y + 91, &format!("{level}%"), 14, BODY);
+        draw(
+            s,
+            right - 44,
+            l.volume.y + 7,
+            &format!("{level}%"),
+            14,
+            BODY,
+        );
         let hover = l.at(self.pointer);
         let cooldown = v.board_cooldown();
         for &(hit, rect) in &l.items {
@@ -525,5 +560,96 @@ impl ChatScene {
             },
         );
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, board::Rules, fixture};
+    fn board(n: usize) -> Board {
+        Board {
+            can_play: true,
+            can_manage: false,
+            settings: Rules {
+                everyone_can_play: true,
+                rate_limited: true,
+            },
+            sounds: (0..n)
+                .map(|i| Sound {
+                    id: format!("s{i}"),
+                    name: format!("Dźwięk {i}"),
+                    glyph: "🔔".into(),
+                    url: "/assets/a".into(),
+                    duration_seconds: 2.,
+                    trim_start_seconds: 0.,
+                    trim_end_seconds: 1.,
+                })
+                .collect(),
+        }
+    }
+    /// A signed-in scene in a call, so the rail carries the dock.
+    fn call() -> ChatScene {
+        let mut s = ChatScene::connected(
+            1280,
+            800,
+            "Stellarr".into(),
+            "QA".into(),
+            vec!["Ognisko".into()],
+        );
+        let mut v = fixture();
+        v.select(Some(0));
+        v.update(Update::Connected(1));
+        s.voice = Some(v);
+        s.resize(1280, 800);
+        s
+    }
+    #[test]
+    fn voice_board_hangs_over_the_dock_and_closes_on_a_press_beside_it() {
+        let mut s = call();
+        s.call_action(crate::shell::Call::Board);
+        // The answer to the board's own load, as the app hands it back.
+        s.chat_result(s.active, ResultView::Board(Box::new(View::Board(board(3)))));
+        for n in [3, 13] {
+            if n == 13 {
+                s.board_view(View::Board(board(n)));
+            }
+            let b = s.tools.board.board.clone().unwrap();
+            let l = Layout::new(&s, &b, &s.tools.board.pads);
+            let rail = s.geometry.rail;
+            assert!(l.popover && l.r.x == rail.x && l.r.width == rail.width);
+            assert_eq!(l.r.y + l.r.height as i32, rail.y + rail.height as i32 + 6);
+            assert_eq!(l.items.iter().any(|(h, _)| *h == Find), n >= 13);
+            assert!(l.items.iter().all(|(_, r)| l.r.contains(r.x, r.y)));
+            assert_eq!(l.indices.len(), n);
+        }
+        let v = s.geometry.viewport;
+        s.event(Event::Move(v.x + 200, v.y + 200), 0);
+        s.event(Event::Down, 0);
+        assert!(!s.tools.is_open());
+        // Opened another way, it is the sheet over the window again.
+        s.sound_menu(false);
+        s.board_view(View::Board(board(3)));
+        let b = s.tools.board.board.clone().unwrap();
+        assert!(!Layout::new(&s, &b, &s.tools.board.pads).popover);
+    }
+    #[test]
+    #[ignore = "writes the dock's soundboard as an image"]
+    fn voice_board_dock_preview() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        for n in [5, 14] {
+            let mut s = call();
+            s.call_action(crate::shell::Call::Board);
+            s.chat_result(s.active, ResultView::Board(Box::new(View::Board(board(n)))));
+            let mut surface = Surface::new(1280, 800);
+            s.draw(&mut surface);
+            let path = dir.join(format!("dock-board-{n}.ppm"));
+            let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(file, "P6\n1280 800\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                file.write_all(&p[..3]).unwrap()
+            }
+        }
     }
 }
