@@ -274,48 +274,31 @@ impl Decoder {
             "pipe:1",
         ]);
         let process = Process(Default::default());
-        let (mut reader, writer) = process.0.launch(cmd, false)?;
-        let mut writer = writer.ok_or(ERROR)?;
+        let permit = process.0.clone();
         let (input, rx) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
         let shared = Arc::new(Shared::default());
+        let out = shared.clone();
+        // FFmpeg starts on this thread, not on the call's tick, which
+        // starting a process could hold up for milliseconds. Frames wait
+        // in the queue meanwhile.
         thread::Builder::new()
             .name("stellarr-video-in".into())
-            .spawn(move || -> std::io::Result<()> {
-                let mut header = [0; 32];
-                header[..8].copy_from_slice(b"DKIF\0\0\x20\0");
-                header[8..12].copy_from_slice(fourcc);
-                header[12..14].copy_from_slice(&(width as u16).to_le_bytes());
-                header[14..16].copy_from_slice(&(height as u16).to_le_bytes());
-                header[16] = 30;
-                header[20] = 1;
-                writer.write_all(&header)?;
-                for (i, p) in rx.into_iter().enumerate() {
-                    writer.write_all(&(p.len() as u32).to_le_bytes())?;
-                    writer.write_all(&(i as u64).to_le_bytes())?;
-                    writer.write_all(&p)?;
-                }
-                Ok(())
-            })
-            .map_err(|_| ERROR)?;
-        let out = shared.clone();
-        thread::Builder::new()
-            .name("stellarr-video-out".into())
             .spawn(move || {
-                let bytes = Picture::size(width, height);
-                while Arc::strong_count(&out) > 1 {
-                    let mut data: Arc<[u8]> = std::iter::repeat_n(0, bytes).collect();
-                    let Some(buffer) = Arc::get_mut(&mut data) else {
-                        break;
-                    };
-                    if reader.read_exact(buffer).is_err() {
-                        break;
-                    }
-                    let Some(picture) = Picture::new(width, height, data, stream) else {
-                        break;
-                    };
-                    *out.latest.lock().unwrap() = Some(Arc::new(picture));
-                }
-                out.ended.store(true, Ordering::Release);
+                let started = permit.launch(cmd, false).ok().and_then(|(reader, writer)| {
+                    let writer = writer?;
+                    let read = out.clone();
+                    thread::Builder::new()
+                        .name("stellarr-video-out".into())
+                        .spawn(move || pictures(reader, &read, (width, height), stream))
+                        .ok()?;
+                    Some(writer)
+                });
+                let Some(writer) = started else {
+                    out.ended.store(true, Ordering::Release);
+                    return;
+                };
+                drop(out);
+                let _ = frames(writer, rx, fourcc, (width, height));
             })
             .map_err(|_| ERROR)?;
         Ok(Self {
@@ -362,6 +345,55 @@ impl Drop for Decoder {
                 .spawn(move || drop(process));
         }
     }
+}
+
+/// Feeds a decoder its frames as IVF, numbered one by one, until the
+/// decoder goes or FFmpeg stops reading.
+fn frames(
+    mut writer: std::process::ChildStdin,
+    rx: Receiver<Vec<u8>>,
+    fourcc: &[u8; 4],
+    (width, height): (u32, u32),
+) -> std::io::Result<()> {
+    let mut header = [0; 32];
+    header[..8].copy_from_slice(b"DKIF\0\0\x20\0");
+    header[8..12].copy_from_slice(fourcc);
+    header[12..14].copy_from_slice(&(width as u16).to_le_bytes());
+    header[14..16].copy_from_slice(&(height as u16).to_le_bytes());
+    header[16] = 30;
+    header[20] = 1;
+    writer.write_all(&header)?;
+    for (i, p) in rx.into_iter().enumerate() {
+        writer.write_all(&(p.len() as u32).to_le_bytes())?;
+        writer.write_all(&(i as u64).to_le_bytes())?;
+        writer.write_all(&p)?;
+    }
+    Ok(())
+}
+
+/// Reads a decoder's pictures into its slot of one, while the decoder is
+/// there to take them.
+fn pictures(
+    mut reader: std::process::ChildStdout,
+    out: &Arc<Shared>,
+    (width, height): (u32, u32),
+    stream: u64,
+) {
+    let bytes = Picture::size(width, height);
+    while Arc::strong_count(out) > 1 {
+        let mut data: Arc<[u8]> = std::iter::repeat_n(0, bytes).collect();
+        let Some(buffer) = Arc::get_mut(&mut data) else {
+            break;
+        };
+        if reader.read_exact(buffer).is_err() {
+            break;
+        }
+        let Some(picture) = Picture::new(width, height, data, stream) else {
+            break;
+        };
+        *out.latest.lock().unwrap() = Some(Arc::new(picture));
+    }
+    out.ended.store(true, Ordering::Release);
 }
 
 /// One watched track's pictures: a decoder started on a key frame at the
