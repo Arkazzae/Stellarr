@@ -162,6 +162,14 @@ impl ChatScene {
             return;
         }
         self.stage(p);
+        // The web enrols each browser for Web Push; this app has nothing to enrol.
+        p.y -= 20;
+        p.note(tr!(
+            "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona.",
+            "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running.",
+            "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft."
+        ));
+        p.y += 30;
         p.heading(web!("preference.delivery"));
         p.open();
         self.note(p, web!("preference.deliveryIntro"));
@@ -187,16 +195,6 @@ impl ChatScene {
             let target = Target::Switch(key);
             p.switch(target, title, detail, self.failed(target));
         }
-        p.rule();
-        // The web enrols each browser here; this app has nothing to enrol.
-        self.note(
-            p,
-            tr!(
-                "Ta aplikacja nie zapisuje urządzenia do Web Push. Dźwięki i okienka pokazuje sama, gdy jest uruchomiona.",
-                "This app does not enrol the device in Web Push. It plays sounds and shows pop-ups itself while it is running.",
-                "Diese App meldet das Gerät nicht für Web Push an. Töne und Pop-ups zeigt sie selbst, solange sie läuft."
-            ),
-        );
         p.close();
         p.heading(web!("preference.popups"));
         p.open();
@@ -660,6 +658,19 @@ mod tests {
             ]
         );
         assert_eq!(ChatScene::cell_name(3), "Dźwięk: Nils oznacza Cię");
+        // Web Push is the browser's: a note right under the table says so.
+        let l = c.settings_layout();
+        let at = |t: Target| l.items.iter().find(|i| i.target == t).unwrap().rect.y;
+        let note = l
+            .decor
+            .iter()
+            .find_map(|d| match d {
+                Decor::Wrap(r, text, ..) if text.contains("Web Push") => Some(r.y - l.offset),
+                _ => None,
+            })
+            .unwrap();
+        assert!(at(Target::Fact(11)) < note);
+        assert!(note < at(Target::Switch("emailNotifications")));
     }
 
     #[test]
