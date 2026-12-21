@@ -626,6 +626,40 @@ async fn hub_wire_and_cleanup() {
 }
 
 #[test]
+fn a_media_server_lost_for_good_keeps_the_seat_until_you_join_again() {
+    let (mut ui, rx) = controls();
+    let generation = |rx: &Receiver| rx.borrow().as_ref().map(|t| t.generation);
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    // As the web's: the notice offers the seat back, and the call stays.
+    assert_eq!(ui.update(Update::MediaLost(1)), None);
+    let p = ui.problem.clone().unwrap();
+    assert_eq!(p.kind, problem::Kind::Transport);
+    assert_eq!(p.message, problem::MEDIA_LOST);
+    assert_eq!(p.seat, Some(problem::Seat::Room("room".into())));
+    assert!(ui.current == Some(0) && ui.connected && generation(&rx) == Some(1));
+    // A session that comes up after all takes the notice away.
+    ui.update(Update::Connected(1));
+    assert!(ui.problem.is_none());
+    // Joining again starts the seat over.
+    ui.update(Update::MediaLost(1));
+    ui.rejoin();
+    assert!(ui.problem.is_none() && ui.current == Some(0));
+    assert_eq!(generation(&rx), Some(2));
+    // A late word of the old seat changes nothing.
+    ui.update(Update::MediaLost(1));
+    assert!(ui.problem.is_none());
+    // A private call is called again.
+    ui.call("dm", "Mira", "peer", false);
+    let g = ui.generation;
+    ui.update(Update::MediaLost(g));
+    ui.rejoin();
+    assert_eq!(ui.direct(), Some("dm"));
+    assert_eq!(ui.rooms.len(), 3);
+    assert!(ui.problem.is_none() && generation(&rx) == Some(g + 1));
+}
+
+#[test]
 fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     let (mut ui, rx) = controls();
     ui.call("dm", "Mira", "b", false);
@@ -840,6 +874,148 @@ fn an_epoch_a_frame_names_is_looked_for_at_most_every_two_seconds() {
 async fn request(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
     let message = ws.next().await.unwrap().unwrap();
     serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+/// A room's seat up to its first offer: the clock, the seat, the session
+/// `sid`, the muted state and the offer.
+async fn seat_with_offer(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+    ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+    let clock = request(ws).await;
+    assert_eq!(clock["method"], "GetRtcClock");
+    let now = json!({"type":"result","id":1,"value":board::now_ms()});
+    ws.send(Message::text(now.to_string())).await.unwrap();
+    for (id, method) in [
+        (2, "JoinVoice"),
+        (3, "OpenMediaSession"),
+        (4, "SendVoiceSignal"),
+        (5, "SendMediaSignal"),
+    ] {
+        let req = request(ws).await;
+        assert_eq!((&req["id"], &req["method"]), (&json!(id), &json!(method)));
+        if id < 4 {
+            let value = if id == 2 {
+                json!(null)
+            } else {
+                json!({"sessionId":"sid"})
+            };
+            let result = json!({"type":"result","id":id,"value":value});
+            ws.send(Message::text(result.to_string())).await.unwrap();
+        }
+    }
+}
+
+/// The next session's opening on the same seat, after its pause: 200 to
+/// 300 ms in tests for the web's 2 to 3 s, then twice and four times that.
+async fn open(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    id: u64,
+    pause: u64,
+) {
+    let at = Instant::now();
+    let req = request(ws).await;
+    assert_eq!(
+        (&req["id"], &req["method"], &req["args"]),
+        (&json!(id), &json!("OpenMediaSession"), &json!(["room"]))
+    );
+    let waited = at.elapsed().as_millis() as u64;
+    assert!(
+        waited + 10 >= pause && waited < pause * 3 / 2 + 150,
+        "{waited} for {pause}"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_media_session_is_replaced_on_the_same_seat() {
+    // As the web's replacements (webrtcSfu.ts `replace`): a session the
+    // server closes, an opening it refuses or a signal of the session it
+    // refuses is followed by a new session on the same seat, after a pause
+    // that doubles, three times in a row. Then the call says the media
+    // server is lost, and keeps the seat.
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        origin: format!("http://{}", socket.local_addr().unwrap()),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    let (mut ui, rx) = controls();
+    let (events, mut updates) = mpsc::channel(10);
+    let output = Output {
+        events,
+        wake: Box::new(|| {}),
+    };
+    let mail = outbox::Outbox::default();
+    ui.select(Some(0));
+    let (_ends, keys) = watch::channel(());
+    let (requests, _asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let hub = async {
+        let (tcp, _) = socket.accept().await.unwrap();
+        let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+        seat_with_offer(&mut ws).await;
+        let closed = |session: &str| {
+            json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"room","sessionId":session,"reason":"media-server-lost"}}).to_string()
+        };
+        let refused = |id: u64| {
+            json!({"type":"error","id":id,"error":"Media sessions open too fast."}).to_string()
+        };
+        ws.send(Message::text(closed("sid"))).await.unwrap();
+        open(&mut ws, 6, 200).await;
+        ws.send(Message::text(refused(6))).await.unwrap();
+        open(&mut ws, 7, 400).await;
+        let opened = json!({"type":"result","id":7,"value":{"sessionId":"sid2"}});
+        ws.send(Message::text(opened.to_string())).await.unwrap();
+        // Opened, the new connection is offered, and nothing else is said.
+        let offer = request(&mut ws).await;
+        assert_eq!(
+            (&offer["id"], &offer["method"]),
+            (&json!(8), &json!("SendMediaSignal"))
+        );
+        assert_eq!(offer["args"][0]["sessionId"], "sid2");
+        assert_eq!(offer["args"][0]["kind"], "offer");
+        // The old session's close is its own.
+        ws.send(Message::text(closed("sid"))).await.unwrap();
+        let quiet = timeout(Duration::from_millis(400), ws.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        // A refused signal of this session loses it as a close would.
+        ws.send(Message::text(refused(8))).await.unwrap();
+        open(&mut ws, 9, 800).await;
+        // A fourth loss in a row gives up, once.
+        ws.send(Message::text(refused(9))).await.unwrap();
+        loop {
+            match updates.recv().await {
+                Some(Event::Voice(Update::MediaLost(1))) => break,
+                Some(Event::Voice(Update::Failed(..))) | None => panic!("the call ended"),
+                _ => {}
+            }
+        }
+        let quiet = timeout(Duration::from_millis(1_500), ws.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        while let Ok(update) = updates.try_recv() {
+            assert!(!matches!(
+                update,
+                Event::Voice(Update::MediaLost(_) | Update::Failed(..))
+            ));
+        }
+        ui.update(Update::MediaLost(1));
+        assert!(
+            ui.problem
+                .as_ref()
+                .is_some_and(|p| p.message == problem::MEDIA_LOST)
+        );
+        assert_eq!(ui.current, Some(0));
+    };
+    tokio::select! {
+        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
+        _=mail.forward(&output)=>unreachable!(),
+        _=hub=>{},
+        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+    }
 }
 
 #[tokio::test]

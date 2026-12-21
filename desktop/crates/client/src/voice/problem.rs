@@ -6,6 +6,9 @@ use super::{CONNECT, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED,
 /// on with the system's.
 pub(super) const SWITCHED: &str =
     "Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.";
+/// The call could not replace its lost media session, and keeps its seat
+/// (voiceClient.mediaServerLost).
+pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. Połącz się ponownie.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -91,6 +94,15 @@ impl Problem {
             seat: None,
         }
     }
+    /// The media server was lost for good while the seat stays: joining
+    /// again starts over.
+    pub(super) fn media_lost(seat: Option<Seat>) -> Self {
+        Self {
+            kind: Kind::Transport,
+            message: MEDIA_LOST,
+            seat,
+        }
+    }
     /// A microphone trouble the call goes on through.
     pub(super) fn device(message: &'static str) -> Self {
         Self {
@@ -110,6 +122,7 @@ impl Problem {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
             || self.message == MOVED
             || self.message == SWITCHED
+            || self.message == MEDIA_LOST
             || self.kind == Kind::Signaling
                 && ![CONNECT, crate::NETWORK, crate::INVALID].contains(&self.message)
     }
@@ -144,4 +157,8 @@ fn failures_read_as_the_web_kinds() {
     assert_eq!(Problem::ended(CONNECT, direct).kind, Kind::Signaling);
     let camera = Problem::video(Source::Camera, "x");
     assert!(camera.kind == Kind::Camera && camera.seat.is_none() && camera.specific());
+    // A media server lost for good says so, and offers the seat back.
+    let lost = Problem::media_lost(room());
+    assert!(lost.kind == Kind::Transport && lost.specific() && !lost.server_ended());
+    assert!(lost.seat.is_some());
 }

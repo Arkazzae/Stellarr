@@ -1,3 +1,4 @@
+mod renewal;
 mod tcp;
 mod turn;
 use super::*;
@@ -45,66 +46,8 @@ struct Peer {
 }
 impl Peer {
     fn new(local: SocketAddr, now: Instant, simulcast: bool) -> ResultWire<(Self, Value)> {
-        let mut rtc = Rtc::builder()
-            .set_stats_interval(Some(Duration::from_secs(2)))
-            // Each voice's jitter buffer puts packets in order itself, so
-            // they reach it as they arrive.
-            .set_reordering_size_audio(0)
-            .clear_codecs()
-            .enable_opus(true, false)
-            .enable_vp8(true)
-            .enable_vp9(true)
-            .enable_bwe(
-                (simulcast && UPLINK_ESTIMATE)
-                    .then(|| str0m::bwe::Bitrate::bps(video::allocator::INITIAL_ESTIMATE)),
-            )
-            .build(now);
-        if local.port() != 0 {
-            rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
-        }
-        if local.is_ipv4() {
-            rtc.add_local_candidate(tcp::candidate(local.ip())?);
-        }
-        let mut changes = rtc.sdp_api();
-        let mic = changes.add_media(
-            MediaKind::Audio,
-            Direction::SendOnly,
-            Some("voice".into()),
-            None,
-            None,
-        );
-        let sound = changes.add_media(
-            MediaKind::Audio,
-            Direction::SendOnly,
-            Some(Source::Screen.stream().into()),
-            None,
-            None,
-        );
-        // The web's two encodings, thumb first (webrtcLocalVideo.ts).
-        let layers = || {
-            simulcast.then(|| {
-                let mut layers = Simulcast::new();
-                for layer in [video::Layer::Thumb, video::Layer::Main] {
-                    layers.add_send_layer(SimulcastLayer::new(layer.rid()));
-                }
-                layers
-            })
-        };
-        let camera = changes.add_media(
-            MediaKind::Video,
-            Direction::SendOnly,
-            Some(Source::Camera.stream().into()),
-            None,
-            layers(),
-        );
-        let screen = changes.add_media(
-            MediaKind::Video,
-            Direction::SendOnly,
-            Some(Source::Screen.stream().into()),
-            None,
-            layers(),
-        );
-        let (offer, pending) = changes.apply().ok_or(CONNECT)?;
+        let (rtc, [mic, sound, camera, screen], pending, offer) =
+            connection(local, now, simulcast)?;
         Ok((
             Self {
                 rtc,
@@ -126,13 +69,41 @@ impl Peer {
                 simulcast,
                 uplink: Default::default(),
             },
-            json!({"type":"offer","sdp":offer.to_sdp_string()}),
+            offer,
         ))
+    }
+    /// A new connection for the next media session, in place of a lost one,
+    /// and its offer. What this side asks for, its keys and its mixer, with
+    /// the encoder and its clock, go on; the voices start afresh, and the
+    /// track list stays until the new session sends its own.
+    fn renew(&mut self, local: SocketAddr, now: Instant) -> ResultWire<Value> {
+        let (rtc, [mic, sound, camera, screen], pending, offer) =
+            connection(local, now, self.simulcast)?;
+        (self.rtc, self.mic, self.sound, self.camera, self.screen) =
+            (rtc, mic, sound, camera, screen);
+        self.pending = Some(pending);
+        // The new connection measures its uplink afresh.
+        self.uplink = Default::default();
+        if let Some(session) = &mut self.crypto {
+            session.unbind();
+        }
+        self.mixer.clear();
+        Ok(offer)
     }
     fn refresh(&mut self, directory: &Directory) -> bool {
         let sources = directory.video(&self.entries);
         let changed = sources != self.sources;
         self.sources = sources;
+        // A new media session gives the same pictures new sections: what
+        // this side asks for follows them.
+        for t in (self.wanted.iter_mut())
+            .chain(&mut self.watching)
+            .chain(&mut self.focus)
+        {
+            if let Some(s) = self.sources.iter().find(|s| s.same(t)) {
+                t.clone_from(s)
+            }
+        }
         self.wanted.retain(|t| self.sources.contains(t));
         if self
             .watching
@@ -332,6 +303,77 @@ impl Peer {
     }
 }
 
+/// A new connection to the media server: what this side sends on it, in
+/// order, and the offer that describes it.
+fn connection(
+    local: SocketAddr,
+    now: Instant,
+    simulcast: bool,
+) -> ResultWire<(Rtc, [Mid; 4], SdpPendingOffer, Value)> {
+    let mut rtc = Rtc::builder()
+        .set_stats_interval(Some(Duration::from_secs(2)))
+        // Each voice's jitter buffer puts packets in order itself, so
+        // they reach it as they arrive.
+        .set_reordering_size_audio(0)
+        .clear_codecs()
+        .enable_opus(true, false)
+        .enable_vp8(true)
+        .enable_vp9(true)
+        .enable_bwe(
+            (simulcast && UPLINK_ESTIMATE)
+                .then(|| str0m::bwe::Bitrate::bps(video::allocator::INITIAL_ESTIMATE)),
+        )
+        .build(now);
+    if local.port() != 0 {
+        rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
+    }
+    if local.is_ipv4() {
+        rtc.add_local_candidate(tcp::candidate(local.ip())?);
+    }
+    let mut changes = rtc.sdp_api();
+    let mic = changes.add_media(
+        MediaKind::Audio,
+        Direction::SendOnly,
+        Some("voice".into()),
+        None,
+        None,
+    );
+    let sound = changes.add_media(
+        MediaKind::Audio,
+        Direction::SendOnly,
+        Some(Source::Screen.stream().into()),
+        None,
+        None,
+    );
+    // The web's two encodings, thumb first (webrtcLocalVideo.ts).
+    let layers = || {
+        simulcast.then(|| {
+            let mut layers = Simulcast::new();
+            for layer in [video::Layer::Thumb, video::Layer::Main] {
+                layers.add_send_layer(SimulcastLayer::new(layer.rid()));
+            }
+            layers
+        })
+    };
+    let camera = changes.add_media(
+        MediaKind::Video,
+        Direction::SendOnly,
+        Some(Source::Camera.stream().into()),
+        None,
+        layers(),
+    );
+    let screen = changes.add_media(
+        MediaKind::Video,
+        Direction::SendOnly,
+        Some(Source::Screen.stream().into()),
+        None,
+        layers(),
+    );
+    let (offer, pending) = changes.apply().ok_or(CONNECT)?;
+    let offer = json!({"type":"offer","sdp":offer.to_sdp_string()});
+    Ok((rtc, [mic, sound, camera, screen], pending, offer))
+}
+
 // A stalled or unsupported camera must not interrupt a different publisher.
 struct Remote {
     track: Track,
@@ -462,9 +504,16 @@ pub(super) async fn run(
     if target.encrypted != crypto.is_some() {
         return Err(INVALID);
     }
-    let (mut peer, offer) = Peer::new(local, start, link.simulcast && crypto.is_none())?;
+    let (mut peer, first) = Peer::new(local, start, link.simulcast && crypto.is_none())?;
     peer.crypto = crypto;
-    link.signal("offer", offer).await?;
+    link.signal("offer", first).await?;
+    // The call is up once its first session was; each session's own
+    // connection may be down meanwhile, while its replacement is made.
+    let mut session_up = false;
+    let mut lost = false;
+    let mut replacements = renewal::Renewal::new(renewal::PAUSE);
+    // The next session's offer, until the hub opens that session.
+    let mut offer: Option<Value> = None;
     let mut devices = audio::Devices::default();
     devices.route(&target.routes);
     peer.mixer.configure(&target.routes)?;
@@ -509,6 +558,23 @@ pub(super) async fn run(
     let (mut looking, mut following): (Option<Asked>, Option<Asked>) = (None, None);
     let mut lookups = Lookups::default();
     loop {
+        if std::mem::take(&mut lost) {
+            let now = Instant::now();
+            // As the web's (webrtcSfu.ts `replace`): the lost connection
+            // closes at once, so nothing of it plays, and the next session
+            // waits its pause. The microphone, the captures, the keys and
+            // the clocks the packets are timed by go on into it.
+            if replacements.lost(now, renewal::random()) {
+                out.emit(Event::Voice(Update::MediaLost(target.generation)))
+                    .await;
+            }
+            offer = Some(peer.renew(local, now)?);
+            tcp = tcp::Fallback::new(ip, hub);
+            relay = turn::Relay::new();
+            decoders.clear();
+            (ice_lost, session_up) = (None, false);
+            link.forget_session();
+        }
         for user in link.announced.drain(..) {
             chimes.announce(user, Instant::now(), current.board.arrivals);
         }
@@ -554,11 +620,16 @@ pub(super) async fn run(
             }
         }
         let deadline = loop {
-            match peer.rtc.poll_output().map_err(|_| LOST)? {
+            // A connection that broke is lost as one the server closed.
+            let Ok(output) = peer.rtc.poll_output() else {
+                lost = true;
+                break Instant::now();
+            };
+            match output {
                 RtcOutput::Timeout(t) => break t,
                 RtcOutput::Transmit(t) => {
                     if t.proto == Protocol::Tcp {
-                        tcp.send(t, active)
+                        tcp.send(t, session_up)
                     } else if t.proto == Protocol::Udp && t.source != local {
                         relay.send(t)
                     } else if t.proto == Protocol::Udp
@@ -568,7 +639,7 @@ pub(super) async fn run(
                         let _ = socket.send_to(&t.contents, t.destination).await;
                     }
                 }
-                RtcOutput::Event(RtcEvent::PeerStats(stats)) if active => {
+                RtcOutput::Event(RtcEvent::PeerStats(stats)) if session_up => {
                     if let Some(pair) = stats.selected_candidate_pair {
                         relay.selected(pair.local.addr)
                     }
@@ -591,7 +662,14 @@ pub(super) async fn run(
                     }
                     devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
                     report(&mut devices, out, target.generation).await;
-                    active = true;
+                    // A replacement's receivers start from a whole picture.
+                    if active {
+                        for capture in captures.iter_mut().flatten() {
+                            capture.request_keyframe(None);
+                        }
+                    }
+                    (active, session_up) = (true, true);
+                    replacements.connected(Instant::now());
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
                         .await;
@@ -678,6 +756,9 @@ pub(super) async fn run(
                 _ => {}
             }
         };
+        if lost {
+            continue;
+        }
         let mut screens = shared != published[1];
         if peer.sources != sources {
             sources.clone_from(&peer.sources);
@@ -747,9 +828,12 @@ pub(super) async fn run(
                         captures[i]=None;published[i]=false;changed=true;
                     }
                 }
-                let watch=current.watching.clone().filter(|t|peer.sources.contains(t));
-                let focus=current.focus.clone().filter(|t|peer.sources.contains(t));
-                let wanted=current.wanted.iter().filter(|t|peer.sources.contains(t)).take(stage::STREAMS).cloned().collect::<Vec<_>>();
+                // By the pictures they are, whatever sections the session
+                // gives them.
+                let named=|t:&Track|peer.sources.iter().find(|s|s.same(t)).cloned();
+                let watch=current.watching.as_ref().and_then(named);
+                let focus=current.focus.as_ref().and_then(named);
+                let wanted=current.wanted.iter().filter_map(named).take(stage::STREAMS).collect::<Vec<_>>();
                 if wanted!=peer.wanted || watch!=peer.watching || focus!=peer.focus || peer.listen!=current.routes.listen || peer.large!=current.large {
                     peer.wanted=wanted;
                     peer.large=current.large;
@@ -778,15 +862,15 @@ pub(super) async fn run(
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
-            packet=relay.receive()=>relay.input(&mut peer.rtc,packet)?,
-            packet=tcp.receive()=>tcp.input(&mut peer.rtc,packet)?,
+            packet=relay.receive()=>lost|=relay.input(&mut peer.rtc,packet).is_err(),
+            packet=tcp.receive()=>lost|=tcp.input(&mut peer.rtc,packet).is_err(),
             packet=async{socket.as_ref().unwrap().recv_from(&mut buf).await}, if socket.is_some() && Instant::now()>=udp_retry=>{
                 // Windows may report an ICMP port rejection on the next UDP
                 // read. It must not tear down the independent TCP path.
                 let Ok((n,source))=packet else {udp_retry=Instant::now()+Duration::from_millis(100);continue};
                 if let Ok(contents)=buf[..n].try_into(){
                     let input=Input::Receive(Instant::now(),Receive{proto:Protocol::Udp,source,destination:local,contents});
-                    if peer.rtc.accepts(&input){peer.rtc.handle_input(input).map_err(|_|LOST)?;}
+                    lost|=peer.rtc.accepts(&input) && peer.rtc.handle_input(input).is_err();
                 }
             }
             frame=link.read()=>{
@@ -804,8 +888,13 @@ pub(super) async fn run(
                     let payload:Value=serde_json::from_str(data["payload"].as_str().ok_or(INVALID)?).map_err(|_|INVALID)?;
                     let kind=data["kind"].as_str().ok_or(INVALID)?;
                     let answer=payload["sdp"].as_str().filter(|_|kind=="answer").map(str::to_owned);
-                    let replies=peer.signal(&link.directory,kind,payload)?;
-                    if let Some(sdp)=answer && !active {
+                    let replies=match peer.signal(&link.directory,kind,payload){
+                        // A description the connection would not take loses
+                        // the session, as a refused one does on the web.
+                        Err(CONNECT)=>{lost=true;continue}
+                        replies=>replies?,
+                    };
+                    if let Some(sdp)=answer && !session_up {
                         let hosts=tcp.authorize(&sdp);
                         relay.start(ip,turn::config::refresh(link.api.clone(),link.directory.local_id.clone(),hosts));
                     }
@@ -813,8 +902,13 @@ pub(super) async fn run(
                         link.signal(kind,reply).await?;
                     }
                 }
+                lost|=std::mem::take(&mut link.gone);
+                // The hub opened the next session: its connection is offered.
+                if std::mem::take(&mut link.opened) && let Some(offer)=offer.take(){
+                    link.signal("offer",offer).await?;
+                }
             }
-            _=sleep_until(deadline.into())=>peer.rtc.handle_input(Input::Timeout(Instant::now())).map_err(|_|LOST)?,
+            _=sleep_until(deadline.into())=>lost|=peer.rtc.handle_input(Input::Timeout(Instant::now())).is_err(),
             answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
                 asked=None;
                 // Keys that cannot be had leave the call on the epoch it has.
@@ -866,6 +960,11 @@ pub(super) async fn run(
                 }
             }
             _=tick.tick()=>{
+                match replacements.tick(Instant::now()){
+                    Some(renewal::Step::Open)=>link.open_session().await?,
+                    Some(renewal::Step::Lost)=>{lost=true;continue}
+                    None=>{}
+                }
                 if let Some((at,sequence))=switch && Instant::now()>=at{
                     switch=None;
                     if let Some(session)=&mut peer.crypto{session.switch(sequence)?;}
@@ -874,8 +973,10 @@ pub(super) async fn run(
                     out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
                 }
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
-                if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){return Err(LOST)}
-                if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
+                if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
+                // A call whose first session never comes up ends; the
+                // sessions that replace one have a time of their own.
+                if !active && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
                     // Only a call the other side never agreed on ends: one
                     // that encrypts while the other does not goes on.
@@ -896,7 +997,9 @@ pub(super) async fn run(
                     // between presses; the key holds the gate.
                     let now=Instant::now();
                     if talk::Talk::microphone(&current) && !deaf && let Some(frames)=devices.microphone(){
-                        for spoken in peer.mixer.encode(frames,talk.hold(&current,now),now){peer.speak(spoken)?;}
+                        // Between sessions the voice goes nowhere, and its
+                        // clock goes on for the next.
+                        for spoken in peer.mixer.encode(frames,talk.hold(&current,now),now){if session_up{peer.speak(spoken)?;}}
                         if peer.mixer.speaking{active_voices.insert(String::new(),now);}
                     }
                     if voice_tick.elapsed()>=Duration::from_millis(100){
@@ -938,6 +1041,8 @@ pub(super) async fn run(
                                 let mut sent=false;
                                 for packet in capture.packets(){
                                     if permit.revoked(){break}
+                                    // Between sessions the pictures go nowhere.
+                                    if !session_up{continue}
                                     let captured=clock+Duration::from_micros(packet.at_us);
                                     if peer.video(kind,packet,captured).is_err(){failed=true;break}
                                     sent=true;
@@ -948,7 +1053,7 @@ pub(super) async fn run(
                         }
                         if !failed && i==1 && published[i] && let Some(screen)=captures[i].as_mut(){
                             match screen.sound(){
-                                Ok(Some(packet)) if !permit.revoked()=>peer.send(media_ms,Instant::now(),packet,true)?,
+                                Ok(Some(packet)) if !permit.revoked() && session_up=>peer.send(media_ms,Instant::now(),packet,true)?,
                                 Err(_)=>failed=true,
                                 _=>{}
                             }
@@ -1267,6 +1372,172 @@ mod tests {
             }
         }
         panic!("incomplete exchange, video peers {received:?}");
+    }
+    // A session the media server lost is replaced by a new one: the voices
+    // come back both ways, in a call with layers too, and the keys go on,
+    // their counters with them.
+    #[test]
+    fn a_lost_session_is_replaced_and_the_voices_come_back() {
+        for (encrypted, simulcast) in [(false, false), (true, false), (false, true)] {
+            replaced(encrypted, simulcast)
+        }
+    }
+    fn replaced(encrypted: bool, simulcast: bool) {
+        let server = "192.0.2.1:49000".parse().unwrap();
+        let mut core = Core::new(
+            CoreConfig {
+                candidates: vec![server],
+                receive_label: None,
+            },
+            "test".into(),
+        );
+        let user = |n: u32| format!("00000000-0000-4000-8000-{n:012x}");
+        let room = "00000000-0000-4000-8000-000000000001";
+        let start = Instant::now();
+        let mut peers = Vec::new();
+        for n in 2..4 {
+            let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
+            let id = core
+                .create_session(start, room, &user(n))
+                .unwrap()
+                .session_id;
+            let (mut peer, offer) = Peer::new(client, start, simulcast).unwrap();
+            peer.mixer = audio::Mixer::ungated();
+            if encrypted {
+                peer.crypto = Some(sframe::fixture(&user(n), &user(5 - n)));
+            }
+            core.offer(start, &id, offer["sdp"].as_str().unwrap())
+                .unwrap();
+            peers.push((client, id, peer));
+        }
+        let mut directory = Directory::default();
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..4).map(|n|json!({"userId":user(n),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
+        let lost = 2_000;
+        // Frames heard since the replacement, and each mixer's count at the
+        // last look: a voice that starts afresh counts from naught again.
+        let (mut heard, mut last) = ([0; 2], [0; 2]);
+        let mut seq = 0;
+        for ms in 0..6_000u64 {
+            let now = start + Duration::from_millis(ms);
+            if ms == lost {
+                for (.., peer) in &peers {
+                    let played = peer.mixer.voices_played();
+                    assert!(
+                        played > 20,
+                        "{encrypted} {simulcast}: the call is under way"
+                    );
+                }
+                // The first one's session goes, and it asks for another.
+                let (addr, id, peer) = &mut peers[0];
+                core.delete_session(now, id);
+                let offer = peer.renew(*addr, now).unwrap();
+                *id = core.create_session(now, room, &user(2)).unwrap().session_id;
+                core.offer(now, id, offer["sdp"].as_str().unwrap()).unwrap();
+                for (i, (.., peer)) in peers.iter().enumerate() {
+                    last[i] = peer.mixer.voices_played();
+                }
+            }
+            for e in core.events(Some("test"), seq).events {
+                seq = e.seq;
+                let v = serde_json::to_value(&*e).unwrap();
+                // The lost session's own words reach no one.
+                let Some((_, id, peer)) = peers.iter_mut().find(|p| p.1 == v["sessionId"]) else {
+                    continue;
+                };
+                let kind = v["kind"].as_str().unwrap();
+                for (kind, data) in peer.signal(&directory, kind, v["payload"].clone()).unwrap() {
+                    match kind {
+                        "subscriptions" => core
+                            .set_camera_subscriptions(
+                                now,
+                                id,
+                                &serde_json::from_value::<Vec<String>>(data["mids"].clone())
+                                    .unwrap(),
+                                &[],
+                            )
+                            .unwrap(),
+                        "answer" => core
+                            .answer(
+                                now,
+                                id,
+                                data["sdp"].as_str().unwrap(),
+                                data["negotiationId"].as_u64().unwrap(),
+                            )
+                            .unwrap(),
+                        _ => panic!(),
+                    }
+                }
+            }
+            if core.poll_timeout().is_some_and(|t| t <= now) {
+                core.handle_timeout(now);
+            }
+            for (addr, _, peer) in &mut peers {
+                if ms % 20 == 0 && peer.rtc.is_connected() {
+                    let packet = peer
+                        .mixer
+                        .encode_frame(&mut [0.; audio::N], None, now)
+                        .unwrap();
+                    peer.send(ms, now, packet, false).unwrap();
+                    peer.mixer.mix_once(now);
+                }
+                loop {
+                    match peer.rtc.poll_output().unwrap() {
+                        RtcOutput::Timeout(t) if t <= now => {
+                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
+                        }
+                        RtcOutput::Timeout(_) => break,
+                        RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
+                        RtcOutput::Event(RtcEvent::MediaData(data))
+                            if data.params.spec().codec == Codec::Opus =>
+                        {
+                            let Some((user, _)) = peer.tracks.get(&*data.mid).cloned() else {
+                                continue;
+                            };
+                            let plain = match &mut peer.crypto {
+                                Some(session) => {
+                                    session.open(&data.mid, &user, Codec::Opus, &data.data)
+                                }
+                                None => Some(data.data.to_vec()),
+                            };
+                            let plain = plain.expect("every frame opens");
+                            peer.mixer.push(
+                                &data.mid,
+                                arrived(&data, plain),
+                                Default::default(),
+                                false,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for t in core.take_outgoing() {
+                let Some((addr, _, peer)) = peers.iter_mut().find(|p| p.0 == t.destination) else {
+                    continue;
+                };
+                let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
+                let input = Input::Receive(now, r);
+                if peer.rtc.accepts(&input) {
+                    peer.rtc.handle_input(input).unwrap();
+                }
+            }
+            if ms > lost {
+                for (i, (.., peer)) in peers.iter().enumerate() {
+                    let played = peer.mixer.voices_played();
+                    heard[i] += played.checked_sub(last[i]).unwrap_or(played);
+                    last[i] = played;
+                }
+            }
+        }
+        // Both hear each other again for most of the four seconds after.
+        for (i, (.., peer)) in peers.iter().enumerate() {
+            let after = heard[i];
+            assert!(
+                after > 150,
+                "{encrypted} {simulcast} {i}: {after} after the replacement"
+            );
+            assert_eq!(peer.crypto.is_some(), encrypted);
+        }
     }
     // A 300 ms stall is ridden out, whether the network held the packets
     // back or the listener's own loop stood still: the voice comes back at

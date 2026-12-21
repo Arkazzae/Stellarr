@@ -231,6 +231,15 @@ impl Controller {
     }
     /// Remote screens that went away keep a tile that says so for a moment.
     pub(super) fn sources_changed(&mut self, before: &[Track]) {
+        // A new media session gives the same pictures new sections: the
+        // watched screen and the last pictures follow them.
+        let sources = std::mem::take(&mut self.sources);
+        for t in (self.watching.iter_mut()).chain(self.stage.pictures.iter_mut().map(|(t, _)| t)) {
+            if let Some(s) = sources.iter().find(|s| s.same(t)) {
+                t.clone_from(s)
+            }
+        }
+        self.sources = sources;
         let live = |sources: &[Track], user: &str| {
             sources
                 .iter()
@@ -672,6 +681,54 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     c.pin(Some(mine.clone()));
     c.monitor(false);
     assert!(c.pinned().is_none());
+}
+
+#[test]
+fn a_watched_screen_follows_a_new_session_onto_its_new_section() {
+    let (mut c, rx) = fresh_controller(
+        vec![Channel {
+            id: "room".into(),
+            name: "R".into(),
+        }],
+        HashMap::new(),
+    );
+    c.select(Some(0));
+    c.update(Update::Connected(1));
+    let track = |source, mid: &str| Track {
+        user: "1".into(),
+        stream: if source == Source::Screen {
+            "screen"
+        } else {
+            "camera"
+        }
+        .into(),
+        mid: mid.into(),
+        source,
+    };
+    c.update(Update::Sources(
+        1,
+        vec![track(Source::Camera, "3"), track(Source::Screen, "4")],
+    ));
+    c.open_stage("0");
+    let theirs = Tile {
+        user: "1".into(),
+        screen: true,
+    };
+    let at = c.tiles().iter().position(|t| *t == theirs).unwrap();
+    c.focus_tile(at);
+    c.pin(Some(theirs.clone()));
+    c.picture(track(Source::Screen, "4"), vec![1; 960 * 540 * 4]);
+    // The same two pictures, on the sections the next session gives them.
+    c.update(Update::Sources(
+        1,
+        vec![track(Source::Camera, "7"), track(Source::Screen, "6")],
+    ));
+    let moved = track(Source::Screen, "6");
+    assert_eq!(c.watching, Some(moved.clone()));
+    assert_eq!(c.pinned(), Some(&theirs));
+    assert!(c.listening() && c.frame(&theirs).is_some());
+    let sent = rx.borrow().as_ref().map(|t| t.watching.clone());
+    assert_eq!(sent, Some(Some(moved)));
 }
 
 #[cfg(feature = "fixtures")]

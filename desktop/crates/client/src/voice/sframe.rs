@@ -296,6 +296,17 @@ impl Session {
         }
         Ok(())
     }
+    /// A new media session names its sections afresh: what each carried
+    /// on the last one binds nothing on this one, and a key frames opened
+    /// under there is pinned again to the section its next frame opens on,
+    /// as the web's keys never were to one (frameWorker.ts 291). The
+    /// senders' counters, the replay windows and the epochs go on.
+    pub fn unbind(&mut self) {
+        self.bindings.clear();
+        for key in self.recv.values_mut() {
+            key.mid.clear()
+        }
+    }
     pub fn seal(&mut self, track: usize, codec: Codec, data: Vec<u8>) -> ResultWire<Vec<u8>> {
         self.send.get_mut(track).ok_or(INVALID)?.seal(codec, data)
     }
@@ -314,7 +325,8 @@ impl Session {
             return None;
         }
         let pending = if let Some(existing) = self.recv.get(&id) {
-            if existing.mid != mid || existing.codec != codec || !existing.replay.accepts(counter) {
+            let section = existing.mid.is_empty() || existing.mid == mid;
+            if !section || existing.codec != codec || !existing.replay.accepts(counter) {
                 return None;
             }
             None
@@ -359,7 +371,11 @@ impl Session {
         if let Some(new) = pending {
             self.recv.insert(id, new);
         }
-        self.recv.get_mut(&id)?.replay.commit(counter);
+        let key = self.recv.get_mut(&id)?;
+        key.replay.commit(counter);
+        if key.mid.is_empty() {
+            key.mid = mid.into();
+        }
         Some(plain)
     }
 }
@@ -399,6 +415,24 @@ mod tests {
         tx.send[1].counter = MAX_COUNTER;
         assert!(tx.seal(1, codec, vec![0; 16]).is_ok());
         assert!(tx.seal(1, codec, vec![0; 16]).is_err());
+    }
+    // After a new media session a key opens on the section its next frame
+    // comes on, and stays there, while what it opened before stays opened.
+    #[test]
+    fn a_new_session_pins_each_key_again_and_keeps_its_replays() {
+        let mut tx = fixture("alice", "bob");
+        let mut rx = fixture("bob", "alice");
+        let codec = Codec::Opus;
+        let frames: Vec<_> = (0..3)
+            .map(|n| tx.seal(0, codec, vec![n; 20]).unwrap())
+            .collect();
+        assert!(rx.open("m", "alice", codec, &frames[0]).is_some());
+        assert!(rx.open("n", "alice", codec, &frames[1]).is_none());
+        rx.unbind();
+        assert!(rx.open("n", "alice", codec, &frames[0]).is_none());
+        assert_eq!(rx.open("n", "alice", codec, &frames[1]), Some(vec![1; 20]));
+        assert!(rx.open("m", "alice", codec, &frames[2]).is_none());
+        assert_eq!(rx.open("n", "alice", codec, &frames[2]), Some(vec![2; 20]));
     }
     #[test]
     fn a_switch_moves_the_senders_while_frames_under_both_epochs_open() {

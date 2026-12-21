@@ -109,6 +109,7 @@ messages! {
     ("Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.", "The selected microphone is unavailable. The call uses the system's default microphone.", "Das gewählte Mikrofon ist nicht verfügbar. Der Anruf nutzt das Standardmikrofon des Systems."),
     ("Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.", "A moderator moved you. Voice disconnected. Select a channel to join.", "Moderator hat dich verschoben. Sprachverbindung getrennt. Kanal zum Beitreten wählen."),
     ("Połączenie głosowe zostało zakończone.", "Voice session ended.", "Sprachverbindung beendet."),
+    ("Utracono połączenie z serwerem mediów. Połącz się ponownie.", "Lost the connection to the media server. Reconnect to continue.", "Die Verbindung zum Medienserver verloren. Verbinden Sie sich, um weiterzumachen."),
     ("Nie udało się połączyć z kanałem głosowym.", "Could not join voice channel.", "Beitritt zum Sprachkanal fehlgeschlagen."),
     ("Nie można odtworzyć dźwięku na kanale.", "Cannot play sound in channel.", "Ton im Kanal nicht abspielbar."),
     ("Rozmowa została przeniesiona do innej karty lub urządzenia.", "The call moved to another tab or device.", "Der Anruf wurde auf eine andere Registerkarte oder ein anderes Gerät verschoben."),

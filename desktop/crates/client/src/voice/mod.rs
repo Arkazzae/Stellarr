@@ -111,6 +111,9 @@ pub enum Update {
     Link(u64, Option<u32>, f32),
     Roster(Roster),
     Connected(u64),
+    /// The call gave up replacing its lost media session, as the web's
+    /// after three in a row; the seat stays until you join again.
+    MediaLost(u64),
     /// The plain call followed its conversation into encryption.
     Encrypted(u64),
     /// The call opened another device than the one chosen, or none.
@@ -294,6 +297,12 @@ pub struct Track {
     pub stream: String,
     pub source: Source,
     mid: String,
+}
+impl Track {
+    /// The same picture, whatever section of a media session carries it.
+    fn same(&self, other: &Track) -> bool {
+        self.user == other.user && self.stream == other.stream && self.source == other.source
+    }
 }
 impl Drop for Controller {
     fn drop(&mut self) {
@@ -811,7 +820,21 @@ impl Controller {
                     self.send_stage()
                 }
             }
-            Update::Connected(g) if g == self.generation => self.connected = true,
+            Update::Connected(g) if g == self.generation => {
+                self.connected = true;
+                if self
+                    .problem
+                    .as_ref()
+                    .is_some_and(|p| p.message == problem::MEDIA_LOST)
+                {
+                    self.problem = None
+                }
+            }
+            // As the web's: the seat stays, and joining again from the
+            // notice starts over.
+            Update::MediaLost(g) if g == self.generation => {
+                self.problem = Some(problem::Problem::media_lost(self.seat()))
+            }
             Update::Encrypted(g) if g == self.generation && self.direct => self.encrypted = true,
             Update::Device(g, kind, change) if g == self.generation => self.fell_back(kind, change),
             Update::Failed(g, msg) if g == self.generation => {
@@ -926,6 +949,15 @@ struct Link {
     session: String,
     /// The media server takes the camera and the screen in two layers.
     simulcast: bool,
+    /// The media session's own calls not answered yet, each with the
+    /// session it was for, or none for an opening.
+    media: std::collections::VecDeque<(u64, Option<String>)>,
+    /// The opening of the next session, while it waits for the hub.
+    opening: Option<u64>,
+    /// The session is gone: the server closed it or refused one of its calls.
+    gone: bool,
+    /// The hub just opened the next session.
+    opened: bool,
     id: u64,
     /// Members whose own join sound the server announced; the call's
     /// generic join sound skips them, as the web does.
@@ -1053,6 +1085,27 @@ impl Link {
                         self.board
                             .event(&self.api, &v["data"], v["name"] == "JoinSoundPlayed");
                     }
+                    // The media session's own calls: a refusal loses the
+                    // session and never the call (webrtcSfu.ts 450, 806).
+                    if matches!(v["type"].as_str(), Some("result" | "error"))
+                        && let Some(i) = self.media.iter().position(|(id, _)| v["id"] == *id)
+                    {
+                        let (id, session) = self.media.remove(i).unwrap_or_default();
+                        let opening = self.opening == Some(id);
+                        let current = session.map_or(opening, |s| s == self.session);
+                        if opening {
+                            self.opening = None
+                        }
+                        if current && v["type"] == "error" {
+                            self.gone = true
+                        } else if opening {
+                            match v["value"]["sessionId"].as_str() {
+                                Some(next) => (self.session, self.opened) = (next.to_owned(), true),
+                                None => self.gone = true,
+                            }
+                        }
+                        return Ok(Value::Null);
+                    }
                     if self.board.response(&v) {
                         return Ok(v);
                     }
@@ -1069,13 +1122,15 @@ impl Link {
                             Some("VoiceChannelKicked") => return Err(KICKED),
                             Some("VoiceSessionReplaced") => return Err(REPLACED),
                             // One replaced by a newer session of this call
-                            // closes unheeded.
+                            // closes unheeded; this one's is lost, and the
+                            // call opens another.
                             Some("MediaSessionClosed")
-                                if v["data"]["sessionId"]
-                                    .as_str()
-                                    .is_none_or(|id| id == self.session) =>
+                                if !self.session.is_empty()
+                                    && v["data"]["sessionId"]
+                                        .as_str()
+                                        .is_none_or(|id| id == self.session) =>
                             {
-                                return Err(LOST);
+                                self.gone = true
                             }
                             _ => {}
                         }
@@ -1098,13 +1153,37 @@ impl Link {
     }
     async fn signal(&mut self, kind: &str, payload: Value) -> ResultWire<()> {
         let mut data = json!({"channelId":self.channel,"kind":kind,"protocolVersion":1,"payload":payload.to_string()});
-        let method = if kind == "state" {
-            "SendVoiceSignal"
-        } else {
-            data["sessionId"] = Value::String(self.session.clone());
-            "SendMediaSignal"
-        };
-        self.call(method, json!([data])).await
+        if kind == "state" {
+            return self.call("SendVoiceSignal", json!([data])).await;
+        }
+        // With no session there is no one to tell: the next session's offer
+        // and the list that follows it say everything again.
+        if self.session.is_empty() {
+            return Ok(());
+        }
+        data["sessionId"] = Value::String(self.session.clone());
+        self.call("SendMediaSignal", json!([data])).await?;
+        self.answered_by(Some(self.session.clone()));
+        Ok(())
+    }
+    /// Asks the hub for the next media session; the answer comes to `read`.
+    async fn open_session(&mut self) -> ResultWire<()> {
+        self.call("OpenMediaSession", json!([self.channel])).await?;
+        self.opening = Some(self.id);
+        self.answered_by(None);
+        Ok(())
+    }
+    /// The last call is the media session's: its answer is waited for.
+    fn answered_by(&mut self, session: Option<String>) {
+        if self.media.len() == 64 {
+            self.media.pop_front();
+        }
+        self.media.push_back((self.id, session));
+    }
+    /// The session is over: nothing of it is heard from any more.
+    fn forget_session(&mut self) {
+        self.session.clear();
+        (self.opening, self.gone, self.opened) = (None, false, false);
     }
     async fn state(
         &mut self,
@@ -1144,6 +1223,10 @@ async fn join(
             channel: target.id.clone(),
             session: String::new(),
             simulcast: false,
+            media: Default::default(),
+            opening: None,
+            gone: false,
+            opened: false,
             id: 0,
             announced: Vec::new(),
         };
@@ -1201,7 +1284,7 @@ async fn join(
         link.encrypted = true;
         link.directory.encrypt();
         link.directory.local_id = Some(session.local_id.clone());
-        link.session.clear();
+        link.forget_session();
         link.session = link.invoke("OpenMediaSession").await?["sessionId"]
             .as_str()
             .ok_or(INVALID)?
