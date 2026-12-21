@@ -93,11 +93,15 @@ const HANDOFF: Duration = Duration::from_secs(120);
 /// browser's cookie. The provider round trip itself, with its state, nonce
 /// and PKCE, is between the API and the provider.
 ///
+/// `keep` is "keep me signed in": without it the instance makes the
+/// short-lived session of a password sign-in without it.
+///
 /// `Enroll::Cancel`, or the app dropping the worker, stops the wait.
 pub(super) async fn browser(
     client: &Client,
     origin: &str,
     login: &str,
+    keep: bool,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<Response> {
@@ -117,8 +121,11 @@ pub(super) async fn browser(
     http::status(response.status().as_u16())?;
     let started: Started = http::decode(response).await?;
     let address = started.address(origin, login)?;
-    let body =
-        json!({"requestId": started.request_id, "secret": Secret::new(started.secret).reveal()});
+    let body = json!({
+        "requestId": started.request_id,
+        "secret": Secret::new(started.secret).reveal(),
+        "keepSignedIn": keep,
+    });
     out.emit(Event::Browser(address)).await;
     let exchange = async {
         loop {
@@ -184,7 +191,10 @@ async fn again(
         .find(|p| p.id == provider)
         .ok_or(say::PROVIDER_GONE)?
         .login;
-    let reply = browser(&api.client, &api.origin, &login, rx, out).await?;
+    // The fresh session replaces the one in use. It is long-lived, as every
+    // provider sign-in's was: the change does not know whether that one was
+    // kept.
+    let reply = browser(&api.client, &api.origin, &login, true, rx, out).await?;
     let mut fresh = api.clone();
     fresh.cookie = cookie(&reply, &api.origin, "session").ok_or(INVALID)?;
     let who = |api: &http::Api| {

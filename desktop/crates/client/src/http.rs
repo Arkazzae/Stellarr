@@ -181,7 +181,7 @@ impl Api {
                 .await?,
             )?
         } else if let Access::Provider { login, .. } = &access {
-            session(&crate::auth::browser(&client, &origin, login, rx, out).await?)?
+            session(&crate::auth::browser(&client, &origin, login, keep, rx, out).await?)?
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
             // A password sign-in carries the mark of a device the account

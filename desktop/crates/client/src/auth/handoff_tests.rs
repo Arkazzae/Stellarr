@@ -141,7 +141,7 @@ async fn the_browser_gets_the_chosen_provider_and_never_the_secret() {
     });
     let (out, mut events) = output();
     let (_tx, mut rx) = mpsc::channel(4);
-    let reply = browser(&client(), &origin, WORK, &mut rx, &out)
+    let reply = browser(&client(), &origin, WORK, false, &mut rx, &out)
         .await
         .unwrap();
     assert_eq!(
@@ -161,12 +161,33 @@ async fn the_browser_gets_the_chosen_provider_and_never_the_secret() {
         (seen[0].method.as_str(), seen[0].path.as_str()),
         ("POST", "/api/auth/desktop/browser/start")
     );
-    // Every poll trades the very request and secret the start gave.
+    // Every poll trades the very request and secret the start gave, and
+    // asks for the session "keep me signed in" chose.
     for exchange in &seen[1..] {
         let body: Value = serde_json::from_str(&exchange.body).unwrap();
-        assert_eq!(body, json!({"requestId": id, "secret": SECRET}));
+        assert_eq!(
+            body,
+            json!({"requestId": id, "secret": SECRET, "keepSignedIn": false})
+        );
         assert!(exchange.cookie.is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_asks_for_the_long_lived_session() {
+    let id = crate::new_message_id();
+    let (origin, seen) = stand_in(move |r| match r.path.as_str() {
+        "/api/auth/desktop/browser/start" => started(&id),
+        _ => signed_in("kept"),
+    });
+    let (out, _events) = output();
+    let (_tx, mut rx) = mpsc::channel(4);
+    browser(&client(), &origin, WORK, true, &mut rx, &out)
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let body: Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert_eq!(body["keepSignedIn"], true);
 }
 
 #[tokio::test]
@@ -187,7 +208,7 @@ async fn only_the_instances_own_routes_and_requests_are_followed() {
         "/login",
     ] {
         assert_eq!(
-            browser(&client(), &origin, login, &mut rx, &out)
+            browser(&client(), &origin, login, true, &mut rx, &out)
                 .await
                 .err(),
             Some(INVALID),
@@ -197,7 +218,9 @@ async fn only_the_instances_own_routes_and_requests_are_followed() {
     assert!(seen.lock().unwrap().is_empty());
     // A request id that is not one is never put in an address.
     assert_eq!(
-        browser(&client(), &origin, WORK, &mut rx, &out).await.err(),
+        browser(&client(), &origin, WORK, true, &mut rx, &out)
+            .await
+            .err(),
         Some(INVALID)
     );
     assert!(events.try_recv().is_err());
@@ -224,7 +247,9 @@ async fn a_refused_or_run_out_request_ends_the_wait() {
         let (out, _events) = output();
         let (_tx, mut rx) = mpsc::channel(4);
         assert_eq!(
-            browser(&client(), &origin, WORK, &mut rx, &out).await.err(),
+            browser(&client(), &origin, WORK, true, &mut rx, &out)
+                .await
+                .err(),
             Some(said)
         );
     }
@@ -232,7 +257,9 @@ async fn a_refused_or_run_out_request_ends_the_wait() {
     let (out, _events) = output();
     let (_tx, mut rx) = mpsc::channel(4);
     assert_eq!(
-        browser(&client(), &origin, WORK, &mut rx, &out).await.err(),
+        browser(&client(), &origin, WORK, true, &mut rx, &out)
+            .await
+            .err(),
         Some("Logowanie SSO jest niedostępne na tej instancji.")
     );
 }
@@ -255,13 +282,15 @@ async fn a_closed_browser_is_left_by_cancelling() {
         tx.send(Command::Enroll(Enroll::Cancel)).await.unwrap();
     };
     let http = client();
-    let (result, ()) = tokio::join!(browser(&http, &origin, WORK, &mut rx, &out), driver);
+    let (result, ()) = tokio::join!(browser(&http, &origin, WORK, true, &mut rx, &out), driver);
     assert_eq!(result.err(), Some(say::CANCELLED));
     assert!(seen.lock().unwrap().len() >= 3);
     // An app that drops the worker ends it the same way.
     drop(tx);
     assert_eq!(
-        browser(&client(), &origin, WORK, &mut rx, &out).await.err(),
+        browser(&client(), &origin, WORK, true, &mut rx, &out)
+            .await
+            .err(),
         Some(say::CANCELLED)
     );
 }
@@ -411,6 +440,13 @@ async fn a_passwordless_change_is_confirmed_by_signing_in_at_its_provider_again(
     let seen = seen.lock().unwrap();
     let last = seen.iter().rfind(|r| r.path == "/api/me/security/password");
     assert_eq!(last.unwrap().cookie, "stellarr-dev-session=fresh");
+    // The fresh session is long-lived, as the provider sign-in's was.
+    let traded = seen
+        .iter()
+        .find(|r| r.path == "/api/auth/desktop/browser/exchange")
+        .unwrap();
+    let body: Value = serde_json::from_str(&traded.body).unwrap();
+    assert_eq!(body["keepSignedIn"], true);
 }
 
 #[tokio::test]
