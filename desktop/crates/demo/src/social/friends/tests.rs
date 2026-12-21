@@ -265,32 +265,53 @@ fn block_arriving_while_the_dm_is_open_returns_to_friends() {
 }
 
 #[test]
-fn activity_sits_beside_friends_from_1200_and_profiles_open_as_a_drawer_below() {
+fn people_in_the_lists_open_their_card_beside_the_row() {
     let wide = home(1280, 720);
     assert_eq!(wide.profile_width(), panel::COLUMN);
     let column = |pick: Button| {
         wide.social_buttons()
             .into_iter()
-            .any(|(b, r, _)| b == pick && r.x >= 1280 - panel::COLUMN)
+            .find(|(b, r, _)| *b == pick && r.x >= 1280 - panel::COLUMN)
+            .map(|(_, r, _)| r)
     };
-    assert!(
-        column(Button::Profile("maja".into())),
-        "maja is listed as active"
-    );
-    assert!(column(Button::Run(Op::Open("maja".into()))));
+    let active = column(Button::Profile("maja".into())).expect("maja is listed as active");
+    assert!(column(Button::Run(Op::Open("maja".into()))).is_some());
     paint(&wide);
+    // The card hangs off the copy that was pressed: the one in the
+    // activity column opens to its left.
+    let mut scene = home(1280, 720);
+    click(&mut scene, active);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(Op::Profile("maja".into(), None)))
+    );
+    let (x, _) = scene
+        .profile_ime()
+        .expect("the card offers a message field");
+    assert!(x < active.x && x > active.x - 340);
+    assert!(!scene.floating() && scene.social.home.profile.is_none());
+    paint(&scene);
     for w in [390, 1100] {
         let mut scene = home(w, 720);
         assert_eq!(scene.profile_width(), 0);
         let id = scene.social.people()[0].user.id.clone();
         press(&mut scene, |b| *b == Button::Profile(id.clone()));
-        assert!(scene.floating());
-        assert!(at(&scene, |b| *b == Button::HideProfile).is_some());
-        assert!(at(&scene, |b| *b == Button::Ask(Op::Block(id.clone()))).is_some());
+        assert!(scene.shell.card.is_some() && !scene.floating());
         paint(&scene);
+        // Escape puts the card away and leaves Friends open.
         scene.event(Event::Key(Key::Escape), 0);
-        assert!(!scene.floating() && scene.social.open);
+        assert!(scene.shell.card.is_none() && scene.social.open);
     }
+    // Requests and blocked people open the same card.
+    let mut scene = home(1280, 720);
+    let mut list = friends();
+    list.blocked.push(person("ola"));
+    scene.social_result(View::List(list));
+    scene.social.home.tab = Tab::Blocked;
+    press(&mut scene, |b| *b == Button::Profile("ola".into()));
+    assert!(scene.shell.card.is_some());
+    // The card has no message field for someone blocked.
+    assert!(scene.profile_ime().is_none());
 }
 
 #[test]
@@ -585,7 +606,7 @@ fn preview_friends() {
                     }
                 }
                 "profile" => {
-                    scene.navigate(&Button::Profile("maja".into()));
+                    scene.open_person_card(&Button::Profile("maja".into()));
                 }
                 "dm-plain" | "dm-asked" => {
                     let mut list = fixture();
@@ -702,23 +723,64 @@ fn an_invite_from_the_member_menu_answers_quietly() {
 }
 
 #[test]
-fn a_message_from_a_profile_opens_the_chat_without_the_drawer() {
+fn a_message_from_a_card_opens_the_chat_and_sends_it() {
     for w in [680, 1280] {
         let mut scene = home(w, 720);
+        scene.social_result(View::List(plain(friends())));
         press(&mut scene, |b| *b == Button::Profile("maja".into()));
-        assert!(scene.shown_person().is_some_and(|u| u.id == "maja"));
-        press(&mut scene, |b| *b == Button::Run(Op::Open("maja".into())));
+        scene.take_action();
+        scene.event(Event::Text("hej".into()), 0);
+        scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(
             scene.take_action(),
             Some(Action::Social(Op::Open("maja".into())))
         );
+        assert!(scene.shell.card.is_none());
         scene.social_result(View::Conversation(
             plain(friends()),
             "dm".into(),
             page(false),
         ));
+        assert!(matches!(
+            scene.take_profile_send(),
+            Some(Op::Send { peer, text, .. }) if peer == "maja" && text == "hej"
+        ));
         assert!(!scene.floating() && scene.social.home.profile.is_none());
-        scene.event(Event::Text("x".into()), 0);
-        assert_eq!(scene.social.field.body, "x", "typing reaches the chat");
     }
+}
+
+#[test]
+fn the_dm_profile_opens_the_full_card_and_a_security_step_closes_it() {
+    let mut scene = chat();
+    scene.resize(1440, 900);
+    scene.open_social();
+    scene.take_action();
+    scene.social_result(View::Conversation(
+        plain(friends()),
+        "dm".into(),
+        page(false),
+    ));
+    press(&mut scene, |b| *b == Button::FullProfile);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(Op::Profile("maja".into(), None)))
+    );
+    assert!(scene.shell.card.is_some());
+    paint(&scene);
+    // From the open conversation's own card the text waits in its composer.
+    scene.event(Event::Text("hej".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(scene.take_action().is_none() && scene.shell.card.is_none());
+    assert_eq!(scene.social.field.body, "hej");
+    // A security step that opens takes over from the card.
+    let mut scene = chat();
+    scene.resize(1440, 900);
+    scene.open_social();
+    scene.take_action();
+    scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+    scene.social_result(View::Unlocked("dm".into(), page(false)));
+    press(&mut scene, |b| *b == Button::FullProfile);
+    assert!(scene.shell.card.is_some());
+    scene.social_result(View::Safety("1".repeat(60)));
+    assert!(scene.shell.card.is_none());
 }

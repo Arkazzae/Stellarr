@@ -699,6 +699,7 @@ impl ChatScene {
         if self.social.open {
             self.draw_social(s);
             self.paint_voice_overlay(s);
+            self.paint_card(s);
             return;
         }
         let g = &self.geometry;

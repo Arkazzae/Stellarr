@@ -81,6 +81,8 @@ enum Button {
     Find,
     Profile(String),
     HideProfile,
+    /// "Pełny profil" in a conversation's profile: the person's card.
+    FullProfile,
     Exit,
     ExitRail,
     Friends,
@@ -414,6 +416,14 @@ impl ChatScene {
             self.encryption_report(report);
             return None;
         }
+        let read = self.social_view(view);
+        // A security step that opens takes over from a person's card.
+        if self.social.open && self.social.security.is_some() {
+            self.shell.card = None;
+        }
+        read
+    }
+    fn social_view(&mut self, view: View) -> Option<String> {
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
             return None;
@@ -1072,6 +1082,9 @@ impl ChatScene {
         let p = &mut self.social;
         let action = match event {
             Event::Move(x, y) => {
+                // Kept for a person's card, which hangs off what was pressed
+                // and closes on a press outside it.
+                self.pointer = Some((x, y));
                 p.hover = controls
                     .iter()
                     .find(|(_, r, _)| r.contains(x, y))
@@ -1210,7 +1223,7 @@ impl ChatScene {
             }
             return;
         }
-        if self.friends_nav(&action) || self.navigate(&action) {
+        if self.open_person_card(&action) || self.friends_nav(&action) || self.navigate(&action) {
             return;
         }
         let p = &mut self.social;

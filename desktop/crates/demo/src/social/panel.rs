@@ -82,6 +82,9 @@ impl ChatScene {
                 switch: None,
             })
         };
+        if in_dm {
+            row(Button::FullProfile, web!("dm.fullProfile"));
+        }
         if p.conversation.is_none() && !blocked {
             row(Button::Run(Op::Open(u.id.clone())), web!("common.message"));
         }
@@ -452,6 +455,7 @@ impl ChatScene {
                 }
                 let glyph = match b {
                     Button::Ask(Op::Remove(_)) => "userMinus",
+                    Button::FullProfile => "user",
                     Button::Run(Op::Open(_)) => "thread",
                     Button::Run(Op::Safety(_) | Op::Review(..)) | Button::Rotate => "key",
                     Button::History => "history",
@@ -588,6 +592,52 @@ impl ChatScene {
         }
     }
     /// Actions of the Friends room, its column and overlays. True when handled.
+    /// A row in the friends lists, or "Pełny profil" in a conversation's
+    /// profile, opens the person's card beside it, as web's `MiniProfile`.
+    /// Focus stays on the row for when the card closes.
+    pub(super) fn open_person_card(&mut self, b: &Button) -> bool {
+        let p = &self.social;
+        let id = match b {
+            Button::Profile(id) if p.conversation.is_none() => id,
+            Button::FullProfile => match p.current() {
+                Some(c) => &c.peer.id,
+                None => return true,
+            },
+            _ => return false,
+        };
+        let Some(u) = p.user(id) else { return true };
+        let person = stellarr_client::Member {
+            username: u.username.clone(),
+            id: u.id.clone(),
+            display_name: u.display_name.clone(),
+            presence: u.presence.clone(),
+            avatar_url: u.avatar_url.clone(),
+            banner_url: None,
+            custom_status: u.custom_status.clone(),
+            pronouns: u.pronouns.clone(),
+            bio: u.bio.clone(),
+        };
+        // The same person can be listed twice, in a tab and in the activity
+        // column; the card hangs off the one that was pressed.
+        let matches: Vec<Rect> = self
+            .social_buttons()
+            .into_iter()
+            .filter(|(c, ..)| c == b)
+            .map(|(_, r, _)| r)
+            .collect();
+        let pointer = self.pointer;
+        let anchor = matches
+            .iter()
+            .find(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)))
+            .or(matches.first())
+            .copied();
+        if let Some(anchor) = anchor {
+            self.social.hover = None;
+            self.social.friends.menu = None;
+            self.show_person(person, anchor);
+        }
+        true
+    }
     pub(super) fn friends_nav(&mut self, b: &Button) -> bool {
         let w = self.geometry.w;
         let wide = self.profile_width() > 0;

@@ -2,6 +2,7 @@ use super::*;
 
 /// A card never writes to the current DM. Resolve the peer via Open first,
 /// pinning any conversation and protection already known at submission.
+/// The open conversation's own card leaves its text in the composer.
 pub(super) struct Pending {
     pub(super) peer: String,
     expected: Option<(String, bool)>,
@@ -10,9 +11,20 @@ pub(super) struct Pending {
 
 impl ChatScene {
     pub(crate) fn message_from_card(&mut self, peer: String, text: String) {
+        let p = &mut self.social;
+        if p.current().is_some_and(|c| c.peer.id == peer) {
+            if p.editable()
+                && p.security.is_none()
+                && !p.pending
+                && p.field.body.is_empty()
+                && p.files.is_empty()
+            {
+                p.field.insert(&text);
+            }
+            return;
+        }
         let p = &self.social;
         if self.live.is_none()
-            || p.open
             || p.pending
             || p.conversation.is_some()
             || !p.field.body.is_empty()
@@ -20,7 +32,7 @@ impl ChatScene {
             || self.action.is_some()
             || p.list.blocked.iter().any(|u| u.id == peer)
             || peer == self.shell.me_id
-            || !self.shell.members.iter().any(|u| u.id == peer)
+            || (!self.shell.members.iter().any(|u| u.id == peer) && p.user(&peer).is_none())
         {
             return;
         }
@@ -30,7 +42,20 @@ impl ChatScene {
             .iter()
             .find(|c| c.peer.id == peer)
             .map(|c| (c.id.clone(), !c.plain()));
-        self.relationship(peer.clone(), Op::Open(peer.clone()));
+        if self.shell.members.iter().any(|u| u.id == peer) {
+            self.relationship(peer.clone(), Op::Open(peer.clone()));
+        } else if self.social.open {
+            // Someone the friends lists know who shares no server: the
+            // conversation opens as the list's own button opens it.
+            let p = &mut self.social;
+            p.confirm = None;
+            p.notice = "";
+            p.pending = true;
+            p.hover = None;
+            self.action = Some(Action::Social(Op::Open(peer.clone())));
+        } else {
+            return;
+        }
         if self.social.open && !text.is_empty() {
             self.social.profile = Some(Pending {
                 peer,

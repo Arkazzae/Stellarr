@@ -11,6 +11,8 @@ pub(crate) struct Card {
     active: Button,
     pressed: Option<Button>,
     scroll: i32,
+    /// Someone from the friends lists who is not a member of this server.
+    person: Option<Member>,
 }
 impl Drop for Card {
     fn drop(&mut self) {
@@ -57,30 +59,49 @@ impl ChatScene {
         let Some(m) = self.shell.members.get(i) else {
             return;
         };
-        if self.live.is_some() && self.action.is_none() {
-            self.action = Some(Action::Social(Op::Profile(
-                m.id.clone(),
-                m.banner_url.clone(),
-            )));
+        self.open_card(m.id.clone(), m.banner_url.clone(), anchor);
+    }
+    /// The card for someone the friends lists know; a member gets the
+    /// member card.
+    pub(crate) fn show_person(&mut self, person: Member, anchor: Rect) {
+        match self.shell.members.iter().position(|m| m.id == person.id) {
+            Some(i) => self.show_profile(i, anchor),
+            None => {
+                self.open_card(person.id.clone(), person.banner_url.clone(), anchor);
+                if let Some(c) = self.shell.card.as_mut() {
+                    c.person = Some(person);
+                }
+            }
         }
-        let active = if m.id == self.shell.me_id {
+    }
+    fn open_card(&mut self, id: String, banner_url: Option<String>, anchor: Rect) {
+        if self.live.is_some() && self.action.is_none() {
+            self.action = Some(Action::Social(Op::Profile(id.clone(), banner_url)));
+        }
+        let active = if id == self.shell.me_id {
             Button::Edit
-        } else if self.social.list.blocked.iter().any(|u| u.id == m.id) {
+        } else if self.social.list.blocked.iter().any(|u| u.id == id) {
             Button::More
         } else {
             Button::Input
         };
         self.preedit.clear();
         self.shell.card = Some(Card {
-            id: m.id.clone(),
-            banner: stellarr_client::images::default_banner(&m.id),
+            banner: stellarr_client::images::default_banner(&id),
+            id,
             facts: None,
             anchor,
             draft: Draft::default(),
             active,
             pressed: None,
             scroll: 0,
+            person: None,
         });
+    }
+    /// The person on the card: a member, else the friends lists' copy.
+    fn card_person<'a>(&'a self, c: &'a Card) -> Option<&'a Member> {
+        let member = self.shell.members.iter().find(|m| m.id == c.id);
+        member.or(c.person.as_ref())
     }
     fn profile_layout(&self, c: &Card, m: &Member) -> Layout {
         let g = &self.geometry;
@@ -197,7 +218,8 @@ impl ChatScene {
                     buttons.push((tool(last - i as i32), Button::Relation(op), icon));
                 }
                 let more = Rect::new(rect.x + 12, rect.y + 12, size as u32, size as u32);
-                if more.x + size + 8 <= tool(last.max(0)).x {
+                // The member menu acts on members of this server only.
+                if c.person.is_none() && more.x + size + 8 <= tool(last.max(0)).x {
                     buttons.push((more, Button::More, "dots"));
                 }
             }
@@ -213,7 +235,7 @@ impl ChatScene {
     }
     pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
         let c = self.shell.card.as_ref()?;
-        let m = self.shell.members.iter().find(|m| m.id == c.id)?;
+        let m = self.card_person(c)?;
         let r = self.profile_layout(c, m).input()?;
         (c.active == Button::Input).then_some((
             r.x + width(&c.draft.body[..c.draft.caret], 15).min(r.width) as i32,
@@ -224,7 +246,7 @@ impl ChatScene {
         let Some(c) = self.shell.card.as_ref() else {
             return false;
         };
-        let Some(m) = self.shell.members.iter().find(|m| m.id == c.id) else {
+        let Some(m) = self.card_person(c) else {
             self.shell.card = None;
             return true;
         };
@@ -361,7 +383,7 @@ impl ChatScene {
     }
     pub(crate) fn paint_card(&self, s: &mut Surface) {
         let Some(c) = &self.shell.card else { return };
-        let Some(m) = self.shell.members.iter().find(|m| m.id == c.id) else {
+        let Some(m) = self.card_person(c) else {
             return;
         };
         let l = self.profile_layout(c, m);

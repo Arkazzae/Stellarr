@@ -297,6 +297,9 @@ impl ChatScene {
             return self.appearance.cursor();
         }
         if self.social.open {
+            if self.shell.card.is_some() {
+                return Cursor::Default;
+            }
             return self.social.cursor();
         }
         if self.sheet.open && !self.tools.is_open() {
@@ -344,7 +347,11 @@ impl ChatScene {
             return true;
         }
         if self.social.open {
-            self.social_event(event);
+            // A profile card opened from the friends lists takes the input
+            // until it closes.
+            if !self.card_event(&event) {
+                self.social_event(event);
+            }
             return true;
         }
         if !self.tools.is_open() && self.server_sheet_event(&event) {

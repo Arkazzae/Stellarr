@@ -1,6 +1,6 @@
 # Native member profiles
 
-Click a member in the roster or a message author's avatar or name. The card opens beside the clicked control and stays inside the window. Tab and Shift+Tab move between the message field and actions. Escape, a click outside or loss of window focus dismisses the card and discards its draft. Scroll inside the card to read long text. The message field stays visible.
+Click a member in the roster or a message author's avatar or name. In **Znajomi**, click a person in a list or the activity column, or **Pełny profil** in a conversation's profile. The card opens beside the clicked control and stays inside the window. Someone who is not a member of the selected server gets the same card without the dots menu or server facts. Tab and Shift+Tab move between the message field and actions. Escape, a click outside or loss of window focus dismisses the card and discards its draft. Scroll inside the card to read long text. The message field stays visible.
 
 The banner uses the selected server's asset path with the built-in identity scene as fallback. Each open asks the active server for members and roles. The card displays the highest role and join date only if both requests succeed and the member ID still matches. Friends can also see when the friendship started. The top right offers invite, accept and decline, cancel, unblock or edit according to the relationship. The dots menu retains the conversation shortcut and available moderation actions. The user's own card and blocked profiles have no message field.
 
