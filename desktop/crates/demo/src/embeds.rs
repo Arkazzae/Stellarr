@@ -6,7 +6,31 @@ use stellarr_client::{
     chat_ops::{Embed, preview_destination},
     images,
 };
-use stellarr_ui::{icons::draw as icon, text::draw_author};
+use stellarr_ui::{
+    icons::draw as icon,
+    text::{draw_weighted, weighted_width},
+};
+
+/// `.att`: no card is wider than 420 px.
+const MOST: u32 = 420;
+/// `.emb-text`: 11 px over and under the words, 13 px either side.
+const PAD_Y: u32 = 11;
+const PAD_X: u32 = 13;
+/// Between the domain, the title and the description.
+const SPACE: u32 = 3;
+/// The domain at 11 px on the body's 1.6, the title at 14 px on 1.35, the
+/// description at 12 px on 1.5.
+const DOMAIN_LINE: u32 = 18;
+const TITLE_LINE: u32 = 19;
+const SUMMARY_LINE: u32 = 18;
+/// `.emb-thumb`'s least height, 88 px under 520 px.
+const THUMB_HIGH: u32 = 104;
+const THUMB_LOW: u32 = 88;
+/// The column a 520 px window leaves a message, where the picture column
+/// narrows to 88 px.
+const NARROW: u32 = 436;
+/// `.full-image .emb-thumb`: at most 280 px tall.
+const STAGE_MOST: u32 = 280;
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -39,6 +63,18 @@ fn clean(value: &str, max: usize) -> String {
             }
         })
         .collect()
+}
+/// The domain on one line at 11 px and 600, cut with an ellipsis.
+fn domain(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color) {
+    if weighted_width(text, 11, 600) <= limit {
+        draw_weighted(s, x, y, text, 11, 600, color);
+        return;
+    }
+    let end = limit.saturating_sub(weighted_width("…", 11, 600));
+    let first = wrap(text, 11, end).next().unwrap_or("");
+    draw_weighted(s, x, y, first, 11, 600, color);
+    let after = x + weighted_width(first, 11, 600) as i32;
+    draw_weighted(s, after, y, "…", 11, 600, color)
 }
 fn fit(s: &mut Surface, x: i32, y: i32, text: &str, limit: u32, color: Color, truncate: bool) {
     if !truncate && width(text, 12) <= limit {
@@ -97,28 +133,44 @@ impl Card {
             layout: Cell::default(),
         })
     }
+    /// `.att-embed`: the words alone; a picture column beside them
+    /// (`.rich`), 118 px or 88 px on a narrow window and at least as tall;
+    /// or a full picture over them (`.full-image`). The title is never cut,
+    /// the description stops at two lines.
     fn layout(&self, column: u32) -> Layout {
-        let width = column.min(420);
-        if let Some(l) = self.layout.get().filter(|l| l.width == width) {
+        let width = column.min(MOST);
+        let narrow = column <= NARROW;
+        let thumb = match (self.full || self.thumb.is_none(), narrow) {
+            (true, _) => 0,
+            (false, true) => THUMB_LOW,
+            (false, false) => 118,
+        };
+        if let Some(l) = self
+            .layout
+            .get()
+            .filter(|l| l.width == width && l.thumb == thumb)
+        {
             return l;
         }
-        let thumb = if self.full || self.thumb.is_none() {
-            0
-        } else if width < 380 {
-            88
+        let stage = if self.full {
+            (width.saturating_sub(2) * 9 / 16).min(STAGE_MOST)
         } else {
-            118
+            0
         };
-        let stage = if self.full { width * 9 / 16 } else { 0 };
-        let max = width.saturating_sub(thumb + 28);
-        let lines = wrap(&self.title, 15, max).take(5).count() as u32;
+        let max = width.saturating_sub(2 + thumb + 2 * PAD_X);
+        let lines = wrap(&self.title, 14, max).count() as u32;
         let summary = if self.description.is_empty() {
             0
         } else {
-            3 + 18 * wrap(&self.description, 12, max).take(2).count() as u32
+            SPACE + SUMMARY_LINE * wrap(&self.description, 12, max).take(2).count() as u32
         };
-        let text = 18 + 19 * lines + summary;
-        let height = (24 + text + stage).max(if thumb > 0 { thumb.min(104) + 2 } else { 0 });
+        let text = 2 * PAD_Y + DOMAIN_LINE + SPACE + TITLE_LINE * lines + summary;
+        let least = match thumb {
+            0 => 0,
+            _ if narrow => THUMB_LOW,
+            _ => THUMB_HIGH,
+        };
+        let height = 2 + (text + stage).max(least);
         let l = Layout {
             height,
             width,
@@ -153,28 +205,39 @@ impl Card {
                 icon(s, "link", x + 9, y + 9, 18, ON_BRAND);
             }
         }
-        let x = r.x + 14 + l.thumb as i32;
-        let max = r.width.saturating_sub(28 + l.thumb);
-        let mut y = r.y + (l.stage + (r.height - l.stage - l.text) / 2) as i32;
-        s.with_clip(Rect::new(x, y, max, l.text), |s| {
-            fit(s, x, y, &self.host, max, DIM, false);
-            y += 18;
-            for line in wrap(&self.title, 15, max).take(5) {
-                draw_author(s, x, y, line, if active { LILAC } else { INK });
-                y += 19;
+        let x = r.x + 1 + (l.thumb + PAD_X) as i32;
+        let max = r.width.saturating_sub(2 + l.thumb + 2 * PAD_X);
+        // The words sit in the middle of what the picture leaves them.
+        let room = r.height.saturating_sub(2 + l.stage);
+        let top = r.y + 1 + (l.stage + room.saturating_sub(l.text) / 2) as i32;
+        let mut y = top + PAD_Y as i32;
+        let clip = Rect::new(x, y, max, l.text.saturating_sub(2 * PAD_Y));
+        s.with_clip(clip, |s| {
+            domain(s, x, y + 3, &self.host, max, DIM);
+            y += (DOMAIN_LINE + SPACE) as i32;
+            for line in wrap(&self.title, 14, max) {
+                let ink = if active { LILAC } else { INK };
+                draw_weighted(s, x, y + 2, line, 14, 600, ink);
+                y += TITLE_LINE as i32;
             }
             if !self.description.is_empty() {
-                y += 3;
+                y += SPACE as i32;
                 let mut lines = wrap(&self.description, 12, max);
                 if let Some(line) = lines.next() {
-                    draw(s, x, y, line, 12, BODY)
+                    draw(s, x, y + 3, line, 12, BODY)
                 }
                 if let Some(line) = lines.next() {
-                    fit(s, x, y + 18, line, max, BODY, lines.next().is_some())
+                    let more = lines.next().is_some();
+                    fit(s, x, y + 3 + SUMMARY_LINE as i32, line, max, BODY, more)
                 }
             }
         });
-        s.border(r, 10, 1, if active { LILAC } else { LINE });
+        let edge = if active {
+            shell::mix(LINE, INK, 46)
+        } else {
+            LINE
+        };
+        s.border(r, 10, 1, edge);
     }
 }
 impl Row {
@@ -341,6 +404,55 @@ mod tests {
                 c.geometry.viewport.height as i64
             )
         }
+    }
+    #[test]
+    fn cards_follow_the_web_layout_with_and_without_a_picture() {
+        let words = |title: u32, summary: u32| {
+            2 * PAD_Y + DOMAIN_LINE + SPACE + TITLE_LINE * title + SPACE + SUMMARY_LINE * summary
+        };
+        // A picture column beside the words, at least as tall as it.
+        let rich = Card::new(&card()).unwrap();
+        let l = rich.layout(700);
+        assert_eq!((l.width, l.thumb, l.stage), (MOST, 118, 0));
+        let max = MOST - 2 - 118 - 2 * PAD_X;
+        let lines = wrap(&rich.title, 14, max).count() as u32;
+        let summary = wrap(&rich.description, 12, max).take(2).count() as u32;
+        assert_eq!(l.height, 2 + words(lines, summary).max(THUMB_HIGH));
+        // A narrow window narrows the column and its least height.
+        let l = rich.layout(NARROW);
+        assert_eq!((l.width, l.thumb), (MOST, THUMB_LOW));
+        assert!(l.height >= 2 + THUMB_LOW);
+        assert_eq!(rich.layout(700).thumb, 118, "the cache follows the window");
+        // Words alone: the title is never cut, the description stops at two
+        // lines.
+        let mut e = card();
+        e.thumbnail_url = None;
+        e.title = Some("Nocna wyprawa ".repeat(30));
+        e.description = Some("Spokojna trasa przez las. ".repeat(40));
+        let plain = Card::new(&e).unwrap();
+        let l = plain.layout(700);
+        assert_eq!((l.thumb, l.stage), (0, 0));
+        let max = MOST - 2 - 2 * PAD_X;
+        let lines = wrap(&plain.title, 14, max).count() as u32;
+        assert!(lines > 5);
+        assert_eq!(l.height, 2 + words(lines, 2));
+        // A GIF's picture spans the card over the words, 280 px at most.
+        let mut e = card();
+        e.provider = "gif".into();
+        let full = Card::new(&e).unwrap();
+        let l = full.layout(700);
+        assert_eq!(l.thumb, 0);
+        assert_eq!(l.stage, ((MOST - 2) * 9 / 16).min(STAGE_MOST));
+        assert_eq!(l.height, 2 + l.stage + l.text);
+        // Every card sits 6 px under what is above it.
+        let mut c = scene(1280, 800);
+        sync(&mut c, &[linked(0)]);
+        let column = c.geometry.column();
+        let m = &c.room().messages[0];
+        assert_eq!(
+            m.preview_height(column),
+            6 + m.cards()[0].layout(column).height
+        );
     }
     #[test]
     fn activating_a_card_requires_confirmation_and_a_live_target() {
