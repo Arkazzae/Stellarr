@@ -623,6 +623,7 @@ macro_rules! web {
     ("confirm.removeFriendDescription") => { tr!("Zaproszenie możesz wysłać ponownie w każdej chwili.", "You can send another invite at any time.", "Sie können jederzeit eine weitere Einladung senden.") };
     ("confirm.removeFriendTitle") => { tr!("Usunąć tę osobę ze znajomych?", "Remove this person from your friends?", "Diese Person aus Ihrer Freundesliste entfernen?") };
     ("discordImport.title") => { tr!("Importuj z Discorda", "Import from Discord", "Aus Discord importieren") };
+    ("dm.answer") => { tr!("Odbierz", "Answer", "Antwort") };
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
     ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
     ("dm.callPreview") => { tr!("Trwa rozmowa. Kliknij, aby dołączyć", "Call in progress. Click to join", "Call in progress. Klicken Sie, um beizutreten") };

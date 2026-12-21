@@ -41,6 +41,8 @@ pub(super) struct Panel {
     later: later::Later,
     call_pointer: Option<(i32, i32)>,
     call_press: Option<(String, bool)>,
+    /// The conversation whose call was declined, until its caller hangs up.
+    declined: Option<String>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
     /// Who is in each private call that has anyone in it, by conversation.
     calls: std::collections::HashMap<String, Vec<String>>,
@@ -82,11 +84,21 @@ pub(super) struct Panel {
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
+    /// What the call waiting in `friends.call` is besides a call.
+    wanted: Option<Wanted>,
     friends: friends::Friends,
     /// The new recovery code on screen was ticked as saved.
     saved: bool,
     /// The open safety card was answered "the numbers differ".
     differed: bool,
+}
+/// What was pressed for a call that waits for the conversation's keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    /// The camera's button: the camera page opens once it connects.
+    Camera,
+    /// Their call is being answered: it is joined only while it rings.
+    Answer,
 }
 /// Why a conversation is being unlocked with the key kept on this device.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,7 +179,10 @@ enum Button {
     Card,
     Who,
     Camera,
-    /// A call pill of a locked conversation: pressing it says why.
+    /// The green button of the incoming call's card.
+    Answer,
+    /// A call pill of a conversation whose call cannot be made: pressing it
+    /// says why.
     Refused(&'static str),
     CloseNotice,
     /// "Not now" on the other person's request card, by its line id.
@@ -313,6 +328,7 @@ impl Panel {
             list: std::mem::take(&mut self.list),
             ringing: std::mem::take(&mut self.ringing),
             calls: std::mem::take(&mut self.calls),
+            declined: self.declined.take(),
             parked: std::mem::take(&mut self.parked),
             keyless: self.keyless,
             home: Home::on(self.home.tab),
@@ -544,6 +560,9 @@ impl ChatScene {
             [peer] if peer.user_id != self.shell.me_id => Some(peer.user_id.clone()),
             _ => None,
         };
+        if caller.is_none() && p.declined.as_ref() == Some(&roster.channel_id) {
+            p.declined = None;
+        }
         if caller.is_none()
             && p.call_press
                 .as_ref()
@@ -648,6 +667,11 @@ impl ChatScene {
         // state alone.
         if let View::Verification(peer, kept) = view {
             self.social.standing.insert(peer, kept);
+            return None;
+        }
+        // The card went when it was pressed. What is under way in the open
+        // conversation goes on.
+        if let View::Declined(_) = view {
             return None;
         }
         if let View::BackupState(backup) = view {
@@ -927,6 +951,7 @@ impl ChatScene {
             | View::Profile(..)
             | View::Encryption(_)
             | View::BackupState(_)
+            | View::Declined(_)
             | View::Verification(..) => {
                 unreachable!()
             }
@@ -987,14 +1012,6 @@ impl ChatScene {
                     "Datei im Download-Ordner gespeichert."
                 )
             }
-            View::Declined(id) => {
-                p.ringing.remove(&id);
-                p.notice = tr!(
-                    "Połączenie odrzucone.",
-                    "Call declined.",
-                    "Anruf abgelehnt."
-                );
-            }
             View::Prepared(code) => {
                 p.saved = false;
                 // Keys set up here may be kept on this device.
@@ -1035,6 +1052,7 @@ impl ChatScene {
                     p.scroll = 0;
                     p.notice = if changed {
                         p.friends.call = None;
+                        p.wanted = None;
                         language::worker_message(stellarr_client::encryption::CODE_CHANGED)
                     } else {
                         tr!(
@@ -1055,7 +1073,12 @@ impl ChatScene {
             }
             View::Error(msg) => {
                 if !p.friends.opening() {
-                    p.friends.call = None;
+                    // A mistyped code leaves the card open, and the call waits
+                    // for the right one.
+                    if !matches!(p.security, Some(Security::Unlock)) {
+                        p.friends.call = None;
+                        p.wanted = None;
+                    }
                     if p.conversation.is_none() {
                         p.profile = None;
                     }
@@ -1116,13 +1139,8 @@ impl ChatScene {
                     p.conversation = Some((id.clone(), page));
                     p.resume_dm_draft();
                     p.restore_profile(true);
-                    // A call from a Friends row waited for the key.
-                    if let Some(peer) = p.friends.call.take()
-                        && let Some(c) = p.current().filter(|c| c.peer.id == peer && p.callable(c))
-                        && let Some(v) = self.voice.as_mut().filter(|v| v.current.is_none())
-                    {
-                        v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
-                    }
+                    // A call may have waited for the key.
+                    self.call_waited();
                     self.look_up();
                     if mark && self.talk_shown() {
                         self.social.read_local(&id);
@@ -1179,20 +1197,20 @@ impl ChatScene {
                 p.restore_profile(false);
                 p.friends.menu = None;
                 p.friends.ask = None;
-                // A call from a Friends row waits for the verified conversation.
-                let call = p.friends.call.take();
-                if let Some(peer) = &call
-                    && let Some(c) = p.current().filter(|c| c.peer.id == *peer && p.callable(c))
-                    && let Some(v) = self.voice.as_mut().filter(|v| v.current.is_none())
-                {
-                    v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
-                }
-                // An encrypted one opens with the key kept on this device,
-                // and the call waits for that.
-                self.unlock_kept(Kept::Open);
-                let p = &mut self.social;
-                if p.kept.is_some() {
-                    p.friends.call = call;
+                // A call from a Friends row, or theirs being answered, waited
+                // for the verified conversation. An encrypted one opens with
+                // the key kept on this device first; a call that waits for
+                // it asks for the code where no key is kept.
+                let calls = p.friends.call.is_some()
+                    && p.current().map(|c| &c.peer.id) == p.friends.call.as_ref();
+                if !p.code() {
+                    self.call_waited();
+                } else if calls {
+                    self.unlock_kept(Kept::Ask);
+                } else {
+                    p.friends.call = None;
+                    p.wanted = None;
+                    self.unlock_kept(Kept::Open);
                 }
                 if mark && self.talk_shown() {
                     self.social.read_local(&id);
@@ -1254,8 +1272,10 @@ impl ChatScene {
         let mut list = self
             .overlay_controls()
             .unwrap_or_else(|| self.social_layer());
-        // The dock's open panel lies over everything, its background last.
+        // The dock's open panel lies over everything, its background last,
+        // and an incoming call's card over that.
         list.splice(0..0, self.dm_pop_controls());
+        list.splice(0..0, self.banner_controls());
         list
     }
     /// The room's controls under any menu, drawer or confirmation.
@@ -1596,6 +1616,15 @@ impl ChatScene {
             self.friends_nav(&action);
             return;
         }
+        // Nor does an incoming call wait for what is under way.
+        if action == Button::Answer {
+            self.answer_call();
+            return;
+        }
+        if let Button::Run(Op::Decline(id)) = action {
+            self.decline_call(id);
+            return;
+        }
         let p = &mut self.social;
         if p.busy() {
             if action == Button::Back && p.transferring {
@@ -1724,6 +1753,8 @@ impl ChatScene {
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                 }
                 p.security = None;
+                p.friends.call = None;
+                p.wanted = None;
                 p.resume_dm_draft();
                 p.notice = "";
                 return;
@@ -1778,12 +1809,7 @@ impl ChatScene {
                 return;
             }
             Button::Call => {
-                if let Some(c) = p.current().filter(|c| p.callable(c))
-                    && let Some(v) = &mut self.voice
-                    && v.current.is_none()
-                {
-                    v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
-                }
+                self.call_here(None);
                 return;
             }
             Button::Refused(_) => {
@@ -1875,6 +1901,10 @@ impl ChatScene {
                             );
                             return;
                         }
+                        // Moving the backup takes a while; the call does
+                        // not wait for that.
+                        p.friends.call = None;
+                        p.wanted = None;
                         Op::RenewBackup(value)
                     }
                     Some(Security::Unlock) if !value.reveal().is_empty() => {
@@ -1892,6 +1922,7 @@ impl ChatScene {
             Button::CallPerson(id) => {
                 p.friends.menu = None;
                 p.friends.call = Some(id.clone());
+                p.wanted = None;
                 Op::Open(id)
             }
             Button::WriteNear(id) => Op::Open(id),
@@ -2046,7 +2077,7 @@ impl ChatScene {
                             self.draw_block_head(s, x, y, end, *owner);
                             continue;
                         }
-let line = y + centred_in(15, 2200, 22);
+                        let line = y + centred_in(15, 2200, 22);
                         label(s, x + 48, line, end, text, 15, *color)
                     }
                 }
@@ -2283,6 +2314,7 @@ impl ChatScene {
             .iter()
             .find(|c| {
                 direct != Some(&c.id)
+                    && self.social.declined.as_ref() != Some(&c.id)
                     && self
                         .social
                         .ringing
@@ -2294,6 +2326,7 @@ impl ChatScene {
     pub fn clear_ringing(&mut self) {
         self.social.ringing.clear();
         self.social.calls.clear();
+        self.social.declined = None;
         self.social.call_press = None;
     }
     pub fn alert_channel_open(&self, index: usize) -> bool {
@@ -2349,7 +2382,15 @@ impl ChatScene {
     /// The core refused the unlock with the kept key.
     fn kept_refused(&mut self, msg: &'static str, why: Kept) {
         let p = &mut self.social;
-        p.friends.call = None;
+        let retried = [
+            stellarr_client::encryption::CODE_CHANGED,
+            stellarr_client::encryption::GAVE_UP,
+        ];
+        if why == Kept::Open || retried.contains(&msg) {
+            // No card asks for the code now, so no call waits for it.
+            p.friends.call = None;
+            p.wanted = None;
+        }
         if p.history && p.current().is_some_and(encrypted) {
             // The try locked the keys: what the read-only view decrypted
             // goes with them.
@@ -2837,8 +2878,6 @@ mod tests {
         scene.open_social();
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
         assert!(scene.social.private_fields());
-        assert!(!scene.social_buttons().iter().any(|b| b.0 == Button::Call));
-        scene.social_result(View::Unlocked("dm".into(), page(true)));
         let call = scene
             .social_buttons()
             .into_iter()
@@ -2846,6 +2885,8 @@ mod tests {
             .unwrap()
             .1;
         click(&mut scene, call);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
         let voice = scene.voice.as_ref().unwrap();
         assert_eq!(voice.direct(), Some("dm"));
         assert!(voice.encrypted() && voice.muted);

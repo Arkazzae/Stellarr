@@ -11,7 +11,6 @@ use stellarr_client::social::Moment;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::Face;
 
-const SCRIM: Color = Color::rgba(0, 0, 0, 140);
 /// As `.enc-dialog .am-card` on web.
 const CARD: u32 = 448;
 const PIN: usize = 6;
@@ -330,9 +329,24 @@ impl ChatScene {
         if self.social.security.is_none() {
             return;
         }
-        let h = self.geometry.h;
-        s.fill(Rect::new(0, 0, self.geometry.w, h), SCRIM);
+        s.fill(Rect::new(0, 0, self.geometry.w, self.geometry.h), self.strong_scrim());
         self.dialog_block(Some(s));
+    }
+    /// `--scrim-strong`: over the page under a card that waits for an answer.
+    pub(super) fn strong_scrim(&self) -> Color {
+        let c = self.appearance.tones.scrim;
+        Color::rgba(
+            c.r,
+            c.g,
+            c.b,
+            if self.appearance.light() { 97 } else { 140 },
+        )
+    }
+    /// `--elev-modal`: cast 34 px down over 90 by such a card.
+    pub(super) fn modal_shadow(&self, s: &mut Surface, r: Rect, radius: u32) {
+        let c = self.appearance.tones.elev_drawer;
+        let a = if self.appearance.light() { 61 } else { 158 };
+        s.shadow(r, radius, 34, 90, Color::rgba(c.r, c.g, c.b, a));
     }
     /// Lays out the card, centred, and paints it when given a surface.
     fn dialog_block(&self, mut paint: Option<&mut Surface>) -> Vec<(Button, Rect, &'static str)> {
@@ -740,10 +754,8 @@ mod tests {
                 action,
                 Some((Button::Run(Op::Safety(_)), t)) if t == web!("e2ee.code.changed")
             ));
-            // A call waits too: its pills only say why.
-            let pills: Vec<Button> = scene.social_buttons().into_iter().map(|b| b.0).collect();
-            assert!(!pills.contains(&Button::Call) && !pills.contains(&Button::Camera));
-            assert!(pills.contains(&Button::Refused("phone")));
+            // A call waits too.
+            assert!(scene.call_locked());
         };
         blocked(&scene);
         let code_row = |scene: &ChatScene| {

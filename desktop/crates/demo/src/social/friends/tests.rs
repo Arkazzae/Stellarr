@@ -652,7 +652,7 @@ fn dm_profile_track_opens_by_default_from_1440_and_toggles_from_1024() {
     narrow.open_social();
     narrow.take_action();
     narrow.social_result(View::Conversation(friends(), "dm".into(), page(false)));
-    press(&mut narrow, |b| *b == Button::Profile("maja".into()));
+    press(&mut narrow, |b| *b == Button::Who);
     assert!(narrow.floating() && narrow.profile_width() == 0);
     paint(&narrow);
 }
@@ -672,15 +672,17 @@ fn calling_a_friend_opens_the_chat_and_rings_only_when_allowed() {
         page(false),
     ));
     assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
-    // A locked encrypted chat never starts a call on its own.
+    // A locked encrypted chat asks for the code, and the call waits for it.
     let mut locked = home(1280, 720);
     locked.voice = Some(stellarr_client::voice::fixture());
     press(&mut locked, |b| *b == Button::CallPerson("maja".into()));
     locked.take_action();
     locked.social_result(View::Conversation(friends(), "dm".into(), page(false)));
     assert!(locked.voice.as_ref().unwrap().direct().is_none());
+    assert!(matches!(locked.social.security, Some(Security::Unlock)));
     locked.social_result(View::Unlocked("dm".into(), page(true)));
-    assert!(locked.voice.as_ref().unwrap().direct().is_none());
+    let voice = locked.voice.as_ref().unwrap();
+    assert!(voice.direct() == Some("dm") && voice.encrypted());
 }
 
 fn dm(w: u32, h: u32, list: State) -> ChatScene {
@@ -723,10 +725,7 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
             .iter()
             .any(|b| matches!(b, Button::Back | Button::Refresh))
     );
-    assert!(
-        !head.contains(&Button::Call),
-        "a locked chat offers no call"
-    );
+    assert!(head.contains(&Button::Call) && head.contains(&Button::Camera));
     assert!(!has(&scene, |b| *b == Button::Disable));
     // The rail keeps its home tile beside the header.
     let mut s = Surface::new(1280, 720);
@@ -793,37 +792,103 @@ fn composer_note_offers_the_unblocking_action_only_without_the_profile() {
 }
 
 #[test]
-fn an_incoming_call_adds_decline_beside_the_call_in_the_header() {
+fn the_header_keeps_its_pills_while_they_ring_and_in_another_call() {
     let mut scene = dm(1280, 720, with("off", None, None));
+    let pills = |scene: &ChatScene| {
+        let mut out: Vec<_> = scene
+            .social_layer()
+            .into_iter()
+            .filter(|(b, r, _)| r.y < room::HEAD && r.x > 400 && *b != Button::Who)
+            .collect();
+        out.sort_by_key(|(_, r, _)| r.x);
+        out
+    };
+    let quiet = pills(&scene);
+    assert!(quiet[0].0 == Button::Call && quiet[1].0 == Button::Camera && quiet.len() == 3);
     scene
         .social
         .ringing
         .insert("dm".into(), (0, Some("maja".into())));
-    assert!(has(&scene, |b| *b == Button::Run(Op::Decline("dm".into()))));
-    let call = at(&scene, |b| *b == Button::Call).unwrap();
-    assert!(call.y < room::HEAD);
+    assert!(scene.banner().is_some() && pills(&scene) == quiet);
     paint(&scene);
+    // Another call goes on: the pills are there, and calling leaves it.
+    scene
+        .voice
+        .as_mut()
+        .unwrap()
+        .call("other", "Ola", "ola", false);
+    assert!(pills(&scene) == quiet);
+    press(&mut scene, |b| *b == Button::Call);
+    assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
+    assert!(scene.banner().is_none(), "answered from the header");
 }
 
 #[test]
-fn a_locked_chat_keeps_its_call_pills_and_says_why_they_do_nothing() {
-    for (w, h) in [(320, 640), (1280, 720)] {
-        let mut scene = dm(w, h, friends());
+fn a_call_from_a_locked_chat_unlocks_it_first() {
+    let mut scene = dm(1280, 720, friends());
+    scene.social.kept = None;
+    scene.social.keyless = true;
+    scene.take_action();
+    press(&mut scene, |b| *b == Button::Call);
+    assert!(matches!(scene.social.security, Some(Security::Unlock)));
+    assert!(scene.voice.as_ref().unwrap().current.is_none());
+    // A mistyped code keeps the call waiting; the right one starts it.
+    scene.take_action();
+    scene.social_result(View::Error(stellarr_client::encryption::WRONG_CODE));
+    scene.take_action();
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    let voice = scene.voice.as_ref().unwrap();
+    assert!(voice.direct() == Some("dm") && voice.encrypted());
+    // Closing the card forgets the call.
+    let mut scene = dm(1280, 720, friends());
+    scene.social.kept = None;
+    scene.social.keyless = true;
+    scene.take_action();
+    press(&mut scene, |b| *b == Button::Camera);
+    scene.take_action();
+    press(&mut scene, |b| *b == Button::Back);
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    assert!(scene.voice.as_ref().unwrap().current.is_none());
+}
+
+#[test]
+fn a_call_that_cannot_be_made_says_why_under_the_header() {
+    for (w, h) in [(320, 640), (621, 640), (1280, 720)] {
+        // Asked for and not settled: neither a plain nor an encrypted call.
+        let mut scene = dm(w, h, with("requested", Some("leon"), None));
         assert!(!has(&scene, |b| matches!(b, Button::Call | Button::Camera)));
         press(&mut scene, |b| *b == Button::Refused("camera"));
         assert!(scene.take_action().is_none());
         assert!(scene.voice.as_ref().unwrap().current.is_none());
-        let (card, close, _) = scene.refusal_layout().expect("reason shown");
+        let (card, close, lines) = scene.refusal_layout().expect("reason shown");
         assert!(card.y >= room::HEAD && close.x + close.width as i32 <= w as i32);
+        assert!(lines.concat().contains("szyfrowania"));
         paint(&scene);
         press(&mut scene, |b| *b == Button::CloseNotice);
         assert!(scene.refusal_layout().is_none());
-        // Unlocking lifts the refusal and gives the pills back.
-        press(&mut scene, |b| *b == Button::Refused("phone"));
+        // A code said to differ lets no call start either, and says so.
+        let mut scene = dm(w, h, friends());
+        scene
+            .social
+            .standing
+            .insert("maja".into(), Verification::Differs);
+        press(&mut scene, |b| *b == Button::Call);
+        assert!(scene.refusal_layout().is_some());
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        scene.social.standing.clear();
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert!(scene.refusal_layout().is_none());
-        assert!(has(&scene, |b| *b == Button::Call) && has(&scene, |b| *b == Button::Camera));
     }
+}
+
+#[test]
+fn on_a_phone_the_name_opens_the_profile_and_the_topic_gives_way() {
+    let has_button = |w: u32| {
+        let scene = dm(w, 720, with("off", None, None));
+        has(&scene, |b| matches!(b, Button::Profile(_)))
+    };
+    assert!(!has_button(360) && !has_button(767));
+    assert!(has_button(768) && has_button(1024));
 }
 
 #[test]

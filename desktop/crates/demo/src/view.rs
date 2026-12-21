@@ -60,6 +60,8 @@ pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32,
         label(s, x1.max(left), y + 12, right, &day, 12, DIM);
     }
 }
+/// `OFFLINE_AVATAR` of identity.ts: the disc behind an offline person.
+pub(super) const OFFLINE_FACE: Color = rgb(75, 76, 85);
 pub(super) fn avatar(
     scene: &ChatScene,
     s: &mut Surface,
@@ -74,7 +76,7 @@ pub(super) fn avatar(
         Rect::new(x, y, size, size),
         size / 2,
         if status == Some(false) {
-            rgb(75, 76, 85)
+            OFFLINE_FACE
         } else {
             identity(name).0
         },

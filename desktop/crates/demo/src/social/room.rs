@@ -6,12 +6,35 @@
 use super::*;
 use friends::{custom, presence};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{Face, baseline};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// The header's height, as `--header-h` on web.
 pub(super) const HEAD: i32 = 52;
 /// Where the transcript starts under the header.
 pub(super) const TOP: i32 = HEAD + 8;
+
+/// `.dm-lock`: its 14 px and the 12 px before it.
+const LOCK: i32 = 26;
+/// A line of the refusal's words, 13 px at 1.5.
+const NOTICE_LINE: i32 = 19;
+
+/// `.room-header h2`.
+fn name_face() -> Face {
+    Face::new(16, 550)
+}
+/// `.error-notice-action`.
+fn action_face() -> Face {
+    Face::new(12, 550)
+}
+/// A conversation that is neither plain nor encrypted takes no call here.
+pub(super) fn unsettled() -> &'static str {
+    tr!(
+        "Nie zadzwonisz ani nie odbierzesz tutaj, dopóki oboje nie ustalicie szyfrowania tej rozmowy.",
+        "You cannot call or answer here until you have both settled this conversation's encryption.",
+        "Sie können hier weder anrufen noch antworten, bis die Verschlüsselung dieses Gesprächs geklärt ist."
+    )
+}
 
 /// One encryption row: what it does, its label, the line under it and the
 /// colour that says where it stands. `Some(on)` draws a switch at its end.
@@ -29,6 +52,10 @@ impl ChatScene {
         let pad = if self.phone() { 12 } else { 20 };
         (x + pad, end - pad)
     }
+    /// `.room-header`'s gap, the same between everything in it.
+    fn head_gap(&self) -> i32 {
+        if self.phone() { 8 } else { 12 }
+    }
     /// The header's controls in reading order: the rail button, the person
     /// and the pill bar.
     pub(super) fn room_head_controls(&self, out: &mut Controls) {
@@ -37,43 +64,60 @@ impl ChatScene {
             return;
         };
         let (mut left, right) = self.head_span();
+        let gap = self.head_gap();
+        let mid = |h: u32| (HEAD - h as i32) / 2;
         if self.side_width() == 0 {
-            out.push((Button::Drawer, Rect::new(left, 10, 32, 32), "list"));
-            left += 44;
+            let side = if self.shell.coarse { 44 } else { 32 };
+            out.push((
+                Button::Drawer,
+                Rect::new(left, mid(side), side, side),
+                "list",
+            ));
+            left += side as i32 + gap;
         }
-        let pills = self.head_pills();
-        let bar = 12 + 34 * pills.len() as i32;
-        let lock = if encrypted(c) { 20 } else { 0 };
-        let name = width(&c.peer.display_name, 16) as i32;
-        let who = (36 + name + lock + 8).min(right - bar - 12 - left).max(0);
-        out.push((Button::Who, Rect::new(left - 4, 8, who as u32, 36), ""));
-        let mut x = right - bar + 6;
+        let mut pills = self.head_pills();
+        if self.phone() {
+            // The panel's button gives way here; the face and the name open
+            // the profile instead.
+            pills.retain(|(b, _)| !matches!(b, Button::Profile(_)));
+        }
+        // `.room-header .pill-btn`: 34 px, 44 px for touch, 4 px apart.
+        let side: u32 = if self.shell.coarse { 44 } else { 34 };
+        let pitch = side as i32 + 4;
+        let bar = right - pitch * pills.len() as i32 + 4;
+        // A topic keeps its rule and the space round it from the name.
+        let room = bar - gap - left - if self.phone() { 0 } else { gap + 13 };
+        let who = self.who_width(c).min(room).max(0);
+        out.push((Button::Who, Rect::new(left, 13, who as u32, 26), ""));
+        let mut x = bar;
         for (b, glyph) in pills {
-            out.push((b, Rect::new(x, 10, 32, 32), glyph));
-            x += 34;
+            out.push((b, Rect::new(x, mid(side), side, side), glyph));
+            x += pitch;
         }
         if let Some((_, close, _)) = self.refusal_layout() {
             out.push((Button::CloseNotice, close, web!("common.close")));
         }
     }
-    /// The call, the camera and the profile, as the pill bar offers them. A
-    /// locked conversation keeps its call pills in reach: pressing one starts
-    /// nothing and says why, as `DmRoom` does for a blocked call.
+    /// `.dm-who`: the face, the name and the lock, 12 px apart.
+    fn who_width(&self, c: &Conversation) -> i32 {
+        let lock = if encrypted(c) { LOCK } else { 0 };
+        24 + 12 + name_face().width(&c.peer.display_name) as i32 + lock
+    }
+    /// The call, the camera and the profile, as the pill bar offers them.
+    /// They stay during another call, which a new one takes over from, and
+    /// in a locked conversation, whose keys a call asks for first. A
+    /// conversation whose call cannot be made keeps them too, faint, and
+    /// pressing one says why, as `DmRoom` does for a blocked call.
     fn head_pills(&self) -> Vec<(Button, &'static str)> {
         let p = &self.social;
         let mut pills = Vec::new();
         let Some(c) = p.current() else { return pills };
-        let idle = self.voice.as_ref().is_some_and(|v| v.current.is_none());
-        let callable = p.callable(c);
-        if idle && (callable || self.call_locked()) && self.rings_here() {
-            pills.push((Button::Run(Op::Decline(c.id.clone())), "x"));
-        }
-        if idle && callable || self.in_this_call() {
-            pills.push((Button::Call, "phone"));
-            pills.push((Button::Camera, "camera"));
-        } else if idle && self.call_locked() {
+        if self.call_blocked().is_some() {
             pills.push((Button::Refused("phone"), "phone"));
             pills.push((Button::Refused("camera"), "camera"));
+        } else if self.voice.is_some() {
+            pills.push((Button::Call, "phone"));
+            pills.push((Button::Camera, "camera"));
         }
         // In its call the chat's button takes the profile's place, as in
         // `DmRoom`; the name still opens the profile.
@@ -83,6 +127,15 @@ impl ChatScene {
             (Button::Profile(c.peer.id.clone()), "channelPanel")
         });
         pills
+    }
+    /// Why no call can be made in the open conversation, whatever the person
+    /// does here first: neither plain nor encrypted, it is waiting for the
+    /// two sides to settle that.
+    fn call_blocked(&self) -> Option<&'static str> {
+        let p = &self.social;
+        let c = p.current()?;
+        (self.voice.is_some() && !self.in_this_call() && !encrypted(c) && !p.callable(c))
+            .then(unsettled)
     }
     /// Encryption is on here and this device has not unlocked the
     /// conversation, or its safety code differs, so a call could not be
@@ -100,36 +153,97 @@ impl ChatScene {
                 .is_some_and(|v| v.current.is_some() && v.direct() == Some(c.id.as_str()))
         })
     }
+    /// Calls the open conversation, out of any other call, as the web does.
+    /// A locked one is unlocked first and the call waits for that; under a
+    /// safety code that differs it does not start, and the notice says so.
+    pub(super) fn call_here(&mut self, wanted: Option<Wanted>) {
+        if self.in_this_call() {
+            return;
+        }
+        let p = &mut self.social;
+        let Some(c) = p.current() else { return };
+        if p.callable(c) {
+            if let Some(v) = &mut self.voice {
+                v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
+                p.friends.camera = (wanted == Some(Wanted::Camera)).then(|| c.id.clone());
+                p.friends.refused = None;
+            }
+            return;
+        }
+        let peer = c.peer.id.clone();
+        if p.code() && !p.history && !p.differs_from(c) {
+            p.friends.call = Some(peer);
+            p.wanted = wanted;
+            if p.kept.is_none() {
+                self.unlock_kept(Kept::Ask);
+            } else {
+                // Already being opened with the kept key; asked now, a
+                // missing one brings up the card.
+                p.kept = Some(Kept::Ask);
+            }
+        } else {
+            p.friends.refused = Some(peer);
+        }
+    }
+    /// The call that waited for the open conversation's keys, if one did.
+    /// Theirs is joined only while it still rings.
+    pub(super) fn call_waited(&mut self) {
+        let p = &mut self.social;
+        let (call, wanted) = (p.friends.call.take(), p.wanted.take());
+        let theirs = wanted != Some(Wanted::Answer) || self.rings_here();
+        let p = &self.social;
+        if theirs
+            && p.current()
+                .is_some_and(|c| call.as_ref() == Some(&c.peer.id) && p.callable(c))
+        {
+            self.call_here(wanted);
+        }
+    }
     /// The refusal under the header and its close button, while the
-    /// conversation it was given for is still locked.
+    /// conversation it was given for still cannot be called.
     pub(super) fn refusal_layout(&self) -> Option<(Rect, Rect, Vec<String>)> {
         let p = &self.social;
         let c = p.current()?;
-        if p.friends.refused.as_ref() != Some(&c.peer.id) || !self.call_locked() {
+        let why = self
+            .call_blocked()
+            .or_else(|| self.call_locked().then(|| web!("voiceError.encryption")))?;
+        if p.friends.refused.as_ref() != Some(&c.peer.id) {
             return None;
         }
+        // `.voice-problem-slot` and `.error-notice`: a tile, the words and
+        // the button, 12 px apart on 12 px of padding inside the edge.
         let (x, end) = self.head_span();
-        let close_w = width_of(web!("common.close")) + 24;
-        // A narrow card puts its button under the words, as `ErrorNotice`.
-        let narrow = end - x < 420;
-        let text_w = (end - x - 44 - 16 - if narrow { 0 } else { close_w + 12 }).max(80) as u32;
-        let mut lines: Vec<String> = wrap(web!("voiceError.titleEncryption"), 15, text_w)
+        let top = HEAD + if self.phone() { 10 } else { 12 };
+        let close_w = action_face().width(web!("common.close")) as i32 + 22;
+        let close_h = if self.shell.coarse { 44 } else { 32 };
+        // Under 620 px the button goes under the words.
+        let narrow = self.geometry.w <= 620;
+        let side = if narrow { 0 } else { close_w + 12 };
+        let text_w = (end - x - 13 - 44 - side - 13).max(80) as u32;
+        let face = Face::new(13, 600);
+        let mut lines: Vec<String> = face
+            .wrap(web!("voiceError.titleEncryption"), text_w)
             .map(str::to_owned)
             .collect();
         // An empty line parts the title from the reason.
         lines.push(String::new());
-        lines.extend(wrap(web!("voiceError.encryption"), 13, text_w).map(str::to_owned));
-        let text_h = 20 * (lines.len() as i32 - 1) + 2;
-        let height = 24 + text_h + if narrow { 44 } else { 0 };
-        let card = Rect::new(x, TOP, (end - x).max(0) as u32, height.max(56) as u32);
+        lines.extend(wrap(why, 13, text_w).map(str::to_owned));
+        let copy = NOTICE_LINE * (lines.len() as i32 - 1) + 2;
+        let row = if narrow {
+            copy.max(32)
+        } else {
+            copy.max(close_h)
+        };
+        let height = 26 + row + if narrow { 12 + close_h } else { 0 };
+        let card = Rect::new(x, top, (end - x).max(0) as u32, height as u32);
         let close = if narrow {
-            Rect::new(x + 44, TOP + 12 + text_h + 8, close_w as u32, 32)
+            Rect::new(x + 57, top + 13 + row + 12, close_w as u32, close_h as u32)
         } else {
             Rect::new(
-                end - close_w - 12,
-                TOP + (height - 32) / 2,
+                end - 13 - close_w,
+                top + (height - close_h) / 2,
                 close_w as u32,
-                32,
+                close_h as u32,
             )
         };
         Some((card, close, lines))
@@ -138,26 +252,86 @@ impl ChatScene {
         let Some((card, close, lines)) = self.refusal_layout() else {
             return;
         };
-        let p = &self.social;
-        s.rounded(card, 12, PANEL);
-        s.border(card, 12, 1, RED);
-        icon(s, "lock", card.x + 14, card.y + 14, 18, RED);
+        let (p, tones) = (&self.social, &self.appearance.tones);
+        // The history goes on under it, so its own ground comes first.
+        s.rounded(card, 10, ROOM);
+        s.rounded(card, 10, tones.danger_soft);
+        s.border(card, 10, 1, self.danger_line());
+        let copy = NOTICE_LINE * (lines.len() as i32 - 1) + 2;
+        let narrow = close.y > card.y + 13 + copy.max(32);
+        let row = if narrow {
+            copy.max(32)
+        } else {
+            card.height as i32 - 26
+        };
+        let tile = Rect::new(card.x + 13, card.y + 13 + (row - 32) / 2, 32, 32);
+        s.rounded(tile, 6, PANEL);
+        icon(s, "lock", tile.x + 6, tile.y + 6, 19, RED);
         let split = lines.iter().position(String::is_empty).unwrap_or(0);
-        let mut y = card.y + 12;
+        let mut y = card.y + 13 + (row - copy) / 2;
         for (i, line) in lines.iter().enumerate() {
             if i < split {
-                draw(s, card.x + 44, y, line, 15, INK);
-                y += 20;
+                Face::new(13, 600).draw(s, card.x + 57, y + 1, line, RED);
+                y += NOTICE_LINE;
             } else if i > split {
-                draw(s, card.x + 44, y + 2, line, 13, BODY);
-                y += 20;
+                draw(s, card.x + 57, y + 1, line, 13, INK);
+                y += NOTICE_LINE;
             } else {
                 y += 2;
             }
         }
-        let hot = p.hover.as_ref() == Some(&Button::CloseNotice)
-            || p.home.focus.as_ref() == Some(&Button::CloseNotice);
-        friends::button(s, close, web!("common.close"), OVER, hot);
+        let hot = p.hover.as_ref() == Some(&Button::CloseNotice);
+        s.rounded(close, 6, if hot { OVER } else { PANEL });
+        let edge = if hot {
+            tones.line_strong
+        } else {
+            self.danger_line()
+        };
+        s.border(close, 6, 1, edge);
+        if p.home.focus.as_ref() == Some(&Button::CloseNotice) {
+            self.focus_ring(s, close, 6);
+        }
+        let (face, text) = (action_face(), web!("common.close"));
+        face.draw(
+            s,
+            close.x + (close.width - face.width(text)) as i32 / 2,
+            close.y + (close.height as i32 - 16) / 2,
+            text,
+            INK,
+        );
+    }
+    /// `--danger-line`: the danger colour as the theme has it.
+    pub(super) fn danger_line(&self) -> Color {
+        self.appearance.tones.presence_dnd
+    }
+    /// `:focus-visible`: a quiet accent line two pixels out.
+    pub(super) fn focus_ring(&self, s: &mut Surface, r: Rect, radius: u32) {
+        let out = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
+        s.border(out, radius + 4, 2, self.appearance.tones.accent_quiet);
+    }
+    /// A person's face with their presence riding it, as `Avatar` draws it
+    /// with `presence`. An offline one's disc loses its colour; a picture
+    /// never does. `line` is what the face lies on.
+    pub(super) fn person_face(
+        &self,
+        s: &mut Surface,
+        (x, y): (i32, i32),
+        size: u32,
+        u: &stellarr_client::social::User,
+        line: Color,
+    ) {
+        let away = matches!(u.presence.as_str(), "offline" | "invisible" | "");
+        if away {
+            let r = Rect::new(x, y, size, size);
+            s.rounded(r, size / 2, view::OFFLINE_FACE);
+            if !self.draw_avatar(s, &u.id, r) {
+                let mascot = stellarr_ui::icons::avatar_index(&u.id);
+                stellarr_ui::icons::avatar(s, mascot, x, y, size);
+            }
+        } else {
+            view::avatar(self, s, x, y, size, &u.id, None);
+        }
+        view::presence_dot(s, x, y, size, &u.presence, line, &self.appearance.tones);
     }
     /// The camera pill: in this conversation's call it stops the camera or
     /// previews it before it is sent; otherwise it starts the call and
@@ -172,18 +346,7 @@ impl ChatScene {
             });
             return;
         }
-        let p = &self.social;
-        let mut started = None;
-        if let Some(c) = p.current().filter(|c| p.callable(c))
-            && let Some(v) = &mut self.voice
-            && v.current.is_none()
-        {
-            v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
-            started = Some(c.id.clone());
-        }
-        if started.is_some() {
-            self.social.friends.camera = started;
-        }
+        self.call_here(Some(Wanted::Camera));
     }
     /// A call started from the camera pill previews the camera once it is
     /// connected, or forgets the wish when the call ends first.
@@ -208,105 +371,101 @@ impl ChatScene {
         let (x, end) = self.room_span();
         s.fill(Rect::new(x, HEAD - 1, (end - x).max(0) as u32, 1), LINE);
         let controls = self.social_layer();
-        let hot = |b: &Button| p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
+        let hover = |b: &Button| p.hover.as_ref() == Some(b);
+        let focus = |b: &Button| p.home.focus.as_ref() == Some(b);
         let mut topic_left = x;
-        let mut topic_right = end;
-        let mut bar: Option<Rect> = None;
-        for (b, r, _) in controls.iter().filter(|(_, r, _)| r.y < HEAD) {
+        let mut topic_right = self.head_span().1;
+        for (b, r, glyph) in controls.iter().filter(|(_, r, _)| r.y < HEAD) {
             if r.x < x || r.x >= end {
                 continue;
             }
             match b {
                 Button::Who => {
-                    if hot(b) {
-                        s.rounded(*r, 8, OVER)
-                    }
                     let u = p.user(&c.peer.id).unwrap_or(&c.peer);
-                    view::avatar(self, s, r.x + 4, r.y + 6, 24, &u.id, None);
-                    let dot = match u.presence.as_str() {
-                        "online" => MINT,
-                        "idle" => rgb(255, 195, 86),
-                        "dnd" => RED,
-                        _ => DIM,
-                    };
-                    s.rounded(Rect::new(r.x + 20, r.y + 22, 10, 10), 5, ROOM);
-                    s.rounded(Rect::new(r.x + 22, r.y + 24, 6, 6), 3, dot);
+                    self.person_face(s, (r.x, r.y + 1), 24, u, ROOM);
                     let lock = encrypted(c);
-                    let right = r.x + r.width as i32 - if lock { 24 } else { 4 };
-                    let y = r.y + centred_in(16, 16 * 140, r.height);
-                    label(s, r.x + 36, y, right, &u.display_name, 16, INK);
-                    if lock {
-                        let w = width(&u.display_name, 16) as i32;
-                        icon(s, "lock", (r.x + 42 + w).min(right + 6), r.y + 11, 14, DIM);
+                    let right = r.x + r.width as i32;
+                    let left = r.x + 36;
+                    let room = (right - left - if lock { LOCK } else { 0 }).max(0) as u32;
+                    let face = name_face();
+                    let name = crate::shell::ellipsize_face(&u.display_name, face, room);
+                    let y = r.y + 3;
+                    face.draw(s, left, y, &name, INK);
+                    let long = face.width(&name);
+                    if hover(b) {
+                        // `text-underline-offset: 3px`.
+                        s.fill(Rect::new(left, y + baseline(16) + 3, long, 1), INK);
                     }
-                    topic_left = r.x + r.width as i32 + 8;
+                    if lock {
+                        icon(s, "lock", left + long as i32 + 12, r.y + 6, 14, DIM);
+                    }
+                    if focus(b) {
+                        self.focus_ring(s, *r, 6);
+                    }
+                    topic_left = right + 12;
                 }
                 Button::Drawer => {
-                    if hot(b) {
-                        s.rounded(*r, 8, OVER)
+                    if hover(b) {
+                        s.rounded(*r, 6, OVER)
                     }
-                    icon(s, "list", r.x + 7, r.y + 7, 18, BODY);
+                    if focus(b) {
+                        self.focus_ring(s, *r, 6);
+                    }
+                    let at = (r.width as i32 - 18) / 2;
+                    let ink = if hover(b) { INK } else { BODY };
+                    icon(s, "list", r.x + at, r.y + at, 18, ink);
                 }
                 _ => {
-                    let first = bar.is_none();
-                    let area = bar.get_or_insert(Rect::new(r.x - 6, 5, 12, 42));
-                    area.width = (r.x + r.width as i32 + 6 - area.x) as u32;
-                    if first {
-                        topic_right = area.x - 12;
+                    topic_right = topic_right.min(r.x - 12);
+                    let pressed = match b {
+                        Button::Profile(_) => self.profile_open(),
+                        Button::Chat => self.chat_open(),
+                        Button::Call => self.in_this_call(),
+                        Button::Camera => {
+                            self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
+                        }
+                        _ => false,
+                    };
+                    let refused = matches!(b, Button::Refused(_));
+                    if (hover(b) || pressed) && !refused {
+                        s.rounded(*r, r.width / 2, OVER)
+                    }
+                    if focus(b) {
+                        self.focus_ring(s, *r, r.width / 2);
+                    }
+                    let ink = match b {
+                        _ if refused => DIM,
+                        _ if pressed => LILAC,
+                        _ if hover(b) => INK,
+                        _ => BODY,
+                    };
+                    let at = (r.width as i32 - 16) / 2;
+                    icon(s, glyph, r.x + at, r.y + at, 16, ink);
+                    if *b == Button::Chat {
+                        self.draw_chat_count(s, *r)
                     }
                 }
             }
         }
-        if let Some(area) = bar {
-            s.rounded(area, 21, OVER);
-            s.border(area, 21, 1, LINE);
-        }
-        for (b, r, glyph) in controls.iter().filter(|(_, r, _)| r.y < HEAD) {
-            if r.x < x || r.x >= end || matches!(b, Button::Who | Button::Drawer) {
-                continue;
-            }
-            let pressed = match b {
-                Button::Profile(_) => self.profile_open(),
-                Button::Chat => self.chat_open(),
-                Button::Call => self.in_this_call(),
-                Button::Camera => {
-                    self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
-                }
-                _ => false,
-            };
-            let ringing = matches!(b, Button::Call) && glyph == &"phone" && self.rings_here();
-            if hot(b) || pressed {
-                s.rounded(*r, 16, LINE)
-            }
-            let ink = match b {
-                Button::Run(Op::Decline(_)) => RED,
-                Button::Refused(_) => DIM,
-                _ if ringing => MINT,
-                _ if pressed => LILAC,
-                _ if hot(b) => INK,
-                _ => BODY,
-            };
-            icon(s, glyph, r.x + 8, r.y + 8, 16, ink);
-            if *b == Button::Chat {
-                self.draw_chat_count(s, *r)
-            }
+        // `.topic`: gone on a phone, else behind a hairline of its own.
+        if self.phone() || topic_right - topic_left < 24 {
+            return;
         }
         let u = p.user(&c.peer.id).unwrap_or(&c.peer);
         let topic = match custom(u) {
             Some(status) => format!("{} · {status}", presence(u)),
             None => presence(u).to_owned(),
         };
-        if topic_right - topic_left > 40 {
-            label(s, topic_left, 17, topic_right, &topic, 13, DIM);
-        }
+        let rule = self.appearance.tones.line_subtle;
+        s.fill(Rect::new(topic_left, 15, 1, 21), rule);
+        let left = topic_left + 13;
+        let topic = crate::shell::ellipsize(&topic, 13, (topic_right - left).max(0) as u32);
+        label(s, left, 17, topic_right, &topic, 13, DIM);
     }
-    fn rings_here(&self) -> bool {
-        let p = &self.social;
-        p.current().is_some_and(|c| {
-            p.ringing
-                .get(&c.id)
-                .is_some_and(|(_, u)| u.as_ref() == Some(&c.peer.id))
-        })
+    pub(super) fn rings_here(&self) -> bool {
+        self.social
+            .current()
+            .is_some_and(|c| self.ringing_channel() == Some(&c.id))
     }
     /// The profile beside or over the conversation is showing.
     pub(super) fn profile_open(&self) -> bool {

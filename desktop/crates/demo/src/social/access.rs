@@ -46,9 +46,9 @@ impl Panel {
 
 impl ChatScene {
     /// Whether the tree reads the panel. Layers it does not describe yet
-    /// (pickers, the scheduled list, a person's card, the gallery, an
-    /// activity alone or in the room and the incoming call) leave the tree
-    /// empty, as they do over a channel.
+    /// (pickers, the scheduled list, a person's card, the gallery and an
+    /// activity alone or in the room) leave the tree empty, as they do over
+    /// a channel.
     fn social_readable(&self) -> bool {
         let p = &self.social;
         p.open
@@ -62,7 +62,6 @@ impl ChatScene {
                 self.activity_layer(),
                 ActivityLayer::Alone | ActivityLayer::Room
             )
-            && self.banner().is_none()
     }
 
     pub(crate) fn accessible_social(&self, tree: &mut Snapshot) {
@@ -106,6 +105,7 @@ impl ChatScene {
             node.set_label(web!("composer.schedule.menu"));
             tree.push(Target::Read, layout.card, node, false);
         }
+        self.accessible_banner(tree);
         let controls = self.social_buttons();
         let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
         for i in super::keys::field_order(&buttons, self.dm_composing()) {
@@ -422,6 +422,7 @@ impl ChatScene {
                     "Einladung von {name} ablehnen"
                 )
             }
+            Button::Answer => web!("dm.answer").into(),
             Button::Run(Op::Decline(_)) => web!("dm.decline").into(),
             Button::Run(Op::Read(_, Some(_))) => web!("message.loadOlder").into(),
             Button::Run(Op::Read(id, None)) => {

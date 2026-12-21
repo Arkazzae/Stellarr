@@ -1,45 +1,122 @@
 //! The receiving half of a direct call, as the web's `dm-call-banner`: the
 //! caller's face and name, "calling you", then round answer and decline
-//! buttons, over whatever is open. Answering joins straight away only where
-//! the conversation's own checks allow a call: a plain conversation, or an
-//! encrypted one already unlocked. Otherwise it opens the conversation, which
-//! asks for what is missing, even when the OS activates our window.
+//! buttons, over whatever is open until the call is answered, declined or
+//! over. Only a card asking for keys lies over it. Answering joins straight
+//! away only where the conversation's own checks allow a call: a plain
+//! conversation, or an encrypted one open and unlocked. A locked one is
+//! opened and unlocked first, even when the OS activates our window.
 use super::*;
-use stellarr_ui::text::{Face, LineBox};
+use accessibility::{Snapshot, Target, public_text};
+use accesskit::{Live, Node, Role};
+use stellarr_ui::text::Face;
 
-const ANSWER: Color = BRAND;
-const ANSWER_HOT: Color = rgb(128, 118, 224);
-const DECLINE: Color = rgb(196, 64, 76);
-const DECLINE_HOT: Color = rgb(214, 82, 94);
+/// `.dm-call-copy span`: 12 px at 1.25.
+const LINE_H: i32 = 15;
 
 impl ChatScene {
     /// The banner, its answer button and its decline button.
     pub(crate) fn banner(&self) -> Option<(Rect, Rect, Rect)> {
-        // A private prompt or an operation under way keeps the window's attention.
-        if self.social.ringing.is_empty()
-            || self.social.pending
-            || self.social.security.is_some()
-            || self.social.open && self.social.conversation.is_some()
-        {
+        // The cards of an encrypted conversation lie over it, as on web.
+        if self.social.ringing.is_empty() || self.social.open && self.social.security.is_some() {
             return None;
         }
-        self.ringing_channel()?;
+        let c = self.ringing_conversation()?;
         let w = self.geometry.w.saturating_sub(24).min(420);
         if w < 200 {
             return None;
         }
         let x = (self.geometry.w - w) as i32 / 2;
-        let side = if self.shell.coarse { 44 } else { 38 };
-        let card = Rect::new(x, 16, w, 68);
-        let mid = card.y + 34 - side as i32 / 2;
-        let decline = Rect::new(x + w as i32 - 12 - side as i32, mid, side, side);
-        let answer = Rect::new(decline.x - 11 - side as i32, mid, side, side);
-        Some((card, answer, decline))
+        let side = if self.shell.coarse || self.geometry.w < 768 {
+            44
+        } else {
+            38
+        };
+        let decline = x + w as i32 - 13 - side as i32;
+        let answer = decline - 11 - side as i32;
+        let left = x + 13 + 40 + 11;
+        let words = self.call_words(c);
+        let lines = wrap(&words, 12, (answer - 11 - left).max(0) as u32).count() as i32;
+        let copy = 19 + LINE_H * lines;
+        let h = (copy.max(side as i32) + 22).max(68);
+        let card = Rect::new(x, 16, w, h as u32);
+        let mid = card.y + (h - side as i32) / 2;
+        Some((
+            card,
+            Rect::new(answer, mid, side, side),
+            Rect::new(decline, mid, side, side),
+        ))
     }
 
     fn ringing_conversation(&self) -> Option<&Conversation> {
         let id = self.ringing_channel()?;
         self.social.list.conversations.iter().find(|c| c.id == id)
+    }
+    /// The conversation is the open one.
+    fn is_open(&self, c: &Conversation) -> bool {
+        self.social.open && self.social.current().is_some_and(|o| o.id == c.id)
+    }
+    /// The call can be joined as things stand. What was unlocked is the open
+    /// conversation, never another one that rings.
+    fn answerable(&self, c: &Conversation) -> bool {
+        if self.is_open(c) {
+            self.social.callable(c)
+        } else {
+            c.plain()
+        }
+    }
+    /// Neither plain nor encrypted yet: nothing pressed here answers it.
+    fn unanswerable(&self, c: &Conversation) -> bool {
+        !encrypted(c) && !c.plain()
+    }
+    /// The line under the caller's name.
+    fn call_words(&self, c: &Conversation) -> std::borrow::Cow<'static, str> {
+        if self.unanswerable(c) {
+            room::unsettled().into()
+        } else if encrypted(c) {
+            format!("{} · {}", web!("dm.callingYou"), web!("dm.callEncrypted")).into()
+        } else {
+            web!("dm.callingYou").into()
+        }
+    }
+    /// The two answers for the keyboard and a screen reader. A press is
+    /// taken before the panel sees it, see `banner_event`.
+    pub(super) fn banner_controls(&self) -> Vec<(Button, Rect, &'static str)> {
+        let Some((_, answer, decline)) = self.banner() else {
+            return vec![];
+        };
+        let Some(c) = self.ringing_conversation() else {
+            return vec![];
+        };
+        let mut out = vec![];
+        if !self.unanswerable(c) {
+            out.push((Button::Answer, answer, "phone"));
+        }
+        let decline_op = Button::Run(Op::Decline(c.id.clone()));
+        out.push((decline_op, decline, "phoneX"));
+        out
+    }
+    /// The card itself, named after the caller and read out as it appears.
+    pub(super) fn accessible_banner(&self, tree: &mut Snapshot) {
+        let Some((card, ..)) = self.banner() else {
+            return;
+        };
+        let Some(c) = self.ringing_conversation() else {
+            return;
+        };
+        let name = if public_text(&c.peer.display_name) {
+            c.peer.display_name.as_str()
+        } else {
+            tr!("Ukryto", "Hidden", "Ausgeblendet")
+        };
+        let mut node = Node::new(Role::Dialog);
+        node.set_label(tr_fmt!(
+            "Połączenie od {name}",
+            "Call from {name}",
+            "Anruf von {name}"
+        ));
+        node.set_description(self.call_words(c).into_owned());
+        node.set_live(Live::Assertive);
+        tree.push(Target::Read, card, node, false);
     }
 
     pub(crate) fn draw_incoming(&self, s: &mut Surface) {
@@ -49,57 +126,53 @@ impl ChatScene {
         let Some(c) = self.ringing_conversation() else {
             return;
         };
-        s.rounded(
-            Rect::new(r.x - 2, r.y + 6, r.width + 4, r.height + 4),
-            14,
-            Color::rgba(0, 0, 0, 90),
-        );
-        s.rounded(r, 12, rgb(72, 78, 92));
-        s.rounded(
-            Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2),
-            11,
-            OVER,
-        );
-        view::avatar(self, s, r.x + 12, r.y + 14, 40, &c.peer.id, None);
-        let left = r.x + 12 + 40 + 11;
+        let tones = self.appearance.tones;
+        self.modal_shadow(s, r, 14);
+        s.rounded(r, 14, PANEL);
+        s.border(r, 14, 1, tones.line_strong);
+        let u = self.social.user(&c.peer.id).unwrap_or(&c.peer);
+        let face = (r.x + 13, r.y + (r.height as i32 - 40) / 2);
+        self.person_face(s, face, 40, u, PANEL);
+        let left = r.x + 13 + 40 + 11;
         let end = answer.x - 11;
         let room = (end - left).max(0) as u32;
+        let words = self.call_words(c);
+        let lines: Vec<_> = wrap(&words, 12, room).collect();
+        let copy = 19 + LINE_H * lines.len() as i32;
+        let mut y = r.y + (r.height as i32 - copy) / 2;
         // `.dm-call-copy b`: a bare `<b>` at the body's 15 px, so 700.
         let face = Face::new(15, 700);
-        let name = crate::shell::ellipsize_face(&c.peer.display_name, face, room);
-        // The two lines, 18.75 and 15 px tall, centred together in 68 px.
-        let y = LineBox::below(15, 1875, r.y, 1712);
+        let name = crate::shell::ellipsize_face(&u.display_name, face, room);
         view::label_face(s, left, y, end, &name, face, INK);
-        let line = if c.plain() {
-            web!("dm.callingYou").to_owned()
-        } else {
-            format!("{} · {}", web!("dm.callingYou"), web!("dm.callEncrypted"))
-        };
-        label(
-            s,
-            left,
-            LineBox::below(12, 1500, r.y, 3587),
-            end,
-            &crate::shell::ellipsize(&line, 12, room),
-            12,
-            DIM,
-        );
+        y += 19;
+        for line in lines {
+            label(s, left, y, end, line, 12, BODY);
+            y += LINE_H;
+        }
         let pointer = self.social.call_pointer;
-        for (area, glyph, face, hot) in [
-            (answer, "phone", ANSWER, ANSWER_HOT),
-            (decline, "phoneX", DECLINE, DECLINE_HOT),
+        let focus = self.social.home.focus.as_ref().filter(|_| self.social.open);
+        let refused = self.unanswerable(c);
+        for (area, glyph, ground, on) in [
+            (answer, "phone", BRAND, focus == Some(&Button::Answer)),
+            (
+                decline,
+                "phoneX",
+                self.danger_line(),
+                matches!(focus, Some(Button::Run(Op::Decline(_)))),
+            ),
         ] {
             let over = pointer.is_some_and(|(x, y)| area.contains(x, y));
-            s.rounded(area, area.width / 2, if over { hot } else { face });
-            let size = 18;
-            stellarr_ui::icons::draw(
-                s,
-                glyph,
-                area.x + (area.width - size) as i32 / 2,
-                area.y + (area.height - size) as i32 / 2,
-                size,
-                WHITE,
-            );
+            let (ground, ink) = match glyph {
+                "phone" if refused => (OVER, DIM),
+                "phone" if over => (tones.accent_hover, ON_BRAND),
+                _ => (ground, ON_BRAND),
+            };
+            s.rounded(area, area.width / 2, ground);
+            let at = (area.width as i32 - 18) / 2;
+            stellarr_ui::icons::draw(s, glyph, area.x + at, area.y + at, 18, ink);
+            if on {
+                self.focus_ring(s, area, area.width / 2);
+            }
         }
     }
 
@@ -110,26 +183,50 @@ impl ChatScene {
         })
     }
 
-    /// Answers where the conversation allows a call, else opens it.
-    fn answer_call(&mut self) {
-        let call = self
-            .ringing_conversation()
-            .filter(|c| self.social.callable(c))
-            .map(|c| {
-                let peer = &c.peer;
-                (
-                    c.id.clone(),
-                    peer.display_name.clone(),
-                    peer.id.clone(),
-                    !c.plain(),
-                )
-            });
-        match (call, self.voice.as_mut()) {
-            (Some((id, name, peer, encrypted)), Some(v)) => {
+    /// Joins the call, or opens and unlocks the conversation whose keys it
+    /// needs and joins it then.
+    pub(super) fn answer_call(&mut self) {
+        let Some(c) = self.ringing_conversation() else {
+            return;
+        };
+        if self.unanswerable(c) {
+            return;
+        }
+        if self.answerable(c) {
+            let (id, encrypted) = (c.id.clone(), !c.plain());
+            let (name, peer) = (c.peer.display_name.clone(), c.peer.id.clone());
+            if let Some(v) = self.voice.as_mut() {
                 v.call(&id, &name, &peer, encrypted);
                 self.relayout();
             }
-            _ => self.action = self.follow_alert(None),
+        } else if self.is_open(c) {
+            self.call_here(Some(Wanted::Answer));
+        } else if self.social.open && self.social.conversation.is_some() {
+            // What is written in the open one waits there, as when the rail
+            // opens another.
+            if self.social.pending || self.action.is_some() {
+                return;
+            }
+            let (id, peer) = (c.id.clone(), c.peer.id.clone());
+            let p = &mut self.social;
+            p.friends.call = Some(peer);
+            p.wanted = Some(Wanted::Answer);
+            p.pending = true;
+            self.action = Some(Action::Social(Op::Read(id, None)));
+        } else {
+            let peer = c.peer.id.clone();
+            self.action = self.follow_alert(None);
+            if self.action.is_some() {
+                self.social.friends.call = Some(peer);
+                self.social.wanted = Some(Wanted::Answer);
+            }
+        }
+    }
+    /// Declines the call: its card goes at once and stays away until the
+    /// caller has hung up.
+    pub(super) fn decline_call(&mut self, id: String) {
+        if self.quietly(Op::Decline(id.clone())) {
+            self.social.declined = Some(id);
         }
     }
 
@@ -163,8 +260,7 @@ impl ChatScene {
                     && self.action.is_none()
                 {
                     if decline {
-                        self.social.pending = true;
-                        self.action = Some(Action::Social(Op::Decline(id)));
+                        self.decline_call(id);
                     } else {
                         self.answer_call();
                     }
@@ -224,7 +320,7 @@ mod tests {
         let (card, answer, decline) = scene.banner().unwrap();
         // The web's banner: 420 px wide at most, centred, buttons on the right.
         assert_eq!((card.width, card.x), (420, 270));
-        assert!(answer.x < decline.x && decline.x + 38 + 12 == card.x + 420);
+        assert!(answer.x < decline.x && decline.x + 38 + 13 == card.x + 420);
         for e in [
             Event::Move(answer.x + 19, answer.y + 19),
             Event::Down,
@@ -235,5 +331,165 @@ mod tests {
         assert!(scene.take_action().is_none());
         assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
         assert!(scene.banner().is_none());
+    }
+
+    /// `dm`, whose peer rings, and `other`, which is open.
+    fn ringing_over(ringing: Encryption, open: Encryption) -> ChatScene {
+        let mut scene = crate::social::tests::chat();
+        scene.voice = Some(voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        let mut list = crate::social::tests::state();
+        list.conversations[0].encryption = Some(ringing);
+        list.conversations.push(Conversation {
+            id: "other".into(),
+            peer: crate::social::tests::person("leon"),
+            unread: 0,
+            encryption: Some(open),
+            last_message: None,
+        });
+        let page = crate::social::tests::page(false);
+        scene.social_result(View::Conversation(list, "other".into(), page));
+        scene.take_action();
+        ring(&mut scene, 1, true);
+        scene
+    }
+    fn set(state: &str) -> Encryption {
+        Encryption {
+            state: state.into(),
+            requested_by_id: (state == "requested").then(|| "maja".into()),
+            enabled_at: None,
+            current_epoch_id: None,
+        }
+    }
+    fn ring(scene: &mut ChatScene, sequence: i64, there: bool) {
+        scene.incoming_call(&Update::Roster(Roster {
+            channel_id: "dm".into(),
+            sequence,
+            participants: there
+                .then(|| Member {
+                    user_id: "maja".into(),
+                    display_name: "Maja Nowak".into(),
+                    ..Default::default()
+                })
+                .into_iter()
+                .collect(),
+        }));
+    }
+    fn press(scene: &mut ChatScene, r: Rect) {
+        for e in [Event::Move(r.x + 9, r.y + 9), Event::Down, Event::Up] {
+            scene.event(e, 0);
+        }
+    }
+
+    #[test]
+    fn the_card_lies_over_an_open_conversation_until_it_is_answered() {
+        for w in [360, 767, 960] {
+            let mut scene = ringing_over(set("off"), set("off"));
+            scene.resize(w, 640);
+            scene.social.field.body = "szkic".into();
+            // A send under way does not hide it either.
+            scene.social.pending = true;
+            let (_, answer, _) = scene.banner().expect("shown over the conversation");
+            assert_eq!(answer.width, if w < 768 { 44 } else { 38 });
+            let mut s = Surface::new(w, 640);
+            scene.draw(&mut s);
+            press(&mut scene, answer);
+            assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
+            assert!(scene.banner().is_none());
+            assert_eq!(scene.social.field.body, "szkic");
+        }
+    }
+
+    #[test]
+    fn a_declined_call_stays_away_until_its_caller_hangs_up() {
+        let mut scene = ringing_over(set("off"), set("off"));
+        let (.., decline) = scene.banner().unwrap();
+        press(&mut scene, decline);
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Decline("dm".into())))
+        );
+        assert!(scene.banner().is_none() && !scene.social.pending);
+        // They are still in the room, muted now: it does not ring again.
+        ring(&mut scene, 2, true);
+        scene.social_result(View::Declined("dm".into()));
+        assert!(scene.banner().is_none());
+        ring(&mut scene, 3, false);
+        ring(&mut scene, 4, true);
+        assert!(scene.banner().is_some());
+    }
+
+    #[test]
+    fn answering_an_encrypted_call_opens_and_unlocks_its_conversation() {
+        // What is open is unlocked; the one that rings is not.
+        let mut scene = ringing_over(set("on"), set("on"));
+        scene.social_result(View::Unlocked("other".into(), {
+            crate::social::tests::page(true)
+        }));
+        scene.take_action();
+        let (_, answer, _) = scene.banner().unwrap();
+        press(&mut scene, answer);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Read("dm".into(), None)))
+        );
+        let list = std::mem::take(&mut scene.social.list);
+        let page = crate::social::tests::page(false);
+        scene.social_result(View::Conversation(list, "dm".into(), page));
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Unlock(..)))
+        ));
+        assert!(scene.banner().is_some());
+        let unlocked = |scene: &mut ChatScene| {
+            scene.social_result(View::Unlocked(
+                "dm".into(),
+                crate::social::tests::page(true),
+            ));
+        };
+        // They hung up before the key was there: nobody is called back.
+        ring(&mut scene, 2, false);
+        unlocked(&mut scene);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        scene.take_action();
+        // Still ringing, it is joined.
+        ring(&mut scene, 3, true);
+        scene.social.unlocked = false;
+        let (_, answer, _) = scene.banner().unwrap();
+        press(&mut scene, answer);
+        scene.take_action();
+        unlocked(&mut scene);
+        let voice = scene.voice.as_ref().unwrap();
+        assert!(voice.direct() == Some("dm") && voice.encrypted());
+    }
+
+    #[test]
+    fn a_call_that_cannot_be_answered_says_why_in_the_card() {
+        let mut scene = ringing_over(set("requested"), set("off"));
+        let (card, answer, decline) = scene.banner().unwrap();
+        assert!(card.height > 68, "the reason wraps");
+        assert!(scene.call_words(scene.ringing_conversation().unwrap()) == room::unsettled());
+        press(&mut scene, answer);
+        assert!(scene.take_action().is_none());
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
+        let answers: Vec<_> = scene.banner_controls().into_iter().map(|b| b.0).collect();
+        assert!(answers.len() == 1 && !answers.contains(&Button::Answer));
+        press(&mut scene, decline);
+        assert!(scene.banner().is_none());
+    }
+
+    #[test]
+    fn the_keyboard_and_a_screen_reader_reach_the_card() {
+        let mut scene = ringing_over(set("off"), set("off"));
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let named = |name: &str| tree.items.iter().any(|i| i.node.label() == Some(name));
+        assert!(named("Połączenie od Maja Nowak"));
+        assert!(named(web!("dm.answer")) && named(web!("dm.decline")));
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.social.home.focus == Some(Button::Answer));
+        scene.event(Event::Key(Key::Enter), 0);
+        assert_eq!(scene.voice.as_ref().unwrap().direct(), Some("dm"));
     }
 }
