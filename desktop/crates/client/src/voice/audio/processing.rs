@@ -76,9 +76,11 @@ impl Default for Tuning {
             echo_cancellation: true,
             noise: Noise::Browser,
             opus: 0,
-            profile: 0,
-            eq: [0; 4],
-            compression: 0,
+            // Voices play through the studio profile, the web's default
+            // (settings.ts PLAYBACK_TUNING_PRESETS.studio), in half dB.
+            profile: 2,
+            eq: [7, -9, 10, 6],
+            compression: 65,
         }
     }
 }
@@ -532,6 +534,20 @@ mod tests {
             (Noise::Browser, true, true, true)
         );
         assert_eq!((t.input_gain_db, t.vad_sensitivity, t.opus), (0, 60, 0));
+    }
+    #[test]
+    fn voices_play_through_the_studio_profile_as_on_the_web() {
+        let t = Tuning::default();
+        let mut studio = Tuning::default();
+        studio.preset(0);
+        studio.preset(2);
+        assert_eq!(
+            (t.profile, t.eq, t.compression),
+            (studio.profile, studio.eq, studio.compression)
+        );
+        // The web's studio: warmth 3.5, mud -4.5, presence 5, air 3 dB.
+        assert_eq!(t.eq.map(|v| f32::from(v) / 2.), [3.5, -4.5, 5., 3.]);
+        assert_eq!(t.compression, 65);
     }
     /// What the gate lets out of each frame of `input`.
     fn sends(p: &mut Capture, input: &[f32], held: Option<bool>) -> Vec<bool> {
