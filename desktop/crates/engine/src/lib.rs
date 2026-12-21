@@ -18,8 +18,8 @@ use frames::Frames;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use wire::{FromHelper, Open, Rect, ToHelper};
@@ -58,7 +58,12 @@ pub struct Config {
     pub patience: Duration,
 }
 
-/// A running helper. Dropping it asks the helper to close, then stops it.
+/// How long a dropped engine's helper has to close before it is stopped.
+const PATIENCE_ON_DROP: Duration = Duration::from_secs(5);
+
+/// A running helper. Dropping it asks the helper to close and returns at
+/// once; a thread of its own stops the helper if it has not closed in five
+/// seconds.
 pub struct Engine {
     helper: Mutex<Helper>,
     writer: Mutex<BufWriter<Box<dyn Write + Send>>>,
@@ -243,8 +248,45 @@ fn stop(helper: Helper, patience: Duration, cut: impl FnOnce()) -> Option<ExitSt
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.close(Duration::from_secs(5));
+        let helper = std::mem::replace(
+            self.helper
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+            Helper::Stopped,
+        );
+        if matches!(helper, Helper::Stopped) {
+            return;
+        }
+        let writer = std::mem::replace(
+            self.writer
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+            BufWriter::new(Box::new(io::sink())),
+        );
+        // A thread of its own stops the helper; when no thread can be
+        // started, this caller stops it at once instead.
+        let parts = Arc::new(Mutex::new(Some((helper, writer))));
+        let theirs = parts.clone();
+        let started = std::thread::Builder::new()
+            .name("engine-stop".into())
+            .spawn(move || {
+                if let Some((helper, writer)) = theirs.lock().unwrap().take() {
+                    finish(helper, writer, PATIENCE_ON_DROP);
+                }
+            });
+        if started.is_err()
+            && let Some((helper, writer)) = parts.lock().unwrap().take()
+        {
+            finish(helper, writer, Duration::ZERO);
+        }
     }
+}
+
+/// Asks a helper to close over its own stream, then stops it as `stop` does;
+/// the stream goes with the call.
+fn finish(helper: Helper, mut writer: BufWriter<Box<dyn Write + Send>>, patience: Duration) {
+    let _ = wire::send(&mut writer, &ToHelper::Close);
+    stop(helper, patience, move || drop(writer));
 }
 
 type Reader = BufReader<Box<dyn io::Read + Send>>;

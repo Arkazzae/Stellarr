@@ -419,3 +419,39 @@ fn a_fake_on_a_thread_that_crashes_ends_the_stream_after_its_frame() {
     assert_eq!(engine.close(Duration::from_secs(1)), None, "a crash");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Whether a process runs; one that ended and waits to be reaped does not.
+#[cfg(target_os = "linux")]
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dropping_the_engine_returns_at_once_and_stops_the_helper_later() {
+    let dir = workdir("drop");
+    let mut config = config(&dir);
+    // This helper ignores `Close` and has to be stopped.
+    config.switches.push("fake-stubborn".into());
+    let (engine, events) = Engine::spawn(&config, None).unwrap();
+    assert!(matches!(events.recv().unwrap(), FromHelper::Hello { .. }));
+    let pid = engine.pid().expect("a helper process");
+    let started = Instant::now();
+    drop(engine);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "dropping waited {:?}",
+        started.elapsed()
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(running(pid), "stopped before its time to close was up");
+    let end = Instant::now() + Duration::from_secs(10);
+    while running(pid) {
+        assert!(Instant::now() < end, "the helper was never stopped");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
