@@ -3,7 +3,7 @@
 //! and can refuse a new epoch or a message as the real one does.
 use super::*;
 use crate::social::{self, Op, View};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -13,50 +13,79 @@ fn fixture() -> Value {
     serde_json::from_str(include_str!("../../tests/support/web-epoch.json")).unwrap()
 }
 
-enum Refusal {
-    Code(&'static str),
-    // Another device's epoch lands first: the posted one is kept as theirs
-    // and ours is refused as stale.
+/// Something that happens on the server just before it takes a request.
+#[derive(Clone, Copy, Debug)]
+enum Before {
+    /// The other person makes an epoch for today's keys.
     Theirs,
+    /// The other person signs in on a new device.
+    Device,
+    /// The other person already made an epoch under the id about to be
+    /// posted.
+    Taken,
+    /// Encryption is switched off.
+    Off,
+    /// The connection closes before the message is stored.
+    HangUp,
 }
 
+/// The conversation as the server keeps it, answering as the real one does
+/// and checking in its order: a new epoch in `create_epoch`
+/// (api/crates/server/src/encryption/direct.rs), a message in `store`
+/// (api/crates/server/src/direct/post.rs) and `refusal`
+/// (api/crates/server/src/direct/encryption.rs).
 struct Stand {
+    // The keys as this device reads them.
     keys: Value,
     account: Value,
     params: Value,
     answer: Value,
-    epochs: Vec<Value>,
-    refuse_epochs: VecDeque<Refusal>,
-    // A message refusal, after a device was added unheard of.
-    refuse_messages: VecDeque<&'static str>,
-    // Message posts whose connection closes before any answer.
-    hang_up: usize,
-    // An epoch another device made for the same keys, current from the next
-    // message on, which is refused as sent under an epoch no longer current.
-    theirs: Option<Value>,
+    // Every epoch with every envelope, and who made it.
+    epochs: Vec<(Value, String)>,
+    messages: Vec<Value>,
+    before_epochs: VecDeque<Before>,
+    before_messages: VecDeque<Before>,
     // After this many reads of the keys, someone signs in on a new device.
     device_after: Option<usize>,
     reads: usize,
     log: Vec<(String, String, Value)>,
+    // The codes of the refusals given, in order.
+    refused: Vec<String>,
 }
 impl Stand {
     fn new(keys: Value, f: &Value) -> Arc<Mutex<Self>> {
         let mut params = f["params"].clone();
         params["remainingAttempts"] = json!(10);
-        Arc::new(Mutex::new(Self {
+        let mut stand = Self {
             account: json!({"accountKey":keys["self"]["accountKey"],"device":null,"recoveryVersion":2,"backup":{"version":2}}),
             keys,
             params,
             answer: f["answer"].clone(),
             epochs: vec![],
-            refuse_epochs: VecDeque::new(),
-            refuse_messages: VecDeque::new(),
-            hang_up: 0,
-            theirs: None,
+            messages: vec![],
+            before_epochs: VecDeque::new(),
+            before_messages: VecDeque::new(),
             device_after: None,
             reads: 0,
             log: vec![],
-        }))
+            refused: vec![],
+        };
+        // The web's epoch, as the server lists it.
+        if stand.keys["currentEpoch"].is_object() {
+            stand.keys["currentEpoch"]["sequence"] = json!(1);
+            let peer = stand.peer();
+            stand.keys["currentEpoch"]["createdById"] = json!(peer);
+            stand
+                .epochs
+                .push((stand.keys["currentEpoch"].clone(), peer));
+        }
+        Arc::new(Mutex::new(stand))
+    }
+    fn me(&self) -> String {
+        self.keys["self"]["userId"].as_str().unwrap().into()
+    }
+    fn peer(&self) -> String {
+        self.keys["peer"]["userId"].as_str().unwrap().into()
     }
     fn add_device(&mut self) {
         let peer = self.keys["peer"]["userId"].clone();
@@ -64,24 +93,129 @@ impl Stand {
             json!({"kind":"device","userId":peer,"keyId":crate::new_message_id(),"algorithm":"x25519"}),
         );
     }
-    fn store(&mut self, body: &Value) -> Value {
+    // An epoch as this device is given it: with its own envelope only.
+    fn shown(&self, epoch: &Value) -> Value {
+        let own = &self.keys["self"]["accountKey"]["keyId"];
+        let mut shown = epoch.clone();
+        shown["envelopes"] = json!(
+            (epoch["envelopes"].as_array().into_iter().flatten())
+                .filter(|e| &e["recipientKeyId"] == own)
+                .collect::<Vec<_>>()
+        );
+        shown
+    }
+    /// The other person makes an epoch for today's keys, from their side.
+    fn theirs(&mut self) -> Value {
+        let mut view = self.keys.clone();
+        view["self"] = self.keys["peer"].clone();
+        view["peer"] = self.keys["self"].clone();
+        let body = setup::made(&view).unwrap();
+        let peer = self.peer();
+        let (status, epoch) = self.create(&body, &peer);
+        assert_eq!(status, 201, "{epoch}");
+        epoch
+    }
+    fn refuse(&mut self, code: &str, mut body: Value) -> (u16, Value) {
+        self.refused.push(code.into());
+        body["code"] = json!(code);
+        (409, body)
+    }
+    fn create(&mut self, body: &Value, author: &str) -> (u16, Value) {
+        let id = &body["epochId"];
+        if let Some((epoch, by)) = self.epochs.iter().find(|(e, _)| &e["id"] == id) {
+            return if by == author {
+                (200, self.shown(epoch))
+            } else {
+                self.refuse("epoch-exists", json!({}))
+            };
+        }
+        let encryption = self.keys["encryption"].clone();
+        if encryption["state"] != "on" {
+            return self.refuse("encryption-off", json!({"encryption":encryption}));
+        }
+        if body["previousEpochId"] != encryption["currentEpochId"] {
+            let current = encryption["currentEpochId"].clone();
+            return self.refuse("epoch-stale", json!({"currentEpochId":current}));
+        }
+        let envelopes = body["envelopes"].as_array().unwrap();
+        let devices = body["deviceKeyIds"].as_array().unwrap();
+        let posted: HashSet<&Value> = (envelopes.iter().map(|e| &e["recipientKeyId"]))
+            .chain(devices)
+            .collect();
+        let recipients = self.keys["recipients"].as_array().unwrap().clone();
+        let required: HashSet<&Value> = recipients.iter().map(|r| &r["keyId"]).collect();
+        if posted != required {
+            let missing: Vec<_> = required.difference(&posted).collect();
+            let extra: Vec<_> = posted.difference(&required).collect();
+            return self.refuse("epoch-coverage", json!({"missing":missing,"extra":extra}));
+        }
+        let accounts = recipients.iter().filter(|r| r["kind"] == "account");
+        if body["version"] != 2
+            || envelopes.len() != 2
+            || posted.len() != envelopes.len() + devices.len()
+            || !accounts
+                .clone()
+                .all(|r| envelopes.iter().any(|e| e["recipientKeyId"] == r["keyId"]))
+        {
+            return (400, json!({}));
+        }
         let epoch = json!({
-            "id": body["epochId"],
+            "id": id,
             "version": 2,
             "sequence": self.epochs.len() + 1,
             "previousEpochId": body["previousEpochId"],
-            "recipients": self.keys["recipients"],
-            "envelopes": body["envelopes"],
+            "createdById": author,
+            "recipients": recipients,
+            "envelopes": envelopes,
         });
-        self.keys["currentEpoch"] = epoch.clone();
-        self.keys["encryption"]["currentEpochId"] = epoch["id"].clone();
-        self.epochs.push(epoch.clone());
-        epoch
+        let shown = self.shown(&epoch);
+        self.keys["currentEpoch"] = shown.clone();
+        self.keys["encryption"]["currentEpochId"] = id.clone();
+        self.epochs.push((epoch, author.into()));
+        (201, shown)
+    }
+    fn post(&mut self, body: &Value) -> (u16, Value) {
+        let me = self.me();
+        let key = &body["clientMessageId"];
+        // A send that went through before is answered first, whatever
+        // epoch the retry was encrypted under.
+        if let Some(stored) = self.messages.iter().find(|m| &m["id"] == key) {
+            let same = stored["attachmentIds"] == body["attachmentIds"]
+                && stored["encrypted"].is_object() == body["encrypted"].is_object();
+            return if same {
+                (200, stored.clone())
+            } else {
+                (409, json!({}))
+            };
+        }
+        let encryption = self.keys["encryption"].clone();
+        if encryption["state"] != "on" {
+            return self.refuse("encryption-off", json!({"encryption":encryption}));
+        }
+        if body["encrypted"]["epochId"] != encryption["currentEpochId"] {
+            let current = encryption["currentEpochId"].clone();
+            return self.refuse("epoch-not-current", json!({"currentEpochId":current}));
+        }
+        let (current, _) = (self.epochs.iter())
+            .find(|(e, _)| e["id"] == encryption["currentEpochId"])
+            .unwrap();
+        let wrapped: HashSet<&Value> = (current["recipients"].as_array().unwrap().iter())
+            .map(|r| &r["keyId"])
+            .collect();
+        let needed: HashSet<&Value> = (self.keys["recipients"].as_array().unwrap().iter())
+            .map(|r| &r["keyId"])
+            .collect();
+        if wrapped != needed {
+            return self.refuse("epoch-outdated", json!({}));
+        }
+        let id = self.keys["conversationId"].clone();
+        let message = json!({"channelId":id,"id":key,"author":{"id":me,"username":"me","displayName":"Me"},"content":"","createdAt":"2026-01-01T00:00:00Z","encrypted":body["encrypted"],"attachmentIds":body["attachmentIds"],"system":null,"attachments":[]});
+        self.messages.push(message.clone());
+        (200, message)
     }
     fn reply(&mut self, method: &str, path: &str, body: Value) -> (u16, Value) {
         self.log.push((method.into(), path.into(), body.clone()));
-        let me = self.keys["self"]["userId"].clone();
-        let id = self.keys["conversationId"].clone();
+        let me = self.me();
         match (method, path) {
             ("GET", p) if p.ends_with("/encryption/keys") => {
                 self.reads += 1;
@@ -97,8 +231,8 @@ impl Stand {
             ("GET", p) if p.contains("/encryption/epochs?after=") => {
                 let after: u64 = p.rsplit('=').next().unwrap().parse().unwrap();
                 let epochs: Vec<_> = (self.epochs.iter())
-                    .filter(|e| e["sequence"].as_u64().unwrap() > after)
-                    .cloned()
+                    .filter(|(e, _)| e["sequence"].as_u64().unwrap() > after)
+                    .map(|(e, _)| self.shown(e))
                     .collect();
                 let current = self.keys["encryption"]["currentEpochId"].clone();
                 (
@@ -107,32 +241,36 @@ impl Stand {
                 )
             }
             ("POST", p) if p.ends_with("/encryption/epochs") => {
-                match self.refuse_epochs.pop_front() {
-                    Some(Refusal::Code(code)) => (409, json!({"code":code})),
-                    Some(Refusal::Theirs) => {
-                        self.store(&body);
-                        (409, json!({"code":"epoch-stale"}))
+                match self.before_epochs.pop_front() {
+                    Some(Before::Theirs) => {
+                        self.theirs();
                     }
-                    None => (201, self.store(&body)),
+                    Some(Before::Device) => self.add_device(),
+                    Some(Before::Off) => self.keys["encryption"]["state"] = json!("off"),
+                    Some(Before::Taken) => {
+                        let mut taken = self.keys["currentEpoch"].clone();
+                        taken["id"] = body["epochId"].clone();
+                        taken["sequence"] = json!(self.epochs.len() + 1);
+                        let peer = self.peer();
+                        self.epochs.push((taken, peer));
+                    }
+                    Some(other) => panic!("{other:?} before an epoch"),
+                    None => {}
                 }
+                self.create(&body, &me)
             }
             ("POST", p) if p.ends_with("/messages") => {
-                if self.hang_up > 0 {
-                    self.hang_up -= 1;
-                    return (0, Value::Null);
+                match self.before_messages.pop_front() {
+                    Some(Before::HangUp) => return (0, Value::Null),
+                    Some(Before::Theirs) => {
+                        self.theirs();
+                    }
+                    Some(Before::Device) => self.add_device(),
+                    Some(Before::Off) => self.keys["encryption"]["state"] = json!("off"),
+                    Some(other @ Before::Taken) => panic!("{other:?} before a message"),
+                    None => {}
                 }
-                if let Some(body) = self.theirs.take() {
-                    self.store(&body);
-                    return (409, json!({"code":"epoch-not-current"}));
-                }
-                if let Some(code) = self.refuse_messages.pop_front() {
-                    self.add_device();
-                    return (409, json!({"code":code}));
-                }
-                (
-                    200,
-                    json!({"channelId":id,"id":body["clientMessageId"],"author":{"id":me,"username":"me","displayName":"Me"},"content":"","createdAt":"2026-01-01T00:00:00Z","encrypted":body["encrypted"],"system":null,"attachments":[]}),
-                )
+                self.post(&body)
             }
             _ => (404, json!({})),
         }
@@ -254,6 +392,26 @@ impl Chat {
     fn current(&self) -> Value {
         self.stand.lock().unwrap().keys["encryption"]["currentEpochId"].clone()
     }
+    fn refused(&self) -> Vec<String> {
+        self.stand.lock().unwrap().refused.clone()
+    }
+    fn before_epochs(&self, events: &[Before]) {
+        self.stand.lock().unwrap().before_epochs.extend(events);
+    }
+    fn before_messages(&self, events: &[Before]) {
+        self.stand.lock().unwrap().before_messages.extend(events);
+    }
+    // Who made the epoch the server now sends under.
+    fn current_by(&self) -> String {
+        let stand = self.stand.lock().unwrap();
+        let current = &stand.keys["encryption"]["currentEpochId"];
+        let (_, by) = stand
+            .epochs
+            .iter()
+            .find(|(e, _)| &e["id"] == current)
+            .unwrap();
+        by.clone()
+    }
 }
 
 fn sent(view: ResultWire<View>, text: &str) -> Message {
@@ -315,89 +473,57 @@ async fn a_device_added_after_opening_gets_a_new_epoch_at_the_next_send() {
 
 #[tokio::test]
 async fn each_refusal_of_a_new_epoch_reads_the_keys_again() {
-    for code in ROTATE_CODES {
+    for (before, code) in [
+        (Before::Theirs, "epoch-stale"),
+        (Before::Device, "epoch-coverage"),
+        (Before::Taken, "epoch-exists"),
+    ] {
         let mut chat = Chat::new(true).await;
         assert_eq!(chat.unlock("").await, Ok(true));
-        let refused = Refusal::Code(code);
-        chat.stand.lock().unwrap().refuse_epochs.push_back(refused);
+        chat.before_epochs(&[before]);
         let message = sent(chat.send(code).await, code);
+        assert_eq!(chat.refused(), [code]);
         let made = chat.epochs();
-        assert_eq!(made.len(), 2, "{code}");
-        assert_eq!(message.encrypted.unwrap()["epochId"], made[1]["epochId"]);
+        // Someone else's epoch is sent under; otherwise a second one is made.
+        let theirs = matches!(before, Before::Theirs);
+        assert_eq!(made.len(), if theirs { 1 } else { 2 }, "{code}");
+        assert_eq!(message.encrypted.unwrap()["epochId"], chat.current());
+        let by = if theirs { &chat.peer } else { &chat.me };
+        assert_eq!(&chat.current_by(), by);
     }
-}
-
-#[tokio::test]
-async fn an_epoch_someone_else_made_meanwhile_is_picked_up() {
-    let mut chat = Chat::new(true).await;
-    assert_eq!(chat.unlock("").await, Ok(true));
-    chat.stand
-        .lock()
-        .unwrap()
-        .refuse_epochs
-        .push_back(Refusal::Theirs);
-    let message = sent(chat.send("theirs").await, "theirs");
-    // Ours was refused, theirs is current, and no third one was made.
-    assert_eq!(chat.epochs().len(), 1);
-    assert_eq!(message.encrypted.unwrap()["epochId"], chat.current());
 }
 
 #[tokio::test]
 async fn each_refusal_of_a_message_sends_again_under_the_keys_read_again() {
-    for code in SEND_CODES {
+    for (before, code) in [
+        (Before::Theirs, "epoch-not-current"),
+        (Before::Device, "epoch-outdated"),
+    ] {
         let mut chat = Chat::new(false).await;
-        let before = chat.current();
+        let before_epoch = chat.current();
         assert_eq!(chat.unlock("").await, Ok(true));
-        // A device came while this device heard nothing of it.
-        chat.stand.lock().unwrap().refuse_messages.push_back(code);
+        // Something changed while this device heard nothing of it.
+        chat.before_messages(&[before]);
         sent(chat.send(code).await, code);
+        assert_eq!(chat.refused(), [code]);
         let posted = chat.messages();
         assert_eq!(posted.len(), 2, "{code}");
         assert_eq!(posted[0]["clientMessageId"], posted[1]["clientMessageId"]);
-        assert_eq!(posted[0]["encrypted"]["epochId"], before);
+        assert_eq!(posted[0]["encrypted"]["epochId"], before_epoch);
         assert_eq!(posted[1]["encrypted"]["epochId"], chat.current());
-        assert_ne!(chat.current(), before);
+        assert_ne!(chat.current(), before_epoch);
+        // A newer epoch for the very same keys is sent under, not replaced.
+        let theirs = matches!(before, Before::Theirs);
+        assert_eq!(chat.epochs().len(), usize::from(!theirs));
     }
-}
-
-#[tokio::test]
-async fn a_message_refused_for_a_newer_epoch_of_the_same_keys_goes_under_it() {
-    let mut chat = Chat::new(false).await;
-    let before = chat.current();
-    assert_eq!(chat.unlock("").await, Ok(true));
-    sent(chat.send("first").await, "first");
-    // Another device of this person makes an epoch for the very same keys,
-    // and this device hears nothing of it until its next message is refused.
-    let keys = chat.stand.lock().unwrap().keys.clone();
-    setup::rotate(&chat.api, &keys).await.unwrap();
-    let theirs = {
-        let mut stand = chat.stand.lock().unwrap();
-        let body = stand.posts("/encryption/epochs").pop().unwrap();
-        stand.keys = keys;
-        stand.epochs.clear();
-        stand.log.clear();
-        stand.theirs = Some(body.clone());
-        body["epochId"].clone()
-    };
-    sent(chat.send("second").await, "second");
-    let posted = chat.messages();
-    assert_eq!(posted.len(), 2);
-    assert_eq!(posted[0]["clientMessageId"], posted[1]["clientMessageId"]);
-    assert_eq!(posted[0]["encrypted"]["epochId"], before);
-    assert_eq!(posted[1]["encrypted"]["epochId"], theirs);
-    assert_eq!(chat.current(), theirs);
-    assert!(chat.epochs().is_empty());
 }
 
 #[tokio::test]
 async fn a_lost_answer_is_posted_again_twice_without_counting_a_round() {
     let mut chat = Chat::new(false).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    {
-        let mut stand = chat.stand.lock().unwrap();
-        stand.hang_up = 2;
-        stand.refuse_messages.extend(["epoch-outdated"; 3]);
-    }
+    let device = Before::Device;
+    chat.before_messages(&[Before::HangUp, Before::HangUp, device, device, device]);
     sent(chat.send("lost").await, "lost");
     let posted = chat.messages();
     assert_eq!(posted.len(), 6);
@@ -411,7 +537,7 @@ async fn a_lost_answer_is_posted_again_twice_without_counting_a_round() {
 
     let mut chat = Chat::new(false).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    chat.stand.lock().unwrap().hang_up = 3;
+    chat.before_messages(&[Before::HangUp; 3]);
     assert_eq!(chat.send("lost").await.unwrap_err(), NETWORK);
     assert_eq!(chat.messages().len(), 3);
 }
@@ -420,33 +546,24 @@ async fn a_lost_answer_is_posted_again_twice_without_counting_a_round() {
 async fn four_rounds_and_no_more() {
     let mut chat = Chat::new(true).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    for _ in 0..6 {
-        let refused = Refusal::Code("epoch-stale");
-        chat.stand.lock().unwrap().refuse_epochs.push_back(refused);
-    }
+    chat.before_epochs(&[Before::Taken; 6]);
     assert_eq!(chat.send("x").await.unwrap_err(), GAVE_UP);
     assert_eq!(chat.epochs().len(), MAX_ATTEMPTS);
     assert!(chat.messages().is_empty());
 
     let mut chat = Chat::new(false).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    for _ in 0..6 {
-        chat.stand
-            .lock()
-            .unwrap()
-            .refuse_messages
-            .push_back("epoch-outdated");
-    }
+    chat.before_messages(&[Before::Device; 6]);
     assert_eq!(chat.send("x").await.unwrap_err(), GAVE_UP);
     assert_eq!(chat.messages().len(), MAX_ATTEMPTS);
 
     // Other refusals are not tried again.
     let mut chat = Chat::new(true).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    let refused = Refusal::Code("encryption-off");
-    chat.stand.lock().unwrap().refuse_epochs.push_back(refused);
+    chat.before_epochs(&[Before::Off]);
     assert!(chat.send("x").await.is_err());
     assert_eq!(chat.epochs().len(), 1);
+    assert_eq!(chat.refused(), ["encryption-off"]);
 }
 
 #[tokio::test]
@@ -538,17 +655,59 @@ async fn another_persons_new_epoch_reads_without_locking() {
     // The first device sends under it without making another.
     sent(first.send("here").await, "here");
     assert_eq!(first.epochs().len(), 1);
+}
 
-    // One that does not open here locks the conversation, as before.
-    let mut broken = epoch.clone();
-    broken["id"] = json!(crate::new_message_id());
-    broken["envelopes"] = json!([]);
-    let event = json!({"conversationId":first.id,"epoch":broken});
-    let changed = first
+#[tokio::test]
+async fn the_other_persons_epoch_arrives_through_the_hub() {
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    // They sign in on a new device and make the epoch for it.
+    let epoch = {
+        let mut stand = chat.stand.lock().unwrap();
+        stand.add_device();
+        stand.theirs()
+    };
+    let event = json!({"conversationId":chat.id,"epoch":epoch});
+    let changed = chat
         .vault
-        .changed(&first.api, "DirectEncryptionEpochCreated", &event);
+        .changed(&chat.api, "DirectEncryptionKeysChanged", &event);
+    assert!(changed.await.is_none());
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionEpochCreated", &event);
+    assert!(changed.await.is_none());
+    assert!(chat.vault.older.contains_key(epoch["id"].as_str().unwrap()));
+    // This device sends under it and makes none of its own.
+    let message = sent(chat.send("under theirs").await, "under theirs");
+    assert_eq!(message.encrypted.unwrap()["epochId"], epoch["id"]);
+    assert!(chat.epochs().is_empty());
+    assert_eq!(chat.current_by(), chat.peer);
+}
+
+#[tokio::test]
+async fn an_epoch_that_does_not_open_here_locks() {
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let epoch = chat.stand.lock().unwrap().theirs();
+    // Their epoch with this device's envelope altered on the way.
+    let mut broken = epoch.clone();
+    let sealed = broken["envelopes"][0]["ciphertext"].as_str().unwrap();
+    let mut bytes = BASE64.decode(sealed.as_bytes()).unwrap();
+    bytes[0] ^= 1;
+    broken["envelopes"][0]["ciphertext"] = json!(BASE64.encode(&bytes));
+    let event = json!({"conversationId":chat.id,"epoch":broken});
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionEpochCreated", &event);
     assert!(matches!(changed.await, Some(View::Changed(..))));
-    assert!(first.vault.safety(&first.id).is_err());
+    assert!(chat.vault.safety(&chat.id).is_err());
+    // The kept key stays, and the same epoch as sent opens.
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let event = json!({"conversationId":chat.id,"epoch":epoch});
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionEpochCreated", &event);
+    assert!(changed.await.is_none());
 }
 
 #[tokio::test]

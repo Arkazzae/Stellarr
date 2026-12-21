@@ -132,7 +132,9 @@ pub(super) fn safety(keys: &Value) -> ResultWire<String> {
         .join(" "))
 }
 
-pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
+// A new epoch for exactly the keys in `keys`, as the request that creates
+// it: a seed sealed for both account keys, and the devices it must reach.
+pub(super) fn made(keys: &Value) -> ResultWire<Value> {
     let id = field(keys, "conversationId")?;
     let epoch = crate::new_message_id();
     let seed = random::<32>()?;
@@ -173,19 +175,32 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
         .filter(|r| r["kind"] == "device")
         .map(|r| &r["keyId"])
         .collect();
-    let request = api.session(api.client.post(format!("{}/api/social/conversations/{id}/encryption/epochs",api.origin)))
-        .json(&json!({"version":2,"epochId":epoch,"previousEpochId":keys["encryption"]["currentEpochId"],"envelopes":envelopes,"deviceKeyIds":devices}));
+    Ok(
+        json!({"version":2,"epochId":epoch,"previousEpochId":keys["encryption"]["currentEpochId"],"envelopes":envelopes,"deviceKeyIds":devices}),
+    )
+}
+
+pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
+    let id = field(keys, "conversationId")?;
+    let body = made(keys)?;
+    let epoch = &body["epochId"];
+    let request = api
+        .session(api.client.post(format!(
+            "{}/api/social/conversations/{id}/encryption/epochs",
+            api.origin
+        )))
+        .json(&body);
     // As the web's decideEpoch: someone else's epoch or key came first, so
     // the keys are read again.
     let Some(answer) = coded::<Value>(request, &ROTATE_CODES).await? else {
         return Err(MOVED);
     };
-    if answer["id"] != epoch || answer["version"] != 2 {
+    if &answer["id"] != epoch || answer["version"] != 2 {
         return Err(LOCKED);
     }
     let mut updated = keys.clone();
+    updated["encryption"]["currentEpochId"] = epoch.clone();
     updated["currentEpoch"] = answer;
-    updated["encryption"]["currentEpochId"] = json!(epoch);
     if directory(api, id).await? != updated {
         return Err(MOVED);
     }
@@ -286,6 +301,8 @@ pub(super) fn historical(
             me: me.into(),
             peer: peer.into(),
             id: field(item, "id")?.into(),
+            sequence: item["sequence"].as_u64(),
+            codes: vec![],
             key,
             directory: Value::Null,
         });
@@ -308,22 +325,21 @@ pub(super) fn historical(
     // As the web: the epoch's code must be one confirmed here, unless
     // nothing was. An epoch for the archived key may match under the
     // current key too.
-    if let Some(codes) = codes {
-        let mut under = vec![safety(&keys)?];
-        if own != current {
-            let mut active = keys.clone();
-            active["self"]["accountKey"] = current.clone();
-            under.push(safety(&active)?);
-        }
-        if !under.iter().any(|code| codes.contains(code)) {
-            return Err(LOCKED);
-        }
+    let mut under = vec![safety(&keys)?];
+    if own != current {
+        let mut active = keys.clone();
+        active["self"]["accountKey"] = current.clone();
+        under.push(safety(&active)?);
+    }
+    if codes.is_some_and(|codes| !under.iter().any(|code| codes.contains(code))) {
+        return Err(LOCKED);
     }
     keys["currentEpoch"] = item.clone();
     keys["recipients"] = item["recipients"].clone();
     keys["encryption"]["currentEpochId"] = item["id"].clone();
     let mut old = Epoch::open_epoch(private, keys, me, peer, id)?;
     old.directory = Value::Null;
+    old.codes = under;
     Ok(old)
 }
 
@@ -584,6 +600,8 @@ mod tests {
             peer: peer.into(),
             conversation: id.into(),
             id: "next".into(),
+            sequence: None,
+            codes: vec![],
             key: Zeroizing::new(vec![3; 32]),
         };
         let historical_epoch = historical(

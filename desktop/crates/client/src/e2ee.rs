@@ -250,6 +250,12 @@ pub(crate) struct Epoch {
     me: String,
     peer: String,
     id: String,
+    // What call frames name it by; none for an epoch listed without one.
+    sequence: Option<u64>,
+    // The safety codes of the account keys it was made for: one, or two
+    // when it was made for an earlier key of this account. None for a
+    // first-version epoch, which predates account keys.
+    codes: Vec<String>,
     key: Bytes,
     // Snapshot of the public directory and sealed envelopes at unlock.
     directory: Value,
@@ -275,9 +281,7 @@ impl Epoch {
         {
             return Err(LOCKED);
         }
-        let sequence = self.directory["currentEpoch"]["sequence"]
-            .as_u64()
-            .ok_or(LOCKED)?;
+        let sequence = self.sequence.ok_or(LOCKED)?;
         crate::voice::sframe::Session::new(&self.key, &self.id, sequence, id, &self.me, peer)
     }
     fn unwrap_material(
@@ -371,6 +375,8 @@ impl Epoch {
             me: me.into(),
             peer: peer.into(),
             id: epoch_id.into(),
+            sequence: epoch["sequence"].as_u64(),
+            codes: vec![setup::safety(&keys)?],
             key,
             directory: keys,
         })
@@ -382,6 +388,8 @@ impl Epoch {
             me: self.me.clone(),
             peer: self.peer.clone(),
             id: self.id.clone(),
+            sequence: self.sequence,
+            codes: self.codes.clone(),
             key: self.key.clone(),
             directory: Value::Null,
         }
@@ -1229,6 +1237,8 @@ mod tests {
             me: "me".into(),
             peer: "peer".into(),
             id: "now".into(),
+            sequence: Some(1),
+            codes: vec![],
             key: Zeroizing::new(vec![0; 32]),
             directory: json!({"encryption":{"state":"on","currentEpochId":"now"}}),
         };
@@ -1271,19 +1281,19 @@ mod tests {
         }
     }
 
+    // An epoch that does not open here locks too: epoch_tests has it, with
+    // a kept key and an envelope altered on the way.
     #[tokio::test]
     async fn key_events_lock_only_what_cannot_be_followed() {
         let api = offline();
-        for name in [
-            "DirectEncryptionEpochCreated",
-            "DirectEncryptionKeysChanged",
-            "DirectEncryptionChanged",
-        ] {
+        for name in ["DirectEncryptionKeysChanged", "DirectEncryptionChanged"] {
             let epoch = || Epoch {
                 conversation: "dm".into(),
                 me: "me".into(),
                 peer: "peer".into(),
                 id: "now".into(),
+                sequence: Some(1),
+                codes: vec![],
                 key: Zeroizing::new(vec![0; 32]),
                 directory: json!({"encryption":{"state":"on","currentEpochId":"now"}}),
             };
@@ -1303,12 +1313,9 @@ mod tests {
                 assert!(event.await.is_none());
             }
             assert!(!calls.has_changed().unwrap());
-            // Here a new epoch does not open, the keys cannot be read again
-            // and the switch moved: each locks.
-            let mut event = json!({"conversationId":"dm"});
-            if name == "DirectEncryptionEpochCreated" {
-                event["epoch"] = json!({"id":"next"});
-            }
+            // Here the keys cannot be read again and the switch moved: each
+            // locks.
+            let event = json!({"conversationId":"dm"});
             let Some(crate::social::View::Changed(id, state)) =
                 vault.changed(&api, name, &event).await
             else {
@@ -1316,14 +1323,7 @@ mod tests {
             };
             assert_eq!(id, "dm");
             if name != "DirectEncryptionChanged" {
-                assert_eq!(
-                    state.unwrap().current_epoch_id.as_deref(),
-                    Some(if name == "DirectEncryptionEpochCreated" {
-                        "next"
-                    } else {
-                        "now"
-                    })
-                );
+                assert_eq!(state.unwrap().current_epoch_id.as_deref(), Some("now"));
             }
             assert!(calls.has_changed().unwrap() && calls.borrow().is_none());
             assert!(vault.active.is_none() && vault.older.is_empty());
@@ -1400,6 +1400,8 @@ impl Epoch {
                 .as_str()
                 .unwrap_or_default()
                 .into(),
+            sequence: directory["currentEpoch"]["sequence"].as_u64(),
+            codes: vec![],
             key: Zeroizing::new(vec![7; 32]),
             directory,
         }
